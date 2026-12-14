@@ -1,6 +1,6 @@
 {
   "policyId": "chio.web3-deployment-promotion.v1",
-  "generatedAt": "2026-04-02T09:00:00Z",
+  "generatedAt": "2026-12-13T07:35:54Z",
   "nonTestnetGuard": {
     "status": "EXTERNAL_ASSURANCE_REQUIRED",
     "effectiveAt": "2026-07-04T01:48:54Z",
@@ -20,16 +20,17 @@
     "arbitrum-one-template"
   ],
   "gasBudgets": {
-    "registerOperator": 110000,
-    "registerDelegate": 150000,
-    "publishRoot": 260000,
-    "registerFeed": 140000,
-    "getPrice": 70000,
-    "createEscrow": 330000,
-    "merklePartialRelease": 210000,
-    "dualSignRelease": 165000,
-    "lockBond": 330000,
-    "releaseBond": 190000
+    "anchor": 65000,
+    "registerFeed": 155000,
+    "getPrice": 80000,
+    "createEscrow": 435000,
+    "escrowRelease": 440000,
+    "escrowClaim": 125000,
+    "escrowRefund": 130000,
+    "lockBond": 500000,
+    "bondSettle": 505000,
+    "bondClaim": 125000,
+    "bondWithdraw": 135000
   },
   "latencyBudgets": {
     "oracleRefreshIntervalSeconds": 60,
@@ -43,14 +44,12 @@
   "historicalEvidence": [
     "contracts/reports/local-devnet-qualification.json",
     "crates/economy/chio-web3-bindings/reports/local-devnet-qualification.json",
-    "contracts/reports/CHIO_WEB3_CONTRACT_SECURITY_REVIEW.md",
     "contracts/reports/CHIO_WEB3_CONTRACT_GAS_AND_STORAGE.md"
   ],
   "stagedBundleHistoricalContextEvidence": [
     "contracts/deployments/local-devnet.json",
     "contracts/deployments/local-devnet.reviewed.json",
     "contracts/reports/local-devnet-qualification.json",
-    "contracts/reports/CHIO_WEB3_CONTRACT_SECURITY_REVIEW.md",
     "contracts/reports/CHIO_WEB3_CONTRACT_GAS_AND_STORAGE.md"
   ],
   "stagedBundleEvidenceNotes": [
@@ -78,13 +77,12 @@
     "scripts/check-chio-schema-registry.sh",
     "contracts/deployments/base-sepolia.template.json",
     "contracts/release/CHIO_WEB3_CONTRACT_RELEASE.json",
-    "contracts/artifacts/ChioRootRegistry.json",
-    "contracts/artifacts/ChioIdentityRegistry.json",
+    "contracts/artifacts/ChioAnchorRegistry.json",
     "contracts/artifacts/ChioEscrow.json",
     "contracts/artifacts/ChioBondVault.json",
     "contracts/artifacts/ChioPriceResolver.json",
-    "contracts/artifacts/interfaces/IChioRootRegistry.json",
-    "contracts/artifacts/interfaces/IChioIdentityRegistry.json",
+    "contracts/artifacts/lib/ChioLmots.json",
+    "contracts/artifacts/interfaces/IChioAnchorRegistry.json",
     "contracts/artifacts/interfaces/IChioEscrow.json",
     "contracts/artifacts/interfaces/IChioBondVault.json",
     "contracts/artifacts/interfaces/IChioPriceResolver.json",
@@ -112,13 +110,12 @@
     "contracts/deployments/base-sepolia.template.json",
     "contracts/deployments/arbitrum-one.template.json",
     "contracts/release/CHIO_WEB3_CONTRACT_RELEASE.json",
-    "contracts/artifacts/ChioRootRegistry.json",
-    "contracts/artifacts/ChioIdentityRegistry.json",
+    "contracts/artifacts/ChioAnchorRegistry.json",
     "contracts/artifacts/ChioEscrow.json",
     "contracts/artifacts/ChioBondVault.json",
     "contracts/artifacts/ChioPriceResolver.json",
-    "contracts/artifacts/interfaces/IChioRootRegistry.json",
-    "contracts/artifacts/interfaces/IChioIdentityRegistry.json",
+    "contracts/artifacts/lib/ChioLmots.json",
+    "contracts/artifacts/interfaces/IChioAnchorRegistry.json",
     "contracts/artifacts/interfaces/IChioEscrow.json",
     "contracts/artifacts/interfaces/IChioBondVault.json",
     "contracts/artifacts/interfaces/IChioPriceResolver.json",

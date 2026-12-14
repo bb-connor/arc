@@ -1,4 +1,7 @@
 use super::*;
+use chio_core_types::crypto::{AuthorityRole, KeyId, KeySet, RoleSigner, Signer};
+use chio_test_support::plain::{TestResultErr, TestResultOk};
+
 #[test]
 fn governed_monetary_denial_without_required_runtime_assurance_consumes_no_budget() {
     let mut kernel = make_kernel(make_monetary_config());
@@ -22,26 +25,22 @@ fn governed_monetary_denial_without_required_runtime_assurance_consumes_no_budge
         100,
         "USD",
     );
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-1001" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
             request_id: request_id.to_string(),
             capability: cap.clone(),
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1001" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -98,19 +97,15 @@ fn governed_request_denies_unverified_attestation_when_runtime_assurance_is_requ
         "USD",
     );
     intent.runtime_attestation = Some(make_runtime_attestation(RuntimeAssuranceTier::Attested));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-1001" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -118,7 +113,7 @@ fn governed_request_denies_unverified_attestation_when_runtime_assurance_is_requ
             capability: cap,
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1001" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -164,19 +159,15 @@ fn governed_monetary_allow_omits_unverified_runtime_assurance_metadata_when_opti
         "USD",
     );
     intent.runtime_attestation = Some(make_runtime_attestation(RuntimeAssuranceTier::Attested));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-1001" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -184,7 +175,7 @@ fn governed_monetary_allow_omits_unverified_runtime_assurance_metadata_when_opti
             capability: cap,
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1001" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -260,19 +251,15 @@ fn governed_request_denies_conflicting_workload_identity_binding() {
             })),
         },
     );
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-1002" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -280,7 +267,7 @@ fn governed_request_denies_conflicting_workload_identity_binding() {
             capability: cap,
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1002" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -339,19 +326,15 @@ fn governed_monetary_denies_unsigned_matching_attestation_without_effects() {
             "USD",
         );
         intent.runtime_attestation = Some(attestation);
-        bind_test_tool_approval(
+        let reviewer = bind_test_tool_approval(
             &mut kernel,
             &cap,
             &serde_json::json!({ "invoice_id": "inv-1003" }),
             request_id,
             &mut intent,
         );
-        let approval_token = make_governed_approval_token(
-            &kernel.config.keypair,
-            &agent_kp.public_key(),
-            &intent,
-            request_id,
-        );
+        let approval_token =
+            make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
         let response = kernel
             .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -359,7 +342,7 @@ fn governed_monetary_denies_unsigned_matching_attestation_without_effects() {
                 capability: cap.clone(),
                 tool_name: "compute".to_string(),
                 server_id: "cost-srv".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({ "invoice_id": "inv-1003" }),
                 dpop_proof: None,
                 execution_nonce: None,
@@ -416,19 +399,15 @@ fn governed_request_denies_untrusted_attestation_when_trust_policy_is_configured
     let mut attestation = make_trusted_azure_runtime_attestation();
     attestation.verifier = "https://maa.untrusted.test".to_string();
     intent.runtime_attestation = Some(attestation);
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-1004" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -436,7 +415,7 @@ fn governed_request_denies_untrusted_attestation_when_trust_policy_is_configured
             capability: cap,
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1004" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -461,34 +440,77 @@ fn governed_request_denies_untrusted_attestation_when_trust_policy_is_configured
     );
 }
 
-fn signed_record_for_autonomy_policy_unit_test(
-    kernel: &ChioKernel,
-    request: &ToolCallRequest,
-    now: u64,
-) -> chio_appraisal::VerifiedRuntimeAttestationRecord {
-    let authority = Keypair::generate();
-    let evidence = request
-        .governed_intent
-        .as_ref()
-        .unwrap()
-        .runtime_attestation
-        .as_ref()
-        .unwrap();
-    let signed =
-        chio_core::receipt::lineage::SignedExportEnvelope::sign(evidence.clone(), &authority)
-            .unwrap();
-    chio_appraisal::verify_signed_runtime_attestation_record(
-        &signed,
-        &authority.public_key(),
-        kernel.attestation_trust_policy.as_ref(),
-        now,
-    )
-    .unwrap()
+struct AutonomyAuthorities {
+    evidence: RoleSigner,
+    evidence_pin: KeyId,
+    credit: RoleSigner,
+}
+
+fn autonomy_policy_kernel() -> (ChioKernel, AutonomyAuthorities) {
+    let mut config = make_monetary_config();
+    // Select both pins before the test chooses who will sign the bond.
+    let mut enroll = |role| {
+        let signer = RoleSigner::new(role, Arc::new(make_keypair()));
+        let key = signer.public_key().test_unwrap();
+        let id = key.id();
+        let keys = KeySet::from_untrusted_keys([key]).test_unwrap();
+        assert!(config.verify_only_keys.insert(role, keys).is_none());
+        (signer, id)
+    };
+    let (evidence, evidence_pin) = enroll(AuthorityRole::AttestationAuthority);
+    let (credit, _) = enroll(AuthorityRole::TrustServiceAttestation);
+    let authorities = AutonomyAuthorities {
+        evidence,
+        evidence_pin,
+        credit,
+    };
+    (make_kernel(config), authorities)
+}
+
+impl AutonomyAuthorities {
+    // Authenticate a copy for the policy check only. The public dispatch
+    // receives the original unsigned evidence and must still deny it.
+    fn validate_policy(
+        &self,
+        kernel: &ChioKernel,
+        request: &ToolCallRequest,
+        minimum_tier: GovernedAutonomyTier,
+    ) -> Result<(), KernelError> {
+        let snapshot = kernel.authority_snapshot();
+        let now = current_unix_timestamp();
+        let intent = request.governed_intent.as_ref().test_unwrap();
+        let evidence = intent.runtime_attestation.as_ref().test_unwrap();
+        let signed = chio_core::receipt::lineage::SignedExportEnvelope::sign(
+            evidence.clone(),
+            &self.evidence,
+        )
+        .test_unwrap();
+        let verified = chio_appraisal::verify_signed_runtime_attestation_record(
+            &signed,
+            &self.evidence_pin,
+            snapshot.as_ref(),
+            kernel.attestation_trust_policy.as_ref(),
+            now,
+        )
+        .test_unwrap();
+        kernel.validate_governed_autonomy(
+            request,
+            &request.capability,
+            intent,
+            Some(minimum_tier),
+            Some(&verified),
+            &GovernedValidationContext {
+                snapshot: &snapshot,
+                parent_context: None,
+                now,
+            },
+        )
+    }
 }
 
 #[test]
 fn governed_autonomy_policy_denies_delegated_autonomy_without_bond_attachment() {
-    let mut kernel = make_kernel(make_monetary_config());
+    let (mut kernel, authorities) = autonomy_policy_kernel();
     kernel.set_attestation_trust_policy(make_attestation_trust_policy());
     let agent_kp = Keypair::generate();
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
@@ -519,26 +541,22 @@ fn governed_autonomy_policy_denies_delegated_autonomy_without_bond_attachment() 
         GovernedAutonomyTier::Delegated,
         None,
     ));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-bond-1" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let request = ToolCallRequest {
         request_id: request_id.to_string(),
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({ "invoice_id": "inv-bond-1" }),
         dpop_proof: None,
         execution_nonce: None,
@@ -563,18 +581,8 @@ fn governed_autonomy_policy_denies_delegated_autonomy_without_bond_attachment() 
         .unwrap()
         .is_none());
 
-    // This pure policy check cannot authorize the public dispatch above. It
-    // preserves bond/tier validation coverage with an authenticated fixture.
-    let now = current_unix_timestamp();
-    let verified = signed_record_for_autonomy_policy_unit_test(&kernel, &request, now);
-    let validation = kernel.validate_governed_autonomy(
-        &request,
-        &request.capability,
-        request.governed_intent.as_ref().unwrap(),
-        Some(GovernedAutonomyTier::Delegated),
-        Some(&verified),
-        now,
-    );
+    let validation =
+        authorities.validate_policy(&kernel, &request, GovernedAutonomyTier::Delegated);
     let error = validation.unwrap_err();
     assert!(
         error
@@ -586,7 +594,7 @@ fn governed_autonomy_policy_denies_delegated_autonomy_without_bond_attachment() 
 
 #[test]
 fn governed_autonomy_policy_denies_autonomous_tier_with_weak_runtime_assurance() {
-    let mut kernel = make_kernel(make_monetary_config());
+    let (mut kernel, authorities) = autonomy_policy_kernel();
     kernel.set_attestation_trust_policy(make_attested_attestation_trust_policy());
     let agent_kp = Keypair::generate();
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
@@ -617,26 +625,22 @@ fn governed_autonomy_policy_denies_autonomous_tier_with_weak_runtime_assurance()
         GovernedAutonomyTier::Autonomous,
         Some("bond-required"),
     ));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-bond-2" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let request = ToolCallRequest {
         request_id: request_id.to_string(),
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({ "invoice_id": "inv-bond-2" }),
         dpop_proof: None,
         execution_nonce: None,
@@ -661,18 +665,8 @@ fn governed_autonomy_policy_denies_autonomous_tier_with_weak_runtime_assurance()
         .unwrap()
         .is_none());
 
-    // This pure policy check cannot authorize the public dispatch above. It
-    // preserves bond/tier validation coverage with an authenticated fixture.
-    let now = current_unix_timestamp();
-    let verified = signed_record_for_autonomy_policy_unit_test(&kernel, &request, now);
-    let validation = kernel.validate_governed_autonomy(
-        &request,
-        &request.capability,
-        request.governed_intent.as_ref().unwrap(),
-        Some(GovernedAutonomyTier::Autonomous),
-        Some(&verified),
-        now,
-    );
+    let validation =
+        authorities.validate_policy(&kernel, &request, GovernedAutonomyTier::Autonomous);
     let error = validation.unwrap_err();
     assert!(
         error.to_string().contains("below required 'Verified'"),
@@ -682,7 +676,7 @@ fn governed_autonomy_policy_denies_autonomous_tier_with_weak_runtime_assurance()
 
 #[test]
 fn governed_autonomy_policy_denies_delegated_autonomy_with_expired_bond() {
-    let mut kernel = make_kernel(make_monetary_config());
+    let (mut kernel, authorities) = autonomy_policy_kernel();
     kernel.set_attestation_trust_policy(make_attestation_trust_policy());
     let agent_kp = Keypair::generate();
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
@@ -697,7 +691,7 @@ fn governed_autonomy_policy_denies_delegated_autonomy_with_expired_bond() {
         .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
         .unwrap();
     let bond = make_credit_bond(CreditBondFixture {
-        signer: &kernel.config.keypair,
+        signer: &authorities.credit,
         cap: &cap,
         server: "cost-srv",
         tool: "compute",
@@ -730,26 +724,22 @@ fn governed_autonomy_policy_denies_delegated_autonomy_with_expired_bond() {
         GovernedAutonomyTier::Delegated,
         Some(&bond_id),
     ));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-bond-3" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let request = ToolCallRequest {
         request_id: request_id.to_string(),
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({ "invoice_id": "inv-bond-3" }),
         dpop_proof: None,
         execution_nonce: None,
@@ -774,29 +764,20 @@ fn governed_autonomy_policy_denies_delegated_autonomy_with_expired_bond() {
         .unwrap()
         .is_none());
 
-    // This pure policy check cannot authorize the public dispatch above. It
-    // preserves bond/tier validation coverage with an authenticated fixture.
-    let now = current_unix_timestamp();
-    let verified = signed_record_for_autonomy_policy_unit_test(&kernel, &request, now);
-    let validation = kernel.validate_governed_autonomy(
-        &request,
-        &request.capability,
-        request.governed_intent.as_ref().unwrap(),
-        Some(GovernedAutonomyTier::Delegated),
-        Some(&verified),
-        now,
-    );
+    let validation =
+        authorities.validate_policy(&kernel, &request, GovernedAutonomyTier::Delegated);
     let error = validation.unwrap_err();
     assert!(error.to_string().contains("is expired"), "{error}");
 }
 
-/// Runs the bonded delegated-autonomy policy check with the bond signed by
-/// `bond_signer`, or by the kernel's capability authority when `None`.
-fn bonded_autonomy_validation(
-    bond_signer: Option<&Keypair>,
-    db_label: &str,
-) -> Result<(), KernelError> {
-    let mut kernel = make_kernel(make_monetary_config());
+enum BondCase {
+    Active,
+    UntrustedSigner,
+    AlteredExpiry,
+}
+
+fn bonded_autonomy_validation(case: BondCase, db_label: &str) -> Result<(), KernelError> {
+    let (mut kernel, authorities) = autonomy_policy_kernel();
     kernel.set_attestation_trust_policy(make_attestation_trust_policy());
     let agent_kp = Keypair::generate();
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
@@ -810,8 +791,8 @@ fn bonded_autonomy_validation(
     let cap = kernel
         .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
         .unwrap();
-    let bond = make_credit_bond(CreditBondFixture {
-        signer: bond_signer.unwrap_or(&kernel.config.keypair),
+    let mut bond = make_credit_bond(CreditBondFixture {
+        signer: &authorities.credit,
         cap: &cap,
         server: "cost-srv",
         tool: "compute",
@@ -820,6 +801,18 @@ fn bonded_autonomy_validation(
         expires_at: current_unix_timestamp() + 300,
         runtime_assurance_met: true,
     });
+    match case {
+        BondCase::Active => {}
+        BondCase::UntrustedSigner => {
+            // Sign exactly the same body under the right role, outside the pinned set.
+            let untrusted = RoleSigner::new(
+                AuthorityRole::TrustServiceAttestation,
+                Arc::new(make_keypair()),
+            );
+            bond = SignedCreditBond::sign(bond.body, &untrusted).test_unwrap();
+        }
+        BondCase::AlteredExpiry => bond.body.expires_at += 1,
+    }
     let bond_id = bond.body.bond_id.clone();
     store
         .record_credit_bond(&bond, CreditBondLifecycleState::Active)
@@ -844,26 +837,22 @@ fn bonded_autonomy_validation(
         GovernedAutonomyTier::Delegated,
         Some(&bond_id),
     ));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-bond-4" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let request = ToolCallRequest {
         request_id: request_id.to_string(),
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({ "invoice_id": "inv-bond-4" }),
         dpop_proof: None,
         execution_nonce: None,
@@ -888,33 +877,32 @@ fn bonded_autonomy_validation(
         .unwrap()
         .is_none());
 
-    // This pure policy check cannot authorize the public dispatch above. It
-    // preserves bond/tier validation coverage with an authenticated fixture.
-    let now = current_unix_timestamp();
-    let verified = signed_record_for_autonomy_policy_unit_test(&kernel, &request, now);
-    let validation = kernel.validate_governed_autonomy(
-        &request,
-        &request.capability,
-        request.governed_intent.as_ref().unwrap(),
-        Some(GovernedAutonomyTier::Delegated),
-        Some(&verified),
-        now,
-    );
-    validation
+    authorities.validate_policy(&kernel, &request, GovernedAutonomyTier::Delegated)
 }
 
 #[test]
 fn governed_autonomy_policy_accepts_signed_active_bond_while_unsigned_dispatch_denies() {
-    bonded_autonomy_validation(None, "kernel-bond-active").unwrap();
+    bonded_autonomy_validation(BondCase::Active, "kernel-bond-active").test_unwrap();
 }
 
 #[test]
 fn governed_autonomy_policy_refuses_a_bond_self_signed_by_an_untrusted_key() {
-    let error = bonded_autonomy_validation(Some(&Keypair::generate()), "kernel-bond-untrusted")
-        .unwrap_err();
+    let error = bonded_autonomy_validation(BondCase::UntrustedSigner, "kernel-bond-untrusted")
+        .test_unwrap_err();
     assert!(
         matches!(&error, KernelError::GovernedTransactionDenied(reason)
             if reason.starts_with("delegation bond `") && reason.ends_with("` signer is not the trusted credit authority")),
+        "{error}"
+    );
+}
+
+#[test]
+fn governed_autonomy_policy_refuses_a_trusted_bond_changed_after_signing() {
+    let error = bonded_autonomy_validation(BondCase::AlteredExpiry, "kernel-bond-altered")
+        .test_unwrap_err();
+    assert!(
+        matches!(&error, KernelError::GovernedTransactionDenied(reason)
+            if reason.starts_with("delegation bond `") && reason.contains("failed signature verification")),
         "{error}"
     );
 }
@@ -953,7 +941,7 @@ fn governed_monetary_denial_without_approval_consumes_no_budget_and_records_inte
             capability: cap.clone(),
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1001" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1025,19 +1013,15 @@ fn governed_monetary_incomplete_receipt_keeps_financial_and_governed_metadata() 
         100,
         "USD",
     );
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "path": "/tmp/governed.txt" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1045,7 +1029,7 @@ fn governed_monetary_incomplete_receipt_keeps_financial_and_governed_metadata() 
             capability: cap,
             tool_name: "stream_file".to_string(),
             server_id: "stream".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "path": "/tmp/governed.txt" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1183,19 +1167,15 @@ fn governed_x402_without_a_presented_payment_denies_before_any_rail_call() {
         100,
         "USD",
     );
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "sku": "dataset-pro" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1203,7 +1183,7 @@ fn governed_x402_without_a_presented_payment_denies_before_any_rail_call() {
             capability: cap.clone(),
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "sku": "dataset-pro" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1245,108 +1225,92 @@ fn governed_x402_without_a_presented_payment_denies_before_any_rail_call() {
 
 #[test]
 fn payment_authority_expiry_is_the_earliest_capability_or_approval_expiry() {
-    let kernel = make_kernel(make_monetary_config());
-    let agent_kp = Keypair::generate();
-    let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
-    let request_id = "req-authority-expiry";
-    let intent = make_governed_intent(
-        "intent-authority-expiry",
-        "cost-srv",
-        "compute",
-        "purchase premium API result",
-        100,
-        "USD",
-    );
-    let approval = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
-    let mut request = ToolCallRequest {
-        request_id: request_id.to_string(),
-        capability: cap,
-        tool_name: "compute".to_string(),
-        server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
-        arguments: serde_json::json!({}),
-        dpop_proof: None,
-        execution_nonce: None,
-        governed_intent: Some(intent),
-        approval_token: None,
-        approval_tokens: Vec::new(),
-        threshold_approval_proposal: None,
-        supplemental_authorization: None,
-        model_metadata: None,
-        federated_origin_kernel_id: None,
-        declassification_grant: None,
+    let now = 1_744_000_000;
+    let _clock = chio_test_support::clock::scope_unix_secs(now);
+    let signed_request = |ttl| {
+        let mut kernel = make_kernel(make_monetary_config());
+        let agent = make_keypair();
+        let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
+        let cap = make_capability(&kernel, &agent, make_scope(vec![grant]), ttl);
+        let mut request = make_request_with_arguments(
+            "req-authority-expiry",
+            &cap,
+            "compute",
+            "cost-srv",
+            serde_json::json!({}),
+        );
+        let mut intent = make_governed_intent(
+            "intent-authority-expiry",
+            "cost-srv",
+            "compute",
+            "purchase premium API result",
+            100,
+            "USD",
+        );
+        let reviewer = bind_test_tool_approval(
+            &mut kernel,
+            &cap,
+            &request.arguments,
+            &request.request_id,
+            &mut intent,
+        );
+        let approval = make_governed_approval_token(
+            &reviewer,
+            &agent.public_key(),
+            &intent,
+            &request.request_id,
+        );
+        request.governed_intent = Some(intent);
+        (request, approval)
     };
 
-    request.capability.expires_at = 1_744_000_600;
+    let (mut request, approval) = signed_request(600);
     assert_eq!(
         ChioKernel::payment_authority_expires_at(&request),
-        1_744_000_600
+        now + 600
+    );
+    request.approval_token = Some(approval);
+    assert_eq!(
+        ChioKernel::payment_authority_expires_at(&request),
+        now + 300
     );
 
-    let mut single = approval.clone();
-    single.expires_at = 1_744_000_300;
-    request.approval_token = Some(single);
+    let (mut shorter, approval) = signed_request(200);
+    shorter.approval_token = Some(approval);
     assert_eq!(
-        ChioKernel::payment_authority_expires_at(&request),
-        1_744_000_300
+        ChioKernel::payment_authority_expires_at(&shorter),
+        now + 200
     );
+}
 
-    request.capability.expires_at = 1_744_000_200;
-    assert_eq!(
-        ChioKernel::payment_authority_expires_at(&request),
-        1_744_000_200
-    );
+#[test]
+fn payment_authority_expiry_includes_threshold_votes_and_the_pinned_policy_deadline() {
+    let grant = make_governed_monetary_grant("threshold-server", "transfer", 100, 1000, "USD", 50);
+    let fixture = super::threshold_verifiers::Fixture::with_grant(grant).test_unwrap();
+    let snapshot = fixture.kernel.authority_snapshot();
+    let policy_pin = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Capability)
+        .test_unwrap();
+    let mut request = fixture.request;
+    let proposal = request.threshold_approval_proposal.take().test_unwrap();
+    assert!(proposal
+        .verify_signature(&policy_pin, snapshot.as_ref())
+        .test_unwrap());
+    assert!(matches!(
+        proposal.verify_signature(&request.capability.issuer, snapshot.as_ref()),
+        Err(chio_core_types::Error::SignerKeyMismatch)
+    ));
 
-    let mut threshold = approval;
-    threshold.expires_at = 1_744_000_100;
-    request.approval_token = None;
-    request.approval_tokens = vec![threshold];
-    assert_eq!(
-        ChioKernel::payment_authority_expires_at(&request),
-        1_744_000_100
-    );
-
-    request.threshold_approval_proposal = Some(
-        chio_core::capability::governance::ThresholdApprovalProposal {
-            body: chio_core::capability::governance::ThresholdApprovalProposalBody {
-                schema: "proposal-schema".to_string(),
-                proposal_id: "proposal-authority-expiry".to_string(),
-                request_id: request_id.to_string(),
-                governed_intent_hash: "intent-hash".to_string(),
-                subject: agent_kp.public_key(),
-                authorizing_capability_digest: "capability-digest".to_string(),
-                policy_hash: "policy-hash".to_string(),
-                threshold: 1,
-                eligible_set_digest: "eligible-set".to_string(),
-                proposal_created_at: 1_744_000_000,
-                proposal_deadline: 1_744_000_050,
-                policy_authority: kernel.config.keypair.public_key(),
-            },
-            signature: kernel
-                .config
-                .keypair
-                .sign_wrapped(
-                    chio_core::capability::governance::THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
-                    &chio_core::canonical::CanonicalBytes::from_serializable(
-                        &"payment-authority-expiry",
-                    )
-                    .unwrap(),
-                )
-                .unwrap(),
-        },
-    );
-    assert_eq!(
-        ChioKernel::payment_authority_expires_at(&request),
-        1_744_000_050
-    );
+    // The signed vote and proposal share a deadline. Isolate each input so
+    // dropping either from the expiry calculation would fail this test.
+    let deadline = proposal.body.proposal_deadline;
+    assert!(deadline < request.capability.expires_at);
+    assert_eq!(ChioKernel::payment_authority_expires_at(&request), deadline);
+    request.threshold_approval_proposal = Some(proposal);
+    assert_eq!(ChioKernel::payment_authority_expires_at(&request), deadline);
+    request.approval_tokens.clear();
+    assert_eq!(ChioKernel::payment_authority_expires_at(&request), deadline);
 }
 
 #[test]
@@ -1392,19 +1356,15 @@ fn governed_acp_hold_flow_records_commerce_scope_and_payment_metadata() {
         units: 100,
         currency: "USD",
     });
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "sku": "merchant-result-pro" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1412,7 +1372,7 @@ fn governed_acp_hold_flow_records_commerce_scope_and_payment_metadata() {
             capability: cap,
             tool_name: "compute".to_string(),
             server_id: "commerce-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "sku": "merchant-result-pro" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1574,19 +1534,15 @@ fn governed_acp_seller_mismatch_denies_before_payment_or_tool_execution() {
         units: 100,
         currency: "USD",
     });
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "sku": "merchant-result-pro" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1594,7 +1550,7 @@ fn governed_acp_seller_mismatch_denies_before_payment_or_tool_execution() {
             capability: cap.clone(),
             tool_name: "compute".to_string(),
             server_id: "commerce-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "sku": "merchant-result-pro" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1696,7 +1652,7 @@ fn governed_acp_value_requires_signed_destination_authority() {
             units: 100,
             currency: "USD",
         });
-        bind_test_tool_approval(
+        let reviewer = bind_test_tool_approval(
             &mut kernel,
             &cap,
             &serde_json::json!({ "sku": "merchant-result-pro" }),
@@ -1704,12 +1660,7 @@ fn governed_acp_value_requires_signed_destination_authority() {
             &mut intent,
         );
         let approval_token = include_approval.then(|| {
-            make_governed_approval_token(
-                &kernel.config.keypair,
-                &agent_kp.public_key(),
-                &intent,
-                request_id,
-            )
+            make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id)
         });
 
         let response = kernel
@@ -1718,7 +1669,7 @@ fn governed_acp_value_requires_signed_destination_authority() {
                 capability: cap,
                 tool_name: "compute".to_string(),
                 server_id: "commerce-srv".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({ "sku": "merchant-result-pro" }),
                 dpop_proof: None,
                 execution_nonce: None,

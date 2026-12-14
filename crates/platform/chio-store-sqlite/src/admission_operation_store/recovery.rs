@@ -22,8 +22,9 @@ impl SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(fence))?;
         schema::authority_validation_time(&transaction, now, &self.serving_owner)?;
-        let stored = load_by_operation_id_tx(&transaction, operation_id)?
-            .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let stored =
+            load_by_operation_id_tx(&transaction, operation_id, self.original_authorities())?
+                .ok_or(AdmissionOperationStoreError::NotFound)?;
         verify_latest_commit(&transaction, &stored)?;
         let status = status::load(&transaction, &stored.operation)?;
         transaction.commit().map_err(sqlite_error)?;
@@ -150,8 +151,12 @@ fn verify_snapshot(
     now: u64,
 ) -> Result<StoredOperation, AdmissionOperationStoreError> {
     schema::authority_validation_time(transaction, now, owner)?;
-    let stored = load_by_operation_id_tx(transaction, operation.binding().operation_id())?
-        .ok_or(AdmissionOperationStoreError::NotFound)?;
+    let stored = load_by_operation_id_tx(
+        transaction,
+        operation.binding().operation_id(),
+        owner.original_authorities(),
+    )?
+    .ok_or(AdmissionOperationStoreError::NotFound)?;
     verify_latest_commit(transaction, &stored)?;
     if &stored.operation != operation {
         return Err(AdmissionOperationStoreError::Fenced);

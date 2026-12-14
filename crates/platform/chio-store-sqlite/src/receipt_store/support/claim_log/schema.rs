@@ -127,8 +127,13 @@ pub(crate) fn verify_receipt_cost_projection(
 
 pub(crate) fn audit_receipt_cost_projection(
     connection: &Connection,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
-    reconcile_receipt_cost_projection(connection, "persisted tool receipt cost projection")
+    reconcile_receipt_cost_projection(
+        connection,
+        "persisted tool receipt cost projection",
+        trusted,
+    )
 }
 
 pub(crate) fn install_archive_receipt_cost_indexes(
@@ -248,33 +253,38 @@ fn receipt_cost_schema_error() -> ReceiptStoreError {
 fn reconcile_receipt_cost_projection(
     connection: &Connection,
     context: &str,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
-    let mut previous_seq = 0_i64;
-    loop {
-        let row = connection
-            .query_row(
-                "SELECT seq, raw_json, cost_currency, cost_charged_be, attempted_cost_be \
-                 FROM chio_tool_receipts WHERE seq > ?1 ORDER BY seq ASC LIMIT 1",
-                [previous_seq],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<Vec<u8>>>(3)?,
-                        row.get::<_, Option<Vec<u8>>>(4)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((seq, raw_json, currency, charged, attempted)) = row else {
-            break;
-        };
-        let receipt = decode_verified_chio_receipt(
+    // One statement pins the entire audit to a single read snapshot. Do not
+    // filter by signer or sequence: an invalid row must fail the whole audit.
+    let mut statement = connection.prepare(
+        "SELECT seq, receipt_id, kernel_key_id, tenant_id, raw_json, \
+                cost_currency, cost_charged_be, attempted_cost_be \
+         FROM chio_tool_receipts ORDER BY seq ASC",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let seq = row.get::<_, i64>(0)?;
+        let stored_id = row.get::<_, String>(1)?;
+        let indexed_signer = row.get::<_, String>(2)?;
+        let tenant_id = row.get::<_, Option<String>>(3)?;
+        let raw_json = row.get::<_, String>(4)?;
+        let receipt = decode_indexed_chio_receipt(
             &raw_json,
             context,
             Some(sqlite_positive_u64(seq, "tool receipt source_seq")?),
+            &stored_id,
+            &indexed_signer,
+            trusted,
         )?;
+        if receipt.tenant_id != tenant_id {
+            return Err(
+                chio_kernel::receipt_query::ReceiptReadError::TenantProjectionMismatch.into(),
+            );
+        }
+        let currency = row.get::<_, Option<String>>(5)?;
+        let charged = row.get::<_, Option<Vec<u8>>>(6)?;
+        let attempted = row.get::<_, Option<Vec<u8>>>(7)?;
         let expected = receipt_cost_projection(&receipt)?;
         if currency != expected.currency
             || charged != expected.charged
@@ -285,7 +295,6 @@ fn reconcile_receipt_cost_projection(
                 receipt.id
             )));
         }
-        previous_seq = seq;
     }
     Ok(())
 }

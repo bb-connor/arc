@@ -16,30 +16,22 @@ name = "chio_kernel_browser"
 # the non-wasm-gated helpers and so `cargo doc` works.
 crate-type = ["cdylib", "rlib"]
 
-# Browser bindings.
-#
-# This crate is the wasm-bindgen facade over `chio-kernel-core`. It imports
-# every portable surface (`evaluate`, `sign_receipt`, `verify_capability`,
-# `passport_verify::verify_passport`) with `default-features = false` so the
-# core builds against `no_std + alloc` and cross-compiles to
-# `wasm32-unknown-unknown` without dragging the hosted `std` runtime into the
-# bundle.
-#
-# Platform adapters live here:
-#
-# - `BrowserClock` implements `chio_kernel_core::Clock` via `js_sys::Date::now()`.
-# - `WebCryptoRng` implements `chio_core_types::rng::Rng` via
-#   `web_sys::Crypto::get_random_values_with_u8_array` for CSPRNG-quality
-#   entropy (receipt signing seeds, DPoP nonces, etc.).
-#
-# The `#[wasm_bindgen]` entry points accept serde-JSON strings so the same
-# canonical `ToolCallRequest` / `Verdict` / `CapabilityToken` / `ChioReceipt`
-# shapes flow across the wasm boundary unchanged.
+# The browser uses the portable kernel with instance-scoped trust and replay state.
+# Web Crypto supplies randomness on wasm. Signing accepts caller-owned bytes.
 [dependencies]
 chio-kernel-core = { version = "=0.1.0", path = "../chio-kernel-core", default-features = false }
 chio-core-types = { version = "=0.1.0", path = "../../core/chio-core-types", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 serde_json = { version = "1", default-features = false, features = ["alloc", "raw_value"] }
+
+zeroize = { version = "1.8", default-features = false }
+
+# Host integration tests exercise the same public API against real platform time.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+chio-security-types = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+base64ct = { workspace = true, features = ["alloc"] }
 
 # Browser-target dependencies. Gated on `cfg(target_arch = "wasm32")` so
 # `cargo build` / `cargo test` on the host does not pull the wasm-bindgen

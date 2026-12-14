@@ -81,6 +81,7 @@ struct Route {
     fixture: Fixture,
     binding: GovernedApprovalAuthorityBindingV1,
     signer: Keypair,
+    approver: ApprovalSubject,
     kernel: ChioKernel,
     calls: Arc<AtomicUsize>,
     legacy: Arc<AtomicUsize>,
@@ -90,8 +91,10 @@ impl Route {
         let fixture = fixture();
         let binding = install(&fixture)?;
         let signer = Keypair::generate();
+        let approver = ApprovalSubject::new()?;
         let mut kernel = kernel_recovery::kernel_with_signer(&fixture, signer.clone())?;
-        kernel.set_governed_approval_policy(APPROVAL_TENANT.into(), vec![signer.public_key()])?;
+        kernel
+            .set_governed_approval_policy(APPROVAL_TENANT.into(), vec![approver.pinned.clone()])?;
         kernel.set_operation_owned_governed_approval_authority(binding.clone())?;
         let calls = Arc::new(AtomicUsize::new(0));
         let legacy = Arc::new(AtomicUsize::new(0));
@@ -101,6 +104,7 @@ impl Route {
             fixture,
             binding,
             signer,
+            approver,
             kernel,
             calls,
             legacy,
@@ -152,22 +156,15 @@ impl Route {
             self.kernel.policy_hash(),
             APPROVAL_TENANT,
         )?;
-        let token = GovernedApprovalToken::sign(
-            GovernedApprovalTokenBody {
-                id: format!("approval-{id}"),
-                approver: self.signer.public_key(),
-                subject: capability.subject.clone(),
-                governed_intent_hash: intent.binding_hash()?,
-                request_id: id.into(),
-                threshold_proposal_hash: None,
-                issued_at: now_ms() / 1000 - 1,
-                expires_at: now_ms() / 1000 + 120,
-                decision: GovernedApprovalDecision::Approved,
-            },
-            &self.signer,
-        )?;
+        let subject = agent.public_key().id();
+        assert_eq!(capability.subject, subject);
+        assert_ne!(capability.issuer, self.approver.pinned.id());
+        assert_ne!(subject, self.approver.pinned.id());
+        let token = self
+            .approver
+            .approve(id, subject, &intent, now_ms() / 1000 + 120)?;
         Ok(serde_json::from_value(serde_json::json!({
-            "request_id": id, "capability": capability, "agent_id": agent.public_key().to_hex(),
+            "request_id": id, "capability": capability, "agent_id": subject.to_hex(),
             "server_id": "approval-server", "tool_name": "tool", "arguments": arguments,
             "governed_intent": intent, "approval_token": token,
         }))?)
@@ -198,8 +195,10 @@ impl Route {
             _clock: None,
         };
         let mut kernel = kernel_recovery::kernel_with_signer(&fixture, self.signer.clone())?;
-        kernel
-            .set_governed_approval_policy(APPROVAL_TENANT.into(), vec![self.signer.public_key()])?;
+        kernel.set_governed_approval_policy(
+            APPROVAL_TENANT.into(),
+            vec![self.approver.pinned.clone()],
+        )?;
         kernel.set_operation_owned_governed_approval_authority(self.binding.clone())?;
         kernel.set_governed_approval_replay_store(Box::new(RefuseLegacy(self.legacy.clone())));
         kernel.register_tool_server(Box::new(Server(self.calls.clone())));
@@ -207,6 +206,7 @@ impl Route {
             fixture,
             binding: self.binding,
             signer: self.signer,
+            approver: self.approver,
             kernel,
             calls: self.calls,
             legacy: self.legacy,
@@ -254,7 +254,9 @@ fn normal_approval_dispatch_claims_before_budget_without_legacy_consumption() ->
     assert!(
         history[0].intent.credential()
             == &GovernedApprovalCredentialV1::from_token(
-                request.approval_token.as_ref().ok_or("token")?
+                request.approval_token.as_ref().ok_or("token")?,
+                &route.approver.pinned.id(),
+                &route.approver.keys,
             )?
     );
     let (claim_sequence, budget_sequence): (i64, i64) = route.fixture.store.connection()?.query_row(
@@ -274,12 +276,14 @@ fn invalid_signed_approval_does_not_acquire_claim_or_budget() -> AnchoredTestRes
         let mut request = route.request(invalid, &[1])?;
         let token = request.approval_token.take().ok_or("token")?;
         let mut body = token.body();
-        let signer = if invalid == "issuer" {
-            Keypair::generate()
+        let foreign;
+        let approver = if invalid == "issuer" {
+            foreign = ApprovalSubject::new()?;
+            &foreign
         } else {
-            route.signer.clone()
+            &route.approver
         };
-        body.approver = signer.public_key();
+        body.approver = approver.pinned.id();
         if invalid == "request" {
             body.request_id = "other-request".into();
         }
@@ -287,7 +291,8 @@ fn invalid_signed_approval_does_not_acquire_claim_or_budget() -> AnchoredTestRes
             body.issued_at = now_ms() / 1000 - 10;
             body.expires_at = now_ms() / 1000 - 1;
         }
-        let mut token = GovernedApprovalToken::sign(body, &signer)?;
+        let mut token = GovernedApprovalToken::sign(body, &approver.signer)?;
+        assert!(token.verify_signature(&approver.pinned.id(), &approver.keys)?);
         if invalid == "signature" {
             token.request_id.push_str("-unsigned");
         }

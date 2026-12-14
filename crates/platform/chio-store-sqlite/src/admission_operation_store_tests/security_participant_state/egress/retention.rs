@@ -85,9 +85,14 @@ struct Finished {
 }
 
 /// One complete native egress invocation preceded by the maintenance tick.
-fn invoke(fixture: &Fixture, name: &str, generation: Option<u64>) -> AnchoredTestResult<Finished> {
+fn invoke(
+    fixture: &Fixture,
+    originals: &AnchoredOriginals,
+    name: &str,
+    generation: Option<u64>,
+) -> AnchoredTestResult<Finished> {
     maintenance_tick(fixture)?;
-    let pending = pending(fixture, name, generation)?;
+    let pending = pending_anchored(fixture, originals, name, generation)?;
     let fence = pending.acquire(fixture)?;
     let commitment = commitment(&fence)?;
     let committed = pending.commit(fixture, &commitment)?;
@@ -102,23 +107,28 @@ fn invoke(fixture: &Fixture, name: &str, generation: Option<u64>) -> AnchoredTes
 #[test]
 fn automatic_maintenance_keeps_sustained_native_calls_within_current_row_budget(
 ) -> AnchoredTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let imported = identities(&fixture)?;
     assert!(!imported.is_empty());
-    let mut first = invoke(&fixture, "retention-0", None)?;
+    let mut first = invoke(&fixture, &originals, "retention-0", None)?;
     let mut generation = first.fence.context_generation;
     let budget = native_rows(&fixture)? + MARGIN;
     native::with_test_current_rows(budget, || -> AnchoredTestResult {
         for index in 1..=INVOCATIONS {
-            let finished = invoke(&fixture, &format!("retention-{index}"), Some(generation))
-                .map_err(|error| {
-                    format!("native invocation {index} under a {budget}-row budget: {error}")
-                })?;
+            let finished = invoke(
+                &fixture,
+                &originals,
+                &format!("retention-{index}"),
+                Some(generation),
+            )
+            .map_err(|error| {
+                format!("native invocation {index} under a {budget}-row budget: {error}")
+            })?;
             generation = finished.fence.context_generation;
             // A sustained call finishes, releasing its reserved completion rows;
             // only the first stays open for the retry checks below.
-            compensation::compensate(&fixture, &finished.pending)?;
+            compensation::compensate(&fixture, &originals, &finished.pending)?;
             assert!(native_rows(&fixture)? <= budget);
         }
         // No operator call: the per-evaluation tick sealed every segment.
@@ -140,19 +150,19 @@ fn automatic_maintenance_keeps_sustained_native_calls_within_current_row_budget(
     })?;
     // Imported identities are never compacted.
     assert!(imported.is_subset(&identities(&fixture)?));
-    let fixture = reopen(fixture)?;
+    let fixture = reopen_with_originals(fixture, &originals)?;
     {
         let connection = fixture.store.connection()?;
-        native::verify_all(&connection)?;
-        native::verify_coverage(&connection)?;
+        native::verify_all(&connection, fixture.store.original_authorities())?;
+        native::verify_coverage(&connection, fixture.store.original_authorities())?;
     }
     fixture.store.checkpoint_security_participant_history(
         &initialization(&fixture)?,
         &fixture.fence,
         now_ms(),
     )?;
-    let fixture = reopen(fixture)?;
-    invoke(&fixture, "retention-reopened", Some(generation))?;
+    let fixture = reopen_with_originals(fixture, &originals)?;
+    invoke(&fixture, &originals, "retention-reopened", Some(generation))?;
     assert!(imported.is_subset(&identities(&fixture)?));
     Ok(())
 }
@@ -161,9 +171,11 @@ fn automatic_maintenance_keeps_sustained_native_calls_within_current_row_budget(
 fn live_pending_fences_beyond_current_row_budget_remain_refused() -> AnchoredTestResult {
     // Room for a few live operations, each holding eight reserved completion rows.
     const LIVE_MARGIN: u64 = 40;
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let initialized = hydrate(&fixture, &imported(&fixture, "source")?)?;
-    let mut generation = invoke(&fixture, "live-0", None)?.fence.context_generation;
+    let mut generation = invoke(&fixture, &originals, "live-0", None)?
+        .fence
+        .context_generation;
     fixture.store.checkpoint_security_participant_history(
         &initialized,
         &fixture.fence,
@@ -180,7 +192,12 @@ fn live_pending_fences_beyond_current_row_budget_remain_refused() -> AnchoredTes
                 now_ms(),
             )?;
             let index = live.len() + 1;
-            let pending = match pending(&fixture, &format!("live-{index}"), Some(generation)) {
+            let pending = match pending_anchored(
+                &fixture,
+                &originals,
+                &format!("live-{index}"),
+                Some(generation),
+            ) {
                 Ok(pending) => pending,
                 Err(error) => break error,
             };
@@ -212,7 +229,7 @@ fn live_pending_fences_beyond_current_row_budget_remain_refused() -> AnchoredTes
             assert!(pending, "maintenance released live custody");
         }
         drop(connection);
-        let retry = pending(&fixture, "live-retry", Some(generation))
+        let retry = pending_anchored(&fixture, &originals, "live-retry", Some(generation))
             .and_then(|pending| pending.acquire(&fixture));
         assert!(
             retry
@@ -266,7 +283,10 @@ fn expired_pending_fence_compacts_and_cannot_be_committed() -> AnchoredTestResul
         .is_err_and(|error| error.to_string().contains("store.invalid_data")));
     assert_eq!(counts(&fixture)?, before);
     let fixture = reopen(fixture)?;
-    native::verify_all(&*fixture.store.connection()?)?;
+    native::verify_all(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -342,9 +362,9 @@ fn compacted_join_identity_keeps_replay_refusal_and_recorded_retry() -> Anchored
 #[test]
 fn failure_after_compaction_restores_rows_anchor_and_denying_callbacks() -> AnchoredTestResult {
     let _reset = ResetCutpoint;
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let initialized = hydrate(&fixture, &imported(&fixture, "source")?)?;
-    let finished = invoke(&fixture, "rollback", None)?;
+    let finished = invoke(&fixture, &originals, "rollback", None)?;
     let rows = identities(&fixture)?;
     let anchor: (i64, String) = fixture.store.connection()?.query_row(
         "SELECT head_sequence, head_chain_digest FROM authority_global_commit_meta WHERE singleton = 1",
@@ -398,8 +418,11 @@ fn failure_after_compaction_restores_rows_anchor_and_denying_callbacks() -> Anch
         finished.fence.key.tenant_id.as_str().into(),
         finished.fence.fence_id.as_str().into(),
     )));
-    let fixture = reopen(fixture)?;
-    native::verify_all(&*fixture.store.connection()?)?;
+    let fixture = reopen_with_originals(fixture, &originals)?;
+    native::verify_all(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -431,7 +454,7 @@ const LIVE_FENCES: u64 = 10;
 fn expiry_under_a_sealed_full_head_is_recovered_by_either_maintenance_path() -> AnchoredTestResult {
     for automatic in [true, false] {
         let _start = chio_test_support::clock::scope_unix_secs(now_ms().div_ceil(1_000));
-        let fixture = fixture();
+        let (fixture, originals) = anchored_fixture()?;
         let initialized = hydrate(&fixture, &imported(&fixture, "source")?)?;
         let maintain = |fixture: &Fixture| -> AnchoredTestResult<Option<AdmissionDigest>> {
             if automatic {
@@ -450,13 +473,18 @@ fn expiry_under_a_sealed_full_head_is_recovered_by_either_maintenance_path() -> 
                 ))
             }
         };
-        let first = invoke(&fixture, "sealed-0", None)?;
+        let first = invoke(&fixture, &originals, "sealed-0", None)?;
         let mut generation = first.fence.context_generation;
         let mut live = Vec::new();
         // Their release must cover the next invocation's join and fence rows
         // and its eight reserved completion rows.
         for index in 1..=LIVE_FENCES {
-            let pending = pending(&fixture, &format!("sealed-{index}"), Some(generation))?;
+            let pending = pending_anchored(
+                &fixture,
+                &originals,
+                &format!("sealed-{index}"),
+                Some(generation),
+            )?;
             generation = pending.plan.expected_context_generation;
             let fence = pending.acquire(&fixture)?;
             live.push((pending, fence));
@@ -470,7 +498,8 @@ fn expiry_under_a_sealed_full_head_is_recovered_by_either_maintenance_path() -> 
         native::with_test_current_rows(full, || -> AnchoredTestResult {
             // The sealed head is full: a new command is refused before any event.
             let journal = journals(&fixture)?;
-            let refused = pending(&fixture, "sealed-refused", Some(generation));
+            let refused =
+                pending_anchored(&fixture, &originals, "sealed-refused", Some(generation));
             assert!(
                 refused
                     .as_ref()
@@ -537,15 +566,18 @@ fn expiry_under_a_sealed_full_head_is_recovered_by_either_maintenance_path() -> 
             assert_eq!(journals(&fixture)?, journal);
             // The expired operations can never commit; they finish and release
             // their reserved rows. Recovered capacity admits the next invocation.
-            compensation::compensate(&fixture, &first.pending)?;
+            compensation::compensate(&fixture, &originals, &first.pending)?;
             for (pending, _) in &live {
-                compensation::compensate(&fixture, pending)?;
+                compensation::compensate(&fixture, &originals, pending)?;
             }
-            invoke(&fixture, "sealed-recovered", Some(generation))?;
+            invoke(&fixture, &originals, "sealed-recovered", Some(generation))?;
             Ok(())
         })?;
-        let fixture = reopen(fixture)?;
-        native::verify_all(&*fixture.store.connection()?)?;
+        let fixture = reopen_with_originals(fixture, &originals)?;
+        native::verify_all(
+            &*fixture.store.connection()?,
+            fixture.store.original_authorities(),
+        )?;
     }
     Ok(())
 }
@@ -578,14 +610,19 @@ fn sealed_records(fixture: &Fixture) -> AnchoredTestResult<Vec<(i64, bool, u64)>
 /// and length, is still refused at verification.
 #[test]
 fn superseded_delta_added_row_substitution_is_refused() -> AnchoredTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let mut generation = None;
     let mut superseded = None;
     for index in 0..INVOCATIONS {
-        let finished = invoke(&fixture, &format!("superseded-{index}"), generation)?;
+        let finished = invoke(
+            &fixture,
+            &originals,
+            &format!("superseded-{index}"),
+            generation,
+        )?;
         generation = Some(finished.fence.context_generation);
-        compensation::compensate(&fixture, &finished.pending)?;
+        compensation::compensate(&fixture, &originals, &finished.pending)?;
         let records = sealed_records(&fixture)?;
         superseded = records.iter().find_map(|(sequence, delta, added)| {
             (*delta
@@ -629,7 +666,7 @@ fn superseded_delta_added_row_substitution_is_refused() -> AnchoredTestResult {
         );
     }
     // Opening the store runs the same archive validation.
-    let error = reopen(fixture)
+    let error = reopen_with_originals(fixture, &originals)
         .err()
         .ok_or("a substituted delta row must refuse the reopen")?;
     assert!(

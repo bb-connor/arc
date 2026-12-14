@@ -10,6 +10,7 @@ use chio_kernel::admission_operation::runtime_participant::{
     RuntimeParticipantAuthorityBindingV1, RuntimeParticipantClaimHistoryV1,
     RuntimeParticipantClaimIntentV1, RuntimeParticipantClaimReferenceV1,
 };
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 use chio_kernel::dpop::authority::DpopReplayAuthority;
 
 mod native_security;
@@ -435,21 +436,22 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let result = load_by_operation_id_tx(&transaction, operation_id)?
-            .map(|stored| {
-                stored.verify_decision_time(trusted_now_unix_ms)?;
-                if stored.operation.dispatch_commit().is_some() {
-                    crate::budget_store::verify_nonce_budget_phase_tx(
-                        &transaction,
-                        &stored.operation,
-                        crate::budget_store::NonceBudgetPhase::Captured,
-                    )
-                    .map_err(|error| invariant(error.to_string()))?;
-                }
-                caller_dispatch_context::load(&transaction, &stored.operation)
-            })
-            .transpose()?
-            .flatten();
+        let result =
+            load_by_operation_id_tx(&transaction, operation_id, self.original_authorities())?
+                .map(|stored| {
+                    stored.verify_decision_time(trusted_now_unix_ms)?;
+                    if stored.operation.dispatch_commit().is_some() {
+                        crate::budget_store::verify_nonce_budget_phase_tx(
+                            &transaction,
+                            &stored.operation,
+                            crate::budget_store::NonceBudgetPhase::Captured,
+                        )
+                        .map_err(|error| invariant(error.to_string()))?;
+                    }
+                    caller_dispatch_context::load(&transaction, &stored.operation)
+                })
+                .transpose()?
+                .flatten();
         transaction.commit().map_err(sqlite_error)?;
         Ok(result)
     }
@@ -490,13 +492,14 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let recovery = load_by_operation_id_tx(&transaction, operation_id)?
-            .map(|stored| {
-                stored.verify_decision_time(trusted_now_unix_ms)?;
-                nonce_preflight::load_recovery(&transaction, &stored.operation)
-            })
-            .transpose()?
-            .flatten();
+        let recovery =
+            load_by_operation_id_tx(&transaction, operation_id, self.original_authorities())?
+                .map(|stored| {
+                    stored.verify_decision_time(trusted_now_unix_ms)?;
+                    nonce_preflight::load_recovery(&transaction, &stored.operation)
+                })
+                .transpose()?
+                .flatten();
         transaction.commit().map_err(sqlite_error)?;
         Ok(recovery)
     }
@@ -523,12 +526,13 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let stored = load_by_operation_id_tx(&transaction, operation_id)?;
+        let authorities = self.original_authorities();
+        let stored = load_by_operation_id_tx(&transaction, operation_id, authorities)?;
         let issuance = stored
             .map(|stored| {
                 stored.verify_decision_time(trusted_now_unix_ms)?;
-                execution_nonce::verify_reservation(&transaction, &stored.operation)?;
-                execution_nonce::issuance::verify(&transaction, &stored.operation)
+                execution_nonce::verify_reservation(&transaction, &stored.operation, authorities)?;
+                execution_nonce::issuance::verify(&transaction, &stored.operation, authorities)
             })
             .transpose()?
             .flatten();
@@ -566,11 +570,12 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let stored = load_by_operation_id_tx(&transaction, operation_id)?;
+        let authorities = self.original_authorities();
+        let stored = load_by_operation_id_tx(&transaction, operation_id, authorities)?;
         let reservation = stored
             .map(|stored| {
                 stored.verify_decision_time(trusted_now_unix_ms)?;
-                execution_nonce::verify_reservation(&transaction, &stored.operation)
+                execution_nonce::verify_reservation(&transaction, &stored.operation, authorities)
             })
             .transpose()?
             .flatten();
@@ -643,7 +648,9 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let Some(stored) = load_by_operation_id_tx(&transaction, operation_id)? else {
+        let Some(stored) =
+            load_by_operation_id_tx(&transaction, operation_id, self.original_authorities())?
+        else {
             transaction.commit().map_err(sqlite_error)?;
             return Ok(None);
         };
@@ -661,7 +668,8 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         let mut connection = self.connection()?;
         let transaction = self.begin_read(&mut connection)?;
         let operation =
-            load_by_operation_id_tx(&transaction, operation_id)?.map(|row| row.operation);
+            load_by_operation_id_tx(&transaction, operation_id, self.original_authorities())?
+                .map(|row| row.operation);
         transaction.commit().map_err(sqlite_error)?;
         Ok(operation)
     }
@@ -672,7 +680,9 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
     ) -> Result<Option<AdmissionOperationV1>, AdmissionOperationStoreError> {
         let mut connection = self.connection()?;
         let transaction = self.begin_read(&mut connection)?;
-        let operation = load_by_replay_key_tx(&transaction, replay_key)?.map(|row| row.operation);
+        let operation =
+            load_by_replay_key_tx(&transaction, replay_key, self.original_authorities())?
+                .map(|row| row.operation);
         transaction.commit().map_err(sqlite_error)?;
         Ok(operation)
     }
@@ -686,7 +696,8 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         let mut connection = self.connection()?;
         let transaction = self.begin_write(&mut connection, Some(fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let result = self.apply_in_transaction(&transaction, command, trusted_now_unix_ms)?;
+        let (result, _approval_fence) =
+            self.apply_in_transaction(&transaction, command, trusted_now_unix_ms)?;
         if matches!(result, AdmissionCommandResult::Idempotent(_)) {
             transaction.commit().map_err(sqlite_error)?;
             return Ok(result);
@@ -723,8 +734,9 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         if validation_time >= expires_at_unix_ms {
             return Err(AdmissionOperationError::LeaseExpired.into());
         }
-        let stored = load_by_operation_id_tx(&transaction, operation_id)?
-            .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let stored =
+            load_by_operation_id_tx(&transaction, operation_id, self.original_authorities())?
+                .ok_or(AdmissionOperationStoreError::NotFound)?;
         match self.claim_in_transaction(&transaction, &stored, request, trusted_now_unix_ms)? {
             ClaimWrite::Active(active) => {
                 transaction.commit().map_err(sqlite_error)?;
@@ -752,13 +764,18 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         let mut connection = self.connection()?;
         let transaction = self.begin_write(&mut connection, Some(request.fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let stored = load_by_operation_id_tx(&transaction, request.operation_id)?
-            .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let stored = load_by_operation_id_tx(
+            &transaction,
+            request.operation_id,
+            self.original_authorities(),
+        )?
+        .ok_or(AdmissionOperationStoreError::NotFound)?;
         let claim =
             self.claim_in_transaction(&transaction, &stored, request, trusted_now_unix_ms)?;
         let claim_written = matches!(claim, ClaimWrite::Written(_));
         let command = command(&stored.operation, claim.into_claim())?;
-        let result = self.apply_in_transaction(&transaction, &command, trusted_now_unix_ms)?;
+        let (result, _approval_fence) =
+            self.apply_in_transaction(&transaction, &command, trusted_now_unix_ms)?;
         if !claim_written && matches!(result, AdmissionCommandResult::Idempotent(_)) {
             transaction.commit().map_err(sqlite_error)?;
             return Ok(result);
@@ -778,8 +795,12 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         let mut connection = self.connection()?;
         let transaction = self.begin_write(&mut connection, Some(current_store_fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let stored = load_by_operation_id_tx(&transaction, claim.operation_id())?
-            .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let stored = load_by_operation_id_tx(
+            &transaction,
+            claim.operation_id(),
+            self.original_authorities(),
+        )?
+        .ok_or(AdmissionOperationStoreError::NotFound)?;
         if stored.operation != *operation {
             return Err(AdmissionOperationStoreError::Fenced);
         }
@@ -849,7 +870,7 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
     ) -> Result<Option<AdmissionTerminalReplay>, AdmissionOperationStoreError> {
         let mut connection = self.connection()?;
         let transaction = self.begin_read(&mut connection)?;
-        let replay = load_by_replay_key_tx(&transaction, replay_key)?
+        let replay = load_by_replay_key_tx(&transaction, replay_key, self.original_authorities())?
             .and_then(|stored| stored.operation.terminal_replay().cloned());
         transaction.commit().map_err(sqlite_error)?;
         Ok(replay)
@@ -885,8 +906,12 @@ pub(crate) fn claim_lease_tx(
     lease: &mut ClaimedLease<'_>,
 ) -> Result<AdmissionRecoveryLease, AdmissionOperationStoreError> {
     validate_claim_request(&request, trusted_now_unix_ms)?;
-    let stored = load_by_operation_id_tx(transaction, request.operation_id)?
-        .ok_or(AdmissionOperationStoreError::NotFound)?;
+    let stored = load_by_operation_id_tx(
+        transaction,
+        request.operation_id,
+        owner.original_authorities(),
+    )?
+    .ok_or(AdmissionOperationStoreError::NotFound)?;
     let claim =
         claim_recovery_tx(transaction, owner, &stored, request, trusted_now_unix_ms)?.into_claim();
     lease(&stored.operation, claim)
@@ -1067,11 +1092,22 @@ impl SqliteAdmissionOperationStore {
         transaction: &Transaction<'_>,
         command: &AdmissionOperationCommand,
         trusted_now_unix_ms: u64,
-    ) -> Result<AdmissionCommandResult, AdmissionOperationStoreError> {
+    ) -> Result<
+        (
+            AdmissionCommandResult,
+            Option<chio_kernel::admission_operation::OriginalThresholdAuthority>,
+        ),
+        AdmissionOperationStoreError,
+    > {
         let fence = command.recovery_lease().store_fence();
-        let stored = load_by_operation_id_tx(transaction, command.operation_id())?
-            .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let stored = load_by_operation_id_tx(
+            transaction,
+            command.operation_id(),
+            self.original_authorities(),
+        )?
+        .ok_or(AdmissionOperationStoreError::NotFound)?;
         execution_nonce::qualify_generic_command(&stored.operation, command)?;
+        threshold_approval::qualify_generic(&stored.operation, command)?;
         if command.attachments().iter().any(|attachment| {
             matches!(
                 attachment,
@@ -1112,7 +1148,7 @@ impl SqliteAdmissionOperationStore {
             .operation
             .apply_command(command, trusted_now_unix_ms)?;
         let AdmissionCommandResult::Applied(updated) = result else {
-            return Ok(result);
+            return Ok((result, None));
         };
         if updated.dispatch_commit().is_some() {
             security_dispatch::verify_native_security_dispatch_tx(transaction, &updated)?;
@@ -1128,6 +1164,13 @@ impl SqliteAdmissionOperationStore {
         dpop_claim::verify_transition_tx(
             transaction,
             &stored.operation,
+            &updated,
+            trusted_now_unix_ms,
+            &self.serving_owner,
+        )?;
+        let approval_fence = threshold_approval::authorize_advance(
+            transaction,
+            &stored,
             &updated,
             trusted_now_unix_ms,
             &self.serving_owner,
@@ -1168,7 +1211,7 @@ impl SqliteAdmissionOperationStore {
         )?;
         governed_approval_claim::verify_stored_operation(transaction, &updated)?;
         dpop_claim::verify_stored_operation(transaction, &updated)?;
-        Ok(AdmissionCommandResult::Applied(updated))
+        Ok((AdmissionCommandResult::Applied(updated), approval_fence))
     }
 }
 
@@ -1180,6 +1223,7 @@ pub(super) fn waits_for_live_nonce(
     transaction: &rusqlite::Transaction<'_>,
     operation: &AdmissionOperationV1,
     now_unix_ms: u64,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<bool, AdmissionOperationStoreError> {
     let nonce = match operation.state() {
         AdmissionOperationState::Prepared
@@ -1188,14 +1232,14 @@ pub(super) fn waits_for_live_nonce(
                 .participant_requirements()
                 .execution_nonce =>
         {
-            execution_nonce::issuance::verify(transaction, operation)?
+            execution_nonce::issuance::verify(transaction, operation, authorities)?
         }
         AdmissionOperationState::ReadyToDispatch
             if operation
                 .provider_attempt()
                 .is_some_and(|attempt| attempt.is_caller_report()) =>
         {
-            execution_nonce::verify_reservation(transaction, operation)?
+            execution_nonce::verify_reservation(transaction, operation, authorities)?
         }
         _ => None,
     };

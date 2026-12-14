@@ -291,7 +291,9 @@ pub(crate) fn parse_checkpoint_signed_columns(
     row: &PersistedCheckpointRow,
 ) -> Result<KernelCheckpoint, ReceiptStoreError> {
     let body: KernelCheckpointBody = serde_json::from_str(&row.statement_json)?;
-    let signature = Signature::from_hex(&row.signature_hex)
+    // The row fields retain their internal names. The body decoder accepts
+    // canonical pk1. text, and the separate signature column uses sig1. text.
+    let signature = Signature::from_text(&row.signature_hex)
         .map_err(|error| ReceiptStoreError::CryptoDecode(error.to_string()))?;
     let checkpoint = KernelCheckpoint { body, signature };
 
@@ -333,18 +335,18 @@ pub(crate) fn parse_checkpoint_signed_columns(
             row.checkpoint_seq, row.issued_at, checkpoint.body.issued_at
         )));
     }
-    if checkpoint.signature.to_hex() != row.signature_hex {
+    if checkpoint.signature.to_text() != row.signature_hex {
         return Err(ReceiptStoreError::Conflict(format!(
             "checkpoint {} signature column does not match parsed signature",
             row.checkpoint_seq
         )));
     }
-    if checkpoint.body.kernel_key.to_hex() != row.kernel_key_hex {
+    if checkpoint.body.kernel_key.to_text() != row.kernel_key_hex {
         return Err(ReceiptStoreError::Conflict(format!(
             "checkpoint {} kernel_key column {} does not match signed body {}",
             row.checkpoint_seq,
             row.kernel_key_hex,
-            checkpoint.body.kernel_key.to_hex()
+            checkpoint.body.kernel_key.to_text()
         )));
     }
 
@@ -360,7 +362,7 @@ pub(crate) fn parse_checkpoint_signed_columns(
 /// and kernel_key as their OWN columns in addition to the signed
 /// `statement_json`, so a column corrupted out of band (immutability trigger
 /// bypassed) while statement_json is untouched must still be caught. Pure O(1)
-/// int/string equality over a single row (no Ed25519 verify), so it is safe on
+/// int/string equality over one row without signature verification is safe on
 /// the incremental hot path. The `signature` column is the
 /// signature OVER the body, not a body field, so each caller checks it
 /// separately. Fail closed on any divergence.
@@ -407,12 +409,12 @@ pub(crate) fn ensure_checkpoint_columns_match_body(
             row.checkpoint_seq, row.issued_at, body.issued_at
         )));
     }
-    if body.kernel_key.to_hex() != row.kernel_key_hex {
+    if body.kernel_key.to_text() != row.kernel_key_hex {
         return Err(ReceiptStoreError::Conflict(format!(
             "checkpoint {} kernel_key column {} does not match signed body {}; run `chio receipt audit`",
             row.checkpoint_seq,
             row.kernel_key_hex,
-            body.kernel_key.to_hex()
+            body.kernel_key.to_text()
         )));
     }
     Ok(())
@@ -420,12 +422,13 @@ pub(crate) fn ensure_checkpoint_columns_match_body(
 
 pub(crate) fn verify_latest_checkpoint_integrity(
     connection: &Connection,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     if load_latest_persisted_checkpoint_row(connection)?.is_none() {
         return Ok(());
     }
-    let watermark = trusted_retention_watermark(connection)?;
-    verify_latest_checkpoint_integrity_with_trusted_watermark(connection, watermark)
+    let watermark = trusted_retention_watermark(connection, trusted)?;
+    verify_latest_checkpoint_integrity_with_trusted_watermark(connection, watermark, trusted)
 }
 
 /// Reuse an archive watermark authenticated on an already pinned connection.
@@ -433,13 +436,15 @@ pub(crate) fn verify_latest_checkpoint_integrity(
 pub(crate) fn verify_latest_checkpoint_integrity_with_trusted_watermark(
     connection: &Connection,
     watermark: u64,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     if load_latest_persisted_checkpoint_row(connection)?.is_none() {
         return Ok(());
     }
     #[cfg(test)]
     CHECKPOINT_CHAIN_READ_VERIFICATIONS.with(|count| count.set(count.get() + 1));
-    verify_checkpoint_chain_integrity_with_frontier_at_watermark(connection, watermark).map(|_| ())
+    verify_checkpoint_chain_integrity_with_frontier_at_watermark(connection, watermark, trusted)
+        .map(|_| ())
 }
 
 /// The archival watermark that may be TRUSTED to skip the live Merkle rebuild
@@ -473,12 +478,13 @@ pub(crate) fn verify_latest_checkpoint_integrity_with_trusted_watermark(
 ///    signer-divergent archive is not proof of archival and withdraws the
 ///    exemption.
 ///
-/// Fail-closed: any condition failing yields 0 (full verification, which then
-/// rejects a truly unarchived prefix because its live rows are gone). Archive
-/// trust performs the deep receipt and checkpoint validation that replaces the
-/// unavailable live-prefix validation.
+/// A missing proof yields 0 and requires full live verification. An explicit
+/// receipt trust refusal propagates to the caller, including the receipt ID.
+/// Archive trust performs the deep receipt and checkpoint validation that
+/// replaces the unavailable live-prefix validation.
 pub(crate) fn trusted_retention_watermark(
     connection: &Connection,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<u64, ReceiptStoreError> {
     let raw = retention_watermark(connection)?.unwrap_or(0);
     if raw == 0 {
@@ -492,7 +498,7 @@ pub(crate) fn trusted_retention_watermark(
     let Ok(mut archive) = rusqlite::Connection::open_with_flags(archive_path, flags) else {
         return Ok(0);
     };
-    if retention_archive_connection_is_trusted(connection, &mut archive, raw)? {
+    if retention_archive_connection_is_trusted(connection, &mut archive, raw, trusted)? {
         Ok(raw)
     } else {
         Ok(0)
@@ -507,6 +513,7 @@ pub(crate) fn retention_archive_connection_is_trusted(
     connection: &Connection,
     archive: &mut Connection,
     raw: u64,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<bool, ReceiptStoreError> {
     if raw == 0 {
         return Ok(false);
@@ -528,7 +535,7 @@ pub(crate) fn retention_archive_connection_is_trusted(
     if live_prefix_present {
         return Ok(false);
     }
-    archive_connection_backs_prefix(connection, archive, raw)
+    archive_connection_backs_prefix(connection, archive, raw, trusted)
 }
 
 /// True only when the archive at `archive_path` holds byte-identical checkpoint
@@ -545,14 +552,14 @@ pub(crate) fn retention_archive_connection_is_trusted(
 /// authentic root with a different key. Each live checkpoint row must match its
 /// archived row exactly, and full claim-log validation against the archive must
 /// verify receipt signatures, signer-key binding, range continuity, and the
-/// Merkle root. Opens the archive read-only on its own connection. Any missing,
-/// unreadable, short, non-contiguous, identity-divergent, signer-divergent, or
-/// root-divergent archive returns false so every caller falls back to full
-/// verification fail-closed.
+/// Merkle root. Opens the archive read-only on its own connection. Receipt
+/// trust refusals propagate. Missing evidence, gaps, identity differences and
+/// root mismatches return false and withdraw the archival exemption.
 pub(crate) fn archive_path_backs_prefix(
     connection: &Connection,
     archive_path: &str,
     watermark: u64,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<bool, ReceiptStoreError> {
     if watermark == 0 {
         return Ok(false);
@@ -562,13 +569,14 @@ pub(crate) fn archive_path_backs_prefix(
     let Ok(mut archive) = rusqlite::Connection::open_with_flags(archive_path, flags) else {
         return Ok(false);
     };
-    archive_connection_backs_prefix(connection, &mut archive, watermark)
+    archive_connection_backs_prefix(connection, &mut archive, watermark, trusted)
 }
 
 fn archive_connection_backs_prefix(
     connection: &Connection,
     archive: &mut Connection,
     watermark: u64,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<bool, ReceiptStoreError> {
     let covered: Vec<PersistedCheckpointRow> = load_all_persisted_checkpoint_rows(connection)?
         .into_iter()
@@ -601,8 +609,10 @@ fn archive_connection_backs_prefix(
         // authenticates every receipt and binds its signer to the checkpoint
         // key before accepting the archived Merkle root.
         let checkpoint = parse_persisted_checkpoint_row(live_row)?;
-        if validate_checkpoint_against_claim_log(&archive_tx, &checkpoint).is_err() {
-            return Ok(false);
+        match validate_checkpoint_against_claim_log(&archive_tx, &checkpoint, trusted) {
+            Ok(()) => {}
+            Err(error @ ReceiptStoreError::ReceiptTrust(_)) => return Err(error),
+            Err(_) => return Ok(false),
         }
     }
     archive_tx.commit()?;
@@ -639,20 +649,23 @@ pub(crate) fn load_checkpoint_chain_leaf_hashes(
 
 pub(crate) fn verify_checkpoint_chain_integrity(
     connection: &Connection,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<Option<KernelCheckpoint>, ReceiptStoreError> {
-    verify_checkpoint_chain_integrity_with_frontier(connection).map(|(latest, _)| latest)
+    verify_checkpoint_chain_integrity_with_frontier(connection, trusted).map(|(latest, _)| latest)
 }
 
 pub(crate) fn verify_checkpoint_chain_integrity_with_frontier(
     connection: &Connection,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(Option<KernelCheckpoint>, CheckpointChainFrontier), ReceiptStoreError> {
-    let watermark = trusted_retention_watermark(connection)?;
-    verify_checkpoint_chain_integrity_with_frontier_at_watermark(connection, watermark)
+    let watermark = trusted_retention_watermark(connection, trusted)?;
+    verify_checkpoint_chain_integrity_with_frontier_at_watermark(connection, watermark, trusted)
 }
 
 fn verify_checkpoint_chain_integrity_with_frontier_at_watermark(
     connection: &Connection,
     watermark: u64,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(Option<KernelCheckpoint>, CheckpointChainFrontier), ReceiptStoreError> {
     let rows = load_all_persisted_checkpoint_rows(connection)?;
     let mut latest = None;
@@ -672,7 +685,7 @@ fn verify_checkpoint_chain_integrity_with_frontier_at_watermark(
                                                                        // contiguously (ADR-0008), no checkpoint range straddles the
                                                                        // watermark, so the exemption is all-or-nothing per checkpoint.
         if checkpoint.body.batch_end_seq > watermark {
-            validate_checkpoint_against_claim_log(connection, &checkpoint)?;
+            validate_checkpoint_against_claim_log(connection, &checkpoint, trusted)?;
         }
         validate_checkpoint_projection_rows(connection, &row, &checkpoint)?;
         let (_, expected_witness, _) = expected_checkpoint_projection_rows(&row, &checkpoint)?;
@@ -731,12 +744,14 @@ fn verify_checkpoint_chain_integrity_with_frontier_at_watermark(
 pub(crate) fn rebuild_checkpoint_frontier(
     connection: &mut Connection,
     head_latest: Option<&KernelCheckpoint>,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<CheckpointChainFrontier, ReceiptStoreError> {
     // Keep checkpoint rows, claim-log evidence, and projection ID sets on one
     // read snapshot. A peer may commit immediately before or after this audit,
     // but cannot appear in only the later projection queries.
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
-    let (persisted_latest, frontier) = verify_checkpoint_chain_integrity_with_frontier(&tx)?;
+    let (persisted_latest, frontier) =
+        verify_checkpoint_chain_integrity_with_frontier(&tx, trusted)?;
     let head_seq = head_latest.map_or(0, |checkpoint| checkpoint.body.checkpoint_seq);
     if frontier.leaf_count() == head_seq && persisted_latest.as_ref() != head_latest {
         return Err(ReceiptStoreError::Conflict(format!(
@@ -759,6 +774,7 @@ pub(crate) fn build_checkpoint_after_frontier_cache_miss(
     head: &mut VerifiedHead,
     signer: &BackgroundCheckpointSigner,
     clock: &crate::store_clock::StoreClock,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(CheckpointChainFrontier, bool), ReceiptStoreError> {
     build_checkpoint_after_frontier_cache_miss_with_hook(
         connection,
@@ -766,6 +782,7 @@ pub(crate) fn build_checkpoint_after_frontier_cache_miss(
         signer,
         clock,
         |_| Ok(()),
+        trusted,
     )
 }
 
@@ -775,11 +792,12 @@ pub(crate) fn build_checkpoint_after_frontier_cache_miss_with_hook(
     signer: &BackgroundCheckpointSigner,
     clock: &crate::store_clock::StoreClock,
     after_audit: impl FnOnce(&rusqlite::Savepoint<'_>) -> Result<(), ReceiptStoreError>,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(CheckpointChainFrontier, bool), ReceiptStoreError> {
     let mut staged_head = head.clone();
     let outcome = checkpoint_guarded_immediate(connection, |tx| {
         let (_persisted_latest, mut frontier) =
-            verify_checkpoint_chain_integrity_with_frontier(tx)?;
+            verify_checkpoint_chain_integrity_with_frontier(tx, trusted)?;
         let head_seq = staged_head.checkpoint_seq();
         if frontier.leaf_count() < head_seq {
             return Err(ReceiptStoreError::Conflict(format!(
@@ -805,7 +823,7 @@ pub(crate) fn build_checkpoint_after_frontier_cache_miss_with_hook(
 
         let mut advanced = false;
         if frontier.leaf_count() > head_seq {
-            catch_up_verified_head_to(tx, &mut staged_head, frontier.leaf_count())?;
+            catch_up_verified_head_to(tx, &mut staged_head, frontier.leaf_count(), trusted)?;
             advanced = true;
         }
         if frontier.leaf_count() != staged_head.checkpoint_seq() {
@@ -839,7 +857,7 @@ pub(crate) fn build_checkpoint_after_frontier_cache_miss_with_hook(
                 ReceiptStoreError::Conflict("checkpoint batch sequence overflow".into())
             })?;
         ensure_claim_log_range_contiguous(tx, start_seq, end_seq, "checkpoint range")?;
-        let receipt_bytes = load_claim_tree_canonical_bytes_range(tx, start_seq, end_seq)?
+        let receipt_bytes = load_claim_tree_canonical_bytes_range(tx, start_seq, end_seq, trusted)?
             .into_iter()
             .map(|(_, bytes)| bytes)
             .collect::<Vec<_>>();
@@ -882,6 +900,7 @@ pub(crate) fn build_checkpoint_after_frontier_cache_miss_with_hook(
             tx,
             staged_head.latest_checkpoint.as_ref(),
             &checkpoint,
+            trusted,
         )?;
         frontier = extend_frontier_with_adopted_checkpoint(&frontier, &adopted)?;
         staged_head.latest_checkpoint = Some(adopted);
@@ -899,9 +918,10 @@ pub(crate) fn insert_background_checkpoint_guarded(
     prior_frontier: &CheckpointChainFrontier,
     checkpoint: &KernelCheckpoint,
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(KernelCheckpoint, CheckpointChainFrontier), ReceiptStoreError> {
     checkpoint_guarded_anchored_immediate(connection, rollback_anchor, |tx| {
-        let adopted = insert_checkpoint_incremental_tx(tx, predecessor, checkpoint)?;
+        let adopted = insert_checkpoint_incremental_tx(tx, predecessor, checkpoint, trusted)?;
         let frontier = extend_frontier_with_adopted_checkpoint(prior_frontier, &adopted)?;
         Ok((adopted, frontier))
     })
@@ -935,6 +955,7 @@ pub(crate) fn advance_verified_checkpoint_chain_frontier(
     cached: Option<&CheckpointChainFrontier>,
     predecessor: Option<&KernelCheckpoint>,
     checkpoint: &KernelCheckpoint,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<CheckpointChainFrontier, ReceiptStoreError> {
     let predecessor_seq = predecessor.map_or(0, |item| item.body.checkpoint_seq);
     let mut frontier = match cached.filter(|item| item.leaf_count() == predecessor_seq) {
@@ -942,7 +963,7 @@ pub(crate) fn advance_verified_checkpoint_chain_frontier(
         None => {
             // A missing cache has no trusted prefix commitment of its own.
             // Prove the persisted chain before deriving the predecessor slice.
-            verify_checkpoint_chain_integrity_with_frontier(connection)?;
+            verify_checkpoint_chain_integrity_with_frontier(connection, trusted)?;
             let chain_leaf_hashes = load_checkpoint_chain_leaf_hashes(connection)?;
             let prefix_len = usize::try_from(predecessor_seq).map_err(|_| {
                 ReceiptStoreError::Conflict(format!(
@@ -1071,8 +1092,29 @@ pub(crate) fn latest_checkpoint_is_chain_connected(
 pub(crate) fn validate_checkpoint_against_claim_log(
     connection: &Connection,
     checkpoint: &KernelCheckpoint,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
-    let rows = load_checkpoint_claim_tree_canonical_bytes_range(connection, checkpoint)?;
+    let rows = load_checkpoint_claim_tree_canonical_bytes_range(connection, checkpoint, trusted)?;
+    validate_checkpoint_claim_rows(checkpoint, rows)
+}
+
+/// Verify a parsed persisted checkpoint against the fixed `archive` attachment
+/// in the retention writer's current transaction. The attached range loader
+/// enforces the transaction and verifies each receipt against `trusted`.
+pub(crate) fn validate_attached_checkpoint_against_claim_log(
+    connection: &Connection,
+    checkpoint: &KernelCheckpoint,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
+) -> Result<(), ReceiptStoreError> {
+    let rows =
+        load_attached_checkpoint_claim_tree_canonical_bytes_range(connection, checkpoint, trusted)?;
+    validate_checkpoint_claim_rows(checkpoint, rows)
+}
+
+fn validate_checkpoint_claim_rows(
+    checkpoint: &KernelCheckpoint,
+    rows: Vec<(u64, Vec<u8>)>,
+) -> Result<(), ReceiptStoreError> {
     let receipt_bytes = rows.into_iter().map(|(_, bytes)| bytes).collect::<Vec<_>>();
     if receipt_bytes.len() != checkpoint.body.tree_size {
         return Err(ReceiptStoreError::Conflict(format!(
@@ -1101,8 +1143,8 @@ pub(crate) fn validate_checkpoint_against_claim_log(
 }
 
 /// Validate a persisted checkpoint against the live claim log, falling back to
-/// its trusted archive proof only when live validation fails and the complete
-/// range is covered by the retention watermark.
+/// its trusted archive proof only for a missing range. Receipt trust refusals
+/// and storage failures propagate without opening an archive.
 ///
 /// The normal live path does not open or scan an archive. A straddling or
 /// unwatermarked range returns the original live-validation error. This helper
@@ -1111,29 +1153,35 @@ pub(crate) fn validate_checkpoint_against_claim_log(
 pub(crate) fn validate_persisted_checkpoint_against_live_or_archived_claim_log(
     connection: &Connection,
     checkpoint: &KernelCheckpoint,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
-    match validate_checkpoint_against_claim_log(connection, checkpoint) {
+    match validate_checkpoint_against_claim_log(connection, checkpoint, trusted) {
         Ok(()) => Ok(()),
-        Err(live_error) => {
-            let watermark = trusted_retention_watermark(connection)?;
-            if checkpoint.body.batch_end_seq <= watermark {
+        Err(live_error @ ReceiptStoreError::Conflict(_)) => {
+            // A gap is a conflict. The trusted watermark proves the entire
+            // prefix is absent from this live snapshot and backed by the
+            // archive, so it cannot excuse a conflict with surviving rows.
+            let watermark = trusted_retention_watermark(connection, trusted)?;
+            if watermark > 0 && checkpoint.body.batch_end_seq <= watermark {
                 Ok(())
             } else {
                 Err(live_error)
             }
         }
+        Err(error) => Err(error),
     }
 }
 
 pub(crate) fn store_kernel_checkpoint_validated_tx(
     tx: &Connection,
     checkpoint: &KernelCheckpoint,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     // Operator / import append re-verification: a manually stored or
     // externally imported checkpoint is a rare, off-hot-path surface.
     // `store_kernel_checkpoint_tx` only parses the LATEST checkpoint as the
     // predecessor, so re-verify the FULL persisted chain before extending it.
-    verify_checkpoint_chain_integrity(tx)?;
+    verify_checkpoint_chain_integrity(tx, trusted)?;
     // An extending checkpoint that carries a chain commitment must commit
     // exactly the persisted chain plus its own leaf. Idempotent re-imports of
     // an existing sequence are byte-compared by `store_kernel_checkpoint_tx`.
@@ -1161,7 +1209,7 @@ pub(crate) fn store_kernel_checkpoint_validated_tx(
             }
         }
     }
-    store_kernel_checkpoint_tx(tx, checkpoint)
+    store_kernel_checkpoint_tx(tx, checkpoint, trusted)
 }
 
 pub(crate) fn create_checkpoint_anchored(
@@ -1170,10 +1218,11 @@ pub(crate) fn create_checkpoint_anchored(
     keypair: &Keypair,
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
     checkpoint_guarded_anchored_immediate(connection, rollback_anchor, |tx| {
         validate_claim_receipt_log_entries_in_transaction(tx)?;
-        create_next_receipt_checkpoint_tx(tx, max_batch, keypair, clock)
+        create_next_receipt_checkpoint_tx(tx, max_batch, keypair, clock, trusted)
     })
 }
 
@@ -1182,10 +1231,12 @@ fn create_next_receipt_checkpoint_tx(
     max_batch: u64,
     keypair: &Keypair,
     clock: &crate::store_clock::StoreClock,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
-    let previous_checkpoint = verify_checkpoint_chain_integrity(connection)?;
+    let previous_checkpoint = verify_checkpoint_chain_integrity(connection, trusted)?;
     let latest_committed_entry_seq = super::latest_claim_log_entry_seq(connection)?;
-    let Some(range) = super::next_checkpoint_range_for_connection(connection, max_batch)? else {
+    let Some(range) = super::next_checkpoint_range_for_connection(connection, max_batch, trusted)?
+    else {
         let latest_checkpointed_entry_seq = previous_checkpoint
             .as_ref()
             .map_or(0, |checkpoint| checkpoint.body.batch_end_seq);
@@ -1200,7 +1251,7 @@ fn create_next_receipt_checkpoint_tx(
     };
 
     let receipt_bytes =
-        load_claim_tree_canonical_bytes_range(connection, range.start_seq, range.end_seq)?
+        load_claim_tree_canonical_bytes_range(connection, range.start_seq, range.end_seq, trusted)?
             .into_iter()
             .map(|(_, bytes)| bytes)
             .collect::<Vec<_>>();
@@ -1234,7 +1285,7 @@ fn create_next_receipt_checkpoint_tx(
         &chain_leaf_hashes,
     )
     .map_err(checkpoint_error_to_receipt_store)?;
-    store_kernel_checkpoint_tx(connection, &checkpoint)?;
+    store_kernel_checkpoint_tx(connection, &checkpoint, trusted)?;
     Ok(ReceiptCheckpointCreateReport {
         created: true,
         checkpoint_seq: Some(checkpoint.body.checkpoint_seq),
@@ -1257,6 +1308,7 @@ pub(crate) fn insert_checkpoint_incremental_tx(
     tx: &Connection,
     predecessor: Option<&KernelCheckpoint>,
     checkpoint: &KernelCheckpoint,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<KernelCheckpoint, ReceiptStoreError> {
     chio_kernel_core::evidence_verify::verify_integrity_embedded_key(checkpoint)
         .map_err(checkpoint_error_to_receipt_store)?;
@@ -1338,11 +1390,15 @@ pub(crate) fn insert_checkpoint_incremental_tx(
                 None => validate_checkpoint_base(&existing_checkpoint)?,
             }
         }
-        validate_persisted_checkpoint_against_live_or_archived_claim_log(tx, &existing_checkpoint)?;
+        validate_persisted_checkpoint_against_live_or_archived_claim_log(
+            tx,
+            &existing_checkpoint,
+            trusted,
+        )?;
         validate_checkpoint_projection_rows(tx, &existing, &existing_checkpoint)?;
         return Ok(existing_checkpoint);
     }
-    validate_checkpoint_against_claim_log(tx, checkpoint)?;
+    validate_checkpoint_against_claim_log(tx, checkpoint, trusted)?;
     let statement_json = serde_json::to_string(&checkpoint.body)?;
     tx.execute(
         r#"
@@ -1359,8 +1415,8 @@ pub(crate) fn insert_checkpoint_incremental_tx(
             checkpoint.body.merkle_root.to_hex(),
             sqlite_i64(checkpoint.body.issued_at, "issued_at")?,
             statement_json,
-            checkpoint.signature.to_hex(),
-            checkpoint.body.kernel_key.to_hex(),
+            checkpoint.signature.to_text(),
+            checkpoint.body.kernel_key.to_text(),
             checkpoint.body.previous_checkpoint_sha256,
         ],
     )
@@ -1386,6 +1442,7 @@ pub(crate) fn insert_checkpoint_incremental_tx(
 fn store_kernel_checkpoint_tx(
     tx: &Connection,
     checkpoint: &KernelCheckpoint,
+    trusted: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     chio_kernel_core::evidence_verify::verify_integrity_embedded_key(checkpoint)
         .map_err(checkpoint_error_to_receipt_store)?;
@@ -1418,7 +1475,7 @@ fn store_kernel_checkpoint_tx(
             checkpoint.body.checkpoint_seq
         )));
     }
-    insert_checkpoint_incremental_tx(tx, predecessor.as_ref(), checkpoint).map(|_| ())
+    insert_checkpoint_incremental_tx(tx, predecessor.as_ref(), checkpoint, trusted).map(|_| ())
 }
 
 fn expected_checkpoint_projection_rows(
@@ -1473,7 +1530,7 @@ fn expected_checkpoint_projection_rows(
         publication_schema: publication.schema,
         merkle_root: publication.merkle_root.to_hex(),
         published_at: publication.published_at,
-        kernel_key: publication.kernel_key.to_hex(),
+        kernel_key: publication.kernel_key.to_text(),
         log_tree_size: publication.log_tree_size,
         entry_start_seq: publication.entry_start_seq,
         entry_end_seq: publication.entry_end_seq,

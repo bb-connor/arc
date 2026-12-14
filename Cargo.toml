@@ -90,12 +90,14 @@ members = [
     "crates/economy/chio-fiscal",
     "crates/economy/chio-link",
     "crates/economy/chio-listing",
+    "crates/economy/chio-lms",
     "crates/economy/chio-market",
     "crates/economy/chio-open-market",
     "crates/economy/chio-settle",
     "crates/economy/chio-underwriting",
     "crates/economy/chio-web3",
     "crates/economy/chio-web3-bindings",
+    "crates/economy/chio-web3-release",
     #
     # Supply-chain attestation
     "crates/trust/chio-replay-corpus",
@@ -413,9 +415,6 @@ thiserror = "1"
 miette = { version = "7.6.0", features = ["fancy"] }
 chrono = "0.4"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
-fips204 = { version = "0.4.6", default-features = false, features = ["ml-dsa-65"] }
-frost-ed25519 = { version = "3.0.0", default-features = false, features = ["serialization"] }
-frost-core = { version = "3.0.0", default-features = false, features = ["serialization"] }
 sev = { version = "7.1.0", default-features = false, features = ["snp", "crypto_nossl"] }
 coset = { version = "0.4.2", default-features = false }
 x509-parser = "0.16"
@@ -447,8 +446,6 @@ sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio
 rs_merkle = "1.5"
 uuid = "1"
 url = "2"
-webauthn-rs = "=0.5.2"
-webauthn-rs-proto = "=0.5.2"
 proptest = "1.10"
 criterion = "0.5"
 dhat = "0.3"
@@ -531,10 +528,7 @@ chio-finding-challenge = { version = "=0.1.0", path = "crates/trust/chio-finding
 chio-finding-verifier = { version = "=0.1.0", path = "crates/trust/chio-finding-verifier" }
 chio-fiscal = { version = "=0.1.0", path = "crates/economy/chio-fiscal" }
 chio-cross-protocol = { version = "=0.1.0", path = "crates/protocol/chio-cross-protocol" }
-# `default-features = false` at the workspace root so consumers can opt out of
-# the `default = ["passkey", "sqlite-store"]` graph (e.g. mobile staticlib and
-# conformance fixtures that must avoid the webauthn-rs/OpenSSL dependencies).
-# Consumers that need the default custody path re-enable the features explicitly.
+# Mobile consumers opt in to SQLite persistence explicitly.
 chio-custody-hw = { version = "=0.1.0", path = "crates/trust/chio-custody-hw", default-features = false }
 chio-data-guards = { version = "=0.1.0", path = "crates/guards/chio-data-guards" }
 chio-data-guards-redactors-default = { version = "=0.1.0", path = "crates/guards/chio-data-guards/redactors/default" }
@@ -572,6 +566,7 @@ chio-keyring = { version = "=0.1.0", path = "crates/security/chio-keyring" }
 chio-lineage = { version = "=0.1.0", path = "crates/observability/chio-lineage" }
 chio-link = { version = "=0.1.0", path = "crates/economy/chio-link" }
 chio-listing = { version = "=0.1.0", path = "crates/economy/chio-listing" }
+chio-lms = { version = "=0.1.0", path = "crates/economy/chio-lms", default-features = false }
 chio-log-redact = { version = "=0.1.0", path = "crates/observability/chio-log-redact" }
 chio-manifest = { version = "=0.1.0", path = "crates/platform/chio-manifest" }
 chio-market = { version = "=0.1.0", path = "crates/economy/chio-market" }
@@ -629,6 +624,7 @@ chio-wall-core = { version = "=0.1.0", path = "crates/products/chio-wall-core" }
 chio-wasm-guards = { version = "=0.1.0", path = "crates/guards/chio-wasm-guards" }
 chio-web3 = { version = "=0.1.0", path = "crates/economy/chio-web3" }
 chio-web3-bindings = { version = "=0.1.0", path = "crates/economy/chio-web3-bindings" }
+chio-web3-release = { version = "=0.1.0", path = "crates/economy/chio-web3-release" }
 chio-weights = { version = "=0.1.0", path = "crates/trust/chio-weights" }
 chio-workflow = { version = "=0.1.0", path = "crates/platform/chio-workflow" }
 chio-workflow-preflight = { version = "=0.1.0", path = "crates/platform/chio-workflow-preflight" }

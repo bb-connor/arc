@@ -64,11 +64,13 @@ impl SqliteAdmissionOperationStore {
                 ))
             }
         };
-        let stored = load_by_operation_id_tx(&transaction, &id)?
+        let authorities = self.original_authorities();
+        let stored = load_by_operation_id_tx(&transaction, &id, authorities)?
             .ok_or_else(|| invariant("physical nonce original operation disappeared"))?;
         stored.verify_decision_time(trusted_now_unix_ms)?;
-        let issuance = super::execution_nonce::issuance::verify(&transaction, &stored.operation)?
-            .ok_or_else(|| invariant("physical nonce original issuance disappeared"))?;
+        let issuance =
+            super::execution_nonce::issuance::verify(&transaction, &stored.operation, authorities)?
+                .ok_or_else(|| invariant("physical nonce original issuance disappeared"))?;
         if issuance.nonce_id() != nonce_id {
             return Err(invariant(
                 "physical nonce selector changed its original identity",
@@ -118,8 +120,9 @@ impl SqliteAdmissionOperationStore {
                 ))
             }
         };
-        let stored = load_by_operation_id_tx(&transaction, &operation_id)?
-            .ok_or_else(|| invariant("selected original request operation disappeared"))?;
+        let stored =
+            load_by_operation_id_tx(&transaction, &operation_id, self.original_authorities())?
+                .ok_or_else(|| invariant("selected original request operation disappeared"))?;
         stored.verify_decision_time(trusted_now_unix_ms)?;
         if stored.operation.binding().request_id() != request_id {
             return Err(invariant(

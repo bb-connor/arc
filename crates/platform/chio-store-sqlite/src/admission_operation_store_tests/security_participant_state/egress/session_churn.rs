@@ -154,6 +154,7 @@ pub(super) fn checkpoint(fixture: &Fixture) -> AnchoredTestResult {
 /// One complete native session: join, acquire, commit, then a real terminal.
 pub(super) fn finish(
     fixture: &Fixture,
+    originals: &AnchoredOriginals,
     name: &str,
     key: &FlowStateKey,
     principal: &InformationLabel,
@@ -161,10 +162,10 @@ pub(super) fn finish(
 ) -> AnchoredTestResult<FlowStateSnapshot> {
     tick(fixture)?;
     let (context, join) = request(name, key, principal, session)?;
-    let pending = pending_with(fixture, name, None, context, join)?;
+    let pending = pending_with_selection(fixture, Some(originals), name, None, context, join)?;
     let fence = pending.acquire(fixture)?;
     pending.commit(fixture, &commitment(&fence)?)?;
-    compensation::compensate(fixture, &pending)?;
+    compensation::compensate(fixture, originals, &pending)?;
     observe(fixture, key)?
         .0
         .ok_or_else(|| "joined session has no snapshot".into())
@@ -177,17 +178,17 @@ pub(super) fn clock() -> chio_test_support::clock::ClockScope {
 #[test]
 fn distinct_finished_sessions_stay_within_current_row_budget() -> AnchoredTestResult {
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let label = taint("churn")?;
     let first = key("churn-principal", "churn-lineage", "churn-0")?;
-    finish(&fixture, "churn-0", &first, &label, &label)?;
+    finish(&fixture, &originals, "churn-0", &first, &label, &label)?;
     let budget = rows(&fixture)? + MARGIN;
     native::with_test_current_rows(budget, || -> AnchoredTestResult {
         for index in 1..=SESSIONS {
             let name = format!("churn-{index}");
             let key = key("churn-principal", "churn-lineage", &name)?;
-            finish(&fixture, &name, &key, &label, &label).map_err(|error| {
+            finish(&fixture, &originals, &name, &key, &label, &label).map_err(|error| {
                 format!("native session {index} under a {budget}-row budget: {error}")
             })?;
             assert!(rows(&fixture)? <= budget);
@@ -195,16 +196,23 @@ fn distinct_finished_sessions_stay_within_current_row_budget() -> AnchoredTestRe
         Ok(())
     })?;
     assert_eq!(session_rows(&fixture, &first)?, (0, 0, 0));
-    let fixture = reopen(fixture)?;
+    let fixture = reopen_with_originals(fixture, &originals)?;
     {
         let connection = fixture.store.connection()?;
-        native::verify_all(&connection)?;
-        native::verify_coverage(&connection)?;
+        native::verify_all(&connection, fixture.store.original_authorities())?;
+        native::verify_coverage(&connection, fixture.store.original_authorities())?;
     }
     checkpoint(&fixture)?;
-    let fixture = reopen(fixture)?;
+    let fixture = reopen_with_originals(fixture, &originals)?;
     let again = key("churn-principal", "churn-lineage", "churn-reopened")?;
-    finish(&fixture, "churn-reopened", &again, &label, &label)?;
+    finish(
+        &fixture,
+        &originals,
+        "churn-reopened",
+        &again,
+        &label,
+        &label,
+    )?;
     Ok(())
 }
 
@@ -231,11 +239,18 @@ fn imported_sessions_stay_current_through_maintenance() -> AnchoredTestResult {
 #[test]
 fn reused_session_identifier_after_eviction_keeps_every_label() -> AnchoredTestResult {
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let secret = taint("reused-secret")?;
     let reused = key("reuse-principal", "reuse-lineage", "reuse-session")?;
-    let joined = finish(&fixture, "reuse-first", &reused, &secret, &secret)?;
+    let joined = finish(
+        &fixture,
+        &originals,
+        "reuse-first",
+        &reused,
+        &secret,
+        &secret,
+    )?;
     assert!(secret.flows_to(&joined.session_label));
     checkpoint(&fixture)?;
     checkpoint(&fixture)?;
@@ -249,7 +264,14 @@ fn reused_session_identifier_after_eviction_keeps_every_label() -> AnchoredTestR
     assert_eq!(evicted.session_label, joined.session_label);
     // A new first join under the old identifier cannot start below its taint.
     let bottom = InformationLabel::bottom();
-    let rejoined = finish(&fixture, "reuse-again", &reused, &bottom, &bottom)?;
+    let rejoined = finish(
+        &fixture,
+        &originals,
+        "reuse-again",
+        &reused,
+        &bottom,
+        &bottom,
+    )?;
     assert!(secret.flows_to(&rejoined.session_label));
     assert!(rejoined.context_generation > joined.context_generation);
     Ok(())
@@ -258,12 +280,12 @@ fn reused_session_identifier_after_eviction_keeps_every_label() -> AnchoredTestR
 #[test]
 fn session_only_taint_stays_current() -> AnchoredTestResult {
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let only = taint("session-only")?;
     let held = key("only-principal", "only-lineage", "only-session")?;
     let bottom = InformationLabel::bottom();
-    finish(&fixture, "session-only", &held, &bottom, &only)?;
+    finish(&fixture, &originals, "session-only", &held, &bottom, &only)?;
     checkpoint(&fixture)?;
     checkpoint(&fixture)?;
     assert_eq!(session_rows(&fixture, &held)?, (1, 1, 1));
@@ -276,11 +298,18 @@ fn session_only_taint_stays_current() -> AnchoredTestResult {
 #[test]
 fn shared_lineage_taint_survives_its_first_principals_eviction() -> AnchoredTestResult {
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let shared = taint("shared-lineage")?;
     let owner = key("lineage-owner", "shared-lineage", "owner-session")?;
-    finish(&fixture, "lineage-owner", &owner, &shared, &shared)?;
+    finish(
+        &fixture,
+        &originals,
+        "lineage-owner",
+        &owner,
+        &shared,
+        &shared,
+    )?;
     checkpoint(&fixture)?;
     checkpoint(&fixture)?;
     assert_eq!(session_rows(&fixture, &owner)?, (0, 0, 0));
@@ -292,7 +321,14 @@ fn shared_lineage_taint_survives_its_first_principals_eviction() -> AnchoredTest
     assert_eq!(lineage, 1);
     let guest = key("lineage-guest", "shared-lineage", "guest-session")?;
     let bottom = InformationLabel::bottom();
-    let joined = finish(&fixture, "lineage-guest", &guest, &bottom, &bottom)?;
+    let joined = finish(
+        &fixture,
+        &originals,
+        "lineage-guest",
+        &guest,
+        &bottom,
+        &bottom,
+    )?;
     assert!(shared.flows_to(&joined.session_label));
     // The guest's session carries lineage taint its principal lacks.
     checkpoint(&fixture)?;
@@ -322,16 +358,23 @@ fn joined_unfinished_operation_keeps_its_context_through_maintenance() -> Anchor
 #[test]
 fn pending_fence_keeps_its_session_until_the_fence_is_dead() -> AnchoredTestResult {
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let label = taint("fenced")?;
     let fenced = key("fenced-principal", "fenced-lineage", "fenced-session")?;
     let (context, join) = request("fenced", &fenced, &label, &label)?;
-    let mut pending = pending_with(&fixture, "fenced", None, context, join)?;
+    let mut pending = pending_with_selection(
+        &fixture,
+        Some(originals.as_ref()),
+        "fenced",
+        None,
+        context,
+        join,
+    )?;
     pending.plan.expires_at_unix_ms = now_ms() + 5_000;
     let fence = pending.acquire(&fixture)?;
     // A real terminal leaves only the pending fence to name the session.
-    compensation::compensate(&fixture, &pending)?;
+    compensation::compensate(&fixture, &originals, &pending)?;
     checkpoint(&fixture)?;
     checkpoint(&fixture)?;
     assert_eq!(session_rows(&fixture, &fenced)?, (1, 1, 1));
@@ -347,15 +390,29 @@ fn pending_fence_keeps_its_session_until_the_fence_is_dead() -> AnchoredTestResu
 #[test]
 fn unfinished_operations_past_their_bound_pin_every_session() -> AnchoredTestResult {
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let label = taint("bounded")?;
     let finished = key("bounded-principal", "bounded-lineage", "bounded-finished")?;
-    finish(&fixture, "bounded-finished", &finished, &label, &label)?;
+    finish(
+        &fixture,
+        &originals,
+        "bounded-finished",
+        &finished,
+        &label,
+        &label,
+    )?;
     for name in ["bounded-open-a", "bounded-open-b"] {
         let other = key("bounded-other", "bounded-lineage", name)?;
         let (context, join) = request(name, &other, &label, &label)?;
-        pending_with(&fixture, name, None, context, join)?;
+        pending_with_selection(
+            &fixture,
+            Some(originals.as_ref()),
+            name,
+            None,
+            context,
+            join,
+        )?;
     }
     // Two unfinished operations exceed a bound of one: evidence is incomplete.
     native::with_test_pinning_operations(1, || -> AnchoredTestResult {
@@ -383,11 +440,11 @@ fn identities(fixture: &Fixture) -> AnchoredTestResult<Vec<String>> {
 fn missing_principal_label_under_an_existing_epoch_is_refused_by_the_native_reader(
 ) -> AnchoredTestResult {
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let label = taint("missing-principal")?;
     let first = key("missing-principal", "root-0", "missing-session")?;
-    finish(&fixture, "missing-0", &first, &label, &label)?;
+    finish(&fixture, &originals, "missing-0", &first, &label, &label)?;
     // The kernel's pre-evaluation refresh observes with the selected binding;
     // it does not refold current rows.
     let binding = initialization(&fixture)?.admission_binding()?;
@@ -427,11 +484,18 @@ fn missing_principal_label_under_an_existing_epoch_is_refused_by_the_native_read
 #[test]
 fn resurrected_evicted_session_row_is_refused_at_open() -> AnchoredTestResult {
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let initialized = hydrate(&fixture, &imported(&fixture, "source")?)?;
     let label = taint("resurrected")?;
     let evicted = key("resurrected-principal", "resurrected-lineage", "evicted")?;
-    finish(&fixture, "resurrected", &evicted, &label, &label)?;
+    finish(
+        &fixture,
+        &originals,
+        "resurrected",
+        &evicted,
+        &label,
+        &label,
+    )?;
     checkpoint(&fixture)?;
     checkpoint(&fixture)?;
     assert_eq!(session_rows(&fixture, &evicted)?, (0, 0, 0));
@@ -476,9 +540,14 @@ fn resurrected_evicted_session_row_is_refused_at_open() -> AnchoredTestResult {
     } = fixture;
     drop(store);
     drop(authority);
-    let refused = crate::test_authority::open_serving(&database, &lock_root)
-        .err()
-        .ok_or("resurrected session row was accepted at open")?;
+    let refused = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals,
+    )
+    .err()
+    .ok_or("resurrected session row was accepted at open")?;
     assert!(
         matches!(&refused, crate::serving_owner::SqliteServingOwnerError::Invalid(detail)
             if detail.contains("native current row differs from anchored history")),

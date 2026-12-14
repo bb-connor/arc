@@ -8,11 +8,10 @@
 use std::collections::BTreeSet;
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::KeyId;
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::validate::{
     require_bounded_id, require_bounded_text, require_currency, require_hex64, require_i_json_u64,
     require_max_items, require_nonzero, FindingError,
@@ -146,7 +145,7 @@ pub struct FindingPurchaseResult {
     pub result_id: String,
     pub request_id: String,
     pub finding_id: String,
-    pub payer: PublicKey,
+    pub payer: KeyId,
     pub reservation_id: String,
     pub purchase_intent_id: String,
     pub authoritative_payment_operation_id: String,
@@ -156,9 +155,9 @@ pub struct FindingPurchaseResult {
     pub realized_spend: MonetaryAmount,
     pub delivery_receipt_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purchase_record_sha256: Option<String>,
+    pub purchase_record_ref: Option<SignedBodyRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failed_delivery_sha256: Option<String>,
+    pub failed_delivery_ref: Option<SignedBodyRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_sha256: Option<String>,
     pub recorded_at: u64,
@@ -177,7 +176,6 @@ impl FindingPurchaseResult {
             return Err(FindingError::ArtifactIdMismatch("result_id"));
         }
         require_hex64(&self.finding_id, "finding_id")?;
-        require_ed25519(&self.payer, "payer")?;
         require_bounded_id(&self.reservation_id, "reservation_id")?;
         require_bounded_id(&self.purchase_intent_id, "purchase_intent_id")?;
         require_bounded_id(
@@ -195,35 +193,23 @@ impl FindingPurchaseResult {
             return Err(FindingError::InvalidField("realized_spend"));
         }
         require_hex64(&self.delivery_receipt_sha256, "delivery_receipt_sha256")?;
-        for (value, field) in [
-            (
-                self.purchase_record_sha256.as_deref(),
-                "purchase_record_sha256",
-            ),
-            (
-                self.failed_delivery_sha256.as_deref(),
-                "failed_delivery_sha256",
-            ),
-            (self.output_sha256.as_deref(), "output_sha256"),
-        ] {
-            if let Some(value) = value {
-                require_hex64(value, field)?;
-            }
+        if let Some(output) = &self.output_sha256 {
+            require_hex64(output, "output_sha256")?;
         }
         require_nonzero(self.recorded_at, "recorded_at")?;
         match (self.verdict, self.settlement) {
             (FindingHostedPurchaseVerdict::Allow, FindingHostedSettlementTerminal::Captured)
                 if self.realized_spend.units > 0
-                    && self.purchase_record_sha256.is_some()
-                    && self.failed_delivery_sha256.is_none()
+                    && self.purchase_record_ref.is_some()
+                    && self.failed_delivery_ref.is_none()
                     && self.output_sha256.is_some() =>
             {
                 Ok(())
             }
             (FindingHostedPurchaseVerdict::Deny, FindingHostedSettlementTerminal::Released)
                 if self.realized_spend.units == 0
-                    && self.purchase_record_sha256.is_none()
-                    && self.failed_delivery_sha256.is_some()
+                    && self.purchase_record_ref.is_none()
+                    && self.failed_delivery_ref.is_some()
                     && self.output_sha256.is_none() =>
             {
                 Ok(())
@@ -238,7 +224,7 @@ impl FindingPurchaseResult {
 pub struct FindingVerifiedFixSubmission {
     pub schema: String,
     pub submission_id: String,
-    pub seller: PublicKey,
+    pub seller: KeyId,
     pub finding_id: String,
     pub proof_bundle_sha256: String,
     pub activation_sha256: String,
@@ -253,7 +239,6 @@ impl FindingVerifiedFixSubmission {
             return Err(FindingError::UnsupportedSchema(self.schema.clone()));
         }
         require_hex64(&self.submission_id, "submission_id")?;
-        require_ed25519(&self.seller, "seller")?;
         require_hex64(&self.finding_id, "finding_id")?;
         require_hex64(&self.proof_bundle_sha256, "proof_bundle_sha256")?;
         require_hex64(&self.activation_sha256, "activation_sha256")?;
@@ -274,7 +259,7 @@ pub struct FindingVoluntaryRetraction {
     pub schema: String,
     pub intent_id: String,
     pub finding_id: String,
-    pub seller: PublicKey,
+    pub seller: KeyId,
     pub status_feed_ref: String,
     pub reason: FindingVoluntaryRetractionReason,
     pub issued_at: u64,
@@ -290,7 +275,6 @@ impl FindingVoluntaryRetraction {
         }
         require_hex64(&self.intent_id, "intent_id")?;
         require_hex64(&self.finding_id, "finding_id")?;
-        require_ed25519(&self.seller, "seller")?;
         require_bounded_id(&self.status_feed_ref, "status_feed_ref")?;
         require_nonzero(self.issued_at, "issued_at")?;
         require_i_json_u64(self.inclusion_deadline, "inclusion_deadline")?;
@@ -321,7 +305,7 @@ pub struct FindingLiability {
     pub finding_id: String,
     pub listing_id: String,
     pub backing_allocation_id: String,
-    pub seller: PublicKey,
+    pub seller: KeyId,
     pub venue_id: String,
     pub chain_id: String,
     pub vault_contract: String,
@@ -349,7 +333,6 @@ impl FindingLiability {
         require_hex64(&self.finding_id, "finding_id")?;
         require_bounded_id(&self.listing_id, "listing_id")?;
         require_bounded_id(&self.backing_allocation_id, "backing_allocation_id")?;
-        require_ed25519(&self.seller, "seller")?;
         require_bounded_id(&self.venue_id, "venue_id")?;
         require_bounded_id(&self.chain_id, "chain_id")?;
         require_bounded_text(&self.vault_contract, "vault_contract")?;

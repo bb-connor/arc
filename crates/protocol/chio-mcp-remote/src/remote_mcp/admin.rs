@@ -1,9 +1,14 @@
 use super::*;
+use chio_control_plane::{load_role_seed, SeedBinding};
+use chio_core::AuthorityRole;
 use chio_kernel::ReceiptReadContext;
 use subtle::ConstantTimeEq;
 
 #[path = "admin/revocation_batch.rs"]
 mod revocation_batch;
+#[cfg(test)]
+#[path = "admin/seed_status_tests.rs"]
+mod seed_status_tests;
 #[path = "admin/stop.rs"]
 mod stop;
 
@@ -221,36 +226,29 @@ async fn handle_admin_rotate_authority(
                 "configured": true,
                 "backend": "sqlite",
                 "rotated": true,
-                "publicKey": status.public_key.to_hex(),
+                "publicKey": status.public_key.to_text(),
                 "generation": status.generation,
                 "rotatedAt": status.rotated_at,
                 "appliesToFutureSessionsOnly": true,
-                "trustedPublicKeys": status.trusted_public_keys.into_iter().map(|key| key.to_hex()).collect::<Vec<_>>(),
+                "trustedPublicKeys": status.trusted_public_keys.into_iter().map(|key| key.to_text()).collect::<Vec<_>>(),
             }))
             .into_response(),
             Err(error) => admin_backend_failure(error),
         };
     }
 
-    let Some(path) = state.factory.config.authority_seed_path.as_deref() else {
-        return plain_http_error(
-            StatusCode::CONFLICT,
-            "remote authority admin requires --authority-seed-file or --authority-db",
-        );
-    };
+    seed_rotation_refusal(state.factory.config.authority_seed_path.is_some())
+}
 
-    match rotate_authority_keypair(path) {
-        Ok(public_key) => Json(json!({
-            "configured": true,
-            "backend": "seed_file",
-            "rotated": true,
-            "publicKey": public_key.to_hex(),
-            "appliesToFutureSessionsOnly": true,
-            "trustedPublicKeys": vec![public_key.to_hex()],
-        }))
-        .into_response(),
-        Err(error) => admin_backend_failure(error),
-    }
+// A configured seed can only rotate through the key log. The refusal
+// requires no access to the seed or even to its path.
+fn seed_rotation_refusal(configured: bool) -> Response {
+    let message = if configured {
+        "seed-file authority rotates through the key log: chio key rotate"
+    } else {
+        "remote authority admin requires --authority-seed-file or --authority-db"
+    };
+    plain_http_error(StatusCode::CONFLICT, message)
 }
 
 async fn handle_admin_tool_receipts(
@@ -859,7 +857,13 @@ fn open_receipt_store(
             "remote receipt admin requires --receipt-db",
         ));
     };
-    chio_store_sqlite::SqliteReceiptStore::open(path).map_err(admin_backend_failure)
+    let reader = state.factory.config.receipt_trust.as_ref().ok_or_else(|| {
+        plain_http_error(
+            StatusCode::CONFLICT,
+            "remote receipt admin requires explicit Receipt enrollment",
+        )
+    })?;
+    chio_store_sqlite::SqliteReceiptStore::open(path, reader.clone()).map_err(admin_backend_failure)
 }
 
 fn open_revocation_store(
@@ -916,11 +920,11 @@ fn load_authority_status(state: &RemoteAppState) -> Result<Value, Response> {
         return Ok(json!({
             "configured": true,
             "backend": "sqlite",
-            "publicKey": status.public_key.to_hex(),
+            "publicKey": status.public_key.to_text(),
             "generation": status.generation,
             "rotatedAt": status.rotated_at,
             "appliesToFutureSessionsOnly": true,
-            "trustedPublicKeys": status.trusted_public_keys.into_iter().map(|key| key.to_hex()).collect::<Vec<_>>(),
+            "trustedPublicKeys": status.trusted_public_keys.into_iter().map(|key| key.to_text()).collect::<Vec<_>>(),
         }));
     }
 
@@ -933,24 +937,17 @@ fn load_authority_status(state: &RemoteAppState) -> Result<Value, Response> {
         }));
     };
 
-    match authority_public_key_from_seed_file(path) {
-        Ok(Some(public_key)) => Ok(json!({
-            "configured": true,
-            "backend": "seed_file",
-            "publicKey": public_key.to_hex(),
-            "appliesToFutureSessionsOnly": true,
-            "trustedPublicKeys": vec![public_key.to_hex()],
-        })),
-        Ok(None) => Ok(json!({
-            "configured": true,
-            "backend": "seed_file",
-            "publicKey": Value::Null,
-            "materialized": false,
-            "appliesToFutureSessionsOnly": true,
-            "trustedPublicKeys": Vec::<String>::new(),
-        })),
-        Err(error) => Err(admin_backend_failure(error)),
-    }
+    let public_key = load_role_seed(path, SeedBinding::Role(AuthorityRole::Capability))
+        .map_err(admin_backend_failure)?
+        .public_key()
+        .to_text();
+    Ok(json!({
+        "configured": true,
+        "backend": "seed_file",
+        "publicKey": &public_key,
+        "appliesToFutureSessionsOnly": true,
+        "trustedPublicKeys": [public_key],
+    }))
 }
 
 fn load_session_revocation_status(

@@ -9,7 +9,7 @@ use super::continuity::{
 };
 use super::proposal::FiscalGenesisPolicy;
 use super::readiness::VerifiedFiscalRuntimeReadiness;
-use super::support::{signed_envelope_digest, verify_envelope};
+use super::support::statement_ref;
 use crate::fiscal::verify_schedule_issuer;
 
 #[derive(Debug, Clone, Copy)]
@@ -128,7 +128,7 @@ pub fn resolve_fiscal_schedule<P: FiscalDomainParams>(
     if checkpoint.body().trusted_clock_high_water < verify_at {
         return FiscalResolution::Denied(FiscalDenialReason::AnchorRollbackOrDivergence);
     }
-    if readiness.digest() != checkpoint.body().runtime_readiness_digest
+    if readiness.body_ref() != checkpoint.body().runtime_readiness_ref
         || readiness.body().governing_operator_id != checkpoint.body().governing_operator_id
         || readiness.body().genesis_policy_id != checkpoint.body().genesis_policy_id
         || readiness.body().genesis_policy_digest != checkpoint.body().genesis_policy_digest
@@ -141,14 +141,14 @@ pub fn resolve_fiscal_schedule<P: FiscalDomainParams>(
         Err(_) => return FiscalResolution::Denied(FiscalDenialReason::VerificationFailed),
     };
     if authority.validate().is_err()
-        || authority.finalized_checkpoint_digest != checkpoint.digest()
+        || authority.finalized_checkpoint_ref != checkpoint.body_ref()
         || authority.governing_operator_id != checkpoint.body().governing_operator_id
         || authority.genesis_policy_id != checkpoint.body().genesis_policy_id
         || authority.genesis_policy_digest != checkpoint.body().genesis_policy_digest
         || authority.genesis_policy_id != policy.policy_id
         || authority.genesis_policy_digest != policy_digest
         || authority.current_charter_id != checkpoint.body().pinned_charter_id
-        || authority.current_charter_digest != checkpoint.body().pinned_charter_digest
+        || authority.current_charter_ref != checkpoint.body().pinned_charter_ref
         || authority.current_charter_sequence != checkpoint.body().pinned_charter_sequence
         || authority.domains != checkpoint.body().domains
     {
@@ -156,7 +156,7 @@ pub fn resolve_fiscal_schedule<P: FiscalDomainParams>(
     }
     let charter = match charters.resolve(
         &authority.current_charter_id,
-        &authority.current_charter_digest,
+        &authority.current_charter_ref,
     ) {
         Ok(charter) => charter,
         Err(_) => return FiscalResolution::Denied(FiscalDenialReason::VerificationFailed),
@@ -241,12 +241,11 @@ impl FiscalScheduleResolver<'_> {
             .ok()?;
         let target = self.schedules.iter().find(|schedule| {
             schedule.body.schedule_id == head.schedule_id
-                && signed_envelope_digest(*schedule).ok().as_deref()
-                    == Some(head.schedule_digest.as_str())
+                && statement_ref(*schedule).ok() == Some(head.schedule_ref)
         })?;
         if target.body.domain != domain
             || target.body.charter_id != self.current_charter.body().charter_id
-            || target.body.charter_digest != self.current_charter.digest()
+            || target.body.charter_ref != self.current_charter.body_ref()
             || target.body.sequence != head.sequence
             || verify_at < target.body.valid_from
             || verify_at >= target.body.valid_until
@@ -283,10 +282,9 @@ fn verify_schedule_chain(
         if !visited.insert(current.body.schedule_id.as_str()) {
             return Err(FiscalError::InvalidLineage);
         }
-        let charter = charters.resolve(&current.body.charter_id, &current.body.charter_digest)?;
+        let charter = charters.resolve(&current.body.charter_id, &current.body.charter_ref)?;
         current.body.validate_against(&charter)?;
         verify_schedule_issuer(current, &charter)?;
-        verify_envelope(current)?;
         match (current.body.sequence, &current.body.supersedes_schedule_id) {
             (1, None) => return Ok(()),
             (2.., Some(predecessor_id)) => {
@@ -314,17 +312,15 @@ fn verify_schedule_chain(
                 {
                     return Err(FiscalError::InvalidLineage);
                 }
-                if current.body.charter_digest == predecessor.body.charter_digest {
+                if current.body.charter_ref == predecessor.body.charter_ref {
                     if current.body.charter_id != predecessor.body.charter_id {
                         return Err(FiscalError::InvalidLineage);
                     }
                 } else {
-                    let predecessor_charter = charters.resolve(
-                        &predecessor.body.charter_id,
-                        &predecessor.body.charter_digest,
-                    )?;
-                    if charter.body().predecessor_charter_digest.as_deref()
-                        != Some(predecessor_charter.digest())
+                    let predecessor_charter = charters
+                        .resolve(&predecessor.body.charter_id, &predecessor.body.charter_ref)?;
+                    if charter.body().predecessor_charter_ref
+                        != Some(predecessor_charter.body_ref())
                         || current.body.params != predecessor.body.params
                         || current.body.valid_from != predecessor.body.valid_from
                         || current.body.valid_until != predecessor.body.valid_until

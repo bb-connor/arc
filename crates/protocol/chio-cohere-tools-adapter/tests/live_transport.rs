@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use chio_cohere_tools_adapter::{CohereAdapter, CohereAdapterConfig, CohereTransport, Transport};
-use chio_core::Keypair;
+use chio_core::{AuthorityRole, KeyId, Keypair, RoleSigner};
 use chio_manifest::{
     RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolManifest, VerifiedManifestRegistry,
     TOOL_MANIFEST_SCHEMA,
@@ -20,20 +20,21 @@ use serde_json::json;
 use wiremock::matchers::{body_string, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn config() -> CohereAdapterConfig {
+fn config(signer: KeyId) -> CohereAdapterConfig {
     CohereAdapterConfig::new(
         "cohere-live",
         "Cohere v2 chat",
         "0.1.0",
-        "deadbeef",
+        signer,
         "org_chio_live",
     )
 }
 
 fn registry_bound_adapter(transport: Arc<dyn Transport>) -> CohereAdapter {
-    let signer = Keypair::from_seed(&[78; 32]);
-    let mut config = config();
-    config.public_key = signer.public_key().to_hex();
+    let key = Keypair::generate();
+    let registered = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
+    let config = config(registered.id());
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: config.server_id.clone(),
@@ -57,12 +58,17 @@ fn registry_bound_adapter(transport: Arc<dyn Transport>) -> CohereAdapter {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: config.public_key.clone(),
+        signer: registered.id(),
     };
     let signed = chio_manifest::sign_manifest(&manifest, &signer).unwrap();
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered,
+            RuntimeToolTopology::remote(),
+        )
         .unwrap();
     CohereAdapter::new_with_registry(config, transport, &registry).unwrap()
 }
@@ -119,7 +125,10 @@ async fn chat_maps_upstream_429_to_rate_limited() {
         .await;
 
     let transport = CohereTransport::with_base_url(server.uri(), "live-key").unwrap();
-    let adapter = CohereAdapter::new(config(), Arc::new(transport));
+    let adapter = CohereAdapter::new(
+        config(Keypair::generate().public_key().id()),
+        Arc::new(transport),
+    );
 
     let error = adapter
         .chat(b"{}")

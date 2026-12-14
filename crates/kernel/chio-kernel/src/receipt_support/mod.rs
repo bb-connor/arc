@@ -23,6 +23,7 @@ pub(crate) use receipt_metadata::{
     bind_decision_model_witness, checked_receipt_count, merge_metadata_objects,
     receipt_attribution_metadata, request_receipt_metadata,
     request_receipt_metadata_with_payee_binding, verify_governed_runtime_attestation_record,
+    ReceiptApprovalEvidence,
 };
 pub(crate) use receipt_scopes::{
     current_post_invocation_guard_evidence, current_pre_invocation_guard_output,
@@ -31,7 +32,4 @@ pub(crate) use receipt_scopes::{
     scope_pre_invocation_guard_output, GovernedCallChainReceiptEvidence,
 };
 pub use receipt_scopes::{scope_receipt_ids_for_current_thread, ReceiptIdScope};
-pub use signing::{
-    kernel_signing_backend, sign_receipt_body_hybrid_canonical, sign_receipt_body_with_backend,
-    KernelCryptoFloor, KernelSigningBackendError, SignedHybridReceipt,
-};
+pub use signing::sign_receipt_body;

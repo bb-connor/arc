@@ -4,10 +4,15 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use chio_core::crypto::{Keypair, PublicKey};
-use chio_kernel::admission_operation::{DurableAdmissionMode, StoreMutationFence};
+use chio_kernel::admission_operation::{
+    DurableAdmissionMode, OriginalAdmissionAuthorities, StoreMutationFence,
+};
 use chio_kernel::stop::StopControl;
 use chio_kernel::tool_outcome::QualifiedToolOutcomeStore;
-use chio_kernel::{BudgetStore, ChioKernel, QualifiedAdmissionProjectionStore, RevocationStore};
+use chio_kernel::{
+    BudgetStore, ChioKernel, OriginalToolRecoveries, QualifiedAdmissionProjectionStore,
+    RevocationStore,
+};
 use chio_store_sqlite::{
     RelocationImport, RelocationImportPhase, RelocationSeal, SqliteAuthorityStore,
     SqliteBudgetStore, SqliteRevocationStore,
@@ -18,6 +23,18 @@ use crate::{load_or_create_authority_keypair, CliError};
 #[cfg(windows)]
 #[path = "durable_admission/windows.rs"]
 mod windows;
+
+#[path = "durable_admission/retention.rs"]
+mod retention;
+pub use retention::{IndependentToolCustody, RetainedToolOrigins};
+
+#[path = "durable_admission/enrolled.rs"]
+mod enrolled;
+pub(crate) use enrolled::EnrolledAdmission;
+pub use enrolled::{DurableAdmissionCustody, DurableAuthorityBindings};
+
+#[path = "durable_admission/originals.rs"]
+mod originals;
 
 #[path = "durable_admission/payload_maintenance.rs"]
 mod payload_maintenance;
@@ -36,7 +53,7 @@ pub(crate) mod payload_maintenance_tests;
 mod dpop_authority_tests;
 
 #[derive(Clone)]
-pub struct DurableAdmissionRuntime {
+pub struct DurableAdmissionRuntime<Bootstrap = Keypair> {
     // Drop this shared owner before releasing any authority ports. Its worker
     // independently retains this same authority until stop and join complete.
     payload_maintenance: Arc<payload_maintenance::PayloadMaintenanceOwner>,
@@ -49,7 +66,8 @@ pub struct DurableAdmissionRuntime {
     local_budget: Option<SqliteBudgetStore>,
     local_revocations: Option<SqliteRevocationStore>,
     fence: StoreMutationFence,
-    kernel_keypair: Keypair,
+    bootstrap: Bootstrap,
+    enrolled: Option<Arc<EnrolledAdmission>>,
     stop: StopControl,
     /// Keeps the stop chain store open while this runtime serves; stop
     /// controls handed to kernels do not.
@@ -83,15 +101,166 @@ impl DurableAdmissionRuntime {
         let authority = Arc::new(SqliteAuthorityStore::open_serving_with_clock(
             path, &lock_root, clock,
         )?);
-        let budget = authority.budget_store();
-        let revocations = authority.revocation_store();
         let kernel_keypair =
             load_or_create_authority_keypair(&durable_admission_kernel_seed_path(path)?)?;
         bind_durable_admission_kernel_identity(path, &kernel_keypair.public_key())?;
+        Ok(Self::from_local(authority, kernel_keypair, None))
+    }
+
+    /// Retire the authority at `path` and seal it for import at another
+    /// location. Requires a stopped store; see `SqliteAuthorityStore::export_for_relocation`.
+    pub fn export_relocation<T>(
+        path: &Path,
+        kernel: &ChioKernel,
+        custody: DurableAdmissionCustody<T>,
+    ) -> Result<RelocationSeal, CliError>
+    where
+        T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
+    {
+        if path
+            .to_str()
+            .is_some_and(chio_store_sqlite::is_in_memory_sqlite_path)
+        {
+            return Err(CliError::cli_other_error(
+                "an in-memory database cannot be relocated".to_string(),
+            ));
+        }
+        SqliteAuthorityStore::ensure_serving_supported()?;
+        let enrolled = EnrolledAdmission::load_for_relocation(path, kernel, custody)?;
+        let lock_root = durable_admission_lock_root(path)?;
+        let seal = SqliteAuthorityStore::export_for_relocation_with_clock(
+            path,
+            &lock_root,
+            kernel.authority_clock(),
+            enrolled.authorities.as_ref(),
+        )?;
+        enrolled.require_relocation_result(kernel)?;
+        Ok(seal)
+    }
+
+    /// Import a manifest-verified export, or finish a committed import at the
+    /// same location. Application files must be checked on every retry; the
+    /// callback checks the original exported authority files before mutation.
+    pub fn import_relocation_checked<T>(
+        path: &Path,
+        expected: &RelocationSeal,
+        verify_exported: impl FnOnce() -> Result<(), CliError>,
+        kernel: &ChioKernel,
+        custody: DurableAdmissionCustody<T>,
+    ) -> Result<RelocationImport, CliError>
+    where
+        T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
+    {
+        Self::import_relocation_checked_with_phase(
+            path,
+            expected,
+            |phase| {
+                if phase == RelocationImportPhase::Exported {
+                    verify_exported()?;
+                }
+                Ok(())
+            },
+            kernel,
+            custody,
+        )
+    }
+
+    /// Check relocated files against the owning store's verified import phase.
+    /// A committed retry may retain its authority commit in WAL; only the store
+    /// qualifies that state, before the callback or any recovery mutation.
+    pub fn import_relocation_checked_with_phase<T>(
+        path: &Path,
+        expected: &RelocationSeal,
+        verify_files: impl FnOnce(RelocationImportPhase) -> Result<(), CliError>,
+        kernel: &ChioKernel,
+        custody: DurableAdmissionCustody<T>,
+    ) -> Result<RelocationImport, CliError>
+    where
+        T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
+    {
+        SqliteAuthorityStore::ensure_serving_supported()?;
+        let enrolled = EnrolledAdmission::load_for_relocation(path, kernel, custody)?;
+        let lock_root = durable_admission_lock_root(path)?;
+        create_private_directory(&lock_root)?;
+        enrolled.require_kernel(kernel)?;
+        let imported = SqliteAuthorityStore::import_relocated_checked_with_phase_and_clock(
+            path,
+            &lock_root,
+            expected,
+            |phase| {
+                enrolled
+                    .require_kernel(kernel)
+                    .and_then(|()| verify_files(phase))
+                    .and_then(|()| enrolled.require_kernel(kernel))
+                    .map_err(|failure| {
+                        chio_store_sqlite::SqliteServingOwnerError::Invalid(failure.to_string())
+                    })
+            },
+            kernel.authority_clock(),
+            enrolled.authorities.as_ref(),
+        )?;
+        enrolled.require_relocation_result(kernel)?;
+        Ok(imported)
+    }
+
+    /// Re-anchor an exported copy at `path` after validating local seed custody.
+    /// This unchecked API does not authenticate an external relocation seal;
+    /// callers requiring that guarantee must use `import_relocation_checked`.
+    pub fn import_relocation<T>(
+        path: &Path,
+        kernel: &ChioKernel,
+        custody: DurableAdmissionCustody<T>,
+    ) -> Result<RelocationImport, CliError>
+    where
+        T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
+    {
+        if path
+            .to_str()
+            .is_some_and(chio_store_sqlite::is_in_memory_sqlite_path)
+        {
+            return Err(CliError::cli_other_error(
+                "an in-memory database cannot be relocated".to_string(),
+            ));
+        }
+        SqliteAuthorityStore::ensure_serving_supported()?;
+        let enrolled = EnrolledAdmission::load_for_relocation(path, kernel, custody)?;
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() {
+            return Err(CliError::cli_other_error(
+                "relocated authority must be a regular file",
+            ));
+        }
+        let lock_root = durable_admission_lock_root(path)?;
+        create_private_directory(&lock_root)?;
+        enrolled.require_kernel(kernel)?;
+        let imported = SqliteAuthorityStore::import_relocated_with_clock(
+            path,
+            &lock_root,
+            kernel.authority_clock(),
+            enrolled.authorities.as_ref(),
+        )?;
+        enrolled.require_relocation_result(kernel)?;
+        Ok(imported)
+    }
+
+    #[must_use]
+    pub fn kernel_keypair(&self) -> Keypair {
+        self.bootstrap.clone()
+    }
+}
+
+impl<Bootstrap> DurableAdmissionRuntime<Bootstrap> {
+    fn from_local(
+        authority: Arc<SqliteAuthorityStore>,
+        bootstrap: Bootstrap,
+        enrolled: Option<Arc<EnrolledAdmission>>,
+    ) -> Self {
+        let budget = authority.budget_store();
+        let revocations = authority.revocation_store();
         let stop_store = Arc::new(authority.admission_operation_store());
         let stop = StopControl::durable(&stop_store, authority.mutation_fence());
 
-        Ok(Self {
+        Self {
             payload_maintenance: Arc::new(payload_maintenance::PayloadMaintenanceOwner::default()),
             operations: Arc::new(authority.admission_operation_store()),
             outcomes: Arc::new(authority.tool_outcome_store()),
@@ -102,146 +271,11 @@ impl DurableAdmissionRuntime {
             local_budget: Some(budget),
             local_revocations: Some(revocations),
             fence: authority.mutation_fence(),
-            kernel_keypair,
+            bootstrap,
+            enrolled,
             stop,
             _stop_store: Some(stop_store),
-        })
-    }
-
-    /// Retire the authority at `path` and seal it for import at another
-    /// location. Requires a stopped store; see `SqliteAuthorityStore::export_for_relocation`.
-    pub fn export_relocation(path: &Path) -> Result<RelocationSeal, CliError> {
-        if path
-            .to_str()
-            .is_some_and(chio_store_sqlite::is_in_memory_sqlite_path)
-        {
-            return Err(CliError::cli_other_error(
-                "an in-memory database cannot be relocated".to_string(),
-            ));
         }
-        SqliteAuthorityStore::ensure_serving_supported()?;
-        let lock_root = durable_admission_lock_root(path)?;
-        Ok(SqliteAuthorityStore::export_for_relocation(
-            path, &lock_root,
-        )?)
-    }
-
-    /// Import a manifest-verified export, or finish a committed import at the
-    /// same location. Application files must be checked on every retry; the
-    /// callback checks the original exported authority files before mutation.
-    pub fn import_relocation_checked(
-        path: &Path,
-        expected: &RelocationSeal,
-        verify_exported: impl FnOnce() -> Result<(), CliError>,
-    ) -> Result<RelocationImport, CliError> {
-        Self::import_relocation_checked_with_phase(path, expected, |phase| {
-            if phase == RelocationImportPhase::Exported {
-                verify_exported()?;
-            }
-            Ok(())
-        })
-    }
-
-    /// Check relocated files against the owning store's verified import phase.
-    /// A committed retry may retain its authority commit in WAL; only the store
-    /// qualifies that state, before the callback or any recovery mutation.
-    pub fn import_relocation_checked_with_phase(
-        path: &Path,
-        expected: &RelocationSeal,
-        verify_files: impl FnOnce(RelocationImportPhase) -> Result<(), CliError>,
-    ) -> Result<RelocationImport, CliError> {
-        SqliteAuthorityStore::ensure_serving_supported()?;
-        let lock_root = durable_admission_lock_root(path)?;
-        create_private_directory(&lock_root)?;
-        if !durable_admission_kernel_seed_path(path)?.is_file() {
-            return Err(CliError::cli_other_error(
-                "the durable admission kernel seed did not move with its database".to_string(),
-            ));
-        }
-        Ok(SqliteAuthorityStore::import_relocated_checked_with_phase(
-            path,
-            &lock_root,
-            expected,
-            |phase| {
-                verify_files(phase).map_err(|failure| {
-                    chio_store_sqlite::SqliteServingOwnerError::Invalid(failure.to_string())
-                })
-            },
-        )?)
-    }
-
-    /// Re-anchor an exported copy at `path` after validating local seed custody.
-    /// This unchecked API does not authenticate an external relocation seal;
-    /// callers requiring that guarantee must use `import_relocation_checked`.
-    pub fn import_relocation(path: &Path) -> Result<RelocationImport, CliError> {
-        if path
-            .to_str()
-            .is_some_and(chio_store_sqlite::is_in_memory_sqlite_path)
-        {
-            return Err(CliError::cli_other_error(
-                "an in-memory database cannot be relocated".to_string(),
-            ));
-        }
-        SqliteAuthorityStore::ensure_serving_supported()?;
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.is_file() {
-            return Err(CliError::cli_other_error(
-                "relocated authority must be a regular file",
-            ));
-        }
-        crate::load_existing_authority_keypair(&durable_admission_kernel_seed_path(path)?)?;
-        let lock_root = durable_admission_lock_root(path)?;
-        create_private_directory(&lock_root)?;
-        let imported = SqliteAuthorityStore::import_relocated(path, &lock_root)?;
-        Ok(imported)
-    }
-
-    pub fn open_remote(
-        identity_path: &Path,
-        control_url: &str,
-        control_internal_url: &str,
-        control_token: &str,
-    ) -> Result<Self, CliError> {
-        if identity_path
-            .to_str()
-            .is_some_and(chio_store_sqlite::is_in_memory_sqlite_path)
-        {
-            return Err(CliError::cli_other_error(
-                "refusing to persist durable admission identity beside an in-memory database"
-                    .to_owned(),
-            ));
-        }
-        let kernel_keypair =
-            load_or_create_authority_keypair(&durable_admission_kernel_seed_path(identity_path)?)?;
-        bind_durable_admission_kernel_identity(identity_path, &kernel_keypair.public_key())?;
-        let stores =
-            crate::trust_control::service_runtime::remote_admission::build_remote_admission_stores(
-                control_url,
-                control_internal_url,
-                control_token,
-                kernel_keypair.clone(),
-            )?;
-        let revocations = Arc::from(
-            crate::trust_control::service_runtime::remote_stores::build_remote_revocation_store(
-                control_url,
-                control_token,
-            )?,
-        );
-        Ok(Self {
-            payload_maintenance: Arc::new(payload_maintenance::PayloadMaintenanceOwner::default()),
-            operations: stores.operations,
-            outcomes: stores.outcomes,
-            budget: stores.budget,
-            revocations,
-            local_authority: None,
-            local_operations: None,
-            local_budget: None,
-            local_revocations: None,
-            fence: stores.fence,
-            kernel_keypair,
-            stop: StopControl::process_local(),
-            _stop_store: None,
-        })
     }
 
     /// Stop control shared by every kernel this runtime attaches. A local
@@ -250,11 +284,6 @@ impl DurableAdmissionRuntime {
     #[must_use]
     pub fn stop_control(&self) -> StopControl {
         self.stop.clone()
-    }
-
-    #[must_use]
-    pub fn kernel_keypair(&self) -> Keypair {
-        self.kernel_keypair.clone()
     }
 
     /// The existing local serving owner for native flow and broker composition.
@@ -294,17 +323,18 @@ impl DurableAdmissionRuntime {
         kernel: &mut ChioKernel,
         dpop_authority: Option<&chio_kernel::dpop::authority::DpopReplayAuthority>,
     ) -> Result<(), CliError> {
-        if kernel.public_key() != self.kernel_keypair.public_key() {
-            return Err(CliError::cli_other_error(
-                "kernel signing key does not match the durable admission authority".to_string(),
-            ));
-        }
-        kernel.set_stop_control(self.stop.clone());
+        let enrolled = self.enrolled.as_ref().ok_or_else(|| {
+            CliError::cli_other_error("durable kernel attachment requires enrolled authorities")
+        })?;
+        enrolled.require_kernel(kernel)?;
         kernel.set_durable_admission_store(
             self.operations.clone(),
             self.outcomes.clone(),
             self.fence.clone(),
+            enrolled.authorities.clone(),
+            enrolled.recoveries.clone(),
         )?;
+        kernel.set_stop_control(self.stop.clone());
         kernel.set_budget_store_handle(self.budget.clone());
         kernel.set_revocation_store_handle(self.revocations.clone());
         if let Some(authority) = dpop_authority {

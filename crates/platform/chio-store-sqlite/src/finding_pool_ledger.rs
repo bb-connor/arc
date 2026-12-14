@@ -7,27 +7,36 @@
 //! canonical decimal text so the complete Rust `u64` domain is preserved. A
 //! unique `pool_id` binding enforces one purchaser allocation per pool, and
 //! exact purchase-id and delivery-terminal replay are durable.
+//!
+//! A signed body reference names the allocation across hedged signatures.
+//! The envelope digest records the original bytes of each purchase for its
+//! signed mutation evidence. It never selects a balance or authorizes a debit.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use chio_core::crypto::PublicKey;
-use chio_core::receipt::body::ChioReceipt;
+use chio_core::crypto::{ensure_schema_role, verify_wrapped, AuthorityRole, Keypair, PublicKey};
+use chio_core::receipt::body::{chio_receipt_id, ChioReceipt};
+use chio_core::receipt::lineage::SignedBodyRef;
+use chio_core::receipt::signing::ChioReceiptSigningBody;
 use chio_kernel::finding_pool::{
     AuthorizedFindingPoolClaim, AuthorizedFindingPoolDebit, AuthorizedFindingPoolDebitReplay,
     AuthorizedFindingPoolRecoveryRelease, AuthorizedFindingPoolTerminal,
-    AuthorizedFindingPoolUnknownDispatchTerminal, FindingPoolDebitReceipt, FindingPoolDebitState,
-    FindingPoolLedger, FindingPoolLedgerError, FindingPoolMutation, FindingPoolMutationAttestor,
-    FindingPoolMutationKind, FindingPoolTerminalDecision, QualifiedFindingPoolLedger,
-    FINDING_POOL_MUTATION_SCHEMA_V1,
+    AuthorizedFindingPoolUnknownDispatchTerminal, FindingPoolDebitAuthorityResolver,
+    FindingPoolDebitReceipt, FindingPoolDebitState, FindingPoolLedger, FindingPoolLedgerError,
+    FindingPoolMutation, FindingPoolMutationAttestor, FindingPoolMutationKind,
+    FindingPoolTerminalBinding, FindingPoolTerminalDecision, FindingPoolTerminalState,
+    QualifiedFindingPoolLedger, FINDING_POOL_MUTATION_SCHEMA_V1,
 };
+use chio_security_types::clock::ClockError;
 use r2d2::{Pool, PooledConnection};
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::{params, OptionalExtension};
 
 use crate::{is_in_memory_sqlite_path, sqlite_parent_dir_to_create};
 
+mod delivery;
 mod expiration;
 mod outbox;
 mod qualification;
@@ -41,13 +50,14 @@ use outbox::{
 };
 use qualification::{
     acquire_domain_lease, bind_ledger_store, bind_receipt_authority, bind_receipt_configuration,
-    bind_rollback_anchor, canonical_receipt_authority_json, open_rollback_anchor,
-    prepare_database_identity, refuse_unauthored_receipt_outbox, verify_rollback_anchor,
-    AnchoredLedgerTransaction, FindingPoolDomainLease, QualifiedDatabaseIdentity,
+    bind_rollback_anchor, open_rollback_anchor, prepare_database_identity,
+    refuse_unauthored_receipt_outbox, verify_rollback_anchor, AnchoredLedgerTransaction,
+    FindingPoolDomainLease, QualifiedDatabaseIdentity,
 };
 use schema::initialize_schema;
 
 const MAX_EXPIRED_RECLAMATIONS_PER_DEBIT: usize = 64;
+const MUTATION_RECEIPT_SCHEMA: &str = "chio.finding.pool-mutation-receipt.v1";
 
 #[derive(Clone)]
 pub struct SqliteFindingPoolLedger {
@@ -57,6 +67,8 @@ pub struct SqliteFindingPoolLedger {
     database_identity: QualifiedDatabaseIdentity,
     rollback_anchor: Arc<RollbackGenerationAnchor>,
     outbox_lease_clock: Arc<OutboxLeaseClock>,
+    debit_authorities: Arc<dyn FindingPoolDebitAuthorityResolver>,
+    receipt_authority: Arc<OnceLock<PublicKey>>,
     _domain_lease: Arc<FindingPoolDomainLease>,
 }
 
@@ -67,13 +79,17 @@ impl SqliteFindingPoolLedger {
     /// hard-ceiling qualification. `store_identity` must be held outside the
     /// SQLite database. `rollback_anchor_root` must be on a different
     /// filesystem device so the same storage snapshot cannot roll back both
-    /// records. The identity's live proof, canonical identity, and external
-    /// anchor instance id bind it globally, so a copy cannot qualify elsewhere.
+    /// records. The host supplies its local keypair only while opening the
+    /// ledger. Its public identity, database identity and anchor instance id
+    /// bind the store. Neither the keypair nor a serialized copy is retained.
+    /// The host resolver supplies independent allocation and purchaser pins
+    /// for both fresh authorizations and historical replays.
     pub fn open_qualified(
         path: impl AsRef<Path>,
         ledger_domain: impl Into<String>,
-        store_identity: &dyn chio_core::crypto::SigningBackend,
+        store_identity: &Keypair,
         rollback_anchor_root: impl AsRef<Path>,
+        debit_authorities: Arc<dyn FindingPoolDebitAuthorityResolver>,
     ) -> Result<Self, FindingPoolLedgerError> {
         Self::open_qualified_with_clock(
             path,
@@ -81,15 +97,17 @@ impl SqliteFindingPoolLedger {
             store_identity,
             rollback_anchor_root,
             Arc::new(chio_security_types::clock::SystemClock),
+            debit_authorities,
         )
     }
 
     pub fn open_qualified_with_clock(
         path: impl AsRef<Path>,
         ledger_domain: impl Into<String>,
-        store_identity: &dyn chio_core::crypto::SigningBackend,
+        store_identity: &Keypair,
         rollback_anchor_root: impl AsRef<Path>,
         clock: Arc<dyn chio_security_types::clock::Clock>,
+        debit_authorities: Arc<dyn FindingPoolDebitAuthorityResolver>,
     ) -> Result<Self, FindingPoolLedgerError> {
         let ledger_domain = ledger_domain.into();
         validate_ledger_domain(&ledger_domain)?;
@@ -120,10 +138,12 @@ impl SqliteFindingPoolLedger {
         let manager =
             SqliteConnectionManager::file(database_identity.path()).with_init(|connection| {
                 connection.busy_timeout(Duration::from_secs(30))?;
-                connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+                connection.execute_batch("PRAGMA foreign_keys = ON;")?;
                 Ok(())
             });
+        // Qualify the catalog and enable WAL before opening additional handles.
         let pool = crate::pool::sqlite_pool_builder()
+            .min_idle(Some(0))
             .max_size(8)
             .build(manager)
             .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
@@ -140,7 +160,12 @@ impl SqliteFindingPoolLedger {
             let mut connection = pool
                 .get()
                 .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+            // Reject an incompatible catalog before changing the database's journal mode.
             initialize_schema(&mut connection)?;
+            connection
+                .execute_batch("PRAGMA journal_mode = WAL;")
+                .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+            verify_qualified_connection(&connection)?;
             bind_ledger_domain(&connection, &ledger_domain)?;
             bind_rollback_anchor(&connection, &rollback_anchor)?;
             ledger_store_binding_sha256 = bind_ledger_store(
@@ -153,7 +178,6 @@ impl SqliteFindingPoolLedger {
             refuse_unauthored_receipt_outbox(&connection)?;
             outbox_lease_epoch = domain_lease
                 .initialize_outbox_lease_epoch(|| advance_outbox_lease_epoch(&connection))?;
-            verify_qualified_connection(&connection)?;
             connection
                 .execute_batch("BEGIN IMMEDIATE; ROLLBACK;")
                 .map_err(|error| {
@@ -169,6 +193,8 @@ impl SqliteFindingPoolLedger {
             database_identity,
             rollback_anchor,
             outbox_lease_clock: Arc::new(OutboxLeaseClock::new(outbox_lease_epoch, clock)),
+            debit_authorities,
+            receipt_authority: Arc::new(OnceLock::new()),
             _domain_lease: domain_lease,
         })
     }
@@ -182,6 +208,7 @@ impl SqliteFindingPoolLedger {
             .get()
             .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
         self.database_identity.validate_connection(&connection)?;
+        verify_qualified_connection(&connection)?;
         verify_rollback_anchor(&connection, &self.rollback_anchor)?;
         Ok(connection)
     }
@@ -194,35 +221,92 @@ impl SqliteFindingPoolLedger {
         AnchoredLedgerTransaction::begin(connection, Arc::clone(&self.rollback_anchor))
     }
 
-    /// Return the finalized spend for one signed allocation envelope.
-    pub fn spent_units(
+    fn install_receipt_authority(
         &self,
-        allocation_envelope_sha256: &str,
-    ) -> Result<Option<u64>, FindingPoolLedgerError> {
-        self.allocation_counter(allocation_envelope_sha256, "spent_units")
+        authority: &PublicKey,
+        receipt_sink_id: Option<&str>,
+    ) -> Result<(), FindingPoolLedgerError> {
+        if self
+            .receipt_authority
+            .get()
+            .is_some_and(|pinned| pinned != authority)
+        {
+            return Err(FindingPoolLedgerError::ReceiptAuthorityMismatch);
+        }
+        let mut connection = self.connection()?;
+        let transaction = self.transaction(&mut connection)?;
+        match receipt_sink_id {
+            Some(sink) => bind_receipt_configuration(&transaction, authority, sink)?,
+            None => bind_receipt_authority(&transaction, authority)?,
+        }
+        transaction.commit()?;
+        // Publish the host pin only after the complete binding commits. All
+        // clones of this handle share it. A new opening must be pinned again.
+        if self.receipt_authority.get_or_init(|| authority.clone()) != authority {
+            return Err(FindingPoolLedgerError::ReceiptAuthorityMismatch);
+        }
+        Ok(())
     }
 
-    /// Return the currently reserved, not-yet-finalized amount for one signed
-    /// allocation envelope.
+    fn mutation_receipt_pin(
+        &self,
+        connection: &rusqlite::Connection,
+    ) -> Result<&PublicKey, FindingPoolLedgerError> {
+        let pinned = self
+            .receipt_authority
+            .get()
+            .ok_or(FindingPoolLedgerError::ReceiptAuthorityMissing)?;
+        let stored_id = connection
+            .query_row(
+                "SELECT receipt_authority_id FROM finding_pool_ledger_metadata WHERE singleton = 1",
+                [],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?
+            .ok_or(FindingPoolLedgerError::ReceiptAuthorityMissing)?;
+        if stored_id != pinned.id().to_hex() {
+            return Err(FindingPoolLedgerError::ReceiptAuthorityMismatch);
+        }
+        // CR-6 must be registered for FindingPool before invoking an attestor
+        // or consuming a retained receipt. Ordinary receipt authority is disjoint.
+        ensure_schema_role(MUTATION_RECEIPT_SCHEMA, AuthorityRole::FindingPool)
+            .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
+        if !chio_core::registered_wrapper_schema(MUTATION_RECEIPT_SCHEMA) {
+            return Err(FindingPoolLedgerError::Receipt(
+                "finding pool mutation receipt schema is unavailable".to_owned(),
+            ));
+        }
+        Ok(pinned)
+    }
+
+    /// Finalized spend across all signatures of one allocation statement.
+    pub fn spent_units(
+        &self,
+        allocation_body_ref: &SignedBodyRef,
+    ) -> Result<Option<u64>, FindingPoolLedgerError> {
+        self.allocation_counter(allocation_body_ref, "spent_units")
+    }
+
+    /// Outstanding reservations against one signed allocation statement.
     pub fn reserved_units(
         &self,
-        allocation_envelope_sha256: &str,
+        allocation_body_ref: &SignedBodyRef,
     ) -> Result<Option<u64>, FindingPoolLedgerError> {
-        self.allocation_counter(allocation_envelope_sha256, "reserved_units")
+        self.allocation_counter(allocation_body_ref, "reserved_units")
     }
 
     fn allocation_counter(
         &self,
-        allocation_envelope_sha256: &str,
+        allocation_body_ref: &SignedBodyRef,
         column: &'static str,
     ) -> Result<Option<u64>, FindingPoolLedgerError> {
         let connection = self.connection()?;
         let sql = format!(
             "SELECT {column} FROM finding_pool_allocations \
-             WHERE allocation_envelope_sha256 = ?1"
+             WHERE allocation_body_ref = ?1"
         );
         let value = connection
-            .query_row(&sql, [allocation_envelope_sha256], |row| {
+            .query_row(&sql, [allocation_body_ref.to_hex()], |row| {
                 row.get::<_, String>(0)
             })
             .optional()
@@ -309,42 +393,166 @@ fn verify_qualified_connection(
     Ok(())
 }
 
-impl FindingPoolLedger for SqliteFindingPoolLedger {
-    fn contains_purchase(&self, purchase_id: &str) -> Result<bool, FindingPoolLedgerError> {
-        let connection = self.connection()?;
-        connection
+/// A comparison key for a debit that lost a concurrent purchase race.
+/// It contains no clock or physical envelope and cannot issue a reservation.
+struct DebitMatch<'a> {
+    purchase_id: &'a str,
+    allocation_body_ref: SignedBodyRef,
+    allocation_id: &'a str,
+    purchaser_key_id: String,
+    debit_request_binding_sha256: &'a str,
+    tenant_id: Option<&'a str>,
+    finding_id: &'a str,
+    listing_id: &'a str,
+    reservation_id: &'a str,
+    authoritative_payment_operation_id: &'a str,
+    accepted_bid_envelope_sha256: &'a str,
+    venue_admission_envelope_sha256: &'a str,
+    debit_amount_units: u64,
+    currency: &'a str,
+    signed_amount_units: u64,
+}
+
+impl<'a> From<&'a AuthorizedFindingPoolDebit> for DebitMatch<'a> {
+    fn from(debit: &'a AuthorizedFindingPoolDebit) -> Self {
+        Self {
+            purchase_id: debit.purchase_id(),
+            allocation_body_ref: debit.allocation_body_ref(),
+            allocation_id: debit.allocation_id(),
+            purchaser_key_id: debit.purchaser_key().id().to_hex(),
+            debit_request_binding_sha256: debit.debit_request_binding_sha256(),
+            tenant_id: debit.tenant_id(),
+            finding_id: debit.finding_id(),
+            listing_id: debit.listing_id(),
+            reservation_id: debit.reservation_id(),
+            authoritative_payment_operation_id: debit.authoritative_payment_operation_id(),
+            accepted_bid_envelope_sha256: debit.accepted_bid_envelope_sha256(),
+            venue_admission_envelope_sha256: debit.venue_admission_envelope_sha256(),
+            debit_amount_units: debit.debit_amount_units(),
+            currency: debit.currency(),
+            signed_amount_units: debit.signed_amount_units(),
+        }
+    }
+}
+
+impl SqliteFindingPoolLedger {
+    fn with_debit(
+        &self,
+        expected: &DebitMatch<'_>,
+        request_window: impl FnOnce() -> (u64, u64),
+        attestor: &FindingPoolMutationAttestor<'_>,
+        reserve: impl FnOnce(
+            &rusqlite::Transaction<'_>,
+        ) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError>,
+    ) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError> {
+        let mut connection = self.connection()?;
+        // One BEGIN IMMEDIATE spans the existing-purchase decision, expiry
+        // reclamation and insertion. No competing writer can claim the id
+        // between a negative lookup and the new reservation.
+        let transaction = self.transaction(&mut connection)?;
+        // A dangling purchase must refuse on its missing allocation columns,
+        // never appear absent and trigger cleanup for another allocation.
+        if let Some(matches) = transaction
             .query_row(
-                "SELECT 1 FROM finding_pool_debits WHERE purchase_id = ?1 LIMIT 1",
-                [purchase_id],
-                |_| Ok(()),
+                "SELECT d.allocation_body_ref = ?2 AND a.allocation_id = ?3 AND \
+                        d.debit_request_binding_sha256 = ?4 AND d.tenant_id IS ?5 AND \
+                        d.finding_id = ?6 AND d.listing_id = ?7 AND d.reservation_id = ?8 AND \
+                        d.authoritative_payment_operation_id = ?9 AND \
+                        d.accepted_bid_envelope_sha256 = ?10 AND d.venue_admission_envelope_sha256 = ?11 AND \
+                        d.amount_units = ?12 AND d.currency = ?13 AND a.currency = ?13 AND \
+                        a.signed_amount_units = ?14 AND a.purchaser_key_id = ?15 \
+                 FROM finding_pool_debits d LEFT JOIN finding_pool_allocations a \
+                   ON a.allocation_body_ref = d.allocation_body_ref \
+                 WHERE d.purchase_id = ?1",
+                params![expected.purchase_id, expected.allocation_body_ref.to_hex(), expected.allocation_id,
+                    expected.debit_request_binding_sha256, expected.tenant_id, expected.finding_id,
+                    expected.listing_id, expected.reservation_id, expected.authoritative_payment_operation_id,
+                    expected.accepted_bid_envelope_sha256, expected.venue_admission_envelope_sha256,
+                    expected.debit_amount_units.to_string(), expected.currency,
+                    expected.signed_amount_units.to_string(), expected.purchaser_key_id],
+                |row| row.get::<_, bool>(0),
             )
             .optional()
-            .map(|row| row.is_some())
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?
+        {
+            if !matches {
+                return Err(FindingPoolLedgerError::ReplayConflict);
+            }
+            // No commit, even when this request lost a race to a valid reservation.
+            return delivery::verified_debit(self, &transaction, expected.purchase_id);
+        }
+
+        let (requested_at, expires_at) = request_window();
+        let (trusted, advanced) = advance_time_floor(&transaction, requested_at)?;
+        // The kernel verified all expiring authorizations at requested_at.
+        // A later concurrent floor cannot extend any of those proofs.
+        if trusted > requested_at {
+            return Err(if trusted >= expires_at {
+                FindingPoolLedgerError::AllocationNotLive
+            } else {
+                FindingPoolLedgerError::Clock(ClockError::WallClockRegression)
+            });
+        }
+        let reclaimed = reclaim_expired_unclaimed(
+            self,
+            &transaction,
+            &expected.allocation_body_ref,
+            trusted,
+            None,
+            attestor,
+        )?;
+        finish_new_debit(transaction, advanced || reclaimed, reserve)
     }
 
-    fn replay_debit(
+    fn reserve_new_debit(
         &self,
-        replay: &AuthorizedFindingPoolDebitReplay,
+        transaction: &rusqlite::Transaction<'_>,
+        debit: &AuthorizedFindingPoolDebit,
+        attestor: &FindingPoolMutationAttestor<'_>,
     ) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError> {
-        let connection = self.connection()?;
-        let stored = connection
+        let allocation_body_ref = debit.allocation_body_ref();
+        let allocation_ref_hex = allocation_body_ref.to_hex();
+        let purchaser_key_id = debit.purchaser_key().id().to_hex();
+        if debit.debit_requested_at_unix_ms() < debit.allocation_issued_at_unix_ms()
+            || debit.debit_requested_at_unix_ms() >= debit.allocation_expires_at_unix_ms()
+        {
+            return Err(FindingPoolLedgerError::AllocationNotLive);
+        }
+
+        transaction
+            .execute(
+                "INSERT OR IGNORE INTO finding_pool_allocations (\
+                    allocation_body_ref, allocation_id, pool_id, pool_sha256, \
+                    purchaser_id, purchaser_key_id, currency, signed_amount_units, \
+                    reserved_units, spent_units, expires_at_unix_ms\
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '0', '0', ?9)",
+                params![
+                    allocation_ref_hex,
+                    debit.allocation_id(),
+                    debit.pool_id(),
+                    debit.pool_sha256(),
+                    debit.purchaser_id(),
+                    purchaser_key_id,
+                    debit.currency(),
+                    debit.signed_amount_units().to_string(),
+                    debit.allocation_expires_at_unix_ms().to_string(),
+                ],
+            )
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+
+        let allocation = transaction
             .query_row(
-                "SELECT d.allocation_envelope_sha256, a.allocation_id, \
-                        d.debit_request_binding_sha256, d.tenant_id, d.amount_units, \
-                        d.currency, d.state, d.reserved_after_units, \
-                        d.spent_after_units, a.signed_amount_units \
-                 FROM finding_pool_debits d \
-                 JOIN finding_pool_allocations a \
-                   ON a.allocation_envelope_sha256 = d.allocation_envelope_sha256 \
-                 WHERE d.purchase_id = ?1",
-                [replay.purchase_id()],
+                "SELECT allocation_body_ref, allocation_id, pool_sha256, \
+                        purchaser_id, purchaser_key_id, currency, signed_amount_units, \
+                        reserved_units, spent_units, expires_at_unix_ms \
+                 FROM finding_pool_allocations WHERE pool_id = ?1",
+                [debit.pool_id()],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
                         row.get::<_, String>(4)?,
                         row.get::<_, String>(5)?,
                         row.get::<_, String>(6)?,
@@ -354,32 +562,191 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
                     ))
                 },
             )
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+        if parse_body_ref(&allocation.0)? != allocation_body_ref
+            || allocation.1 != debit.allocation_id()
+            || allocation.2 != debit.pool_sha256()
+            || allocation.3 != debit.purchaser_id()
+            || allocation.4 != purchaser_key_id
+            || allocation.5 != debit.currency()
+            || parse_units(&allocation.6, "signed_amount_units")? != debit.signed_amount_units()
+            || parse_units(&allocation.9, "expires_at_unix_ms")?
+                != debit.allocation_expires_at_unix_ms()
+        {
+            return Err(FindingPoolLedgerError::PoolBindingConflict);
+        }
+        let reserved = parse_units(&allocation.7, "reserved_units")?;
+        let spent = parse_units(&allocation.8, "spent_units")?;
+        let reserved_after = reserved
+            .checked_add(debit.debit_amount_units())
+            .ok_or(FindingPoolLedgerError::AmountExceeded)?;
+        let encumbered = spent
+            .checked_add(reserved_after)
+            .ok_or(FindingPoolLedgerError::AmountExceeded)?;
+        if encumbered > debit.signed_amount_units() {
+            return Err(FindingPoolLedgerError::AmountExceeded);
+        }
+        let changed = transaction
+            .execute(
+                "UPDATE finding_pool_allocations SET reserved_units = ?2 \
+                 WHERE allocation_body_ref = ?1 AND reserved_units = ?3",
+                params![
+                    allocation_ref_hex,
+                    reserved_after.to_string(),
+                    reserved.to_string(),
+                ],
+            )
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+        if changed != 1 {
+            return Err(invariant("reservation compare-and-set failed"));
+        }
+        transaction
+            .execute(
+                "INSERT INTO finding_pool_debits (\
+                    purchase_id, tenant_id, allocation_body_ref, allocation_envelope_sha256, \
+                    debit_request_binding_sha256, finding_id, listing_id, \
+                    reservation_id, authoritative_payment_operation_id, \
+                    accepted_bid_envelope_sha256, venue_admission_envelope_sha256, \
+                    amount_units, currency, state, claim_deadline_unix_ms, \
+                    claimed_at_unix_ms, reserved_after_units, spent_after_units\
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
+                           'reserved', ?14, NULL, ?15, ?16)",
+                params![
+                    debit.purchase_id(),
+                    debit.tenant_id(),
+                    allocation_ref_hex,
+                    debit.allocation_envelope_sha256(),
+                    debit.debit_request_binding_sha256(),
+                    debit.finding_id(),
+                    debit.listing_id(),
+                    debit.reservation_id(),
+                    debit.authoritative_payment_operation_id(),
+                    debit.accepted_bid_envelope_sha256(),
+                    debit.venue_admission_envelope_sha256(),
+                    debit.debit_amount_units().to_string(),
+                    debit.currency(),
+                    debit.claim_deadline_unix_ms().to_string(),
+                    reserved_after.to_string(),
+                    spent.to_string(),
+                ],
+            )
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+        record_mutation_receipt(
+            self,
+            transaction,
+            mutation_for_purchase(
+                transaction,
+                debit.purchase_id(),
+                FindingPoolMutationKind::Reserve,
+                debit.debit_requested_at_unix_ms(),
+            )?,
+            attestor,
+        )?;
+        Ok(FindingPoolDebitReceipt {
+            purchase_id: debit.purchase_id().to_string(),
+            allocation_id: debit.allocation_id().to_string(),
+            allocation_body_ref,
+            amount_units: debit.debit_amount_units(),
+            currency: debit.currency().to_string(),
+            state: FindingPoolDebitState::Reserved,
+            reserved_after_units: reserved_after,
+            spent_after_units: spent,
+            remaining_after_units: remaining_units(
+                debit.signed_amount_units(),
+                reserved_after,
+                spent,
+            )?,
+            replayed: false,
+        })
+    }
+}
+
+/// Keep the time floor and bounded cleanup if the fresh debit exceeds capacity
+/// or its attestation fails. Only the new reservation is inside this savepoint.
+/// Any savepoint failure aborts the writer rather than committing partial work.
+fn finish_new_debit(
+    transaction: AnchoredLedgerTransaction<'_>,
+    preserve_progress: bool,
+    reserve: impl FnOnce(
+        &rusqlite::Transaction<'_>,
+    ) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError>,
+) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError> {
+    if !preserve_progress {
+        let receipt = reserve(&transaction)?;
+        transaction.commit()?;
+        return Ok(receipt);
+    }
+    transaction
+        .execute_batch("SAVEPOINT finding_pool_reservation")
+        .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+    let result = reserve(&transaction);
+    if result.is_err() {
+        transaction
+            .execute_batch("ROLLBACK TO SAVEPOINT finding_pool_reservation")
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+    }
+    transaction
+        .execute_batch("RELEASE SAVEPOINT finding_pool_reservation")
+        .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+    transaction.commit()?;
+    result
+}
+
+fn purchase_exists(
+    connection: &rusqlite::Connection,
+    purchase_id: &str,
+) -> Result<bool, FindingPoolLedgerError> {
+    connection
+        .query_row(
+            "SELECT 1 FROM finding_pool_debits WHERE purchase_id = ?1 LIMIT 1",
+            [purchase_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|row| row.is_some())
+        .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))
+}
+
+impl FindingPoolLedger for SqliteFindingPoolLedger {
+    fn contains_purchase(&self, purchase_id: &str) -> Result<bool, FindingPoolLedgerError> {
+        let connection = self.connection()?;
+        purchase_exists(&connection, purchase_id)
+    }
+
+    fn replay_debit(
+        &self,
+        replay: &AuthorizedFindingPoolDebitReplay,
+    ) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError> {
+        let mut connection = self.connection()?;
+        let snapshot = connection
+            .transaction()
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+        verify_rollback_anchor(&snapshot, &self.rollback_anchor)?;
+        let matches = snapshot
+            .query_row(
+                "SELECT d.allocation_body_ref = ?2 AND a.allocation_id = ?3 AND \
+                        d.debit_request_binding_sha256 = ?4 AND d.tenant_id IS ?5 AND \
+                        a.purchaser_key_id = ?6 \
+                 FROM finding_pool_debits d JOIN finding_pool_allocations a \
+                   ON a.allocation_body_ref = d.allocation_body_ref \
+                 WHERE d.purchase_id = ?1",
+                params![
+                    replay.purchase_id(),
+                    replay.allocation_body_ref().to_hex(),
+                    replay.allocation_id(),
+                    replay.debit_request_binding_sha256(),
+                    replay.tenant_id(),
+                    replay.purchaser_key().id().to_hex()
+                ],
+                |row| row.get::<_, bool>(0),
+            )
             .optional()
             .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?
             .ok_or(FindingPoolLedgerError::ReservationMissing)?;
-        if stored.0 != replay.allocation_envelope_sha256()
-            || stored.2.as_deref() != Some(replay.debit_request_binding_sha256())
-            || stored.3.as_deref() != replay.tenant_id()
-        {
+        if !matches {
             return Err(FindingPoolLedgerError::ReplayConflict);
         }
-        let amount = parse_units(&stored.4, "debit.amount_units")?;
-        let state = parse_state(&stored.6)?;
-        let reserved_after = parse_units(&stored.7, "debit.reserved_after_units")?;
-        let spent_after = parse_units(&stored.8, "debit.spent_after_units")?;
-        let signed = parse_units(&stored.9, "signed_amount_units")?;
-        Ok(FindingPoolDebitReceipt {
-            purchase_id: replay.purchase_id().to_owned(),
-            allocation_id: stored.1,
-            allocation_envelope_sha256: stored.0,
-            amount_units: amount,
-            currency: stored.5,
-            state,
-            reserved_after_units: reserved_after,
-            spent_after_units: spent_after,
-            remaining_after_units: remaining_units(signed, reserved_after, spent_after)?,
-            replayed: true,
-        })
+        delivery::verified_debit(self, &snapshot, replay.purchase_id())
     }
 
     fn list_claimed_admission_operations(
@@ -425,248 +792,17 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
         if debit.ledger_domain() != self.ledger_domain {
             return Err(FindingPoolLedgerError::LedgerDomainMismatch);
         }
-        let mut connection = self.connection()?;
-        let cleanup_transaction = self.transaction(&mut connection)?;
-
-        reclaim_expired_unclaimed(
-            &cleanup_transaction,
-            debit.allocation_envelope_sha256(),
-            debit.debit_requested_at_unix_ms(),
-            None,
+        self.with_debit(
+            &DebitMatch::from(debit),
+            || {
+                (
+                    debit.debit_requested_at_unix_ms(),
+                    debit.allocation_expires_at_unix_ms(),
+                )
+            },
             attestor,
-        )?;
-        cleanup_transaction
-            .commit()
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-
-        let transaction = self.transaction(&mut connection)?;
-
-        if let Some(existing) = transaction
-            .query_row(
-                "SELECT d.allocation_envelope_sha256, a.allocation_id, \
-                        d.debit_request_binding_sha256, d.tenant_id, d.finding_id, \
-                        d.listing_id, d.reservation_id, \
-                        d.authoritative_payment_operation_id, \
-                        d.accepted_bid_envelope_sha256, \
-                        d.venue_admission_envelope_sha256, d.amount_units, \
-                        d.currency, d.state, d.reserved_after_units, \
-                        d.spent_after_units, a.signed_amount_units \
-                 FROM finding_pool_debits d \
-                 JOIN finding_pool_allocations a \
-                   ON a.allocation_envelope_sha256 = d.allocation_envelope_sha256 \
-                 WHERE d.purchase_id = ?1",
-                [debit.purchase_id()],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                        row.get::<_, String>(8)?,
-                        row.get::<_, String>(9)?,
-                        row.get::<_, String>(10)?,
-                        row.get::<_, String>(11)?,
-                        row.get::<_, String>(12)?,
-                        row.get::<_, String>(13)?,
-                        row.get::<_, String>(14)?,
-                        row.get::<_, String>(15)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?
-        {
-            let amount = parse_units(&existing.10, "debit.amount_units")?;
-            let state = parse_state(&existing.12)?;
-            let reserved_after = parse_units(&existing.13, "debit.reserved_after_units")?;
-            let spent_after = parse_units(&existing.14, "debit.spent_after_units")?;
-            let signed = parse_units(&existing.15, "signed_amount_units")?;
-            if existing.0 != debit.allocation_envelope_sha256()
-                || existing.1 != debit.allocation_id()
-                || existing.2.as_deref() != Some(debit.debit_request_binding_sha256())
-                || existing.3.as_deref() != debit.tenant_id()
-                || existing.4 != debit.finding_id()
-                || existing.5 != debit.listing_id()
-                || existing.6 != debit.reservation_id()
-                || existing.7 != debit.authoritative_payment_operation_id()
-                || existing.8 != debit.accepted_bid_envelope_sha256()
-                || existing.9 != debit.venue_admission_envelope_sha256()
-                || amount != debit.debit_amount_units()
-                || existing.11 != debit.currency()
-                || signed != debit.signed_amount_units()
-            {
-                return Err(FindingPoolLedgerError::ReplayConflict);
-            }
-            let remaining = remaining_units(signed, reserved_after, spent_after)?;
-            transaction
-                .commit()
-                .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-            return Ok(FindingPoolDebitReceipt {
-                purchase_id: debit.purchase_id().to_string(),
-                allocation_id: existing.1,
-                allocation_envelope_sha256: debit.allocation_envelope_sha256().to_string(),
-                amount_units: amount,
-                currency: debit.currency().to_string(),
-                state,
-                reserved_after_units: reserved_after,
-                spent_after_units: spent_after,
-                remaining_after_units: remaining,
-                replayed: true,
-            });
-        }
-
-        if debit.debit_requested_at_unix_ms() < debit.allocation_issued_at_unix_ms()
-            || debit.debit_requested_at_unix_ms() >= debit.allocation_expires_at_unix_ms()
-        {
-            return Err(FindingPoolLedgerError::AllocationNotLive);
-        }
-
-        let purchaser_key_json = serde_json::to_string(debit.purchaser_key())
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-        transaction
-            .execute(
-                "INSERT OR IGNORE INTO finding_pool_allocations (\
-                    allocation_envelope_sha256, allocation_id, pool_id, pool_sha256, \
-                    purchaser_id, purchaser_key_json, currency, signed_amount_units, \
-                    reserved_units, spent_units, expires_at_unix_ms\
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '0', '0', ?9)",
-                params![
-                    debit.allocation_envelope_sha256(),
-                    debit.allocation_id(),
-                    debit.pool_id(),
-                    debit.pool_sha256(),
-                    debit.purchaser_id(),
-                    purchaser_key_json,
-                    debit.currency(),
-                    debit.signed_amount_units().to_string(),
-                    debit.allocation_expires_at_unix_ms().to_string(),
-                ],
-            )
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-
-        let allocation = transaction
-            .query_row(
-                "SELECT allocation_envelope_sha256, allocation_id, pool_sha256, \
-                        purchaser_id, purchaser_key_json, currency, signed_amount_units, \
-                        reserved_units, spent_units, expires_at_unix_ms \
-                 FROM finding_pool_allocations WHERE pool_id = ?1",
-                [debit.pool_id()],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                        row.get::<_, String>(8)?,
-                        row.get::<_, String>(9)?,
-                    ))
-                },
-            )
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-        if allocation.0 != debit.allocation_envelope_sha256()
-            || allocation.1 != debit.allocation_id()
-            || allocation.2 != debit.pool_sha256()
-            || allocation.3 != debit.purchaser_id()
-            || allocation.4 != purchaser_key_json
-            || allocation.5 != debit.currency()
-            || parse_units(&allocation.6, "signed_amount_units")? != debit.signed_amount_units()
-            || parse_units(&allocation.9, "expires_at_unix_ms")?
-                != debit.allocation_expires_at_unix_ms()
-        {
-            return Err(FindingPoolLedgerError::PoolBindingConflict);
-        }
-        let reserved = parse_units(&allocation.7, "reserved_units")?;
-        let spent = parse_units(&allocation.8, "spent_units")?;
-        let reserved_after = reserved
-            .checked_add(debit.debit_amount_units())
-            .ok_or(FindingPoolLedgerError::AmountExceeded)?;
-        let encumbered = spent
-            .checked_add(reserved_after)
-            .ok_or(FindingPoolLedgerError::AmountExceeded)?;
-        if encumbered > debit.signed_amount_units() {
-            return Err(FindingPoolLedgerError::AmountExceeded);
-        }
-        let changed = transaction
-            .execute(
-                "UPDATE finding_pool_allocations SET reserved_units = ?2 \
-                 WHERE allocation_envelope_sha256 = ?1 AND reserved_units = ?3",
-                params![
-                    debit.allocation_envelope_sha256(),
-                    reserved_after.to_string(),
-                    reserved.to_string(),
-                ],
-            )
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-        if changed != 1 {
-            return Err(invariant("reservation compare-and-set failed"));
-        }
-        transaction
-            .execute(
-                "INSERT INTO finding_pool_debits (\
-                    purchase_id, tenant_id, allocation_envelope_sha256, \
-                    debit_request_binding_sha256, finding_id, listing_id, \
-                    reservation_id, authoritative_payment_operation_id, \
-                    accepted_bid_envelope_sha256, venue_admission_envelope_sha256, \
-                    amount_units, currency, state, claim_deadline_unix_ms, \
-                    claimed_at_unix_ms, reserved_after_units, spent_after_units\
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, \
-                           'reserved', ?13, NULL, ?14, ?15)",
-                params![
-                    debit.purchase_id(),
-                    debit.tenant_id(),
-                    debit.allocation_envelope_sha256(),
-                    debit.debit_request_binding_sha256(),
-                    debit.finding_id(),
-                    debit.listing_id(),
-                    debit.reservation_id(),
-                    debit.authoritative_payment_operation_id(),
-                    debit.accepted_bid_envelope_sha256(),
-                    debit.venue_admission_envelope_sha256(),
-                    debit.debit_amount_units().to_string(),
-                    debit.currency(),
-                    debit.claim_deadline_unix_ms().to_string(),
-                    reserved_after.to_string(),
-                    spent.to_string(),
-                ],
-            )
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-        record_mutation_receipt(
-            &transaction,
-            mutation_for_purchase(
-                &transaction,
-                debit.purchase_id(),
-                FindingPoolMutationKind::Reserve,
-                debit.debit_requested_at_unix_ms(),
-            )?,
-            attestor,
-        )?;
-        transaction
-            .commit()
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-        Ok(FindingPoolDebitReceipt {
-            purchase_id: debit.purchase_id().to_string(),
-            allocation_id: debit.allocation_id().to_string(),
-            allocation_envelope_sha256: debit.allocation_envelope_sha256().to_string(),
-            amount_units: debit.debit_amount_units(),
-            currency: debit.currency().to_string(),
-            state: FindingPoolDebitState::Reserved,
-            reserved_after_units: reserved_after,
-            spent_after_units: spent,
-            remaining_after_units: remaining_units(
-                debit.signed_amount_units(),
-                reserved_after,
-                spent,
-            )?,
-            replayed: false,
-        })
+            |transaction| self.reserve_new_debit(transaction, debit, attestor),
+        )
     }
 
     fn claim(
@@ -678,7 +814,7 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
         let transaction = self.transaction(&mut connection)?;
         let stored = transaction
             .query_row(
-                "SELECT allocation_envelope_sha256, tenant_id, finding_id, listing_id, \
+                "SELECT allocation_body_ref, tenant_id, finding_id, listing_id, \
                         reservation_id, authoritative_payment_operation_id, \
                         accepted_bid_envelope_sha256, venue_admission_envelope_sha256, \
                         amount_units, currency, state, claim_deadline_unix_ms, \
@@ -707,10 +843,12 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
             .optional()
             .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?
             .ok_or(FindingPoolLedgerError::ReservationMissing)?;
+        let allocation_body_ref = parse_body_ref(&stored.0)?;
         let amount = parse_units(&stored.8, "debit.amount_units")?;
         let state = parse_state(&stored.10)?;
         let claim_deadline = parse_units(&stored.11, "debit.claim_deadline_unix_ms")?;
-        if stored.1.as_deref() != claim.tenant_id()
+        if allocation_body_ref != claim.allocation_body_ref()
+            || stored.1.as_deref() != claim.tenant_id()
             || stored.2 != claim.finding_id()
             || stored.3 != claim.listing_id()
             || stored.4 != claim.reservation_id()
@@ -725,29 +863,34 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
         if state != FindingPoolDebitState::Reserved {
             return Err(FindingPoolLedgerError::TerminalConflict);
         }
-        if let Some(claimed_at) = stored.12 {
-            parse_units(&claimed_at, "debit.claimed_at_unix_ms")?;
-            if stored.13.as_deref() != Some(claim.durable_admission_operation_id()) {
-                return Err(FindingPoolLedgerError::ReplayConflict);
-            }
-            transaction
-                .commit()
-                .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+        if stored.12.is_some()
+            && stored.13.as_deref() != Some(claim.durable_admission_operation_id())
+        {
+            return Err(FindingPoolLedgerError::ReplayConflict);
+        }
+        delivery::verified_debit(self, &transaction, claim.purchase_id())?;
+        if stored.12.is_some() {
+            // An exact claim is read-only, including the rollback generation.
             return Ok(());
         }
-        if claim.claimed_at_unix_ms() >= claim_deadline {
-            reclaim_expired_unclaimed(
-                &transaction,
-                &stored.0,
-                claim.claimed_at_unix_ms(),
-                Some(claim.purchase_id()),
-                attestor,
-            )?;
-            transaction
-                .commit()
-                .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-            return Err(FindingPoolLedgerError::ClaimDeadlineElapsed);
-        }
+        let claimed_at = match claim_time(&transaction, claim.claimed_at_unix_ms(), claim_deadline)?
+        {
+            ClaimTime::Eligible(at) => at,
+            ClaimTime::Expired(at) => {
+                reclaim_expired_unclaimed(
+                    self,
+                    &transaction,
+                    &allocation_body_ref,
+                    at,
+                    Some(claim.purchase_id()),
+                    attestor,
+                )?;
+                transaction
+                    .commit()
+                    .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+                return Err(FindingPoolLedgerError::ClaimDeadlineElapsed);
+            }
+        };
         let changed = transaction
             .execute(
                 "UPDATE finding_pool_debits SET claimed_at_unix_ms = ?2, \
@@ -757,7 +900,7 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
                    AND durable_admission_operation_id IS NULL",
                 params![
                     claim.purchase_id(),
-                    claim.claimed_at_unix_ms().to_string(),
+                    claimed_at.to_string(),
                     claim.durable_admission_operation_id(),
                 ],
             )
@@ -766,12 +909,13 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
             return Err(invariant("reservation claim compare-and-set failed"));
         }
         record_mutation_receipt(
+            self,
             &transaction,
             mutation_for_purchase(
                 &transaction,
                 claim.purchase_id(),
                 FindingPoolMutationKind::Claim,
-                claim.claimed_at_unix_ms(),
+                claimed_at,
             )?,
             attestor,
         )?;
@@ -789,13 +933,13 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
         let transaction = self.transaction(&mut connection)?;
         let stored = transaction
             .query_row(
-                "SELECT d.purchase_id, d.allocation_envelope_sha256, d.state, \
+                "SELECT d.purchase_id, d.allocation_body_ref, d.state, \
                         d.amount_units, d.reserved_after_units, d.spent_after_units, \
                         a.signed_amount_units, a.reserved_units, a.spent_units, \
                         d.claimed_at_unix_ms \
                  FROM finding_pool_debits d \
                  JOIN finding_pool_allocations a \
-                   ON a.allocation_envelope_sha256 = d.allocation_envelope_sha256 \
+                   ON a.allocation_body_ref = d.allocation_body_ref \
                  WHERE d.durable_admission_operation_id = ?1",
                 [release.durable_admission_operation_id()],
                 |row| {
@@ -816,19 +960,15 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
             .optional()
             .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
         let Some(stored) = stored else {
-            transaction
-                .commit()
-                .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
             return Ok(());
         };
+        delivery::verified_debit(self, &transaction, &stored.0)?;
+        let allocation_body_ref = parse_body_ref(&stored.1)?;
         let state = parse_state(&stored.2)?;
         if state != FindingPoolDebitState::Reserved {
             if state != FindingPoolDebitState::Released {
                 return Err(FindingPoolLedgerError::TerminalConflict);
             }
-            transaction
-                .commit()
-                .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
             return Ok(());
         }
         if stored.9.is_none() {
@@ -836,6 +976,7 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
                 "durable admission binding identifies an unclaimed reservation",
             ));
         }
+        let (released_at, _) = advance_time_floor(&transaction, release.released_at_unix_ms())?;
         let amount = parse_units(&stored.3, "debit.amount_units")?;
         let signed = parse_units(&stored.6, "signed_amount_units")?;
         let current_reserved = parse_units(&stored.7, "reserved_units")?;
@@ -847,10 +988,10 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
         let changed = transaction
             .execute(
                 "UPDATE finding_pool_allocations SET reserved_units = ?2 \
-                 WHERE allocation_envelope_sha256 = ?1 \
+                 WHERE allocation_body_ref = ?1 \
                    AND reserved_units = ?3 AND spent_units = ?4",
                 params![
-                    stored.1,
+                    allocation_body_ref.to_hex(),
                     reserved_after.to_string(),
                     current_reserved.to_string(),
                     current_spent.to_string(),
@@ -882,12 +1023,13 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
             ));
         }
         record_mutation_receipt(
+            self,
             &transaction,
             mutation_for_purchase(
                 &transaction,
                 &stored.0,
                 FindingPoolMutationKind::Release,
-                release.released_at_unix_ms(),
+                released_at,
             )?,
             attestor,
         )?;
@@ -909,6 +1051,13 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
         )
     }
 
+    fn lookup_delivery_terminal(
+        &self,
+        expected: &FindingPoolTerminalBinding<'_>,
+    ) -> Result<FindingPoolTerminalState, FindingPoolLedgerError> {
+        delivery::lookup(self, expected)
+    }
+
     fn settle(
         &self,
         terminal: &AuthorizedFindingPoolTerminal,
@@ -916,93 +1065,23 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
     ) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError> {
         let mut connection = self.connection()?;
         let transaction = self.transaction(&mut connection)?;
-        let stored = transaction
-            .query_row(
-                "SELECT d.allocation_envelope_sha256, a.allocation_id, d.finding_id, \
-                        d.listing_id, d.reservation_id, \
-                        d.authoritative_payment_operation_id, d.amount_units, \
-                        d.currency, d.state, d.reserved_after_units, \
-                        d.spent_after_units, a.signed_amount_units, \
-                        a.reserved_units, a.spent_units, \
-                        d.claimed_at_unix_ms, d.durable_admission_operation_id \
-                 FROM finding_pool_debits d \
-                 JOIN finding_pool_allocations a \
-                   ON a.allocation_envelope_sha256 = d.allocation_envelope_sha256 \
-                 WHERE d.purchase_id = ?1",
-                [terminal.purchase_id()],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                        row.get::<_, String>(8)?,
-                        row.get::<_, String>(9)?,
-                        row.get::<_, String>(10)?,
-                        row.get::<_, String>(11)?,
-                        row.get::<_, String>(12)?,
-                        row.get::<_, String>(13)?,
-                        row.get::<_, Option<String>>(14)?,
-                        row.get::<_, Option<String>>(15)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?
-            .ok_or(FindingPoolLedgerError::ReservationMissing)?;
-        let amount = parse_units(&stored.6, "debit.amount_units")?;
-        let state = parse_state(&stored.8)?;
-        let recorded_reserved_after = parse_units(&stored.9, "debit.reserved_after_units")?;
-        let recorded_spent_after = parse_units(&stored.10, "debit.spent_after_units")?;
-        let signed = parse_units(&stored.11, "signed_amount_units")?;
-        let current_reserved = parse_units(&stored.12, "reserved_units")?;
-        let current_spent = parse_units(&stored.13, "spent_units")?;
-        if stored.2 != terminal.finding_id()
-            || stored.3 != terminal.listing_id()
-            || stored.4 != terminal.reservation_id()
-            || stored.5 != terminal.authoritative_payment_operation_id()
-            || amount != terminal.amount_units()
-            || stored.7 != terminal.currency()
-        {
-            return Err(FindingPoolLedgerError::TerminalConflict);
+        // Recheck the complete claim and its retained signed evidence under
+        // the writer lock. A prior read cannot authorize this transition.
+        let delivery::StoredDelivery {
+            receipt,
+            target,
+            signed,
+            current_reserved,
+            current_spent,
+            ..
+        } = delivery::load(self, &transaction, &delivery::Binding::from(terminal))?;
+        if receipt.state != FindingPoolDebitState::Reserved {
+            // Dropping the transaction preserves even the anchor generation.
+            return Ok(receipt);
         }
-        require_terminal_claim_binding(
-            stored.14.as_deref(),
-            stored.15.as_deref(),
-            terminal.durable_admission_operation_id(),
-        )?;
-        let target = match terminal.decision() {
-            FindingPoolTerminalDecision::Finalize => FindingPoolDebitState::Finalized,
-            FindingPoolTerminalDecision::Release => FindingPoolDebitState::Released,
-        };
-        if state != FindingPoolDebitState::Reserved {
-            if state != target {
-                return Err(FindingPoolLedgerError::TerminalConflict);
-            }
-            transaction
-                .commit()
-                .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-            return Ok(FindingPoolDebitReceipt {
-                purchase_id: terminal.purchase_id().to_string(),
-                allocation_id: stored.1,
-                allocation_envelope_sha256: stored.0,
-                amount_units: amount,
-                currency: terminal.currency().to_string(),
-                state,
-                reserved_after_units: recorded_reserved_after,
-                spent_after_units: recorded_spent_after,
-                remaining_after_units: remaining_units(
-                    signed,
-                    recorded_reserved_after,
-                    recorded_spent_after,
-                )?,
-                replayed: true,
-            });
-        }
+        let (occurred_at_unix_ms, _) =
+            advance_time_floor(&transaction, terminal.occurred_at_unix_ms())?;
+        let amount = receipt.amount_units;
         let reserved_after = current_reserved
             .checked_sub(amount)
             .ok_or_else(|| invariant("reservation exceeds allocation reserved amount"))?;
@@ -1020,10 +1099,10 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
             .execute(
                 "UPDATE finding_pool_allocations \
                  SET reserved_units = ?2, spent_units = ?3 \
-                 WHERE allocation_envelope_sha256 = ?1 \
+                 WHERE allocation_body_ref = ?1 \
                    AND reserved_units = ?4 AND spent_units = ?5",
                 params![
-                    stored.0,
+                    receipt.allocation_body_ref.to_hex(),
                     reserved_after.to_string(),
                     spent_after.to_string(),
                     current_reserved.to_string(),
@@ -1058,12 +1137,13 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
             FindingPoolTerminalDecision::Release => FindingPoolMutationKind::Release,
         };
         record_mutation_receipt(
+            self,
             &transaction,
             mutation_for_purchase(
                 &transaction,
                 terminal.purchase_id(),
                 mutation_kind,
-                terminal.occurred_at_unix_ms(),
+                occurred_at_unix_ms,
             )?,
             attestor,
         )?;
@@ -1071,16 +1151,12 @@ impl FindingPoolLedger for SqliteFindingPoolLedger {
             .commit()
             .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
         Ok(FindingPoolDebitReceipt {
-            purchase_id: terminal.purchase_id().to_string(),
-            allocation_id: stored.1,
-            allocation_envelope_sha256: stored.0,
-            amount_units: amount,
-            currency: terminal.currency().to_string(),
             state: target,
             reserved_after_units: reserved_after,
             spent_after_units: spent_after,
             remaining_after_units: remaining_units(signed, reserved_after, spent_after)?,
             replayed: false,
+            ..receipt
         })
     }
 
@@ -1118,13 +1194,13 @@ fn finalize_claimed_after_unknown_dispatch_by_operation(
     let transaction = ledger.transaction(&mut connection)?;
     let stored = transaction
         .query_row(
-            "SELECT d.purchase_id, d.allocation_envelope_sha256, d.state, \
+            "SELECT d.purchase_id, d.allocation_body_ref, d.state, \
                     d.amount_units, d.reserved_after_units, d.spent_after_units, \
                     a.signed_amount_units, a.reserved_units, a.spent_units, \
                     d.claimed_at_unix_ms \
              FROM finding_pool_debits d \
              JOIN finding_pool_allocations a \
-               ON a.allocation_envelope_sha256 = d.allocation_envelope_sha256 \
+               ON a.allocation_body_ref = d.allocation_body_ref \
              WHERE d.durable_admission_operation_id = ?1",
             [durable_admission_operation_id],
             |row| {
@@ -1145,11 +1221,10 @@ fn finalize_claimed_after_unknown_dispatch_by_operation(
         .optional()
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
     let Some(stored) = stored else {
-        transaction
-            .commit()
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
         return Ok(());
     };
+    delivery::verified_debit(ledger, &transaction, &stored.0)?;
+    let allocation_body_ref = parse_body_ref(&stored.1)?;
     let state = parse_state(&stored.2)?;
     let amount = parse_units(&stored.3, "debit.amount_units")?;
     let recorded_reserved_after = parse_units(&stored.4, "debit.reserved_after_units")?;
@@ -1167,11 +1242,9 @@ fn finalize_claimed_after_unknown_dispatch_by_operation(
         // debit. Allocation-wide counters may have advanced through unrelated
         // later debits and must not participate in exact replay.
         remaining_units(signed, recorded_reserved_after, recorded_spent_after)?;
-        transaction
-            .commit()
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
         return Ok(());
     }
+    let (finalized_at_unix_ms, _) = advance_time_floor(&transaction, finalized_at_unix_ms)?;
     let current_reserved = parse_units(&stored.7, "reserved_units")?;
     let current_spent = parse_units(&stored.8, "spent_units")?;
     let reserved_after = current_reserved
@@ -1185,10 +1258,10 @@ fn finalize_claimed_after_unknown_dispatch_by_operation(
         .execute(
             "UPDATE finding_pool_allocations \
              SET reserved_units = ?2, spent_units = ?3 \
-             WHERE allocation_envelope_sha256 = ?1 \
+             WHERE allocation_body_ref = ?1 \
                AND reserved_units = ?4 AND spent_units = ?5",
             params![
-                stored.1,
+                allocation_body_ref.to_hex(),
                 reserved_after.to_string(),
                 spent_after.to_string(),
                 current_reserved.to_string(),
@@ -1221,6 +1294,7 @@ fn finalize_claimed_after_unknown_dispatch_by_operation(
         ));
     }
     record_mutation_receipt(
+        ledger,
         &transaction,
         mutation_for_purchase(
             &transaction,
@@ -1235,7 +1309,70 @@ fn finalize_claimed_after_unknown_dispatch_by_operation(
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ClaimTime {
+    Eligible(u64),
+    Expired(u64),
+}
+
+/// Another writer can move the floor after the kernel observed its clock.
+/// Recheck the exclusive deadline under the claim's own writer lock.
+fn claim_time(
+    transaction: &rusqlite::Transaction<'_>,
+    observed: u64,
+    deadline: u64,
+) -> Result<ClaimTime, FindingPoolLedgerError> {
+    let (now, _) = advance_time_floor(transaction, observed)?;
+    Ok(if now < deadline {
+        ClaimTime::Eligible(now)
+    } else {
+        ClaimTime::Expired(now)
+    })
+}
+
+/// Advance within the caller's writer snapshot. The flag indicates whether
+/// the caller has a changed floor to commit alongside its transition.
+fn advance_time_floor(
+    transaction: &rusqlite::Transaction<'_>,
+    observed_unix_ms: u64,
+) -> Result<(u64, bool), FindingPoolLedgerError> {
+    if observed_unix_ms == 0 {
+        return Err(FindingPoolLedgerError::Clock(ClockError::Unavailable));
+    }
+    let encoded = transaction
+        .query_row(
+            "SELECT trusted_time_high_water_unix_ms \
+                 FROM finding_pool_ledger_metadata WHERE singleton = 1",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+    let current = parse_units(&encoded, "trusted_time_high_water_unix_ms")?;
+    let trusted = current.max(observed_unix_ms);
+    if trusted == current {
+        return Ok((current, false));
+    }
+    let changed = transaction
+        .execute(
+            "UPDATE finding_pool_ledger_metadata \
+                 SET trusted_time_high_water_unix_ms = ?1 \
+                 WHERE singleton = 1 AND trusted_time_high_water_unix_ms = ?2",
+            params![trusted.to_string(), encoded],
+        )
+        .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+    if changed != 1 {
+        return Err(invariant(
+            "finding pool trusted-time compare-and-set failed",
+        ));
+    }
+    Ok((trusted, true))
+}
+
 impl QualifiedFindingPoolLedger for SqliteFindingPoolLedger {
+    fn debit_authority_resolver(&self) -> &dyn FindingPoolDebitAuthorityResolver {
+        self.debit_authorities.as_ref()
+    }
+
     fn ledger_domain(&self) -> &str {
         &self.ledger_domain
     }
@@ -1248,48 +1385,36 @@ impl QualifiedFindingPoolLedger for SqliteFindingPoolLedger {
         &self,
         observed_unix_ms: u64,
     ) -> Result<u64, FindingPoolLedgerError> {
-        if observed_unix_ms == 0 {
-            return Err(FindingPoolLedgerError::Storage(
-                "finding pool trusted time is invalid".to_owned(),
-            ));
-        }
         let mut connection = self.connection()?;
         let transaction = self.transaction(&mut connection)?;
-        let encoded = transaction
-            .query_row(
-                "SELECT trusted_time_high_water_unix_ms \
-                 FROM finding_pool_ledger_metadata WHERE singleton = 1",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-        let current = parse_units(&encoded, "trusted_time_high_water_unix_ms")?;
-        let trusted = current.max(observed_unix_ms);
-        if trusted == current {
-            return Ok(current);
+        let (trusted, advanced) = advance_time_floor(&transaction, observed_unix_ms)?;
+        if advanced {
+            transaction.commit()?;
         }
-        let changed = transaction
-            .execute(
-                "UPDATE finding_pool_ledger_metadata \
-                 SET trusted_time_high_water_unix_ms = ?1 \
-                 WHERE singleton = 1 AND trusted_time_high_water_unix_ms = ?2",
-                params![trusted.to_string(), encoded],
-            )
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-        if changed != 1 {
-            return Err(invariant(
-                "finding pool trusted-time compare-and-set failed",
-            ));
-        }
-        transaction.commit()?;
         Ok(trusted)
     }
 
-    fn bind_receipt_authority(&self, authority: &PublicKey) -> Result<(), FindingPoolLedgerError> {
+    fn observe_expired_debit(
+        &self,
+        purchase_id: &str,
+        observed_unix_ms: u64,
+    ) -> Result<bool, FindingPoolLedgerError> {
+        // The host already verified the fresh signed request. An intervening
+        // winner selects historical verification, never a debit or a clock write.
         let mut connection = self.connection()?;
         let transaction = self.transaction(&mut connection)?;
-        bind_receipt_authority(&transaction, authority)?;
-        transaction.commit()
+        if purchase_exists(&transaction, purchase_id)? {
+            return Ok(true);
+        }
+        let (_, advanced) = advance_time_floor(&transaction, observed_unix_ms)?;
+        if advanced {
+            transaction.commit()?;
+        }
+        Ok(false)
+    }
+
+    fn bind_receipt_authority(&self, authority: &PublicKey) -> Result<(), FindingPoolLedgerError> {
+        self.install_receipt_authority(authority, None)
     }
 
     fn bind_receipt_configuration(
@@ -1297,10 +1422,7 @@ impl QualifiedFindingPoolLedger for SqliteFindingPoolLedger {
         authority: &PublicKey,
         receipt_sink_id: &str,
     ) -> Result<(), FindingPoolLedgerError> {
-        let mut connection = self.connection()?;
-        let transaction = self.transaction(&mut connection)?;
-        bind_receipt_configuration(&transaction, authority, receipt_sink_id)?;
-        transaction.commit()
+        self.install_receipt_authority(authority, Some(receipt_sink_id))
     }
 
     fn bind_receipt_sink(&self, receipt_sink_id: &str) -> Result<(), FindingPoolLedgerError> {
@@ -1395,7 +1517,7 @@ fn mutation_for_purchase(
                     d.durable_admission_operation_id \
              FROM finding_pool_debits d \
              JOIN finding_pool_allocations a \
-               ON a.allocation_envelope_sha256 = d.allocation_envelope_sha256 \
+               ON a.allocation_body_ref = d.allocation_body_ref \
              WHERE d.purchase_id = ?1",
             [purchase_id],
             |row| {
@@ -1437,26 +1559,49 @@ fn mutation_for_purchase(
     })
 }
 
-fn record_mutation_receipt(
-    transaction: &rusqlite::Transaction<'_>,
-    mutation: FindingPoolMutation,
-    attestor: &FindingPoolMutationAttestor<'_>,
+fn verify_mutation_receipt(
+    pinned: &PublicKey,
+    mutation: &FindingPoolMutation,
+    receipt: &ChioReceipt,
 ) -> Result<(), FindingPoolLedgerError> {
-    let receipt = attestor(&mutation)?;
-    let expected_parameters = serde_json::to_value(&mutation)
+    if receipt.signer != pinned.id() {
+        return Err(FindingPoolLedgerError::ReceiptAuthorityMismatch);
+    }
+    let body = receipt.body();
+    body.validate_signable_semantics()
         .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
-    let expected_content = chio_core::canonical::canonical_json_bytes(&mutation)
+    let expected_id = chio_receipt_id(&body)
+        .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
+    if receipt.id != expected_id {
+        return Err(FindingPoolLedgerError::Receipt(
+            "mutation receipt id does not match its body".to_owned(),
+        ));
+    }
+    verify_wrapped(
+        pinned,
+        MUTATION_RECEIPT_SCHEMA,
+        &ChioReceiptSigningBody::from(&body),
+        &receipt.signature,
+    )
+    .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
+
+    let expected_parameters = serde_json::to_value(mutation)
+        .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
+    let expected_content = chio_core::canonical::canonical_json_bytes(mutation)
         .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
     let expected_content_hash = chio_core::crypto::sha256_hex(&expected_content);
-    let signature_valid = receipt
-        .verify_integrity_embedded_key()
-        .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
-    if !signature_valid
+    if mutation.schema != FINDING_POOL_MUTATION_SCHEMA_V1
         || receipt.capability_id != mutation.allocation_envelope_sha256
         || receipt.tenant_id.as_deref() != mutation.tenant_id.as_deref()
         || receipt.tool_server != "chio-kernel"
         || receipt.tool_name != "finding_pool_mutation"
         || receipt.decision != Some(chio_core::receipt::decision::Decision::Allow)
+        || receipt.timestamp
+            != parse_units(
+                &mutation.occurred_at_unix_ms,
+                "mutation.occurred_at_unix_ms",
+            )? / 1_000
+        || !matches!(receipt.action.verify_hash(), Ok(true))
         || receipt.action.parameters != expected_parameters
         || receipt.content_hash != expected_content_hash
         || receipt
@@ -1469,18 +1614,18 @@ fn record_mutation_receipt(
             "signed mutation receipt does not bind the committed transition".to_string(),
         ));
     }
-    let persisted_authority_json = transaction
-        .query_row(
-            "SELECT receipt_authority_json FROM finding_pool_ledger_metadata WHERE singleton = 1",
-            [],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?
-        .ok_or(FindingPoolLedgerError::ReceiptAuthorityMissing)?;
-    let expected_authority_json = canonical_receipt_authority_json(&receipt.kernel_key)?;
-    if persisted_authority_json != expected_authority_json {
-        return Err(FindingPoolLedgerError::ReceiptAuthorityMismatch);
-    }
+    Ok(())
+}
+
+fn record_mutation_receipt(
+    ledger: &SqliteFindingPoolLedger,
+    transaction: &rusqlite::Transaction<'_>,
+    mutation: FindingPoolMutation,
+    attestor: &FindingPoolMutationAttestor<'_>,
+) -> Result<(), FindingPoolLedgerError> {
+    let pinned = ledger.mutation_receipt_pin(transaction)?;
+    let receipt = attestor(&mutation)?;
+    verify_mutation_receipt(pinned, &mutation, &receipt)?;
     let receipt_json = String::from_utf8(
         chio_core::canonical::canonical_json_bytes(&receipt)
             .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?,
@@ -1529,17 +1674,19 @@ const fn mutation_kind_text(kind: FindingPoolMutationKind) -> &'static str {
 }
 
 fn reclaim_expired_unclaimed(
+    ledger: &SqliteFindingPoolLedger,
     transaction: &rusqlite::Transaction<'_>,
-    allocation_envelope_sha256: &str,
+    allocation_body_ref: &SignedBodyRef,
     trusted_now_unix_ms: u64,
     required_purchase_id: Option<&str>,
     attestor: &FindingPoolMutationAttestor<'_>,
-) -> Result<(), FindingPoolLedgerError> {
+) -> Result<bool, FindingPoolLedgerError> {
+    let allocation_ref_hex = allocation_body_ref.to_hex();
     let Some((signed_text, reserved_text, spent_text)) = transaction
         .query_row(
             "SELECT signed_amount_units, reserved_units, spent_units \
-             FROM finding_pool_allocations WHERE allocation_envelope_sha256 = ?1",
-            [allocation_envelope_sha256],
+             FROM finding_pool_allocations WHERE allocation_body_ref = ?1",
+            [&allocation_ref_hex],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -1551,22 +1698,23 @@ fn reclaim_expired_unclaimed(
         .optional()
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?
     else {
-        return Ok(());
+        return Ok(false);
     };
     let signed = parse_units(&signed_text, "signed_amount_units")?;
     let original_reserved = parse_units(&reserved_text, "reserved_units")?;
     let spent = parse_units(&spent_text, "spent_units")?;
     let expired = expired_unclaimed_reservations(
         transaction,
-        allocation_envelope_sha256,
+        allocation_body_ref,
         trusted_now_unix_ms,
         required_purchase_id,
     )?;
     if expired.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let mut current_reserved = original_reserved;
     for (purchase_id, amount) in expired {
+        delivery::verified_debit(ledger, transaction, &purchase_id)?;
         let reserved_after = current_reserved
             .checked_sub(amount)
             .ok_or_else(|| invariant("expired reservation exceeds allocation reserve"))?;
@@ -1574,10 +1722,10 @@ fn reclaim_expired_unclaimed(
         let changed = transaction
             .execute(
                 "UPDATE finding_pool_allocations SET reserved_units = ?2 \
-                 WHERE allocation_envelope_sha256 = ?1 AND reserved_units = ?3 \
+                 WHERE allocation_body_ref = ?1 AND reserved_units = ?3 \
                    AND spent_units = ?4",
                 params![
-                    allocation_envelope_sha256,
+                    allocation_ref_hex,
                     reserved_after.to_string(),
                     current_reserved.to_string(),
                     spent.to_string(),
@@ -1602,6 +1750,7 @@ fn reclaim_expired_unclaimed(
             return Err(invariant("expired reservation compare-and-set failed"));
         }
         record_mutation_receipt(
+            ledger,
             transaction,
             mutation_for_purchase(
                 transaction,
@@ -1613,7 +1762,11 @@ fn reclaim_expired_unclaimed(
         )?;
         current_reserved = reserved_after;
     }
-    Ok(())
+    Ok(true)
+}
+
+fn parse_body_ref(value: &str) -> Result<SignedBodyRef, FindingPoolLedgerError> {
+    SignedBodyRef::from_hex(value).map_err(|_| invariant("invalid allocation body reference"))
 }
 
 fn parse_state(value: &str) -> Result<FindingPoolDebitState, FindingPoolLedgerError> {
@@ -1646,13 +1799,13 @@ fn require_terminal_claim_binding(
     claimed_at_unix_ms: Option<&str>,
     durable_admission_operation_id: Option<&str>,
     expected_operation_id: &str,
-) -> Result<(), FindingPoolLedgerError> {
+) -> Result<u64, FindingPoolLedgerError> {
     let claimed_at_unix_ms = claimed_at_unix_ms.ok_or(FindingPoolLedgerError::TerminalConflict)?;
-    parse_units(claimed_at_unix_ms, "debit.claimed_at_unix_ms")?;
+    let claimed_at = parse_units(claimed_at_unix_ms, "debit.claimed_at_unix_ms")?;
     if durable_admission_operation_id != Some(expected_operation_id) {
         return Err(FindingPoolLedgerError::TerminalConflict);
     }
-    Ok(())
+    Ok(claimed_at)
 }
 
 fn invariant(message: &str) -> FindingPoolLedgerError {

@@ -29,8 +29,11 @@ fn begin_admitted(
         &request.arguments,
         request.model_metadata.as_ref(),
     )?;
+    let snapshot = kernel.authority_snapshot();
     Ok(kernel
         .begin_durable_tool_admission_for_transport(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             request,
             &matching,
             None,

@@ -148,8 +148,7 @@ pub fn prepare_clearing_round_satisfaction(
     {
         return Err(ClearingError::IllegalLifecycleTransition);
     }
-    let mut output_trust = trust.clone();
-    output_trust.trusted_time_unix_ms = request.generated_at_unix_ms;
+    let output_trust = trust.at_admission()?;
     let output = verify_signed_netting_round(request, &output_trust, signed_output)?;
     validate_completed_intents(&record, &output)?;
     let output_manifest_digest = output.output_manifest.digest()?;
@@ -216,17 +215,19 @@ pub fn compose_clearing_satisfaction_transition(
         body.authority_digest.clone(),
         body.satisfied_at_unix_ms,
     )?;
-    if expected != *body
-        || signed_satisfaction.signer_key != trust.obligation_authority_key
-        || !signed_satisfaction.verify_integrity_embedded_key()?
-    {
+    if expected != *body {
         return Err(ClearingError::AuthorityVerification);
     }
     compose_lifecycle_transition(
         current_round_head,
         reservations,
         ClearingRoundTransitionV1::Satisfy {
-            satisfaction_digest: signed_satisfaction.digest()?,
+            satisfaction_digest: verified_subject(
+                signed_satisfaction,
+                &trust.obligation_authority_key,
+            )?
+            .body_ref()
+            .to_hex(),
             authority_digest: body.authority_digest.clone(),
         },
         body.satisfied_at_unix_ms,

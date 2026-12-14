@@ -3,8 +3,15 @@ use super::*;
 #[test]
 fn review_payment_authorization_window_never_attempted_can_compensate_without_query() -> TestResult
 {
-    let (kernel, request, store, invocations, calls) =
-        payment_fixture("review-payment-never-attempted", true);
+    let RetainedRail {
+        kernel,
+        request,
+        store,
+        invocations,
+        calls,
+        origin,
+    } = retained_rail("review-payment-never-attempted", true)?;
+    let verified = origin.enroll_paid(&kernel, &request)?;
     let matching = resolve_required_matching_grants(
         &request.capability,
         &request.tool_name,
@@ -13,17 +20,28 @@ fn review_payment_authorization_window_never_attempted_can_compensate_without_qu
         request.model_metadata.as_ref(),
     )?;
     let now = current_unix_timestamp_ms();
+    let snapshot = &origin.snapshot;
     let mut admission = kernel
-        .begin_durable_tool_admission(&request, &matching, now)?
+        .begin_durable_tool_admission(
+            snapshot,
+            &verified,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now,
+        )?
         .ok_or("original admission")?;
     kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot,
+                trusted_now_unix_ms: now,
+            },
             &request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
     drop(admission);
@@ -33,7 +51,7 @@ fn review_payment_authorization_window_never_attempted_can_compensate_without_qu
         serde_json::json!({"authority": "never-attempted-regression"}),
         now,
         None,
-        compensation_response(),
+        compensation_response((&origin.snapshot, &verified), &request, None),
     )?;
     assert_eq!(
         store.operation().state(),
@@ -54,11 +72,18 @@ fn review_payment_authorization_window_never_attempted_can_compensate_without_qu
 #[test]
 fn review_payment_authorization_window_lost_ack_queries_original_reference_before_release(
 ) -> TestResult {
-    let (kernel, request, store, invocations, calls) =
-        payment_fixture("review-payment-lost-ack", false);
+    let RetainedRail {
+        kernel,
+        request,
+        store,
+        invocations,
+        calls,
+        origin,
+    } = retained_rail("review-payment-lost-ack", false)?;
+    let verified = origin.enroll_paid(&kernel, &request)?;
     calls.authorization_failed.store(true, Ordering::SeqCst);
     calls.query_supported.store(true, Ordering::SeqCst);
-    let error = authorize_without_dispatch(&kernel, &request)
+    let error = authorize_without_dispatch(&kernel, &request, (&origin.snapshot, &verified))
         .err()
         .ok_or("lost authorization acknowledgement was accepted")?;
     assert!(
@@ -75,7 +100,7 @@ fn review_payment_authorization_window_lost_ack_queries_original_reference_befor
         serde_json::json!({"authority": "lost-ack-regression"}),
         current_unix_timestamp_ms(),
         None,
-        compensation_response(),
+        compensation_response((&origin.snapshot, &verified), &request, None),
     )?;
     let original_reference = operation.binding().operation_id().as_str();
     assert_eq!(
@@ -192,14 +217,20 @@ fn review_payment_authorization_window_sim_crash_before_journal_refunds_the_reco
 ) -> TestResult {
     let authorized = Arc::new(Mutex::new(Vec::new()));
     let sim = crate::payment::SimPaymentAdapter::new();
-    let (kernel, request, store, invocations) = payment_fixture_with_adapter(
-        "review-payment-sim-crash-before-journal",
-        Box::new(SimRailStoppedBeforeJournal {
-            inner: sim.clone(),
-            authorized: authorized.clone(),
-        }),
-    );
-    let error = authorize_without_dispatch(&kernel, &request)
+    let RetainedRail {
+        mut kernel,
+        request,
+        store,
+        invocations,
+        origin,
+        ..
+    } = retained_rail("review-payment-sim-crash-before-journal", true)?;
+    kernel.set_payment_adapter(Box::new(SimRailStoppedBeforeJournal {
+        inner: sim.clone(),
+        authorized: authorized.clone(),
+    }));
+    let verified = origin.enroll_paid(&kernel, &request)?;
+    let error = authorize_without_dispatch(&kernel, &request, (&origin.snapshot, &verified))
         .err()
         .ok_or("sim authorization that never reached the journal was accepted")?;
     assert!(
@@ -222,7 +253,7 @@ fn review_payment_authorization_window_sim_crash_before_journal_refunds_the_reco
         serde_json::json!({"authority": "sim-crash-before-journal"}),
         current_unix_timestamp_ms(),
         None,
-        compensation_response(),
+        compensation_response((&origin.snapshot, &verified), &request, None),
     )?;
     assert_eq!(
         store.operation().state(),

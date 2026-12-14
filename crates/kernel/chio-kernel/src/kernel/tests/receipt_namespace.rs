@@ -3,30 +3,49 @@ use super::*;
 #[test]
 fn identical_request_ids_do_not_merge_authenticated_namespaces() {
     let kernel = make_kernel(make_config());
+    let snapshot = kernel.authority_snapshot();
     let local = kernel
-        .receipt_request_namespace_digest("shared-id")
-        .unwrap();
+        .local_system_receipt_namespace(&snapshot)
+        .unwrap()
+        .digest()
+        .as_str()
+        .to_owned();
     let tenant_a = {
         let _scope =
             kernel.scope_receipt_tenant_id_for_request("shared-id", Some("tenant-a".into()));
         kernel
-            .receipt_request_namespace_digest("shared-id")
+            .receipt_request_namespace_digest(
+                &snapshot,
+                kernel
+                    .receipt_tenant_id_for_request(Some("shared-id"))
+                    .as_deref(),
+            )
             .unwrap()
     };
     let tenant_b = {
         let _scope =
             kernel.scope_receipt_tenant_id_for_request("shared-id", Some("tenant-b".into()));
         kernel
-            .receipt_request_namespace_digest("shared-id")
+            .receipt_request_namespace_digest(
+                &snapshot,
+                kernel
+                    .receipt_tenant_id_for_request(Some("shared-id"))
+                    .as_deref(),
+            )
             .unwrap()
     };
+    assert!(kernel
+        .receipt_tenant_id_for_request(Some("shared-id"))
+        .is_none());
     assert_ne!(tenant_a, tenant_b);
     assert_ne!(local, tenant_a);
     assert_ne!(local, tenant_b);
     assert_eq!(
         kernel
-            .receipt_request_namespace_digest("shared-id")
-            .unwrap(),
+            .local_system_receipt_namespace(&snapshot)
+            .unwrap()
+            .digest()
+            .as_str(),
         local
     );
 }
@@ -35,15 +54,60 @@ fn identical_request_ids_do_not_merge_authenticated_namespaces() {
 fn namespace_is_stable_across_requests_for_the_same_authority() {
     let config = make_config();
     let mut second_config = make_config();
-    second_config.keypair = config.keypair.clone();
+    second_config.authorities = config.authorities.clone();
     let first = make_kernel(config);
     let second = make_kernel(second_config);
+    let first_snapshot = first.authority_snapshot();
+    let second_snapshot = second.authority_snapshot();
+    let _first_scope =
+        first.scope_receipt_tenant_id_for_request("first-request", Some("tenant-a".into()));
+    let _second_scope =
+        second.scope_receipt_tenant_id_for_request("second-request", Some("tenant-a".into()));
     assert_eq!(
         first
-            .receipt_request_namespace_digest("first-request")
+            .local_system_receipt_namespace(&first_snapshot)
             .unwrap(),
         second
-            .receipt_request_namespace_digest("second-request")
+            .local_system_receipt_namespace(&second_snapshot)
             .unwrap()
     );
+    assert_eq!(
+        first
+            .receipt_request_namespace_digest(
+                &first_snapshot,
+                first
+                    .receipt_tenant_id_for_request(Some("first-request"))
+                    .as_deref()
+            )
+            .unwrap(),
+        second
+            .receipt_request_namespace_digest(
+                &second_snapshot,
+                second
+                    .receipt_tenant_id_for_request(Some("second-request"))
+                    .as_deref()
+            )
+            .unwrap()
+    );
+}
+
+#[test]
+fn missing_or_reserved_tenant_never_selects_local_system() {
+    let kernel = make_kernel(make_config());
+    let snapshot = kernel.authority_snapshot();
+    let missing = kernel.receipt_tenant_id_for_request(Some("unknown-request"));
+    assert!(matches!(
+        kernel.receipt_request_namespace_digest(&snapshot, missing.as_deref()),
+        Err(KernelError::DurableAdmission(reason)) if reason == "authenticated receipt tenant is missing"
+    ));
+    for tenant in [
+        "",
+        " padded",
+        crate::admission_operation::LOCAL_SYSTEM_TENANT_ID,
+    ] {
+        assert!(kernel
+            .authenticated_receipt_namespace(&snapshot, Some(tenant))
+            .is_err());
+    }
+    assert!(kernel.local_system_receipt_namespace(&snapshot).is_ok());
 }

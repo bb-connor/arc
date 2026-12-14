@@ -8,8 +8,9 @@ It also owns a distinct 256-level sparse map keyed by finding IDs.
 Consumers provide persistence, signer provisioning, transport, and admission.
 
 `RevocationOracle` separates insertion and lookup from signing and broadcasting.
-`EpochRootSigner` holds the signing role; `EpochRootVerifier` provides the
-verify-only role with a pinned identity and public key.
+`EpochRootAuthority` requires a Revocation signer. The mirror accepts a
+`VerifiedEpochRoot` and verifies its stored root under current pins on read.
+Conflict identity combines the canonical body digest with the signer key ID.
 
 ## Structure
 
@@ -26,7 +27,8 @@ verify-only role with a pinned identity and public key.
 ## Data and control flow
 
 `InMemoryRevocationOracle::insert` hashes a length-prefixed subject and big-endian
-nonce, appends a leaf, updates tree layers, and records the key's index.
+nonce under the leaf prefix 0x00 and a versioned domain. Interior nodes use
+prefix 0x01. The oracle appends the leaf and records its index.
 It increments the epoch with saturation and clamps issuance time to its prior
 maximum. An empty log uses a zero root hash.
 
@@ -34,15 +36,14 @@ Inclusion proof production returns the key, leaf position, current root, and
 sibling bytes. Verification reconstructs the key hash and uses `rs_merkle` to
 check membership against the root carried in that proof.
 
-`SignedEpochRoot::sign` signs a supplied root. `tick_and_broadcast` signs and
+`EpochRootAuthority::sign` signs a supplied root. `tick_and_broadcast` signs and
 publishes to each sink sequentially; a later sink failure leaves earlier
 publications in place. The constant tick interval does not start a scheduler.
 The bounded queue drains FIFO and discards its oldest entry at capacity.
 
 ## Trust and invariants
 
-Root signatures cover a fixed domain prefix followed by RFC 8785 canonical
-root bytes. Verification authenticates the root using a pinned key and signer
+Root signatures cover the schema wrapper over the RFC 8785 canonical root. Verification authenticates the root using a pinned key and signer
 ID. It does not check freshness, epoch rollback, or correspondence with a
 separately supplied inclusion proof; the consumer must bind these checks.
 
@@ -62,8 +63,8 @@ status-authority lifecycle.
 
 The passport event constructor validates text and a nonzero timestamp.
 `apply_passport_revocation` does not rerun constructor validation.
-Its key uses subject and a salted timestamp, so passport IDs with equal subject
-and timestamp collide. Repeated keys return `AlreadyApplied` without advancing
+Its key uses the passport ID and a fixed nonce. Repeated keys return
+`AlreadyApplied` without advancing
 state. This bridge does not itself change credential lifecycle records.
 
 ## Dependencies

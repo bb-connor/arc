@@ -1,165 +1,119 @@
-# Chio Web3 Contracts
+# Chio Web3 contracts
 
-This package is the Solidity settlement and anchoring adapter package for
-Chio's official web3 contract family:
+Chio uses four contracts for settlement, anchoring and price checks. The
+compiled interfaces under `artifacts/interfaces/` also supply the Alloy
+bindings in `crates/economy/chio-web3-bindings`.
 
-- `ChioRootRegistry`
-- `ChioEscrow`
-- `ChioBondVault`
-- `ChioIdentityRegistry`
-- `ChioPriceResolver`
+| Contract | What it records |
+| --- | --- |
+| `ChioAnchorRegistry` | The first block time for an operator key ID, checkpoint sequence, Merkle root and tree size. Repeating a tuple returns the original time. |
+| `ChioEscrow` | A deposit, the beneficiary's settlement credit and the amount returnable to the depositor. |
+| `ChioBondVault` | Collateral, a single distribution of up to 16 shares and the principal's remaining balance. Reserve requirements stay in the signed terms. |
+| `ChioPriceResolver` | Registered feeds and their freshness checks. Use the off-chain `chio-link` evidence for runtime FX decisions. |
 
-The implementation tightens three contract-shape gaps deliberately:
+Anyone can publish an anchor. Verify the signed checkpoint independently
+against the configured operator identity. Two roots at the same sequence
+produce two distinct anchors. An anchor alone establishes neither the
+operator's identity nor a right to move funds.
 
-1. RFC6962 proof verification needs `leafIndex` and `treeSize`. The reference
-   and prototype interface examples omitted those fields in the public methods,
-   so the contracts add `*Detailed` overloads and make the under-specified
-   methods revert fail closed.
-2. Signature-based escrow release must bind `escrowId`, `settledAmount`, and
-   chain context into the signed payload. Verifying a bare `receiptHash` would
-   leave the amount under-specified.
-3. Root publication supports explicit delegate publishers so Chio can authorize
-   automation or HA anchoring infrastructure without widening operator trust.
+## How funds move
 
-The compiled interface artifacts under `contracts/artifacts/interfaces/` are
-also the canonical binding input for `crates/economy/chio-web3-bindings/`. Chio now
-derives the Rust Alloy surface from those compiled interface artifacts instead
-of maintaining a second handwritten contract interface inventory.
+The depositor or principal funds a position with an allowed token before
+its deadline. Before funding, verify the signed key offer off chain against
+the expected operator, the chain, the deployed contract and the exact terms.
+Each position needs a fresh one-time release key. Keep its identifier,
+public key and offer digest bound to those terms.
 
-The money-handling boundary is intentionally narrow:
+There are two ways to close a position.
 
-- `ChioBondVault` locks collateral on-chain and preserves reserve requirement
-  metadata from the signed Chio bond artifact for parity checks; it does not
-  create a second on-chain reserve ledger.
-- `ChioPriceResolver` is an auxiliary on-chain feed reader for bounded contract
-  parity and review. The canonical runtime FX authority remains the off-chain
-  `chio-link` receipt-evidence path.
+1. **Signed settlement.** Through the deadline, anyone can submit one valid
+   release or bond settlement. The contract verifies the digest with
+   `ChioLmots` and records the result. An escrow release binds the position,
+   receipt hash and amount. A bond settlement binds the position, evidence
+   hash, slash amount and ordered distribution. Both digests include the
+   chain and contract. A release for less than the deposit still settles the
+   position in full. Each beneficiary can claim its credit independently.
+   The depositor can refund the remainder and the principal can withdraw
+   remaining collateral without waiting for the claims.
+2. **Expiry without settlement.** After the deadline the full deposit can
+   return to its depositor or the full bond to its principal. The caller
+   cannot redirect a claim, refund or withdrawal.
 
-## Deployment Guard
+Pausing blocks new deposits and locks. Existing positions retain settlement,
+claim and return rights. The on-chain library checks a single 2,180-byte
+`LMOTS_SHA256_N32_W4` signature. The off-chain issuer must prevent key reuse
+across positions. Never use the public test seeds or the reference contract
+in `src/mocks/` for a live position.
 
-Mainnet deployment, non-testnet custody, and non-testnet promotion are blocked
-until external audit, testnet soak, artifact digest, runtime codehash, and
-minimum-bar gates pass with security-owner sign-off. The prior
-`contracts/reports/CHIO_WEB3_CONTRACT_SECURITY_REVIEW.md` and both
-`local-devnet-qualification.json` copies are historical fixtures,
-not promotion signals. The local smoke and promotion lanes remain useful for
-rehearsal only.
+## Local checks
 
-Compile locally with:
+Use Node 22 and pnpm from the repository root. The following commands use
+local fixtures. They require no funded account or external RPC endpoint.
 
-```bash
-pnpm --dir contracts install
-pnpm --dir contracts compile
-```
-
-Run the local qualification harness with:
-
-```bash
+```sh
+pnpm --dir contracts install --frozen-lockfile
+pnpm --dir contracts test
+pnpm --dir contracts test:gas
 pnpm --dir contracts devnet:smoke
+pnpm --dir contracts parity
 ```
 
-That deploys the full contract family plus mocks to an ephemeral Ganache
-devnet, exercises the core fail-closed paths, and writes deployment and
-qualification reports under `contracts/deployments/` and `contracts/reports/`.
+Compilation replaces `contracts/artifacts` with a fresh build. Keep the
+Solidity artifacts and their Rust copies byte-identical. The tests compare
+the Solidity verifier with an independent reference implementation, the
+RFC 8554 case and the Rust vectors. The gas run writes two reports.
 
-Run the full local dress rehearsal with:
+| Output in `contracts/reports/` | Checks |
+| --- | --- |
+| `lmots-gas.json` | A 400,000 gas ceiling per measured verification and a 600,000 gas ceiling on the fitted bound for 1,005 chain hashes. The fit uses 256 signatures. |
+| `release-gas.json` | Mined transaction costs for escrow, bonds and anchors. The provisional limits are 500,000 for release and 1,200,000 for a 16-share settlement. |
 
-```bash
-./scripts/qualify-web3-local.sh
+The local smoke run starts Ganache on port 8545, checks deployed code
+against the package, exercises settlement and expiry, and writes
+`contracts/deployments/local-devnet.json` and
+`contracts/reports/local-devnet-qualification.json`. Repeat the run and
+compare both files byte for byte. Parity checks the package hashes, gas
+estimates, policy budgets and the verifier report. The repository-wide
+`scripts/check-web3-contract-parity.sh` also checks the Rust copies, crate
+tests and schema registry.
+
+## Rehearsal and release
+
+Regenerate the local CREATE2 review input from its template with the
+designated public devnet admin address. This command writes only a manifest.
+
+```sh
+pnpm --dir contracts prepare:reviewed \
+  --template contracts/deployments/local-devnet.template.json \
+  --output contracts/deployments/local-devnet.reviewed.json \
+  --environment local-devnet \
+  --role-address 0x9C7BC14e8a4B054e98C6DB99B9f1Ea2797BAee7B
 ```
 
-That installs the locked JavaScript dependencies, reruns the runtime, end-to-
-end, ops, and reviewed-manifest promotion qualification lanes, and leaves the
-generated evidence under `target/web3-*/`. This evidence does not authorize
-mainnet deployment or non-testnet custody before external assurance.
+`./scripts/qualify-web3-promotion.sh` checks local address reproducibility,
+approval handling and rollback evidence. `./scripts/qualify-web3-local.sh`
+also covers the runtime, end-to-end and operator checks. A manifest or
+pending review scaffold grants no deployment authority.
 
-Run the reviewed-manifest promotion qualification with:
+Base Sepolia rehearsal sends public transactions. Use only a dedicated
+test deployment, independently approved test inputs and faucet tokens.
+The smoke command requires `--smoke-input`, its independently supplied
+`--smoke-input-sha256` and explicit `--confirm-dedicated-pause` consent.
+The test custodian supplies four fresh offers and two pre-authorized
+actions bound to the reviewed deployment. Reconcile any interrupted run
+against its transaction records and current pause state before proceeding.
+Never replay a one-time authorization.
 
-```bash
-./scripts/qualify-web3-promotion.sh
-```
+For promotion, the review must bind the exact manifest hash, release ID,
+policy ID, CREATE2 factory and salt namespace. Verify the deployed runtime
+code hashes before configuration or custody movement. Base attribution
+applies only to the intended factory calls. Keep constructor input and
+strict ABI calls unchanged.
 
-That compiles the contract package, verifies that every shipped public-chain
-template can be turned into a reviewed manifest plus pending-review approval
-scaffold, uses `contracts/deployments/local-devnet.reviewed.json`, generates a
-local approval artifact, proves CREATE2 address reproducibility across fresh
-local devnets, and verifies that bad approvals and failed promotions emit
-explicit rollback artifacts.
-
-Prepare a reviewed public-chain manifest with:
-
-```bash
-pnpm --dir contracts deploy:base-sepolia-deps \
-  --rpc-url "$CHIO_BASE_SEPOLIA_RPC_URL" \
-  --deployer-key "$CHIO_BASE_SEPOLIA_DEPLOYER_KEY" \
-  --role-address "$CHIO_BASE_SEPOLIA_WALLET" \
-  --operator-key-hash "$CHIO_BASE_SEPOLIA_OPERATOR_KEY_HASH" \
-  --base-builder-code "$CHIO_BASE_BUILDER_CODE" \
-  --output-dir target/web3-live-rollout/base-sepolia/dependencies
-
-node contracts/scripts/prepare-reviewed-manifest.mjs \
-  --template contracts/deployments/base-sepolia.template.json \
-  --values-file target/web3-live-rollout/base-sepolia/dependencies/base-sepolia.review-inputs.json \
-  --environment base-sepolia \
-  --output contracts/deployments/base-sepolia.reviewed.json \
-  --approval-output approvals/base-sepolia.approval.json
-```
-
-The dependency step deploys a public Base Sepolia CREATE2 factory plus mock
-Chainlink-compatible aggregators for the testnet dress rehearsal, then writes
-the review-inputs JSON consumed by the manifest helper. The review-inputs JSON
-supplies the one-wallet role address, runtime operator key hash, CREATE2 factory
-details, and template placeholders such as testnet feed addresses. The generated
-approval scaffold is intentionally emitted with `status: pending-review` so the
-operator must still
-complete approval explicitly before rollout. Mainnet manifests must use
-reviewed live Chainlink feed addresses instead of the testnet mock feeds.
-Refresh testnet mock feed timestamps before readback or any delayed rehearsal:
-
-```bash
-pnpm --dir contracts refresh:base-sepolia-feeds \
-  --dependencies target/web3-live-rollout/base-sepolia/dependencies/dependencies.json \
-  --output target/web3-live-rollout/base-sepolia/dependencies/feed-refresh.json
-```
-
-Run the public Base Sepolia smoke after promotion:
-
-```bash
-pnpm --dir contracts smoke:base-sepolia \
-  --deployment target/web3-live-rollout/base-sepolia/promotion/deployment.json \
-  --dependencies target/web3-live-rollout/base-sepolia/dependencies/dependencies.json \
-  --output target/web3-live-rollout/base-sepolia/base-sepolia-smoke.json
-```
-
-The smoke reads the promoted deployment record, refreshes testnet mock feed
-timestamps, verifies price readback, registers a fresh entity, publishes proof
-roots, approves Base Sepolia USDC, exercises create, partial release, final
-release, and timeout refund escrow paths, then writes transaction hashes and
-pass/fail checks to `target/web3-live-rollout/base-sepolia/base-sepolia-smoke.json`.
-
-The bounded promotion runner itself is:
-
-```bash
-node contracts/scripts/promote-deployment.mjs \
-  --manifest contracts/deployments/local-devnet.reviewed.json \
-  --approval target/web3-promotion-qualification/run-a/approval.json \
-  --output-dir target/web3-promotion-qualification/manual-run \
-  --local-devnet \
-  --rollback-on-failure
-```
-
-For non-local rollout the same runner requires operator-owned `--rpc-url`,
-`--deployer-key`, a reviewed manifest derived from the shipped `*.template.json`
-files, and an approval artifact that binds the exact manifest hash, release id,
-deployment policy id, predeployed CREATE2 factory, and salt namespace.
-For any non-testnet chain it also requires `--assurance-unlock <reviewed-json>` with
-detached, digest-bound external audit, testnet soak, artifact digest,
-minimum-bar, zero critical/high finding, and a recoverable security-owner
-signature before deployment. The runner then verifies deployed runtime codehashes
-after CREATE2 deployment and before post-deployment configuration.
-Set `CHIO_BASE_BUILDER_CODE` or pass `--base-builder-code` to append a Base
-ERC-8021 attribution suffix to CREATE2 factory calls. Strict ABI registry and
-oracle configuration calls are not suffixed because some public RPC paths reject
-trailing calldata on those static-argument functions. Contract-creation
-dependency transactions are not suffixed because appending bytes to init code
-changes the created bytecode.
+**Non-testnet deployment, custody and promotion remain blocked.** The
+[deployment policy](../docs/standards/CHIO_WEB3_DEPLOYMENT_POLICY.json)
+requires an independent external audit with zero unresolved critical or
+high findings, four weeks of testnet soak evidence, artifact freshness,
+runtime code verification and a security-owner signed minimum-bar
+checklist. Keep the detached assurance and owner signature checks in place.
+The local reports and public rehearsal results cannot authorize release.

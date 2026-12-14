@@ -260,11 +260,28 @@ impl BrokerMigrationEnforcer for TestBrokerMigrationEnforcer {
 }
 
 #[cfg(all(test, unix))]
+pub(crate) mod test_operator {
+    use chio_core_types::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
+    use std::sync::Arc;
+
+    // Enroll each synthetic ledger before building its first transition.
+    pub(crate) fn enroll(
+        seed: u8,
+    ) -> chio_core_types::Result<(PublicKey, DisjointRoleKeys, RoleSigner)> {
+        let key = Keypair::from_seed(&[seed; 32]);
+        let pin = key.public_key();
+        let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::OperatorConfig, pin.clone())])?;
+        let signer = RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(key));
+        Ok((pin, enrolled, signer))
+    }
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use chio_core_types::Keypair;
+    use chio_core_types::{DisjointRoleKeys, PublicKey};
     use chio_security_types::{EnterpriseMigrationHead, EnterpriseMigrationTransitionBody};
     use chio_store_sqlite::{
         sign_enterprise_migration_transition, SqliteEnterpriseMigrationOpenPolicy,
@@ -277,7 +294,8 @@ mod tests {
     struct LedgerFixture {
         _directory: tempfile::TempDir,
         path: PathBuf,
-        signer: Keypair,
+        pin: PublicKey,
+        enrolled: DisjointRoleKeys,
         deployment_id: RecordId,
         credential_provider: RecordId,
         heads: Vec<EnterpriseMigrationHead>,
@@ -303,13 +321,13 @@ mod tests {
             .canonicalize()
             .test_expect("canonical migration ledger directory")
             .join("migration.sqlite3");
-        let signer = Keypair::from_seed(&[177; 32]);
-        let store = SqliteEnterpriseMigrationStateStore::open(
-            &path,
-            SqliteEnterpriseMigrationOpenPolicy::new(vec![signer.public_key()], Vec::new())
-                .test_expect("migration ledger open policy"),
-        )
-        .test_expect("migration ledger");
+        let (pin, enrolled, signer) =
+            test_operator::enroll(177).test_expect("enroll migration ledger operator");
+        let policy =
+            SqliteEnterpriseMigrationOpenPolicy::new(vec![pin.clone()], Vec::new(), &enrolled)
+                .test_expect("migration ledger open policy");
+        let store = SqliteEnterpriseMigrationStateStore::open(&path, policy.clone())
+            .test_expect("migration ledger");
         let deployment_id = RecordId::new("deployment-production").test_expect("deployment id");
         let credential_provider = RecordId::new("generic-https").test_expect("credential provider");
         let mut heads = Vec::new();
@@ -335,10 +353,10 @@ mod tests {
                 Digest32::new([seed.saturating_add(1); 32]),
                 Digest32::new([seed.saturating_add(2); 32]),
                 1,
-                signer.public_key().to_hex(),
+                pin.to_text(),
             )
             .test_expect("migration registration body");
-            let transition = sign_enterprise_migration_transition(body, &signer)
+            let transition = sign_enterprise_migration_transition(body, &signer, &policy)
                 .test_expect("signed migration registration");
             let _ = store
                 .register(&transition)
@@ -354,7 +372,8 @@ mod tests {
         LedgerFixture {
             _directory: directory,
             path,
-            signer,
+            pin,
+            enrolled,
             deployment_id,
             credential_provider,
             heads,
@@ -368,8 +387,12 @@ mod tests {
         Arc::new(
             SqliteEnterpriseMigrationStateStore::open(
                 &fixture.path,
-                SqliteEnterpriseMigrationOpenPolicy::new(vec![fixture.signer.public_key()], heads)
-                    .test_expect("runtime migration open policy"),
+                SqliteEnterpriseMigrationOpenPolicy::new(
+                    vec![fixture.pin.clone()],
+                    heads,
+                    &fixture.enrolled,
+                )
+                .test_expect("runtime migration open policy"),
             )
             .test_expect("runtime migration store"),
         )
@@ -393,11 +416,12 @@ mod tests {
             .canonicalize()
             .test_expect("canonical empty ledger directory")
             .join("empty.sqlite3");
-        let signer = Keypair::from_seed(&[178; 32]);
+        let (pin, enrolled, _) =
+            test_operator::enroll(178).test_expect("enroll empty ledger operator");
         let store: Arc<dyn EnterpriseMigrationStateStore> = Arc::new(
             SqliteEnterpriseMigrationStateStore::open(
                 &path,
-                SqliteEnterpriseMigrationOpenPolicy::new(vec![signer.public_key()], Vec::new())
+                SqliteEnterpriseMigrationOpenPolicy::new(vec![pin], Vec::new(), &enrolled)
                     .test_expect("empty ledger policy"),
             )
             .test_expect("empty ledger store"),
@@ -452,8 +476,9 @@ mod tests {
         let mut wrong_heads = fixture.heads.clone();
         wrong_heads[0].transition_digest = Digest32::new([0xee; 32]);
         let policy = SqliteEnterpriseMigrationOpenPolicy::new(
-            vec![fixture.signer.public_key()],
+            vec![fixture.pin.clone()],
             wrong_heads,
+            &fixture.enrolled,
         )
         .test_expect("wrong-head open policy shape");
         assert!(SqliteEnterpriseMigrationStateStore::open(&fixture.path, policy).is_err());

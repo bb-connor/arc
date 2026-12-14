@@ -6,13 +6,12 @@
 //! verifier accepts both children even though they jointly claim 80% of
 //! the parent's budget while the parent itself only owns 50%.
 //!
-//! `verify_capability_with_floor` plus a real `BudgetRegistry`
+//! `verify_capability_with_budgets` plus a real `BudgetRegistry`
 //! (`InMemoryBudgetRegistry` here) closes the gap by rejecting the
 //! second child with `CapabilityError::BudgetSplitRejected`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use chio_core::capability::crypto_floor::CapabilityCryptoFloor;
 use chio_core::capability::{
     attenuation::{compute_attenuation_witness, scope_hash, AttenuationProof},
     scope::{ChioScope, Operation, ToolGrant},
@@ -20,7 +19,7 @@ use chio_core::capability::{
 };
 use chio_core::crypto::Keypair;
 use chio_kernel_core::{
-    verify_capability_with_floor, BudgetRegistry, BudgetSplitError, CapabilityError, FixedClock,
+    verify_capability_with_budgets, BudgetRegistry, BudgetSplitError, CapabilityError, FixedClock,
     InMemoryBudgetRegistry,
 };
 
@@ -158,24 +157,13 @@ fn parent_at_5000_bps_cannot_mint_two_children_at_4000_bps_each() {
     let clock = FixedClock::new(150);
 
     // First child fits: 4000 <= 5000 remaining.
-    verify_capability_with_floor(
-        &child_a,
-        &[parent_kp.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    )
-    .expect("first child must verify (4000 bps fits the 5000 bps parent share)");
+    verify_capability_with_budgets(&child_a, &[parent_kp.public_key()], &clock, &mut budgets)
+        .expect("first child must verify (4000 bps fits the 5000 bps parent share)");
 
     // Second child oversubscribes: 4000 + 4000 = 8000 > 5000.
-    let err = verify_capability_with_floor(
-        &child_b,
-        &[parent_kp.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    )
-    .expect_err("second child must be rejected by sibling-sum enforcement");
+    let err =
+        verify_capability_with_budgets(&child_b, &[parent_kp.public_key()], &clock, &mut budgets)
+            .expect_err("second child must be rejected by sibling-sum enforcement");
 
     match err {
         CapabilityError::BudgetSplitRejected(BudgetSplitError::OversubscribedSiblings {

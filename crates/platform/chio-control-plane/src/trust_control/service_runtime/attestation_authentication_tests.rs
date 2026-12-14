@@ -33,8 +33,9 @@ async fn authenticated_issuance_route_rejects_unsigned_matching_attestation(
         workload_identity: None,
         claims: Some(serde_json::json!({"azureMaa": {"attestationType": "sgx"}})),
     };
+    let subject = Keypair::generate().public_key();
     let mut payload = IssueCapabilityRequest {
-        subject_public_key: Keypair::generate().public_key().to_hex(),
+        subject_public_key: subject.to_text(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "payments".to_owned(),
@@ -70,10 +71,7 @@ async fn authenticated_issuance_route_rejects_unsigned_matching_attestation(
     assert_eq!(response.status(), StatusCode::OK);
     let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
     let issued: IssueCapabilityResponse = serde_json::from_slice(&body)?;
-    assert_eq!(
-        issued.capability.subject.to_hex(),
-        payload.subject_public_key
-    );
+    assert_eq!(issued.capability.subject, subject.id());
 
     state.config.runtime_assurance_policy = Some(RuntimeAssuranceIssuancePolicy {
         tiers: vec![RuntimeAssuranceTierPolicy {

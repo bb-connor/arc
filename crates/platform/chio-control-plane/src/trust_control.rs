@@ -52,10 +52,11 @@ use chio_core::crypto::{Keypair, PublicKey};
 use chio_core::listing::GenericTrustAdmissionClass;
 use chio_core::receipt::evidence::{CapabilitySnapshot, EvidenceExportQuery, ReceiptReadBoundary};
 use chio_core::receipt::{
-    body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
-    economics::SettlementStatus, lineage::ChildRequestReceipt,
-    metadata::ReceiptAttributionMetadata,
+    body::ChioReceipt, decision::Decision, economics::SettlementStatus,
+    lineage::ChildRequestReceipt,
 };
+#[cfg(test)]
+use chio_core::receipt::{body::ChioReceiptBody, decision::ToolCallAction};
 use chio_core::session::{
     ChioIdentityAssertion, EnterpriseIdentityContext, OperationTerminalState,
 };
@@ -191,16 +192,16 @@ use chio_kernel::{
     LiabilityProviderArtifact, LiabilityProviderListQuery, LiabilityProviderListReport,
     LiabilityProviderPolicyReference, LiabilityProviderReport, LiabilityProviderResolutionQuery,
     LiabilityProviderResolutionReport, LiabilityQuoteDisposition, LiabilityQuoteRequestArtifact,
-    LiabilityQuoteResponseArtifact, LiabilityQuoteTerms, LocalCapabilityAuthority,
-    MeteredBillingEvidenceRecord, MeteredBillingReconciliationReport,
-    MeteredBillingReconciliationState, OperatorReport, OperatorReportQuery, ReceiptAnalyticsQuery,
-    ReceiptAnalyticsResponse, ReceiptQuery, ReceiptReadContext, ReceiptStore, ReceiptStoreError,
-    RevocationRecord, RevocationStore, RevocationStoreError, SettlementReconciliationReport,
-    SettlementReconciliationState, SharedEvidenceQuery, SharedEvidenceReferenceReport,
-    SignedBehavioralFeed, SignedCapitalAllocationDecision, SignedCapitalBookReport,
-    SignedCapitalExecutionInstruction, SignedCreditBond, SignedCreditFacility,
-    SignedCreditLossLifecycle, SignedCreditProviderRiskPackage, SignedCreditScorecardReport,
-    SignedExposureLedgerReport, SignedLiabilityAutoBindDecision, SignedLiabilityBoundCoverage,
+    LiabilityQuoteResponseArtifact, LiabilityQuoteTerms, MeteredBillingEvidenceRecord,
+    MeteredBillingReconciliationReport, MeteredBillingReconciliationState, OperatorReport,
+    OperatorReportQuery, ReceiptAnalyticsQuery, ReceiptAnalyticsResponse, ReceiptQuery,
+    ReceiptReadContext, ReceiptStore, ReceiptStoreError, RevocationRecord, RevocationStore,
+    RevocationStoreError, SettlementReconciliationReport, SettlementReconciliationState,
+    SharedEvidenceQuery, SharedEvidenceReferenceReport, SignedBehavioralFeed,
+    SignedCapitalAllocationDecision, SignedCapitalBookReport, SignedCapitalExecutionInstruction,
+    SignedCreditBond, SignedCreditFacility, SignedCreditLossLifecycle,
+    SignedCreditProviderRiskPackage, SignedCreditScorecardReport, SignedExposureLedgerReport,
+    SignedLiabilityAutoBindDecision, SignedLiabilityBoundCoverage,
     SignedLiabilityClaimAdjudication, SignedLiabilityClaimDispute, SignedLiabilityClaimPackage,
     SignedLiabilityClaimPayoutInstruction, SignedLiabilityClaimPayoutReceipt,
     SignedLiabilityClaimResponse, SignedLiabilityClaimSettlementInstruction,
@@ -254,7 +255,6 @@ use url::form_urlencoded::Serializer as UrlFormSerializer;
 use url::{Host, Url};
 
 use crate::{
-    authority_public_key_from_seed_file,
     certify::{
         CertificationConsumptionRequest, CertificationConsumptionResponse,
         CertificationDiscoveryResponse, CertificationDisputeRequest,
@@ -286,7 +286,7 @@ use crate::{
         PassportStatusRevocationRequest, PassportVerifierChallengeStore,
         PublishPassportStatusRequest, VerifierPolicyRegistry,
     },
-    reputation, rotate_authority_keypair,
+    reputation,
     scim_lifecycle::{
         build_scim_error, build_scim_user_record, ensure_scim_provider, required_chio_extension,
         ScimLifecycleRegistry, ScimUserResource,

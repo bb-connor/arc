@@ -16,18 +16,29 @@ pub(super) fn qualify_command(
         .verified_set()
         .approval_set_hash()
         .map_err(|error| invariant(error.to_string()))?;
+    use AdmissionAttachment::{
+        ApprovalSetHash, ThresholdApprovalRequirement, ThresholdProposal, ThresholdProposalHash,
+    };
+
+    let (proposal_id, set_id) = match command.attachments() {
+        [ThresholdProposalHash(p), ApprovalSetHash(s)] => (p, s),
+        [ThresholdProposalHash(p), ApprovalSetHash(s), ThresholdProposal(body), ThresholdApprovalRequirement(rule)]
+            if body.as_ref() == reservation.proposal()
+                && rule.as_ref() == reservation.requirement() =>
+        {
+            (p, s)
+        }
+        _ => {
+            return Err(invariant(
+                "threshold reservation requires its exact approval-only command",
+            ))
+        }
+    };
     if command.next_state() != Some(AdmissionOperationState::ApprovalReserved)
-        || command.attachments().len() != 2
         || command.terminal_replay().is_some()
         || command.last_error().is_some()
-        || !command.attachments().iter().any(|attachment| {
-            matches!(attachment,
-            AdmissionAttachment::ThresholdProposalHash(digest) if digest.as_str() == proposal_hash)
-        })
-        || !command.attachments().iter().any(|attachment| {
-            matches!(attachment,
-            AdmissionAttachment::ApprovalSetHash(digest) if digest.as_str() == approval_set_hash)
-        })
+        || proposal_id.as_str() != proposal_hash
+        || set_id.as_str() != approval_set_hash
     {
         return Err(invariant(
             "threshold reservation requires its exact approval-only command",
@@ -71,6 +82,18 @@ pub(super) fn verify_exact_replay(
     let body = &proposal.body;
     let proposal_json =
         canonical_json_bytes(proposal).map_err(|error| invariant(error.to_string()))?;
+    let requirement_json = canonical_json_bytes(reservation.requirement())
+        .map_err(|error| invariant(error.to_string()))?;
+    let state = match operation.state() {
+        AdmissionOperationState::CompensatedBeforeDispatch => "cancelled",
+        AdmissionOperationState::DispatchCommitted
+        | AdmissionOperationState::Finalizing
+        | AdmissionOperationState::Completed
+        | AdmissionOperationState::NotAcceptedAfterDispatchCommit
+        | AdmissionOperationState::OutcomeUnknownAfterDispatch => "committed",
+        _ if operation.dispatch_commit().is_some() => "committed",
+        _ => "reserved",
+    };
     let exact: bool = transaction
         .query_row(
             "SELECT COUNT(*) = 1 FROM threshold_approval_proposals
@@ -80,8 +103,10 @@ pub(super) fn verify_exact_replay(
            AND threshold = ?8 AND eligible_set_digest = ?9
            AND proposal_created_at = ?10 AND proposal_deadline = ?11
            AND proposal_hash = ?12 AND approval_set_hash = ?13 AND proposal_json = ?14
-           AND state = 'reserved' AND reserved_at_unix_ms <= ?15
-           AND updated_at_unix_ms = reserved_at_unix_ms",
+           AND state = ?16 AND requirement_json = ?17
+           AND reserved_at_unix_ms > 0 AND updated_at_unix_ms <= ?15
+           AND updated_at_unix_ms >= reserved_at_unix_ms
+           AND (state <> 'reserved' OR updated_at_unix_ms = reserved_at_unix_ms)",
             params![
                 operation.binding().operation_id().as_str(),
                 body.proposal_id,
@@ -98,6 +123,8 @@ pub(super) fn verify_exact_replay(
                 approval_set_hash,
                 proposal_json,
                 sqlite_i64(trusted_now_unix_ms, "trusted_now_unix_ms")?,
+                state,
+                requirement_json,
             ],
             |row| row.get(0),
         )

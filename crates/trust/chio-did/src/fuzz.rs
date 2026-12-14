@@ -6,70 +6,139 @@
 //! never gets recompiled with libFuzzer instrumentation.
 //!
 //! The single entry point [`fuzz_did_resolve`] consumes arbitrary bytes and
-//! drives them through the four trust-boundary surfaces in `chio-did`:
+//! drives them through the trust-boundary surfaces in `chio-did`:
 //!
-//! 1. [`DidChio::from_str`] - the `did:chio:<hex>` URI parser.
-//! 2. [`resolve_did_chio`] - the parser-plus-resolver convenience used by
-//!    callers that want the populated [`DidDocument`] for a given URI. No
-//!    network resolution is involved; `did:chio` documents are fully
-//!    self-certifying from the URI.
-//! 3. [`DidDocument`] via [`serde_json::from_slice`] - the JSON
-//!    deserialization path used whenever a DID Document arrives over the
-//!    wire (cross-issuer registry sync, OID4VP issuer-document fetches,
-//!    receipt-log envelopes).
+//! 1. [`DidChio::from_str`] - the `did:chio:<key id hex>` parser.
+//! 2. [`DidChio::resolve`] - resolution of a parsed DID through an empty
+//!    [`KeySet`] and through a one-key [`KeySet`]. Exactly the held key's DID
+//!    must resolve in the latter, with the held key's bytes.
+//! 3. [`DidChio`] via [`serde_json::from_slice`] - the text-form
+//!    deserializer used wherever a DID arrives inside a JSON artifact.
 //! 4. [`DidService::new`] - the [`url::Url`] validation path.
+//! 5. [`DidDocument`] via [`serde_json::from_slice`] - Chio's reader for the
+//!    `JsonWebKey` / `AKP` document. A document it accepts must serialize
+//!    and read back to itself. The held key's document, built through
+//!    [`crate::BoundDid::document`], must read back too.
 //!
-//! Every path is fail-closed: invalid input must surface as an `Err(_)` or
-//! a returned `Result::Err` value, never a panic, abort, or undefined
-//! behaviour. This target exists to catch parse-path regressions in the
-//! hex-decoding loop, the multibase encoder, the `serde_json` decoder, and
-//! the URL parser.
-//!
-//! No network resolution is invoked. `did:chio` is self-certifying so the
-//! "resolve" call is purely deterministic over the URI bytes; no other DID
-//! method is exposed by this crate today, so there is no off-host
-//! resolver-target surface to drive.
+//! Every path is fail-closed: invalid input must surface as an `Err(_)`,
+//! never a panic, abort, or undefined behaviour. No network resolution is
+//! invoked, and no other DID method is exposed by this crate, so there is no
+//! off-host resolver surface to drive.
 
 use std::str::FromStr;
+use std::sync::OnceLock;
 
-use crate::{resolve_did_chio, DidChio, DidDocument, DidService, ResolveOptions};
+use chio_core_types::crypto::{KeySet, PublicKey};
+use chio_core_types::Keypair;
+
+use crate::{DidChio, DidDocument, DidError, DidService, ResolveOptions};
+
+/// The one key the fuzz key set holds, and that set, built once per
+/// process.
+fn held_key_and_set() -> &'static (PublicKey, KeySet) {
+    static HELD: OnceLock<(PublicKey, KeySet)> = OnceLock::new();
+    HELD.get_or_init(|| {
+        let key = Keypair::from_seed(&[0x42; 32]).public_key();
+        let Ok(set) = KeySet::from_untrusted_keys([key.clone()]) else {
+            panic!("the one-key fixture must build");
+        };
+        (key, set)
+    })
+}
 
 /// Drive arbitrary bytes through the `chio-did` trust-boundary surface.
 ///
-/// Bytes are interpreted in three independent ways and each interpretation
-/// is forwarded to the corresponding parser. Errors at every step are
-/// silently consumed: the trust-boundary contract guarantees the only
-/// outcomes are `Err(DidError::*)` (good), `Err(serde_json::Error)` (good),
-/// or a panic / abort (which libFuzzer surfaces as a crash). No arbitrary
-/// input can produce a useful `Ok(_)`; we only care about exercising the
-/// parse paths.
+/// # Panics
 ///
-/// 1. As a UTF-8 string, the input is run through both [`DidChio::from_str`]
-///    and [`resolve_did_chio`] with an empty [`ResolveOptions`]. The two
-///    calls share the same parser, but `resolve_did_chio` additionally
-///    exercises the multibase encoder on the success path; together they
-///    cover both the URI-only and URI-plus-document trust-boundary
-///    surfaces.
-/// 2. As a UTF-8 string, the input is also passed to [`DidService::new`]
-///    as a candidate `serviceEndpoint`, exercising the [`url::Url`]
-///    validator that gates every service-endpoint string before it lands
-///    in a [`DidDocument`].
-/// 3. As a JSON byte slice, the input is fed to [`serde_json::from_slice`]
-///    with target type [`DidDocument`], exercising the document
-///    deserialization path used by every off-host DID-document consumer.
+/// When either set disagrees with the requested id, the held key fails to
+/// produce its document, or an accepted document does not read back to itself.
 pub fn fuzz_did_resolve(data: &[u8]) {
     if let Ok(text) = std::str::from_utf8(data) {
-        // 1a. URI parser.
-        let _ = DidChio::from_str(text);
-        // 1b. URI parser plus resolve (exercises the multibase encoder on
-        //     the success path).
-        let _ = resolve_did_chio(text, &ResolveOptions::default());
-        // 2.  Service-endpoint URL validator. Constant id/type so the only
-        //     varying input is the URL bytes under test.
+        if let Ok(did) = DidChio::from_str(text) {
+            assert_resolution(&did);
+        }
+        // Service-endpoint URL validator. Constant id and type so the only
+        // varying input is the URL bytes under test.
         let _ = DidService::new("did:chio:fuzz#endpoint", "ChioFuzzService", text);
     }
-    // 3.  DID-Document JSON deserializer. Operates on the raw byte slice so
-    //     non-UTF-8 inputs still drive `serde_json`'s UTF-8 validation
-    //     fast-path.
-    let _ = serde_json::from_slice::<DidDocument>(data);
+    // Text-form deserializer. Operates on the raw byte slice so non-UTF-8
+    // inputs still drive `serde_json`'s UTF-8 validation path.
+    if let Ok(did) = serde_json::from_slice::<DidChio>(data) {
+        assert_resolution(&did);
+    }
+    // Document reader.
+    if let Ok(document) = serde_json::from_slice::<DidDocument>(data) {
+        assert_resolution(document.did());
+        assert_reads_back(&document);
+    }
+}
+
+fn assert_resolution(did: &DidChio) {
+    assert_eq!(did.resolve(&KeySet::default()), Err(DidError::Unresolved));
+    let (held, one_key) = held_key_and_set();
+    let result = did.resolve(one_key);
+    if did.key_id() != &held.id() {
+        assert_eq!(result, Err(DidError::Unresolved));
+        return;
+    }
+    let Ok(bound) = result else {
+        panic!("the held DID must resolve");
+    };
+    assert_eq!(bound.did(), did);
+    assert_eq!(bound.public_key().id(), held.id());
+    assert_eq!(bound.public_key().as_bytes(), held.as_bytes());
+    let Ok(document) = bound.document(&ResolveOptions::default()) else {
+        panic!("the held DID must produce a document");
+    };
+    assert_eq!(document.did(), did);
+    assert_reads_back(&document);
+}
+
+fn assert_reads_back(document: &DidDocument) {
+    let text = serde_json::to_vec(document);
+    assert!(text.is_ok(), "an accepted document did not serialize");
+    if let Ok(text) = text {
+        let read = serde_json::from_slice::<DidDocument>(&text);
+        assert!(
+            matches!(&read, Ok(read) if read == document),
+            "a document did not read back to itself"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuzz_entry_point_survives_resolvable_and_malformed_inputs() {
+        let held = DidChio::for_public_key(&held_key_and_set().0).to_string();
+        let held_json = format!("\"{held}\"");
+        let (_, one_key) = held_key_and_set();
+        let held_document = serde_json::to_string(
+            &DidChio::from_str(&held)
+                .unwrap()
+                .resolve(one_key)
+                .unwrap()
+                .document(&ResolveOptions::default())
+                .unwrap(),
+        )
+        .unwrap();
+        let unknown =
+            DidChio::for_public_key(&Keypair::from_seed(&[1; 32]).public_key()).to_string();
+        let inputs: [&[u8]; 9] = [
+            held.as_bytes(),
+            held_json.as_bytes(),
+            held_document.as_bytes(),
+            unknown.as_bytes(),
+            b"did:chio:",
+            b"did:key:z6Mk",
+            b"https://trust.example.com/receipts",
+            &[0xff, 0xfe, 0x00],
+            b"",
+        ];
+        for input in inputs {
+            fuzz_did_resolve(input);
+        }
+    }
 }

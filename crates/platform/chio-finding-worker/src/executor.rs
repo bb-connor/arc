@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chio_core_types::{
-    canonical_json_bytes, sha256_hex, PublicKey, SigningAlgorithm, SigningBackend,
+    canonical_json_bytes, sha256_hex, AuthorityRole, PublicKey, RoleSigner, Signer,
+    SigningAlgorithm,
 };
 use chio_finding_market_store_postgres::{HostedMarketJob, HostedTenantId};
 use nix::unistd::{fchown, geteuid, Gid, Uid};
@@ -26,11 +27,11 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::protocol::{
-    authorized_attempt_limit, sign_attested_result, verify_attested_result,
-    FindingWorkerAttestedResult, FindingWorkerExitClassification, FindingWorkerInputDescriptor,
-    FindingWorkerInputEnd, FindingWorkerInputKind, FindingWorkerRequest,
-    FindingWorkerResourceLimits, FindingWorkerResourceUsage, FindingWorkerResult,
-    FINDING_WORKER_INPUT_END_SCHEMA, FINDING_WORKER_INPUT_SCHEMA,
+    authorized_attempt_limit, sign_attested_result, FindingWorkerAttestedResult,
+    FindingWorkerExitClassification, FindingWorkerInputDescriptor, FindingWorkerInputEnd,
+    FindingWorkerInputKind, FindingWorkerRequest, FindingWorkerResourceLimits,
+    FindingWorkerResourceUsage, FindingWorkerResult, FINDING_WORKER_INPUT_END_SCHEMA,
+    FINDING_WORKER_INPUT_SCHEMA,
 };
 
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024 * 1024;
@@ -261,7 +262,7 @@ impl EnforcedJobLimits {
 
 struct ExecutorInner {
     config: FirecrackerWorkerConfig,
-    signer: Arc<dyn SigningBackend>,
+    signer: Arc<RoleSigner>,
     capacity: Arc<Semaphore>,
     identities: Mutex<Vec<FirecrackerIdentity>>,
 }
@@ -280,15 +281,10 @@ pub struct FirecrackerExecutionResult {
 impl FirecrackerExecutor {
     pub fn new(
         config: FirecrackerWorkerConfig,
-        signer: Arc<dyn SigningBackend>,
+        signer: Arc<RoleSigner>,
     ) -> Result<Self, WorkerExecutionError> {
         config.validate()?;
-        let signer_key = signer
-            .public_key()
-            .map_err(|_| WorkerExecutionError::Configuration)?;
-        if signer_key.algorithm() != chio_core_types::SigningAlgorithm::Ed25519
-            || signer_key.is_weak_ed25519()
-        {
+        if signer.role() != AuthorityRole::AttestationAuthority || signer.public_key().is_err() {
             return Err(WorkerExecutionError::Configuration);
         }
         Ok(Self {
@@ -469,13 +465,7 @@ impl FirecrackerExecutor {
                 .await
                 .map_err(|_| WorkerExecutionError::Process)?
                 .map_err(|_| WorkerExecutionError::Process)?;
-        let signer_key = self
-            .inner
-            .signer
-            .public_key()
-            .map_err(|_| WorkerExecutionError::Protocol)?;
-        verify_attested_result(&envelope, &request, &signer_key)
-            .map_err(|_| WorkerExecutionError::Protocol)?;
+        // The consumer verifies against its independently assigned worker.
         let envelope_json =
             canonical_json_bytes(&envelope).map_err(|_| WorkerExecutionError::Protocol)?;
         Ok(FirecrackerExecutionResult {
@@ -1728,6 +1718,39 @@ mod tests {
             process_count: 32,
             open_files: 64,
         }
+    }
+
+    #[test]
+    fn executor_requires_access_to_an_attestation_signer_before_startup() {
+        use chio_core_types::{Error, Keypair, SigningMessage, SigningOutcome};
+
+        struct Unavailable;
+        impl Signer for Unavailable {
+            fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+                Err(Error::SigningFailed("unavailable worker identity".into()))
+            }
+
+            fn sign(&self, _: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+                panic!("worker initialization must not sign")
+            }
+        }
+
+        let build = |role, signer: Arc<dyn Signer>| {
+            FirecrackerExecutor::new(
+                config(Path::new("/worker-test")),
+                Arc::new(RoleSigner::new(role, signer)),
+            )
+        };
+        let worker = Arc::new(Keypair::from_seed(&[181; 32]));
+        assert!(matches!(
+            build(AuthorityRole::Receipt, worker.clone()),
+            Err(WorkerExecutionError::Configuration)
+        ));
+        assert!(matches!(
+            build(AuthorityRole::AttestationAuthority, Arc::new(Unavailable)),
+            Err(WorkerExecutionError::Configuration)
+        ));
+        assert!(build(AuthorityRole::AttestationAuthority, worker).is_ok());
     }
 
     #[test]

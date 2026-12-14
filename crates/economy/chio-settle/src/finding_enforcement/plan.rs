@@ -2,25 +2,29 @@
 
 use chio_core::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{
+    ensure_schema_role, AuthorityRole, KeyId, KeySet, PublicKey, RoleKeyResolver,
+};
 use chio_core::receipt::decision::Decision;
-use chio_core::receipt::lineage::SignedExportEnvelope;
+use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, VerifiedExport};
 use chio_core::sha256_hex;
-use chio_core::web3::anchors::{verify_anchor_inclusion_proof, AnchorInclusionProof};
+use chio_core::web3::anchors::{
+    checkpoint_statement_body, verify_anchor_inclusion_proof, AnchorInclusionProof,
+    Web3CheckpointStatement, Web3OperatorPins,
+};
 use chio_finding::{
-    signed_envelope_sha256, verify_signed_authority_status, FindingEffectIntentKind,
-    SignedFindingAuthorityStatus, SignedFindingChallengeEnforcement,
-    FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+    verify_signed_authority_status, FindingEffectIntentKind, SignedFindingAuthorityStatus,
+    SignedFindingChallengeEnforcement, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
 };
 use serde::{Deserialize, Serialize};
 
 use super::verify::{
     FindingPenaltyAuthorityPolicy, ReconciledFindingEnforcement, VerifiedFindingEnforcement,
 };
-use super::{parse_chain_hash, parse_evm_address, reject};
+use super::{parse_chain_hash, parse_evm_address, reject, require_authenticated_allocation_hold};
 use crate::{
-    prepare_bond_impair, scale_chio_amount_to_token_minor_units, EvmBondSnapshot,
-    PreparedBondImpair, PreparedEvmCall, SettlementChainConfig, SettlementError,
+    scale_chio_amount_to_token_minor_units, EvmBondSnapshot, PreparedBondImpair, PreparedEvmCall,
+    SettlementChainConfig, SettlementError,
 };
 
 /// Tool server recorded by the anchored receipt that authorizes one finding
@@ -54,28 +58,52 @@ pub struct FindingAnchorCheckpointPublication {
 pub type SignedFindingAnchorCheckpointPublication =
     SignedExportEnvelope<FindingAnchorCheckpointPublication>;
 
-/// Canonical digest an independent publication authority attests.
+/// Commit to the exact signed checkpoint body, including its Checkpoint ID.
+/// Re-signing that body does not change the publication attestation.
 pub fn finding_anchor_checkpoint_statement_sha256(
     proof: &AnchorInclusionProof,
 ) -> Result<String, SettlementError> {
-    canonical_json_bytes(&proof.checkpoint_statement)
-        .map(|bytes| sha256_hex(&bytes))
-        .map_err(|error| reject(format!("anchor checkpoint digest rejected: {error}")))
+    checkpoint_statement_sha256(&proof.checkpoint_statement)
+}
+
+fn checkpoint_statement_sha256(
+    statement: &Web3CheckpointStatement,
+) -> Result<String, SettlementError> {
+    let body = canonical_json_bytes(&checkpoint_statement_body(statement))
+        .map_err(|error| reject(format!("anchor checkpoint digest rejected: {error}")))?;
+    let mut preimage = b"chio.finding.anchor-checkpoint-statement.v2\0".to_vec();
+    preimage.extend_from_slice(&body);
+    Ok(sha256_hex(&preimage))
 }
 
 /// Independently retained authority and lifecycle evidence for the kernel
 /// that published an enforcement-root receipt.
 ///
-/// The proof cannot select this policy or the status signer. Callers obtain
-/// both from deployment governance and its authenticated revocation source.
-#[derive(Debug, Clone, Copy)]
+/// The host supplies one frozen policy, its complete operator tuple, a role
+/// resolver for the same snapshot, and an independent status authority.
+/// The proof cannot select any of them.
+#[derive(Clone, Copy)]
 pub struct FindingAnchorPublisherEvidence<'a> {
     pub retained_policy: &'a FindingPenaltyAuthorityPolicy,
+    pub operator: &'a Web3OperatorPins,
+    pub keys: &'a dyn RoleKeyResolver,
     pub signed_status: &'a SignedFindingAuthorityStatus,
     pub signed_checkpoint_publication: &'a SignedFindingAnchorCheckpointPublication,
-    pub status_authority: &'a PublicKey,
+    pub status_authority: &'a KeyId,
     pub max_status_age_secs: u64,
     pub trusted_now_secs: u64,
+}
+
+impl std::fmt::Debug for FindingAnchorPublisherEvidence<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FindingAnchorPublisherEvidence")
+            .field("retained_policy", &self.retained_policy)
+            .field("operator", &self.operator)
+            .field("status_authority", &self.status_authority)
+            .field("max_status_age_secs", &self.max_status_age_secs)
+            .field("trusted_now_secs", &self.trusted_now_secs)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Build the exact action parameters an enforcement-root receipt must carry.
@@ -91,8 +119,8 @@ pub fn finding_enforcement_anchor_parameters(
         verified.root_intent_id(),
         verified.seller_impair_intent_id(),
         &verified.enforcement().enforcement_id,
-        verified.enforcement_envelope_sha256(),
-        &verified.enforcement().penalty_envelope_sha256,
+        verified.enforcement_body_ref(),
+        verified.enforcement().penalty_ref,
         &verified.enforcement().liability_key,
     )
 }
@@ -107,14 +135,15 @@ pub fn finding_enforcement_anchor_parameters_for_artifact(
     let root_intent_id = unique_effect_intent(enforcement, FindingEffectIntentKind::RootIntent)?;
     let seller_impair_intent_id =
         unique_effect_intent(enforcement, FindingEffectIntentKind::SellerImpair)?;
-    let enforcement_envelope_sha256 = signed_envelope_sha256(enforcement)
-        .map_err(|error| reject(format!("enforcement envelope digest rejected: {error}")))?;
+    let enforcement_body_ref = enforcement
+        .body_ref()
+        .map_err(|error| reject(format!("enforcement body reference rejected: {error}")))?;
     Ok(enforcement_anchor_parameters(
         root_intent_id,
         seller_impair_intent_id,
         &enforcement.body.enforcement_id,
-        &enforcement_envelope_sha256,
-        &enforcement.body.penalty_envelope_sha256,
+        enforcement_body_ref,
+        enforcement.body.penalty_ref,
         &enforcement.body.liability_key,
     ))
 }
@@ -143,8 +172,8 @@ fn enforcement_anchor_parameters(
     root_intent_id: &str,
     seller_impair_intent_id: &str,
     enforcement_id: &str,
-    enforcement_envelope_sha256: &str,
-    penalty_envelope_sha256: &str,
+    enforcement_body_ref: SignedBodyRef,
+    penalty_body_ref: SignedBodyRef,
     liability_key: &str,
 ) -> serde_json::Value {
     serde_json::json!({
@@ -152,8 +181,8 @@ fn enforcement_anchor_parameters(
         "root_intent_id": root_intent_id,
         "seller_impair_intent_id": seller_impair_intent_id,
         "enforcement_id": enforcement_id,
-        "enforcement_envelope_sha256": enforcement_envelope_sha256,
-        "penalty_envelope_sha256": penalty_envelope_sha256,
+        "enforcement_body_ref": enforcement_body_ref,
+        "penalty_body_ref": penalty_body_ref,
         "liability_key": liability_key,
     })
 }
@@ -164,9 +193,21 @@ fn require_enforcement_anchor_binding(
     publisher: FindingAnchorPublisherEvidence<'_>,
 ) -> Result<(), SettlementError> {
     require_anchor_publisher_role_separation(verified, publisher.retained_policy)?;
-    verify_anchor_inclusion_proof(anchor_proof)
-        .map_err(|error| reject(format!("anchor proof rejected: {error}")))?;
+    let enforcement = verified.enforcement();
+    for key in [
+        publisher.operator.receipt,
+        publisher.operator.checkpoint,
+        *publisher.status_authority,
+    ] {
+        if key == enforcement.finalization_key || key == enforcement.penalty_key {
+            return Err(reject(
+                "anchor publisher roles must be distinct from finalization and penalty authorities",
+            ));
+        }
+    }
     require_anchor_publisher_lifecycle(anchor_proof, publisher)?;
+    verify_anchor_inclusion_proof(anchor_proof, publisher.operator, publisher.keys)
+        .map_err(|error| reject(format!("anchor proof rejected: {error}")))?;
     let receipt = &anchor_proof.receipt;
     if receipt.tool_server != FINDING_ENFORCEMENT_ANCHOR_TOOL_SERVER
         || receipt.tool_name != FINDING_ENFORCEMENT_ANCHOR_TOOL_NAME
@@ -206,13 +247,74 @@ pub(super) fn require_anchor_publisher_role_separation(
     Ok(())
 }
 
+// Reuse exactly one independently resolved Subject for the status feed and
+// its checkpoint publication. No proof-supplied key enters this set.
+struct StatusSubject(KeySet);
+
+impl RoleKeyResolver for StatusSubject {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        if role != AuthorityRole::Subject {
+            return None;
+        }
+        self.0.get(id).cloned()
+    }
+}
+
+fn resolve_status_subject(
+    id: &KeyId,
+    keys: &dyn RoleKeyResolver,
+) -> Result<StatusSubject, SettlementError> {
+    let role = AuthorityRole::Subject;
+    for schema in [
+        FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+        FINDING_ANCHOR_CHECKPOINT_PUBLICATION_SCHEMA_V1,
+    ] {
+        ensure_schema_role(schema, role)
+            .map_err(|error| reject(format!("anchor status schema role rejected: {error}")))?;
+    }
+    let key = keys
+        .resolve(role, id)
+        .filter(|key| key.id() == *id)
+        .ok_or_else(|| reject("anchor status authority is not enrolled as the pinned Subject"))?;
+    KeySet::from_untrusted_keys([key])
+        .map(StatusSubject)
+        .map_err(|error| reject(format!("anchor status authority rejected: {error}")))
+}
+
+fn verify_anchor_authority_evidence(
+    signed_status: &SignedFindingAuthorityStatus,
+    publication: &SignedFindingAnchorCheckpointPublication,
+    status_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
+) -> Result<VerifiedExport<FindingAnchorCheckpointPublication>, SettlementError> {
+    if signed_status.signer != *status_authority {
+        return Err(reject(
+            "anchor publisher status is not signed by the independent status authority",
+        ));
+    }
+    if publication.signer != *status_authority {
+        return Err(reject(
+            "anchor checkpoint publication is not signed by the independent status authority",
+        ));
+    }
+    let subject = resolve_status_subject(status_authority, keys)?;
+    verify_signed_authority_status(signed_status, status_authority, &subject)
+        .map_err(|error| reject(format!("anchor publisher status rejected: {error}")))?;
+    publication
+        .clone()
+        .verify_as(status_authority, &subject.0)
+        .map_err(|error| reject(format!("anchor checkpoint publication rejected: {error}")))
+}
+
 pub(super) fn require_anchor_publisher_lifecycle(
     proof: &AnchorInclusionProof,
     evidence: FindingAnchorPublisherEvidence<'_>,
 ) -> Result<(), SettlementError> {
     let policy = evidence.retained_policy;
     policy.validate("anchor publisher")?;
-    if evidence.status_authority == &policy.key {
+    let operator = evidence.operator;
+    if [operator.subject, operator.receipt, operator.checkpoint].contains(evidence.status_authority)
+    {
         return Err(reject(
             "anchor publisher and authority status signer must be distinct keys",
         ));
@@ -226,10 +328,7 @@ pub(super) fn require_anchor_publisher_lifecycle(
     let receipt_at = proof.receipt.timestamp;
     let published_at = proof.checkpoint_statement.issued_at;
     let certificate = &proof.key_binding_certificate.certificate;
-    if proof.receipt.kernel_key != policy.key
-        || proof.checkpoint_statement.kernel_key != policy.key
-        || certificate.chio_public_key != policy.key
-    {
+    if policy.key != operator.subject || operator.check_anchor(proof).is_err() {
         return Err(reject(
             "anchor proof publisher does not match the retained governance policy",
         ));
@@ -260,8 +359,6 @@ pub(super) fn require_anchor_publisher_lifecycle(
         ));
     }
 
-    verify_signed_authority_status(evidence.signed_status, evidence.status_authority)
-        .map_err(|error| reject(format!("anchor publisher status rejected: {error}")))?;
     let status = &evidence.signed_status.body;
     if status.schema != FINDING_AUTHORITY_STATUS_SCHEMA_V1
         || status.status_ref != policy.revocation_status_ref
@@ -274,16 +371,13 @@ pub(super) fn require_anchor_publisher_lifecycle(
         ));
     }
     let publication = evidence.signed_checkpoint_publication;
-    if publication.signer_key != *evidence.status_authority
-        || !publication
-            .verify_signature(&publication.signer_key)
-            .map_err(|error| reject(format!("anchor checkpoint publication rejected: {error}")))?
-    {
-        return Err(reject(
-            "anchor checkpoint publication is not signed by the independent status authority",
-        ));
-    }
-    let publication_body = &publication.body;
+    let verified_publication = verify_anchor_authority_evidence(
+        evidence.signed_status,
+        publication,
+        evidence.status_authority,
+        evidence.keys,
+    )?;
+    let publication_body = verified_publication.body();
     if publication_body.schema != FINDING_ANCHOR_CHECKPOINT_PUBLICATION_SCHEMA_V1
         || publication_body.checkpoint_statement_sha256
             != finding_anchor_checkpoint_statement_sha256(proof)?
@@ -372,8 +466,8 @@ pub struct FindingImpairmentIntent {
     /// Liability this impairment settles. A second corroborating challenge
     /// maps to the same key and cannot authorize a second slash.
     pub liability_key: String,
-    /// Exact signed bond snapshot the amount was checked against.
-    pub bond_snapshot_envelope_sha256: String,
+    /// Signed statement identity of the bond snapshot the amount was checked against.
+    pub bond_snapshot_body_ref: SignedBodyRef,
     /// Chain the call must execute on.
     pub chain_id: String,
     /// Bond vault the call must target.
@@ -445,17 +539,12 @@ impl PlannedFindingImpairmentReconciliation {
     }
 }
 
-/// Compose the shipped bond-impair preparation for a verified enforcement.
+/// Check the authenticated enforcement, publisher, vault, and ordered shares.
 ///
-/// `vault_snapshot` is the live contract read; the signed snapshot inside
-/// `verified` is the observer's attestation. Both are required and both must
-/// name the same vault and operator key: the attestation bounds the money and
-/// the contract read bounds the call.
-///
-/// The ordered destinations are already part of the verified enforcement.
-/// Constructing that capability checked every address against the operator
-/// policy supplied independently of the signed instruction, so the planner
-/// can preserve the exact authorized ordering without accepting new input.
+/// Dispatch and historical reconstruction remain unavailable until an
+/// authenticated allocation hold and a qualified operator offer can be
+/// bound to the signed snapshot and live contract read. A registry record
+/// cannot supply either authorization.
 pub fn plan_finding_impairment(
     config: &SettlementChainConfig,
     verified: &VerifiedFindingEnforcement,
@@ -488,61 +577,78 @@ pub fn plan_finding_impairment(
             "vault snapshot vault_id does not match the bond snapshot vault_id",
         ));
     }
-    if parse_chain_hash(
-        &vault_snapshot.operator_key_hash,
-        "vault_snapshot.operator_key_hash",
-    )? != parse_chain_hash(
-        &snapshot.operator_key_hash,
-        "bond snapshot operator_key_hash",
-    )? {
+    let chain = anchor_proof
+        .chain_anchor
+        .as_ref()
+        .ok_or_else(|| reject("bond evidence anchor proof requires an on-chain chain_anchor"))?;
+    if chain.chain_id != config.chain_id
+        || parse_evm_address(&chain.contract_address, "chain_anchor.contract_address")?
+            != parse_evm_address(
+                &config.root_registry_contract,
+                "config.root_registry_contract",
+            )?
+    {
         return Err(reject(
-            "vault snapshot operator_key_hash does not match the bond snapshot operator_key_hash",
+            "bond evidence does not match the configured chain and root registry",
         ));
     }
-
-    let mut beneficiaries = Vec::with_capacity(enforcement.destinations.len());
-    let mut shares = Vec::with_capacity(enforcement.destinations.len());
-    let mut destinations = Vec::with_capacity(enforcement.destinations.len());
+    let configured = parse_evm_address(&config.operator_address, "config.operator_address")?;
+    if parse_evm_address(&chain.operator_address, "chain_anchor.operator_address")? != configured
+        || parse_evm_address(operator_address, "operator_address")? != configured
+    {
+        return Err(reject(
+            "bond evidence operator address does not match config operator_address",
+        ));
+    }
+    if vault_snapshot.released
+        || vault_snapshot.expired
+        || vault_snapshot.observed_at == 0
+        || vault_snapshot.observed_at > vault_snapshot.expires_at
+    {
+        return Err(reject("bond snapshot is not live for impairment"));
+    }
+    let remaining = vault_snapshot
+        .locked_minor_units
+        .checked_sub(vault_snapshot.slashed_minor_units)
+        .ok_or_else(|| reject("bond snapshot slashed amount exceeds locked collateral"))?;
+    let amount = scale_chio_amount_to_token_minor_units(&enforcement.amount, config)?;
+    if amount == 0 || amount > remaining {
+        return Err(reject(
+            "impairment amount must be positive and within remaining collateral",
+        ));
+    }
+    if enforcement.destinations.is_empty()
+        || enforcement.destinations.len() > chio_finding::MAX_ENFORCEMENT_DESTINATIONS
+    {
+        return Err(reject("invalid number of impairment destinations"));
+    }
+    let mut total = 0_u128;
     for destination in &enforcement.destinations {
-        parse_evm_address(
+        let beneficiary = parse_evm_address(
             &destination.destination,
             "finding impairment enforcement destination",
         )?;
-        beneficiaries.push(destination.destination.clone());
-        shares.push(destination.amount.clone());
-        destinations.push(FindingImpairmentDestination {
-            destination: destination.destination.clone(),
-            amount: destination.amount.clone(),
-            share_minor_units: scale_chio_amount_to_token_minor_units(&destination.amount, config)?,
-        });
+        if beneficiary == super::Address::ZERO {
+            return Err(reject(
+                "impairment beneficiary must not be the zero address",
+            ));
+        }
+        let share = scale_chio_amount_to_token_minor_units(&destination.amount, config)?;
+        total = total
+            .checked_add(share)
+            .ok_or_else(|| reject("slash shares overflowed"))?;
+    }
+    if total != amount {
+        return Err(reject("slash shares must sum to slash_amount"));
     }
 
-    let prepared = prepare_bond_impair(
-        config,
-        operator_address,
-        vault_snapshot,
-        &enforcement.amount,
-        &beneficiaries,
-        &shares,
-        anchor_proof,
-    )?;
-
-    let intent = FindingImpairmentIntent {
-        intent_id: verified.seller_impair_intent_id().to_string(),
-        enforcement_id: enforcement.enforcement_id.clone(),
-        liability_key: enforcement.liability_key.clone(),
-        bond_snapshot_envelope_sha256: verified.bond_snapshot_envelope_sha256().to_string(),
-        chain_id: prepared.chain_id.clone(),
-        target_contract: prepared.call().to_address.clone(),
-        vault_id: prepared.vault_id.clone(),
-        evidence_hash: prepared.evidence_hash.clone(),
-        merkle_root: prepared.merkle_root.clone(),
-        amount: enforcement.amount.clone(),
-        slash_amount_minor_units: prepared.slash_amount_minor_units,
-        destinations,
-    };
-
-    Ok(PlannedFindingImpairment { intent, prepared })
+    // A matching balance cannot qualify the allocation, even for a zero hold.
+    // Never feed the legacy vault projection to the dispatch encoder.
+    require_authenticated_allocation_hold(verified.bond_snapshot_body_ref())?;
+    Err(SettlementError::Unsupported(
+        "bond impairment requires an authenticated operator offer and qualified vault read"
+            .to_owned(),
+    ))
 }
 
 /// Reconstruct the exact frozen call for observation without granting
@@ -568,4 +674,146 @@ pub fn plan_finding_impairment_for_reconciliation(
 
 impl chio_core::receipt::lineage::SignedExportPayload for FindingAnchorCheckpointPublication {
     const SCHEMA_ID: &'static str = FINDING_ANCHOR_CHECKPOINT_PUBLICATION_SCHEMA_V1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chio_core::crypto::{
+        sign_wrapped_for_identity, Keypair, RoleSigner, Signature, SIGNATURE_LEN,
+    };
+    use chio_core::hashing::Hash;
+    use chio_core::web3::anchors::CHIO_CHECKPOINT_STATEMENT_SCHEMA;
+    use chio_finding::FindingAuthorityStatus;
+    use std::sync::Arc;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn checkpoint_statement_digest_ignores_signature_bytes() -> TestResult {
+        let key = Keypair::from_seed(&[3; 32]);
+        let public = key.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(key));
+        let mut statement = Web3CheckpointStatement {
+            schema: CHIO_CHECKPOINT_STATEMENT_SCHEMA.to_owned(),
+            checkpoint_seq: 4,
+            batch_start_seq: 9,
+            batch_end_seq: 9,
+            tree_size: 1,
+            merkle_root: Hash::from_bytes([1; 32]),
+            issued_at: 23,
+            previous_checkpoint_sha256: Some("ab".repeat(32)),
+            chain_root: Some(Hash::from_bytes([2; 32])),
+            signer: public.id(),
+            signature: Signature::from_bytes(&[0; SIGNATURE_LEN])?,
+        };
+        let projection = checkpoint_statement_body(&statement);
+        let sign = || {
+            sign_wrapped_for_identity(
+                &signer,
+                &public,
+                CHIO_CHECKPOINT_STATEMENT_SCHEMA,
+                &projection,
+            )
+        };
+        let (first, _) = sign()?;
+        let (second, _) = sign()?;
+        assert_ne!(first.signature, second.signature);
+        statement.signature = first.signature;
+        let mut body = serde_json::to_value(&statement)?;
+        let fields = body.as_object_mut().ok_or("checkpoint must be an object")?;
+        assert!(fields.remove("signature").is_some());
+        let mut expected = b"chio.finding.anchor-checkpoint-statement.v2\0".to_vec();
+        expected.extend_from_slice(&canonical_json_bytes(&body)?);
+        let digest = checkpoint_statement_sha256(&statement)?;
+        assert_eq!(digest, sha256_hex(&expected));
+        statement.signature = second.signature;
+        assert_eq!(digest, checkpoint_statement_sha256(&statement)?);
+        statement.chain_root = None;
+        assert_ne!(digest, checkpoint_statement_sha256(&statement)?);
+        statement.chain_root = Some(Hash::from_bytes([2; 32]));
+        statement.signer = KeyId::from_bytes([4; 32]);
+        assert_ne!(digest, checkpoint_statement_sha256(&statement)?);
+        Ok(())
+    }
+
+    #[test]
+    fn anchor_status_requires_the_exact_enrolled_subject() -> Result<(), SettlementError> {
+        struct Resolver(PublicKey);
+        impl RoleKeyResolver for Resolver {
+            fn resolve(&self, role: AuthorityRole, _id: &KeyId) -> Option<PublicKey> {
+                assert_eq!(role, AuthorityRole::Subject);
+                Some(self.0.clone())
+            }
+        }
+
+        let key = Keypair::from_seed(&[3; 32]).public_key();
+        let id = key.id();
+        let keys = Resolver(key.clone());
+        let other = Keypair::from_seed(&[4; 32]).public_key().id();
+        assert!(resolve_status_subject(&other, &keys).is_err());
+        let subject = resolve_status_subject(&id, &keys)?;
+        assert_eq!(subject.resolve(AuthorityRole::Subject, &id), Some(key));
+        assert!(subject.resolve(AuthorityRole::Subject, &other).is_none());
+        assert!(subject.resolve(AuthorityRole::Checkpoint, &id).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn anchor_publication_from_wrong_status_authority_is_refused() -> TestResult {
+        use std::cell::Cell;
+
+        struct SubjectKeys {
+            keys: [PublicKey; 2],
+            resolutions: Cell<usize>,
+        }
+        impl RoleKeyResolver for SubjectKeys {
+            fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+                self.resolutions.set(self.resolutions.get() + 1);
+                assert_eq!(role, AuthorityRole::Subject);
+                self.keys.iter().find(|key| key.id() == *id).cloned()
+            }
+        }
+        let first = Keypair::from_seed(&[5; 32]);
+        let second = Keypair::from_seed(&[6; 32]);
+        let pin = first.public_key().id();
+        let keys = SubjectKeys {
+            keys: [first.public_key(), second.public_key()],
+            resolutions: Cell::new(0),
+        };
+        let trusted = RoleSigner::new(AuthorityRole::Subject, Arc::new(first));
+        let other = RoleSigner::new(AuthorityRole::Subject, Arc::new(second));
+        let status = SignedFindingAuthorityStatus::sign(
+            FindingAuthorityStatus {
+                schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
+                status_ref: "status".to_owned(),
+                authority_id: "publisher".to_owned(),
+                key: Keypair::from_seed(&[7; 32]).public_key().id(),
+                key_epoch: 1,
+                revoked_from: None,
+                observed_at: 30,
+            },
+            &trusted,
+        )?;
+        let body = FindingAnchorCheckpointPublication {
+            schema: FINDING_ANCHOR_CHECKPOINT_PUBLICATION_SCHEMA_V1.to_owned(),
+            checkpoint_statement_sha256: "33".repeat(32),
+            checkpoint_seq: 4,
+            published_at: 23,
+            observed_at: 24,
+        };
+        let wrong = SignedFindingAnchorCheckpointPublication::sign(body.clone(), &other)?;
+        wrong.clone().verify(&keys)?;
+        keys.resolutions.set(0);
+        assert!(matches!(
+            verify_anchor_authority_evidence(&status, &wrong, &pin, &keys),
+            Err(SettlementError::Verification(detail)) if detail.contains("independent status authority")
+        ));
+        assert_eq!(keys.resolutions.get(), 0);
+        let publication = SignedFindingAnchorCheckpointPublication::sign(body.clone(), &trusted)?;
+        let verified = verify_anchor_authority_evidence(&status, &publication, &pin, &keys)?;
+        assert_eq!(verified.body(), &body);
+        assert_eq!(keys.resolutions.get(), 1);
+        Ok(())
+    }
 }

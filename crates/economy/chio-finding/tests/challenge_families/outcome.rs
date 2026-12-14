@@ -1,11 +1,10 @@
 use chio_core_types::canonical_json_bytes;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
-    derive_outcome_id, signed_envelope_sha256, verdict_for_replay_predicate,
-    verify_outcome_challenge_binding, verify_signed_challenge_outcome,
-    FindingChallengeEvidenceKind, FindingChallengeFacet, FindingChallengeVerdict, FindingError,
-    FindingEvidenceInvalidFacet, FindingEvidenceInvalidity, FindingPenaltyCalculation,
-    FindingReplayPredicateResult,
+    derive_outcome_id, verdict_for_replay_predicate, verify_outcome_challenge_binding,
+    verify_signed_challenge_outcome, FindingChallengeEvidenceKind, FindingChallengeFacet,
+    FindingChallengeVerdict, FindingError, FindingEvidenceInvalidFacet, FindingEvidenceInvalidity,
+    FindingPenaltyCalculation, FindingReplayPredicateResult,
 };
 use serde_json::{json, Value};
 
@@ -16,9 +15,9 @@ fn outcome_id_derivation_is_stable_and_domain_separated() -> TestResult {
     let challenger = keypair(41);
     let signed_challenge =
         SignedExportEnvelope::sign(buyer_digest_mismatch_challenge(&challenger)?, &challenger)?;
-    let challenge_envelope_sha256 = signed_envelope_sha256(&signed_challenge)?;
+    let challenge_ref = signed_challenge.body_ref()?.to_hex();
     let outcome = outcome_body(
-        &challenge_envelope_sha256,
+        &challenge_ref,
         FindingChallengeVerdict::Upheld,
         digest_mismatch_facet(),
     )?;
@@ -42,16 +41,16 @@ fn outcome_id_derivation_is_stable_and_domain_separated() -> TestResult {
 }
 
 #[test]
-fn outcome_binds_the_challenge_envelope_not_its_body() -> TestResult {
+fn outcome_binds_challenge_statement_and_signer() -> TestResult {
     let challenger = keypair(41);
     let challenge = buyer_digest_mismatch_challenge(&challenger)?;
     let signed_challenge = SignedExportEnvelope::sign(challenge.clone(), &challenger)?;
-    let envelope_digest = signed_envelope_sha256(&signed_challenge)?;
+    let statement_ref = signed_challenge.body_ref()?.to_hex();
     let body_digest = chio_core_types::crypto::sha256_hex(&canonical_json_bytes(&challenge)?);
-    assert_ne!(envelope_digest, body_digest);
+    assert_ne!(statement_ref, body_digest);
 
     let outcome = outcome_body(
-        &envelope_digest,
+        &statement_ref,
         FindingChallengeVerdict::Upheld,
         digest_mismatch_facet(),
     )?;
@@ -64,9 +63,7 @@ fn outcome_binds_the_challenge_envelope_not_its_body() -> TestResult {
     )?;
     assert_eq!(
         verify_outcome_challenge_binding(&body_bound, &signed_challenge),
-        Err(FindingError::ArtifactIdMismatch(
-            "challenge_envelope_sha256"
-        ))
+        Err(FindingError::ArtifactIdMismatch("challenge_ref"))
     );
     Ok(())
 }
@@ -346,20 +343,28 @@ fn outcome_signs_and_verifies_under_its_pinned_evaluator() -> TestResult {
     )?;
 
     let signed = SignedExportEnvelope::sign(outcome.clone(), &evaluator)?;
-    (verify_signed_challenge_outcome(&signed, &evaluator.public_key()))?;
+    (verify_signed_challenge_outcome(&signed, &evaluator.id(), &*crate::support::KEYS))?;
+    assert!(matches!(
+        verify_signed_challenge_outcome(
+            &signed,
+            &evaluator.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     let mut misattributed = outcome.clone();
-    misattributed.evaluator_key = interloper.public_key();
+    misattributed.evaluator_key = interloper.id();
     misattributed.outcome_id = derive_outcome_id(&misattributed)?;
     let misattributed = SignedExportEnvelope::sign(misattributed, &evaluator)?;
     assert_eq!(
-        verify_signed_challenge_outcome(&misattributed, &evaluator.public_key()),
+        verify_signed_challenge_outcome(&misattributed, &evaluator.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch(
             "challenge_outcome.evaluator_key"
         ))
     );
     let forged = SignedExportEnvelope::sign(outcome, &interloper)?;
     assert_eq!(
-        verify_signed_challenge_outcome(&forged, &evaluator.public_key()),
+        verify_signed_challenge_outcome(&forged, &evaluator.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("challenge_outcome"))
     );
     Ok(())

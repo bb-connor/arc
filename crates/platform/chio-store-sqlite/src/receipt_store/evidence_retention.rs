@@ -1,10 +1,12 @@
 use super::support::{
-    ensure_checkpoint_transparency_guards, ensure_transparency_projection_guards,
-    insert_receipt_retention_watermark, load_claim_tree_canonical_bytes_range,
-    load_persisted_checkpoint_row, parse_persisted_checkpoint_row,
-    store_kernel_checkpoint_validated_tx,
+    decode_indexed_chio_receipt, ensure_checkpoint_transparency_guards,
+    ensure_transparency_projection_guards, insert_receipt_retention_watermark,
+    load_claim_tree_canonical_bytes_range, load_persisted_checkpoint_row,
+    parse_persisted_checkpoint_row, store_kernel_checkpoint_validated_tx,
+    validate_persisted_checkpoint_against_live_or_archived_claim_log,
 };
 use super::*;
+use chio_kernel::receipt_store::TrustedKernelKeys;
 
 #[path = "evidence_retention/dispatch.rs"]
 mod dispatch;
@@ -26,15 +28,16 @@ impl SqliteReceiptStore {
             Panicked(Box<dyn std::any::Any + Send>),
         }
 
+        let trusted = self.trusted_kernel_keys()?;
         let checkpoint = checkpoint.clone();
         let attempt = self
-            .writer_handle()
+            .writer_handle_with_trust(&trusted)
             .run_write_anchored_metadata(move |tx| {
                 ensure_checkpoint_transparency_guards(tx)?;
                 ensure_transparency_projection_guards(tx)?;
                 tx.execute_batch("SAVEPOINT chio_store_checkpoint_candidate")?;
                 let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    store_kernel_checkpoint_validated_tx(tx, &checkpoint)
+                    store_kernel_checkpoint_validated_tx(tx, &checkpoint, &trusted)
                 }));
                 match attempt {
                     Ok(Ok(())) => {
@@ -69,11 +72,22 @@ impl SqliteReceiptStore {
         &self,
         checkpoint_seq: u64,
     ) -> Result<Option<KernelCheckpoint>, ReceiptStoreError> {
-        let connection = self.connection()?;
-        ensure_checkpoint_transparency_guards(&connection)?;
-        load_persisted_checkpoint_row(&connection, checkpoint_seq)?
+        let trusted = self.trusted_kernel_keys()?;
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction()?;
+        ensure_checkpoint_transparency_guards(&transaction)?;
+        let checkpoint = load_persisted_checkpoint_row(&transaction, checkpoint_seq)?
             .map(parse_persisted_checkpoint_row)
-            .transpose()
+            .transpose()?;
+        if let Some(checkpoint) = &checkpoint {
+            validate_persisted_checkpoint_against_live_or_archived_claim_log(
+                &transaction,
+                checkpoint,
+                &trusted,
+            )?;
+        }
+        transaction.commit()?;
+        Ok(checkpoint)
     }
 
     /// Return canonical JSON bytes for receipts with seq in [start_seq, end_seq], ordered by seq.
@@ -84,8 +98,9 @@ impl SqliteReceiptStore {
         start_seq: u64,
         end_seq: u64,
     ) -> Result<Vec<(u64, Vec<u8>)>, ReceiptStoreError> {
+        let trusted = self.trusted_kernel_keys()?;
         let connection = self.connection()?;
-        load_claim_tree_canonical_bytes_range(&connection, start_seq, end_seq)
+        load_claim_tree_canonical_bytes_range(&connection, start_seq, end_seq, &trusted)
     }
 
     /// Return the current on-disk size of the database in bytes.
@@ -112,28 +127,57 @@ impl SqliteReceiptStore {
         live_db_size_bytes_on_connection(&connection)
     }
 
-    /// Return the Unix timestamp (seconds) of the oldest receipt in the live
-    /// database, or `None` if there are no receipts.
+    /// Return the oldest enrolled live tool receipt timestamp in Unix seconds.
     pub fn oldest_receipt_timestamp(&self) -> Result<Option<u64>, ReceiptStoreError> {
-        let ts = self.connection()?.query_row(
-            "SELECT MIN(timestamp) FROM chio_tool_receipts",
-            [],
-            |row| row.get::<_, Option<i64>>(0),
-        )?;
-        Ok(ts.map(|t| u64::try_from(t.max(0)).unwrap_or_default()))
+        self.oldest_enrolled_tool_timestamp(None)
     }
 
-    /// Return the oldest live receipt timestamp for a tenant.
+    /// Return the oldest enrolled live tool receipt timestamp for a tenant.
     pub fn oldest_receipt_timestamp_for_tenant(
         &self,
         tenant_id: &str,
     ) -> Result<Option<u64>, ReceiptStoreError> {
-        let ts = self.connection()?.query_row(
-            "SELECT MIN(timestamp) FROM chio_tool_receipts WHERE tenant_id = ?1",
-            params![tenant_id],
-            |row| row.get::<_, Option<i64>>(0),
+        self.oldest_enrolled_tool_timestamp(Some(tenant_id))
+    }
+
+    // Diagnostic tool queries may select by membership. The rotation cutoff
+    // below always considers the complete claim log, including child receipts.
+    fn oldest_enrolled_tool_timestamp(
+        &self,
+        tenant: Option<&str>,
+    ) -> Result<Option<u64>, ReceiptStoreError> {
+        let trusted = self.trusted_kernel_keys()?;
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT seq, receipt_id, kernel_key_id, timestamp, raw_json
+             FROM chio_tool_receipts
+             WHERE (?1 IS NULL OR tenant_id = ?1)
+               AND kernel_key_id IN (SELECT value FROM json_each(?2))
+             ORDER BY timestamp ASC, seq ASC LIMIT 1",
         )?;
-        Ok(ts.map(|t| u64::try_from(t.max(0)).unwrap_or_default()))
+        let mut rows = statement.query(params![tenant, trusted.id_json_array()])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let receipt = decode_indexed_chio_receipt(
+            &row.get::<_, String>(4)?,
+            "oldest live tool receipt",
+            Some(sqlite_positive_u64(row.get(0)?, "receipt seq")?),
+            &row.get::<_, String>(1)?,
+            &row.get::<_, String>(2)?,
+            &trusted,
+        )?;
+        if receipt.timestamp != sqlite_u64(row.get(3)?, "receipt timestamp")? {
+            return Err(ReceiptStoreError::Conflict(
+                "oldest receipt timestamp differs from its signed body".into(),
+            ));
+        }
+        if tenant.is_some_and(|tenant| receipt.tenant_id.as_deref() != Some(tenant)) {
+            return Err(
+                chio_kernel::receipt_query::ReceiptReadError::TenantProjectionMismatch.into(),
+            );
+        }
+        Ok(Some(receipt.timestamp))
     }
 
     /// Archive all receipts whose entire checkpointed prefix has aged past
@@ -525,6 +569,7 @@ fn ensure_archive_path_matches_ledger(
 /// watermark, or a zero watermark) is vacuously backed.
 fn ensure_committed_prefix_still_backed(
     connection: &rusqlite::Connection,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     let Some(current) = super::support::retention_watermark(connection)? else {
         return Ok(());
@@ -534,7 +579,7 @@ fn ensure_committed_prefix_still_backed(
     }
     let backed = match super::support::latest_watermark_archive_path(connection)? {
         Some(ledger_path) => {
-            super::support::archive_path_backs_prefix(connection, &ledger_path, current)?
+            super::support::archive_path_backs_prefix(connection, &ledger_path, current, trusted)?
         }
         None => false,
     };
@@ -596,6 +641,7 @@ pub(super) fn rotate_on_writer_connection(
     verified_checkpoint_ceiling: Option<u64>,
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
+    trusted: &TrustedKernelKeys,
 ) -> Result<u64, ReceiptStoreError> {
     if config.tenant_id.is_some() {
         return Err(ReceiptStoreError::RetentionTenantScopeUnsupported);
@@ -611,6 +657,7 @@ pub(super) fn rotate_on_writer_connection(
         verified_checkpoint_ceiling,
         rollback_anchor,
         clock,
+        trusted,
     )
 }
 
@@ -626,6 +673,7 @@ fn archive_range(
     verified_checkpoint_ceiling: Option<u64>,
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
+    trusted: &TrustedKernelKeys,
 ) -> Result<u64, ReceiptStoreError> {
     // Eligibility is not monotone: a later checkpoint may contain both ends of
     // a dependency that an earlier checkpoint splits. Bound the candidates
@@ -659,7 +707,7 @@ fn archive_range(
     // `delete_archived_prefix_in_tx`, which is the authoritative check: a
     // concurrent rotation can still commit between here and that locked delete.
     ensure_archive_path_matches_ledger(connection, &archive_path)?;
-    ensure_committed_prefix_still_backed(connection)?;
+    ensure_committed_prefix_still_backed(connection, trusted)?;
     let escaped_path = archive_path.replace('\'', "''");
     connection.execute_batch(&format!("ATTACH DATABASE '{escaped_path}' AS archive"))?;
 
@@ -674,6 +722,7 @@ fn archive_range(
             &archive_path,
             rollback_anchor,
             clock,
+            trusted,
         )?;
         Ok(archived)
     })();
@@ -693,7 +742,9 @@ fn archive_range(
 
 #[path = "evidence_retention/archive_schema.rs"]
 mod archive_schema;
-pub(super) use archive_schema::create_archive_schema;
+#[path = "evidence_retention/archive_signers.rs"]
+mod archive_signers;
+pub(super) use archive_schema::{create_archive_schema, validate_standalone_archive_catalog};
 
 /// Idempotent copy of the [1, W] prefix into the archive. Returns the number of
 /// newly archived tool-receipt rows.
@@ -728,10 +779,10 @@ pub(super) fn copy_archived_prefix(
         INSERT OR IGNORE INTO archive.claim_receipt_log_entries
             SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq <= {w};
         INSERT OR IGNORE INTO archive.chio_tool_receipts
-            (seq, receipt_id, timestamp, capability_id, subject_key, issuer_key,
+            (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key,
              grant_index, tool_server, tool_name, decision_kind, policy_hash,
              content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be)
-            SELECT seq, receipt_id, timestamp, capability_id, subject_key, issuer_key,
+            SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key,
                    grant_index, tool_server, tool_name, decision_kind, policy_hash,
                    content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be
             FROM main.chio_tool_receipts WHERE seq IN (
@@ -863,6 +914,7 @@ fn verify_co_archival_complete(
                  (SELECT source_seq FROM main.claim_receipt_log_entries WHERE entry_seq <= {w} AND receipt_kind = 'tool_receipt') \
                  AND EXISTS (SELECT 1 FROM archive.chio_tool_receipts a WHERE a.seq = m.seq \
                  AND a.receipt_id IS m.receipt_id AND a.timestamp IS m.timestamp \
+                 AND a.kernel_key_id IS m.kernel_key_id COLLATE BINARY \
                  AND a.capability_id IS m.capability_id AND a.subject_key IS m.subject_key \
                  AND a.issuer_key IS m.issuer_key AND a.grant_index IS m.grant_index \
                  AND a.tool_server IS m.tool_server AND a.tool_name IS m.tool_name \
@@ -919,13 +971,8 @@ fn verify_co_archival_complete(
             "kernel_checkpoints",
             format!("SELECT COUNT(*) FROM main.kernel_checkpoints WHERE batch_end_seq <= {w}"),
             format!(
-                "SELECT COUNT(*) FROM main.kernel_checkpoints m WHERE m.batch_end_seq <= {w} \
-                 AND EXISTS (SELECT 1 FROM archive.kernel_checkpoints a WHERE a.checkpoint_seq = m.checkpoint_seq \
-                 AND a.id IS m.id AND a.batch_start_seq IS m.batch_start_seq \
-                 AND a.batch_end_seq IS m.batch_end_seq AND a.tree_size IS m.tree_size \
-                 AND a.merkle_root IS m.merkle_root AND a.issued_at IS m.issued_at \
-                 AND a.statement_json IS m.statement_json AND a.signature IS m.signature \
-                 AND a.kernel_key IS m.kernel_key AND a.previous_checkpoint_sha256 IS m.previous_checkpoint_sha256)"
+                "SELECT COUNT(*) FROM main.kernel_checkpoints m WHERE m.batch_end_seq <= {w} AND {}",
+                archive_signers::MATCHING_CHECKPOINT
             ),
         ),
         (
@@ -1082,6 +1129,7 @@ pub(super) fn delete_archived_prefix_in_tx(
     archive_path: &str,
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     let now = clock.unix_millis()?.as_secs();
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1104,6 +1152,7 @@ pub(super) fn delete_archived_prefix_in_tx(
     // shortfall so a delete never outruns the archive. The rollback on error
     // leaves the prefix intact and re-runnable; a later rotation re-copies the
     // new row and completes.
+    archive_schema::validate_attached_archive(&tx)?;
     verify_co_archival_complete(&tx, w)?;
     // The archive-path pin and the backing check also ran before this
     // transaction took the write lock, so a concurrent rotation could have
@@ -1118,7 +1167,7 @@ pub(super) fn delete_archived_prefix_in_tx(
     // that no longer backs the committed prefix. The rollback on error leaves the
     // prefix intact and re-runnable.
     ensure_archive_path_matches_ledger(&tx, archive_path)?;
-    ensure_committed_prefix_still_backed(&tx)?;
+    ensure_committed_prefix_still_backed(&tx, trusted)?;
     // A new dependency may have been copied faithfully while invalidating the
     // selected boundary. Check that exact prefix under the destructive lock.
     let selected = sqlite_positive_u64(w, "selected archival watermark")?;
@@ -1127,6 +1176,7 @@ pub(super) fn delete_archived_prefix_in_tx(
             "selected archive prefix is no longer eligible for retention".into(),
         ));
     }
+    archive_signers::verify_prefix(&tx, selected, trusted)?;
     tx.execute_batch(&format!(
         r#"
         DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete;
@@ -1223,6 +1273,7 @@ pub(super) fn retention_repair_on_writer(
     connection: &mut rusqlite::Connection,
     archive_path: &str,
     clock: &crate::store_clock::StoreClock,
+    trusted: &TrustedKernelKeys,
 ) -> Result<u64, ReceiptStoreError> {
     clock.unix_millis()?;
     // 1. extra = claim-log receipt_ids absent from BOTH source tables.
@@ -1260,6 +1311,7 @@ pub(super) fn retention_repair_on_writer(
     let escaped = archive_path.replace('\'', "''");
     connection.execute_batch(&format!("ATTACH DATABASE '{escaped}' AS archive"))?;
     let assert_result = (|| -> Result<u64, ReceiptStoreError> {
+        archive_schema::validate_attached_archive(connection)?;
         for (entry_seq, _) in &extras {
             // Identity, not mere presence: the orphaned live claim-log row is the
             // last faithful evidence for its receipt, and deleting it is only safe
@@ -1387,7 +1439,12 @@ pub(super) fn retention_repair_on_writer(
                 }
             }
         }
-        if !super::support::archive_path_backs_prefix(connection, archive_path, rounded_u64)? {
+        if !super::support::archive_path_backs_prefix(
+            connection,
+            archive_path,
+            rounded_u64,
+            trusted,
+        )? {
             return Err(ReceiptStoreError::RetentionArchiveIncomplete {
                 table: "claim_receipt_log_entries",
                 live: rounded_u64,
@@ -1418,6 +1475,15 @@ pub(super) fn retention_repair_on_writer(
         let rounded_i64 = sqlite_i64(rounded_watermark, "repair rounded watermark")?;
         let now_i64 = sqlite_i64(now, "repair tombstone timestamp")?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        archive_schema::validate_attached_archive(&tx)?;
+        // A concurrent rotation can advance the ledger after preflight. A
+        // covered repair keeps that watermark and must authenticate its full
+        // prefix on the same attachment before trusting any tombstone ID.
+        let existing_watermark = super::support::retention_watermark(&tx)?.unwrap_or(0);
+        if existing_watermark >= rounded_watermark {
+            ensure_archive_path_matches_ledger(&tx, archive_path)?;
+        }
+        archive_signers::verify_prefix(&tx, existing_watermark.max(rounded_watermark), trusted)?;
         tx.execute_batch("DROP TRIGGER IF EXISTS claim_receipt_log_entries_reject_delete;")?;
         // Tombstone EVERY archived id in the repaired prefix, not just the
         // claim-log rows that survived as extras. A botched rotation may have
@@ -1452,11 +1518,7 @@ pub(super) fn retention_repair_on_writer(
         // and roll the whole repair back, leaving the store permanently
         // unrepairable. The watermark already covers the boundary, so skip the
         // redundant insert and let the deletion of the orphans stand.
-        let watermark_covers = matches!(
-            super::support::retention_watermark(&tx)?,
-            Some(current) if current >= rounded_watermark
-        );
-        if !watermark_covers {
+        if existing_watermark < rounded_watermark {
             insert_receipt_retention_watermark(
                 &tx,
                 rounded_watermark,

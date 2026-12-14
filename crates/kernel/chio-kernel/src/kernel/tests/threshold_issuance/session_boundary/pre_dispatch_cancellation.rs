@@ -128,7 +128,9 @@ fn host_cancel_before_dispatch(entry: EntryPoint) -> TestResult {
             reason: PRE_DISPATCH_CANCELLATION.into(),
         })
     );
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(&fixture.receipt_pin, &fixture.subject)?);
     assert_eq!(
         response.receipt.metadata.as_ref().and_then(|metadata| {
             metadata

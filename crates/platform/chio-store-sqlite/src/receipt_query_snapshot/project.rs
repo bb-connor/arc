@@ -4,6 +4,7 @@
 //! row is accepted only when its unsigned columns equal that projection.
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::lineage::ChildRequestReceipt;
+use chio_kernel::receipt_store::ReceiptTrustError;
 use chio_kernel::ReceiptStoreError;
 use rusqlite::{params, Connection, Statement};
 
@@ -12,6 +13,39 @@ use crate::receipt_store::support::{
     receipt_decision_kind, sqlite_i64, terminal_state_kind,
 };
 use crate::receipt_store::SqliteReceiptStore;
+
+/// Copy the fixed-width signer index from the unique source row in the same
+/// read transaction as the claim. A missing or divergent source is a refusal,
+/// even when the claim by itself carries a valid signature.
+pub(super) fn indexed_tool_signer(
+    connection: &Connection,
+    source_seq: i64,
+    receipt_id: &str,
+    raw_json: &str,
+) -> Result<String, ReceiptStoreError> {
+    let (matches, signer): (bool, Option<String>) = connection
+        .prepare_cached(
+            "SELECT COUNT(*) = 1 AND COALESCE(MIN(
+                 receipt_id = ?2 COLLATE BINARY AND raw_json = ?3 COLLATE BINARY), 0),
+                 MIN(CASE WHEN typeof(kernel_key_id) = 'text'
+                           AND octet_length(kernel_key_id) = 64 THEN kernel_key_id END)
+             FROM chio_tool_receipts WHERE seq = ?1",
+        )?
+        .query_row(params![source_seq, receipt_id, raw_json], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    if source_seq <= 0 || !matches {
+        return Err(ReceiptStoreError::Conflict(format!(
+            "tool receipt source row {source_seq} diverges from its claim"
+        )));
+    }
+    signer.ok_or_else(|| {
+        ReceiptTrustError::IndexedSignerMismatch {
+            receipt_id: receipt_id.to_owned(),
+        }
+        .into()
+    })
+}
 
 /// Exact source-row comparison for a tool receipt. Parameters are bound by
 /// [`SignedToolProjection::source_matches`].
@@ -22,7 +56,8 @@ use crate::receipt_store::SqliteReceiptStore;
 /// nowhere in the archive (?18, ?19) while current lineage supplies it. Any
 /// value the archive does record must equal the projection.
 pub(crate) const TOOL_SOURCE_PROJECTION_SQL: &str =
-    "SELECT COUNT(*) = 1 AND COALESCE(MIN(r.receipt_id = ?2 AND r.raw_json = ?3
+    "SELECT COUNT(*) = 1 AND COALESCE(MIN(r.receipt_id = ?2 COLLATE BINARY AND r.raw_json = ?3 COLLATE BINARY
+       AND r.kernel_key_id = ?20 COLLATE BINARY
        AND r.timestamp = ?4 AND r.capability_id = ?5
        AND r.tool_server = ?6 AND r.tool_name = ?7 AND r.decision_kind = ?8
        AND r.tenant_id IS ?9 AND r.cost_currency IS ?10
@@ -38,7 +73,7 @@ pub(crate) const TOOL_SOURCE_PROJECTION_SQL: &str =
 
 /// Exact source-row comparison for a child receipt.
 pub(crate) const CHILD_SOURCE_PROJECTION_SQL: &str =
-    "SELECT COUNT(*) = 1 AND COALESCE(MIN(receipt_id = ?2 AND raw_json = ?3 AND timestamp = ?4
+    "SELECT COUNT(*) = 1 AND COALESCE(MIN(receipt_id = ?2 COLLATE BINARY AND raw_json = ?3 COLLATE BINARY AND timestamp = ?4
        AND session_id = ?5 AND parent_request_id = ?6 AND request_id = ?7
        AND operation_kind = ?8 AND terminal_state = ?9
        AND policy_hash = ?10 AND outcome_hash = ?11), 0)
@@ -50,6 +85,7 @@ pub(crate) const CHILD_SOURCE_PROJECTION_SQL: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SignedToolProjection {
     pub(crate) receipt_id: String,
+    kernel_key_id: String,
     pub(crate) timestamp: i64,
     pub(crate) capability_id: String,
     pub(crate) tool_server: String,
@@ -102,6 +138,7 @@ impl SignedToolProjection {
             .or_else(|| lineage_row.as_ref().map(|row| row.issuer_key.clone()));
         Ok(Self {
             receipt_id: receipt.id.clone(),
+            kernel_key_id: receipt.signer.to_hex(),
             timestamp: sqlite_i64(receipt.timestamp, "retained receipt timestamp")?,
             capability_id: receipt.capability_id.clone(),
             tool_server: receipt.tool_server.clone(),
@@ -152,7 +189,8 @@ impl SignedToolProjection {
                 self.policy_hash,
                 self.content_hash,
                 archived && !self.subject_signed,
-                archived && !self.issuer_signed
+                archived && !self.issuer_signed,
+                self.kernel_key_id
             ],
             |row| row.get::<_, bool>(0),
         )?)

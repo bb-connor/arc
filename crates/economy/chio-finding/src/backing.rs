@@ -9,11 +9,10 @@
 //! maximum_sale_exposure` against the exact signed fee schedule.
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::validate::{
     require_bounded_id, require_currency, require_hex64, require_nonzero, require_window,
     FindingError,
@@ -69,18 +68,18 @@ pub struct FindingBondBacking {
     pub allocation_id: String,
     /// Collateral authority that must sign the enclosing envelope; the
     /// deployment pin must agree.
-    pub collateral_authority: PublicKey,
-    pub seller: PublicKey,
-    pub authorization_envelope_sha256: String,
+    pub collateral_authority: KeyId,
+    pub seller: KeyId,
+    pub authorization_ref: SignedBodyRef,
     pub finding_id: String,
     pub listing_id: String,
-    pub terms_envelope_sha256: String,
-    pub profile_envelope_sha256: String,
+    pub terms_ref: SignedBodyRef,
+    pub profile_ref: SignedBodyRef,
     /// Digest of the exact canonical `OpenMarketBondRequirement` row this
     /// allocation satisfies (the requirement has no native id).
     pub fee_requirement_sha256: String,
-    /// Envelope digest of the exact signed fee schedule carrying that row.
-    pub fee_schedule_envelope_sha256: String,
+    /// Signed body reference of the exact signed fee schedule carrying that row.
+    pub fee_schedule_ref: SignedBodyRef,
     pub bond_class: FindingBondClass,
     pub locked_amount: MonetaryAmount,
     pub maximum_sale_exposure: MonetaryAmount,
@@ -102,21 +101,12 @@ impl FindingBondBacking {
             return Err(FindingError::UnsupportedSchema(self.schema.clone()));
         }
         require_hex64(&self.allocation_id, "allocation_id")?;
-        require_ed25519(&self.collateral_authority, "collateral_authority")?;
-        require_ed25519(&self.seller, "seller")?;
-        require_hex64(
-            &self.authorization_envelope_sha256,
-            "authorization_envelope_sha256",
-        )?;
+
         require_hex64(&self.finding_id, "finding_id")?;
         require_bounded_id(&self.listing_id, "listing_id")?;
-        require_hex64(&self.terms_envelope_sha256, "terms_envelope_sha256")?;
-        require_hex64(&self.profile_envelope_sha256, "profile_envelope_sha256")?;
+
         require_hex64(&self.fee_requirement_sha256, "fee_requirement_sha256")?;
-        require_hex64(
-            &self.fee_schedule_envelope_sha256,
-            "fee_schedule_envelope_sha256",
-        )?;
+
         require_nonzero(self.locked_amount.units, "locked_amount")?;
         require_currency(&self.locked_amount.currency, "locked_amount.currency")?;
         require_nonzero(self.maximum_sale_exposure.units, "maximum_sale_exposure")?;
@@ -165,13 +155,19 @@ pub fn compute_allocation_id(backing: &FindingBondBacking) -> Result<String, Fin
 /// agree, and the signature must verify strictly.
 pub fn verify_signed_bond_backing(
     signed: &SignedFindingBondBacking,
-    pinned_collateral_authority: &PublicKey,
+    pinned_collateral_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     if signed.body.collateral_authority != *pinned_collateral_authority {
         return Err(FindingError::AuthorityMismatch("bond_backing"));
     }
-    crate::envelope::verify_pinned_envelope(signed, pinned_collateral_authority, "bond_backing")
+    crate::envelope::verify_pinned_envelope(
+        signed,
+        pinned_collateral_authority,
+        "bond_backing",
+        keys,
+    )
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingBondBacking {

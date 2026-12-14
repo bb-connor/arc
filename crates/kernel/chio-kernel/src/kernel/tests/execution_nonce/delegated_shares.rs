@@ -1,4 +1,5 @@
 use super::*;
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 
 #[test]
 fn delegated_reserving_child_holds_sibling_share_until_reconciled() {
@@ -11,9 +12,7 @@ fn delegated_reserving_child_holds_sibling_share_until_reconciled() {
     install_strict_nonce_store(&mut kernel);
 
     let first = delegated_reserve_request("req-a-reserve", &fixture.child_a, &fixture.child_a_kp);
-    let reserved_a = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let reserved_a = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(
         reserved_a.verdict,
         Verdict::Allow,
@@ -26,9 +25,7 @@ fn delegated_reserving_child_holds_sibling_share_until_reconciled() {
         .expect("child A reservation mints a nonce");
 
     let second = delegated_reserve_request("req-b-reserve", &fixture.child_b, &fixture.child_b_kp);
-    let denied_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let denied_b = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         denied_b.verdict,
         Verdict::Deny,
@@ -55,9 +52,7 @@ fn delegated_reserving_child_holds_sibling_share_until_reconciled() {
     assert_eq!(reconciled.verdict, Verdict::Allow);
 
     let third = delegated_reserve_request("req-b-reserve-2", &fixture.child_b, &fixture.child_b_kp);
-    let admitted_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&third, None)
-        .unwrap();
+    let admitted_b = kernel.reserve_local_mediated_call(&third).unwrap();
     assert_eq!(
         admitted_b.verdict,
         Verdict::Allow,
@@ -75,9 +70,7 @@ fn delegated_reserving_child_sibling_share_freed_after_ttl_reap() {
     install_strict_nonce_store(&mut kernel);
 
     let first = delegated_reserve_request("req-a-reserve", &fixture.child_a, &fixture.child_a_kp);
-    let reserved_a = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let reserved_a = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(
         reserved_a.verdict,
         Verdict::Allow,
@@ -86,9 +79,7 @@ fn delegated_reserving_child_sibling_share_freed_after_ttl_reap() {
     );
 
     let second = delegated_reserve_request("req-b-reserve", &fixture.child_b, &fixture.child_b_kp);
-    let denied_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let denied_b = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         denied_b.verdict,
         Verdict::Deny,
@@ -105,9 +96,7 @@ fn delegated_reserving_child_sibling_share_freed_after_ttl_reap() {
     );
 
     let third = delegated_reserve_request("req-b-reserve-2", &fixture.child_b, &fixture.child_b_kp);
-    let admitted_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&third, None)
-        .unwrap();
+    let admitted_b = kernel.reserve_local_mediated_call(&third).unwrap();
     assert_eq!(
         admitted_b.verdict,
         Verdict::Allow,
@@ -126,10 +115,13 @@ fn restart_gate_blocks_sibling_over_subscription_against_open_delegated_reserve(
     // exactly as the sidecar shares a single budget store across a restart.
     let budget: Arc<dyn BudgetStore> = Arc::new(InMemoryBudgetStore::new());
 
-    // The sidecar reloads its persistent signing key on restart, so both kernels
-    // issue and trust the same capability tokens.
+    // Retain every signing slot across the restart. Neither the old kernel
+    // nor the presented tokens supply the new kernel's policy.
     let config_before = make_monetary_config();
-    let signer = config_before.keypair.clone();
+    let authorities = Arc::clone(&config_before.authorities);
+    let issuer_id = authorities
+        .key_id(AuthorityRole::Capability)
+        .expect("Capability slot");
 
     let parent_kp = make_keypair();
     let child_a_kp = make_keypair();
@@ -159,34 +151,35 @@ fn restart_gate_blocks_sibling_over_subscription_against_open_delegated_reserve(
     kernel_before
         .register_budget_parent(parent.id.clone(), 5_000)
         .unwrap();
-    kernel_before
-        .set_capability_trust_root(signer.public_key(), scope_hash(&parent_scope).unwrap());
+    set_capability_trust_root_for_scope(&kernel_before, &parent_scope);
+    let snapshot = kernel_before.authority_snapshot();
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp));
     install_strict_nonce_store(&mut kernel_before);
 
     let child_a = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel_before,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_a_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_a_kp.public_key(),
         child_scope: child_scope.clone(),
         id: "cap-restart-child-a",
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling A");
     let child_b = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel_before,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_b_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_b_kp.public_key(),
         child_scope,
         id: "cap-restart-child-b",
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling B");
 
     let reserve_a = delegated_reserve_request("req-a-reserve", &child_a, &child_a_kp);
     let reserved_a = kernel_before
-        .authorize_tool_call_reserving_blocking_with_metadata(&reserve_a, None)
+        .reserve_local_mediated_call(&reserve_a)
         .unwrap();
     assert_eq!(
         reserved_a.verdict,
@@ -194,12 +187,18 @@ fn restart_gate_blocks_sibling_over_subscription_against_open_delegated_reserve(
         "child A reservation should be admitted before the restart: {:?}",
         reserved_a.reason
     );
+    let installed_slots: Vec<_> = snapshot
+        .authorities()
+        .slot_keys()
+        .map(|(role, key)| (role, key.id()))
+        .collect();
+    drop(snapshot);
     drop(kernel_before);
 
     // Kernel after the restart: fresh in-memory sibling-sum map and registry over
     // the SAME durable budget store, which still carries child A's open hold.
-    let mut config_after = make_monetary_config();
-    config_after.keypair = signer.clone();
+    let config_after =
+        crate::kernel::tests::support_monetary::make_monetary_config_with_authorities(authorities);
     let mut kernel_after = make_kernel(config_after);
     kernel_after.register_tool_server(Box::new(MonetaryCostServer::no_cost("cost-srv")));
     kernel_after.set_budget_store_handle(Arc::clone(&budget));
@@ -209,16 +208,63 @@ fn restart_gate_blocks_sibling_over_subscription_against_open_delegated_reserve(
     kernel_after
         .register_budget_parent(parent.id.clone(), 5_000)
         .unwrap();
-    kernel_after.set_capability_trust_root(signer.public_key(), scope_hash(&parent_scope).unwrap());
+    set_capability_trust_root_for_scope(&kernel_after, &parent_scope);
+    let restored = kernel_after.authority_snapshot();
+    for (role, id) in installed_slots {
+        assert_eq!(restored.authorities().key_id(role), Some(id));
+    }
+    assert_eq!(
+        restored.trusted_scope_hash(&issuer_id),
+        Some(scope_hash(&parent_scope).unwrap())
+    );
+    let issuer = restored
+        .current_capability_issuer(&issuer_id)
+        .expect("restored Capability issuer");
+    for token in [&parent, &child_a, &child_b] {
+        assert!(token
+            .verify_signature(&issuer)
+            .expect("verify original signed capability"));
+    }
     install_strict_nonce_store(&mut kernel_after);
     kernel_after.arm_restart_reserved_hold_gate().unwrap();
+
+    // The same active keys and the same stored hold do not establish the
+    // original verified admission on a restarted standalone kernel.
+    let nonce = reserved_a.execution_nonce.as_deref().unwrap();
+    let error = kernel_after
+        .reconcile_reserved_authorization_by_nonce(
+            nonce,
+            &reserve_a.arguments,
+            &ToolInvocationCost {
+                units: 30,
+                currency: "USD".into(),
+                breakdown: None,
+            },
+        )
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("original mediated reservation"),
+        "{error}"
+    );
+    assert!(budget
+        .get_budget_hold(nonce.reserved_hold_id().unwrap())
+        .unwrap()
+        .unwrap()
+        .disposition
+        .is_open());
+    assert!(!kernel_after
+        .execution_nonce_store
+        .as_deref()
+        .unwrap()
+        .is_consumed(nonce.nonce_id())
+        .unwrap());
 
     // Child B's 4000 bps would over-subscribe the parent's 5000 bps because child
     // A's reservation still holds 4000 bps. Without the restart gate the fresh
     // registry admits it; the gate denies fail-closed instead.
     let reserve_b = delegated_reserve_request("req-b-reserve", &child_b, &child_b_kp);
     let denied_b = kernel_after
-        .authorize_tool_call_reserving_blocking_with_metadata(&reserve_b, None)
+        .reserve_local_mediated_call(&reserve_b)
         .unwrap();
     assert_eq!(
         denied_b.verdict,
@@ -247,7 +293,7 @@ fn restart_gate_blocks_sibling_over_subscription_against_open_delegated_reserve(
 
     let reserve_b_again = delegated_reserve_request("req-b-reserve-2", &child_b, &child_b_kp);
     let admitted_b = kernel_after
-        .authorize_tool_call_reserving_blocking_with_metadata(&reserve_b_again, None)
+        .reserve_local_mediated_call(&reserve_b_again)
         .unwrap();
     assert_eq!(
         admitted_b.verdict,
@@ -278,9 +324,7 @@ fn delegated_reserving_child_with_non_monetary_grant_holds_sibling_share_until_r
         &fixture.child_a,
         &fixture.child_a_kp,
     );
-    let reserved_a = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let reserved_a = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(
         reserved_a.verdict,
         Verdict::Allow,
@@ -297,9 +341,7 @@ fn delegated_reserving_child_with_non_monetary_grant_holds_sibling_share_until_r
         &fixture.child_b,
         &fixture.child_b_kp,
     );
-    let denied_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let denied_b = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         denied_b.verdict,
         Verdict::Deny,
@@ -331,9 +373,7 @@ fn delegated_reserving_child_with_non_monetary_grant_holds_sibling_share_until_r
         &fixture.child_b,
         &fixture.child_b_kp,
     );
-    let admitted_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&third, None)
-        .unwrap();
+    let admitted_b = kernel.reserve_local_mediated_call(&third).unwrap();
     assert_eq!(
         admitted_b.verdict,
         Verdict::Allow,
@@ -360,9 +400,7 @@ fn delegated_reserving_child_with_non_monetary_grant_sibling_share_freed_after_t
         &fixture.child_a,
         &fixture.child_a_kp,
     );
-    let reserved_a = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let reserved_a = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(
         reserved_a.verdict,
         Verdict::Allow,
@@ -375,9 +413,7 @@ fn delegated_reserving_child_with_non_monetary_grant_sibling_share_freed_after_t
         &fixture.child_b,
         &fixture.child_b_kp,
     );
-    let denied_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let denied_b = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         denied_b.verdict,
         Verdict::Deny,
@@ -398,9 +434,7 @@ fn delegated_reserving_child_with_non_monetary_grant_sibling_share_freed_after_t
         &fixture.child_b,
         &fixture.child_b_kp,
     );
-    let admitted_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&third, None)
-        .unwrap();
+    let admitted_b = kernel.reserve_local_mediated_call(&third).unwrap();
     assert_eq!(
         admitted_b.verdict,
         Verdict::Allow,

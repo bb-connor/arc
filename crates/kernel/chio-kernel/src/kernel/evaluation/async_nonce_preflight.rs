@@ -3,13 +3,15 @@
 use super::evaluation_helpers::{ExecutionNonceReservingResponse, PreDispatchCleanupDeny};
 use super::*;
 use crate::kernel::dispatch::dispatch_admission_error_reason;
-use crate::kernel::responses::PreflightNonceSource;
+use crate::kernel::responses::{PreflightNonceSource, ResponseAuthority};
 use crate::kernel::validation::ReservedPrepaymentFailure;
 
 /// Evaluation state at the strict-nonce preflight: every admission check has
 /// passed, the pre-execution hold is reserved, and no execution nonce was
 /// presented on the request.
 pub(super) struct StrictNoncePreflight<'a> {
+    pub(super) authority: super::EvaluationAuthority<'a>,
+    pub(super) initial: &'a chio_kernel_core::VerifiedCapability,
     pub(super) request: &'a ToolCallRequest,
     pub(super) session_filesystem_roots: Option<&'a [String]>,
     pub(super) session_id: Option<&'a SessionId>,
@@ -26,7 +28,7 @@ pub(super) struct StrictNoncePreflight<'a> {
     pub(super) durable_admission: &'a mut Option<DurableToolAdmission>,
     pub(super) extra_metadata: Option<serde_json::Value>,
     pub(super) pre_invocation_guard_output: &'a crate::kernel::PreInvocationGuardOutput,
-    pub(super) verified_governed_payee_binding: &'a Option<VerifiedGovernedPayeeBinding>,
+    pub(super) validated_governed_admission: Option<&'a ValidatedGovernedAdmission>,
     pub(super) budget_lease_acquired: bool,
 }
 
@@ -39,6 +41,8 @@ impl ChioKernel {
         preflight: StrictNoncePreflight<'_>,
     ) -> Result<ToolCallResponse, KernelError> {
         let StrictNoncePreflight {
+            authority,
+            initial,
             request,
             session_filesystem_roots,
             session_id,
@@ -55,7 +59,7 @@ impl ChioKernel {
             durable_admission,
             extra_metadata,
             pre_invocation_guard_output,
-            verified_governed_payee_binding,
+            validated_governed_admission,
             budget_lease_acquired,
         } = preflight;
         // Nonce-preflight authorizes without producing output: reserve-
@@ -91,7 +95,8 @@ impl ChioKernel {
                         .as_ref()
                         .map(DurableToolAdmission::operation),
                     runtime_admission_metadata: extra_metadata.clone(),
-                    verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                    validated_governed_admission,
+                    original_signing: (authority.snapshot.as_ref(), initial),
                     budget_lease_acquired,
                 })
             });
@@ -107,18 +112,34 @@ impl ChioKernel {
                     durable_admission.as_mut(),
                     extra_metadata,
                     budget_lease_acquired,
+                    validated_governed_admission,
+                    (authority.snapshot.as_ref(), initial),
                 )
             });
         }
 
         let governed_mustprepay = Self::is_governed_mustprepay_request(request);
-        let mut credential_reservation = match self.reserve_admitted_caller_credentials(
+        // Reserve evidence capacity before credentials or payment. Failure
+        // takes the same cleanup path as any other pre-dispatch refusal.
+        let enrollment = self.reserve_mediated_authority(
             request,
-            dpop_required,
-            now,
-            durable_admission.as_ref(),
+            authority.snapshot,
+            initial,
             matched_grant_index,
-        ) {
+            budget_mutation,
+            now,
+        );
+        let (pending, mut credential_reservation) = match enrollment.and_then(|pending| {
+            self.reserve_admitted_caller_credentials(
+                authority.snapshot.as_ref(),
+                request,
+                dpop_required,
+                now,
+                durable_admission.as_ref(),
+                matched_grant_index,
+            )
+            .map(|credentials| (pending, credentials))
+        }) {
             Ok(reservation) => reservation,
             Err(error) => {
                 let reason = error.to_string();
@@ -141,7 +162,8 @@ impl ChioKernel {
                             .as_ref()
                             .map(DurableToolAdmission::operation),
                         runtime_admission_metadata: extra_metadata.clone(),
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                        validated_governed_admission,
+                        original_signing: (authority.snapshot.as_ref(), initial),
                         budget_lease_acquired,
                     })
                 });
@@ -153,21 +175,21 @@ impl ChioKernel {
             let mut readiness_drop_guard = PostAdmissionDropGuard::new(
                 self,
                 request,
-                cap,
-                Some(matched_grant_index),
+                (authority, initial),
+                matched_grant_index,
                 budget_mutation,
                 None,
                 PostAdmissionReceiptContext {
+                    session_id,
+                    security_context,
+                    operation: durable_admission
+                        .as_ref()
+                        .map(DurableToolAdmission::operation),
                     extra_metadata: extra_metadata.clone(),
                     pre_invocation_guard_output: pre_invocation_guard_output.clone(),
-                    verified_payee_binding: verified_governed_payee_binding.clone(),
+                    validated_governed_admission: validated_governed_admission.cloned(),
                 },
                 budget_lease_acquired,
-            )
-            .with_durable_operation(
-                durable_admission
-                    .as_ref()
-                    .map(DurableToolAdmission::operation),
             );
             let result = self
                 .wait_for_runtime_admission_dispatch_readiness(request)
@@ -178,6 +200,8 @@ impl ChioKernel {
         let reserve_authorization_admission = match readiness_result {
             Ok(readiness_waited) => self
                 .revalidate_immediately_before_dispatch(
+                    authority.snapshot.as_ref(),
+                    initial,
                     request,
                     durable_admission.as_ref(),
                     dpop_required,
@@ -227,7 +251,8 @@ impl ChioKernel {
                         .as_ref()
                         .map(DurableToolAdmission::operation),
                     runtime_admission_metadata: error.denied_metadata(&extra_metadata),
-                    verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                    validated_governed_admission,
+                    original_signing: (authority.snapshot.as_ref(), initial),
                     budget_lease_acquired,
                 };
                 if credential_disposition == PaymentCredentialDisposition::RetentionOutcomeUnknown {
@@ -262,7 +287,8 @@ impl ChioKernel {
                         .as_ref()
                         .map(DurableToolAdmission::operation),
                     runtime_admission_metadata: extra_metadata.clone(),
-                    verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                    validated_governed_admission,
+                    original_signing: (authority.snapshot.as_ref(), initial),
                     budget_lease_acquired,
                 })
             });
@@ -273,7 +299,7 @@ impl ChioKernel {
             budget_mutation.charge_result(),
             durable_admission.as_ref(),
             revalidation_now_unix_ms,
-            verified_governed_payee_binding.as_ref(),
+            validated_governed_admission,
         ) {
             Ok(prepayment) => prepayment,
             Err(ReservedPrepaymentFailure::CaptureOutcomeUnknown(failure)) => {
@@ -330,16 +356,21 @@ impl ChioKernel {
                 let denial = Denial::new(ClientDenialCode::PaymentUnavailable, reason);
                 return self.with_pre_invocation_guard_output(pre_invocation_guard_output, || {
                     self.build_deny_response_with_metadata_and_payee_binding(
+                        ResponseAuthority::authenticated(authority.snapshot.as_ref(), initial),
                         request,
                         &denial,
                         revalidation_now_unix_ms / 1000,
                         Some(matched_grant_index),
                         RefusalReceiptMetadata::new(metadata, IdentityDisposition::Retained),
-                        verified_governed_payee_binding.as_ref(),
+                        validated_governed_admission,
                     )
                 });
             }
-            Err(ReservedPrepaymentFailure::Denied { error, ambiguity }) => {
+            Err(ReservedPrepaymentFailure::Denied {
+                error,
+                ambiguity,
+                held,
+            }) => {
                 let mut reason = error.to_string();
                 let denial_metadata = merge_metadata_objects(
                     extra_metadata.clone(),
@@ -377,12 +408,13 @@ impl ChioKernel {
                             matched_grant_index,
                             cap,
                             budget_mutation,
-                            payment_authorization: None,
+                            payment_authorization: held.as_deref(),
                             durable_operation: durable_admission
                                 .as_ref()
                                 .map(DurableToolAdmission::operation),
                             runtime_admission_metadata: denial_metadata.clone(),
-                            verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                            validated_governed_admission,
+                            original_signing: (authority.snapshot.as_ref(), initial),
                             budget_lease_acquired,
                         },
                         credential_disposition,
@@ -419,7 +451,8 @@ impl ChioKernel {
                                 .as_ref()
                                 .map(DurableToolAdmission::operation),
                             runtime_admission_metadata: extra_metadata.clone(),
-                            verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                            validated_governed_admission,
+                            original_signing: (authority.snapshot.as_ref(), initial),
                             budget_lease_acquired,
                         },
                         PaymentCredentialDisposition::RetentionOutcomeUnknown,
@@ -434,6 +467,8 @@ impl ChioKernel {
         let response = self.with_pre_invocation_guard_output(pre_invocation_guard_output, || {
             self.build_execution_nonce_authorization_reserving_response(
                 ExecutionNonceReservingResponse {
+                    original_signing: (authority.snapshot.as_ref(), initial),
+                    validated_governed_admission,
                     durable_admission: None,
                     request,
                     timestamp: now,
@@ -454,6 +489,12 @@ impl ChioKernel {
         let response = response?;
         let committed_disposition = credential_reservation.commit()?;
         debug_assert_eq!(committed_disposition, credential_disposition);
+        if let (Some(pending), Verdict::Allow) = (pending, &response.verdict) {
+            let issued = response.execution_nonce.as_deref().ok_or_else(|| {
+                KernelError::Internal("mediated reservation omitted its execution nonce".into())
+            })?;
+            pending.publish(issued)?;
+        }
         Ok(response)
     }
 }

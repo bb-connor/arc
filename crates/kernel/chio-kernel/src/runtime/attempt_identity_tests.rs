@@ -1,18 +1,28 @@
-use super::ToolCallRequest;
+use super::{ApprovalArtifactEvidence, ToolCallRequest};
 use crate::admission_operation::RetainedToolAdmissionRequestV1;
-use crate::dpop::{DpopProof, DpopProofBody, DPOP_SCHEMA};
+use crate::dpop::{sign_dpop_proof, DpopProofBody, DPOP_SCHEMA};
 use crate::execution_nonce::{mint_execution_nonce, ExecutionNonceConfig, NonceBinding};
+use crate::kernel::authorities::{KernelAuthorities, KernelAuthoritySnapshot, LocalRootSeed};
+use crate::ThresholdApprovalReplayReservationV1;
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::governance::{
-    GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
+    verify_approvals, ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken,
+    GovernedApprovalTokenBody, GovernedTransactionIntent, GovernedTransactionIntentBody,
     ThresholdApprovalProposal, ThresholdApprovalProposalBody, THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
 };
 use chio_core_types::capability::scope::ChioScope;
 use chio_core_types::capability::supplemental_authorization::OpaqueSupplementalAuthorization;
+use chio_core_types::capability::threshold_approval::{
+    ThresholdApprovalRequirement, ThresholdApproverIdentity,
+};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeyId, KeySet, Keypair, RoleSigner, Signer,
+};
 use chio_core_types::SignedDeclassificationGrant;
 use serde_json::json;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -20,110 +30,224 @@ fn digest(label: &str) -> String {
     chio_core_types::sha256_hex(label.as_bytes())
 }
 
-fn fully_populated_request() -> Result<ToolCallRequest, Box<dyn std::error::Error>> {
-    let issuer = Keypair::generate();
-    let capability = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "capability-identity".into(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
-            scope: ChioScope::default(),
-            issued_at: 1,
-            expires_at: 2,
-            delegation_chain: Vec::new(),
-            aggregate_invocation_budget: None,
-        },
-        &issuer,
-    )?;
-    let token = GovernedApprovalToken::sign(
-        GovernedApprovalTokenBody {
-            id: "approval-identity".into(),
-            approver: issuer.public_key(),
-            subject: issuer.public_key(),
-            governed_intent_hash: digest("intent"),
-            request_id: "request-identity".into(),
-            threshold_proposal_hash: None,
-            issued_at: 1,
-            expires_at: 2,
-            decision: GovernedApprovalDecision::Approved,
-        },
-        &issuer,
-    )?;
-    let declassification_body = serde_json::from_value(json!({
-        "domain_version": 1, "grant_id": "grant-identity",
-        "capability_id": "capability-identity", "tenant_id": "tenant-identity",
-        "subject_id": "subject-identity", "agent_id": "agent-identity",
-        "session_id": "session-identity", "source_label_hash": vec![1; 32],
-        "target_label": {"kind": "known", "owners": {}, "compartments": []},
-        "destination_id": "server-identity", "tool_name": "tool-identity",
-        "purpose": "identity", "request_hash": vec![2; 32],
-        "issued_at_unix_seconds": 100, "expires_at_unix_seconds": 200,
-        "authority_key_id": "authority-identity"
-    }))?;
-    Ok(ToolCallRequest {
-        request_id: "request-identity".into(),
-        agent_id: issuer.public_key().to_hex(),
-        tool_name: "tool-identity".into(),
-        server_id: "server-identity".into(),
-        arguments: json!({"record": "identity"}),
-        dpop_proof: Some(DpopProof::sign(
-            DpopProofBody {
-                schema: DPOP_SCHEMA.into(),
-                replay_authority: crate::dpop::test_authority(),
-                capability_id: "capability-identity".into(),
-                tool_server: "server-identity".into(),
-                tool_name: "tool-identity".into(),
-                action_hash: digest("arguments"),
-                nonce: "proof-nonce".into(),
-                issued_at: 1,
-                agent_key: issuer.public_key(),
-            },
-            &issuer,
-        )?),
-        execution_nonce: Some(mint_execution_nonce(
-            &chio_core::crypto::Ed25519Backend::new(issuer.clone()),
-            NonceBinding {
-                subject_id: issuer.public_key().to_hex(),
-                request_id: "request-identity".into(),
-                capability_id: "capability-identity".into(),
-                tool_server: "server-identity".into(),
-                tool_name: "tool-identity".into(),
-                parameter_hash: digest("arguments"),
-            },
-            &ExecutionNonceConfig::default(),
+struct ApprovalFixture {
+    request: ToolCallRequest,
+    snapshot: KernelAuthoritySnapshot,
+    policy_id: KeyId,
+    requirement: ThresholdApprovalRequirement,
+    first: RoleSigner,
+    second: RoleSigner,
+}
+
+impl ApprovalFixture {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let slots = KernelAuthorities::derive_local(&LocalRootSeed::new([61; 32]))?;
+        let snapshot =
+            KernelAuthoritySnapshot::new(Arc::new(slots), &BTreeMap::new(), &KeySet::default())?;
+        let issuer = snapshot.authorities().capability();
+        let policy_id = issuer.public_key()?.id();
+        let subject = Keypair::generate();
+        let first = RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()));
+        let second = RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()));
+        let requirement = ThresholdApprovalRequirement::new(
+            digest("policy"),
+            2,
+            vec![
+                ThresholdApproverIdentity {
+                    identifier: "first".into(),
+                    public_key: first.public_key()?,
+                },
+                ThresholdApproverIdentity {
+                    identifier: "second".into(),
+                    public_key: second.public_key()?,
+                },
+            ],
+            "directory-1".into(),
             1,
-        )?),
-        governed_intent: None,
-        approval_token: Some(token.clone()),
-        approval_tokens: vec![token],
-        threshold_approval_proposal: Some(ThresholdApprovalProposal::sign(
+        )?;
+        let capability = CapabilityToken::sign(
+            CapabilityTokenBody {
+                id: "capability-identity".into(),
+                issuer: policy_id,
+                subject: subject.public_key().id(),
+                scope: ChioScope::default(),
+                issued_at: 1,
+                expires_at: 2,
+                delegation_chain: Vec::new(),
+                aggregate_invocation_budget: None,
+            },
+            issuer,
+        )?;
+        let arguments = json!({"record": "identity"});
+        let intent = GovernedTransactionIntent {
+            id: "intent-identity".into(),
+            server_id: "server-identity".into(),
+            tool_name: "tool-identity".into(),
+            purpose: "identity".into(),
+            max_amount: None,
+            commerce: None,
+            metered_billing: None,
+            runtime_attestation: None,
+            call_chain: None,
+            autonomy: None,
+            context: None,
+            body: GovernedTransactionIntentBody::BoundToolInvocation {
+                capability_id: capability.id.clone(),
+                parameters_hash: chio_core::sha256(&canonical_json_bytes(&arguments)?),
+            },
+        };
+        let proposal = ThresholdApprovalProposal::sign(
             ThresholdApprovalProposalBody {
                 schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.into(),
                 proposal_id: "proposal-identity".into(),
                 request_id: "request-identity".into(),
-                governed_intent_hash: digest("intent"),
-                subject: issuer.public_key(),
-                authorizing_capability_digest: digest("capability"),
-                policy_hash: digest("policy"),
-                threshold: 1,
-                eligible_set_digest: digest("eligible"),
+                governed_intent_hash: intent.binding_hash()?,
+                subject: capability.subject,
+                authorizing_capability_digest:
+                    crate::threshold_approval::authorization_capability_hash(&capability)?,
+                policy_hash: requirement.policy_hash.clone(),
+                threshold: requirement.threshold,
+                eligible_set_digest: requirement.eligible_set_digest.clone(),
                 proposal_created_at: 1,
                 proposal_deadline: 2,
-                policy_authority: issuer.public_key(),
+                policy_authority: policy_id,
             },
-            &issuer,
-        )?),
-        supplemental_authorization: Some(OpaqueSupplementalAuthorization {
-            signed_extension: "b3BhcXVl".into(),
-        }),
-        model_metadata: None,
-        federated_origin_kernel_id: Some("origin-identity".into()),
-        declassification_grant: Some(SignedDeclassificationGrant::sign(
-            declassification_body,
-            &issuer,
-        )?),
-        capability,
-    })
+            issuer,
+        )?;
+        let token = GovernedApprovalToken::sign(
+            GovernedApprovalTokenBody {
+                id: "approval-identity".into(),
+                approver: first.public_key()?.id(),
+                subject: capability.subject,
+                governed_intent_hash: intent.binding_hash()?,
+                request_id: "request-identity".into(),
+                threshold_proposal_hash: None,
+                issued_at: 1,
+                expires_at: 2,
+                decision: GovernedApprovalDecision::Approved,
+            },
+            &first,
+        )?;
+        let vote = |signer: &RoleSigner, id: &str| {
+            GovernedApprovalToken::sign(
+                GovernedApprovalTokenBody {
+                    id: id.into(),
+                    approver: signer.public_key()?.id(),
+                    threshold_proposal_hash: Some(proposal.proposal_hash()?),
+                    ..token.body()
+                },
+                signer,
+            )
+        };
+        let votes = vec![vote(&first, "vote-a")?, vote(&second, "vote-b")?];
+        let declassification_body = serde_json::from_value(json!({
+            "domain_version": 1, "grant_id": "grant-identity",
+            "capability_id": "capability-identity", "tenant_id": "tenant-identity",
+            "subject_id": "subject-identity", "agent_id": "agent-identity",
+            "session_id": "session-identity", "source_label_hash": vec![1; 32],
+            "target_label": {"kind": "known", "owners": {}, "compartments": []},
+            "destination_id": "server-identity", "tool_name": "tool-identity",
+            "purpose": "identity", "request_hash": vec![2; 32],
+            "issued_at_unix_seconds": 100, "expires_at_unix_seconds": 200,
+            "authority_key_id": "authority-identity"
+        }))?;
+        // Populate both alternatives deliberately for the exhaustive omission
+        // checks. Digest tests select exactly one form before verification.
+        let request = ToolCallRequest {
+            request_id: "request-identity".into(),
+            agent_id: capability.subject.to_hex(),
+            tool_name: "tool-identity".into(),
+            server_id: "server-identity".into(),
+            dpop_proof: Some(sign_dpop_proof(
+                DpopProofBody {
+                    schema: DPOP_SCHEMA.into(),
+                    replay_authority: crate::dpop::test_authority().proof_authority(),
+                    capability_id: "capability-identity".into(),
+                    tool_server: "server-identity".into(),
+                    tool_name: "tool-identity".into(),
+                    action_hash: chio_core_types::sha256_hex(&canonical_json_bytes(&arguments)?),
+                    nonce: "identity-proof-nonce".into(),
+                    issued_at: 1,
+                    agent_key_id: capability.subject,
+                },
+                &RoleSigner::new(AuthorityRole::Subject, Arc::new(subject)),
+            )?),
+            arguments,
+            execution_nonce: Some(mint_execution_nonce(
+                &snapshot,
+                NonceBinding {
+                    subject_id: capability.subject.to_hex(),
+                    request_id: "request-identity".into(),
+                    capability_id: "capability-identity".into(),
+                    tool_server: "server-identity".into(),
+                    tool_name: "tool-identity".into(),
+                    parameter_hash: digest("arguments"),
+                },
+                &ExecutionNonceConfig::default(),
+                1,
+            )?),
+            governed_intent: Some(intent),
+            approval_token: Some(token),
+            approval_tokens: votes,
+            threshold_approval_proposal: Some(proposal),
+            supplemental_authorization: Some(OpaqueSupplementalAuthorization {
+                signed_extension: "b3BhcXVl".into(),
+            }),
+            model_metadata: None,
+            federated_origin_kernel_id: Some("origin-identity".into()),
+            declassification_grant: Some(SignedDeclassificationGrant::sign(
+                declassification_body,
+                &Keypair::generate(),
+            )?),
+            capability,
+        };
+        Ok(Self {
+            request,
+            snapshot,
+            policy_id,
+            requirement,
+            first,
+            second,
+        })
+    }
+
+    fn retained(&self) -> Result<ThresholdApprovalReplayReservationV1, Box<dyn std::error::Error>> {
+        let proposal = self
+            .request
+            .threshold_approval_proposal
+            .as_ref()
+            .ok_or("missing original proposal")?;
+        let verified = verify_approvals(
+            &self.request.approval_tokens,
+            proposal,
+            &self.requirement,
+            &self.policy_id,
+            &self.snapshot,
+        )?;
+        Ok(ThresholdApprovalReplayReservationV1::new(
+            proposal.clone(),
+            self.request.approval_tokens.clone(),
+            ApprovalSetBody::new(&verified, proposal)?,
+            &self.requirement,
+            &self.policy_id,
+            &self.snapshot,
+        )?)
+    }
+
+    fn evidence<'a>(
+        &'a self,
+        retained: &'a ThresholdApprovalReplayReservationV1,
+    ) -> ApprovalArtifactEvidence<'a> {
+        ApprovalArtifactEvidence::Threshold {
+            retained,
+            expected_policy_authority: &self.policy_id,
+            keys: &self.snapshot,
+        }
+    }
+}
+
+fn fully_populated_request() -> Result<ToolCallRequest, Box<dyn std::error::Error>> {
+    Ok(ApprovalFixture::new()?.request)
 }
 
 #[test]
@@ -208,5 +332,173 @@ fn retention_omits_the_attempt_identity_and_its_non_retained_grants() -> TestRes
         )?,
         canonical_json_bytes(&expected)?
     );
+    Ok(())
+}
+
+#[test]
+fn approval_preflight_rejects_ambiguous_incomplete_and_duplicate_sets() -> TestResult {
+    let mut request = fully_populated_request()?;
+    assert!(request.validate_authorization_extensions().is_err());
+    let singular = request.approval_token.take();
+    request.validate_authorization_extensions()?;
+    let mut malformed = request.clone();
+    malformed.approval_tokens[0].threshold_proposal_hash = Some("ABC".into());
+    assert!(malformed.validate_authorization_extensions().is_err());
+    malformed = request.clone();
+    malformed.approval_tokens[0].id.clear();
+    assert!(malformed.validate_authorization_extensions().is_err());
+    malformed = request.clone();
+    malformed.approval_tokens[0].subject = malformed.capability.issuer;
+    assert!(malformed.validate_authorization_extensions().is_err());
+    let mut duplicate = request.clone();
+    duplicate.approval_tokens[0].id = request.approval_tokens[1].id.clone();
+    assert!(duplicate.validate_authorization_extensions().is_err());
+    duplicate = request.clone();
+    duplicate.approval_tokens[0].approver = request.approval_tokens[1].approver;
+    assert!(duplicate.validate_authorization_extensions().is_err());
+    let mut oversized = request.clone();
+    oversized.approval_tokens = vec![request.approval_tokens[0].clone(); 33];
+    assert!(oversized.validate_authorization_extensions().is_err());
+    let mut missing = request.clone();
+    missing.threshold_approval_proposal = None;
+    assert!(missing.validate_authorization_extensions().is_err());
+    request.approval_tokens.clear();
+    assert!(request.validate_authorization_extensions().is_err());
+    request.approval_token = singular;
+    assert!(request.validate_authorization_extensions().is_err());
+    Ok(())
+}
+
+#[test]
+fn approval_identity_rechecks_signed_sets_and_accepts_reordered_resignings() -> TestResult {
+    let fixture = ApprovalFixture::new()?;
+    let retained = fixture.retained()?;
+    let proof = fixture.evidence(&retained);
+    let mut request = fixture.request.clone();
+    request.approval_token = None;
+    let expected = Some(retained.verified_set().approval_set_hash()?);
+    assert_eq!(request.approval_artifact_digest(Some(&proof))?, expected);
+    let proposal = ThresholdApprovalProposal::sign(
+        retained.proposal().body().clone(),
+        fixture.snapshot.authorities().capability(),
+    )?;
+    assert_ne!(proposal.signature, retained.proposal().signature);
+    request.threshold_approval_proposal = Some(proposal);
+    for (vote, signer) in request
+        .approval_tokens
+        .iter_mut()
+        .zip([&fixture.first, &fixture.second])
+    {
+        let resigned = GovernedApprovalToken::sign(vote.body(), signer)?;
+        assert_ne!(resigned.signature, vote.signature);
+        *vote = resigned;
+    }
+    request.approval_tokens.reverse();
+    request.validate_authorization_extensions()?;
+    assert_eq!(request.approval_artifact_digest(Some(&proof))?, expected);
+
+    // A distinct valid vote for the same proposal is a different set.
+    let mut changed = request.approval_tokens[0].body();
+    changed.id.push_str("-changed");
+    request.approval_tokens[0] = GovernedApprovalToken::sign(changed, &fixture.second)?;
+    verify_approvals(
+        &request.approval_tokens,
+        retained.proposal(),
+        retained.requirement(),
+        &fixture.policy_id,
+        &fixture.snapshot,
+    )?;
+    assert!(request.approval_artifact_digest(Some(&proof)).is_err());
+    Ok(())
+}
+
+#[test]
+fn approval_identity_rejects_untrusted_or_invalid_signatures_on_unchanged_bodies() -> TestResult {
+    let fixture = ApprovalFixture::new()?;
+    let retained = fixture.retained()?;
+    let proof = fixture.evidence(&retained);
+    let mut request = fixture.request.clone();
+    request.approval_token = None;
+    assert!(request.approval_artifact_digest(None).is_err());
+    let wrong_pin = fixture.first.public_key()?.id();
+    let wrong = ApprovalArtifactEvidence::Threshold {
+        retained: &retained,
+        expected_policy_authority: &wrong_pin,
+        keys: &fixture.snapshot,
+    };
+    assert!(request.approval_artifact_digest(Some(&wrong)).is_err());
+    let wrong_role = DisjointRoleKeys::from_pins([(
+        AuthorityRole::Subject,
+        fixture.snapshot.authorities().capability().public_key()?,
+    )])?;
+    let wrong = ApprovalArtifactEvidence::Threshold {
+        retained: &retained,
+        expected_policy_authority: &fixture.policy_id,
+        keys: &wrong_role,
+    };
+    assert!(request.approval_artifact_digest(Some(&wrong)).is_err());
+
+    let mut invalid = request.clone();
+    invalid
+        .threshold_approval_proposal
+        .as_mut()
+        .ok_or("missing proposal")?
+        .signature = request.approval_tokens[0].signature.clone();
+    invalid.validate_authorization_extensions()?;
+    assert!(invalid.approval_artifact_digest(Some(&proof)).is_err());
+    invalid = request.clone();
+    invalid.approval_tokens[0].signature = request.approval_tokens[1].signature.clone();
+    invalid.validate_authorization_extensions()?;
+    assert!(invalid.approval_artifact_digest(Some(&proof)).is_err());
+    request.arguments = json!({"record": "other"});
+    assert!(request.approval_artifact_digest(Some(&proof)).is_err());
+    Ok(())
+}
+
+#[test]
+fn singular_approval_identity_requires_the_original_subject_pin_and_valid_signature() -> TestResult
+{
+    let fixture = ApprovalFixture::new()?;
+    let mut request = fixture.request.clone();
+    request.approval_tokens.clear();
+    request.threshold_approval_proposal = None;
+    let first = fixture.first.public_key()?;
+    let second = fixture.second.public_key()?;
+    let expected = first.id();
+    let other = second.id();
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, first),
+        (AuthorityRole::Subject, second),
+    ])?;
+    let proof = ApprovalArtifactEvidence::Singular {
+        expected_approver: &expected,
+        keys: &keys,
+    };
+    let wrong = ApprovalArtifactEvidence::Singular {
+        expected_approver: &other,
+        keys: &keys,
+    };
+    request.validate_authorization_extensions()?;
+    assert_eq!(
+        request.approval_artifact_digest(Some(&proof))?,
+        Some(
+            request
+                .approval_token
+                .as_ref()
+                .ok_or("missing approval")?
+                .artifact_digest()?
+        )
+    );
+    assert!(request.approval_artifact_digest(None).is_err());
+    assert!(request.approval_artifact_digest(Some(&wrong)).is_err());
+    request
+        .approval_token
+        .as_mut()
+        .ok_or("missing approval")?
+        .signature = fixture.request.approval_tokens[0].signature.clone();
+    assert!(request.approval_artifact_digest(Some(&proof)).is_err());
+    request.approval_token = None;
+    assert!(request.approval_artifact_digest(Some(&proof)).is_err());
+    assert_eq!(request.approval_artifact_digest(None)?, None);
     Ok(())
 }

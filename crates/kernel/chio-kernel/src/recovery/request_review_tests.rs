@@ -1,7 +1,9 @@
 use super::*;
 use crate::recovery::vector_test_fixture::{authority_fixture, seed_request, TestResult};
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 use chio_core_types::{canonical_json_bytes, Keypair};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 fn action() -> TestResult<ActionIntentV1> {
     Ok(serde_json::from_value(
@@ -135,19 +137,20 @@ fn authorization_variants(
     changed.capability.signature = crate::wrapper_refusals::unrelated_signature(&signer);
     variants.push((changed, "capability"));
     let mut changed = request.clone();
-    changed.dpop_proof = Some(DpopProof::sign(
+    // This attachment tests exact retention, independent of subject verification.
+    changed.dpop_proof = Some(crate::dpop::sign_dpop_proof(
         crate::dpop::DpopProofBody {
             schema: crate::dpop::DPOP_SCHEMA.into(),
-            replay_authority: crate::dpop::test_authority(),
+            replay_authority: crate::dpop::test_authority().proof_authority(),
             capability_id: request.capability.id.clone(),
             tool_server: request.server_id.clone(),
             tool_name: request.tool_name.clone(),
-            action_hash: "1".repeat(64),
-            nonce: "presented-proof".into(),
+            action_hash: chio_core_types::sha256_hex(&canonical_json_bytes(&request.arguments)?),
+            nonce: "presented-proof-nonce".into(),
             issued_at: 100,
-            agent_key: signer.public_key(),
+            agent_key_id: signer.public_key().id(),
         },
-        &signer,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(signer.clone())),
     )?);
     variants.push((changed, "dpop_proof"));
     let mut changed = request.clone();

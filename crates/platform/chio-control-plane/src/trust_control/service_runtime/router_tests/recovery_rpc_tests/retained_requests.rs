@@ -42,7 +42,7 @@ fn original(
         approval: None,
         dpop: None,
     })?;
-    let signer = json!({"public_key": key.public_key(), "crypto_floor": "allow_classical"});
+    let signer = json!({"public_key": key.public_key()});
     let immutable = json!({
         "schema": "chio.tool-admission-request.v1",
         "server_id": request.server_id, "tool_name": request.tool_name,

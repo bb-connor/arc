@@ -137,10 +137,13 @@ impl ChioKernel {
         request: &ActiveResponseSimulationRequest,
     ) -> Result<VerifiedResponseSimulationAuthorization, KernelError> {
         self.require_governed_active_response_plans_enabled()?;
+        let live = self.authority_snapshot();
         let now = self.read_authority_time()?.get();
-        let bindings = self.verify_active_response_authorization_at(&request.authorization, now)?;
+        let bindings =
+            self.verify_active_response_authorization_at(&live, &request.authorization, now)?;
         self.verify_active_response_artifact_authority_attestation(request, &bindings, now)?;
-        let requirement = self.resolve_active_response_requirement(&bindings)?;
+        let requirement = self.resolve_active_response_requirement_in(&live, &bindings)?;
+        self.validate_live_active_response_executor_roles(requirement.executor_authority())?;
         let approval_set_hash = match requirement.approval_requirement() {
             ResponseApprovalRequirement::Automatic => {
                 if request.threshold_proposal.is_some() || !request.approval_tokens.is_empty() {
@@ -151,7 +154,11 @@ impl ChioKernel {
                 None
             }
             ResponseApprovalRequirement::Governed { .. } => {
-                let approvals = self.verify_active_response_threshold(
+                let (approvals, _) = self.verify_active_response_threshold(
+                    super::active_response_coordinator::ActiveThresholdSource::Live {
+                        snapshot: &live,
+                        check: super::active_response_coordinator::LiveThresholdCheck::Initial,
+                    },
                     request,
                     &bindings,
                     &requirement,

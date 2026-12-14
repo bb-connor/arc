@@ -12,13 +12,13 @@ use chio_core_types::receipt::kinds::{
 use chio_core_types::receipt::lineage::{ChildRequestReceipt, ChildRequestReceiptBody};
 use chio_core_types::receipt::metadata::GuardEvidence;
 use chio_core_types::session::{OperationKind, OperationTerminalState, RequestId, SessionId};
-use chio_core_types::{Error, Keypair};
+use chio_core_types::{Error, Keypair, PublicKey};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn signed_receipt(parameters: Value) -> TestResult<String> {
+fn signed_receipt(parameters: Value) -> TestResult<(String, PublicKey)> {
     let kernel = Keypair::from_seed(&[8; 32]);
     let body = ChioReceiptBody {
         id: "rcpt-raw".to_string(),
@@ -44,11 +44,14 @@ fn signed_receipt(parameters: Value) -> TestResult<String> {
         metadata: Some(json!({"surface": {"lane": "a"}})),
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: kernel.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key().id(),
+        subject: None,
     };
     let receipt = ChioReceipt::sign(body, &kernel)?;
-    Ok(String::from_utf8(canonical_json_bytes(&receipt)?)?)
+    Ok((
+        String::from_utf8(canonical_json_bytes(&receipt)?)?,
+        kernel.public_key(),
+    ))
 }
 
 fn signed_child_receipt() -> TestResult<String> {
@@ -92,8 +95,9 @@ fn assert_duplicate_refused<T: DeserializeOwned>(text: &str, key: &str) -> TestR
 
 #[test]
 fn raw_duplicate_keys_refused_by_decode_signed() -> TestResult {
-    let receipt = signed_receipt(json!({"path": "/workspace/a"}))?;
-    UntrustedJsonText::new(&receipt).decode_signed::<ChioReceipt>()?;
+    let (receipt, pinned) = signed_receipt(json!({"path": "/workspace/a"}))?;
+    let decoded = UntrustedJsonText::new(&receipt).decode_signed::<ChioReceipt>()?;
+    assert!(decoded.verify_signature(&pinned)?);
     for (duplicate, key) in [
         (receipt.replacen('{', "{\"id\":\"forged\",", 1), "id"),
         (
@@ -126,9 +130,10 @@ fn raw_duplicate_keys_refused_by_decode_signed() -> TestResult {
 
 #[test]
 fn decode_signed_keeps_native_numeric_domain() -> TestResult {
-    let receipt = signed_receipt(json!({"count": 9_007_199_254_740_993_u64, "ratio": 100.0}))?;
+    let (receipt, pinned) =
+        signed_receipt(json!({"count": 9_007_199_254_740_993_u64, "ratio": 100.0}))?;
     let decoded: ChioReceipt = UntrustedJsonText::new(&receipt).decode_signed()?;
-    assert!(decoded.verify_integrity_embedded_key()?);
+    assert!(decoded.verify_signature(&pinned)?);
     assert_eq!(String::from_utf8(canonical_json_bytes(&decoded)?)?, receipt);
     Ok(())
 }

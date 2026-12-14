@@ -1,6 +1,6 @@
 [package]
 name = "chio-pheromone"
-description = "Local Chio pheromone substrate and observation-cost evidence types"
+description = "Plain Chio pheromone scarcity-policy and observation types (no signed artifacts)"
 version.workspace = true
 edition.workspace = true
 rust-version = "1.93"
@@ -12,7 +12,6 @@ publish = false
 name = "chio_pheromone"
 
 [dependencies]
-base64 = { workspace = true }
 chio-core-types = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }

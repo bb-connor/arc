@@ -1,23 +1,28 @@
+use alloc::sync::Arc;
 use std::collections::BTreeMap;
 
 use super::*;
 use crate::capability::{
     governance::{
-        GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
-        ThresholdApprovalProposal, ThresholdApprovalProposalBody,
+        verify_approvals, GovernedApprovalDecision, GovernedApprovalToken,
+        GovernedApprovalTokenBody, ThresholdApprovalProposal, ThresholdApprovalProposalBody,
         THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
     },
     scope::{ChioScope, Operation, ToolGrant},
+    threshold_approval::{
+        ThresholdApprovalRequirement, ThresholdApproverIdentity,
+        DEFAULT_THRESHOLD_APPROVAL_TIMEOUT_SECONDS,
+    },
     token::CapabilityTokenBody,
 };
-use crate::crypto::Keypair;
+use crate::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 
-fn make_token(kp: &Keypair) -> CapabilityToken {
+fn make_token(issuer: Keypair, subject: &Keypair) -> CapabilityToken {
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-session-001".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "srv-a".to_string(),
@@ -36,7 +41,7 @@ fn make_token(kp: &Keypair) -> CapabilityToken {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        kp,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
     )
     .unwrap()
 }
@@ -98,8 +103,28 @@ fn progress_token_accepts_integer_or_string() {
 #[test]
 fn session_operation_roundtrip_preserves_tool_call_payload() {
     let kp = Keypair::generate();
-    let approver_a = Keypair::generate();
-    let approver_b = Keypair::generate();
+    let issuer = Keypair::generate();
+    let issuer_pin = issuer.public_key();
+    let policy = Keypair::generate();
+    let policy_pin = policy.public_key();
+    let policy_keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, policy_pin.clone())]).unwrap();
+    let approvers = [Keypair::generate(), Keypair::generate()];
+    let requirement = ThresholdApprovalRequirement::new(
+        "c".repeat(64),
+        2,
+        approvers
+            .iter()
+            .enumerate()
+            .map(|(index, approver)| ThresholdApproverIdentity {
+                identifier: format!("approver-{index}"),
+                public_key: approver.public_key(),
+            })
+            .collect(),
+        "session-directory".to_string(),
+        DEFAULT_THRESHOLD_APPROVAL_TIMEOUT_SECONDS,
+    )
+    .unwrap();
     let intent_hash = "a".repeat(64);
     let proposal = ThresholdApprovalProposal::sign(
         ThresholdApprovalProposalBody {
@@ -107,28 +132,28 @@ fn session_operation_roundtrip_preserves_tool_call_payload() {
             proposal_id: "proposal-session-001".to_string(),
             request_id: "req-session-001".to_string(),
             governed_intent_hash: intent_hash.clone(),
-            subject: kp.public_key(),
+            subject: kp.public_key().id(),
             authorizing_capability_digest: "b".repeat(64),
-            policy_hash: "c".repeat(64),
-            threshold: 2,
-            eligible_set_digest: "d".repeat(64),
+            policy_hash: requirement.policy_hash().to_string(),
+            threshold: requirement.required(),
+            eligible_set_digest: requirement.eligible_set_digest().to_string(),
             proposal_created_at: 100,
             proposal_deadline: 200,
-            policy_authority: kp.public_key(),
+            policy_authority: policy_pin.id(),
         },
-        &kp,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(policy)),
     )
     .unwrap();
     let proposal_hash = proposal.artifact_digest().unwrap();
-    let approval_tokens = [&approver_a, &approver_b]
+    let approval_tokens = approvers
         .into_iter()
         .enumerate()
         .map(|(index, approver)| {
             GovernedApprovalToken::sign(
                 GovernedApprovalTokenBody {
                     id: format!("approval-session-{index}"),
-                    approver: approver.public_key(),
-                    subject: kp.public_key(),
+                    approver: approver.public_key().id(),
+                    subject: kp.public_key().id(),
                     governed_intent_hash: intent_hash.clone(),
                     request_id: "req-session-001".to_string(),
                     threshold_proposal_hash: Some(proposal_hash.clone()),
@@ -136,14 +161,14 @@ fn session_operation_roundtrip_preserves_tool_call_payload() {
                     expires_at: 200,
                     decision: GovernedApprovalDecision::Approved,
                 },
-                approver,
+                &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver)),
             )
             .unwrap()
         })
         .collect::<Vec<_>>();
     let op = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         dpop_proof: None,
-        capability: make_token(&kp),
+        capability: make_token(issuer, &kp),
         server_id: "srv-a".to_string(),
         tool_name: "read_file".to_string(),
         arguments: serde_json::json!({"path": "/app/src/lib.rs"}),
@@ -171,11 +196,28 @@ fn session_operation_roundtrip_preserves_tool_call_payload() {
 
     match decoded {
         SessionOperation::ToolCall(payload) => {
+            assert_eq!(payload.capability.issuer, issuer_pin.id());
+            assert_eq!(payload.capability.subject, kp.public_key().id());
+            assert!(payload.capability.keys.is_none());
+            assert!(payload.capability.verify_signature(&issuer_pin).unwrap());
+            assert!(matches!(
+                payload.capability.verify_signature(&kp.public_key()),
+                Err(crate::Error::SignerKeyMismatch)
+            ));
             assert_eq!(payload.server_id, "srv-a");
             assert_eq!(payload.tool_name, "read_file");
             assert_eq!(payload.arguments["path"], "/app/src/lib.rs");
             assert_eq!(payload.approval_tokens, approval_tokens);
             assert_eq!(payload.threshold_approval_proposal, Some(proposal));
+            let verified = verify_approvals(
+                &payload.approval_tokens,
+                payload.threshold_approval_proposal.as_ref().unwrap(),
+                &requirement,
+                &policy_pin.id(),
+                &policy_keys,
+            )
+            .unwrap();
+            assert_eq!(verified.approver_count(), 2);
             assert_eq!(
                 payload
                     .model_metadata
@@ -336,7 +378,7 @@ fn root_and_resource_normalization_cover_remaining_helper_edges() {
     ));
 
     let read = ReadResourceOperation {
-        capability: make_token(&Keypair::generate()),
+        capability: make_token(Keypair::generate(), &Keypair::generate()),
         uri: "file:///workspace/project/docs/../docs/spec.md".to_string(),
     };
     let classified = read.classify_uri_for_runtime();
@@ -917,7 +959,7 @@ fn chio_identity_assertion_rejects_remaining_invalid_fields() {
 }
 
 #[test]
-fn signed_artifact_capture_request_lineage_record() {
+fn request_lineage_record_is_stored_but_never_a_signed_artifact() {
     let record = RequestLineageRecord::new(
         RequestId::new("req-child-1"),
         SessionAnchorReference::new("anchor-1", "anchor-hash-1"),
@@ -931,14 +973,15 @@ fn signed_artifact_capture_request_lineage_record() {
     .with_continuation_token_id("continuation-1");
     let keypair = Keypair::from_seed(&[7; 32]);
     let canonical = crate::CanonicalBytes::from_serializable(&record).unwrap();
-    let signature = keypair
-        .sign_wrapped(CHIO_REQUEST_LINEAGE_RECORD_SCHEMA, &canonical)
-        .unwrap();
-    crate::crypto::verify_wrapped(
-        &keypair.public_key(),
-        CHIO_REQUEST_LINEAGE_RECORD_SCHEMA,
-        &record,
-        &signature,
-    )
-    .unwrap();
+    let stored = serde_json::to_vec(&record).unwrap();
+    let decoded: RequestLineageRecord = serde_json::from_slice(&stored).unwrap();
+    assert_eq!(decoded, record);
+    assert_eq!(
+        decoded.continuation_token_id.as_deref(),
+        Some("continuation-1")
+    );
+    assert!(matches!(
+        keypair.sign_wrapped(CHIO_REQUEST_LINEAGE_RECORD_SCHEMA, &canonical),
+        Err(crate::Error::UnregisteredSchemaId(id)) if id == CHIO_REQUEST_LINEAGE_RECORD_SCHEMA
+    ));
 }

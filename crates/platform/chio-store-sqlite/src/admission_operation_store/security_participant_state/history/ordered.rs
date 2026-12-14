@@ -226,6 +226,7 @@ pub(in crate::admission_operation_store::security_participant_state) fn family_h
 pub(in crate::admission_operation_store::security_participant_state) fn latest_totals(
     connection: &Connection,
     initialization: &SecurityParticipantStateInitialization,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(u64, u64), AdmissionOperationStoreError> {
     let authority = initialization.authority.as_str();
     let checkpoint = checkpoint::latest(connection, authority)?;
@@ -298,7 +299,7 @@ pub(in crate::admission_operation_store::security_participant_state) fn latest_t
             Ok((record.current_rows, record.current_bytes))
         }
         "security_participant_output" => {
-            let record = output::load(connection, authority, sequence)?
+            let record = output::load(connection, authority, sequence, authorities)?
                 .ok_or_else(|| invalid("latest native output is absent"))?;
             Ok((record.current_rows, record.current_bytes))
         }
@@ -315,6 +316,7 @@ pub(in crate::admission_operation_store::security_participant_state) fn visit(
     connection: &Connection,
     initialization: &SecurityParticipantStateInitialization,
     mut apply: impl FnMut(&Event) -> Result<(), AdmissionOperationStoreError>,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
     let authority = initialization.authority.as_str();
     // Recheck the initialization once for this history traversal. No verification
@@ -442,8 +444,9 @@ pub(in crate::admission_operation_store::security_participant_state) fn visit(
                 Event::Egress(Box::new(record))
             }
             "security_participant_output" => {
-                let record = output::load_initialized(connection, initialization, sequence)?
-                    .ok_or_else(|| invalid("native global output is absent"))?;
+                let record =
+                    output::load_initialized(connection, initialization, sequence, authorities)?
+                        .ok_or_else(|| invalid("native global output is absent"))?;
                 if sequence != output_sequence + 1
                     || record.initialization != initialization.digest
                     || record.previous != output_previous

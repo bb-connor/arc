@@ -2,9 +2,12 @@
 //!
 //! Mirrors the v1 JSON schema defined in `spec/PROTOCOL.md`. A frame is
 //! the unit of capture that the chio-tee shadow runner emits per kernel
-//! evaluation. Each frame is signed by the tenant key and serialized with
-//! RFC 8785 canonical JSON so downstream replay can re-verify the
-//! signature byte-for-byte.
+//! evaluation. Each frame is signed by a tenant `CaptureFrame` key and
+//! serialized with RFC 8785 canonical JSON so downstream replay can
+//! re-verify the signature byte-for-byte.
+//!
+//! A decoded frame is an [`UnverifiedFrame`]. Only
+//! [`crate::schema::verify_tenant_sig`] turns one into a [`VerifiedFrame`].
 //!
 //! The serializer is reused from `chio-core::canonical`; this module owns
 //! only the strongly-typed shape and a thin error wrapper.
@@ -13,14 +16,26 @@ use core::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use chio_core::canonical::canonical_json_bytes;
+use chio_core::canonical::{canonical_json_bytes, CanonicalBytes};
+use chio_core::crypto::{KeyId, Signature, SIGNATURE_TEXT_LEN};
 
-use crate::schema::{validate, SchemaError, SCHEMA_VERSION};
+use crate::schema::{prepare_body, validate, SchemaError, SCHEMA_VERSION};
 
-/// Strongly-typed view of a `chio-tee-frame.v1` capture event.
+// Missing fields take the serde default. Decode any present member as its
+// actual type so that null cannot disappear before body reconstruction.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+/// Strongly-typed view of a `chio-tee-frame.v1` capture event whose tenant
+/// signature has not been checked. Parsing produces this type; nothing in it
+/// is trusted until [`crate::schema::verify_tenant_sig`] returns a
+/// [`VerifiedFrame`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Frame {
+pub struct UnverifiedFrame {
     /// Pinned literal `"1"` per the schema lock.
     pub schema_version: String,
     /// 26-char Crockford base32 ULID.
@@ -47,15 +62,72 @@ pub struct Frame {
     pub verdict: Verdict,
     /// Required iff `verdict` is `deny` or `rewrite`. Namespaced lowercase
     /// reason code (e.g. `guard:pii.email_in_response`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub deny_reason: Option<String>,
     /// True iff the kernel would have denied/rewritten under the resolved
     /// policy. Always present; equals `verdict != allow` in shadow/enforce,
     /// always `false` in verdict-only mode.
     pub would_have_blocked: bool,
-    /// Ed25519 signature over the canonical-JSON encoding of all other
-    /// fields, base64-standard, prefixed `ed25519:`.
-    pub tenant_sig: String,
+    /// ML-DSA-87 `sig1.` signature under the tenant's `CaptureFrame` key,
+    /// over the signing wrapper of the canonical JSON of every other field.
+    pub tenant_sig: Signature,
+}
+
+/// A frame whose tenant signature verified under a pinned `CaptureFrame`
+/// key. Built only by [`crate::schema::verify_tenant_sig`]; it has private
+/// fields and no `Deserialize`.
+///
+/// Constructing the result directly is a compile-time error.
+///
+/// ```compile_fail,E0451
+/// use chio_tee_frame::{UnverifiedFrame, VerifiedFrame};
+/// use chio_core::crypto::KeyId;
+/// fn forge(frame: UnverifiedFrame) -> VerifiedFrame {
+///     VerifiedFrame { frame, tenant: KeyId::from_bytes([0; 32]) }
+/// }
+/// ```
+///
+/// An unverified frame cannot be passed to a consumer requiring verification.
+///
+/// ```compile_fail,E0308
+/// use chio_tee_frame::{UnverifiedFrame, VerifiedFrame};
+/// fn replay(_frame: &VerifiedFrame) {}
+/// fn caller(frame: &UnverifiedFrame) {
+///     replay(frame);
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedFrame {
+    frame: UnverifiedFrame,
+    tenant: KeyId,
+}
+
+impl VerifiedFrame {
+    pub(crate) fn new(frame: UnverifiedFrame, tenant: KeyId) -> Self {
+        Self { frame, tenant }
+    }
+
+    /// The verified frame.
+    #[must_use]
+    pub fn frame(&self) -> &UnverifiedFrame {
+        &self.frame
+    }
+
+    /// The `KeyId` of the tenant key the signature verified under.
+    #[must_use]
+    pub fn tenant(&self) -> KeyId {
+        self.tenant
+    }
+
+    /// Consume the verification result and return the mutable, unverified data.
+    #[must_use]
+    pub fn into_frame(self) -> UnverifiedFrame {
+        self.frame
+    }
 }
 
 /// Upstream system + operation descriptor.
@@ -141,7 +213,11 @@ impl FromStr for UpstreamSystem {
 pub struct Provenance {
     pub otel: Otel,
     /// Optional SBOM-style supply-chain provenance superset; opaque here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub supply_chain: Option<serde_json::Value>,
 }
 
@@ -182,7 +258,7 @@ pub enum FrameError {
     Schema(#[from] SchemaError),
 }
 
-/// Builder-style payload for [`Frame::build`]. Groups the 13 frame fields while preserving named-field ergonomics.
+/// Capture fields before validation. The schema version is fixed by the builder.
 #[derive(Debug, Clone)]
 pub struct FrameInputs {
     pub event_id: String,
@@ -197,14 +273,37 @@ pub struct FrameInputs {
     pub verdict: Verdict,
     pub deny_reason: Option<String>,
     pub would_have_blocked: bool,
-    pub tenant_sig: String,
 }
 
-impl Frame {
-    /// Construct a frame with the pinned `schema_version` already filled
-    /// in. Validates against the v1 schema before returning.
-    pub fn build(inputs: FrameInputs) -> Result<Self, FrameError> {
-        let frame = Frame {
+/// Structurally validated capture data and the exact canonical bytes to sign.
+/// Only the builder creates this value. It contains no signature or trust claim.
+///
+/// ```compile_fail,E0308
+/// use chio_tee_frame::{UnsignedFrame, UnverifiedFrame};
+/// fn substitute(parsed: UnverifiedFrame) -> UnsignedFrame { parsed }
+/// ```
+#[derive(Debug)]
+pub struct UnsignedFrame {
+    inputs: FrameInputs,
+    body: CanonicalBytes,
+}
+
+impl UnsignedFrame {
+    /// Validate the supplied fields and freeze their canonical signing body.
+    pub fn build(inputs: FrameInputs) -> Result<Self, SchemaError> {
+        let body = prepare_body(&inputs)?;
+        Ok(Self { inputs, body })
+    }
+
+    /// The bytes covered by the signing wrapper.
+    #[must_use]
+    pub fn signing_body(&self) -> &CanonicalBytes {
+        &self.body
+    }
+
+    pub(crate) fn with_signature(self, signature: Signature) -> UnverifiedFrame {
+        let inputs = self.inputs;
+        UnverifiedFrame {
             schema_version: SCHEMA_VERSION.to_string(),
             event_id: inputs.event_id,
             ts: inputs.ts,
@@ -218,41 +317,61 @@ impl Frame {
             verdict: inputs.verdict,
             deny_reason: inputs.deny_reason,
             would_have_blocked: inputs.would_have_blocked,
-            tenant_sig: inputs.tenant_sig,
-        };
-        validate(&frame)?;
-        Ok(frame)
+            tenant_sig: signature,
+        }
     }
 }
 
 /// Encode a frame to canonical JSON bytes (RFC 8785) using
 /// [`chio_core::canonical::canonical_json_bytes`]. Validates the frame
 /// against the v1 schema before encoding.
-pub fn canonicalize(frame: &Frame) -> Result<Vec<u8>, FrameError> {
+pub fn canonicalize(frame: &UnverifiedFrame) -> Result<Vec<u8>, FrameError> {
     validate(frame)?;
-    canonical_json_bytes(frame).map_err(|e| FrameError::Canonical(e.to_string()))
+    let bytes = canonical_json_bytes(frame).map_err(|e| FrameError::Canonical(e.to_string()))?;
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(SchemaError::FrameTooLarge.into());
+    }
+    Ok(bytes)
 }
 
-/// Parse canonical-JSON bytes back into a [`Frame`]. The result is then
-/// validated against the v1 schema; bytes that decode but violate an
-/// invariant return [`FrameError::Schema`].
-pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+/// The encoded frame permits 16 MiB for the body and field framing, plus
+/// the fixed [`SIGNATURE_TEXT_LEN`] characters of the tenant signature.
+pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024 + SIGNATURE_TEXT_LEN;
 
-pub fn parse(bytes: &[u8]) -> Result<Frame, FrameError> {
-    let frame: Frame = chio_core::canonical::UntrustedJsonText::from_wire(bytes, MAX_FRAME_BYTES)?
-        .decode_signed()?;
+/// Parse canonical-JSON bytes into an [`UnverifiedFrame`]. The result is
+/// then validated against the v1 schema; bytes that decode but violate an
+/// invariant return [`FrameError::Schema`]. A `tenant_sig` that is not
+/// `sig1.` text of exactly [`SIGNATURE_TEXT_LEN`] characters is refused as
+/// [`FrameError::Input`].
+pub fn parse(bytes: &[u8]) -> Result<UnverifiedFrame, FrameError> {
+    let frame: UnverifiedFrame =
+        chio_core::canonical::UntrustedJsonText::from_wire(bytes, MAX_FRAME_BYTES)?
+            .decode_signed()?;
     validate(&frame)?;
     Ok(frame)
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::*;
+    use std::sync::Arc;
 
-    fn good_frame() -> Frame {
-        Frame {
-            schema_version: SCHEMA_VERSION.to_string(),
+    use chio_core::canonical::{canonical_json_bytes, UntrustedJsonError};
+    use chio_core::crypto::{
+        AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, SIGNATURE_TEXT_LEN,
+    };
+    use serde_json::json;
+
+    use super::{
+        canonicalize, parse, FrameError, FrameInputs, Otel, Provenance, UnsignedFrame,
+        UnverifiedFrame, Upstream, UpstreamSystem, Verdict, MAX_FRAME_BYTES,
+    };
+    use crate::schema::{sign_frame_body, verify_tenant_sig, SchemaError, SCHEMA_VERSION};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    const TENANT_SEED: [u8; 32] = [42; 32];
+
+    fn inputs() -> FrameInputs {
+        FrameInputs {
             event_id: "01H7ZZZZZZZZZZZZZZZZZZZZZZ".to_string(),
             ts: "2026-04-25T18:02:11.418Z".to_string(),
             tee_id: "tee-prod-1".to_string(),
@@ -261,7 +380,7 @@ mod tests {
                 operation: "responses.create".to_string(),
                 api_version: "2025-10-01".to_string(),
             },
-            invocation: serde_json::json!({"tool":"noop"}),
+            invocation: json!({"tool": "noop"}),
             provenance: Provenance {
                 otel: Otel {
                     trace_id: "0".repeat(32),
@@ -275,85 +394,237 @@ mod tests {
             verdict: Verdict::Allow,
             deny_reason: None,
             would_have_blocked: false,
-            tenant_sig: format!("ed25519:{}", "A".repeat(86)),
         }
     }
 
+    fn capture_signer() -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::CaptureFrame,
+            Arc::new(Keypair::from_seed(&TENANT_SEED)),
+        )
+    }
+
+    fn good_frame() -> Result<UnverifiedFrame, SchemaError> {
+        sign_frame_body(UnsignedFrame::build(inputs())?, &capture_signer())
+    }
+
+    fn with_tenant_sig(frame: &UnverifiedFrame, text: &str) -> serde_json::Result<Vec<u8>> {
+        let mut value = serde_json::to_value(frame)?;
+        value["tenant_sig"] = json!(text);
+        serde_json::to_vec(&value)
+    }
+
     #[test]
-    fn round_trip_canonicalize_parse() {
-        let frame = good_frame();
-        let bytes = canonicalize(&frame).expect("canonicalize");
-        let parsed = parse(&bytes).expect("parse");
+    fn explicit_null_cannot_replace_an_omitted_signed_field() -> TestResult {
+        let pinned = Keypair::from_seed(&TENANT_SEED).public_key();
+        let tenant = pinned.id();
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::CaptureFrame, pinned)])?;
+        let original = good_frame()?;
+        let wire = serde_json::to_value(&original)?;
+        assert!(wire.get("deny_reason").is_none());
+        assert!(wire["provenance"].get("supply_chain").is_none());
+        verify_tenant_sig(parse(&serde_json::to_vec(&wire)?)?, tenant, &keys)?;
+
+        let mut altered = wire.clone();
+        altered["deny_reason"] = json!(null);
+        assert!(parse(&serde_json::to_vec(&altered)?).is_err());
+        assert!(serde_json::from_value::<UnverifiedFrame>(altered).is_err());
+
+        let mut altered = wire;
+        altered["provenance"]["supply_chain"] = json!(null);
+        assert!(parse(&serde_json::to_vec(&altered)?).is_err());
+        if let Ok(decoded) = serde_json::from_value::<UnverifiedFrame>(altered) {
+            assert!(verify_tenant_sig(decoded, tenant, &keys).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn supplied_provenance_requires_an_object_before_signing_or_verification() -> TestResult {
+        let pinned = Keypair::from_seed(&TENANT_SEED).public_key();
+        let tenant = pinned.id();
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::CaptureFrame, pinned)])?;
+        for value in [json!(null), json!(42), json!(false), json!(""), json!([])] {
+            let mut input = inputs();
+            input.provenance.supply_chain = Some(value.clone());
+            assert!(UnsignedFrame::build(input).is_err());
+
+            let mut frame = good_frame()?;
+            frame.provenance.supply_chain = Some(value);
+            assert!(parse(&serde_json::to_vec(&frame)?).is_err());
+            assert!(canonicalize(&frame).is_err());
+            assert!(verify_tenant_sig(frame, tenant, &keys).is_err());
+        }
+
+        let mut input = inputs();
+        input.provenance.supply_chain = Some(json!({"details":null,"items":[1,2]}));
+        let frame = sign_frame_body(UnsignedFrame::build(input)?, &capture_signer())?;
+        let verified = verify_tenant_sig(parse(&canonicalize(&frame)?)?, tenant, &keys)?;
+        assert_eq!(verified.frame(), &frame);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_labelled_tenant_sig_is_refused_at_parse() -> TestResult {
+        let frame = good_frame()?;
+        let text = frame.tenant_sig.to_text();
+        let payload = text
+            .strip_prefix("sig1.")
+            .ok_or("missing signature prefix")?;
+        // Exercise both a short labelled value and a wrong prefix at full length.
+        let labelled = format!("legacy:{}", payload.get(..86).ok_or("short signature")?);
+        for candidate in [labelled, format!("sig0.{payload}")] {
+            assert!(matches!(
+                parse(&with_tenant_sig(&frame, &candidate)?),
+                Err(FrameError::Input(_))
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wrong_length_tenant_sig_is_refused() -> TestResult {
+        let frame = good_frame()?;
+        let text = frame.tenant_sig.to_text();
+        assert_eq!(text.len(), SIGNATURE_TEXT_LEN);
+        let short = text
+            .get(..SIGNATURE_TEXT_LEN - 1)
+            .ok_or("short signature")?;
+        let long = format!("{text}A");
+        for candidate in [short, long.as_str(), "sig1."] {
+            assert!(matches!(
+                parse(&with_tenant_sig(&frame, candidate)?),
+                Err(FrameError::Input(_))
+            ));
+        }
+        assert_eq!(parse(&with_tenant_sig(&frame, &text)?)?, frame);
+        Ok(())
+    }
+
+    #[test]
+    fn largest_signature_fits_the_frame_cap() -> TestResult {
+        let frame = good_frame()?;
+        let bytes = canonicalize(&frame)?;
+        assert!(bytes.len() < MAX_FRAME_BYTES);
+        assert_eq!(
+            MAX_FRAME_BYTES,
+            16 * 1024 * 1024 + frame.tenant_sig.to_text().len()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn round_trip_canonicalize_parse() -> TestResult {
+        let pinned = Keypair::from_seed(&TENANT_SEED).public_key();
+        let tenant = pinned.id();
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::CaptureFrame, pinned)])?;
+        let frame = good_frame()?;
+        let bytes = canonicalize(&frame)?;
+        let parsed = parse(&bytes)?;
         assert_eq!(parsed, frame);
+        let verified = verify_tenant_sig(parsed, tenant, &keys)?;
+        assert_eq!(verified.tenant(), tenant);
+        assert_eq!(verified.frame(), &frame);
+        assert_eq!(verified.into_frame(), frame);
+        Ok(())
     }
 
     #[test]
-    fn canonicalize_is_idempotent() {
-        let frame = good_frame();
-        let a = canonicalize(&frame).expect("first canonicalize");
-        let parsed = parse(&a).expect("parse");
-        let b = canonicalize(&parsed).expect("second canonicalize");
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn parse_rejects_unknown_field() {
-        // Serialize a known-good frame, then re-parse as a `Value`, inject
-        // an unknown field, and re-encode. `serde(deny_unknown_fields)`
-        // should reject it.
-        let frame = good_frame();
-        let mut value = serde_json::to_value(&frame).expect("frame to value");
-        if let Some(map) = value.as_object_mut() {
-            map.insert("extra_field".to_string(), serde_json::json!("boom"));
+    fn signing_body_is_the_wire_frame_without_tenant_sig() -> TestResult {
+        let mut denied = inputs();
+        denied.verdict = Verdict::Deny;
+        denied.deny_reason = Some("guard:pii.email_in_response".to_string());
+        denied.would_have_blocked = true;
+        denied.provenance.supply_chain = Some(json!({"build": {"z": 2, "a": 1}}));
+        let signer = capture_signer();
+        for input in [inputs(), denied] {
+            let unsigned = UnsignedFrame::build(input)?;
+            let body = unsigned.signing_body().as_bytes().to_vec();
+            let frame = sign_frame_body(unsigned, &signer)?;
+            let mut wire = serde_json::to_value(&frame)?;
+            let signature = wire
+                .as_object_mut()
+                .ok_or("expected frame object")?
+                .remove("tenant_sig")
+                .ok_or("missing tenant signature")?;
+            assert_eq!(signature, json!(frame.tenant_sig.to_text()));
+            assert_eq!(wire["schema_version"], SCHEMA_VERSION);
+            assert_eq!(body, canonical_json_bytes(&wire)?);
         }
-        let bytes = serde_json::to_vec(&value).expect("serialize");
-        let result = parse(&bytes);
-        assert!(matches!(result, Err(FrameError::Input(_))));
+        Ok(())
     }
 
     #[test]
-    fn parse_rejects_bad_event_id() {
-        let mut frame = good_frame();
-        frame.event_id = "lowercase-id-not-ulid".to_string();
-        // Intentionally bypass validation by serializing directly.
-        let bytes = serde_json::to_vec(&frame).expect("serialize");
-        let result = parse(&bytes);
-        assert!(matches!(result, Err(FrameError::Schema(_))));
+    fn canonicalize_is_idempotent() -> TestResult {
+        let frame = good_frame()?;
+        let a = canonicalize(&frame)?;
+        let parsed = parse(&a)?;
+        let b = canonicalize(&parsed)?;
+        assert_eq!(a, b);
+        Ok(())
     }
 
     #[test]
-    fn canonicalize_uses_sorted_keys() {
-        let frame = good_frame();
-        let bytes = canonicalize(&frame).expect("canonicalize");
-        let s = std::str::from_utf8(&bytes).expect("utf8");
-        // RFC 8785 sorts object keys; "deny_reason" is absent for an
-        // `Allow` frame because of `skip_serializing_if`. "event_id" sorts
-        // before "schema_version".
-        let pos_event = s.find("\"event_id\"").expect("event_id present");
+    fn parse_rejects_unknown_field() -> TestResult {
+        let mut value = serde_json::to_value(good_frame()?)?;
+        value["extra_field"] = json!("boom");
+        let bytes = serde_json::to_vec(&value)?;
+        assert!(matches!(parse(&bytes), Err(FrameError::Input(_))));
+        Ok(())
+    }
+
+    #[test]
+    fn parse_rejects_bad_event_id() -> TestResult {
+        let mut invalid = inputs();
+        invalid.event_id = "lowercase-id-not-ulid".to_string();
+        let mut frame = good_frame()?;
+        frame.event_id = invalid.event_id.clone();
+        assert!(matches!(
+            UnsignedFrame::build(invalid),
+            Err(SchemaError::EventId(_))
+        ));
+        // Bypass canonicalize to exercise the decoder's own structural validation.
+        let bytes = serde_json::to_vec(&frame)?;
+        assert!(matches!(
+            parse(&bytes),
+            Err(FrameError::Schema(SchemaError::EventId(_)))
+        ));
+        assert!(matches!(
+            canonicalize(&frame),
+            Err(FrameError::Schema(SchemaError::EventId(_)))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn canonicalize_uses_sorted_keys() -> TestResult {
+        let bytes = canonicalize(&good_frame()?)?;
+        let s = std::str::from_utf8(&bytes)?;
+        assert!(!s.contains("\"deny_reason\""));
+        let pos_event = s.find("\"event_id\"").ok_or("missing event_id")?;
         let pos_schema = s
             .find("\"schema_version\"")
-            .expect("schema_version present");
+            .ok_or("missing schema_version")?;
         assert!(pos_event < pos_schema);
+        Ok(())
     }
 
     #[test]
-    fn frame_preserves_native_invocation_and_rejects_nested_duplicates() {
-        let mut frame = good_frame();
-        frame.invocation = serde_json::json!({"counter": u64::MAX});
-        let bytes = canonicalize(&frame).unwrap();
+    fn frame_preserves_native_invocation_and_rejects_nested_duplicates() -> TestResult {
+        let mut input = inputs();
+        input.invocation = json!({"counter": u64::MAX});
+        let frame = sign_frame_body(UnsignedFrame::build(input)?, &capture_signer())?;
+        let bytes = canonicalize(&frame)?;
         assert_eq!(
-            parse(&bytes).unwrap().invocation["counter"].as_u64(),
+            parse(&bytes)?.invocation["counter"].as_u64(),
             Some(u64::MAX)
         );
-        let raw = String::from_utf8(bytes)
-            .unwrap()
-            .replace("\"counter\":", "\"counter\":0,\"counter\":");
+        let raw = String::from_utf8(bytes)?.replace("\"counter\":", "\"counter\":0,\"counter\":");
         assert!(matches!(parse(raw.as_bytes()), Err(FrameError::Input(_))));
         assert!(matches!(
             parse(&vec![b' '; MAX_FRAME_BYTES + 1]),
-            Err(FrameError::Input(
-                chio_core::canonical::UntrustedJsonError::TooLarge { .. }
-            ))
+            Err(FrameError::Input(UntrustedJsonError::TooLarge { .. }))
         ));
+        Ok(())
     }
 }

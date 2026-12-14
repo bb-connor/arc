@@ -8,6 +8,7 @@ use chio_credentials::{
     ReputationCredential, SignedPassportVerifierPolicy,
 };
 use chio_did::DidChio;
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{
     BehavioralFeedReputationSummary, SharedEvidenceQuery, SharedEvidenceReferenceReport,
 };
@@ -19,26 +20,43 @@ use chio_store_sqlite::SqliteReceiptStore;
 use serde::{Deserialize, Serialize};
 
 use crate::issuance::{self, LocalReputationInspection, ReputationScoringSource};
-use crate::{load_or_create_authority_keypair, policy::load_policy, trust_control, CliError};
+use crate::{policy::load_policy, trust_control, CliError};
 
 fn unix_now() -> Result<u64, chio_security_types::clock::ClockError> {
     use chio_security_types::clock::{Clock, SystemClock};
     SystemClock.unix_millis().map(|now| now.as_secs())
 }
 
-/// Load the local authority public key from a seed file and return it as the
-/// single-element trusted-kernel-key set, or an empty vec when no seed file is
-/// configured. Plumbing this into reputation scoring keeps locally signed
-/// receipts from being silently filtered out as unsigned. See
-/// `chio_reputation::receipt_integrity_valid`.
-fn load_trusted_kernel_keys_from_authority(
-    authority_seed_file: Option<&Path>,
-) -> Result<Vec<String>, CliError> {
-    let Some(path) = authority_seed_file else {
-        return Ok(Vec::new());
-    };
-    let keypair = load_or_create_authority_keypair(path)?;
-    Ok(vec![keypair.public_key().to_hex()])
+enum ReputationBackend<'a> {
+    Service(&'a str),
+    Local {
+        path: &'a Path,
+        receipt_trust: &'a ReceiptTrustSource,
+        selected: std::sync::Arc<TrustedKernelKeys>,
+    },
+}
+
+fn reputation_backend<'a>(
+    control_url: Option<&'a str>,
+    receipt_db_path: Option<&'a Path>,
+    receipt_trust: Option<&'a ReceiptTrustSource>,
+) -> Result<ReputationBackend<'a>, CliError> {
+    if let Some(url) = control_url {
+        return Ok(ReputationBackend::Service(url));
+    }
+    let receipt_trust = receipt_trust.ok_or_else(|| {
+        CliError::cli_other_error(
+            "local reputation requires at least one explicit --trusted-kernel-key".to_owned(),
+        )
+    })?;
+    let selected = receipt_trust
+        .snapshot()
+        .map_err(trust_control::TrustServiceConfig::receipt_trust_error)?;
+    Ok(ReputationBackend::Local {
+        path: require_receipt_db_path(receipt_db_path)?,
+        receipt_trust,
+        selected,
+    })
 }
 
 pub struct ReputationLocalCommand<'a> {
@@ -51,13 +69,8 @@ pub struct ReputationLocalCommand<'a> {
     pub budget_db_path: Option<&'a Path>,
     pub control_url: Option<&'a str>,
     pub control_token: Option<&'a str>,
-    /// Optional authority seed file used to derive the trusted kernel
-    /// public key. When provided, the loaded keypair's public key is added
-    /// to the scoring config's `trusted_kernel_keys` so receipts signed by
-    /// this kernel pass integrity validation. Without it, an empty trust
-    /// set silently filters every receipt as unsigned and scores collapse
-    /// to zero / unknown.
-    pub authority_seed_file: Option<&'a Path>,
+    /// Required for local inspection. A remote service selects its own enrollment.
+    pub receipt_trust: Option<&'a ReceiptTrustSource>,
 }
 
 #[allow(
@@ -76,50 +89,57 @@ pub fn cmd_reputation_local(command: ReputationLocalCommand<'_>) -> Result<(), C
         budget_db_path,
         control_url,
         control_token,
-        authority_seed_file,
+        receipt_trust,
     } = command;
 
-    let mut inspection = if let Some(url) = control_url {
-        if policy_path.is_some() {
-            return Err(CliError::cli_other_error(
-                "reputation queries against --control-url use the trust service's configured policy; omit --policy"
-                    .to_string(),
-            ));
+    let inspection = match reputation_backend(control_url, receipt_db_path, receipt_trust)? {
+        ReputationBackend::Service(url) => {
+            if policy_path.is_some() {
+                return Err(CliError::cli_other_error(
+                    "reputation queries against --control-url use the trust service's configured policy; omit --policy"
+                        .to_string(),
+                ));
+            }
+            let token = super::require_control_token(control_token)?;
+            trust_control::service_runtime::client::build_client(url, token)?.local_reputation(
+                subject_public_key,
+                &trust_control::LocalReputationQuery { since, until },
+            )?
         }
-        let token = super::require_control_token(control_token)?;
-        trust_control::service_runtime::client::build_client(url, token)?.local_reputation(
-            subject_public_key,
-            &trust_control::LocalReputationQuery { since, until },
-        )?
-    } else {
-        let receipt_db_path = require_receipt_db_path(receipt_db_path)?;
-        let issuance_policy = policy_path
-            .map(load_policy)
-            .transpose()?
-            .and_then(|loaded| loaded.issuance_policy);
-        let trusted_kernel_keys = load_trusted_kernel_keys_from_authority(authority_seed_file)?;
-        issuance::inspect_local_reputation(
-            subject_public_key,
-            Some(receipt_db_path),
-            budget_db_path,
-            since,
-            until,
-            issuance_policy.as_ref(),
-            &trusted_kernel_keys,
-        )?
+        ReputationBackend::Local {
+            path,
+            receipt_trust,
+            selected,
+        } => {
+            let issuance_policy = policy_path
+                .map(load_policy)
+                .transpose()?
+                .and_then(|loaded| loaded.issuance_policy);
+            receipt_trust
+                .require_current(&selected)
+                .map_err(trust_control::TrustServiceConfig::receipt_trust_error)?;
+            let (mut inspection, store) = issuance::inspect_local_reputation(
+                subject_public_key,
+                path,
+                budget_db_path,
+                since,
+                until,
+                issuance_policy.as_ref(),
+                receipt_trust,
+            )?;
+            store.require_current_receipt_trust(&selected)?;
+            inspection.imported_trust = Some(build_imported_trust_report(
+                &store,
+                &inspection.subject_key,
+                inspection.since,
+                inspection.until,
+                clock_now,
+                &inspection.scoring,
+            )?);
+            store.require_current_receipt_trust(&selected)?;
+            inspection
+        }
     };
-
-    if control_url.is_none() {
-        let receipt_db_path = require_receipt_db_path(receipt_db_path)?;
-        inspection.imported_trust = Some(build_imported_trust_report(
-            &SqliteReceiptStore::open(receipt_db_path)?,
-            &inspection.subject_key,
-            inspection.since,
-            inspection.until,
-            clock_now,
-            &inspection.scoring,
-        )?);
-    }
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&inspection)?);
@@ -199,9 +219,8 @@ pub struct ReputationCompareCommand<'a> {
     pub budget_db_path: Option<&'a Path>,
     pub control_url: Option<&'a str>,
     pub control_token: Option<&'a str>,
-    /// Optional authority seed file used to derive the trusted kernel
-    /// public key. See `ReputationLocalCommand::authority_seed_file`.
-    pub authority_seed_file: Option<&'a Path>,
+    /// Required for local inspection. A remote service selects its own enrollment.
+    pub receipt_trust: Option<&'a ReceiptTrustSource>,
 }
 
 #[allow(
@@ -222,78 +241,81 @@ pub fn cmd_reputation_compare(command: ReputationCompareCommand<'_>) -> Result<(
         budget_db_path,
         control_url,
         control_token,
-        authority_seed_file,
+        receipt_trust,
     } = command;
 
+    let backend = reputation_backend(control_url, receipt_db_path, receipt_trust)?;
     let passport: AgentPassport = crate::signed_input::read(passport_path)?;
     let verifier_policy = verifier_policy_path
         .map(load_passport_verifier_policy)
         .transpose()?;
-    let comparison = if let Some(url) = control_url {
-        if local_policy_path.is_some() {
-            return Err(CliError::cli_other_error(
-                "reputation compare against --control-url uses the trust service's configured local scoring; omit --local-policy"
-                    .to_string(),
-            ));
+    let comparison = match backend {
+        ReputationBackend::Service(url) => {
+            if local_policy_path.is_some() {
+                return Err(CliError::cli_other_error(
+                    "reputation compare against --control-url uses the trust service's configured local scoring; omit --local-policy"
+                        .to_string(),
+                ));
+            }
+            let token = super::require_control_token(control_token)?;
+            trust_control::service_runtime::client::build_client(url, token)?.reputation_compare(
+                subject_public_key,
+                &trust_control::ReputationCompareRequest {
+                    passport: passport.clone(),
+                    verifier_policy: verifier_policy.clone(),
+                    since,
+                    until,
+                },
+            )?
         }
-        let token = super::require_control_token(control_token)?;
-        trust_control::service_runtime::client::build_client(url, token)?.reputation_compare(
-            subject_public_key,
-            &trust_control::ReputationCompareRequest {
-                passport: passport.clone(),
-                verifier_policy: verifier_policy.clone(),
-                since,
-                until,
-            },
-        )?
-    } else {
-        let local = {
-            let receipt_db_path = require_receipt_db_path(receipt_db_path)?;
+        ReputationBackend::Local {
+            path,
+            receipt_trust,
+            selected,
+        } => {
             let issuance_policy = local_policy_path
                 .map(load_policy)
                 .transpose()?
                 .and_then(|loaded| loaded.issuance_policy);
-            let trusted_kernel_keys = load_trusted_kernel_keys_from_authority(authority_seed_file)?;
-            issuance::inspect_local_reputation(
+            receipt_trust
+                .require_current(&selected)
+                .map_err(trust_control::TrustServiceConfig::receipt_trust_error)?;
+            let (local, store) = issuance::inspect_local_reputation(
                 subject_public_key,
-                Some(receipt_db_path),
+                path,
                 budget_db_path,
                 since,
                 until,
                 issuance_policy.as_ref(),
-                &trusted_kernel_keys,
-            )?
-        };
-        let imported_trust = {
-            let receipt_db_path = require_receipt_db_path(receipt_db_path)?;
-            build_imported_trust_report(
-                &SqliteReceiptStore::open(receipt_db_path)?,
+                receipt_trust,
+            )?;
+            store.require_current_receipt_trust(&selected)?;
+            let imported_trust = build_imported_trust_report(
+                &store,
                 &local.subject_key,
                 local.since,
                 local.until,
                 clock_now,
                 &local.scoring,
-            )?
-        };
-        let shared_evidence = {
-            let receipt_db_path = require_receipt_db_path(receipt_db_path)?;
-            let store = SqliteReceiptStore::open(receipt_db_path)?;
-            store.query_shared_evidence_report(&SharedEvidenceQuery {
+            )?;
+            let shared_evidence = store.query_shared_evidence_report(&SharedEvidenceQuery {
                 agent_subject: Some(local.subject_key.clone()),
                 since: local.since,
                 until: local.until,
                 read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
                 ..SharedEvidenceQuery::default()
-            })?
-        };
-        build_reputation_comparison(
-            local,
-            &passport,
-            verifier_policy.as_ref(),
-            clock_now,
-            shared_evidence,
-            Some(imported_trust),
-        )?
+            })?;
+            let comparison = build_reputation_comparison(
+                local,
+                &passport,
+                verifier_policy.as_ref(),
+                clock_now,
+                shared_evidence,
+                Some(imported_trust),
+            )?;
+            store.require_current_receipt_trust(&selected)?;
+            comparison
+        }
     };
 
     if json_output {
@@ -444,8 +466,9 @@ pub(crate) fn build_behavioral_feed_reputation_summary(
     since: Option<u64>,
     until: Option<u64>,
     now: u64,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<BehavioralFeedReputationSummary, CliError> {
+    let selection = trust_control::ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let inspection = issuance::inspect_local_reputation_with_store(
         subject_key,
         receipt_store,
@@ -453,7 +476,7 @@ pub(crate) fn build_behavioral_feed_reputation_summary(
         since,
         until,
         None,
-        trusted_kernel_keys,
+        receipt_trust,
         &chio_kernel::ReceiptReadContext::local_operator_admin_all(),
     )?;
     let imported_trust = build_imported_trust_report(
@@ -465,6 +488,7 @@ pub(crate) fn build_behavioral_feed_reputation_summary(
         &inspection.scoring,
     )?;
 
+    selection.current()?;
     Ok(BehavioralFeedReputationSummary {
         subject_key: inspection.subject_key,
         effective_score: inspection.effective_score,

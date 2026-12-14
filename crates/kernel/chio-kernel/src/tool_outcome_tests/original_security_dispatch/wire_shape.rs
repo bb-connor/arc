@@ -57,8 +57,8 @@ pub(super) fn verify(
         "federation_context_json": null,
         "security_release_required": true,
         "receipt_signing_identity": {
-            "public_key": request.capability.issuer,
-            "crypto_floor": "allow_classical",
+            "role": "receipt",
+            "key_id": Keypair::from_seed(&[0x63; 32]).public_key().id().to_hex(),
         },
         "caller_delivery_evidence": null,
         "original_security_dispatch_binding": expected_binding,

@@ -8,15 +8,17 @@ registry reports and operator policy; this library performs no discovery I/O.
 ## Usage
 
 Create a signed pricing hint for a published listing. The hint states the
-operator's price and SLA; search later checks its binding to the listing.
+operator's price and SLA; `verify_pricing_hint` checks its binding to the listing.
 
 ```rust
 use chio_listing::{
-    crypto::Keypair, ListingPricingHint, ListingSla, MonetaryAmount,
+    crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner}, ListingPricingHint, ListingSla, MonetaryAmount,
     SignedListingPricingHint, LISTING_PRICING_HINT_SCHEMA,
 };
 
-let operator = Keypair::from_seed(&[7; 32]);
+let key = Keypair::generate();
+let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, key.public_key())])?;
+let operator = RoleSigner::new(AuthorityRole::Subject, std::sync::Arc::new(key));
 let hint = ListingPricingHint {
     schema: LISTING_PRICING_HINT_SCHEMA.into(),
     listing_id: "listing/example".into(),
@@ -36,12 +38,12 @@ let hint = ListingPricingHint {
 };
 hint.validate()?;
 let signed = SignedListingPricingHint::sign(hint, &operator)?;
-assert!(signed.verify_signature()?);
-assert!(signed.body.is_live_at(150));
+let verified = signed.verify(&pins)?;
+assert!(verified.body().is_live_at(150));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-`search` joins supplied reports and pricing hints using `ListingQuery`.
+Call `verify_pricing_hint` with the independently authorized listing key before using a pair.
 `compare` builds relative price and SLA rows. `resolve_admissible_listing`
 checks active status, live pricing, and the retained fresh replica marker.
 Consumers must refresh reports and check listing expiry before use; local
@@ -51,13 +53,13 @@ runtime trust requires its own activation decision.
 
 - `GenericListingBoundary::validate` requires visibility-only publication,
   explicit trust activation, and disabled automatic admission.
-- `ensure_generic_listing_signed_by_namespace_owner` checks body validation,
+- `verify_listing` checks body validation,
   envelope signature, and equality with the body's declared owner key.
   Consumers establish trust in that declared ownership separately.
 - `aggregate_generic_listing_reports` rejects stale or invalid reports and
-  excludes divergent replicas. `search` requires active listings and live,
+  excludes divergent replicas. `verify_pricing_hint` requires live,
   signed pricing hints bound to their namespace owner and publisher.
-- `evaluate_generic_trust_activation` requires a pinned local signer and
+- `evaluate_generic_trust_activation` requires local `GovernanceAuthority` pins and
   binds activation to the current listing identity, body hash, and timestamp.
   Activation requiring bond backing always remains non-admitted in this evaluator.
 

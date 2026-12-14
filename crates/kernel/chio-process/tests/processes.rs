@@ -3,7 +3,7 @@ mod support;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{sign_wrapped_for_identity, AuthorityRole, Keypair, RoleSigner};
 use chio_kernel::{
     ChioKernel, KernelError, NestedFlowBridge, ToolCallOutput, ToolServerConnection, Verdict,
 };
@@ -92,6 +92,8 @@ fn host_retains_process_signer_and_selects_exact_supplemental_route() -> Result 
             ("model".into(), "infer".into()),
         ])?;
     let capability = root(&runtime, &kernel, 2)?;
+    let subject = parent_key().public_key();
+    assert_eq!(capability.subject, subject.id());
     runtime
         .registry()
         .provision_signers(&[("root".into(), &parent_key())])?;
@@ -107,7 +109,7 @@ fn host_retains_process_signer_and_selects_exact_supplemental_route() -> Result 
             )
         })??;
     chio_core_types::crypto::verify_wrapped(
-        &capability.subject,
+        &subject,
         chio_core_types::CHIO_DECLASSIFICATION_GRANT_SCHEMA,
         &json!({"request": "original"}),
         &signed,
@@ -193,7 +195,7 @@ fn prepared_invocations_survive_reopen_without_reissuing_and_share_storage_limit
     let binding = "a".repeat(64);
     let original =
         registry.prepare_invocation("root", "prepared", &binding, |parent, signer| {
-            assert_eq!(parent.subject, signer.public_key());
+            assert_eq!(parent.subject, signer.public_key().id());
             Ok(json!({"original_nonce":"once", "expiry":123}))
         })?;
     let before = runtime.storage("root")?;
@@ -240,12 +242,18 @@ fn a_root_capability_self_signed_by_an_untrusted_issuer_is_refused() -> Result {
     let runtime = ProcessRuntime::open(dir.path().join("process.db"), kernel.clone())?;
     let mut capability =
         kernel.issue_capability(&parent_key().public_key(), scope(&["append", "read"]), 3600)?;
-    let other = Keypair::generate();
-    capability.issuer = other.public_key();
-    capability.signature = other.sign_wrapped(
+    let other = Keypair::from_seed(&[88; 32]);
+    let untrusted = other.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(other));
+    capability.issuer = untrusted.id();
+    let (signed, _) = sign_wrapped_for_identity(
+        &signer,
+        &untrusted,
         chio_core_types::capability::token::CHIO_CAPABILITY_SCHEMA,
-        &chio_core_types::canonical::CanonicalBytes::from_serializable(&capability.signing_body())?,
+        &capability.signing_body(),
     )?;
+    capability.signature = signed.signature;
+    assert!(capability.verify_signature(&untrusted)?);
     assert!(matches!(
         runtime.create_root("root", &capability, support::limits(2)),
         Err(ProcessError::Invalid(
@@ -262,6 +270,7 @@ fn a_root_capability_self_signed_by_an_untrusted_issuer_is_refused() -> Result {
 
 #[tokio::test]
 async fn invalid_process_lineage_produces_attributed_signed_denials_without_dispatch() -> Result {
+    let receipt_keys = support::receipt_trust()?.snapshot()?;
     for refusal in ["expired", "revoked_leaf", "revoked_parent"] {
         let dir = tempfile::tempdir()?;
         let calls = Arc::new(AtomicUsize::new(0));
@@ -295,7 +304,7 @@ async fn invalid_process_lineage_produces_attributed_signed_denials_without_disp
         let response = runtime.invoke(process_id, "read", &request).await?;
         assert_eq!(response.verdict, Verdict::Deny, "{refusal}");
         assert!(response.output.is_none());
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert_eq!(receipt_keys.verify_tool_receipt(&response.receipt), Ok(()));
         assert_eq!(
             response.receipt.metadata.as_ref().ok_or("metadata")?["chio_process"]["process_id"],
             process_id
@@ -332,6 +341,7 @@ async fn invalid_process_lineage_produces_attributed_signed_denials_without_disp
 
 #[tokio::test]
 async fn logical_call_replays_original_signed_receipt_after_kernel_restart() -> Result {
+    let receipt_keys = support::receipt_trust()?.snapshot()?;
     let dir = tempfile::tempdir()?;
     let calls = Arc::new(AtomicUsize::new(0));
     let (request, first_receipt) = {
@@ -347,7 +357,7 @@ async fn logical_call_replays_original_signed_receipt_after_kernel_restart() -> 
         )?;
         let first = runtime.invoke("root", "publish", &request).await?;
         assert_eq!(first.verdict, Verdict::Allow, "{:?}", first.reason);
-        assert!(first.receipt.verify_integrity_embedded_key()?);
+        assert_eq!(receipt_keys.verify_tool_receipt(&first.receipt), Ok(()));
         runtime.checkpoint("root", 0, json!({"phase": "published"}))?;
         (request, serde_json::to_value(first.receipt)?)
     };
@@ -371,6 +381,7 @@ async fn logical_call_replays_original_signed_receipt_after_kernel_restart() -> 
 
 #[tokio::test]
 async fn children_share_a_durable_tree_ceiling_and_cannot_widen_scope() -> Result {
+    let receipt_keys = support::receipt_trust()?.snapshot()?;
     let dir = tempfile::tempdir()?;
     let calls = Arc::new(AtomicUsize::new(0));
     let kernel = kernel(dir.path(), server(&calls))?;
@@ -389,7 +400,7 @@ async fn children_share_a_durable_tree_ceiling_and_cannot_widen_scope() -> Resul
             runtime.tool_request(id, "research", "tools", "read", json!({"worker": id}))?;
         let response = runtime.invoke(id, "research", &request).await?;
         assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert_eq!(receipt_keys.verify_tool_receipt(&response.receipt), Ok(()));
     }
     let request = runtime.tool_request("root", "third", "tools", "append", json!({}))?;
     assert!(matches!(
@@ -405,6 +416,7 @@ async fn children_share_a_durable_tree_ceiling_and_cannot_widen_scope() -> Resul
 
 #[tokio::test]
 async fn narrowed_child_is_denied_by_the_real_kernel() -> Result {
+    let receipt_keys = support::receipt_trust()?.snapshot()?;
     let dir = tempfile::tempdir()?;
     let calls = Arc::new(AtomicUsize::new(0));
     let kernel = kernel(dir.path(), server(&calls))?;
@@ -421,7 +433,7 @@ async fn narrowed_child_is_denied_by_the_real_kernel() -> Result {
     let request = runtime.tool_request("reader", "write", "tools", "append", json!({}))?;
     let response = runtime.invoke("reader", "write", &request).await?;
     assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert_eq!(receipt_keys.verify_tool_receipt(&response.receipt), Ok(()));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
@@ -577,9 +589,9 @@ fn opening_against_a_fresh_authority_or_ephemeral_kernel_is_rejected() -> Result
         Err(ProcessError::Configuration(_))
     ));
     let ephemeral = Arc::new(ChioKernel::new_with_clock(
-        support::config(),
+        support::config()?,
         chio_test_support::clock::clock(),
-    ));
+    )?);
     assert!(matches!(
         ProcessRuntime::open(a.path().join("process.db"), ephemeral),
         Err(ProcessError::Configuration(_))

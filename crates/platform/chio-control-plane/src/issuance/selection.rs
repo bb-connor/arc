@@ -1,0 +1,203 @@
+//! Select one independently enrolled Capability head and pin the local policy
+//! for the same operation. A signer never supplies its own verification pin.
+use super::SqliteAuthorityHost;
+use chio_core::crypto::PublicKey;
+use chio_kernel::{
+    CapabilityAuthority, CapabilityIssuerLease, CapabilityIssuerView, ChioKernel,
+    KernelAuthorities, KernelError,
+};
+use chio_security_types::clock::Clock;
+use std::{num::NonZeroU64, sync::Arc};
+
+mod sqlite;
+pub use sqlite::{PreparedSqliteRotation, SqliteAuthorityRotation};
+
+/// An owned lease from the operator's independently verified head publisher.
+///
+/// The lease must exclude retirement, rotation and revocation through drop,
+/// including while the caller persists lineage. Its checks must never acquire
+/// a database writer lock held by the caller. Polling a key ID is insufficient.
+pub trait CapabilityRotationGuard: Send + Sync {
+    /// Compare the exact enrolled slot allocation, the positive generation
+    /// and the full active Capability key with the authenticated publication.
+    ///
+    /// # Errors
+    /// Reject stale, retired, unavailable or differently enrolled heads.
+    fn require_current(
+        &self,
+        slots: &KernelAuthorities,
+        generation: NonZeroU64,
+        issuer: &PublicKey,
+    ) -> Result<(), KernelError>;
+}
+
+/// A fresh signer and its independently guarded installation. The backend
+/// must enforce this generation at each use. It is dropped before the guard.
+pub struct SelectedCapabilityAuthority {
+    authority: Box<dyn CapabilityAuthority>,
+    slots: Arc<KernelAuthorities>,
+    generation: NonZeroU64,
+    rotation: Box<dyn CapabilityRotationGuard>,
+}
+
+impl SelectedCapabilityAuthority {
+    /// Transfer one host selection. No signer is queried until the local
+    /// kernel and the independent rotation guard agree on its installation.
+    ///
+    /// # Errors
+    /// Generation zero denotes an authority that has never been activated.
+    pub fn new(
+        slots: Arc<KernelAuthorities>,
+        generation: u64,
+        authority: Box<dyn CapabilityAuthority>,
+        rotation: Box<dyn CapabilityRotationGuard>,
+    ) -> Result<Self, KernelError> {
+        let Some(generation) = NonZeroU64::new(generation) else {
+            drop(authority);
+            return Err(KernelError::UntrustedIssuer);
+        };
+        Ok(Self {
+            authority,
+            slots,
+            generation,
+            rotation,
+        })
+    }
+}
+
+/// The source retains a weak view of one publisher and the host's acquisition
+/// function. Repeated operations never reuse a previous operation's signer.
+pub struct CapabilityIssuanceSource {
+    view: CapabilityIssuerView,
+    sqlite: Option<Arc<sqlite::SqliteSource>>,
+    clock: Arc<dyn Clock>,
+    acquire: Box<dyn Fn() -> Result<IssuanceBatch, KernelError> + Send + Sync>,
+}
+
+/// Keep both guards alive through all use, including response validation,
+/// lineage mutation and the final freshness check.
+pub(super) struct IssuanceBatch {
+    pub(super) authority: Box<dyn CapabilityAuthority>,
+    pub(super) issuer: PublicKey,
+    pub(super) snapshot: CapabilityIssuerLease,
+    sqlite: Option<Arc<SqliteAuthorityHost>>,
+    slots: Arc<KernelAuthorities>,
+    generation: NonZeroU64,
+    rotation: Box<dyn CapabilityRotationGuard>,
+}
+
+impl CapabilityIssuanceSource {
+    /// The host must freshly authenticate the active head and acquire its
+    /// rotation guard on each call. Do not capture a cached signing key.
+    #[must_use]
+    pub fn new(
+        kernel: &ChioKernel,
+        acquire: impl Fn() -> Result<SelectedCapabilityAuthority, KernelError> + Send + Sync + 'static,
+    ) -> Self {
+        let view = kernel.capability_issuer_view();
+        Self {
+            view: view.clone(),
+            sqlite: None,
+            clock: kernel.authority_clock(),
+            acquire: Box::new(move || {
+                let selected = acquire()?;
+                let snapshot = view
+                    .acquire(&selected.slots)
+                    .map_err(|_| KernelError::UntrustedIssuer)?;
+                Ok(IssuanceBatch {
+                    authority: selected.authority,
+                    sqlite: None,
+                    issuer: snapshot.issuer().clone(),
+                    snapshot,
+                    slots: selected.slots,
+                    generation: selected.generation,
+                    rotation: selected.rotation,
+                })
+            }),
+        }
+    }
+
+    pub(crate) fn clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
+    }
+
+    /// Validate startup state under the enrolled generation and the kernel
+    /// publication. The observer never gets a signer. A successful inspection
+    /// cannot be reused to authorize a later operation.
+    pub(crate) fn with_current_head<T>(
+        &self,
+        observe: impl FnOnce(NonZeroU64, &PublicKey) -> T,
+    ) -> Result<T, KernelError> {
+        let batch = self.select()?;
+        let result = observe(batch.generation, &batch.issuer);
+        self.require_current(&batch)?;
+        Ok(result)
+    }
+
+    /// Bind service admission to this operation's verified head. Admission
+    /// runs under both leases, before policy evaluation or a lineage write.
+    /// The wrapper must only use the supplied backend for this operation.
+    #[must_use]
+    pub(crate) fn with_admission(
+        self: &Arc<Self>,
+        admit: impl Fn(
+                Box<dyn CapabilityAuthority>,
+                &PublicKey,
+                NonZeroU64,
+                Option<&Arc<SqliteAuthorityHost>>,
+            ) -> Result<Box<dyn CapabilityAuthority>, KernelError>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Arc<Self> {
+        let parent = Arc::clone(self);
+        Arc::new(Self {
+            view: self.view.clone(),
+            sqlite: self.sqlite.clone(),
+            clock: self.clock(),
+            acquire: Box::new(move || {
+                let mut batch = parent.select()?;
+                batch.authority = admit(
+                    batch.authority,
+                    &batch.issuer,
+                    batch.generation,
+                    batch.sqlite.as_ref(),
+                )?;
+                Ok(batch)
+            }),
+        })
+    }
+
+    pub(super) fn select(&self) -> Result<IssuanceBatch, KernelError> {
+        let batch = (self.acquire)()?;
+        self.require_current(&batch)?;
+        Ok(batch)
+    }
+
+    fn require_enrolled(&self, batch: &IssuanceBatch) -> Result<(), KernelError> {
+        match (&self.sqlite, &batch.sqlite) {
+            (None, None) => {}
+            (Some(source), Some(bound)) if bound.is_bound() && source.host.same_host(bound) => {}
+            _ => return Err(KernelError::UntrustedIssuer),
+        }
+        self.view
+            .require_current(&batch.snapshot)
+            .map_err(|_| KernelError::UntrustedIssuer)?;
+        batch
+            .rotation
+            .require_current(&batch.slots, batch.generation, &batch.issuer)
+    }
+
+    pub(super) fn require_current(&self, batch: &IssuanceBatch) -> Result<(), KernelError> {
+        // Do not call a backend for a retired selection. A failing or
+        // reentrant backend must never be the last check on a response.
+        self.require_enrolled(batch)?;
+        if batch.authority.authority_key_id()? != batch.issuer.id() {
+            return Err(KernelError::UntrustedIssuer);
+        }
+        self.require_enrolled(batch)
+    }
+}
+
+#[cfg(test)]
+mod tests;

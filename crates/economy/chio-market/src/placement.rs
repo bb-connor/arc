@@ -3,11 +3,15 @@
 use serde::{Deserialize, Serialize};
 
 use crate::capability::scope::MonetaryAmount;
-use crate::receipt::lineage::SignedExportEnvelope;
+use crate::credit::CreditProviderRiskPackage;
+use crate::crypto::RoleKeyResolver;
+use crate::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 
 use crate::error::MarketError;
+use crate::quote::validate_declared_schema;
 use crate::{
-    validate_positive_money, LiabilityQuoteDisposition, SignedLiabilityPricingAuthority,
+    validate_positive_money, verify_signed_artifact, LiabilityQuoteDisposition,
+    LiabilityQuoteRequestArtifact, LiabilityQuoteResponseArtifact, SignedLiabilityPricingAuthority,
     SignedLiabilityQuoteResponse,
 };
 
@@ -35,21 +39,10 @@ impl LiabilityPlacementArtifact {
     /// must verify and be quoted (not declined), the selected amounts
     /// must equal the quoted terms, and the effective window must be
     /// ordered and start before the quote expires.
-    pub fn validate(&self) -> Result<(), MarketError> {
-        if !self
-            .quote_response
-            .verify_signature(&self.quote_response.signer_key)
-            .map_err(|error| {
-                MarketError::signature_invalid(format!(
-                    "placement quote_response signature verification failed: {error}"
-                ))
-            })?
-        {
-            return Err(MarketError::signature_invalid(
-                "placement quote_response signature verification failed",
-            ));
-        }
-        self.quote_response.body.validate()?;
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "liability placement")?;
+        verify_signed_artifact(&self.quote_response, "placement quote_response", keys)?;
+        self.quote_response.body.validate(keys)?;
         let quote_request = &self.quote_response.body.quote_request.body;
         let quoted_terms = self
             .quote_response
@@ -134,21 +127,10 @@ impl LiabilityBoundCoverageArtifact {
     /// Fail closed on the bound-coverage shape: the embedded placement
     /// must verify, and the bound window and amounts must equal what the
     /// placement selected.
-    pub fn validate(&self) -> Result<(), MarketError> {
-        if !self
-            .placement
-            .verify_signature(&self.placement.signer_key)
-            .map_err(|error| {
-                MarketError::signature_invalid(format!(
-                    "bound coverage placement signature verification failed: {error}"
-                ))
-            })?
-        {
-            return Err(MarketError::signature_invalid(
-                "bound coverage placement signature verification failed",
-            ));
-        }
-        self.placement.body.validate()?;
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "liability bound coverage")?;
+        verify_signed_artifact(&self.placement, "bound coverage placement", keys)?;
+        self.placement.body.validate(keys)?;
         let quote_request = &self.placement.body.quote_response.body.quote_request.body;
         if self.policy_number.trim().is_empty() {
             return Err(MarketError::field_invalid(
@@ -249,39 +231,82 @@ pub struct LiabilityAutoBindDecisionArtifact {
     pub bound_coverage: Option<SignedLiabilityBoundCoverage>,
 }
 
+// Compare only after both paths through the decision have been verified.
+// A parent's canonical body includes the signatures on its children. Use
+// SignedBodyRef at the leaves and compare each enclosing signer and every
+// other field directly. This leaves the signed wire bodies intact.
+fn same_leaf<T: SignedExportPayload + Clone>(
+    left: &SignedExportEnvelope<T>,
+    right: &SignedExportEnvelope<T>,
+) -> Result<bool, MarketError> {
+    let reference = |artifact: &SignedExportEnvelope<T>| -> Result<SignedBodyRef, MarketError> {
+        artifact
+            .body_ref()
+            .map_err(|_| MarketError::signature_invalid("auto-bind statement reference failed"))
+    };
+    Ok(reference(left)? == reference(right)?)
+}
+
+// Exhaustive patterns force a choice for each new field: plain value or
+// independently signed child. The envelope type fixes the signing schema.
+macro_rules! compare_statement {
+    ($name:ident, $body:ident { $($field:ident,)+ } signed { $($child:ident => $compare:ident,)+ }) => {
+        fn $name(
+            left: &SignedExportEnvelope<$body>,
+            right: &SignedExportEnvelope<$body>,
+        ) -> Result<bool, MarketError> {
+            let $body { $($field,)+ $($child,)+ } = &left.body;
+            Ok(left.signer == right.signer
+                $(&& $field == &right.body.$field)+
+                $(&& $compare($child, &right.body.$child)?)+)
+        }
+    };
+}
+
+compare_statement!(same_risk_package, CreditProviderRiskPackage {
+    schema, generated_at, subject_key, filters, support_boundary, facility_report,
+    compliance_score, latest_facility, runtime_assurance, certification, recent_loss_history,
+    evidence_refs,
+} signed {
+    exposure => same_leaf,
+    scorecard => same_leaf,
+});
+
+compare_statement!(same_request, LiabilityQuoteRequestArtifact {
+    schema, quote_request_id, issued_at, provider_policy, requested_coverage_amount,
+    requested_effective_from, requested_effective_until, notes,
+} signed {
+    risk_package => same_risk_package,
+});
+
+compare_statement!(same_response, LiabilityQuoteResponseArtifact {
+    schema, quote_response_id, issued_at, provider_quote_ref, disposition,
+    supersedes_quote_response_id, quoted_terms, decline_reason,
+} signed {
+    quote_request => same_request,
+});
+
+compare_statement!(same_placement, LiabilityPlacementArtifact {
+    schema, placement_id, issued_at, selected_coverage_amount, selected_premium_amount,
+    effective_from, effective_until, placement_ref, notes,
+} signed {
+    quote_response => same_response,
+});
+
 impl LiabilityAutoBindDecisionArtifact {
     /// Fail closed on the decision shape: authority and quote response
     /// must verify, and the disposition fixes which of findings,
     /// placement, and bound_coverage must be present and cross-bound.
-    pub fn validate(&self) -> Result<(), MarketError> {
-        if !self
-            .authority
-            .verify_signature(&self.authority.signer_key)
-            .map_err(|error| {
-                MarketError::signature_invalid(format!(
-                    "auto-bind authority signature verification failed: {error}"
-                ))
-            })?
-        {
-            return Err(MarketError::signature_invalid(
-                "auto-bind authority signature verification failed",
-            ));
-        }
-        if !self
-            .quote_response
-            .verify_signature(&self.quote_response.signer_key)
-            .map_err(|error| {
-                MarketError::signature_invalid(format!(
-                    "auto-bind quote_response signature verification failed: {error}"
-                ))
-            })?
-        {
-            return Err(MarketError::signature_invalid(
-                "auto-bind quote_response signature verification failed",
-            ));
-        }
-        self.authority.body.validate()?;
-        self.quote_response.body.validate()?;
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(
+            &self.schema,
+            Self::SCHEMA_ID,
+            "liability auto-bind decision",
+        )?;
+        verify_signed_artifact(&self.authority, "auto-bind authority", keys)?;
+        verify_signed_artifact(&self.quote_response, "auto-bind quote_response", keys)?;
+        self.authority.body.validate(keys)?;
+        self.quote_response.body.validate(keys)?;
         if self.authority.body.quote_request.body.quote_request_id
             != self.quote_response.body.quote_request.body.quote_request_id
         {
@@ -296,6 +321,14 @@ impl LiabilityAutoBindDecisionArtifact {
                 "auto-bind authority provider_policy must match the quote response provider_policy",
             ));
         }
+        if !same_request(
+            &self.authority.body.quote_request,
+            &self.quote_response.body.quote_request,
+        )? {
+            return Err(MarketError::binding_mismatch(
+                "auto-bind authority and quote response must reference the same signed request",
+            ));
+        }
         match self.disposition {
             LiabilityAutoBindDisposition::AutoBound => {
                 let placement = self.placement.as_ref().ok_or_else(|| {
@@ -304,38 +337,16 @@ impl LiabilityAutoBindDecisionArtifact {
                 let bound_coverage = self.bound_coverage.as_ref().ok_or_else(|| {
                     MarketError::field_invalid("auto-bound decisions require bound_coverage")
                 })?;
-                if !placement
-                    .verify_signature(&placement.signer_key)
-                    .map_err(|error| {
-                        MarketError::signature_invalid(format!(
-                            "auto-bind placement signature verification failed: {error}"
-                        ))
-                    })?
-                {
-                    return Err(MarketError::signature_invalid(
-                        "auto-bind placement signature verification failed",
-                    ));
-                }
-                if !bound_coverage
-                    .verify_signature(&bound_coverage.signer_key)
-                    .map_err(|error| {
-                        MarketError::signature_invalid(format!(
-                            "auto-bind bound coverage signature verification failed: {error}"
-                        ))
-                    })?
-                {
-                    return Err(MarketError::signature_invalid(
-                        "auto-bind bound coverage signature verification failed",
-                    ));
-                }
-                placement.body.validate()?;
-                bound_coverage.body.validate()?;
-                if placement.body.quote_response.body != self.quote_response.body {
+                verify_signed_artifact(placement, "auto-bind placement", keys)?;
+                verify_signed_artifact(bound_coverage, "auto-bind bound coverage", keys)?;
+                placement.body.validate(keys)?;
+                bound_coverage.body.validate(keys)?;
+                if !same_response(&placement.body.quote_response, &self.quote_response)? {
                     return Err(MarketError::binding_mismatch(
                         "auto-bind placement quote_response must match the decision quote_response",
                     ));
                 }
-                if bound_coverage.body.placement.body != placement.body {
+                if !same_placement(&bound_coverage.body.placement, placement)? {
                     return Err(MarketError::binding_mismatch(
                         "auto-bind bound coverage placement must match the decision placement",
                     ));

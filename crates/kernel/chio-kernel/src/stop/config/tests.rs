@@ -163,7 +163,7 @@ fn principal_ids_are_domain_separated_key_digests() {
         .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
     assert_ne!(
         principal.as_str(),
-        chio_core_types::sha256_hex(key(11).public_key().to_hex().as_bytes())
+        chio_core_types::sha256_hex(key(11).public_key().id().to_hex().as_bytes())
     );
     assert_ne!(
         principal,

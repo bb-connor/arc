@@ -2,6 +2,11 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use chio_core::{AuthorityRole, KeyId, Keypair, RoleSigner};
+use chio_manifest::{
+    RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolManifest, VerifiedManifestRegistry,
+    TOOL_MANIFEST_SCHEMA,
+};
 use chio_ollama_tools_adapter::{
     transport, OllamaAdapter, OllamaAdapterConfig, OLLAMA_API_VERSION,
 };
@@ -31,18 +36,61 @@ fn stream_bytes() -> Result<Vec<u8>, ProviderError> {
     Ok(ndjson)
 }
 
-fn cold_adapter() -> OllamaAdapter {
-    let config = OllamaAdapterConfig::new(
+fn latency_config(signer: KeyId) -> OllamaAdapterConfig {
+    OllamaAdapterConfig::new(
         "ollama-latency",
         "Ollama Latency",
         "0.1.0",
-        "deadbeef",
+        signer,
         "local_chio_latency",
-    );
-    OllamaAdapter::new(
-        config,
-        Arc::new(transport::MockTransport::new("mock://ollama")),
     )
+}
+
+fn latency_registry() -> Result<(KeyId, VerifiedManifestRegistry), ProviderError> {
+    let key = Keypair::from_seed(&[85; 32]);
+    let registered_key = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
+    let config = latency_config(registered_key.id());
+    let manifest = ToolManifest {
+        schema: TOOL_MANIFEST_SCHEMA.into(),
+        server_id: config.server_id.clone(),
+        name: config.server_name,
+        description: None,
+        version: config.server_version,
+        tools: vec![ToolDefinition {
+            name: "lookup_policy".into(),
+            description: "Look up a policy".into(),
+            input_schema: json!({"type": "object"}),
+            output_schema: None,
+            pricing: None,
+            annotations: ToolAnnotations {
+                read_only: true,
+                destructive: false,
+                idempotent: false,
+                requires_approval: false,
+            },
+            latency_hint: None,
+            flow: None,
+        }],
+        server_tools: Vec::new(),
+        required_permissions: None,
+        signer: config.signer,
+    };
+    let signed = chio_manifest::sign_manifest(&manifest, &signer).map_err(|error| {
+        ProviderError::Malformed(format!("Ollama latency manifest signing failed: {error}"))
+    })?;
+    let mut registry = VerifiedManifestRegistry::default();
+    registry
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered_key,
+            RuntimeToolTopology::remote(),
+        )
+        .map_err(|error| {
+            ProviderError::Malformed(format!("Ollama latency manifest admission failed: {error}"))
+        })?;
+    Ok((config.signer, registry))
 }
 
 fn allow_verdict() -> VerdictResult {
@@ -52,8 +100,20 @@ fn allow_verdict() -> VerdictResult {
     }
 }
 
-fn run_cold_verdict_path() -> Result<(), ProviderError> {
-    let adapter = cold_adapter();
+fn run_cold_verdict_path(
+    signer: KeyId,
+    registry: &VerifiedManifestRegistry,
+) -> Result<(), ProviderError> {
+    let adapter = OllamaAdapter::new_with_registry(
+        latency_config(signer),
+        Arc::new(transport::MockTransport::new("mock://ollama")),
+        registry,
+    )
+    .map_err(|error| {
+        ProviderError::Malformed(format!(
+            "Ollama latency adapter construction failed: {error}"
+        ))
+    })?;
     let stream = stream_bytes()?;
     let gated = adapter.gate_sse_stream(&stream, |invocation| {
         black_box(invocation);
@@ -77,10 +137,12 @@ fn run_cold_verdict_path() -> Result<(), ProviderError> {
 }
 
 fn measure_p99() -> Result<Duration, ProviderError> {
+    // Sign and admit once. Each timed sample still constructs a fresh adapter.
+    let (signer, registry) = latency_registry()?;
     let mut samples = Vec::with_capacity(P99_SAMPLE_COUNT);
     for _ in 0..P99_SAMPLE_COUNT {
         let started = Instant::now();
-        run_cold_verdict_path()?;
+        run_cold_verdict_path(signer, &registry)?;
         samples.push(started.elapsed());
     }
     samples.sort_unstable();

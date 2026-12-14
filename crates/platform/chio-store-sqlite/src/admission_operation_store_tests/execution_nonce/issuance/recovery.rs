@@ -13,6 +13,7 @@ fn live_issuance_does_not_occupy_a_recovery_page() -> TestResult {
         "later-recovery-work",
         "later-capability",
     );
+    fixture.originals.enroll(&later)?;
     store.begin(&later, &fixture.fixture.fence, now_ms())?;
     assert_eq!(store.list_recoverable(now_ms(), 1)?, vec![later.clone()]);
     let expires = u64::try_from(fixture.reservation.signed_nonce().expires_at())? * 1_000;

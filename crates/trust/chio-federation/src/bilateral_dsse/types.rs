@@ -51,39 +51,6 @@ pub const VALID_CROSS_ORG_VISIBILITY: &[&str] = &["private", "treaty_only", "fed
 // Public types
 // ---------------------------------------------------------------------------
 
-/// SHA-256 fingerprint of a kernel's passport public key (hex, lowercase),
-/// used as the DSSE `keyid` and as the `tool_server_*`
-/// `passport_key_fingerprint` in this signature-slice profile.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Keyid(pub String);
-
-impl Keyid {
-    /// Compute the DSSE keyid for the given public key.
-    ///
-    /// Hash the raw public-key bytes. Hashing the hex string instead
-    /// would produce a different fingerprint than peers that follow
-    /// the raw-key convention, causing cross-implementation envelopes
-    /// to be rejected.
-    #[must_use]
-    pub fn from_public_key(public_key: &PublicKey) -> Self {
-        let mut hasher = Sha256::new();
-        match public_key.ed25519_bytes() {
-            Ok(bytes) => {
-                hasher.update(bytes);
-            }
-            Err(_) => {
-                hasher.update(public_key.to_hex().as_bytes());
-            }
-        }
-        Self(hex::encode(hasher.finalize()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
 /// In-toto Statement `subject` entry: the receipt body that the bilateral
 /// co-signature attests. The digest is the SHA-256 of the canonical-JSON
 /// encoding of the receipt body, hex-lowercase per spec §7 step 7.
@@ -111,9 +78,8 @@ pub struct SubjectDigest {
 pub struct KernelIdentity {
     /// `did:chio` identifier of the participating kernel.
     pub kernel_id: String,
-    /// SHA-256 of the kernel's passport public key (hex-lowercase).
-    pub passport_key_fingerprint: Keyid,
-    pub alg: String,
+    /// Key ID of the kernel's independently pinned ExemptDsse public key.
+    pub passport_key_fingerprint: KeyId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -293,11 +259,10 @@ impl DsseStatement {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DsseSignature {
-    /// SHA-256 fingerprint of the corresponding kernel's passport public
-    /// key (hex-lowercase). MUST equal the `passport_key_fingerprint` of
+    /// The ExemptDsse key ID must equal the `passport_key_fingerprint` of
     /// the matching `tool_server_*` in the predicate.
-    pub keyid: String,
-    /// Base64 (RFC 4648 standard alphabet) of the Ed25519 signature over
+    pub keyid: KeyId,
+    /// Base64 (RFC 4648 standard alphabet) of the ML-DSA-87 signature over
     /// the DSSE PAE bytes.
     pub sig: String,
 }

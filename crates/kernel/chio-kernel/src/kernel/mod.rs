@@ -26,6 +26,7 @@ mod admission_cleanup;
 mod admission_coordinator;
 mod admission_terminal_receipt;
 mod approval_cleanup;
+pub(crate) mod authorities;
 mod client_denial;
 mod credential_reservation;
 mod effect_obligation;
@@ -34,6 +35,7 @@ mod error;
 mod guard_invocation_attempt;
 pub(crate) use guard_invocation_attempt::GuardInvocationAttempt;
 mod kernel_drop_guard;
+pub(crate) mod key_resolver;
 mod nested_flow_bridge;
 use nested_flow_bridge::SessionNestedFlowBridge;
 mod kernel_scopes;
@@ -46,7 +48,6 @@ use receipt_identity::{IdentityDisposition, RefusalReceiptMetadata};
 mod rejection_metadata;
 mod security_dispatch;
 mod security_runtime;
-mod signing_authority;
 mod threshold_issuance;
 mod verified_treaty;
 
@@ -70,8 +71,10 @@ pub use active_response_committed_recovery::{
     DispatchCommittedActiveResponseResume, PreDispatchActiveResponseReconstruction,
 };
 pub use active_response_coordinator::{
-    ActiveResponseAdmissionRequest, AutomaticActiveResponsePermit,
-    GovernedActiveResponseReservation, PreparedActiveResponseAdmission,
+    ActiveResponseAdmissionRequest, AutomaticActiveResponsePermit, FreshActiveResponseCommit,
+    FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
+    GovernedActiveResponseReservation, OriginalActiveResponseAuthority,
+    PreparedActiveResponseAdmission,
 };
 pub(crate) use active_response_executor::ActiveResponseExecutionRequestParts;
 pub use active_response_executor::{
@@ -97,9 +100,11 @@ pub use error::{
     HotPathStage, KernelError, OverloadResource, ReceiptDeliveryStep, ReplayClockDirection,
     SettlementRuntimeConfigError, StructuredErrorReport, ToolRefusal,
 };
-pub use evaluation::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
+pub use evaluation::{
+    CallerExecutionReport, CallerStartCredentials, CallerStartResponse, OriginalEvaluationAuthority,
+};
 pub use kernel_struct::{
-    ChioKernel, HotPathDeadlineConfig, HybridSigningConfig, KernelConfig, MemoryBudgetConfig,
+    ChioKernel, HotPathDeadlineConfig, KernelConfig, MemoryBudgetConfig,
     DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_SIZE_BYTES, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES, DEFAULT_RECEIPT_APPEND_BUDGET_MS,
     DEFAULT_RECEIPT_WRITER_POLL_MS, DEFAULT_RECEIPT_WRITER_STALL_MS, DEFAULT_RETENTION_DAYS,
@@ -122,7 +127,8 @@ pub use admission_coordinator::NativeSecurityEgressCheckpointHook;
 pub use admission_coordinator::NativeSecurityOutputJoinAuthority;
 pub use admission_coordinator::{
     AcquiredNativeSecurityEgress, DurableFinalizationCutpoint, NativeSecurityFlowJoinAuthority,
-    NativeSecurityNoncePreflightJoinAuthority, PreparedNativeSecurityEgress,
+    NativeSecurityNoncePreflightJoinAuthority, OriginalCallerReconciliation,
+    OriginalToolRecoveries, OriginalToolRecovery, PreparedNativeSecurityEgress,
     RuntimeParticipantClaimAuthority,
 };
 #[cfg(feature = "admission-test-support")]
@@ -142,9 +148,7 @@ pub(crate) use kernel_scopes::{
     ReceiptFederationAdmission, ScopedKernelReceiptFederationAdmission,
     ScopedKernelReceiptSessionAnchor, ScopedKernelReceiptTenantId,
 };
-pub(crate) use kernel_struct::{
-    capability_crypto_floor, receipt_crypto_floor, ReservedSiblingShare, RestartReservedHoldGate,
-};
+pub(crate) use kernel_struct::{ReservedSiblingShare, RestartReservedHoldGate};
 
 pub type AgentId = String;
 
@@ -641,16 +645,8 @@ pub(crate) struct ReceiptContent {
     pub(crate) canonical_content: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct ValidatedGovernedCallChainProof {
-    upstream_proof: Option<chio_core::capability::governance::GovernedUpstreamCallChainProof>,
-    continuation_token_id: Option<String>,
-    session_anchor_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct ValidatedGovernedAdmission {
-    call_chain_proof: Option<ValidatedGovernedCallChainProof>,
     verified_runtime_attestation: Option<VerifiedRuntimeAttestationRecord>,
     verified_payee_binding: Option<VerifiedGovernedPayeeBinding>,
     approval_reservation: Option<VerifiedApprovalReservation>,
@@ -661,12 +657,14 @@ pub(crate) struct VerifiedApprovalReservation {
     pub(crate) threshold_proposal_hash: String,
     pub(crate) approval_set_hash: String,
     pub(crate) threshold_replay: Option<ThresholdApprovalReplayReservationV1>,
+    proof: governed_validation::AdmittedApprovalProof,
 }
 
 #[derive(Debug)]
 pub(crate) struct VerifiedThresholdApprovalSet {
     pub(crate) body: chio_core::capability::governance::ApprovalSetBody,
     pub(crate) replay: ThresholdApprovalReplayReservationV1,
+    authority: governed_validation::VerifiedApprovalAuthority,
 }
 
 pub(crate) fn run_payment_adapter_operation<T>(
@@ -736,6 +734,7 @@ impl BudgetAdmissionOutcome {
 }
 
 pub(crate) struct GovernedValidationContext<'a> {
+    snapshot: &'a authorities::KernelAuthoritySnapshot,
     parent_context: Option<&'a OperationContext>,
     now: u64,
 }
@@ -810,59 +809,47 @@ impl VerifiedGovernedPayeeBinding {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub(crate) enum LocalReceiptArtifact {
     Tool(Box<chio_core::receipt::body::ChioReceipt>),
     Child(Box<chio_core::receipt::lineage::ChildRequestReceipt>),
 }
 
+#[cfg(test)]
 impl LocalReceiptArtifact {
-    /// `trusted` holds this kernel's receipt signer and its trusted issuer
-    /// keys; a parent signed under any other key is refused before its
-    /// signature is checked.
-    fn verify_signature_with_floor(
+    /// Parent receipts may use an independently installed historical Receipt
+    /// key. A carried child key identifies which pin to check.
+    fn verify_signature(
         &self,
-        trusted: &[chio_core::PublicKey],
-        floor: chio_core::receipt::crypto_floor::ReceiptCryptoFloor,
+        snapshot: &authorities::KernelAuthoritySnapshot,
     ) -> Result<bool, KernelError> {
+        use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
+
         let signer = match self {
-            Self::Tool(receipt) => &receipt.kernel_key,
-            Self::Child(receipt) => &receipt.kernel_key,
+            Self::Tool(receipt) => receipt.signer,
+            Self::Child(receipt) => receipt.kernel_key.id(),
         };
-        let Some(trusted_signer) = trusted.iter().find(|key| *key == signer) else {
+        let Some(trusted_signer) = snapshot
+            .resolve(AuthorityRole::Receipt, &signer)
+            .filter(|key| key.id() == signer)
+        else {
             return Err(KernelError::GovernedTransactionDenied(
                 "governed call_chain parent receipt signer is not trusted".to_string(),
             ));
         };
         match self {
-            Self::Tool(receipt) => receipt
-                .verify_signature_with_floor(trusted_signer, floor)
-                .map_err(|error| {
-                    KernelError::GovernedTransactionDenied(format!(
-                        "governed call_chain parent receipt failed signature verification: {error}"
-                    ))
-                }),
-            Self::Child(receipt) => receipt
-                .verify_signature_with_floor(trusted_signer, floor)
-                .map_err(|error| {
-                    KernelError::GovernedTransactionDenied(format!(
-                        "governed call_chain parent receipt failed signature verification: {error}"
-                    ))
-                }),
+            Self::Tool(receipt) => receipt.verify_signature(&trusted_signer).map_err(|error| {
+                KernelError::GovernedTransactionDenied(format!(
+                    "governed call_chain parent receipt failed signature verification: {error}"
+                ))
+            }),
+            Self::Child(receipt) => receipt.verify_signature(&trusted_signer).map_err(|error| {
+                KernelError::GovernedTransactionDenied(format!(
+                    "governed call_chain parent receipt failed signature verification: {error}"
+                ))
+            }),
         }
-    }
-
-    fn artifact_hash(&self) -> Result<String, KernelError> {
-        let canonical = match self {
-            Self::Tool(receipt) => canonical_json_bytes(receipt),
-            Self::Child(receipt) => canonical_json_bytes(receipt),
-        }
-        .map_err(|error| {
-            KernelError::GovernedTransactionDenied(format!(
-                "failed to hash governed call_chain parent receipt: {error}"
-            ))
-        })?;
-        Ok(sha256_hex(&canonical))
     }
 }
 
@@ -1635,6 +1622,9 @@ fn tool_grant_covers_target(grant: &ToolGrant, server_id: &str, tool_name: &str)
 pub(crate) struct ReceiptParams<'a> {
     request_id: Option<&'a str>,
     capability_id: &'a str,
+    /// Derived only from authenticated admission. An unauthenticated
+    /// observation has no subject, even if the request names one.
+    subject: Option<chio_core_types::crypto::KeyId>,
     tool_name: &'a str,
     server_id: &'a str,
     decision: Decision,
@@ -1704,8 +1694,6 @@ mod market_disabled;
 #[cfg(feature = "finding-market")]
 #[path = "purchase_gate.rs"]
 mod purchase_gate;
-#[cfg(all(test, feature = "finding-market"))]
-pub(crate) use purchase_gate::validate_finding_pool_receipt_authority;
 #[cfg(feature = "finding-market")]
 mod recovery_gate;
 mod responses;
@@ -1737,6 +1725,8 @@ mod receipt_writer_watchdog;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::settlement_test_config;
 
 #[cfg(feature = "admission-test-support")]
 pub use active_response_executor::test_support as active_response_test_support;

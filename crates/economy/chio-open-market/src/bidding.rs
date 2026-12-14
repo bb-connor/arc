@@ -1,11 +1,12 @@
 //! Capability marketplace bid/ask protocol.
 //!
 //! A [`BidRequest`] is an agent's signed offer to purchase a time-bounded
-//! capability under a published listing. The provider resolves the listing
-//! via [`chio_listing::search`], applies the discovered pricing hint, mints
+//! capability under a published listing. The provider authenticates the
+//! [`Listing`] and pricing hint under the same pinned Subject key, mints
 //! a scoped [`CapabilityToken`], and returns an [`AskResponse`] binding the
-//! ask to a signed quote. [`accept`] signs acceptance against a pre-verified
-//! funds reservation so settlement can verify the canonical bid/ask pair.
+//! ask to a signed quote. [`accept`] verifies the submitted evidence and
+//! refuses to sign until the protocol can bind the ask independently of
+//! the token signature and supply the required purchase authorizations.
 //!
 //! Every step is fail-closed:
 //!
@@ -14,20 +15,18 @@
 //! - A listing whose pricing hint is stale (past `expires_at`) refuses to
 //!   mint.
 //! - A listing whose freshness window has elapsed refuses to mint.
-//! - A bid above the provider's advertised ceiling is clamped
-//!   (fail-closed: we reject rather than silently quote a lower cap).
+//! - A bid below the provider's advertised price is rejected.
 
 use serde::{Deserialize, Serialize};
 
+use crate::authority::enrolled_key;
 use crate::capability::{
     scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use crate::crypto::{sha256_hex, Keypair, PublicKey};
-use crate::listing::{
-    canonical_json_bytes, normalize_namespace, provider_signing_key, GenericListingStatus, Listing,
-};
-use crate::receipt::lineage::SignedExportEnvelope;
+use crate::crypto::{AuthorityRole, KeyId, KeySet, RoleKeyResolver, RoleSigner, Signer};
+use crate::listing::{normalize_namespace, GenericListingStatus, Listing};
+use crate::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 
 /// Schema for bid requests that the marketplace signs canonically.
 pub const BID_REQUEST_SCHEMA: &str = "chio.marketplace.bid-request.v1";
@@ -75,10 +74,27 @@ pub enum BiddingError {
     TotalCostOverflow,
     #[error("listing, pricing, or issuer authority is not bound to the provider")]
     AuthorityMismatch,
+    #[error("the required signer is unavailable for its role")]
+    UnresolvedSigner,
+    #[error("the signing credential has the wrong role")]
+    SigningRoleMismatch,
+    #[error("ask response signature is not verifiable")]
+    AskSignatureInvalid,
+    #[error("the current purchase evidence cannot establish ask identity, status and consent")]
+    PurchaseEvidenceUnavailable,
     #[error("capability token offer signature is not verifiable")]
     TokenSignatureInvalid,
     #[error("funds reservation receipt is invalid for the accepted bid")]
     ReservationReceiptInvalid,
+}
+
+fn verification_error(error: chio_core_types::Error, invalid: BiddingError) -> BiddingError {
+    match error {
+        chio_core_types::Error::UnresolvedSigner { .. } => BiddingError::UnresolvedSigner,
+        chio_core_types::Error::SignerKeyMismatch => BiddingError::AuthorityMismatch,
+        chio_core_types::Error::RoleRefusedSchema { .. } => BiddingError::SigningRoleMismatch,
+        _ => invalid,
+    }
 }
 
 fn invalid_request(message: impl Into<String>) -> BiddingError {
@@ -99,7 +115,7 @@ fn validate_required_field(value: &str, field: &str) -> Result<(), BiddingError>
 
 /// A bid request issued by an agent.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BidRequest {
     pub schema: String,
     pub agent_id: String,
@@ -146,7 +162,7 @@ impl BidRequest {
 
 /// Requested scope narrowing for the minted capability token.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RequestedScope {
     pub server_id: String,
     pub tool_name: String,
@@ -172,13 +188,13 @@ pub type SignedBidRequest = SignedExportEnvelope<BidRequest>;
 
 /// The provider's signed response quoting a price and minting a token.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AskResponse {
     pub schema: String,
     pub listing_id: String,
     pub agent_id: String,
-    /// Canonicalized SHA-256 digest of the originating [`BidRequest`].
-    pub bid_digest: String,
+    /// Verified buyer and originating [`BidRequest`] body, excluding signature bytes.
+    pub bid_digest: SignedBodyRef,
     pub quoted_price: MonetaryAmount,
     /// Minted capability token bound to the agent subject with the
     /// provider's issuer key.
@@ -191,13 +207,13 @@ pub type SignedAskResponse = SignedExportEnvelope<AskResponse>;
 
 /// Settlement acceptance record.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AcceptedBid {
     pub schema: String,
     pub listing_id: String,
     pub agent_id: String,
-    pub bid_digest: String,
-    /// Digest of the signed [`AskResponse`] being accepted.
+    pub bid_digest: SignedBodyRef,
+    /// Retained v1 field. This cannot establish a signature-independent ask identity.
     pub ask_digest: String,
     /// The receipt identifier issued by the kernel when the agent's funds
     /// were reserved for this ask.
@@ -205,7 +221,7 @@ pub struct AcceptedBid {
     pub quoted_price: MonetaryAmount,
     pub accepted_at: u64,
     pub token_id: String,
-    pub token_subject: PublicKey,
+    pub token_subject: KeyId,
     pub token_expires_at: u64,
 }
 
@@ -215,7 +231,7 @@ pub type SignedAcceptedBid = SignedExportEnvelope<AcceptedBid>;
 ///
 /// The open-market crate deliberately does not depend on a receipt store.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReservationReceipt {
     pub schema: String,
     pub receipt_id: String,
@@ -252,49 +268,100 @@ impl ReservationReceipt {
 
 pub type SignedReservationReceipt = SignedExportEnvelope<ReservationReceipt>;
 
-/// Verified funds reservation witness accepted by the market.
-///
-/// Construct this through [`VerifiedReservationReceipt::from_signed`] after
-/// the caller has selected the expected settlement reservation authority.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Authenticates the reservation statement under the separately pinned
+/// FindingPool key. This witness alone establishes neither current status
+/// nor the buyer's acceptance or the payer's debit authorization.
+#[derive(Debug, PartialEq, Eq)]
 pub struct VerifiedReservationReceipt {
-    receipt_id: String,
-    agent_id: String,
-    listing_id: String,
-    ask_digest: String,
-    reserved_amount: MonetaryAmount,
+    signer: KeyId,
+    body: ReservationReceipt,
 }
 
 impl VerifiedReservationReceipt {
     pub fn from_signed(
         receipt: &SignedReservationReceipt,
-        expected_reservation_authority: &PublicKey,
+        expected_reservation_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Self, BiddingError> {
-        receipt.body.validate()?;
-        if &receipt.signer_key != expected_reservation_authority {
+        if &receipt.signer != expected_reservation_authority {
             return Err(BiddingError::ReservationReceiptInvalid);
         }
-        match receipt.verify_signature(expected_reservation_authority) {
-            Ok(true) => {}
-            _ => return Err(BiddingError::ReservationReceiptInvalid),
-        }
+        let verified = receipt
+            .clone()
+            .verify(keys)
+            .map_err(|error| verification_error(error, BiddingError::ReservationReceiptInvalid))?;
+        verified.body().validate()?;
         Ok(Self {
-            receipt_id: receipt.body.receipt_id.clone(),
-            agent_id: receipt.body.agent_id.clone(),
-            listing_id: receipt.body.listing_id.clone(),
-            ask_digest: receipt.body.ask_digest.clone(),
-            reserved_amount: receipt.body.reserved_amount.clone(),
+            signer: *verified.signer(),
+            body: verified.into_body(),
         })
     }
 
     #[must_use]
+    pub fn signer(&self) -> &KeyId {
+        &self.signer
+    }
+
+    #[must_use]
+    pub fn body(&self) -> &ReservationReceipt {
+        &self.body
+    }
+
+    #[must_use]
     pub fn receipt_id(&self) -> &str {
-        &self.receipt_id
+        &self.body.receipt_id
     }
 
     #[must_use]
     pub fn reserved_amount(&self) -> &MonetaryAmount {
-        &self.reserved_amount
+        &self.body.reserved_amount
+    }
+}
+
+/// Trusted host policy designating which Capability key may issue offers
+/// for a seller's Subject identity. Supply this independently of the ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SellerCapabilityBinding {
+    pub seller: KeyId,
+    pub issuer: KeyId,
+}
+
+impl SellerCapabilityBinding {
+    /// The Subject must be the authenticated finding issuer or the
+    /// delegate named in its verified seller authorization.
+    pub fn verify_for_finding(
+        &self,
+        finding_issuer: &KeyId,
+        authorized_seller: &KeyId,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<(), BiddingError> {
+        if &self.issuer == finding_issuer || &self.issuer == authorized_seller {
+            return Err(BiddingError::AuthorityMismatch);
+        }
+        let expected = if &self.seller == finding_issuer {
+            finding_issuer
+        } else {
+            authorized_seller
+        };
+        self.verify(expected, keys)
+    }
+
+    pub fn verify(
+        &self,
+        expected_seller: &KeyId,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<(), BiddingError> {
+        if &self.seller != expected_seller || self.seller == self.issuer {
+            return Err(BiddingError::AuthorityMismatch);
+        }
+        for (role, id) in [
+            (AuthorityRole::Subject, self.seller),
+            (AuthorityRole::Capability, self.issuer),
+        ] {
+            enrolled_key(keys, role, &id)
+                .map_err(|error| verification_error(error, BiddingError::AuthorityMismatch))?;
+        }
+        Ok(())
     }
 }
 
@@ -304,11 +371,16 @@ pub struct BidMintContext<'a> {
     /// The listing (plus pricing hint, publisher, freshness) the provider
     /// is offering.
     pub listing: &'a Listing,
-    /// Issuer key used to sign the minted [`CapabilityToken`] as well as
-    /// the enclosing [`SignedAskResponse`].
-    pub issuer_keypair: &'a Keypair,
-    /// The agent's subject key the token will bind to.
-    pub agent_subject: PublicKey,
+    /// Seller's designated Capability signer for both the token and the ask.
+    pub issuer: &'a RoleSigner,
+    /// Independently authorized seller Capability identity.
+    pub issuer_id: KeyId,
+    /// Authorized Subject signer for both listing and pricing.
+    pub listing_signer: KeyId,
+    /// Authenticated buyer Subject identity.
+    pub agent_subject: KeyId,
+    /// Untrusted key material for the buyer and listing Subject pins.
+    pub side_keys: &'a KeySet,
     /// Opaque, unique token id (the caller supplies UUIDv7-style ids).
     pub token_id: String,
     /// Unix seconds when the provider evaluates the bid. Used as the
@@ -330,104 +402,120 @@ pub fn bid(
     request: &SignedBidRequest,
     context: BidMintContext<'_>,
 ) -> Result<SignedAskResponse, BiddingError> {
-    request.body.validate()?;
-    if request.signer_key != context.agent_subject {
+    if request.signer != context.agent_subject {
         return Err(BiddingError::BidSignerNotAgentSubject);
     }
-    match request.verify_signature(&context.agent_subject) {
-        Ok(true) => {}
-        _ => return Err(BiddingError::BidSignatureInvalid),
+    let verified_bid = request
+        .clone()
+        .verify_as(&context.agent_subject, context.side_keys)
+        .map_err(|error| verification_error(error, BiddingError::BidSignatureInvalid))?;
+    let request = verified_bid.body();
+    request.validate()?;
+    if context.now < request.issued_at {
+        return Err(BiddingError::WindowOutOfBounds);
     }
+    let bid_digest = verified_bid.body_ref();
     let listing = context.listing;
-
-    // Fail-closed: verify the underlying artifacts haven't been tampered.
-    match listing
+    let verified_listing = listing
         .listing
-        .verify_signature(&listing.listing.signer_key)
-    {
-        Ok(true) => {}
-        _ => return Err(BiddingError::ListingSignatureInvalid),
-    }
-    match listing
+        .clone()
+        .verify_as(&context.listing_signer, context.side_keys)
+        .map_err(|error| verification_error(error, BiddingError::ListingSignatureInvalid))?;
+    let verified_hint = listing
         .pricing
-        .verify_signature(&listing.pricing.signer_key)
-    {
-        Ok(true) => {}
-        _ => return Err(BiddingError::PricingSignatureInvalid),
-    }
+        .clone()
+        .verify_as(&context.listing_signer, context.side_keys)
+        .map_err(|error| verification_error(error, BiddingError::PricingSignatureInvalid))?;
+    let artifact = verified_listing.body();
+    let hint = verified_hint.body();
+    artifact.validate().map_err(invalid_request)?;
+    hint.validate().map_err(invalid_request)?;
+    listing.freshness.validate().map_err(invalid_request)?;
 
     // Identity checks: bid must reference this listing.
-    if listing.listing_id() != request.body.listing_id {
+    if artifact.listing_id != request.listing_id {
         return Err(BiddingError::ListingMismatch);
     }
-    if listing.pricing.body.listing_id != listing.listing_id() {
+    if hint.listing_id != artifact.listing_id {
         return Err(BiddingError::ListingMismatch);
     }
-    if normalize_namespace(&listing.pricing.body.namespace)
-        != normalize_namespace(&listing.listing.body.namespace)
-    {
+    if normalize_namespace(&hint.namespace) != normalize_namespace(&artifact.namespace) {
         return Err(BiddingError::ListingMismatch);
     }
-    if listing.pricing.body.provider_operator_id != listing.publisher.operator_id
-        || listing.pricing.body.provider_operator_id
-            != listing.listing.body.namespace_ownership.owner_id
-        || listing.pricing.signer_key != listing.listing.body.namespace_ownership.signer_public_key
-        || listing.listing.signer_key != listing.listing.body.namespace_ownership.signer_public_key
+    if hint.provider_operator_id != listing.publisher.operator_id
+        || hint.provider_operator_id != artifact.namespace_ownership.owner_id
+        || context.listing_signer != artifact.namespace_ownership.signer
+        || context.issuer_id == context.listing_signer
+        || context.issuer_id == context.agent_subject
     {
         return Err(BiddingError::AuthorityMismatch);
     }
-    if context.issuer_keypair.public_key() != *provider_signing_key(listing) {
+    if context.issuer.role() != AuthorityRole::Capability {
+        return Err(BiddingError::SigningRoleMismatch);
+    }
+    let issuer = context
+        .issuer
+        .public_key()
+        .map_err(|_| BiddingError::UnresolvedSigner)?;
+    if issuer.id() != context.issuer_id {
         return Err(BiddingError::AuthorityMismatch);
     }
 
     // Fail-closed: revoked/retired/suspended listings can never be minted.
-    if !matches!(listing.listing.body.status, GenericListingStatus::Active) {
+    if !matches!(artifact.status, GenericListingStatus::Active) {
         return Err(BiddingError::ListingNotActive);
     }
-    if !listing.is_admissible_at(context.now) {
+    if !listing.is_admissible_at(context.now)
+        || context.now < artifact.published_at
+        || artifact.expires_at.is_some_and(|end| context.now >= end)
+        || context.now < listing.freshness.generated_at
+        || context.now > listing.freshness.valid_until
+        || context.now.saturating_sub(listing.freshness.generated_at)
+            > listing.freshness.max_age_secs
+    {
         // Decide which fail-closed reason applies so callers can discriminate.
-        if !listing.pricing.body.is_live_at(context.now) {
+        if !hint.is_live_at(context.now) {
             return Err(BiddingError::PricingExpired);
         }
         return Err(BiddingError::ListingStale);
     }
 
-    let advertised_price = &listing.pricing.body.price_per_call;
-    if advertised_price.currency != request.body.max_price_per_call.currency {
+    let advertised_price = &hint.price_per_call;
+    if advertised_price.currency != request.max_price_per_call.currency {
         return Err(BiddingError::CurrencyMismatch);
     }
-    if request.body.max_price_per_call.units < advertised_price.units {
+    if request.max_price_per_call.units < advertised_price.units {
         return Err(BiddingError::BidCeilingTooLow);
     }
     if !capability_scope_covers(
-        &request.body.requested_scope.capability_scope_prefix,
-        &listing.pricing.body.capability_scope,
+        &request.requested_scope.capability_scope_prefix,
+        &hint.capability_scope,
     ) {
         return Err(BiddingError::ScopeOutsideListing);
     }
-    if request.body.requested_scope.server_id != listing.listing.body.subject.actor_id {
+    if request.requested_scope.server_id != artifact.subject.actor_id {
         return Err(BiddingError::ScopeOutsideListing);
     }
 
     let issued_at = context.now;
     let expires_at = issued_at
-        .checked_add(request.body.window_seconds)
+        .checked_add(request.window_seconds)
         .ok_or(BiddingError::WindowOutOfBounds)?;
 
     // Mint a scoped capability token.
     let token_body = CapabilityTokenBody {
-        id: context.token_id.clone(),
-        issuer: context.issuer_keypair.public_key(),
-        subject: context.agent_subject.clone(),
+        id: context.token_id,
+        issuer: context.issuer_id,
+        subject: context.agent_subject,
         scope: ChioScope {
             grants: vec![ToolGrant {
-                server_id: listing.listing.body.subject.actor_id.clone(),
-                tool_name: request.body.requested_scope.tool_name.clone(),
+                server_id: artifact.subject.actor_id.clone(),
+                tool_name: request.requested_scope.tool_name.clone(),
                 operations: vec![Operation::Invoke],
-                constraints: context.grant_constraints.clone(),
-                max_invocations: request.body.requested_scope.max_invocations,
+                constraints: context.grant_constraints,
+                max_invocations: request.requested_scope.max_invocations,
                 max_cost_per_invocation: Some(advertised_price.clone()),
-                max_total_cost: match request.body.requested_scope.max_invocations {
+                max_total_cost: match request.requested_scope.max_invocations {
                     Some(count) => Some(MonetaryAmount {
                         units: advertised_price
                             .units
@@ -447,97 +535,101 @@ pub fn bid(
         delegation_chain: Vec::new(),
         aggregate_invocation_budget: None,
     };
-    let token = CapabilityToken::sign(token_body, context.issuer_keypair)
-        .map_err(|error| invalid_request(error.to_string()))?;
-
-    let bid_digest = canonical_digest(&request.body)?;
+    let token = CapabilityToken::sign(token_body, context.issuer)
+        .map_err(|error| verification_error(error, BiddingError::TokenSignatureInvalid))?;
+    if token.issuer != context.issuer_id {
+        return Err(BiddingError::AuthorityMismatch);
+    }
 
     let ask = AskResponse {
         schema: ASK_RESPONSE_SCHEMA.to_string(),
-        listing_id: listing.listing_id().to_string(),
-        agent_id: request.body.agent_id.clone(),
+        listing_id: artifact.listing_id.clone(),
+        agent_id: request.agent_id.clone(),
         bid_digest,
         quoted_price: advertised_price.clone(),
         token_offer: token,
         issued_at,
         expires_at,
     };
-    SignedAskResponse::sign(ask, context.issuer_keypair)
-        .map_err(|error| invalid_request(error.to_string()))
+    let signed = SignedAskResponse::sign(ask, context.issuer)
+        .map_err(|error| verification_error(error, BiddingError::AskSignatureInvalid))?;
+    // A rotating backend may report a new key between token and ask.
+    if signed.signer != context.issuer_id {
+        return Err(BiddingError::AuthorityMismatch);
+    }
+    Ok(signed)
 }
 
-/// Record signed bid acceptance against a verified settlement reservation.
+/// Check the original signatures, buyer, window and reserved amount.
+/// The v1 carrier cannot safely authorize an acceptance. No buyer signing
+/// call is made while the missing purchase evidence remains unresolved.
 pub fn accept(
     ask: &SignedAskResponse,
     reservation: &VerifiedReservationReceipt,
-    acceptor_keypair: &Keypair,
+    acceptor: &RoleSigner,
     accepted_at: u64,
+    expected_issuer: &KeyId,
+    side_keys: &KeySet,
 ) -> Result<SignedAcceptedBid, BiddingError> {
-    if ask.body.schema != ASK_RESPONSE_SCHEMA {
+    let verified = ask
+        .clone()
+        .verify_as(expected_issuer, side_keys)
+        .map_err(|error| verification_error(error, BiddingError::AskSignatureInvalid))?;
+    let ask = verified.body();
+    if ask.schema != ASK_RESPONSE_SCHEMA {
         return Err(invalid_request(format!(
             "unsupported ask response schema: {}",
-            ask.body.schema
+            ask.schema
         )));
     }
-    validate_required_field(&reservation.receipt_id, "reservation.receipt_id")?;
-    match ask.verify_signature(&ask.signer_key) {
-        Ok(true) => {}
-        _ => return Err(BiddingError::PricingSignatureInvalid),
-    }
-    if ask.body.token_offer.issuer != ask.signer_key {
+    let token = &ask.token_offer;
+    if &token.issuer != expected_issuer || token.subject == token.issuer {
         return Err(BiddingError::AuthorityMismatch);
     }
-    match ask.body.token_offer.verify_integrity_embedded_key() {
-        Ok(true) => {}
-        _ => return Err(BiddingError::TokenSignatureInvalid),
+    let issuer = side_keys
+        .get(expected_issuer)
+        .ok_or(BiddingError::UnresolvedSigner)?;
+    // The bid path mints direct tokens. A delegated token would require
+    // authenticated lineage beyond verification of the outer signature.
+    if !token.delegation_chain.is_empty() || !matches!(token.verify_signature(issuer), Ok(true)) {
+        return Err(BiddingError::TokenSignatureInvalid);
     }
-    if ask.body.token_offer.issued_at > ask.body.issued_at
-        || ask.body.token_offer.expires_at < ask.body.expires_at
-    {
+    if token.issued_at > ask.issued_at || token.expires_at < ask.expires_at {
         return Err(BiddingError::WindowOutOfBounds);
     }
-    if accepted_at < ask.body.issued_at {
+    if accepted_at < ask.issued_at {
         return Err(invalid_request(
             "accepted_at must not precede ask issued_at",
         ));
     }
-    if accepted_at >= ask.body.expires_at {
+    if accepted_at >= ask.expires_at {
         return Err(BiddingError::PricingExpired);
     }
-    if acceptor_keypair.public_key() != ask.body.token_offer.subject {
+    if acceptor.role() != AuthorityRole::Subject {
+        return Err(BiddingError::SigningRoleMismatch);
+    }
+    let buyer = acceptor
+        .public_key()
+        .map_err(|_| BiddingError::UnresolvedSigner)?;
+    if buyer.id() != token.subject {
         return Err(BiddingError::AuthorityMismatch);
     }
-    let ask_digest = canonical_digest(&ask.body)?;
-    let required_reservation_amount = token_offer_total_liability(&ask.body)?;
-    if reservation.agent_id != ask.body.agent_id
-        || reservation.listing_id != ask.body.listing_id
-        || reservation.ask_digest != ask_digest
-        || reservation.reserved_amount.currency != required_reservation_amount.currency
-        || reservation.reserved_amount.units < required_reservation_amount.units
+    let required = token_offer_total_liability(ask)?;
+    let receipt = reservation.body();
+    if reservation.signer() == expected_issuer
+        || *reservation.signer() == token.subject
+        || receipt.agent_id != ask.agent_id
+        || receipt.listing_id != ask.listing_id
+        || receipt.reserved_amount.currency != required.currency
+        || receipt.reserved_amount.units < required.units
     {
         return Err(BiddingError::ReservationReceiptInvalid);
     }
-    let accepted = AcceptedBid {
-        schema: ACCEPTED_BID_SCHEMA.to_string(),
-        listing_id: ask.body.listing_id.clone(),
-        agent_id: ask.body.agent_id.clone(),
-        bid_digest: ask.body.bid_digest.clone(),
-        ask_digest,
-        bid_receipt_id: reservation.receipt_id.clone(),
-        quoted_price: ask.body.quoted_price.clone(),
-        accepted_at,
-        token_id: ask.body.token_offer.id.clone(),
-        token_subject: ask.body.token_offer.subject.clone(),
-        token_expires_at: ask.body.token_offer.expires_at,
-    };
-    let signed = SignedAcceptedBid::sign(accepted, acceptor_keypair)
-        .map_err(|error| invalid_request(error.to_string()))?;
-    match signed.verify_signature(&signed.signer_key) {
-        Ok(true) => Ok(signed),
-        _ => Err(invalid_request(
-            "signed accepted bid signature is not verifiable",
-        )),
-    }
+
+    // S-3. The ask body embeds a signed token, so even its body reference
+    // would commit to signature bytes. A reservation alone also lacks
+    // authenticated time, status, buyer acceptance and payer consent.
+    Err(BiddingError::PurchaseEvidenceUnavailable)
 }
 
 fn token_offer_total_liability(ask: &AskResponse) -> Result<MonetaryAmount, BiddingError> {
@@ -562,7 +654,7 @@ fn token_offer_total_liability(ask: &AskResponse) -> Result<MonetaryAmount, Bidd
     })
 }
 
-fn capability_scope_covers(candidate: &str, advertised: &str) -> bool {
+pub(crate) fn capability_scope_covers(candidate: &str, advertised: &str) -> bool {
     let candidate_segments: Vec<&str> = candidate.split(':').collect();
     let advertised_segments: Vec<&str> = advertised.split(':').collect();
     if candidate_segments.iter().any(|segment| segment.is_empty())
@@ -577,11 +669,6 @@ fn capability_scope_covers(candidate: &str, advertised: &str) -> bool {
         .iter()
         .zip(candidate_segments.iter())
         .all(|(expected, actual)| expected == actual)
-}
-
-fn canonical_digest<T: serde::Serialize>(value: &T) -> Result<String, BiddingError> {
-    let bytes = canonical_json_bytes(value).map_err(|error| invalid_request(error.to_string()))?;
-    Ok(sha256_hex(&bytes))
 }
 
 fn is_lowercase_sha256(value: &str) -> bool {

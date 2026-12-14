@@ -1,10 +1,21 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use super::*;
-use chio_core::canonical::{canonical_json_bytes, CanonicalBytes};
-use chio_core::crypto::{verify_wrapped, PublicKey, Signature};
+use chio_core::canonical::canonical_json_bytes;
+use chio_core::crypto::{
+    ensure_schema_role, sign_wrapped_for_identity, AuthorityRole, DisjointRoleKeys, KeyId,
+    PublicKey, RoleKeyResolver, RoleSigner, Signature, Signer,
+};
 use chio_core::sha256_hex;
 use chio_core::signed_artifact::CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA;
+use chio_kernel::authority::lifecycle::{issuer_is_live, AuthorityKeyLifecycle};
+use chio_kernel::authority::replication::validate_enrolled_state;
+use chio_kernel::AuthoritySnapshot;
 use serde::{Deserialize, Serialize};
+
+#[cfg(test)]
+mod key_tests;
+
+const BUDGET_ANCHOR_SCHEMA: &str = "chio.budget-snapshot-anchor-commitment.v1";
 
 const BUDGET_ANCHOR_GENESIS_DIGEST: &str =
     "0000000000000000000000000000000000000000000000000000000000000000";
@@ -20,7 +31,7 @@ pub struct BudgetSnapshotAnchorCommitment {
     pub leader_url: String,
     pub election_term: u64,
     pub committed_at: u64,
-    pub signer_public_key: String,
+    pub signer: KeyId,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -64,7 +75,7 @@ struct AnchorChainDigestBody<'a> {
     leader_url: &'a str,
     election_term: u64,
     committed_at: u64,
-    signer_public_key: &'a str,
+    signer: KeyId,
 }
 
 #[derive(Serialize)]
@@ -110,24 +121,72 @@ pub fn budget_snapshot_anchor_chain_digest(
         leader_url: &body.leader_url,
         election_term: body.election_term,
         committed_at: body.committed_at,
-        signer_public_key: &body.signer_public_key,
+        signer: body.signer,
     })
     .map_err(|error| BudgetStoreError::Invariant(error.to_string()))?;
     Ok(sha256_hex(&bytes))
 }
 
-/// The leader node's Ed25519 signature over the anchor chain, as hex. A
-/// follower verifies it under the elected leader's pinned node key.
+/// A host lease acquired independently of the snapshot and retained through
+/// signing or transaction commit. Missing history or an unguarded selection
+/// cannot authorize a budget import. Never construct this from the peer's
+/// chain, the budget database, or the peer transport credential.
+pub trait BudgetAnchorAuthorization {
+    /// The pinned role policy and authenticated, current issuer history.
+    fn policy(&self) -> &DisjointRoleKeys;
+    fn authority(&self) -> &AuthoritySnapshot;
+
+    /// Exact historical approvals in sequence order, including the approved
+    /// leader, term, time, body digest and full issuer key for each commitment.
+    fn commitments(&self) -> &[(BudgetSnapshotAnchorCommitment, PublicKey)];
+
+    /// Current election and independently pinned cluster Capability key.
+    fn elected_leader(&self) -> (&str, u64, &PublicKey);
+
+    /// Return fenced Unix seconds only while this exact selection remains
+    /// authorized. Pin the publication and election through use, including
+    /// same-key reloads. This check also runs under the budget write lock.
+    /// It must be nonblocking and must never reenter the store.
+    fn require_current(&self) -> Result<u64, BudgetStoreError>;
+}
+
+/// Authenticate the exact signed chain. Only commitment bodies contribute to
+/// chain identity, so a fresh signature cannot create another commitment.
 pub fn budget_snapshot_anchor_authenticator(
-    leader_node_key: &chio_core::crypto::Keypair,
+    signer: &RoleSigner,
     chain: &[SignedBudgetSnapshotAnchorCommitment],
+    authorization: &dyn BudgetAnchorAuthorization,
 ) -> Result<String, BudgetStoreError> {
-    let canonical = CanonicalBytes::from_serializable(&AnchorAuthenticatorBody { chain })
-        .map_err(|error| BudgetStoreError::Invariant(error.to_string()))?;
-    let signature = leader_node_key
-        .sign_wrapped(CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA, &canonical)
-        .map_err(|error| BudgetStoreError::Invariant(error.to_string()))?;
-    Ok(signature.to_hex())
+    let mut selection = AnchorSelection::new(authorization)?;
+    if signer.role() != AuthorityRole::Capability {
+        return Err(anchor_refusal(
+            "cluster anchor requires a Capability signer",
+        ));
+    }
+    selection.verify_commitments(chain)?;
+    let key = signer
+        .public_key()
+        .map_err(|_| anchor_refusal("cluster anchor signer unavailable"))?;
+    if key.as_bytes() != selection.leader_key.as_bytes() {
+        return Err(anchor_refusal(
+            "cluster anchor signer does not match the elected key",
+        ));
+    }
+    selection.require_current()?;
+    let (outcome, _) = sign_wrapped_for_identity(
+        signer,
+        selection.leader_key,
+        CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA,
+        &AnchorAuthenticatorBody { chain },
+    )
+    .map_err(|_| anchor_refusal("cluster anchor signing failed"))?;
+    if outcome.public_key.as_bytes() != selection.leader_key.as_bytes() {
+        return Err(anchor_refusal(
+            "cluster anchor signer changed during signing",
+        ));
+    }
+    selection.require_current()?;
+    Ok(outcome.signature.to_text())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -295,19 +354,12 @@ impl SqliteBudgetStore {
         &self,
         snapshot: &BudgetStoreSnapshot,
         provenance: &BudgetSnapshotAnchorProvenance,
-        expected_leader_url: &str,
-        expected_election_term: u64,
-        leader_node_key: &PublicKey,
+        authorization: &dyn BudgetAnchorAuthorization,
     ) -> Result<(), BudgetStoreError> {
         const OPERATION: &str = "verified budget snapshot import";
         self.require_standalone_mutation(OPERATION)?;
-        let head = verify_budget_snapshot_anchor_provenance(
-            snapshot,
-            provenance,
-            expected_leader_url,
-            expected_election_term,
-            leader_node_key,
-        )?;
+        let mut selection = AnchorSelection::new(authorization)?;
+        let head = verify_budget_snapshot_anchor_provenance(snapshot, provenance, &mut selection)?;
         let validated = Self::validate_budget_snapshot_in_isolation(snapshot)?;
         let batch = BudgetImportBatch {
             usages: &validated.usages,
@@ -322,6 +374,7 @@ impl SqliteBudgetStore {
         let transaction = self.begin_write(&mut connection)?;
         verify_local_anchor_provenance_continuity(&transaction, provenance)?;
         Self::validate_local_snapshot_subset(&transaction, &validated)?;
+        selection.require_current()?;
         Self::apply_import_batch(&transaction, &batch)?;
         let local = Self::snapshot_usage_history_anchors(&transaction)?;
         if local != validated.usage_history_anchors {
@@ -333,14 +386,14 @@ impl SqliteBudgetStore {
             r#"
             INSERT INTO budget_snapshot_anchor_provenance (
                 leader_url, commit_sequence, chain_digest, anchor_set_digest,
-                election_term, signer_public_key, committed_at
+                election_term, signer_key_id, committed_at
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
             ON CONFLICT(leader_url) DO UPDATE SET
                 commit_sequence = excluded.commit_sequence,
                 chain_digest = excluded.chain_digest,
                 anchor_set_digest = excluded.anchor_set_digest,
                 election_term = excluded.election_term,
-                signer_public_key = excluded.signer_public_key,
+                signer_key_id = excluded.signer_key_id,
                 committed_at = excluded.committed_at
             "#,
             params![
@@ -349,10 +402,11 @@ impl SqliteBudgetStore {
                 &head.chain_digest,
                 &head.anchor_set_digest,
                 budget_u64_to_sqlite(head.election_term, "anchor_election_term")?,
-                &head.signer_public_key,
+                head.signer.to_hex(),
                 budget_u64_to_sqlite(head.committed_at, "anchor_committed_at")?,
             ],
         )?;
+        selection.require_current()?;
         transaction.commit()?;
         Ok(())
     }
@@ -871,94 +925,293 @@ fn snapshot_proves_usage(snapshot: &BudgetStoreSnapshot, usage: &BudgetUsageReco
         })
 }
 
+fn anchor_refusal(detail: &str) -> BudgetStoreError {
+    BudgetStoreError::Invariant(detail.into())
+}
+
+fn require_capability_pin(
+    policy: &DisjointRoleKeys,
+    key: &PublicKey,
+) -> Result<(), BudgetStoreError> {
+    if policy
+        .resolve(AuthorityRole::Capability, &key.id())
+        .is_none_or(|pin| pin.as_bytes() != key.as_bytes())
+    {
+        return Err(anchor_refusal(
+            "budget anchor key is not enrolled for Capability",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) struct AnchorSelection<'a> {
+    lease: &'a dyn BudgetAnchorAuthorization,
+    policy: &'a DisjointRoleKeys,
+    authority: &'a AuthoritySnapshot,
+    commitments: &'a [(BudgetSnapshotAnchorCommitment, PublicKey)],
+    leader_url: &'a str,
+    term: u64,
+    leader_key: &'a PublicKey,
+    checked_at: u64,
+    verify_until: Option<u64>,
+}
+
+impl<'a> AnchorSelection<'a> {
+    pub(crate) fn new(lease: &'a dyn BudgetAnchorAuthorization) -> Result<Self, BudgetStoreError> {
+        let checked_at = lease.require_current()?;
+        let policy = lease.policy();
+        let authority = lease.authority();
+        let commitments = lease.commitments();
+        let (leader_url, term, leader_key) = lease.elected_leader();
+        for schema in [BUDGET_ANCHOR_SCHEMA, CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA] {
+            ensure_schema_role(schema, AuthorityRole::Capability)
+                .map_err(|_| anchor_refusal("budget anchor schema role mismatch"))?;
+        }
+        validate_enrolled_state(authority, policy)
+            .map_err(|_| anchor_refusal("budget anchor issuer history is invalid"))?;
+        if authority.rotated_at > checked_at
+            || commitments.is_empty()
+            || leader_url.is_empty()
+            || term == 0
+            || authority
+                .trusted_keys
+                .iter()
+                .any(|entry| entry.key_id == leader_key.id())
+        {
+            return Err(anchor_refusal(
+                "budget anchor election or issuer selection is invalid",
+            ));
+        }
+        require_capability_pin(policy, leader_key)?;
+        Ok(Self {
+            lease,
+            policy,
+            authority,
+            commitments,
+            leader_url,
+            term,
+            leader_key,
+            checked_at,
+            verify_until: None,
+        })
+    }
+
+    pub(crate) fn authority(&self) -> &AuthoritySnapshot {
+        self.authority
+    }
+
+    pub(crate) fn policy(&self) -> &DisjointRoleKeys {
+        self.policy
+    }
+
+    pub(crate) fn require_current(&mut self) -> Result<(), BudgetStoreError> {
+        let (url, term, key) = self.lease.elected_leader();
+        if !std::ptr::eq(self.policy, self.lease.policy())
+            || !std::ptr::eq(self.authority, self.lease.authority())
+            || !std::ptr::eq(self.commitments, self.lease.commitments())
+            || url != self.leader_url
+            || term != self.term
+            || key.as_bytes() != self.leader_key.as_bytes()
+        {
+            return Err(anchor_refusal("budget anchor selection changed"));
+        }
+        let now = self.lease.require_current()?;
+        if now < self.checked_at || self.verify_until.is_some_and(|end| now >= end) {
+            return Err(anchor_refusal(
+                "budget anchor authorization expired or time regressed",
+            ));
+        }
+        self.checked_at = now;
+        Ok(())
+    }
+
+    pub(crate) fn verify_commitments<'chain>(
+        &mut self,
+        chain: &'chain [SignedBudgetSnapshotAnchorCommitment],
+    ) -> Result<&'chain BudgetSnapshotAnchorCommitment, BudgetStoreError> {
+        self.verify_chain(chain, None)
+    }
+
+    /// Preflight exactly one unsigned successor. The producer must recheck
+    /// this lease and verify the complete signed chain before publication.
+    pub(crate) fn verify_proposed(
+        &mut self,
+        existing: &[SignedBudgetSnapshotAnchorCommitment],
+        proposal: &BudgetSnapshotAnchorCommitment,
+    ) -> Result<(), BudgetStoreError> {
+        self.verify_chain(existing, Some(proposal)).map(|_| ())
+    }
+
+    fn verify_chain<'chain>(
+        &mut self,
+        existing: &'chain [SignedBudgetSnapshotAnchorCommitment],
+        proposal: Option<&'chain BudgetSnapshotAnchorCommitment>,
+    ) -> Result<&'chain BudgetSnapshotAnchorCommitment, BudgetStoreError> {
+        self.require_current()?;
+        let head = proposal
+            .or_else(|| existing.last().map(|signed| &signed.body))
+            .ok_or_else(|| anchor_refusal("empty budget anchor history"))?;
+        if existing.len().checked_add(usize::from(proposal.is_some()))
+            != Some(self.commitments.len())
+            || head.leader_url != self.leader_url
+            || head.election_term != self.term
+            || head.signer != self.authority.key_id
+        {
+            return Err(anchor_refusal(
+                "budget anchor head does not match the current issuer and election",
+            ));
+        }
+        let issuer_indices = self
+            .authority
+            .trusted_keys
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.key_id, index))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut previous = None;
+        let bodies = existing.iter().map(|signed| &signed.body).chain(proposal);
+        for (body, (approved, issuer)) in bodies.zip(self.commitments) {
+            verify_anchor_link(body, approved, previous)?;
+            if approved.signer != issuer.id() {
+                return Err(anchor_refusal(
+                    "budget anchor issuer differs from its authorization",
+                ));
+            }
+            require_capability_pin(self.policy, issuer)?;
+            let index = *issuer_indices
+                .get(&approved.signer)
+                .ok_or_else(|| anchor_refusal("budget anchor issuer is absent from history"))?;
+            if let Some(end) = issuer_deadline(
+                self.authority,
+                index,
+                approved.committed_at,
+                self.checked_at,
+            )? {
+                self.verify_until = Some(self.verify_until.map_or(end, |prior| prior.min(end)));
+            }
+            previous = Some(body);
+        }
+
+        // The proposal can only follow the signed prefix. Every existing
+        // commitment must verify under its own independently approved issuer.
+        for (signed, (_, issuer)) in existing.iter().zip(self.commitments) {
+            self.policy
+                .verify_single_role(
+                    AuthorityRole::Capability,
+                    issuer,
+                    BUDGET_ANCHOR_SCHEMA,
+                    &signed.body,
+                    &signed.signature,
+                )
+                .map_err(|_| {
+                    anchor_refusal("budget snapshot anchor commitment signature is invalid")
+                })?;
+        }
+        self.require_current()?;
+        Ok(head)
+    }
+}
+
+// Carry the earliest exclusive verification deadline through signing, staging,
+// write-lock acquisition and commit, even when the current issuer stays active.
+fn issuer_deadline(
+    authority: &AuthoritySnapshot,
+    index: usize,
+    committed_at: u64,
+    now: u64,
+) -> Result<Option<u64>, BudgetStoreError> {
+    let key = authority
+        .trusted_keys
+        .get(index)
+        .ok_or_else(|| anchor_refusal("budget anchor issuer missing"))?;
+    if !issuer_is_live(authority, index, Some(committed_at), now)
+        .map_err(|_| anchor_refusal("budget anchor issuer lifecycle unavailable"))?
+    {
+        return Err(anchor_refusal(
+            "budget anchor issuer outside its authorized lifetime",
+        ));
+    }
+    match &key.lifecycle {
+        AuthorityKeyLifecycle::Active => Ok(None),
+        AuthorityKeyLifecycle::VerificationOnly { verify_until, .. } => Ok(Some(*verify_until)),
+        _ => Err(anchor_refusal("budget anchor issuer inactive")),
+    }
+}
+
+fn verify_anchor_link(
+    body: &BudgetSnapshotAnchorCommitment,
+    approved: &BudgetSnapshotAnchorCommitment,
+    previous: Option<&BudgetSnapshotAnchorCommitment>,
+) -> Result<(), BudgetStoreError> {
+    let next = previous
+        .map_or(0, |prior| prior.commit_sequence)
+        .checked_add(1)
+        .ok_or_else(|| anchor_refusal("budget anchor sequence overflowed"))?;
+    if body != approved
+        || body.schema != BUDGET_ANCHOR_SCHEMA
+        || body.commit_sequence != next
+        || body.previous_chain_digest
+            != previous.map_or(BUDGET_ANCHOR_GENESIS_DIGEST, |prior| {
+                prior.chain_digest.as_str()
+            })
+        || body.election_term == 0
+        || body.leader_url.is_empty()
+        || body.anchor_set_digest.len() != 64
+        || !body
+            .anchor_set_digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || previous.is_some_and(|prior| {
+            body.committed_at < prior.committed_at
+                || body.election_term < prior.election_term
+                || (body.election_term == prior.election_term
+                    && body.leader_url != prior.leader_url)
+        })
+        || budget_snapshot_anchor_chain_digest(body)? != body.chain_digest
+    {
+        return Err(anchor_refusal(
+            "budget snapshot anchor provenance chain is invalid",
+        ));
+    }
+    Ok(())
+}
+
 fn verify_budget_snapshot_anchor_provenance<'a>(
     snapshot: &BudgetStoreSnapshot,
     provenance: &'a BudgetSnapshotAnchorProvenance,
-    expected_leader_url: &str,
-    expected_election_term: u64,
-    leader_node_key: &PublicKey,
+    selection: &mut AnchorSelection<'_>,
 ) -> Result<&'a BudgetSnapshotAnchorCommitment, BudgetStoreError> {
-    if expected_leader_url.is_empty()
-        || expected_election_term == 0
-        || provenance.chain.is_empty()
-        || provenance.schema != "chio.budget-snapshot-anchor-provenance.v1"
+    if provenance.schema != "chio.budget-snapshot-anchor-provenance.v1"
+        || provenance.chain.len() != selection.commitments.len()
     {
-        return Err(BudgetStoreError::Invariant(
-            "budget snapshot anchor provenance trust context is incomplete".to_string(),
+        return Err(anchor_refusal(
+            "budget snapshot anchor provenance is incomplete",
         ));
     }
-    let authenticated = Signature::from_hex(&provenance.cluster_authenticator)
-        .ok()
-        .is_some_and(|signature| {
-            verify_wrapped(
-                leader_node_key,
-                CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA,
-                &AnchorAuthenticatorBody {
-                    chain: &provenance.chain,
-                },
-                &signature,
-            )
-            .is_ok()
-        });
-    if !authenticated {
-        return Err(BudgetStoreError::Invariant(
-            "budget snapshot anchor provenance cluster authentication failed".to_string(),
-        ));
-    }
-    let expected_anchor_digest =
-        budget_snapshot_anchor_set_digest(&snapshot.usage_history_anchors)?;
-    let mut previous_digest = BUDGET_ANCHOR_GENESIS_DIGEST;
-    for (index, signed) in provenance.chain.iter().enumerate() {
-        let expected_sequence = u64::try_from(index)
-            .ok()
-            .and_then(|value| value.checked_add(1))
-            .ok_or_else(|| {
-                BudgetStoreError::Invariant(
-                    "budget snapshot anchor provenance sequence overflowed".to_string(),
-                )
-            })?;
-        let body = &signed.body;
-        if body.schema != "chio.budget-snapshot-anchor-commitment.v1"
-            || body.commit_sequence != expected_sequence
-            || body.previous_chain_digest != previous_digest
-            || body.election_term == 0
-            || body.leader_url.is_empty()
-            || body.signer_public_key.is_empty()
-            || budget_snapshot_anchor_chain_digest(body)? != body.chain_digest
-        {
-            return Err(BudgetStoreError::Invariant(
-                "budget snapshot anchor provenance chain is invalid".to_string(),
-            ));
-        }
-        let signer = PublicKey::from_hex(&body.signer_public_key)
-            .map_err(|error| BudgetStoreError::Invariant(error.to_string()))?;
-        if chio_core::crypto::verify_wrapped(
-            &signer,
-            "chio.budget-snapshot-anchor-commitment.v1",
-            body,
-            &signed.signature,
+    let signature = Signature::from_text(&provenance.cluster_authenticator)
+        .map_err(|_| anchor_refusal("budget snapshot anchor authenticator is invalid"))?;
+    selection
+        .policy
+        .verify_single_role(
+            AuthorityRole::Capability,
+            selection.leader_key,
+            CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA,
+            &AnchorAuthenticatorBody {
+                chain: &provenance.chain,
+            },
+            &signature,
         )
-        .is_err()
-        {
-            return Err(BudgetStoreError::Invariant(
-                "budget snapshot anchor provenance signature is invalid".to_string(),
-            ));
-        }
-        previous_digest = &body.chain_digest;
-    }
-    let head = provenance.chain.last().ok_or_else(|| {
-        BudgetStoreError::Invariant("budget snapshot anchor provenance is empty".to_string())
-    })?;
-    if head.body.leader_url != expected_leader_url
-        || head.body.election_term != expected_election_term
-        || head.body.anchor_set_digest != expected_anchor_digest
+        .map_err(|_| {
+            anchor_refusal("budget snapshot anchor provenance cluster authentication failed")
+        })?;
+    let head = selection.verify_commitments(&provenance.chain)?;
+    if head.anchor_set_digest != budget_snapshot_anchor_set_digest(&snapshot.usage_history_anchors)?
     {
-        return Err(BudgetStoreError::Invariant(
-            "budget snapshot anchor provenance is not bound to the elected leader, term, and exact anchor set"
-                .to_string(),
+        return Err(anchor_refusal(
+            "budget snapshot anchor set differs from the authorized head",
         ));
     }
-    Ok(&head.body)
+    Ok(head)
 }
 
 fn verify_local_anchor_provenance_continuity(
@@ -971,15 +1224,26 @@ fn verify_local_anchor_provenance_continuity(
     let local = transaction
         .query_row(
             r#"
-            SELECT commit_sequence, chain_digest
+            SELECT commit_sequence, chain_digest, anchor_set_digest,
+                   election_term, signer_key_id, committed_at
             FROM budget_snapshot_anchor_provenance
             WHERE leader_url = ?1
             "#,
             params![&head.body.leader_url],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((local_sequence, local_digest)) = local else {
+    let Some((local_sequence, local_digest, anchor_digest, term, signer_id, committed_at)) = local
+    else {
         return Ok(());
     };
     let local_sequence = u64::try_from(local_sequence)
@@ -1005,6 +1269,11 @@ fn verify_local_anchor_provenance_continuity(
     })?;
     if committed.body.commit_sequence != local_sequence
         || committed.body.chain_digest != local_digest
+        || committed.body.leader_url != head.body.leader_url
+        || committed.body.anchor_set_digest != anchor_digest
+        || u64::try_from(term).ok() != Some(committed.body.election_term)
+        || signer_id != committed.body.signer.to_hex()
+        || u64::try_from(committed_at).ok() != Some(committed.body.committed_at)
     {
         return Err(BudgetStoreError::Invariant(
             "budget snapshot anchor provenance forks the persisted leader chain".to_string(),

@@ -2,15 +2,18 @@
 
 use base64::Engine as _;
 use chio_core::capability::scope::{Constraint, FindingRecoveryMarkerV1, ToolGrant};
+use chio_core::crypto::PublicKey;
 
 use crate::finding_denial::FindingDenial;
 use crate::finding_purchase::{
-    FindingCurrentStatusContextView, FindingStatusProofContextView, VerifiedFindingStatusProof,
-    FINDING_STATUS_PROOF_CONTEXT_KEY, MAX_FINDING_STATUS_PROOF_B64_BYTES,
+    FindingCallerBinding, FindingCurrentStatusContextView, FindingStatusProofContextView,
+    PurchaseSubjectUse, VerifiedFindingStatusProof, FINDING_STATUS_PROOF_CONTEXT_KEY,
+    MAX_FINDING_STATUS_PROOF_B64_BYTES,
 };
 use crate::finding_recovery::{
-    FindingRecoveryContextView, FindingRecoveryReplaySnapshotV1, VerifiedFindingRecovery,
-    FINDING_RECOVERY_CONTEXT_ARGUMENT, FINDING_RECOVERY_REPLAY_SNAPSHOT_SCHEMA,
+    FindingRecoveryAuthority, FindingRecoveryContextView, FindingRecoveryReplaySnapshotV1,
+    FindingRecoveryVerifier, VerifiedFindingRecovery, FINDING_RECOVERY_CONTEXT_ARGUMENT,
+    FINDING_RECOVERY_REPLAY_SNAPSHOT_SCHEMA,
 };
 use crate::request_matching::resolve_required_matching_grants;
 use crate::runtime::ToolCallRequest;
@@ -193,6 +196,57 @@ fn recovery_request_binding_sha256(
     Ok(chio_core::crypto::sha256_hex(&bytes))
 }
 
+fn resolve_recovery_authority(
+    verifier: &dyn FindingRecoveryVerifier,
+    request: &ToolCallRequest,
+    marked: &RecoveryMarkedGrant<'_>,
+    caller_binding: Option<&FindingCallerBinding<'_>>,
+    usage: PurchaseSubjectUse,
+) -> Result<(FindingRecoveryAuthority, chio_core::crypto::KeyId), FindingDenial> {
+    let binding = caller_binding.ok_or_else(|| {
+        FindingDenial::unavailable("finding recovery requires the original caller binding")
+    })?;
+    let admitted = binding.admission;
+    if !std::ptr::eq(request, binding.request)
+        || binding.durable_operation_id.trim().is_empty()
+        || !admitted.matches_verified_token_body(&request.capability)
+    {
+        return Err(FindingDenial::binding_mismatch(
+            "finding recovery does not match its admitted request and operation",
+        ));
+    }
+    let [grant] = admitted.scope().grants.as_slice() else {
+        return Err(FindingDenial::binding_mismatch(
+            "finding recovery requires one admitted grant",
+        ));
+    };
+    if !recovery_marked_grant(grant)?.is_some_and(|signed| {
+        signed.marker == marked.marker
+            && signed.expected_output_digest == marked.expected_output_digest
+    }) {
+        return Err(FindingDenial::binding_mismatch(
+            "finding recovery marker differs from the admitted grant",
+        ));
+    }
+    let authority = verifier.resolve_recovery(binding, marked.marker, usage)?;
+    let original = &authority.original_admission;
+    let buyer = authority.buyer.id();
+    // A local-only check has no verified body, even when compared with itself.
+    // The pure verifier separately corroborates the physical paid token.
+    if !original.same_verified_body(original)
+        || original.id() != marked.marker.original_capability_id
+        || original.subject() != buyer
+        || admitted.subject() != buyer
+        || admitted.issuer() == buyer
+        || original.issuer() == buyer
+    {
+        return Err(FindingDenial::binding_mismatch(
+            "finding recovery buyer or original admission does not match",
+        ));
+    }
+    Ok((authority, admitted.issuer()))
+}
+
 fn validate_frozen_recovery_binding(
     grant: &ToolGrant,
     request: &ToolCallRequest,
@@ -245,7 +299,11 @@ fn validate_frozen_recovery_binding(
             "durable recovery snapshot commits a different payload digest",
         ));
     }
-    if expected.original_subject_key_hex != request.capability.subject.to_hex() {
+    // A consistency check only. Capture and restore compare the full key
+    // against independent historical custody before accepting these facts.
+    if !PublicKey::from_text(&expected.original_subject_key_hex).is_ok_and(|key| {
+        key.id() == request.capability.subject && key.to_text() == expected.original_subject_key_hex
+    }) {
         return Err(FindingDenial::binding_mismatch(
             "durable recovery snapshot binds a different original subject",
         ));
@@ -259,6 +317,7 @@ impl ChioKernel {
         &self,
         grant: &ToolGrant,
         request: &ToolCallRequest,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingRecovery>, FindingDenial> {
         validate_recovery_capability_profile(&request.capability)?;
         let Some(marked) = recovery_marked_grant(grant)? else {
@@ -294,11 +353,21 @@ impl ChioKernel {
                 "finding recovery requires a configured recovery verifier",
             ));
         };
+        let (authority, recovery_issuer) = resolve_recovery_authority(
+            verifier.as_ref(),
+            request,
+            &marked,
+            caller_binding,
+            PurchaseSubjectUse::Fresh,
+        )?;
         let verified = verifier
             .verify_recovery(&FindingRecoveryContextView {
                 marker: marked.marker,
                 context_b64,
                 recovery_capability: &request.capability,
+                original_admission: &authority.original_admission,
+                recovery_subject: authority.buyer.id(),
+                recovery_issuer,
                 server_id: &request.server_id,
                 tool_name: &request.tool_name,
                 arguments: &request.arguments,
@@ -321,7 +390,7 @@ impl ChioKernel {
                 "finding recovery commits a different payload digest",
             ));
         }
-        if verified.original_subject_key_hex != request.capability.subject.to_hex() {
+        if verified.original_subject_key_hex != authority.buyer.to_text() {
             return Err(FindingDenial::binding_mismatch(
                 "finding recovery binds a different original subject",
             ));
@@ -336,9 +405,10 @@ impl ChioKernel {
         grant: &ToolGrant,
         request: &ToolCallRequest,
         now_unix_secs: u64,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingRecovery>, FindingDenial> {
         let Some(admission) =
-            self.verify_recovery_status_admission(grant, request, now_unix_secs)?
+            self.verify_recovery_status_admission(grant, request, now_unix_secs, caller_binding)?
         else {
             return Ok(None);
         };
@@ -374,8 +444,9 @@ impl ChioKernel {
         grant: &ToolGrant,
         request: &ToolCallRequest,
         now_unix_secs: u64,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingRecoveryAdmission>, FindingDenial> {
-        let Some(verified) = self.verify_recovery_context(grant, request)? else {
+        let Some(verified) = self.verify_recovery_context(grant, request, caller_binding)? else {
             return Ok(None);
         };
         // Recovery is another delivery of the purchased bytes, so it must
@@ -403,6 +474,7 @@ impl ChioKernel {
         grant: &ToolGrant,
         request: &ToolCallRequest,
         snapshot: FindingRecoveryReplaySnapshotV1,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingRecoveryAdmission>, FindingDenial> {
         if snapshot.schema != FINDING_RECOVERY_REPLAY_SNAPSHOT_SCHEMA {
             return Err(FindingDenial::carrier_invalid(
@@ -422,6 +494,24 @@ impl ChioKernel {
             ));
         }
         validate_frozen_recovery_binding(grant, request, &snapshot.recovery)?;
+        let marked = recovery_marked_grant(grant)?.ok_or_else(|| {
+            FindingDenial::binding_mismatch("durable recovery snapshot lost its signed marker")
+        })?;
+        let verifier = self.finding_recovery_verifier.as_deref().ok_or_else(|| {
+            FindingDenial::unavailable("durable recovery requires the original recovery authority")
+        })?;
+        let (authority, _) = resolve_recovery_authority(
+            verifier,
+            request,
+            &marked,
+            caller_binding,
+            PurchaseSubjectUse::Historical,
+        )?;
+        if snapshot.recovery.original_subject_key_hex != authority.buyer.to_text() {
+            return Err(FindingDenial::binding_mismatch(
+                "durable recovery snapshot does not match the authenticated buyer",
+            ));
+        }
         let status = &snapshot.status;
         if status.feed_id != snapshot.recovery.expected_status_feed_id
             || status.map_epoch == 0
@@ -473,6 +563,7 @@ impl ChioKernel {
         request: &ToolCallRequest,
         matched_grant_index: usize,
         verified_recovery: Option<&VerifiedFindingRecoveryAdmission>,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
     ) -> Result<Option<serde_json::Value>, super::KernelError> {
         let matching_grants = resolve_required_matching_grants(
             &request.capability,
@@ -505,6 +596,7 @@ impl ChioKernel {
                     selected_grant.grant,
                     request,
                     snapshot.clone(),
+                    caller_binding,
                 )
                 .map_err(|reason| {
                     super::KernelError::DurableAdmission(format!(
@@ -539,6 +631,7 @@ impl ChioKernel {
         grant: &ToolGrant,
         request: &ToolCallRequest,
         metadata: Option<&serde_json::Value>,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingRecoveryAdmission>, super::KernelError> {
         let snapshot = metadata
             .and_then(serde_json::Value::as_object)
@@ -557,7 +650,7 @@ impl ChioKernel {
                             "durable recovery snapshot is malformed: {error}"
                         ))
                     })?;
-                self.validate_recovery_replay_snapshot(grant, request, snapshot)
+                self.validate_recovery_replay_snapshot(grant, request, snapshot, caller_binding)
                     .map_err(|reason| {
                         super::KernelError::DurableAdmission(format!(
                             "durable recovery snapshot was rejected: {reason}"
@@ -641,7 +734,10 @@ mod tests {
     use super::*;
     use crate::finding_denial::FindingDenialCode;
     use crate::finding_purchase::{FindingStatusProofVerifier, VerifiedFindingStatusProof};
-    use crate::finding_recovery::{FindingRecoveryVerifier, VerifiedFindingRecovery};
+    use crate::kernel::authorities::{
+        AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+        LocalRootSeed,
+    };
     use crate::{HotPathDeadlineConfig, KernelConfig, MemoryBudgetConfig};
     use chio_core::capability::governance::GovernedTransactionIntent;
     use chio_core::capability::scope::{
@@ -650,10 +746,18 @@ mod tests {
     };
     use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
     use chio_core::crypto::Keypair;
+    use chio_core_types::capability::{attenuation::scope_hash, features::CapabilityNegotiation};
+    use chio_core_types::crypto::{AuthorityRole, KeyId, RoleSigner};
+    use chio_kernel_core::{
+        verify_capability_full, FixedClock, NoopBudgetRegistry, VerifiedCapability,
+    };
+    use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Arc;
 
     struct TestRecoveryVerifier {
+        authority: FindingRecoveryAuthority,
+        historical: AtomicU64,
         reservations: Arc<AtomicU64>,
         receipts: Arc<AtomicU64>,
         deny_verification: Arc<AtomicBool>,
@@ -661,6 +765,28 @@ mod tests {
     }
 
     impl FindingRecoveryVerifier for TestRecoveryVerifier {
+        fn resolve_recovery(
+            &self,
+            binding: &FindingCallerBinding<'_>,
+            expected: &FindingRecoveryMarkerV1,
+            usage: PurchaseSubjectUse,
+        ) -> Result<FindingRecoveryAuthority, FindingDenial> {
+            if binding.tenant_id != Some("tenant-a")
+                || binding.request.request_id != "recovery-request"
+                || binding.durable_operation_id != "operation-a"
+                || *expected != marker()
+            {
+                return Err(FindingDenial::binding_mismatch("wrong recovery selection"));
+            }
+            if usage == PurchaseSubjectUse::Historical {
+                self.historical.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(FindingRecoveryAuthority {
+                buyer: self.authority.buyer.clone(),
+                original_admission: self.authority.original_admission.clone(),
+            })
+        }
+
         fn verify_recovery(
             &self,
             view: &FindingRecoveryContextView<'_>,
@@ -670,6 +796,11 @@ mod tests {
                     "historical recovery authority has rotated",
                 ));
             }
+            assert!(view
+                .original_admission
+                .same_verified_body(&self.authority.original_admission));
+            assert_eq!(view.recovery_subject, self.authority.buyer.id());
+            assert_eq!(view.recovery_issuer, view.recovery_capability.issuer);
             Ok(VerifiedFindingRecovery {
                 recovery_id: view.marker.recovery_id.clone(),
                 finding_id: view.marker.finding_id.clone(),
@@ -679,7 +810,7 @@ mod tests {
                 original_capability_id: view.marker.original_capability_id.clone(),
                 original_delivery_receipt_id: view.marker.original_delivery_receipt_id.clone(),
                 purchase_key: view.marker.purchase_key.clone(),
-                original_subject_key_hex: view.recovery_capability.subject.to_hex(),
+                original_subject_key_hex: self.authority.buyer.to_text(),
             })
         }
 
@@ -802,32 +933,142 @@ mod tests {
         }
     }
 
-    fn capability() -> CapabilityToken {
-        let key = Keypair::from_seed(&[9; 32]);
+    fn buyer() -> PublicKey {
+        Keypair::from_seed(&[9; 32]).public_key()
+    }
+
+    fn recovery_scope() -> ChioScope {
+        ChioScope {
+            grants: vec![grant(Vec::new())],
+            ..ChioScope::default()
+        }
+    }
+
+    fn purchase_scope() -> ChioScope {
+        let mut paid = grant(Vec::new());
+        paid.constraints[1] =
+            Constraint::RequireFindingPurchase(Box::new(FindingPurchaseMarkerV1 {
+                finding_id: marker().finding_id,
+                listing_id: marker().listing_id,
+                settlement: FindingSettlementSelector::LocalReversibleHold,
+            }));
+        paid.max_invocations = Some(1);
+        paid.max_total_cost = Some(MonetaryAmount {
+            units: 1,
+            currency: "USD".to_owned(),
+        });
+        paid.max_cost_per_invocation = paid.max_total_cost.clone();
+        ChioScope {
+            grants: vec![paid],
+            ..ChioScope::default()
+        }
+    }
+
+    fn policy(seed: u8, scope: ChioScope) -> KernelAuthoritySnapshot {
+        let slots =
+            KernelAuthorities::derive_local(&LocalRootSeed::new([seed; 32])).expect("roles");
+        let issuer = slots.key_id(AuthorityRole::Capability).expect("issuer");
+        KernelAuthoritySnapshot::new_with_roots(
+            Arc::new(slots),
+            &BTreeMap::new(),
+            &Default::default(),
+            &BTreeMap::from([(issuer, scope_hash(&scope).expect("independent policy"))]),
+        )
+        .expect("install issuer policy")
+    }
+
+    fn signed(snapshot: &KernelAuthoritySnapshot, id: &str, scope: ChioScope) -> CapabilityToken {
         CapabilityToken::sign(
             CapabilityTokenBody {
-                id: "recovery-capability".to_owned(),
-                issuer: key.public_key(),
-                subject: key.public_key(),
-                scope: ChioScope {
-                    grants: vec![grant(Vec::new())],
-                    resource_grants: Vec::new(),
-                    prompt_grants: Vec::new(),
-                },
+                id: id.to_owned(),
+                issuer: snapshot
+                    .authorities()
+                    .key_id(AuthorityRole::Capability)
+                    .expect("issuer"),
+                subject: buyer().id(),
+                scope,
                 issued_at: 1,
                 expires_at: 2,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &key,
+            snapshot.authorities().capability(),
         )
-        .expect("sign recovery capability")
+        .expect("sign capability")
+    }
+
+    fn full(snapshot: &KernelAuthoritySnapshot, token: &CapabilityToken) -> VerifiedCapability {
+        verify_capability_full(
+            token,
+            snapshot,
+            &FixedClock::new(1),
+            &CapabilityNegotiation::t1_default(),
+            &|id: &KeyId| snapshot.trusted_scope_hash(id),
+            &mut NoopBudgetRegistry,
+        )
+        .expect("full admission")
+    }
+
+    fn original() -> FindingRecoveryAuthority {
+        let snapshot = policy(6, purchase_scope());
+        let token = signed(&snapshot, "capability-original", purchase_scope());
+        FindingRecoveryAuthority {
+            buyer: buyer(),
+            original_admission: full(&snapshot, &token),
+        }
+    }
+
+    fn capability() -> CapabilityToken {
+        signed(
+            &policy(7, recovery_scope()),
+            "recovery-capability",
+            recovery_scope(),
+        )
+    }
+
+    fn caller<'a>(
+        request: &'a ToolCallRequest,
+        admission: &'a VerifiedCapability,
+    ) -> FindingCallerBinding<'a> {
+        FindingCallerBinding {
+            request,
+            tenant_id: Some("tenant-a"),
+            durable_operation_id: "operation-a",
+            admission,
+        }
     }
 
     fn kernel() -> ChioKernel {
         ChioKernel::new(KernelConfig {
-            keypair: Keypair::from_seed(&[8; 32]),
-            ca_public_keys: Vec::new(),
+            authorities: Arc::new(
+                KernelAuthorities::new(
+                    KernelAuthoritiesSpec {
+                        receipt: RoleSigner::new(
+                            AuthorityRole::Receipt,
+                            Arc::new(Keypair::from_seed(&[11; 32])),
+                        ),
+                        dispatch: RoleSigner::new(
+                            AuthorityRole::Dispatch,
+                            Arc::new(Keypair::from_seed(&[12; 32])),
+                        ),
+                        capability: RoleSigner::new(
+                            AuthorityRole::Capability,
+                            Arc::new(Keypair::from_seed(&[13; 32])),
+                        ),
+                        checkpoint: Some(RoleSigner::new(
+                            AuthorityRole::Checkpoint,
+                            Arc::new(Keypair::from_seed(&[14; 32])),
+                        )),
+                        finding_pool: None,
+                        exempt_dsse: None,
+                    },
+                    AuthorityProfile::Checkpointing,
+                )
+                .expect("checkpoint roles"),
+            ),
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash: "test-policy".to_owned(),
             allow_sampling: false,
@@ -843,6 +1084,7 @@ mod tests {
             memory_budget: MemoryBudgetConfig::defaults(),
             deadlines: HotPathDeadlineConfig::default(),
         })
+        .expect("recovery kernel")
     }
 
     fn recovery_request() -> ToolCallRequest {
@@ -887,6 +1129,84 @@ mod tests {
     }
 
     #[test]
+    fn recovery_requires_bound_caller_and_full_original_before_carrier_verification() {
+        let request = recovery_request();
+        let snapshot = policy(7, recovery_scope());
+        let current = full(&snapshot, &request.capability);
+        let binding = caller(&request, &current);
+        let grant = &request.capability.scope.grants[0];
+        let marked = recovery_marked_grant(grant)
+            .expect("valid recovery profile")
+            .expect("recovery marker");
+        let mut resolver = TestRecoveryVerifier {
+            authority: original(),
+            historical: AtomicU64::new(0),
+            reservations: Arc::new(AtomicU64::new(0)),
+            receipts: Arc::new(AtomicU64::new(0)),
+            deny_verification: Arc::new(AtomicBool::new(false)),
+            fail_receipts: Arc::new(AtomicBool::new(false)),
+        };
+        let check = |source: &TestRecoveryVerifier, supplied: Option<&FindingCallerBinding<'_>>| {
+            resolve_recovery_authority(
+                source,
+                &request,
+                &marked,
+                supplied,
+                PurchaseSubjectUse::Fresh,
+            )
+        };
+        let (_, issuer) =
+            check(&resolver, Some(&binding)).expect("independent buyer and two full admissions");
+        assert_eq!(issuer, current.issuer());
+        assert_ne!(issuer, resolver.authority.original_admission.issuer());
+        assert!(check(&resolver, None).is_err());
+        let mut altered = grant.clone();
+        altered.constraints[0] = Constraint::OutputDigestSha256("a".repeat(64));
+        let altered_marker = recovery_marked_grant(&altered)
+            .expect("valid grant")
+            .expect("marker");
+        assert!(resolve_recovery_authority(
+            &resolver,
+            &request,
+            &altered_marker,
+            Some(&binding),
+            PurchaseSubjectUse::Fresh
+        )
+        .is_err());
+        let copied = request.clone();
+        assert!(check(&resolver, Some(&caller(&copied, &current))).is_err());
+        let mut changed = caller(&request, &current);
+        changed.tenant_id = Some("tenant-b");
+        assert!(check(&resolver, Some(&changed)).is_err());
+        changed.tenant_id = Some("tenant-a");
+        changed.durable_operation_id = "";
+        assert!(check(&resolver, Some(&changed)).is_err());
+        let mismatched = signed(&snapshot, "different-recovery", recovery_scope());
+        let other = full(&snapshot, &mismatched);
+        assert!(check(&resolver, Some(&caller(&request, &other))).is_err());
+        let local = chio_kernel_core::verify_capability(
+            &request.capability,
+            &snapshot,
+            &FixedClock::new(1),
+        )
+        .expect("local only");
+        assert!(check(&resolver, Some(&caller(&request, &local))).is_err());
+        resolver.authority.buyer = Keypair::from_seed(&[10; 32]).public_key();
+        assert!(check(&resolver, Some(&binding)).is_err());
+        resolver.authority.buyer = buyer();
+        let paid = policy(6, purchase_scope());
+        let other_purchase = signed(&paid, "other-purchase", purchase_scope());
+        resolver.authority.original_admission = full(&paid, &other_purchase);
+        assert!(check(&resolver, Some(&binding)).is_err());
+        let original_token = signed(&paid, "capability-original", purchase_scope());
+        resolver.authority.original_admission =
+            chio_kernel_core::verify_capability(&original_token, &paid, &FixedClock::new(1))
+                .expect("local paid token only");
+        assert!(check(&resolver, Some(&binding)).is_err());
+        assert_eq!(resolver.reservations.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
     fn dispatch_status_recheck_denies_without_reserving_again() {
         let portable_deny = Arc::new(AtomicBool::new(false));
         let current_deny = Arc::new(AtomicBool::new(false));
@@ -896,6 +1216,8 @@ mod tests {
         let deny_verification = Arc::new(AtomicBool::new(false));
         let mut kernel = kernel();
         kernel.set_finding_recovery_verifier(Arc::new(TestRecoveryVerifier {
+            authority: original(),
+            historical: AtomicU64::new(0),
             reservations: Arc::clone(&reservations),
             receipts,
             deny_verification,
@@ -907,28 +1229,30 @@ mod tests {
             current_checks: Arc::clone(&current_checks),
         }));
         let request = recovery_request();
+        let verified = full(&policy(7, recovery_scope()), &request.capability);
+        let binding = caller(&request, &verified);
         let grant = &request.capability.scope.grants[0];
         let admitted = kernel
-            .verify_recovery_status_admission(grant, &request, 1)
+            .verify_recovery_status_admission(grant, &request, 1, Some(&binding))
             .expect("dispatch status snapshot")
             .expect("recovery marker");
 
         assert!(kernel
-            .verify_recovery_admission(grant, &request, 1)
+            .verify_recovery_admission(grant, &request, 1, Some(&binding))
             .expect("initial live admission")
             .is_some());
         assert_eq!(reservations.load(Ordering::SeqCst), 1);
 
         portable_deny.store(true, Ordering::SeqCst);
         let error = kernel
-            .verify_recovery_status_admission(grant, &request, 1)
+            .verify_recovery_status_admission(grant, &request, 1, Some(&binding))
             .expect_err("dispatch boundary must observe pending retraction");
         assert!(error.detail().contains("pending retraction"));
         assert_eq!(error.code(), FindingDenialCode::StatusDenied);
         assert_eq!(reservations.load(Ordering::SeqCst), 1);
 
         let expected = kernel
-            .verify_recovery_context(grant, &request)
+            .verify_recovery_context(grant, &request, Some(&binding))
             .expect("rederive recovery binding")
             .expect("recovery marker remains present");
         current_deny.store(true, Ordering::SeqCst);
@@ -956,51 +1280,73 @@ mod tests {
         let receipts = Arc::new(AtomicU64::new(0));
         let deny_verification = Arc::new(AtomicBool::new(false));
         let mut kernel = kernel();
-        kernel.set_finding_recovery_verifier(Arc::new(TestRecoveryVerifier {
+        let resolver = Arc::new(TestRecoveryVerifier {
+            authority: original(),
+            historical: AtomicU64::new(0),
             reservations: Arc::clone(&reservations),
             receipts,
             deny_verification: Arc::clone(&deny_verification),
             fail_receipts: Arc::new(AtomicBool::new(false)),
-        }));
+        });
+        kernel.set_finding_recovery_verifier(resolver.clone());
         kernel.set_finding_status_proof_verifier(Arc::new(MutableStatusVerifier {
             portable_deny: Arc::clone(&portable_deny),
             current_deny,
             current_checks: Arc::clone(&current_checks),
         }));
         let request = recovery_request();
+        let verified = full(&policy(7, recovery_scope()), &request.capability);
+        let binding = caller(&request, &verified);
         let grant = &request.capability.scope.grants[0];
         let admitted = kernel
-            .verify_recovery_status_admission(grant, &request, 1)
+            .verify_recovery_status_admission(grant, &request, 1, Some(&binding))
             .expect("dispatch status snapshot")
             .expect("recovery marker");
         let expected = kernel
-            .verify_recovery_admission(grant, &request, 1)
+            .verify_recovery_admission(grant, &request, 1, Some(&binding))
             .expect("initial live admission")
             .expect("recovery binding");
         assert_eq!(admitted.recovery, expected);
         let metadata = kernel
-            .capture_recovery_replay_metadata(&request, 0, Some(&admitted))
+            .capture_recovery_replay_metadata(&request, 0, Some(&admitted), Some(&binding))
             .expect("capture dispatch-frozen recovery status")
             .expect("recovery metadata");
+
+        assert_eq!(resolver.historical.load(Ordering::SeqCst), 1);
+        assert!(kernel
+            .restore_recovery_replay_snapshot(grant, &request, Some(&metadata), None)
+            .is_err());
+        assert_eq!(resolver.historical.load(Ordering::SeqCst), 1);
 
         // Model an unrelated feed advance: the frozen portable proof is now
         // behind the floor and no longer validates under the rotated operator,
         // but the target has a fresh current-floor proof.
         portable_deny.store(true, Ordering::SeqCst);
         deny_verification.store(true, Ordering::SeqCst);
+        let mut other_tenant = caller(&request, &verified);
+        other_tenant.tenant_id = Some("tenant-b");
+        assert!(kernel
+            .restore_recovery_replay_snapshot(grant, &request, Some(&metadata), Some(&other_tenant))
+            .is_err());
         let mut changed_request = request.clone();
         changed_request.arguments["unexpected"] = serde_json::json!(true);
         let changed_grant = &changed_request.capability.scope.grants[0];
         let changed_error = kernel
-            .restore_recovery_replay_snapshot(changed_grant, &changed_request, Some(&metadata))
+            .restore_recovery_replay_snapshot(
+                changed_grant,
+                &changed_request,
+                Some(&metadata),
+                Some(&caller(&changed_request, &verified)),
+            )
             .expect_err("a changed durable request must not inherit the frozen facts");
         assert!(changed_error
             .to_string()
             .contains("different request or grant"));
         let restored = kernel
-            .restore_recovery_replay_snapshot(grant, &request, Some(&metadata))
+            .restore_recovery_replay_snapshot(grant, &request, Some(&metadata), Some(&binding))
             .expect("restore authenticated raw-outcome snapshot")
             .expect("recovery snapshot");
+        assert_eq!(resolver.historical.load(Ordering::SeqCst), 2);
         kernel
             .revalidate_completed_recovery_status(
                 0,
@@ -1118,6 +1464,8 @@ mod tests {
         let receipts = Arc::new(AtomicU64::new(0));
         let mut kernel = kernel();
         kernel.set_finding_recovery_verifier(Arc::new(TestRecoveryVerifier {
+            authority: original(),
+            historical: AtomicU64::new(0),
             reservations: Arc::new(AtomicU64::new(0)),
             receipts: Arc::clone(&receipts),
             deny_verification: Arc::new(AtomicBool::new(false)),
@@ -1138,7 +1486,7 @@ mod tests {
             original_capability_id: marker().original_capability_id,
             original_delivery_receipt_id: marker().original_delivery_receipt_id,
             purchase_key: marker().purchase_key,
-            original_subject_key_hex: request.capability.subject.to_hex(),
+            original_subject_key_hex: buyer().to_text(),
         };
         let error =
             crate::kernel::evaluation::evaluation_helpers::require_durable_finding_recovery(Some(

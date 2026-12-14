@@ -1,6 +1,7 @@
 //! Keyset pages bound physical verification work even when every row is skipped.
 
 use super::*;
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 
 const LEGACY_CAPACITY_MESSAGE: &str =
     "legacy recovery selection exceeds the bounded scan; use cursor recovery";
@@ -18,7 +19,7 @@ pub(super) fn read(
     let transaction = store.begin_read(&mut connection)?;
     verify_active_owner(&transaction, &store.serving_owner, Some(query.fence))?;
     schema::authority_validation_time(&transaction, query.not_after_unix_ms, &store.serving_owner)?;
-    let page = read_snapshot(&transaction, query)?;
+    let page = read_snapshot(&transaction, query, store.original_authorities())?;
     transaction.commit().map_err(sqlite_error)?;
     Ok(page)
 }
@@ -55,6 +56,7 @@ pub(super) fn read_legacy(
                 after_operation_id: cursor.as_ref(),
                 fence,
             },
+            store.original_authorities(),
         )?;
         remaining = remaining
             .checked_sub(page.scanned_candidates)
@@ -125,6 +127,7 @@ pub(super) fn read_legacy(
 fn read_snapshot(
     transaction: &Transaction<'_>,
     query: AdmissionRecoveryPageQuery<'_>,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<AdmissionRecoveryPageV1, AdmissionOperationStoreError> {
     // Candidate indexes exclude ordinary retained terminal history. The outer
     // predicates still determine eligibility before exact row verification.
@@ -203,6 +206,7 @@ fn read_snapshot(
             transaction,
             &stored.operation,
             query.not_after_unix_ms,
+            authorities,
         )? {
             continue;
         }

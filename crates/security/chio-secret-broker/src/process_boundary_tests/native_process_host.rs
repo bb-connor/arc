@@ -182,7 +182,7 @@ fn process_host(governed: bool) -> TestResult {
         &tools,
         &canonical_json_bytes(&json!({"tools":[discovery.tool_definition()]}))?,
     );
-    let broker_public = broker_key.public_key().to_hex();
+    let broker_public = fixture.config.broker_identity.to_text();
     let tool_args = [
         "--tenant-scope",
         TENANT_SCOPE,

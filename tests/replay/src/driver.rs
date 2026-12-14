@@ -6,33 +6,18 @@
 //! - [`Scenario`]: a simple value object describing where a fixture lives
 //!   on disk (manifest path, inputs directory, expected-goldens
 //!   directory, and a human-readable name).
-//! - [`ScenarioDriver`]: the deterministic execution context that wraps
-//!   the kernel surface used in `tests/e2e/tests/full_flow.rs`. It
-//!   loads a fixed Ed25519 signing key from `tests/replay/test-key.seed`,
-//!   exposes a fixed clock anchored at `2026-01-01T00:00:00Z`, and emits
-//!   strictly monotonic 16-byte nonces from an in-memory counter. Every
-//!   source of nondeterminism that would otherwise leak into receipts
-//!   (wall-clock time, OS RNG, ambient signing keys) is replaced by one
-//!   of these knobs so that replay output is byte-identical across
-//!   machines and OSes.
-//!
-//! `ScenarioDriver` wires into the kernel and `InMemoryReceiptStore` to
-//! drive a fixture through the pipeline; the byte-comparison harness in
-//! [`crate::byte_compare`] reads the goldens back as raw `Vec<u8>` and
-//! compares them without serde round-tripping.
+//! - [`ScenarioDriver`] provides a fixed clock, a counter nonce, and the
+//!   issuer ID derived from the public test seed. It signs no artifacts.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use chio_core_types::crypto::{KeyId, Keypair, SEED_LEN};
 use chrono::{DateTime, TimeZone, Utc};
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use thiserror::Error;
 
 use crate::fs_iter::{self, FsIterError};
-
-/// Length, in bytes, of an Ed25519 signing seed.
-const SEED_LEN: usize = 32;
 
 /// Length, in bytes, of a deterministic replay-gate nonce.
 const NONCE_LEN: usize = 16;
@@ -114,13 +99,11 @@ pub struct Scenario {
 ///   uniqueness is preserved across calls within a single driver, while
 ///   the time prefix stays constant (so cross-call diffing reveals only
 ///   the counter, which keeps replay byte-stable).
-/// - Signing: `sign()` uses an `ed25519_dalek::SigningKey` derived from
-///   the test seed. Ed25519 signatures are deterministic by spec, so
-///   the same `(key, message)` pair always produces the same signature.
+/// - Issuer: only the derived key ID appears in checkpoints.
 pub struct ScenarioDriver {
     fixed_now: DateTime<Utc>,
     nonce_counter: u64,
-    signing_key: SigningKey,
+    issuer: KeyId,
 }
 
 impl ScenarioDriver {
@@ -143,15 +126,15 @@ impl ScenarioDriver {
                 });
             }
         };
-        if bytes.len() != SEED_LEN {
-            return Err(DriverError::SeedSize {
-                expected: SEED_LEN,
-                actual: bytes.len(),
-            });
-        }
-        let mut seed = [0u8; SEED_LEN];
-        seed.copy_from_slice(&bytes);
-        let signing_key = SigningKey::from_bytes(&seed);
+        let seed: &[u8; SEED_LEN] =
+            bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| DriverError::SeedSize {
+                    expected: SEED_LEN,
+                    actual: bytes.len(),
+                })?;
+        let issuer = Keypair::from_seed(seed).public_key().id();
 
         let fixed_now = match Utc.with_ymd_and_hms(
             FIXED_CLOCK_YEAR,
@@ -168,7 +151,7 @@ impl ScenarioDriver {
         Ok(Self {
             fixed_now,
             nonce_counter: 0,
-            signing_key,
+            issuer,
         })
     }
 
@@ -194,25 +177,10 @@ impl ScenarioDriver {
         out
     }
 
-    /// Signs `message` with the fixed Ed25519 signing key. Ed25519 is
-    /// deterministic by spec, so the same `(driver, message)` pair
-    /// produces byte-identical signatures across calls and machines.
-    pub fn sign(&self, message: &[u8]) -> Signature {
-        self.signing_key.sign(message)
-    }
-
-    /// Returns a borrow of the underlying signing key for callers that
-    /// need to hand it to APIs requiring an owned `&SigningKey` (for
-    /// example, capability-token issuance).
-    pub fn signing_key(&self) -> &SigningKey {
-        &self.signing_key
-    }
-
-    /// Returns the verifying (public) key associated with the fixed
-    /// signing seed. Useful for tests and for documenting the trust
-    /// root that future replay-gate goldens were produced against.
-    pub fn verifying_key(&self) -> VerifyingKey {
-        self.signing_key.verifying_key()
+    /// Public identity used for synthetic checkpoint fixtures.
+    #[must_use]
+    pub fn issuer_key_id(&self) -> KeyId {
+        self.issuer
     }
 }
 
@@ -242,22 +210,12 @@ pub fn list_scenario_inputs(scenario: &Scenario) -> Result<Vec<PathBuf>, FsIterE
 
 #[cfg(test)]
 mod tests {
-    //! Driver-level unit tests. The expected verifying-key and signature
-    //! constants below were precomputed from
-    //! `SHA-256("chio-replay-gate-non-production-test-seed-v1")` using
-    //! `ed25519-dalek` 2.x. They are part of the replay-gate's trust
-    //! root: any change to the seed-derivation rule MUST update them.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
-
     use super::*;
-    use ed25519_dalek::Verifier;
 
-    /// Hex of the Ed25519 verifying key derived from the test seed.
-    const EXPECTED_VERIFYING_KEY_HEX: &str =
-        "801e0fd63c1b9903dac8a19a6390321e571872eca0d049329baccdc6fe8e9c36";
-
-    /// Hex of `sign(b"chio-replay-gate-test")` under the test seed.
-    const EXPECTED_SIGNATURE_HEX: &str = "18846af815c63d5e1648f2fa4ef6f112eea217b9c559707381826fb283dfc3395a61670159ce6101038438064e26047ef9621602c97f419e519c0340f33ead05";
+    // Expected ID for the public fixture described in test-key.seed.README.
+    const EXPECTED_ISSUER: &str =
+        "1a6cc72808993af441d1e1724bbd8a412ef0bf958c89e530017f0559d5b751e6";
 
     fn driver() -> ScenarioDriver {
         ScenarioDriver::new().expect("ScenarioDriver::new must succeed in tests")
@@ -312,35 +270,24 @@ mod tests {
     }
 
     #[test]
-    fn signer_seed_loads_to_expected_pubkey() {
-        let d = driver();
-        let vk = d.verifying_key();
-        let got_hex = hex::encode(vk.to_bytes());
-        assert_eq!(
-            got_hex, EXPECTED_VERIFYING_KEY_HEX,
-            "verifying key derived from test seed must match the recorded golden"
-        );
+    fn driver_exposes_issuer_key_id_only() {
+        let id: KeyId = driver().issuer_key_id();
+        assert_eq!(id.to_hex(), EXPECTED_ISSUER);
+        assert_eq!(KeyId::from_hex(EXPECTED_ISSUER).unwrap(), id);
     }
 
     #[test]
-    fn signing_is_deterministic() {
-        let d = driver();
-        let msg: &[u8] = b"chio-replay-gate-test";
-        let sig_a = d.sign(msg);
-        let sig_b = d.sign(msg);
+    fn issuer_identity_is_stable_across_nonces_and_driver_instances() {
+        let mut first = driver();
+        let issuer = first.issuer_key_id();
+        let _ = first.next_nonce();
+        assert_eq!(first.issuer_key_id(), issuer);
+        assert_eq!(driver().issuer_key_id(), issuer);
+
+        let seed = chio_core_types::sha256(b"chio-replay-gate-non-production-test-seed-v1");
         assert_eq!(
-            sig_a.to_bytes(),
-            sig_b.to_bytes(),
-            "Ed25519 signing must be deterministic across calls"
+            Keypair::from_seed(seed.as_bytes()).public_key().id(),
+            issuer
         );
-        let got_hex = hex::encode(sig_a.to_bytes());
-        assert_eq!(
-            got_hex, EXPECTED_SIGNATURE_HEX,
-            "signature over the canonical test message must match the recorded golden"
-        );
-        // And the signature must verify under the verifying key.
-        let vk = d.verifying_key();
-        vk.verify(msg, &sig_a)
-            .expect("signature must verify under the driver's verifying key");
     }
 }

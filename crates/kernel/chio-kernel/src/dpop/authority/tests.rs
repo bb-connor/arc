@@ -1,9 +1,29 @@
 use super::*;
-use crate::dpop::{DpopNonceStore, DpopProofBody, DPOP_SCHEMA};
-use chio_core::capability::{scope::ChioScope, token::CapabilityTokenBody};
-use chio_core::crypto::Keypair;
+use crate::dpop::{
+    sign_dpop_proof, DpopError, DpopInvocation, DpopNonceStore, DpopProof, DpopProofBody,
+    DPOP_SCHEMA,
+};
+use chio_core_types::capability::{
+    scope::{ChioScope, Operation, ToolGrant},
+    token::{CapabilityToken, CapabilityTokenBody},
+};
+use chio_core_types::crypto::{
+    canonical_json_bytes, sha256_hex, sign_wrapped, AuthorityRole, DisjointRoleKeys, KeyId,
+    Keypair, PublicKey, RoleKeyResolver, RoleSigner, Signature,
+};
+use std::sync::Arc;
 use std::time::Duration;
 
+#[path = "tests/fixture.rs"]
+mod fixture;
+#[path = "tests/shape.rs"]
+mod shape;
+use fixture::{signed_envelope, Fixture};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+const NONCE: &str = "private-nonce-01";
+const SERVER: &str = "server";
+const TOOL: &str = "tool";
 const NOW: u64 = 1_800_000_000;
 
 fn authority() -> DpopReplayAuthority {
@@ -21,142 +41,135 @@ fn authority() -> DpopReplayAuthority {
     .unwrap()
 }
 
-fn fixture() -> (Keypair, CapabilityToken, DpopProof) {
-    let key = Keypair::generate();
-    let issuer = Keypair::generate();
-    let cap = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "private-capability".into(),
-            issuer: issuer.public_key(),
-            subject: key.public_key(),
-            scope: ChioScope::default(),
-            issued_at: NOW - 1,
-            expires_at: NOW + 3600,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        },
-        &issuer,
-    )
-    .unwrap();
-    let proof = DpopProof::sign(
-        DpopProofBody {
-            schema: DPOP_SCHEMA.into(),
-            replay_authority: authority(),
-            capability_id: cap.id.clone(),
-            tool_server: "server".into(),
-            tool_name: "tool".into(),
-            action_hash: sha256_hex(b"{}"),
-            nonce: "private-nonce".into(),
-            issued_at: NOW,
-            agent_key: key.public_key(),
-        },
-        &key,
-    )
-    .unwrap();
-    (key, cap, proof)
-}
-
-fn verify(
-    proof: &DpopProof,
-    cap: &CapabilityToken,
-    expected: &DpopReplayAuthority,
-    now: u64,
-) -> Result<VerifiedDpopReplayProof, KernelError> {
-    verify_dpop_proof_stateless(
-        proof,
-        cap,
-        "server",
-        "tool",
-        &sha256_hex(b"{}"),
-        expected,
-        now,
-    )
+#[test]
+fn single_profile_accepts_authority_bound_v1() -> TestResult {
+    let f = Fixture::new()?;
+    let portable: &chio_kernel_core::subject_proof::DpopProof = &f.proof;
+    assert_eq!(portable.body.schema, "chio.dpop_proof.v1");
+    assert_eq!(
+        portable.body.replay_authority,
+        authority().proof_authority()
+    );
+    assert_eq!(portable.body.agent_key_id, f.capability.subject);
+    f.verify(portable)?;
+    Ok(())
 }
 
 #[test]
-fn single_profile_accepts_authority_bound_v1() {
-    let (key, cap, proof) = fixture();
-    let mut body = proof.body;
-    body.schema = "chio.dpop_proof.v1".to_owned();
-    let proof = DpopProof::sign(body, &key).unwrap();
-    assert!(verify(&proof, &cap, &authority(), NOW).is_ok());
-}
-
-#[test]
-fn single_profile_refuses_retired_v2_id() {
-    let (key, cap, proof) = fixture();
-    let mut body = proof.body;
-    body.schema = "chio.dpop_proof.v2".to_owned();
-    let proof = DpopProof::sign(body, &key).unwrap();
+fn single_profile_refuses_retired_v2_id() -> TestResult {
+    let f = Fixture::new()?;
+    let mut body = f.proof.body.clone();
+    body.schema = "chio.dpop_proof.v2".into();
+    assert!(sign_dpop_proof(body.clone(), &f.signer()).is_err());
+    let proof = signed_envelope(body, &f.signer())?;
     assert!(matches!(
-        verify(&proof, &cap, &authority(), NOW),
-        Err(KernelError::Dpop(crate::dpop::DpopError::Schema))
+        f.verify(&proof),
+        Err(KernelError::Dpop(DpopError::Schema))
     ));
+    Ok(())
 }
 
 #[test]
-fn single_profile_refuses_authority_free_shape() {
-    let (_, _, proof) = fixture();
-    let mut value = serde_json::to_value(proof).unwrap();
-    value["body"]["schema"] = serde_json::json!("chio.dpop_proof.v1");
-    value["body"]
-        .as_object_mut()
-        .unwrap()
-        .remove("replay_authority");
-    let error = serde_json::from_value::<DpopProof>(value).unwrap_err();
-    assert_eq!(error.to_string(), "missing field `replay_authority`");
-}
-
-fn weak_key_forgery() -> (CapabilityToken, DpopProof) {
-    let (_, cap, mut proof) = fixture();
+fn durable_dpop_rejects_weak_key_forgery() -> TestResult {
+    let f = Fixture::new()?;
     let mut identity = [0_u8; 32];
     identity[0] = 1;
-    let weak = chio_core::crypto::PublicKey::from_bytes(&identity).unwrap();
-    let issuer = Keypair::generate();
-    let mut body = cap.body();
-    body.issuer = issuer.public_key();
-    body.subject = weak.clone();
-    let cap = CapabilityToken::sign(body, &issuer).unwrap();
-    assert!(cap.verify_integrity_embedded_key().unwrap());
-    proof.body.agent_key = weak;
-    let mut signature = [0_u8; 64];
-    signature[0] = 1;
-    proof.signature = chio_core::crypto::Signature::from_bytes(&signature);
-    (cap, proof)
-}
+    assert!(PublicKey::from_bytes(&identity).is_err());
+    let mut short_signature = [0_u8; 64];
+    short_signature[0] = 1;
+    assert!(Signature::from_bytes(&short_signature).is_err());
 
-#[test]
-fn durable_dpop_rejects_weak_key_forgery() {
-    let (cap, proof) = weak_key_forgery();
+    // Keep the real subject and all invocation fields intact. An unrelated
+    // Subject signature over this exact body cannot authenticate the claim.
+    let other = RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed(&[13; 32])),
+    );
+    let forgery = signed_envelope(f.proof.body.clone(), &other)?;
     assert!(matches!(
-        verify(&proof, &cap, &authority(), NOW),
-        Err(KernelError::Dpop(crate::dpop::DpopError::Signature))
+        f.verify(&forgery),
+        Err(KernelError::Dpop(DpopError::Signature))
     ));
+    f.verify(&f.proof)?;
+    Ok(())
 }
 
 #[test]
-fn exact_authority_signature_yields_only_non_consuming_bounded_evidence() {
-    let (_, cap, proof) = fixture();
-    let verified = verify(&proof, &cap, &authority(), NOW).unwrap();
+fn sign_and_verify_require_an_independently_pinned_subject() -> TestResult {
+    let f = Fixture::new()?;
+    let wrong_role = RoleSigner::new(AuthorityRole::Capability, f.subject.clone());
+    assert!(sign_dpop_proof(f.proof.body.clone(), &wrong_role).is_err());
+    let other = Arc::new(Keypair::from_seed(&[13; 32]));
+    let wrong_id = RoleSigner::new(AuthorityRole::Subject, other.clone());
+    assert!(sign_dpop_proof(f.proof.body.clone(), &wrong_id).is_err());
+
+    // A resolver that ignores the requested key ID must not authenticate a
+    // proof signed by its replacement, even when that signature verifies.
+    struct Substitution(PublicKey);
+    impl RoleKeyResolver for Substitution {
+        fn resolve(&self, role: AuthorityRole, _: &KeyId) -> Option<PublicKey> {
+            (role == AuthorityRole::Subject).then(|| self.0.clone())
+        }
+    }
+    let forgery = signed_envelope(f.proof.body.clone(), &wrong_id)?;
+    let substituted = Substitution(other.public_key());
+    let wrong_role =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, f.subject.public_key())])?;
+    let absent = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, other.public_key())])?;
+    for (proof, keys) in [
+        (&f.proof, &wrong_role as &dyn RoleKeyResolver),
+        (&f.proof, &absent),
+        (&forgery, &substituted),
+    ] {
+        let invocation = DpopInvocation {
+            subject_keys: keys,
+            ..f.invocation()
+        };
+        assert!(matches!(
+            verify_dpop_proof_stateless(proof, invocation, &authority(), NOW),
+            Err(KernelError::Dpop(DpopError::Sender))
+        ));
+    }
+    f.verify(&f.proof)?;
+    Ok(())
+}
+
+#[test]
+fn exact_authority_signature_yields_only_non_consuming_bounded_evidence() -> TestResult {
+    let f = Fixture::new()?;
+    let verified = f.verify(&f.proof)?;
     assert_eq!(verified.authority(), &authority());
-    assert_eq!(verified.capability_id(), cap.id);
-    assert_eq!(verified.nonce(), "private-nonce");
+    assert_eq!(verified.capability_id(), f.capability.id);
+    assert_eq!(verified.nonce(), NONCE);
     assert_eq!(verified.issued_at_unix_secs(), NOW);
     assert_eq!(verified.valid_through_unix_secs(), NOW + 300);
     assert_eq!(
         verified.proof_digest().as_str(),
-        sha256_hex(&canonical_json_bytes(&proof).unwrap())
+        sha256_hex(&canonical_json_bytes(&f.proof)?)
+    );
+    let commitment = canonical_json_bytes(&(
+        "chio.dpop-invocation-binding.v1",
+        &f.capability.id,
+        &f.capability.subject,
+        SERVER,
+        TOOL,
+        &f.action_hash,
+    ))?;
+    assert_eq!(
+        verified.invocation_digest().as_str(),
+        sha256_hex(&commitment)
     );
     let debug = format!("{verified:?}");
-    assert!(!debug.contains("private-nonce"));
-    assert!(!debug.contains("private-capability"));
-    // Stateless verification can repeat. Neither result is replay custody.
-    assert!(verify(&proof, &cap, &authority(), NOW).is_ok());
+    assert!(!debug.contains(NONCE));
+    assert!(!debug.contains(&f.capability.id));
+    let repeated = f.verify(&f.proof)?;
+    assert_eq!(verified.proof_digest(), repeated.proof_digest());
+    Ok(())
 }
 
 #[test]
-fn every_destination_generation_and_policy_field_is_pinned_and_signed() {
-    let (key, cap, proof) = fixture();
+fn every_destination_generation_and_policy_field_is_pinned_and_signed() -> TestResult {
+    let f = Fixture::new()?;
     for field in 0..5 {
         let mut changed = authority();
         match field {
@@ -164,130 +177,86 @@ fn every_destination_generation_and_policy_field_is_pinned_and_signed() {
                 changed.destination_store_uuid = AdmissionIdentifier::try_new(
                     "destination",
                     "018f9878-7047-7abc-8c98-120dc65700eb",
-                )
-                .unwrap()
+                )?
             }
             1 => {
                 changed.dpop_authority_id =
-                    AdmissionIdentifier::try_new("authority", "another-authority").unwrap()
+                    AdmissionIdentifier::try_new("authority", "another-authority")?
             }
-            2 => {
-                changed.expectation_id =
-                    AdmissionDigest::try_new("expectation", "b".repeat(64)).unwrap()
-            }
-            3 => changed.proof_ttl_secs += 1,
-            4 => changed.max_clock_skew_secs += 1,
-            _ => unreachable!(),
+            2 => changed.expectation_id = AdmissionDigest::try_new("expectation", "b".repeat(64))?,
+            3 => changed.proof_ttl_secs -= 1,
+            _ => changed.max_clock_skew_secs -= 1,
         }
         assert!(matches!(
-            verify(&proof, &cap, &changed, NOW),
-            Err(KernelError::Dpop(crate::dpop::DpopError::AuthorityMismatch))
+            verify_dpop_proof_stateless(&f.proof, f.invocation(), &changed, NOW),
+            Err(KernelError::Dpop(DpopError::AuthorityMismatch))
         ));
-        let mut tampered = proof.clone();
-        tampered.body.replay_authority = changed.clone();
-        assert!(
-            verify(&tampered, &cap, &changed, NOW).is_err(),
-            "unsigned change {field}"
-        );
-        let resigned = DpopProof::sign(tampered.body, &key).unwrap();
-        assert!(
-            verify(&resigned, &cap, &authority(), NOW).is_err(),
-            "caller cannot select domain {field}"
-        );
-        assert!(verify(&resigned, &cap, &changed, NOW).is_ok());
+        let mut tampered = f.proof.clone();
+        tampered.body.replay_authority = changed.proof_authority();
+        assert!(matches!(
+            verify_dpop_proof_stateless(&tampered, f.invocation(), &changed, NOW),
+            Err(KernelError::Dpop(DpopError::Signature))
+        ));
+        let resigned = sign_dpop_proof(tampered.body, &f.signer())?;
+        assert!(matches!(
+            f.verify(&resigned),
+            Err(KernelError::Dpop(DpopError::AuthorityMismatch))
+        ));
+        verify_dpop_proof_stateless(&resigned, f.invocation(), &changed, NOW)?;
     }
+    Ok(())
 }
 
 #[test]
-fn durable_freshness_preserves_inclusive_horizon_and_future_skew() {
-    let (_, cap, mut proof) = fixture();
-    for (now, admitted) in [
-        (NOW - 31, false),
-        (NOW - 30, true),
-        (NOW, true),
-        (NOW + 300, true),
-        (NOW + 301, false),
-    ] {
-        assert_eq!(
-            verify(&proof, &cap, &authority(), now).is_ok(),
-            admitted,
-            "time {now}"
-        );
+fn durable_freshness_preserves_inclusive_horizon_and_future_skew() -> TestResult {
+    let f = Fixture::new()?;
+    let verify = |now| verify_dpop_proof_stateless(&f.proof, f.invocation(), &authority(), now);
+    assert!(matches!(
+        verify(NOW - 31),
+        Err(KernelError::Dpop(DpopError::NotYetValid))
+    ));
+    for now in [NOW - 30, NOW, NOW + 300] {
+        verify(now)?;
     }
+    assert!(matches!(
+        verify(NOW + 301),
+        Err(KernelError::Dpop(DpopError::Expired))
+    ));
     for issued in [u64::MAX, MAX_UNIX_SECS - 299] {
+        let mut proof = f.proof.clone();
         proof.body.issued_at = issued;
         assert!(matches!(
-            verify(&proof, &cap, &authority(), MAX_UNIX_SECS),
-            Err(KernelError::Dpop(crate::dpop::DpopError::WindowOverflow))
+            verify_dpop_proof_stateless(&proof, f.invocation(), &authority(), MAX_UNIX_SECS),
+            Err(KernelError::Dpop(DpopError::WindowOverflow))
         ));
     }
-    proof.body.issued_at = NOW;
-    let error = verify(&proof, &cap, &authority(), MAX_UNIX_SECS + 1)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("authority clock exceeds"), "{error}");
+    assert!(verify(MAX_UNIX_SECS + 1)
+        .is_err_and(|error| error.to_string().contains("authority clock exceeds")));
+    Ok(())
 }
 
 #[test]
-fn common_sender_and_invocation_checks_remain_mandatory() {
-    let (key, cap, proof) = fixture();
-    for field in 0..5 {
-        let mut body = proof.body.clone();
-        match field {
-            0 => body.agent_key = Keypair::generate().public_key(),
-            1 => body.capability_id = "other-capability".into(),
-            2 => body.tool_server = "other-server".into(),
-            3 => body.tool_name = "other-tool".into(),
-            4 => body.action_hash = sha256_hex(b"changed"),
-            _ => unreachable!(),
-        }
-        assert!(verify(
-            &DpopProof::sign(body, &key).unwrap(),
-            &cap,
-            &authority(),
-            NOW
-        )
-        .is_err());
-    }
-}
-
-#[test]
-fn signed_preimage_requires_the_exact_authority_object() {
-    let (_, _, proof) = fixture();
-    let value = serde_json::to_value(&proof.body).unwrap();
-    assert_eq!(value.as_object().unwrap().len(), 9);
-    assert_eq!(
-        value["replay_authority"],
-        serde_json::to_value(authority()).unwrap()
-    );
-    let decoded: DpopProofBody = serde_json::from_value(value.clone()).unwrap();
-    assert_eq!(
-        canonical_json_bytes(&decoded).unwrap(),
-        canonical_json_bytes(&proof.body).unwrap()
-    );
-    for (invalid, expected) in [
-        (
-            serde_json::Value::Null,
-            "invalid type: null, expected struct DpopReplayAuthorityInput",
-        ),
-        (
-            serde_json::json!({}),
-            "missing field `destination_store_uuid`",
-        ),
-        (
-            serde_json::json!(false),
-            "invalid type: boolean `false`, expected struct DpopReplayAuthorityInput",
-        ),
+fn common_sender_and_invocation_checks_remain_mandatory() -> TestResult {
+    let f = Fixture::new()?;
+    for reason in [
+        DpopError::Sender,
+        DpopError::Capability,
+        DpopError::Server,
+        DpopError::Tool,
+        DpopError::Action,
     ] {
-        let mut changed = value.clone();
-        changed["replay_authority"] = invalid;
-        assert_eq!(
-            serde_json::from_value::<DpopProofBody>(changed)
-                .unwrap_err()
-                .to_string(),
-            expected
-        );
+        let mut body = f.proof.body.clone();
+        match &reason {
+            DpopError::Sender => body.agent_key_id = f.capability.issuer,
+            DpopError::Capability => body.capability_id = "other-capability".into(),
+            DpopError::Server => body.tool_server = "other-server".into(),
+            DpopError::Tool => body.tool_name = "other-tool".into(),
+            _ => body.action_hash = sha256_hex(b"changed"),
+        }
+        let proof = signed_envelope(body, &f.signer())?;
+        assert!(matches!(f.verify(&proof), Err(KernelError::Dpop(e)) if e.code() == reason.code()));
     }
+    Ok(())
 }
 
 #[test]
@@ -352,16 +321,6 @@ fn authority_decode_rejects_noncanonical_identity_unknown_fields_and_unbounded_p
 }
 
 #[test]
-fn oversized_replay_keys_fail_before_signature_or_evidence_allocation() {
-    let (_, cap, mut proof) = fixture();
-    proof.body.nonce = "é".repeat(crate::dpop::MAX_DPOP_REPLAY_IDENTITY_PART_BYTES / 2 + 1);
-    let error = verify(&proof, &cap, &authority(), NOW)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("4096-byte limit"));
-}
-
-#[test]
 fn invalid_system_clock_is_not_reinterpreted_as_epoch_zero() {
     use chio_security_types::clock::{Clock, ClockError, ClockReading};
     struct BeforeEpoch;
@@ -401,22 +360,40 @@ fn typescript_wire_vector_matches_rust_canonical_bytes_and_signature_verificatio
         sha256_hex(&canonical_json_bytes(&proof).unwrap()),
         vector["proof_sha256"].as_str().unwrap()
     );
-    let issuer = Keypair::generate();
+    // The public fixture signer and invocation are pinned outside the file.
+    // A new vector must still verify against these independent values.
+    let subject = Keypair::from_seed_hex(FIXTURE_AGENT_SEED_HEX).unwrap();
+    let keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, subject.public_key())]).unwrap();
+    let issuer = Arc::new(Keypair::from_seed(&[12; 32]));
     let cap = CapabilityToken::sign(
         CapabilityTokenBody {
-            id: proof.body.capability_id.clone(),
-            issuer: issuer.public_key(),
-            subject: proof.body.agent_key.clone(),
+            id: "capability".into(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope::default(),
             issued_at: NOW - 1,
             expires_at: NOW + 3600,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, issuer.clone()),
     )
     .unwrap();
-    let verified = verify(&proof, &cap, &authority(), NOW).unwrap();
+    assert!(cap.verify_signature(&issuer.public_key()).unwrap());
+    let verified = verify_dpop_proof_stateless(
+        &proof,
+        DpopInvocation {
+            capability: &cap,
+            subject_keys: &keys,
+            tool_server: SERVER,
+            tool_name: TOOL,
+            action_hash: &sha256_hex(b"{}"),
+        },
+        &authority(),
+        NOW,
+    )
+    .unwrap();
     assert_eq!(
         verified.proof_digest().as_str(),
         vector["proof_sha256"].as_str().unwrap()
@@ -425,7 +402,7 @@ fn typescript_wire_vector_matches_rust_canonical_bytes_and_signature_verificatio
 
 #[test]
 fn proof_decode_rejects_unsigned_unknown_body_and_envelope_fields() {
-    let (_, _, proof) = fixture();
+    let proof = Fixture::new().unwrap().proof;
     let original = serde_json::to_value(&proof).unwrap();
     let mut body_extra = original.clone();
     body_extra["body"]["activated"] = true.into();
@@ -441,11 +418,11 @@ const FIXTURE_AGENT_SEED_HEX: &str =
 #[derive(serde::Serialize)]
 struct WireBodyView<'a> {
     action_hash: &'a str,
-    agent_key: &'a chio_core::crypto::PublicKey,
+    agent_key_id: &'a KeyId,
     capability_id: &'a str,
     issued_at: u64,
     nonce: &'a str,
-    replay_authority: &'a DpopReplayAuthority,
+    replay_authority: &'a crate::dpop::ProofReplayAuthority,
     schema: &'a str,
     tool_name: &'a str,
     tool_server: &'a str,
@@ -475,19 +452,19 @@ fn wire_vector_path() -> std::path::PathBuf {
 fn wire_vector_text() -> String {
     let agent = Keypair::from_seed_hex(FIXTURE_AGENT_SEED_HEX).unwrap();
     let replay_authority = authority();
-    let proof = DpopProof::sign(
+    let proof = sign_dpop_proof(
         DpopProofBody {
             schema: DPOP_SCHEMA.into(),
-            replay_authority: replay_authority.clone(),
+            replay_authority: replay_authority.proof_authority(),
             capability_id: "capability".into(),
             tool_server: "server".into(),
             tool_name: "tool".into(),
             action_hash: sha256_hex(b"{}"),
-            nonce: "nonce".into(),
+            nonce: "wire-proof-nonce".into(),
             issued_at: NOW,
-            agent_key: agent.public_key(),
+            agent_key_id: agent.public_key().id(),
         },
-        &agent,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(agent)),
     )
     .unwrap();
     let body = &proof.body;
@@ -498,7 +475,7 @@ fn wire_vector_text() -> String {
         proof: WireProofView {
             body: WireBodyView {
                 action_hash: &body.action_hash,
-                agent_key: &body.agent_key,
+                agent_key_id: &body.agent_key_id,
                 capability_id: &body.capability_id,
                 issued_at: body.issued_at,
                 nonce: &body.nonce,

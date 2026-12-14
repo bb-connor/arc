@@ -1,65 +1,92 @@
 use super::*;
 use crate::dpop::authority::{invocation_binding_digest, verify_dpop_proof_stateless};
-use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::Keypair;
+use crate::dpop::{sign_dpop_proof, test_authority, DpopInvocation, DpopProofBody, DPOP_SCHEMA};
+use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core_types::crypto::{
+    canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner,
+};
+use std::sync::Arc;
 
-fn credential() -> DpopReplayCredentialV1 {
-    let vector: serde_json::Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../tests/bindings/fixtures/dpop-authority-v1.json"
-    )))
-    .unwrap();
-    let proof: crate::dpop::DpopProof = serde_json::from_value(vector["proof"].clone()).unwrap();
-    let authority: DpopReplayAuthority =
-        serde_json::from_value(vector["authority"].clone()).unwrap();
-    let issuer = Keypair::generate();
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn credential() -> TestResult<DpopReplayCredentialV1> {
+    let authority = test_authority();
+    let issuer = Arc::new(Keypair::from_seed(&[41; 32]));
+    let subject = Arc::new(Keypair::from_seed(&[42; 32]));
+    let subject_keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, subject.public_key())])?;
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability".into(),
-            issuer: issuer.public_key(),
-            subject: proof.body.agent_key.clone(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: Default::default(),
             issued_at: 1_799_999_999,
             expires_at: 1_800_000_600,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
-    )
-    .unwrap();
+        &RoleSigner::new(AuthorityRole::Capability, issuer),
+    )?;
+    let action_hash = sha256_hex(b"{}");
+    let proof = sign_dpop_proof(
+        DpopProofBody {
+            schema: DPOP_SCHEMA.into(),
+            replay_authority: authority.proof_authority(),
+            capability_id: capability.id.clone(),
+            tool_server: "server".into(),
+            tool_name: "tool".into(),
+            action_hash: action_hash.clone(),
+            nonce: "claim-test-nonce-01".into(),
+            issued_at: 1_800_000_000,
+            agent_key_id: capability.subject,
+        },
+        &RoleSigner::new(AuthorityRole::Subject, subject),
+    )?;
     let verified = verify_dpop_proof_stateless(
         &proof,
-        &capability,
-        "server",
-        "tool",
-        &proof.body.action_hash,
+        DpopInvocation {
+            capability: &capability,
+            subject_keys: &subject_keys,
+            tool_server: "server",
+            tool_name: "tool",
+            action_hash: &action_hash,
+        },
         &authority,
         1_800_000_000,
-    )
-    .unwrap();
+    )?;
+    let credential = DpopReplayCredentialV1::from_verified(verified);
+    assert_eq!(credential.authority(), &authority);
+    assert_eq!(credential.capability_id(), capability.id);
+    assert_eq!(credential.nonce(), proof.body.nonce);
     assert_eq!(
-        verified.invocation_digest(),
-        &invocation_binding_digest(&capability, "server", "tool", &proof.body.action_hash).unwrap()
+        credential.invocation_digest(),
+        &invocation_binding_digest(&capability, "server", "tool", &action_hash)?
     );
-    DpopReplayCredentialV1::from_verified(verified)
+    assert_eq!(
+        credential.proof_digest().as_str(),
+        sha256_hex(&canonical_json_bytes(&proof)?)
+    );
+    Ok(credential)
 }
 
 #[test]
-fn credential_roundtrip_retains_exact_commitments_without_a_reusable_signature() {
-    let credential = credential();
-    let value = serde_json::to_value(&credential).unwrap();
-    let restored: DpopReplayCredentialV1 = serde_json::from_value(value.clone()).unwrap();
+fn credential_roundtrip_retains_exact_commitments_without_a_reusable_signature() -> TestResult {
+    let credential = credential()?;
+    let value = serde_json::to_value(&credential)?;
+    let restored: DpopReplayCredentialV1 = serde_json::from_value(value.clone())?;
     assert_eq!(restored, credential);
     assert!(value.get("signature").is_none());
-    assert_eq!(credential.valid_through_unix_secs().unwrap(), 1_800_000_300);
+    assert_eq!(credential.valid_through_unix_secs()?, 1_800_000_300);
     let debug = format!("{credential:?}");
     assert!(!debug.contains("nonce"));
     assert!(!debug.contains("capability"));
+    Ok(())
 }
 
 #[test]
-fn credential_freshness_is_inclusive_and_uses_the_pinned_future_skew() {
-    let credential = credential();
+fn credential_freshness_is_inclusive_and_uses_the_pinned_future_skew() -> TestResult {
+    let credential = credential()?;
     for (time, valid) in [
         (1_799_999_969_999, false),
         (1_799_999_970_000, true),
@@ -69,11 +96,12 @@ fn credential_freshness_is_inclusive_and_uses_the_pinned_future_skew() {
     ] {
         assert_eq!(credential.validate_at(time).is_ok(), valid, "{time}");
     }
+    Ok(())
 }
 
 #[test]
-fn decoded_credential_bounds_and_unknown_fields_fail_before_custody() {
-    let original = serde_json::to_value(credential()).unwrap();
+fn decoded_credential_bounds_and_unknown_fields_fail_before_custody() -> TestResult {
+    let original = serde_json::to_value(credential()?)?;
     for (field, value) in [
         ("nonce", serde_json::json!("é".repeat(2049))),
         ("capabilityId", serde_json::json!("x".repeat(4097))),
@@ -88,4 +116,5 @@ fn decoded_credential_bounds_and_unknown_fields_fail_before_custody() {
             "{field}"
         );
     }
+    Ok(())
 }

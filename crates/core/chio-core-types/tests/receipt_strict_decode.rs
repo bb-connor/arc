@@ -10,14 +10,14 @@ use chio_core_types::receipt::kinds::{
 use chio_core_types::receipt::lineage::{ChildRequestReceipt, ChildRequestReceiptBody};
 use chio_core_types::receipt::metadata::{ActorRef, GuardEvidence};
 use chio_core_types::session::{OperationKind, OperationTerminalState, RequestId, SessionId};
-use chio_core_types::Keypair;
+use chio_core_types::{Keypair, PublicKey};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn signed_receipt(decision: Decision) -> TestResult<Value> {
+fn signed_receipt(decision: Decision) -> TestResult<(Value, PublicKey)> {
     let kernel = Keypair::from_seed(&[5; 32]);
     let body = ChioReceiptBody {
         id: "rcpt-strict".to_string(),
@@ -46,10 +46,13 @@ fn signed_receipt(decision: Decision) -> TestResult<Value> {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: kernel.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key().id(),
+        subject: None,
     };
-    Ok(serde_json::to_value(ChioReceipt::sign(body, &kernel)?)?)
+    Ok((
+        serde_json::to_value(ChioReceipt::sign(body, &kernel)?)?,
+        kernel.public_key(),
+    ))
 }
 
 fn signed_child_receipt(terminal_state: OperationTerminalState) -> TestResult<Value> {
@@ -90,8 +93,11 @@ fn pad(value: &Value, path: &str, record: &str) -> TestResult<Value> {
 
 #[test]
 fn the_signed_receipts_decode_and_verify() -> TestResult {
-    let receipt: ChioReceipt = serde_json::from_value(signed_receipt(Decision::Allow)?)?;
-    assert!(receipt.verify_integrity_embedded_key()?);
+    let (wire, pinned) = signed_receipt(Decision::Allow)?;
+    let receipt: ChioReceipt = serde_json::from_value(wire)?;
+    assert_eq!(receipt.signer, pinned.id());
+    assert!(receipt.subject.is_none());
+    assert!(receipt.verify_signature(&pinned)?);
     let child: ChildRequestReceipt =
         serde_json::from_value(signed_child_receipt(OperationTerminalState::Completed)?)?;
     assert!(child.verify_integrity_embedded_key()?);
@@ -99,8 +105,34 @@ fn the_signed_receipts_decode_and_verify() -> TestResult {
 }
 
 #[test]
+fn receipt_and_body_refuse_retired_key_and_projection_fields() -> TestResult {
+    let (wire, pinned) = signed_receipt(Decision::Allow)?;
+    let receipt: ChioReceipt = serde_json::from_value(wire.clone())?;
+    assert!(receipt.verify_signature(&pinned)?);
+    for (name, value) in [
+        ("kernel_key", serde_json::to_value(&pinned)?),
+        ("bbs_projection_version", json!("v1")),
+    ] {
+        let mut padded = wire.clone();
+        padded[name] = value.clone();
+        let mut body = serde_json::to_value(receipt.body())?;
+        body[name] = value;
+        for error in [
+            refusal::<ChioReceipt>(padded).ok_or("legacy receipt member accepted")?,
+            refusal::<ChioReceiptBody>(body).ok_or("legacy body member accepted")?,
+        ] {
+            assert!(
+                error.starts_with(&format!("unknown field `{name}`, expected")),
+                "{error}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn every_receipt_record_refuses_an_unknown_member() -> TestResult {
-    let receipt = signed_receipt(Decision::Deny {
+    let (receipt, _) = signed_receipt(Decision::Deny {
         reason: "blocked".to_string(),
         guard: "ForbiddenPathGuard".to_string(),
     })?;
@@ -122,7 +154,7 @@ fn every_receipt_record_refuses_an_unknown_member() -> TestResult {
 
 #[test]
 fn a_unit_decision_refuses_an_unknown_member() -> TestResult {
-    let receipt = signed_receipt(Decision::Allow)?;
+    let (receipt, _) = signed_receipt(Decision::Allow)?;
     assert_eq!(
         refusal::<ChioReceipt>(pad(&receipt, "/decision", "Decision")?).as_deref(),
         Some(chio_security_types::strict_serde::DROPPED_INPUT)
@@ -132,7 +164,7 @@ fn a_unit_decision_refuses_an_unknown_member() -> TestResult {
 
 #[test]
 fn a_receipt_body_refuses_an_unknown_member() -> TestResult {
-    let mut body = signed_receipt(Decision::Allow)?;
+    let (mut body, _) = signed_receipt(Decision::Allow)?;
     let members = body.as_object_mut().ok_or("receipt object")?;
     members.remove("signature");
     members.insert("pad".to_string(), json!(0));
@@ -146,7 +178,7 @@ fn a_receipt_body_refuses_an_unknown_member() -> TestResult {
 
 #[test]
 fn a_receipt_refuses_an_unsigned_schema_member() -> TestResult {
-    let mut receipt = signed_receipt(Decision::Allow)?;
+    let (mut receipt, _) = signed_receipt(Decision::Allow)?;
     receipt["schema"] = json!("chio.receipt.v1");
     let error = refusal::<ChioReceipt>(receipt).ok_or("schema member decoded")?;
     assert!(
@@ -215,10 +247,11 @@ fn the_direct_decoders_refuse_a_padded_unit_variant() {
 
 #[test]
 fn a_raw_receipt_refuses_a_repeated_decision_member() -> TestResult {
-    let honest = serde_json::to_string(&signed_receipt(Decision::Deny {
+    let (wire, _) = signed_receipt(Decision::Deny {
         reason: "blocked".to_string(),
         guard: "ForbiddenPathGuard".to_string(),
-    })?)?;
+    })?;
+    let honest = serde_json::to_string(&wire)?;
     serde_json::from_str::<ChioReceipt>(&honest)?;
     for (original, padded, key) in [
         (

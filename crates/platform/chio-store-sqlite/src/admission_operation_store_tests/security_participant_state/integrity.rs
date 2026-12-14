@@ -42,7 +42,7 @@ fn another_authority_cannot_supply_a_use_identity_or_outcome_predecessor() -> An
         .contains("native evidence predecessor"));
     assert_eq!(copy(outbox, pending)?, 1);
     tx.rollback()?;
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     Ok(())
 }
 
@@ -106,8 +106,8 @@ fn all_inactive_rows_and_initialization_are_immutable_even_without_recursive_tri
             assert!(connection.execute_batch(&mutation).is_err(), "{mutation}");
         }
     }
-    native::verify_all(&connection)?;
-    native::verify_coverage(&connection)?;
+    native::verify_all(&connection, fixture.store.original_authorities())?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     Ok(())
 }
 
@@ -131,10 +131,10 @@ fn actual_native_tampering_is_detected_with_canonical_catalog_restored() -> Anch
         for trigger in triggers { tx.execute_batch(&format!("DROP TRIGGER {trigger}"))?; }
         tx.execute_batch(mutation)?;
         tx.execute_batch(&native::schema::sql()?)?;
-        assert!(native::verify_all(&tx).is_err(), "{mutation}");
+        assert!(native::verify_all(&tx, fixture.store.original_authorities()).is_err(), "{mutation}");
         tx.rollback()?;
     }
-    native::verify_all(&connection)?;
+    native::verify_all(&connection, fixture.store.original_authorities())?;
     Ok(())
 }
 
@@ -149,7 +149,7 @@ fn orphan_native_rows_and_global_reference_mismatch_are_not_accepted() -> Anchor
         tx.execute_batch(
             "INSERT INTO security_participant_state_flow_sequences VALUES ('second', 'orphan', 1)",
         )?;
-        assert!(native::verify_all(&tx).is_err());
+        assert!(native::verify_all(&tx, fixture.store.original_authorities()).is_err());
     }
     drop(connection);
     hydrate(&fixture, &first)?;
@@ -163,7 +163,7 @@ fn orphan_native_rows_and_global_reference_mismatch_are_not_accepted() -> Anchor
         let tx = connection.transaction()?;
         tx.execute_batch("DROP TRIGGER authority_global_commits_immutable")?;
         tx.execute_batch(mutation)?;
-        assert!(native::verify_coverage(&tx).is_err(), "{mutation}");
+        assert!(native::verify_coverage(&tx, fixture.store.original_authorities()).is_err(), "{mutation}");
     }
     Ok(())
 }

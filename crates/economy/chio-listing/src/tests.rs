@@ -1,6 +1,32 @@
 use super::*;
 use crate::crypto::Keypair;
 
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleSigner};
+
+pub(crate) fn subject(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, std::sync::Arc::new(key.clone()))
+}
+
+pub(crate) fn side_keys(key: &Keypair) -> KeySet {
+    require_ok(
+        KeySet::from_untrusted_keys([key.public_key()]),
+        "index listing key",
+    )
+}
+
+fn governance(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::GovernanceAuthority,
+        std::sync::Arc::new(key.clone()),
+    )
+}
+
+fn operator_keys(key: &Keypair) -> DisjointRoleKeys {
+    require_ok(
+        DisjointRoleKeys::from_pins([(AuthorityRole::GovernanceAuthority, key.public_key())]),
+        "pin operator",
+    )
+}
 fn require_ok<T, E>(result: Result<T, E>, context: &'static str) -> T
 where
     E: std::fmt::Debug,
@@ -24,7 +50,7 @@ fn sample_namespace(owner_id: &str, keypair: &Keypair) -> GenericNamespaceOwners
         owner_id: owner_id.to_string(),
         owner_name: Some("Chio Registry".to_string()),
         registry_url: "https://registry.chio.example".to_string(),
-        signer_public_key: keypair.public_key(),
+        signer: keypair.public_key().id(),
         registered_at: 1,
         transferred_from_owner_id: None,
     }
@@ -73,7 +99,7 @@ fn signed_sample_listing(
     require_ok(
         SignedGenericListing::sign(
             sample_listing(owner_id, signing_keypair, artifact_id, source_sha256),
-            signing_keypair,
+            &subject(signing_keypair),
         ),
         "sign sample listing",
     )
@@ -196,6 +222,7 @@ fn issue_request_for(
 }
 
 fn signed_activation(
+    keys: &KeySet,
     listing: SignedGenericListing,
     admission_class: GenericTrustAdmissionClass,
     disposition: GenericTrustActivationDisposition,
@@ -203,6 +230,7 @@ fn signed_activation(
     let authority_keypair = sample_authority_keypair();
     let artifact = require_ok(
         build_generic_trust_activation_artifact(
+            keys,
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(listing, admission_class, disposition),
@@ -211,7 +239,7 @@ fn signed_activation(
         "build activation artifact",
     );
     require_ok(
-        SignedGenericTrustActivation::sign(artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(artifact, &governance(&authority_keypair)),
         "sign activation",
     )
 }
@@ -481,6 +509,7 @@ fn generic_trust_activation_artifact_validate_rejects_review_field_misconfigurat
     );
     let mut artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(
@@ -501,6 +530,7 @@ fn generic_trust_activation_artifact_validate_rejects_review_field_misconfigurat
 
     let mut artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(
@@ -520,6 +550,7 @@ fn generic_trust_activation_artifact_validate_rejects_review_field_misconfigurat
 
     let mut artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(
@@ -542,6 +573,7 @@ fn generic_trust_activation_artifact_validate_rejects_review_field_misconfigurat
 
     let mut artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(
@@ -577,14 +609,14 @@ fn generic_trust_activation_issue_request_validate_rejects_stale_approved_contex
     request.review_context.freshness.state = GenericListingFreshnessState::Stale;
 
     assert!(require_err(
-        request.validate(),
+        request.validate(&side_keys(&signing_keypair)),
         "approved activation requires fresh context",
     )
     .contains("requires fresh listing review context"));
 }
 
 #[test]
-fn generic_trust_activation_issue_request_rejects_listing_signer_mismatch() {
+fn listing_signed_by_a_key_other_than_the_namespace_signer_is_refused() {
     let namespace_keypair = Keypair::generate();
     let attacker_keypair = Keypair::generate();
     let listing = require_ok(
@@ -595,7 +627,7 @@ fn generic_trust_activation_issue_request_rejects_listing_signer_mismatch() {
                 "artifact-1",
                 "deadbeef",
             ),
-            &attacker_keypair,
+            &subject(&attacker_keypair),
         ),
         "sign listing with mismatched signer",
     );
@@ -605,10 +637,11 @@ fn generic_trust_activation_issue_request_rejects_listing_signer_mismatch() {
         GenericTrustActivationDisposition::Approved,
     );
 
-    assert!(
-        require_err(request.validate(), "listing signer mismatch rejected")
-            .contains("namespace ownership signer")
-    );
+    assert!(require_err(
+        request.validate(&side_keys(&namespace_keypair)),
+        "listing signer mismatch rejected"
+    )
+    .contains("namespace ownership signer"));
 }
 
 #[test]
@@ -628,6 +661,7 @@ fn build_generic_trust_activation_artifact_defaults_reviewed_at_for_approved() {
     request.reviewed_at = None;
     let artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &request,
@@ -693,6 +727,7 @@ fn generic_listing_search_prefers_fresh_origin_and_collapses_identical_replicas(
     );
 
     let response = aggregate_generic_listing_reports(
+        &side_keys(&signing_keypair),
         &[origin, mirror, indexer],
         &GenericListingQuery::default(),
         120,
@@ -724,8 +759,12 @@ fn generic_listing_search_rejects_stale_reports() {
         )],
     );
 
-    let response =
-        aggregate_generic_listing_reports(&[stale], &GenericListingQuery::default(), 200);
+    let response = aggregate_generic_listing_reports(
+        &side_keys(&signing_keypair),
+        &[stale],
+        &GenericListingQuery::default(),
+        200,
+    );
     assert_eq!(response.peer_count, 1);
     assert_eq!(response.reachable_count, 0);
     assert_eq!(response.stale_peer_count, 1);
@@ -762,11 +801,85 @@ fn generic_listing_search_excludes_divergent_results() {
         )],
     );
 
-    let response =
-        aggregate_generic_listing_reports(&[origin, mirror], &GenericListingQuery::default(), 120);
+    let response = aggregate_generic_listing_reports(
+        &side_keys(&signing_keypair),
+        &[origin, mirror],
+        &GenericListingQuery::default(),
+        120,
+    );
     assert_eq!(response.result_count, 0);
     assert_eq!(response.divergence_count, 1);
     assert_eq!(response.divergences[0].publisher_operator_ids.len(), 2);
+}
+
+fn namespace_replica_reports(origin: &Keypair, mirror: &Keypair) -> [GenericListingReport; 2] {
+    let report = |role, operator, key: &Keypair| {
+        let listing = signed_sample_listing("registry-owner", key, "artifact-1", "deadbeef");
+        let mut report = sample_report(role, operator, 12, 30, vec![listing]);
+        report.namespace = report.listings[0].body.namespace_ownership.clone();
+        report
+    };
+    [
+        report(GenericRegistryPublisherRole::Origin, "origin-a", origin),
+        report(GenericRegistryPublisherRole::Mirror, "mirror-a", mirror),
+    ]
+}
+
+fn aggregate_valid_replicas(
+    keys: &KeySet,
+    reports: &[GenericListingReport; 2],
+) -> GenericListingSearchResponse {
+    for report in reports {
+        assert_eq!(report.listings.len(), 1);
+        require_ok(verify_listing(&report.listings[0], keys), "verify replica");
+    }
+    let response =
+        aggregate_generic_listing_reports(keys, reports, &GenericListingQuery::default(), 15);
+    assert_eq!(response.peer_count, 2);
+    assert_eq!(response.reachable_count, 2);
+    assert_eq!(response.stale_peer_count, 0);
+    assert!(response.errors.is_empty());
+    response
+}
+
+#[test]
+fn generic_listing_search_diverges_on_namespace_signer_alone_in_either_order() {
+    let first = Keypair::from_seed(&[11; 32]);
+    let second = Keypair::from_seed(&[12; 32]);
+    let keys = require_ok(
+        KeySet::from_untrusted_keys([first.public_key(), second.public_key()]),
+        "index both namespace signers",
+    );
+    let [origin, mirror] = namespace_replica_reports(&first, &second);
+    assert_ne!(origin.namespace.signer, mirror.namespace.signer);
+    let mut expected = origin.listings[0].body.clone();
+    expected.namespace_ownership.signer = mirror.namespace.signer;
+    assert_eq!(expected, mirror.listings[0].body);
+
+    for reports in [[origin.clone(), mirror.clone()], [mirror, origin]] {
+        let response = aggregate_valid_replicas(&keys, &reports);
+        assert_eq!(response.result_count, 0);
+        assert!(response.results.is_empty());
+        assert_eq!(response.divergence_count, 1);
+        assert_eq!(response.divergences.len(), 1);
+        let mut publishers = response.divergences[0].publisher_operator_ids.clone();
+        publishers.sort();
+        assert_eq!(publishers, ["mirror-a", "origin-a"]);
+    }
+}
+
+#[test]
+fn generic_listing_search_coalesces_fresh_signatures_by_the_same_namespace_signer() {
+    let key = Keypair::from_seed(&[11; 32]);
+    let reports = namespace_replica_reports(&key, &key);
+    assert_eq!(reports[0].listings[0].body, reports[1].listings[0].body);
+    let response = aggregate_valid_replicas(&side_keys(&key), &reports);
+    assert_eq!(response.divergence_count, 0);
+    assert!(response.divergences.is_empty());
+    assert_eq!(response.result_count, 1);
+    assert_eq!(response.results.len(), 1);
+    assert_eq!(response.results[0].publisher.operator_id, "origin-a");
+    assert_eq!(response.results[0].replica_operator_ids, ["mirror-a"]);
 }
 
 #[test]
@@ -786,8 +899,12 @@ fn generic_listing_search_rejects_reports_with_invalid_listing_signatures() {
     );
     report.listings[0].body.status = GenericListingStatus::Revoked;
 
-    let response =
-        aggregate_generic_listing_reports(&[report], &GenericListingQuery::default(), 120);
+    let response = aggregate_generic_listing_reports(
+        &side_keys(&signing_keypair),
+        &[report],
+        &GenericListingQuery::default(),
+        120,
+    );
     assert_eq!(response.peer_count, 1);
     assert_eq!(response.reachable_count, 0);
     assert_eq!(response.result_count, 0);
@@ -807,6 +924,7 @@ fn generic_trust_activation_requires_explicit_artifact() {
     );
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &GenericTrustActivationEvaluationRequest {
                 listing,
                 current_publisher: sample_publisher(
@@ -824,7 +942,7 @@ fn generic_trust_activation_requires_explicit_artifact() {
                 evaluated_at: Some(150),
             },
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate missing activation",
     );
@@ -833,6 +951,68 @@ fn generic_trust_activation_requires_explicit_artifact() {
     assert_eq!(
         report.findings[0].code,
         GenericTrustActivationFindingCode::MissingActivation
+    );
+}
+
+#[test]
+fn listing_without_a_pinned_trust_activation_is_not_admitted() {
+    let owner = Keypair::generate();
+    let keys = side_keys(&owner);
+    let listing = signed_sample_listing(
+        "https://registry.chio.example",
+        &owner,
+        "artifact-1",
+        "deadbeef",
+    );
+    assert!(verify_listing(&listing, &KeySet::default()).is_err());
+    assert!(verify_listing(&listing, &side_keys(&sample_authority_keypair())).is_err());
+    let activation = signed_activation(
+        &keys,
+        listing.clone(),
+        GenericTrustAdmissionClass::Reviewable,
+        GenericTrustActivationDisposition::Approved,
+    );
+    let request = evaluation_request(
+        listing,
+        Some(activation),
+        GenericListingFreshnessState::Fresh,
+        GenericRegistryPublisherRole::Origin,
+        "origin-a",
+        150,
+    );
+    let wrong_role = require_ok(
+        DisjointRoleKeys::from_pins([(
+            AuthorityRole::Subject,
+            sample_authority_keypair().public_key(),
+        )]),
+        "pin wrong role",
+    );
+    for pins in [
+        wrong_role,
+        operator_keys(&Keypair::generate()),
+        require_ok(DisjointRoleKeys::from_pins([]), "empty pins"),
+    ] {
+        let report = require_ok(
+            evaluate_generic_trust_activation(&keys, &request, 150, &pins),
+            "evaluate untrusted activation",
+        );
+        assert!(!report.admitted);
+        assert_eq!(
+            report.findings[0].code,
+            GenericTrustActivationFindingCode::ActivationUnverifiable
+        );
+    }
+    assert!(
+        require_ok(
+            evaluate_generic_trust_activation(
+                &keys,
+                &request,
+                150,
+                &operator_keys(&sample_authority_keypair())
+            ),
+            "evaluate pinned activation"
+        )
+        .admitted
     );
 }
 
@@ -853,6 +1033,7 @@ fn generic_trust_activation_admits_reviewable_activation() {
     );
     let activation_artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request,
@@ -861,12 +1042,13 @@ fn generic_trust_activation_admits_reviewable_activation() {
         "build activation artifact",
     );
     let activation = require_ok(
-        SignedGenericTrustActivation::sign(activation_artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(activation_artifact, &governance(&authority_keypair)),
         "sign activation",
     );
 
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &GenericTrustActivationEvaluationRequest {
                 listing,
                 current_publisher: sample_publisher(
@@ -884,7 +1066,7 @@ fn generic_trust_activation_admits_reviewable_activation() {
                 evaluated_at: Some(150),
             },
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate activation",
     );
@@ -913,6 +1095,7 @@ fn generic_trust_activation_fails_closed_on_stale_listing() {
     );
     let activation_artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request,
@@ -921,12 +1104,13 @@ fn generic_trust_activation_fails_closed_on_stale_listing() {
         "build activation artifact",
     );
     let activation = require_ok(
-        SignedGenericTrustActivation::sign(activation_artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(activation_artifact, &governance(&authority_keypair)),
         "sign activation",
     );
 
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &GenericTrustActivationEvaluationRequest {
                 listing,
                 current_publisher: sample_publisher(
@@ -944,7 +1128,7 @@ fn generic_trust_activation_fails_closed_on_stale_listing() {
                 evaluated_at: Some(700),
             },
             700,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate stale listing",
     );
@@ -972,6 +1156,7 @@ fn generic_trust_activation_public_untrusted_never_admits() {
     );
     let activation_artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request,
@@ -980,12 +1165,13 @@ fn generic_trust_activation_public_untrusted_never_admits() {
         "build activation artifact",
     );
     let activation = require_ok(
-        SignedGenericTrustActivation::sign(activation_artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(activation_artifact, &governance(&authority_keypair)),
         "sign activation",
     );
 
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &GenericTrustActivationEvaluationRequest {
                 listing,
                 current_publisher: sample_publisher(
@@ -1003,7 +1189,7 @@ fn generic_trust_activation_public_untrusted_never_admits() {
                 evaluated_at: Some(150),
             },
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate public_untrusted",
     );
@@ -1028,6 +1214,7 @@ fn generic_trust_activation_flags_unverifiable_listing_signature() {
 
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing,
                 None,
@@ -1037,7 +1224,7 @@ fn generic_trust_activation_flags_unverifiable_listing_signature() {
                 150,
             ),
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate invalid listing signature",
     );
@@ -1061,13 +1248,14 @@ fn generic_trust_activation_flags_listing_signer_mismatch() {
                 "artifact-1",
                 "deadbeef",
             ),
-            &attacker_keypair,
+            &subject(&attacker_keypair),
         ),
         "sign listing with mismatched signer",
     );
 
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&namespace_keypair),
             &evaluation_request(
                 listing,
                 None,
@@ -1077,7 +1265,7 @@ fn generic_trust_activation_flags_listing_signer_mismatch() {
                 150,
             ),
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate mismatched listing signer",
     );
@@ -1101,15 +1289,17 @@ fn generic_trust_activation_flags_unverifiable_activation_signature() {
         "deadbeef",
     );
     let mut activation = signed_activation(
+        &side_keys(&signing_keypair),
         listing.clone(),
         GenericTrustAdmissionClass::Reviewable,
         GenericTrustActivationDisposition::Approved,
     );
-    let trusted_signer = activation.signer_key.clone();
+    let trusted_signer = operator_keys(&sample_authority_keypair());
     activation.body.local_operator_id = "https://tampered.chio.example".to_string();
 
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing,
                 Some(activation),
@@ -1142,6 +1332,7 @@ fn generic_trust_activation_flags_invalid_activation_body() {
     );
     let mut artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(
@@ -1155,12 +1346,13 @@ fn generic_trust_activation_flags_invalid_activation_body() {
     );
     artifact.reviewed_by = None;
     let activation = require_ok(
-        SignedGenericTrustActivation::sign(artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(artifact, &governance(&authority_keypair)),
         "sign activation",
     );
 
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing,
                 Some(activation),
@@ -1170,7 +1362,7 @@ fn generic_trust_activation_flags_invalid_activation_body() {
                 150,
             ),
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate invalid activation body",
     );
@@ -1193,6 +1385,7 @@ fn generic_trust_activation_rejects_listing_mismatch() {
     );
     let mut artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(
@@ -1206,12 +1399,13 @@ fn generic_trust_activation_rejects_listing_mismatch() {
     );
     artifact.listing_sha256 = "different".to_string();
     let activation = require_ok(
-        SignedGenericTrustActivation::sign(artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(artifact, &governance(&authority_keypair)),
         "sign activation",
     );
 
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing,
                 Some(activation),
@@ -1221,7 +1415,7 @@ fn generic_trust_activation_rejects_listing_mismatch() {
                 150,
             ),
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate mismatched activation",
     );
@@ -1243,6 +1437,7 @@ fn generic_trust_activation_rejects_divergent_listing_context() {
         "deadbeef",
     );
     let activation = signed_activation(
+        &side_keys(&signing_keypair),
         listing.clone(),
         GenericTrustAdmissionClass::Reviewable,
         GenericTrustActivationDisposition::Approved,
@@ -1250,6 +1445,7 @@ fn generic_trust_activation_rejects_divergent_listing_context() {
 
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing,
                 Some(activation),
@@ -1259,7 +1455,7 @@ fn generic_trust_activation_rejects_divergent_listing_context() {
                 150,
             ),
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate divergent listing",
     );
@@ -1284,6 +1480,7 @@ fn generic_trust_activation_rejects_expired_pending_and_denied_activations() {
 
     let mut expired_artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(
@@ -1297,11 +1494,12 @@ fn generic_trust_activation_rejects_expired_pending_and_denied_activations() {
     );
     expired_artifact.expires_at = Some(140);
     let expired = require_ok(
-        SignedGenericTrustActivation::sign(expired_artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(expired_artifact, &governance(&authority_keypair)),
         "sign expired activation",
     );
     let expired_report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing.clone(),
                 Some(expired),
@@ -1311,7 +1509,7 @@ fn generic_trust_activation_rejects_expired_pending_and_denied_activations() {
                 150,
             ),
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate expired activation",
     );
@@ -1321,12 +1519,14 @@ fn generic_trust_activation_rejects_expired_pending_and_denied_activations() {
     );
 
     let pending = signed_activation(
+        &side_keys(&signing_keypair),
         listing.clone(),
         GenericTrustAdmissionClass::Reviewable,
         GenericTrustActivationDisposition::PendingReview,
     );
     let pending_report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing.clone(),
                 Some(pending),
@@ -1336,7 +1536,7 @@ fn generic_trust_activation_rejects_expired_pending_and_denied_activations() {
                 150,
             ),
             150,
-            &default_authority_keypair.public_key(),
+            &operator_keys(&default_authority_keypair),
         ),
         "evaluate pending activation",
     );
@@ -1346,12 +1546,14 @@ fn generic_trust_activation_rejects_expired_pending_and_denied_activations() {
     );
 
     let denied = signed_activation(
+        &side_keys(&signing_keypair),
         listing,
         GenericTrustAdmissionClass::Reviewable,
         GenericTrustActivationDisposition::Denied,
     );
     let denied_report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 signed_sample_listing(
                     "https://registry.chio.example",
@@ -1366,7 +1568,7 @@ fn generic_trust_activation_rejects_expired_pending_and_denied_activations() {
                 150,
             ),
             150,
-            &default_authority_keypair.public_key(),
+            &operator_keys(&default_authority_keypair),
         ),
         "evaluate denied activation",
     );
@@ -1389,6 +1591,7 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
 
     let mut actor_artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(
@@ -1403,11 +1606,12 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
     actor_artifact.eligibility.allowed_actor_kinds =
         vec![GenericListingActorKind::CredentialIssuer];
     let actor_activation = require_ok(
-        SignedGenericTrustActivation::sign(actor_artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(actor_artifact, &governance(&authority_keypair)),
         "sign actor-limited activation",
     );
     let actor_report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing.clone(),
                 Some(actor_activation),
@@ -1417,7 +1621,7 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
                 150,
             ),
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate actor ineligible",
     );
@@ -1428,6 +1632,7 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
 
     let mut publisher_artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(
@@ -1442,11 +1647,12 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
     publisher_artifact.eligibility.allowed_publisher_roles =
         vec![GenericRegistryPublisherRole::Mirror];
     let publisher_activation = require_ok(
-        SignedGenericTrustActivation::sign(publisher_artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(publisher_artifact, &governance(&authority_keypair)),
         "sign publisher-limited activation",
     );
     let publisher_report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing.clone(),
                 Some(publisher_activation),
@@ -1456,7 +1662,7 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
                 150,
             ),
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate publisher ineligible",
     );
@@ -1476,11 +1682,12 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
                     "deadbeef",
                 )
             },
-            &signing_keypair,
+            &subject(&signing_keypair),
         ),
         "sign suspended listing",
     );
     let status_activation = signed_activation(
+        &side_keys(&signing_keypair),
         status_listing.clone(),
         GenericTrustAdmissionClass::Reviewable,
         GenericTrustActivationDisposition::Approved,
@@ -1488,6 +1695,7 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
     let default_authority_keypair = sample_authority_keypair();
     let status_report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 status_listing,
                 Some(status_activation),
@@ -1497,7 +1705,7 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
                 150,
             ),
             150,
-            &default_authority_keypair.public_key(),
+            &operator_keys(&default_authority_keypair),
         ),
         "evaluate status ineligible",
     );
@@ -1508,6 +1716,7 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
 
     let mut operator_artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &issue_request_for(
@@ -1521,11 +1730,12 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
     );
     operator_artifact.eligibility.required_listing_operator_ids = vec!["mirror-a".to_string()];
     let operator_activation = require_ok(
-        SignedGenericTrustActivation::sign(operator_artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(operator_artifact, &governance(&authority_keypair)),
         "sign operator-limited activation",
     );
     let operator_report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing,
                 Some(operator_activation),
@@ -1535,7 +1745,7 @@ fn generic_trust_activation_rejects_ineligible_actor_publisher_status_and_operat
                 150,
             ),
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate operator ineligible",
     );
@@ -1563,6 +1773,7 @@ fn generic_trust_activation_bond_backed_policy_remains_review_visible_only() {
     request.eligibility.require_bond_backing = true;
     let artifact = require_ok(
         build_generic_trust_activation_artifact(
+            &side_keys(&signing_keypair),
             "https://operator.chio.example",
             Some("Chio Operator".to_string()),
             &request,
@@ -1571,12 +1782,13 @@ fn generic_trust_activation_bond_backed_policy_remains_review_visible_only() {
         "build activation",
     );
     let activation = require_ok(
-        SignedGenericTrustActivation::sign(artifact, &authority_keypair),
+        SignedGenericTrustActivation::sign(artifact, &governance(&authority_keypair)),
         "sign activation",
     );
 
     let report = require_ok(
         evaluate_generic_trust_activation(
+            &side_keys(&signing_keypair),
             &evaluation_request(
                 listing,
                 Some(activation),
@@ -1586,7 +1798,7 @@ fn generic_trust_activation_bond_backed_policy_remains_review_visible_only() {
                 150,
             ),
             150,
-            &authority_keypair.public_key(),
+            &operator_keys(&authority_keypair),
         ),
         "evaluate bond-backed activation",
     );
@@ -1595,4 +1807,21 @@ fn generic_trust_activation_bond_backed_policy_remains_review_visible_only() {
         report.findings[0].code,
         GenericTrustActivationFindingCode::BondBackingRequired
     );
+}
+
+#[test]
+fn trust_activation_signed_by_a_subject_key_is_refused() {
+    let owner = Keypair::generate();
+    let activation = signed_activation(
+        &side_keys(&owner),
+        signed_sample_listing(
+            "https://registry.chio.example",
+            &owner,
+            "artifact-1",
+            "deadbeef",
+        ),
+        GenericTrustAdmissionClass::Reviewable,
+        GenericTrustActivationDisposition::Approved,
+    );
+    assert!(SignedGenericTrustActivation::sign(activation.body, &subject(&owner)).is_err());
 }

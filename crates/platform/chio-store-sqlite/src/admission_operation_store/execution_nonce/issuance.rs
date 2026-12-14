@@ -3,6 +3,7 @@
 use super::*;
 
 mod record;
+pub(super) use record::verify_with_authority;
 pub(in crate::admission_operation_store) use record::{verify, verify_ownership};
 
 impl SqliteAdmissionOperationStore {
@@ -29,18 +30,15 @@ impl SqliteAdmissionOperationStore {
             ));
         }
         let lease = command.recovery_lease();
-        if lease.claimant_id().as_str()
-            != execution_nonce_coordinator_id(issuance.issuer())?.as_str()
-        {
-            return Err(invariant(
-                "nonce issuer does not match the qualified coordinator",
-            ));
-        }
+        let authorities = self.original_authorities();
         let mut connection = self.connection()?;
         let transaction = self.begin_write(&mut connection, Some(lease.store_fence()))?;
         verify_trusted_time(&transaction, now, &self.serving_owner)?;
-        let stored = load_by_operation_id_tx(&transaction, command.operation_id())?
+        let stored = load_by_operation_id_tx(&transaction, command.operation_id(), authorities)?
             .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let authority =
+            checked_authority(&stored.operation, AdmissionAuthorityUse::Fresh, authorities)?;
+        require_claimant(&authority, lease.claimant_id())?;
         ensure_no_reserved_terminal_stage(&transaction, command.operation_id())?;
         qualify_generic_channel_command(&transaction, &stored.operation, command)?;
         verify_stored_recovery_claim(
@@ -76,12 +74,12 @@ impl SqliteAdmissionOperationStore {
                 &transaction,
                 &stored.operation,
                 schema::authority_validation_time(&transaction, now, &self.serving_owner)?,
+                authorities,
             )?;
-        let checked = AdmissionExecutionNonceReservationV1::from_canonical_bytes(
+        let checked = authority.verify_reservation(
             issuance.canonical_bytes(),
             &stored.operation,
             &original,
-            issuance.issuer(),
             verification_time,
         )?;
         checked.require_operation_bound_profile()?;
@@ -95,7 +93,7 @@ impl SqliteAdmissionOperationStore {
             &stored.operation,
             &original,
         )?;
-        let retained = verify(&transaction, &stored.operation)?;
+        let retained = verify(&transaction, &stored.operation, authorities)?;
         let result = stored.operation.apply_command(command, now)?;
         let AdmissionCommandResult::Applied(updated) = result else {
             if retained
@@ -141,14 +139,14 @@ impl SqliteAdmissionOperationStore {
                 params![
                     updated.binding().operation_id().as_str(),
                     checked.nonce_id().as_str(),
-                    checked.issuer().to_hex(),
+                    authority.dispatch_key().id().to_hex(),
                     checked.canonical_bytes(),
                     snapshot,
                     sqlite_i64(now, "nonce issued_at_unix_ms")?
                 ],
             )
             .map_err(sqlite_error)?;
-        verify(&transaction, &updated)?;
+        verify(&transaction, &updated, authorities)?;
         self.commit_write(transaction)?;
         self.sync_after_write(&connection)?;
         Ok(AdmissionCommandResult::Applied(updated))

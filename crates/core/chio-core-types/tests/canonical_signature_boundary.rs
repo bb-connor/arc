@@ -1,5 +1,5 @@
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{sha256_hex, Ed25519Backend, Keypair};
+use chio_core_types::crypto::{sha256_hex, Keypair};
 use chio_core_types::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
@@ -32,8 +32,8 @@ fn receipt_body(keypair: &Keypair) -> ChioReceiptBody {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     }
 }
 
@@ -60,7 +60,7 @@ fn receipt_signature_body_excludes_signature_field() {
 
     assert!(!signed_body_text.contains("signature"));
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify signed receipt"));
 }
 
@@ -72,13 +72,13 @@ fn tampering_any_signed_receipt_field_fails_verification() {
     let mut tampered_tool = receipt.clone();
     tampered_tool.tool_name = "other".to_string();
     assert!(!tampered_tool
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify tampered tool receipt"));
 
     let mut tampered_policy = receipt.clone();
     tampered_policy.policy_hash = sha256_hex(b"other-policy");
     assert!(!tampered_policy
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify tampered policy receipt"));
 
     let mut tampered_decision = receipt.clone();
@@ -87,7 +87,7 @@ fn tampering_any_signed_receipt_field_fails_verification() {
         guard: "test".to_string(),
     });
     assert!(!tampered_decision
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify tampered decision receipt"));
 }
 
@@ -167,7 +167,11 @@ fn sign_with_handle_rejects_render_a_sign_b() {
 
     let result = ChioReceipt::sign_with_handle(body, &keypair, handle);
     assert!(
-        result.is_err(),
+        matches!(
+            result,
+            Err(chio_core_types::Error::CanonicalJson(ref reason))
+                if reason.starts_with("receipt content_hash mismatch:")
+        ),
         "render-A/sign-B must be refused at the keypair signing boundary"
     );
 }
@@ -184,43 +188,8 @@ fn sign_with_handle_accepts_matching_content() {
     let receipt =
         ChioReceipt::sign_with_handle(body, &keypair, handle).test_unwrap("sign with handle");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify handle-signed receipt"));
-    assert_eq!(receipt.content_hash, recomputed);
-}
-
-#[test]
-fn sign_with_backend_using_handle_rejects_mismatch() {
-    let keypair = Keypair::from_seed(&[13; 32]);
-    let backend = Ed25519Backend::new(keypair.clone());
-
-    let content = json!({"ok": true});
-    let handle = ReceiptSigningHandle::from_content(&content).test_unwrap("handle over content");
-    // Body claims a hash that does not match the handle's content.
-    let body = receipt_body_with_content_hash(&keypair, sha256_hex(b"a-different-thing"));
-
-    let result = ChioReceipt::sign_with_backend_using_handle(body, &backend, handle);
-    assert!(
-        result.is_err(),
-        "backend handle signing must refuse a content_hash mismatch"
-    );
-}
-
-#[test]
-fn sign_with_backend_using_handle_accepts_matching_content() {
-    let keypair = Keypair::from_seed(&[14; 32]);
-    let backend = Ed25519Backend::new(keypair.clone());
-
-    let content = json!({"ok": true});
-    let handle = ReceiptSigningHandle::from_content(&content).test_unwrap("handle over content");
-    let recomputed = handle.content_hash().to_string();
-    let body = receipt_body_with_content_hash(&keypair, recomputed.clone());
-
-    let receipt = ChioReceipt::sign_with_backend_using_handle(body, &backend, handle)
-        .test_unwrap("backend sign with handle");
-    assert!(receipt
-        .verify_integrity_embedded_key()
-        .test_unwrap("verify backend handle-signed receipt"));
     assert_eq!(receipt.content_hash, recomputed);
 }
 
@@ -237,13 +206,13 @@ fn json_formatting_does_not_change_receipt_verification() {
         serde_json::from_str(&compact).test_unwrap("parse compact receipt");
 
     assert!(from_pretty
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify pretty receipt"));
     assert!(from_compact
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify compact receipt"));
     assert_eq!(
-        from_pretty.signature.to_hex(),
-        from_compact.signature.to_hex()
+        from_pretty.signature.to_text(),
+        from_compact.signature.to_text()
     );
 }

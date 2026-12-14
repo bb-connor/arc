@@ -415,9 +415,11 @@ mod tests {
     };
     use chio_core_types::crypto::Keypair;
     use chio_http_core::{
-        http_authority_tool_grant, http_status_scope, HttpReceipt, CHIO_HTTP_STATUS_SCOPE_FINAL,
+        http_authority_tool_grant, http_status_scope, HttpReceipt, CHIO_HTTP_STATUS_SCOPE_DECISION,
+        CHIO_HTTP_STATUS_SCOPE_FINAL, HTTP_AUTHORITY_SERVER_ID, HTTP_AUTHORITY_TOOL_NAME,
     };
     use http_body_util::{BodyExt, Full};
+    use std::sync::{Arc, Mutex};
     use tower::ServiceExt;
 
     type TestBody = Full<Bytes>;
@@ -1095,15 +1097,37 @@ mod tests {
         assert_eq!(receipt.route_pattern, "/pets/{petId}");
     }
 
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum ReceiptStep {
+        Kernel,
+        Decision,
+        Dispatch,
+        Final,
+    }
+
     /// A recording receipt store that captures every appended core receipt, used
     /// to assert the tower service persists its outer HTTP receipts to a durable
     /// store rather than leaving them only in the response extensions.
     #[derive(Default)]
     struct RecordingReceiptStore {
-        receipts: std::sync::Mutex<Vec<chio_core_types::receipt::body::ChioReceipt>>,
+        receipts: Mutex<Vec<chio_core_types::receipt::body::ChioReceipt>>,
+        reject: Option<ReceiptStep>,
+        steps: Mutex<Vec<ReceiptStep>>,
     }
 
     impl RecordingReceiptStore {
+        fn record(&self, step: ReceiptStep) {
+            self.steps
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(step);
+        }
+
+        fn assert_steps(&self, expected: &[ReceiptStep]) {
+            let steps = self.steps.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(steps.as_slice(), expected);
+        }
+
         fn stored_ids(&self) -> Vec<String> {
             let receipts = match self.receipts.lock() {
                 Ok(receipts) => receipts,
@@ -1146,6 +1170,28 @@ mod tests {
             &self,
             receipt: &chio_core_types::receipt::body::ChioReceipt,
         ) -> Result<(), chio_kernel::ReceiptStoreError> {
+            // The same store receives the kernel's authorization and both HTTP
+            // projections. Select the failure by the receipt, never its ordinal.
+            let step = match (
+                receipt.tool_server.as_str(),
+                http_status_scope(receipt.metadata.as_ref()),
+            ) {
+                (HTTP_AUTHORITY_SERVER_ID, None)
+                    if receipt.tool_name == HTTP_AUTHORITY_TOOL_NAME =>
+                {
+                    ReceiptStep::Kernel
+                }
+                ("http", Some(CHIO_HTTP_STATUS_SCOPE_DECISION)) => ReceiptStep::Decision,
+                ("http", Some(CHIO_HTTP_STATUS_SCOPE_FINAL)) => ReceiptStep::Final,
+                _ => panic!("unexpected receipt in HTTP authorization"),
+            };
+            self.record(step);
+            if self.reject == Some(step) {
+                return Err(chio_kernel::ReceiptStoreError::Conflict(format!(
+                    "uncommitted receipt {}",
+                    receipt.id
+                )));
+            }
             match self.receipts.lock() {
                 Ok(mut receipts) => receipts.push(receipt.clone()),
                 Err(poisoned) => poisoned.into_inner().push(receipt.clone()),
@@ -1159,6 +1205,128 @@ mod tests {
         ) -> Result<(), chio_kernel::ReceiptStoreError> {
             Ok(())
         }
+    }
+
+    type ServiceResult = Result<http::Response<TestBody>, Box<dyn std::error::Error + Send + Sync>>;
+
+    fn durable_service_fixture(
+        reject: Option<ReceiptStep>,
+    ) -> (ChioEvaluator, Arc<RecordingReceiptStore>) {
+        let store = Arc::new(RecordingReceiptStore {
+            reject,
+            ..RecordingReceiptStore::default()
+        });
+        let evaluator = ChioEvaluator::builder(Keypair::generate(), "durable-policy".to_string())
+            .receipt_store(store.clone())
+            .allow_ephemeral(true)
+            .build()
+            .unwrap_or_else(|e| panic!("build failed: {e}"));
+        assert!(evaluator.has_durable_receipt_sink());
+        (evaluator, store)
+    }
+
+    async fn call_pets(
+        evaluator: ChioEvaluator,
+        trace: &Arc<RecordingReceiptStore>,
+    ) -> ServiceResult {
+        let trace = Arc::clone(trace);
+        let inner = tower::service_fn(move |_: http::Request<TestBody>| {
+            trace.record(ReceiptStep::Dispatch);
+            async {
+                let mut response = http::Response::new(Full::new(Bytes::new()));
+                *response.status_mut() = http::StatusCode::CREATED;
+                Ok::<_, std::convert::Infallible>(response)
+            }
+        });
+        let req = http::Request::builder()
+            .method("GET")
+            .uri("/pets")
+            .body(Full::new(Bytes::new()))
+            .unwrap_or_else(|e| panic!("build failed: {e}"));
+        ChioService::new(inner, evaluator)
+            .ready()
+            .await
+            .unwrap_or_else(|e| panic!("ready failed: {e}"))
+            .call(req)
+            .await
+    }
+
+    fn assert_persistence_error(result: ServiceResult, expected: &str) {
+        let Err(error) = result else {
+            panic!("failed persistence must not return a response or a receipt ID");
+        };
+        let Some(crate::ChioTowerError::ReceiptPersist(message)) =
+            error.downcast_ref::<crate::ChioTowerError>()
+        else {
+            panic!("expected a typed receipt persistence failure");
+        };
+        // Neither the store's rejected ID nor a claim of rollback may escape.
+        assert_eq!(message, expected);
+        assert!(error.as_ref().source().is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn conversion_failure_prevents_dispatch() {
+        let (mut evaluator, store) = durable_service_fixture(None);
+        evaluator.replace_receipt_sink_key_for_test(Keypair::generate());
+        let result = call_pets(evaluator, &store).await;
+        assert_persistence_error(result, "failed to convert HTTP receipt for durable storage");
+        store.assert_steps(&[ReceiptStep::Kernel]);
+        assert_eq!(store.stored_ids().len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn append_failure_prevents_dispatch() {
+        let (evaluator, store) = durable_service_fixture(Some(ReceiptStep::Decision));
+        let result = call_pets(evaluator, &store).await;
+        assert_persistence_error(
+            result,
+            "failed to append HTTP receipt to durable receipt store",
+        );
+        store.assert_steps(&[ReceiptStep::Kernel, ReceiptStep::Decision]);
+        assert_eq!(store.stored_ids().len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn finalization_failure_never_replays_inner_service() {
+        let (evaluator, store) = durable_service_fixture(Some(ReceiptStep::Final));
+        let result = call_pets(evaluator, &store).await;
+        assert_persistence_error(
+            result,
+            "failed to append HTTP receipt to durable receipt store",
+        );
+        store.assert_steps(&[
+            ReceiptStep::Kernel,
+            ReceiptStep::Decision,
+            ReceiptStep::Dispatch,
+            ReceiptStep::Final,
+        ]);
+        assert_eq!(store.stored_ids().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn explicit_ephemeral_service_dispatches_once_without_a_sink() {
+        let evaluator = ChioEvaluator::builder(Keypair::generate(), "test-policy".to_string())
+            .allow_ephemeral(true)
+            .build()
+            .unwrap_or_else(|e| panic!("build failed: {e}"));
+        assert!(!evaluator.has_durable_receipt_sink());
+        let trace = Arc::new(RecordingReceiptStore::default());
+        let response = call_pets(evaluator, &trace)
+            .await
+            .unwrap_or_else(|e| panic!("ephemeral request failed: {e}"));
+        trace.assert_steps(&[ReceiptStep::Dispatch]);
+        assert_eq!(response.status(), http::StatusCode::CREATED);
+        let receipt = response
+            .extensions()
+            .get::<HttpReceipt>()
+            .unwrap_or_else(|| panic!("missing ephemeral receipt"));
+        assert_eq!(receipt.response_status, 201);
+        assert_eq!(
+            http_status_scope(receipt.metadata.as_ref()),
+            Some(CHIO_HTTP_STATUS_SCOPE_FINAL)
+        );
+        assert_eq!(response.headers()["x-chio-receipt-id"], receipt.id.as_str());
     }
 
     /// Durable-by-default for tower embedders: when an evaluator is built with a

@@ -25,7 +25,7 @@ impl FiscalStateAnchor for TestAnchor {
 
     fn compare_and_swap(
         &self,
-        expected_checkpoint_digest: &str,
+        expected_checkpoint_ref: SignedBodyRef,
         advance: &VerifiedFiscalContinuityAdvance,
     ) -> Result<SignedFiscalContinuityCheckpoint, FiscalStateAnchorError> {
         let mut state = self
@@ -35,11 +35,14 @@ impl FiscalStateAnchor for TestAnchor {
         let AnchorState::Available(current) = &*state else {
             return Err(FiscalStateAnchorError::Unavailable);
         };
-        let current_digest = sha256_hex(
-            &canonical_json_bytes(current).map_err(|_| FiscalStateAnchorError::Divergence)?,
-        );
-        if current_digest != expected_checkpoint_digest
-            || expected_checkpoint_digest != advance.current().digest()
+        let current_ref = current
+            .as_ref()
+            .clone()
+            .verify(keys().as_ref())
+            .map_err(|_| FiscalStateAnchorError::Divergence)?
+            .body_ref();
+        if current_ref != expected_checkpoint_ref
+            || expected_checkpoint_ref != advance.current().body_ref()
         {
             return Err(FiscalStateAnchorError::Conflict);
         }
@@ -60,7 +63,7 @@ impl FiscalStateAnchor for FalseAcknowledgingAnchor {
 
     fn compare_and_swap(
         &self,
-        _expected_checkpoint_digest: &str,
+        _expected_checkpoint_ref: SignedBodyRef,
         _advance: &VerifiedFiscalContinuityAdvance,
     ) -> Result<SignedFiscalContinuityCheckpoint, FiscalStateAnchorError> {
         Ok(self.current.clone())
@@ -73,16 +76,16 @@ fn external_anchor_port_reads_authentically_and_cas_advances() -> TestResult {
     let head = FiscalScheduleHead::from_signed(fixture.amendment.schedule.signed())?;
     let next = FiscalContinuityCheckpointBuilder {
         continuity_sequence: 1,
-        previous_checkpoint_digest: Some(fixture.genesis.digest().to_owned()),
+        previous_checkpoint_ref: Some(fixture.genesis.body_ref()),
         pinned_charter_id: fixture.amendment.charter.body().charter_id.clone(),
-        pinned_charter_digest: fixture.amendment.charter.digest().to_owned(),
+        pinned_charter_ref: fixture.amendment.charter.body_ref(),
         pinned_charter_sequence: fixture.amendment.charter.body().sequence,
-        runtime_readiness_digest: fixture.readiness.digest().to_owned(),
+        runtime_readiness_ref: fixture.readiness.body_ref(),
         domains: activated_domains(head.clone())?,
         trusted_clock_high_water: 70,
         staged_transition: Some(FiscalStagedTransition::new(
             fixture.amendment.activation.body().activation_id.clone(),
-            fixture.amendment.activation.digest().to_owned(),
+            fixture.amendment.activation.body_ref(),
         )?),
     }
     .sign(&fixture.policy, &fixture.anchor_key)?;
@@ -104,8 +107,8 @@ fn external_anchor_port_reads_authentically_and_cas_advances() -> TestResult {
         ))),
     };
     assert_eq!(
-        read_verified_fiscal_checkpoint(&anchor, &fixture.policy, &fixture.charters)?.digest(),
-        fixture.genesis.digest()
+        read_verified_fiscal_checkpoint(&anchor, &fixture.policy, &fixture.charters)?.body_ref(),
+        fixture.genesis.body_ref()
     );
     let commit = commit_fiscal_continuity_advance(
         &anchor,
@@ -114,11 +117,11 @@ fn external_anchor_port_reads_authentically_and_cas_advances() -> TestResult {
         &fixture.charters,
     )?;
     assert_eq!(
-        read_verified_fiscal_checkpoint(&anchor, &fixture.policy, &fixture.charters)?.digest(),
-        advance.next().digest()
+        read_verified_fiscal_checkpoint(&anchor, &fixture.policy, &fixture.charters)?.body_ref(),
+        advance.next().body_ref()
     );
     let authority = commit.into_activation_authority()?;
-    assert_eq!(authority.checkpoint_digest(), advance.next().digest());
+    assert_eq!(authority.checkpoint_ref(), advance.next().body_ref());
     let history = FiscalActivationHistory::new(vec![authority])?;
     assert!(history
         .verify_head(&head, FiscalDomain::TierLimits, 70)
@@ -163,8 +166,8 @@ fn checkpoint_strict_decode_and_expiry_boundary_fail_closed() -> TestResult {
             &fixture.policy,
             &fixture.charters,
         )?
-        .digest(),
-        fixture.activated.digest()
+        .body_ref(),
+        fixture.activated.body_ref()
     );
     let mut noncanonical = bytes;
     noncanonical.push(b'\n');
@@ -179,11 +182,11 @@ fn checkpoint_strict_decode_and_expiry_boundary_fail_closed() -> TestResult {
     let expired_checkpoint = VerifiedFiscalContinuityCheckpoint::verify(
         FiscalContinuityCheckpointBuilder {
             continuity_sequence: 2,
-            previous_checkpoint_digest: Some(fixture.activated.digest().to_owned()),
+            previous_checkpoint_ref: Some(fixture.activated.body_ref()),
             pinned_charter_id: fixture.amendment.charter.body().charter_id.clone(),
-            pinned_charter_digest: fixture.amendment.charter.digest().to_owned(),
+            pinned_charter_ref: fixture.amendment.charter.body_ref(),
             pinned_charter_sequence: fixture.amendment.charter.body().sequence,
-            runtime_readiness_digest: fixture.readiness.digest().to_owned(),
+            runtime_readiness_ref: fixture.readiness.body_ref(),
             domains: fixture.activated.body().domains.clone(),
             trusted_clock_high_water: 900,
             staged_transition: fixture.activated.body().staged_transition.clone(),

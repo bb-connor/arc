@@ -15,8 +15,6 @@ pub(super) use chio_core::capability::{
     token::{CapabilityToken, CapabilityTokenBody},
 };
 pub(super) use chio_core::crypto::Keypair;
-#[cfg(feature = "pq")]
-pub(super) use chio_core::crypto::{Ed25519Backend, HybridBackend, MlDsa65Backend, SigningBackend};
 pub(super) use chio_core::merkle::MerkleTree;
 pub(super) use chio_core::receipt::evidence::EvidenceExportQuery;
 pub(super) use chio_core::receipt::{
@@ -125,67 +123,6 @@ pub(super) fn sample_child_receipt() -> ChildRequestReceipt {
             kernel_key: keypair.public_key(),
         },
         &keypair,
-    )
-    .test_unwrap()
-}
-
-#[cfg(feature = "pq")]
-pub(super) fn hybrid_backend(seed: [u8; 32]) -> HybridBackend {
-    let keypair = Keypair::generate();
-    let pq = MlDsa65Backend::from_seed(&seed);
-    HybridBackend::new(Box::new(Ed25519Backend::new(keypair)), pq).test_unwrap()
-}
-
-#[cfg(feature = "pq")]
-pub(super) fn sample_hybrid_receipt() -> ChioReceipt {
-    let backend = hybrid_backend([7u8; 32]);
-    ChioReceipt::sign_with_backend(
-        ChioReceiptBody {
-            id: "rcpt-test-hybrid-store-001".to_string(),
-            timestamp: 3,
-            capability_id: "cap-hybrid-1".to_string(),
-            tool_server: "shell".to_string(),
-            tool_name: "bash".to_string(),
-            action: valid_tool_action(serde_json::json!({"hybrid": true})),
-            decision: Some(Decision::Allow),
-            receipt_kind: Default::default(),
-            boundary_class: Default::default(),
-            observation_outcome: None,
-            tool_origin: Default::default(),
-            redaction_mode: Default::default(),
-            actor_chain: Vec::new(),
-            content_hash: "content-hybrid-1".to_string(),
-            policy_hash: "policy-hybrid-1".to_string(),
-            evidence: Vec::new(),
-            metadata: None,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-            kernel_key: backend.public_key().test_unwrap(),
-            bbs_projection_version: None,
-        },
-        &backend,
-    )
-    .test_unwrap()
-}
-
-#[cfg(feature = "pq")]
-pub(super) fn sample_hybrid_child_receipt() -> ChildRequestReceipt {
-    let backend = hybrid_backend([8u8; 32]);
-    ChildRequestReceipt::sign_with_backend(
-        ChildRequestReceiptBody {
-            id: "child-rcpt-test-hybrid-store-001".to_string(),
-            timestamp: 4,
-            session_id: SessionId::new("sess-hybrid-1"),
-            parent_request_id: RequestId::new("parent-hybrid-1"),
-            request_id: RequestId::new("child-hybrid-1"),
-            operation_kind: OperationKind::CreateMessage,
-            terminal_state: OperationTerminalState::Completed,
-            outcome_hash: "outcome-hybrid-1".to_string(),
-            policy_hash: "policy-hybrid-1".to_string(),
-            metadata: None,
-            kernel_key: backend.public_key().test_unwrap(),
-        },
-        &backend,
     )
     .test_unwrap()
 }

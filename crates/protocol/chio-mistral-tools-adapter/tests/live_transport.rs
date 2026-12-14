@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use chio_core::Keypair;
+use chio_core::{AuthorityRole, KeyId, Keypair, RoleSigner};
 use chio_manifest::{
     RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolManifest, VerifiedManifestRegistry,
     TOOL_MANIFEST_SCHEMA,
@@ -25,12 +25,12 @@ use serde_json::{json, Value};
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn config() -> MistralAdapterConfig {
+fn config(signer: KeyId) -> MistralAdapterConfig {
     MistralAdapterConfig::new(
         "mistral-live",
         "Mistral Live",
         "0.1.0",
-        "deadbeef",
+        signer,
         "proj_chio_live",
     )
 }
@@ -54,9 +54,10 @@ fn chat_request() -> MistralChatRequest {
 }
 
 fn registry_bound_adapter(transport: Arc<dyn Transport>) -> MistralAdapter {
-    let signer = Keypair::from_seed(&[77; 32]);
-    let mut config = config();
-    config.public_key = signer.public_key().to_hex();
+    let publisher = Keypair::generate();
+    let registered_key = publisher.public_key();
+    let config = config(registered_key.id());
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(publisher));
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: config.server_id.clone(),
@@ -80,12 +81,17 @@ fn registry_bound_adapter(transport: Arc<dyn Transport>) -> MistralAdapter {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: config.public_key.clone(),
+        signer: registered_key.id(),
     };
     let signed = chio_manifest::sign_manifest(&manifest, &signer).unwrap();
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered_key,
+            RuntimeToolTopology::remote(),
+        )
         .unwrap();
     MistralAdapter::new_with_registry(config, transport, &registry).unwrap()
 }
@@ -157,7 +163,10 @@ async fn real_transport_maps_upstream_429_to_rate_limited() {
     let http_config = HttpTransportConfig::new(server.uri())
         .with_auth(AuthScheme::Bearer("sk-mistral-test".to_string()));
     let transport = MistralHttpTransport::from_config(http_config).unwrap();
-    let adapter = MistralAdapter::new(config(), Arc::new(transport));
+    let adapter = MistralAdapter::new(
+        config(Keypair::generate().public_key().id()),
+        Arc::new(transport),
+    );
 
     let error = adapter
         .send_chat_completion(&chat_request())

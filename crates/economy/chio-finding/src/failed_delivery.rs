@@ -14,11 +14,10 @@
 //! failed-delivery path is a schema-level rejection, not a reconciliation
 //! surprise.
 
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::validate::{
     require_bounded_id, require_currency, require_hex64, require_nonzero, FindingError,
 };
@@ -47,14 +46,14 @@ pub struct FindingFailedDelivery {
     /// Content-addressed: sha256 of the canonical body with
     /// `failed_delivery_id` cleared.
     pub failed_delivery_id: String,
-    pub buyer: PublicKey,
+    pub buyer: KeyId,
     pub finding_id: String,
     pub listing_id: String,
-    pub accepted_bid_envelope_sha256: String,
+    pub accepted_bid_ref: SignedBodyRef,
     /// Exact venue admission retained by the reservation this denial closed.
-    pub venue_admission_envelope_sha256: String,
+    pub venue_admission_ref: SignedBodyRef,
     /// Exact seller backing retained by that admission.
-    pub seller_backing_envelope_sha256: String,
+    pub seller_backing_ref: SignedBodyRef,
     pub reservation_id: String,
     pub purchase_intent_id: String,
     pub authoritative_payment_operation_id: String,
@@ -82,21 +81,9 @@ impl FindingFailedDelivery {
             return Err(FindingError::UnsupportedSchema(self.schema.clone()));
         }
         require_hex64(&self.failed_delivery_id, "failed_delivery_id")?;
-        require_ed25519(&self.buyer, "buyer")?;
         require_hex64(&self.finding_id, "finding_id")?;
         require_bounded_id(&self.listing_id, "listing_id")?;
-        require_hex64(
-            &self.accepted_bid_envelope_sha256,
-            "accepted_bid_envelope_sha256",
-        )?;
-        require_hex64(
-            &self.venue_admission_envelope_sha256,
-            "venue_admission_envelope_sha256",
-        )?;
-        require_hex64(
-            &self.seller_backing_envelope_sha256,
-            "seller_backing_envelope_sha256",
-        )?;
+
         require_bounded_id(&self.reservation_id, "reservation_id")?;
         require_bounded_id(&self.purchase_intent_id, "purchase_intent_id")?;
         require_bounded_id(
@@ -147,13 +134,15 @@ pub fn compute_failed_delivery_id(
 /// authority, so the pin is the only thing that authorizes this terminal.
 pub fn verify_signed_failed_delivery(
     signed: &SignedFindingFailedDelivery,
-    pinned_failed_delivery_authority: &PublicKey,
+    pinned_failed_delivery_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     crate::envelope::verify_pinned_envelope(
         signed,
         pinned_failed_delivery_authority,
         "failed_delivery",
+        keys,
     )
 }
 

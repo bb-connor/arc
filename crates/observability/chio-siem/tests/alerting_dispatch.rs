@@ -24,6 +24,9 @@ use chio_siem::Exporter;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "support/receipts.rs"]
+mod receipts;
+
 #[path = "alerting_dispatch/payload_minimization.rs"]
 mod payload_minimization;
 
@@ -39,8 +42,12 @@ fn test_server_authority(server: &MockServer) -> String {
     }
 }
 
+fn fixture_key() -> Keypair {
+    Keypair::from_seed(&[42; 32])
+}
+
 fn allow_receipt(id: &str) -> ChioReceipt {
-    let keypair = Keypair::from_seed(&[42; 32]);
+    let keypair = fixture_key();
     ChioReceipt::sign(
         ChioReceiptBody {
             id: id.to_string(),
@@ -63,51 +70,51 @@ fn allow_receipt(id: &str) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &receipts::signer(&keypair),
     )
     .expect("sign")
 }
 
 fn deny_receipt(id: &str, guard: &str) -> ChioReceipt {
-    let keypair = Keypair::from_seed(&[42; 32]);
-    ChioReceipt::sign(
-        ChioReceiptBody {
-            id: id.to_string(),
-            timestamp: 1_700_000_001,
-            capability_id: "cap".to_string(),
-            tool_server: "python".to_string(),
-            tool_name: "run".to_string(),
-            action: ToolCallAction::from_parameters(serde_json::json!({}))
-                .expect("action parameters serialize"),
-            decision: Some(Decision::Deny {
-                reason: "blocked by policy".to_string(),
-                guard: guard.to_string(),
-            }),
-            receipt_kind: chio_core::receipt::kinds::ReceiptKind::MediatedDecision,
-            boundary_class: chio_core::receipt::kinds::BoundaryClass::Prevent,
-            observation_outcome: None,
-            tool_origin: chio_core::receipt::kinds::ToolOrigin::CallerExecuted,
-            redaction_mode: chio_core::receipt::kinds::RedactionMode::None,
-            actor_chain: Vec::new(),
-            content_hash: "c".to_string(),
-            policy_hash: "p".to_string(),
-            evidence: vec![GuardEvidence {
-                guard_name: guard.to_string(),
-                verdict: false,
-                details: None,
-            }],
-            metadata: None,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
-        },
-        &keypair,
-    )
-    .expect("sign")
+    let keypair = fixture_key();
+    ChioReceipt::sign(deny_body(id, guard, &keypair), &receipts::signer(&keypair)).expect("sign")
+}
+
+fn deny_body(id: &str, guard: &str, keypair: &Keypair) -> ChioReceiptBody {
+    ChioReceiptBody {
+        id: id.to_string(),
+        timestamp: 1_700_000_001,
+        capability_id: "cap".to_string(),
+        tool_server: "python".to_string(),
+        tool_name: "run".to_string(),
+        action: ToolCallAction::from_parameters(serde_json::json!({}))
+            .expect("action parameters serialize"),
+        decision: Some(Decision::Deny {
+            reason: "blocked by policy".to_string(),
+            guard: guard.to_string(),
+        }),
+        receipt_kind: chio_core::receipt::kinds::ReceiptKind::MediatedDecision,
+        boundary_class: chio_core::receipt::kinds::BoundaryClass::Prevent,
+        observation_outcome: None,
+        tool_origin: chio_core::receipt::kinds::ToolOrigin::CallerExecuted,
+        redaction_mode: chio_core::receipt::kinds::RedactionMode::None,
+        actor_chain: Vec::new(),
+        content_hash: "c".to_string(),
+        policy_hash: "p".to_string(),
+        evidence: vec![GuardEvidence {
+            guard_name: guard.to_string(),
+            verdict: false,
+            details: None,
+        }],
+        metadata: None,
+        trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+        tenant_id: None,
+        signer: keypair.public_key().id(),
+        subject: None,
+    }
 }
 
 struct RecordingBackend {
@@ -170,7 +177,7 @@ async fn dispatch_records_route_and_outcome() {
     let (backend, _recorded) = RecordingBackend::new("pagerduty");
     let sink = Arc::new(RecordingMetricsSink::default());
     let exporter = AlertingExporter::builder(AlertingConfig::default())
-        .with_trusted_kernel_keys(vec![Keypair::from_seed(&[42; 32]).public_key()])
+        .with_trusted_kernel_keys(receipts::reader([fixture_key().public_key()]))
         .with_backend(Box::new(backend))
         .with_metrics_sink(Arc::clone(&sink) as Arc<dyn chio_siem::SiemMetricsSink>)
         .build();
@@ -192,7 +199,7 @@ async fn dispatch_records_route_and_outcome() {
 async fn high_severity_deny_dispatches_to_backend() {
     let (backend, recorded) = RecordingBackend::new("test-backend");
     let exporter = AlertingExporter::builder(AlertingConfig::default())
-        .with_trusted_kernel_keys(vec![Keypair::from_seed(&[42; 32]).public_key()])
+        .with_trusted_kernel_keys(receipts::reader([fixture_key().public_key()]))
         .with_backend(Box::new(backend))
         .build();
 
@@ -220,7 +227,7 @@ async fn high_severity_deny_dispatches_to_backend() {
 async fn medium_severity_deny_does_not_fire_by_default() {
     let (backend, recorded) = RecordingBackend::new("test-backend");
     let exporter = AlertingExporter::builder(AlertingConfig::default())
-        .with_trusted_kernel_keys(vec![Keypair::from_seed(&[42; 32]).public_key()])
+        .with_trusted_kernel_keys(receipts::reader([fixture_key().public_key()]))
         .with_backend(Box::new(backend))
         .build();
 
@@ -239,7 +246,7 @@ async fn medium_severity_deny_does_not_fire_by_default() {
 #[tokio::test]
 async fn alerting_without_backends_is_a_no_op() {
     let exporter = AlertingExporter::builder(AlertingConfig::default())
-        .with_trusted_kernel_keys(vec![Keypair::from_seed(&[42; 32]).public_key()])
+        .with_trusted_kernel_keys(receipts::reader([fixture_key().public_key()]))
         .build();
     assert_eq!(exporter.backend_count(), 0);
 
@@ -260,7 +267,7 @@ async fn lowering_min_severity_catches_medium_denials() {
         include_guards: Vec::new(),
     };
     let exporter = AlertingExporter::builder(cfg)
-        .with_trusted_kernel_keys(vec![Keypair::from_seed(&[42; 32]).public_key()])
+        .with_trusted_kernel_keys(receipts::reader([fixture_key().public_key()]))
         .with_backend(Box::new(backend))
         .build();
 
@@ -295,7 +302,7 @@ async fn pagerduty_backend_posts_to_v2_enqueue() {
     )
     .expect("PagerDutyBackend builds in tests");
     let exporter = AlertingExporter::builder(AlertingConfig::default())
-        .with_trusted_kernel_keys(vec![Keypair::from_seed(&[42; 32]).public_key()])
+        .with_trusted_kernel_keys(receipts::reader([fixture_key().public_key()]))
         .with_backend(Box::new(backend))
         .build();
 
@@ -325,7 +332,7 @@ async fn pagerduty_backend_propagates_http_error() {
     )
     .expect("PagerDutyBackend builds in tests");
     let exporter = AlertingExporter::builder(AlertingConfig::default())
-        .with_trusted_kernel_keys(vec![Keypair::from_seed(&[42; 32]).public_key()])
+        .with_trusted_kernel_keys(receipts::reader([fixture_key().public_key()]))
         .with_backend(Box::new(backend))
         .build();
 
@@ -358,7 +365,7 @@ async fn opsgenie_backend_posts_to_v2_alerts() {
     )
     .expect("OpsGenieBackend builds in tests");
     let exporter = AlertingExporter::builder(AlertingConfig::default())
-        .with_trusted_kernel_keys(vec![Keypair::from_seed(&[42; 32]).public_key()])
+        .with_trusted_kernel_keys(receipts::reader([fixture_key().public_key()]))
         .with_backend(Box::new(backend))
         .build();
 
@@ -396,7 +403,7 @@ async fn partial_failure_across_two_backends_surfaces_partial_failure_error() {
     let failing = Failing("bad", failing_calls.clone());
 
     let exporter = AlertingExporter::builder(AlertingConfig::default())
-        .with_trusted_kernel_keys(vec![Keypair::from_seed(&[42; 32]).public_key()])
+        .with_trusted_kernel_keys(receipts::reader([fixture_key().public_key()]))
         .with_backend(Box::new(ok_backend))
         .with_backend(Box::new(failing))
         .build();

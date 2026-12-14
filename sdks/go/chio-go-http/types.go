@@ -2,7 +2,7 @@
 // or 'cargo xtask codegen --lang go'.
 //
 // Source: spec/schemas/chio-wire/v1/**/*.schema.json
-// Schema content SHA-256: eac28a2b68bcc97fb01c3d3944c720b658130237219cc38a4856bc0c497ac7ee
+// Schema content SHA-256: 526c8b99b85b710dcc67cb874cf47c0b6d25e6bdeb28669b142316103c7896c9
 // Tool:   oapi-codegen v2.4.1 (see xtask/codegen-tools.lock.toml)
 //
 // The Schema content SHA-256 is computed from the lex-sorted schema bytes

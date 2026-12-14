@@ -11,7 +11,7 @@ A trusted host loads an authority bundle and pins its witness issuer keys.
 The live admission entrypoint accepts work before future completion evidence exists:
 
 ```rust
-use chio_core_types::PublicKey;
+use chio_core_types::RoleKeyResolver;
 use chio_swarm_authority::{
     verify_swarm_authority_for_admission, SwarmAuthorityBundle,
     SwarmAuthorityError, SwarmAuthorityVerifierReport,
@@ -19,7 +19,7 @@ use chio_swarm_authority::{
 
 fn verify_live_task(
     bundle: &SwarmAuthorityBundle,
-    pinned_keys: &[PublicKey],
+    pinned_keys: &dyn RoleKeyResolver,
 ) -> Result<SwarmAuthorityVerifierReport, SwarmAuthorityError> {
     verify_swarm_authority_for_admission(bundle, pinned_keys)
 }

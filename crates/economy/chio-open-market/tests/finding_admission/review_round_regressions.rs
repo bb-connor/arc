@@ -6,10 +6,9 @@ fn activation_rejects_market_terms_before_their_issuance_time() {
         terms.issued_at = NOW + 1;
         terms.terms_id.clear();
         terms.terms_id = compute_terms_id(&terms).test_expect("future terms id");
-        web.terms = SignedFindingMarketTerms::sign(terms, &web.seller)
+        web.terms = SignedFindingMarketTerms::sign(terms, &subject(&web.seller))
             .test_expect("sign future terms");
-        web.terms_sha256 =
-            signed_envelope_sha256(&web.terms).test_expect("future terms digest");
+        web.terms_ref = web.terms.body_ref().test_expect("future terms digest");
         web.admission = signed_admission(&web.venue, &web.finding, &web.bindings());
 
         let mut context = web.context(resolver);
@@ -29,15 +28,12 @@ fn verified_admission_cannot_be_reused_before_issuance() {
         let witness = verify_finding_admission(&web.admission, &web.context(resolver))
             .test_expect("admission");
         let agent = keypair(31);
-        let listing = finding_listing_entry(
-            &web.operator,
-            &web.finding,
-            witness.capability_scope(),
-            900,
-        );
-        let request = SignedBidRequest::sign(finding_bid_request(&web.finding, 900), &agent)
-            .test_expect("sign bid");
-        let mut context = purchase_mint_context(&listing, &web.operator, &agent);
+        let listing =
+            finding_listing_entry(&web.operator, &web.finding, witness.capability_scope(), 900);
+        let request =
+            SignedBidRequest::sign(finding_bid_request(&web.finding, 900), &subject(&agent))
+                .test_expect("sign bid");
+        let mut context = purchase_mint_context(&listing, &web, &agent);
         context.now = witness.issued_at().saturating_sub(1);
 
         assert_eq!(
@@ -55,37 +51,17 @@ fn purchase_accept_cannot_reuse_admission_before_issuance() {
             .test_expect("admission");
         let agent = keypair(31);
         let ask = signed_purchase_ask(&web, resolver, &agent, 900);
-        let ask_digest = sha256_hex(
-            &canonical_json_bytes(&ask.body).test_expect("canonical purchase ask body"),
-        );
-        let reservation_authority = keypair(41);
-        let receipt = chio_open_market::bidding::SignedReservationReceipt::sign(
-            chio_open_market::bidding::ReservationReceipt {
-                schema: chio_open_market::bidding::RESERVATION_RECEIPT_SCHEMA.to_owned(),
-                receipt_id: "reservation-before-admission".to_owned(),
-                agent_id: ask.body.agent_id.clone(),
-                listing_id: ask.body.listing_id.clone(),
-                ask_digest,
-                reserved_amount: ask.body.quoted_price.clone(),
-            },
-            &reservation_authority,
-        )
-        .test_expect("sign reservation");
-        let reservation =
-            chio_open_market::bidding::VerifiedReservationReceipt::from_signed(
-                &receipt,
-                &reservation_authority.public_key(),
-            )
-            .test_expect("verify reservation");
+        let reservation = verified_reservation(&ask, "reservation-before-admission", 900, 41);
 
         assert_eq!(
             accept_finding_purchase(
                 &ask,
                 &reservation,
-                &agent,
+                &subject(&agent),
                 witness.issued_at().saturating_sub(1),
                 &witness,
                 &web.finding,
+                web.authority.keys
             )
             .err(),
             Some(FindingAdmissionError::AdmissionNotYetLive)
@@ -100,22 +76,24 @@ fn purchase_mint_requires_the_admitted_listing_provider() {
         let witness = verify_finding_admission(&web.admission, &web.context(resolver))
             .test_expect("admission");
         let agent = keypair(31);
-        let attacker = keypair(91);
-        let listing = finding_listing_entry(
-            &web.operator,
-            &web.finding,
-            witness.capability_scope(),
-            900,
-        );
-        let request = SignedBidRequest::sign(finding_bid_request(&web.finding, 900), &agent)
-            .test_expect("sign bid");
+        let attacker = signer(AuthorityRole::Capability, &keypair(91));
+        let listing =
+            finding_listing_entry(&web.operator, &web.finding, witness.capability_scope(), 900);
+        let request =
+            SignedBidRequest::sign(finding_bid_request(&web.finding, 900), &subject(&agent))
+                .test_expect("sign bid");
 
         assert_eq!(
             bid_with_finding_purchase(
                 &request,
-                purchase_mint_context(&listing, &attacker, &agent),
+                BidMintContext {
+                    issuer: &attacker,
+                    issuer_id: id(91),
+                    ..purchase_mint_context(&listing, &web, &agent)
+                },
                 &witness,
                 &web.finding,
+                web.authority.keys
             )
             .err(),
             Some(FindingAdmissionError::ProviderAuthorityMismatch)
@@ -130,22 +108,20 @@ fn purchase_mint_requires_the_seller_authorized_reveal_tool() {
         let witness = verify_finding_admission(&web.admission, &web.context(resolver))
             .test_expect("admission");
         let agent = keypair(31);
-        let listing = finding_listing_entry(
-            &web.operator,
-            &web.finding,
-            witness.capability_scope(),
-            900,
-        );
+        let listing =
+            finding_listing_entry(&web.operator, &web.finding, witness.capability_scope(), 900);
         let mut request = finding_bid_request(&web.finding, 900);
         request.requested_scope.tool_name = "delete_finding".to_owned();
-        let request = SignedBidRequest::sign(request, &agent).test_expect("sign wrong-tool bid");
+        let request =
+            SignedBidRequest::sign(request, &subject(&agent)).test_expect("sign wrong-tool bid");
 
         assert_eq!(
             bid_with_finding_purchase(
                 &request,
-                purchase_mint_context(&listing, &web.operator, &agent),
+                purchase_mint_context(&listing, &web, &agent),
                 &witness,
                 &web.finding,
+                web.authority.keys
             )
             .err(),
             Some(FindingAdmissionError::ProviderToolMismatch)
@@ -162,8 +138,9 @@ fn admission_rejects_a_different_signed_provider_tool_authorization() {
         authorization.authorization_id.clear();
         authorization.authorization_id =
             compute_authorization_id(&authorization).test_expect("alternate authorization id");
-        let authorization = SignedFindingSellerAuthorization::sign(authorization, &keypair(11))
-            .test_expect("sign alternate authorization");
+        let authorization =
+            SignedFindingSellerAuthorization::sign(authorization, &subject(&keypair(11)))
+                .test_expect("sign alternate authorization");
         let mut context = web.context(resolver);
         context.seller_authorization = &authorization;
 
@@ -187,13 +164,15 @@ fn purchase_accept_requires_the_exact_minting_admission() {
             original.capability_scope(),
             900,
         );
-        let request = SignedBidRequest::sign(finding_bid_request(&web.finding, 900), &agent)
-            .test_expect("sign purchase bid");
+        let request =
+            SignedBidRequest::sign(finding_bid_request(&web.finding, 900), &subject(&agent))
+                .test_expect("sign purchase bid");
         let ask = bid_with_finding_purchase(
             &request,
-            purchase_mint_context(&listing, &web.operator, &agent),
+            purchase_mint_context(&listing, &web, &agent),
             &original,
             &web.finding,
+            web.authority.keys,
         )
         .test_expect("purchase mint");
 
@@ -202,7 +181,7 @@ fn purchase_accept_requires_the_exact_minting_admission() {
         replacement_body.admission_id.clear();
         replacement_body.admission_id =
             compute_admission_id(&replacement_body).test_expect("replacement admission id");
-        let replacement = SignedFindingAdmission::sign(replacement_body, &web.venue)
+        let replacement = SignedFindingAdmission::sign(replacement_body, &subject(&web.venue))
             .test_expect("sign replacement admission");
         let mut replacement_context = web.context(resolver);
         replacement_context.allocation_snapshot.active_admission_id =
@@ -210,36 +189,17 @@ fn purchase_accept_requires_the_exact_minting_admission() {
         let replacement_witness = verify_finding_admission(&replacement, &replacement_context)
             .test_expect("replacement admission");
 
-        let ask_digest = sha256_hex(
-            &canonical_json_bytes(&ask.body).test_expect("canonical purchase ask body"),
-        );
-        let reservation_authority = keypair(41);
-        let receipt = chio_open_market::bidding::SignedReservationReceipt::sign(
-            chio_open_market::bidding::ReservationReceipt {
-                schema: chio_open_market::bidding::RESERVATION_RECEIPT_SCHEMA.to_owned(),
-                receipt_id: "reservation-replacement-admission".to_owned(),
-                agent_id: ask.body.agent_id.clone(),
-                listing_id: ask.body.listing_id.clone(),
-                ask_digest,
-                reserved_amount: ask.body.quoted_price.clone(),
-            },
-            &reservation_authority,
-        )
-        .test_expect("sign reservation");
-        let reservation = chio_open_market::bidding::VerifiedReservationReceipt::from_signed(
-            &receipt,
-            &reservation_authority.public_key(),
-        )
-        .test_expect("verify reservation");
+        let reservation = verified_reservation(&ask, "reservation-replacement-admission", 900, 41);
 
         assert_eq!(
             accept_finding_purchase(
                 &ask,
                 &reservation,
-                &agent,
+                &subject(&agent),
                 NOW + 60,
                 &replacement_witness,
                 &web.finding,
+                web.authority.keys
             )
             .err(),
             Some(FindingAdmissionError::MintingAdmissionMismatch)

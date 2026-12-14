@@ -17,7 +17,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use chio_core::capability::crypto_floor::CapabilityCryptoFloor;
 use chio_core::capability::{
     attenuation::{
         compute_attenuation_witness, scope_hash, AttenuationProof, DelegationLink,
@@ -28,7 +27,7 @@ use chio_core::capability::{
 };
 use chio_core::crypto::Keypair;
 use chio_kernel_core::{
-    verify_capability_with_floor, BudgetRegistry, BudgetSplitError, CapabilityError, FixedClock,
+    verify_capability_with_budgets, BudgetRegistry, BudgetSplitError, CapabilityError, FixedClock,
     InMemoryBudgetRegistry,
 };
 
@@ -136,14 +135,8 @@ fn parent_5000_child_4000_two_grandchildren_3000_each_second_rejected() {
     let clock = FixedClock::new(150);
 
     // Verify the child: first delegation under parent admits 4000 of 5000.
-    verify_capability_with_floor(
-        &child,
-        &[kp.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    )
-    .expect("child must verify (4000 bps fits 5000 bps parent share)");
+    verify_capability_with_budgets(&child, &[kp.public_key()], &clock, &mut budgets)
+        .expect("child must verify (4000 bps fits 5000 bps parent share)");
 
     // Now register the child as a parent with share 4000 so subsequent
     // grandchildren can be admitted against it.
@@ -183,24 +176,13 @@ fn parent_5000_child_4000_two_grandchildren_3000_each_second_rejected() {
     let grandchild_b = mk_grandchild("cap-grandchild-b");
 
     // First grandchild fits: 3000 <= 4000 remaining under child.
-    verify_capability_with_floor(
-        &grandchild_a,
-        &[kp.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    )
-    .expect("first grandchild must verify (3000 bps fits 4000 bps child share)");
+    verify_capability_with_budgets(&grandchild_a, &[kp.public_key()], &clock, &mut budgets)
+        .expect("first grandchild must verify (3000 bps fits 4000 bps child share)");
 
     // Second grandchild oversubscribes: 3000 + 3000 = 6000 > 4000.
-    let err = verify_capability_with_floor(
-        &grandchild_b,
-        &[kp.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    )
-    .expect_err("second grandchild must be rejected by cross-hop sibling-sum enforcement");
+    let err =
+        verify_capability_with_budgets(&grandchild_b, &[kp.public_key()], &clock, &mut budgets)
+            .expect_err("second grandchild must be rejected by cross-hop sibling-sum enforcement");
 
     match err {
         CapabilityError::BudgetSplitRejected(BudgetSplitError::OversubscribedSiblings {

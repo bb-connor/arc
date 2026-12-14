@@ -13,7 +13,7 @@ mod qualification;
 pub(super) fn own_and_clean(
     fixture: &Fixture,
     operation: &AdmissionOperationV1,
-    key: &Keypair,
+    snapshot: &KernelAuthoritySnapshot,
 ) -> TestResult<AdmissionOperationV1> {
     let identity = AdmissionNoncePreflightIdentityV1::for_operation(operation, 0)?;
     let mut request = lifecycle::budget_request(fixture, operation);
@@ -28,7 +28,7 @@ pub(super) fn own_and_clean(
         &fixture.store,
         &fixture.fence,
         operation,
-        key,
+        snapshot,
         Vec::new(),
         AdmissionOperationState::Prepared,
     )?;
@@ -82,7 +82,7 @@ fn lease(fixture: &NonceFixture) -> TestResult<AdmissionRecoveryLease> {
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         Vec::new(),
         AdmissionOperationState::Prepared,
     )?
@@ -110,7 +110,7 @@ fn issue_command(fixture: &NonceFixture) -> TestResult<AdmissionOperationCommand
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![AdmissionAttachment::ExecutionNonceIssuanceDigest(
             AdmissionDigest::try_new(
                 "issuance",
@@ -216,7 +216,7 @@ fn durable_nonce_preflight_owns_and_reverses_a_distinct_physical_hold() -> TestR
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         Vec::new(),
         AdmissionOperationState::CapturePending,
     )?;
@@ -229,7 +229,7 @@ fn durable_nonce_preflight_owns_and_reverses_a_distinct_physical_hold() -> TestR
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         Vec::new(),
         AdmissionOperationState::CapturePending,
     )?;

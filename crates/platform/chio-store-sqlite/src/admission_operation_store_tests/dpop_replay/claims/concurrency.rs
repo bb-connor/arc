@@ -12,7 +12,7 @@ fn two_operations_racing_for_one_replay_key_leave_one_physical_owner() -> Anchor
             &fixture,
             &domain,
             name,
-            "shared-nonce",
+            "sqlite-dpop-shared-nonce",
             DpopReplayClaimPhase::Dispatch,
         )?;
         let intent = candidate(&operation, name, credential, DpopReplayClaimPhase::Dispatch)?;
@@ -58,6 +58,6 @@ fn two_operations_racing_for_one_replay_key_leave_one_physical_owner() -> Anchor
             1
         );
     }
-    verify_admission_operation_invariants(&connection)?;
+    verify_admission_operation_invariants(&connection, fixture.store.original_authorities())?;
     Ok(())
 }

@@ -135,11 +135,18 @@ fn invalid() -> ToolOutcomeError {
 impl RawInvocationOutcomeV1 {
     // Reconstruction requires complete canonical validation before use.
     pub(super) fn from_persisted_fields(
-        value: PersistedRawInvocationOutcomeV1,
+        mut value: PersistedRawInvocationOutcomeV1,
+        source: super::raw_decode::DeliverySource<'_>,
     ) -> Result<Self, ToolOutcomeError> {
         if value.schema != RAW_INVOCATION_OUTCOME_SCHEMA {
             return Err(ToolOutcomeError::Invalid("raw.schema"));
         }
+        if !value.receipt_signing_identity.is_receipt() {
+            return Err(ToolOutcomeError::Invalid(
+                "raw.receipt_signing_identity.role",
+            ));
+        }
+        let caller_delivery_evidence = source.check(&mut value)?;
         let raw = Self {
             schema: RAW_INVOCATION_OUTCOME_SCHEMA,
             operation_id: value.operation_id,
@@ -162,7 +169,7 @@ impl RawInvocationOutcomeV1 {
             federation_context_json: value.federation_context_json,
             security_release_required: value.security_release_required,
             receipt_signing_identity: value.receipt_signing_identity,
-            caller_delivery_evidence: value.caller_delivery_evidence,
+            caller_delivery_evidence,
             original_security_dispatch_binding: value.original_security_dispatch_binding,
         };
         Ok(raw)

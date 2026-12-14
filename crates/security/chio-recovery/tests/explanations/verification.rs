@@ -48,7 +48,7 @@ fn recomputation_refuses_validly_resigned_semantic_substitutions() -> Result {
         value[field][0] = serde_json::json!(99);
         let changed: RecoveryExplanationReportV1 = serde_json::from_value(value)?;
         let resigned = SignedRecoveryExplanationReportV1::sign(changed, &f.key)?;
-        assert!(resigned.verify_integrity_embedded_key()?);
+        assert!(resigned.verify_signature(&f.key.public_key())?);
         assert_eq!(
             f.verify(&resigned, &view, NOW).err(),
             Some(ContractError::BindingMismatch),
@@ -65,7 +65,7 @@ fn recomputation_refuses_validly_resigned_semantic_substitutions() -> Result {
         data[field] = serde_json::json!(value);
         let resigned =
             SignedRecoveryExplanationReportV1::sign(serde_json::from_value(data)?, &f.key)?;
-        assert!(resigned.verify_integrity_embedded_key()?);
+        assert!(resigned.verify_signature(&f.key.public_key())?);
         assert_eq!(
             f.verify(&resigned, &view, NOW).err(),
             Some(ContractError::BindingMismatch),
@@ -136,7 +136,7 @@ fn every_expected_trust_binding_is_required() -> Result {
         (
             "key",
             ExplanationExpectedTrust {
-                key: &foreign_key,
+                key: foreign_key.id(),
                 ..f.expected(&key)
             },
         ),
@@ -251,7 +251,15 @@ fn projection_provenance_requires_expected_key_recipient_domain_issuer_and_time(
     let signed = SignedRecoveryExplanationViewV1::sign(view.clone(), &f.key)?;
     let key = f.key.public_key();
     let at = |now: u64| SafeInteger::new(now);
-    verify_explanation_view(&signed, &key, &f.domain, &f.issuer, &f.recipient, at(NOW)?)?;
+    verify_explanation_view(
+        &signed,
+        key.id(),
+        &f.keys,
+        &f.domain,
+        &f.issuer,
+        &f.recipient,
+        at(NOW)?,
+    )?;
     let foreign = Keypair::from_seed(&[28; 32]).public_key();
     let foreign_domain = AuthorityDomainId::new("foreign-domain")?;
     let foreign_issuer = IssuerId::new("foreign-issuer")?;
@@ -261,7 +269,8 @@ fn projection_provenance_requires_expected_key_recipient_domain_issuer_and_time(
             "key",
             verify_explanation_view(
                 &signed,
-                &foreign,
+                foreign.id(),
+                &f.keys,
                 &f.domain,
                 &f.issuer,
                 &f.recipient,
@@ -272,7 +281,8 @@ fn projection_provenance_requires_expected_key_recipient_domain_issuer_and_time(
             "trust_domain",
             verify_explanation_view(
                 &signed,
-                &key,
+                key.id(),
+                &f.keys,
                 &foreign_domain,
                 &f.issuer,
                 &f.recipient,
@@ -283,7 +293,8 @@ fn projection_provenance_requires_expected_key_recipient_domain_issuer_and_time(
             "issuer",
             verify_explanation_view(
                 &signed,
-                &key,
+                key.id(),
+                &f.keys,
                 &f.domain,
                 &foreign_issuer,
                 &f.recipient,
@@ -292,13 +303,22 @@ fn projection_provenance_requires_expected_key_recipient_domain_issuer_and_time(
         ),
         (
             "recipient",
-            verify_explanation_view(&signed, &key, &f.domain, &f.issuer, &other_viewer, at(NOW)?),
+            verify_explanation_view(
+                &signed,
+                key.id(),
+                &f.keys,
+                &f.domain,
+                &f.issuer,
+                &other_viewer,
+                at(NOW)?,
+            ),
         ),
         (
             "before issue",
             verify_explanation_view(
                 &signed,
-                &key,
+                key.id(),
+                &f.keys,
                 &f.domain,
                 &f.issuer,
                 &f.recipient,
@@ -309,7 +329,8 @@ fn projection_provenance_requires_expected_key_recipient_domain_issuer_and_time(
             "at expiry",
             verify_explanation_view(
                 &signed,
-                &key,
+                key.id(),
+                &f.keys,
                 &f.domain,
                 &f.issuer,
                 &f.recipient,
@@ -327,9 +348,18 @@ fn projection_provenance_requires_expected_key_recipient_domain_issuer_and_time(
     let mut swapped = serde_json::to_value(&signed)?;
     swapped["signature"] = serde_json::to_value(report.signature())?;
     let swapped: SignedRecoveryExplanationViewV1 = serde_json::from_value(swapped)?;
-    assert!(!swapped.verify_integrity_embedded_key()?);
+    assert!(!swapped.verify_signature(&key)?);
     assert_eq!(
-        verify_explanation_view(&swapped, &key, &f.domain, &f.issuer, &f.recipient, at(NOW)?).err(),
+        verify_explanation_view(
+            &swapped,
+            key.id(),
+            &f.keys,
+            &f.domain,
+            &f.issuer,
+            &f.recipient,
+            at(NOW)?
+        )
+        .err(),
         Some(ContractError::BindingMismatch)
     );
     let mut changed = view.clone();
@@ -377,5 +407,140 @@ fn advisory_bytes_are_refused_as_every_live_authority_contract() -> Result {
             Some(ContractError::Malformed)
         );
     }
+    Ok(())
+}
+
+#[test]
+fn view_and_report_require_fresh_exact_flow_recovery_lookups() -> Result {
+    use chio_core_types::crypto::{
+        AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver, RoleSigner,
+    };
+    use std::cell::{Cell, RefCell};
+
+    struct Probe {
+        enrolled: DisjointRoleKeys,
+        answer: Cell<Option<KeyId>>,
+        calls: RefCell<Vec<(AuthorityRole, KeyId)>>,
+    }
+    impl RoleKeyResolver for Probe {
+        fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+            self.calls.borrow_mut().push((role, *id));
+            self.enrolled.resolve(role, &self.answer.get()?)
+        }
+    }
+
+    let f = Fixture::new()?;
+    let (view, body) = f.payloads()?;
+    let source = std::sync::Arc::new(f.key.clone());
+    let wrong = AuthorityRole::SemanticRootRecovery;
+    let refused = RoleSigner::new(wrong, source.clone());
+    assert!(matches!(
+        SignedRecoveryExplanationViewV1::sign(view.clone(), &refused),
+        Err(chio_core_types::Error::RoleRefusedSchema { role }) if role == wrong
+    ));
+    assert!(matches!(
+        SignedRecoveryExplanationReportV1::sign(body.clone(), &refused),
+        Err(chio_core_types::Error::RoleRefusedSchema { role }) if role == wrong
+    ));
+    let bound = RoleSigner::new(AuthorityRole::FlowRecovery, source);
+    let projection = SignedRecoveryExplanationViewV1::sign(view.clone(), &bound)?;
+    let report = SignedRecoveryExplanationReportV1::sign(body, &bound)?;
+    let key = f.key.public_key();
+    let other = Keypair::from_seed(&[28; 32]).public_key();
+    let signer = key.id();
+    let alternate = other.id();
+    assert_ne!(signer, alternate);
+    let role = AuthorityRole::FlowRecovery;
+    let probe = Probe {
+        enrolled: DisjointRoleKeys::from_pins([(role, key.clone()), (role, other)])?,
+        answer: Cell::new(None),
+        calls: RefCell::new(Vec::new()),
+    };
+
+    // Both keys are trusted. Only the selected key can verify these same two envelopes.
+    for (case, selected, answer, valid) in [
+        ("original", signer, Some(signer), true),
+        ("substitution", signer, Some(alternate), false),
+        ("missing", signer, None, false),
+        ("wrong selection", alternate, Some(alternate), false),
+        ("restored", signer, Some(signer), true),
+    ] {
+        probe.answer.set(answer);
+        let expected = ExplanationExpectedTrust {
+            key: selected,
+            keys: &probe,
+            ..f.expected(&key)
+        };
+        let verdict = if valid {
+            Ok(())
+        } else {
+            Err(ContractError::BindingMismatch)
+        };
+        // A mismatch with the selected signer rejects before any resolver call.
+        let calls = if selected == signer {
+            vec![(role, selected)]
+        } else {
+            vec![]
+        };
+        assert_eq!(
+            verify_explanation_view(
+                &projection,
+                selected,
+                &probe,
+                &f.domain,
+                &f.issuer,
+                &f.recipient,
+                SafeInteger::new(NOW)?,
+            ),
+            verdict,
+            "view {case}"
+        );
+        assert_eq!(probe.calls.take(), calls, "view {case}");
+        assert_eq!(
+            f.verify_with(&report, &view, &expected, NOW),
+            verdict,
+            "report {case}"
+        );
+        assert_eq!(probe.calls.take(), calls, "report {case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn explanation_report_with_unknown_signer_is_refused() -> Result {
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys};
+    let f = Fixture::new()?;
+    let (view, body) = f.payloads()?;
+    let report = SignedRecoveryExplanationReportV1::sign(body, &f.key)?;
+    let key = f.key.public_key();
+    for keys in [
+        DisjointRoleKeys::from_pins([])?,
+        DisjointRoleKeys::from_pins([(AuthorityRole::SemanticRootRecovery, key.clone())])?,
+    ] {
+        let expected = ExplanationExpectedTrust {
+            keys: &keys,
+            ..f.expected(&key)
+        };
+        assert_eq!(
+            f.verify_with(&report, &view, &expected, NOW),
+            Err(ContractError::BindingMismatch)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn explanation_report_body_changed_after_signing_is_refused() -> Result {
+    let f = Fixture::new()?;
+    let (view, body) = f.payloads()?;
+    let report = SignedRecoveryExplanationReportV1::sign(body, &f.key)?;
+    let mut wire = serde_json::to_value(&report)?;
+    wire["body"]["protected_graph_ref"] = serde_json::json!("changed");
+    let changed: SignedRecoveryExplanationReportV1 = serde_json::from_value(wire)?;
+    assert!(!changed.verify_signature(&f.key.public_key())?);
+    assert_eq!(
+        f.verify(&changed, &view, NOW),
+        Err(ContractError::BindingMismatch)
+    );
     Ok(())
 }

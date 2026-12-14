@@ -2,10 +2,26 @@
 
 use super::*;
 
+pub(in crate::kernel) mod child;
+
+use super::effect_obligation::recovery::PendingChildReceipt;
+use child::ReservedChild;
+
+/// The signature is a labelled base64url string. Include its entire field
+/// and retain the separate allowance for evidence bookkeeping.
+pub(in crate::kernel) fn child_evidence_bytes(body_len: usize) -> Result<usize, KernelError> {
+    let signature = chio_core_types::crypto::SIGNATURE_TEXT_LEN;
+    body_len
+        .checked_add(signature)
+        .and_then(|bytes| bytes.checked_add(b",\"signature\":\"\"".len()))
+        .and_then(|bytes| bytes.checked_add(512))
+        .ok_or(KernelError::PostEffectEvidenceCapacity)
+}
+
 pub(super) struct SessionNestedFlowBridge<'a, C> {
     pub(super) clock: Arc<dyn chio_security_types::clock::Clock>,
     pub(super) sessions: &'a DashMap<SessionId, Arc<Session>>,
-    pub(super) child_receipts: &'a mut Vec<super::effect_obligation::recovery::PendingChildReceipt>,
+    pub(super) child_receipts: &'a mut Vec<PendingChildReceipt>,
     pub(super) evidence_slot: &'a mut Option<super::effect_obligation::evidence::EvidenceSlot>,
     pub(super) kernel: &'a ChioKernel,
     pub(super) started_children: usize,
@@ -16,19 +32,22 @@ pub(super) struct SessionNestedFlowBridge<'a, C> {
     pub(super) allow_sampling_tool_use: bool,
     pub(super) allow_elicitation: bool,
     pub(super) policy_hash: &'a str,
-    pub(super) kernel_keypair: &'a Keypair,
+    pub(super) snapshot: &'a super::authorities::KernelAuthoritySnapshot,
+    pub(super) started_at_ms: u64,
     pub(super) client: &'a mut C,
 }
 
 impl<C> SessionNestedFlowBridge<'_, C> {
     fn retain_child_attempt(
         &mut self,
+        nonce: String,
         context: &OperationContext,
         operation_kind: OperationKind,
     ) -> Result<usize, KernelError> {
         let body = prepare_child_request_receipt(
+            &nonce,
             self.policy_hash,
-            self.kernel_keypair.public_key(),
+            child::receipt_key(self.snapshot)?.clone(),
             context,
             operation_kind,
             OperationTerminalState::Incomplete {
@@ -37,15 +56,17 @@ impl<C> SessionNestedFlowBridge<'_, C> {
             serde_json::json!({ "outcome": "unknown", "execution_outcome": "unknown" }),
         )?;
         let index = self.child_receipts.len();
+        let reserved =
+            ReservedChild::begin(self.snapshot, self.parent_context, body, self.started_at_ms)?;
         self.child_receipts
-            .push(super::effect_obligation::recovery::PendingChildReceipt::Unsigned(body));
+            .push(PendingChildReceipt::Unsigned(reserved));
         Ok(index)
     }
     fn reserve_child_receipt(
         &mut self,
         request_id: &RequestId,
         operation_kind: OperationKind,
-    ) -> Result<(), KernelError> {
+    ) -> Result<String, KernelError> {
         if self.started_children >= self.max_child_receipts {
             return Err(KernelError::PostEffectEvidenceCapacity);
         }
@@ -53,7 +74,7 @@ impl<C> SessionNestedFlowBridge<'_, C> {
         // Six JSON bytes per control character bound diagnostic escaping.
         let diagnostic = "\0".repeat(512);
         let body = ChildRequestReceiptBody {
-            id: "child-rcpt-00000000-0000-0000-0000-000000000000".into(),
+            id: crate::next_receipt_id("child-rcpt")?,
             timestamp: 9_007_199_254_740_991,
             session_id: self.parent_context.session_id.clone(),
             parent_request_id: self.parent_context.request_id.clone(),
@@ -66,15 +87,14 @@ impl<C> SessionNestedFlowBridge<'_, C> {
             policy_hash: self.policy_hash.to_owned(),
             metadata: Some(
                 serde_json::json!({ "outcome": "error", "message": diagnostic,
-                "message_sha256": "f".repeat(64), "message_truncated": true }),
+                "message_sha256": "f".repeat(64), "message_truncated": false }),
             ),
-            kernel_key: self.kernel_keypair.public_key(),
+            kernel_key: child::receipt_key(self.snapshot)?.clone(),
         };
-        let bytes = chio_core::canonical::canonical_json_bytes(&body)
+        let len = chio_core::canonical::canonical_json_bytes(&body)
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?
-            .len()
-            .checked_add(512)
-            .ok_or(KernelError::PostEffectEvidenceCapacity)?;
+            .len();
+        let bytes = child_evidence_bytes(len)?;
         if self.evidence_slot.is_none() {
             let bytes = std::num::NonZeroUsize::new(bytes)
                 .ok_or(KernelError::PostEffectEvidenceCapacity)?;
@@ -83,7 +103,7 @@ impl<C> SessionNestedFlowBridge<'_, C> {
             slot.reserve_bytes(bytes)?;
         }
         self.started_children += 1;
-        Ok(())
+        Ok(body.id)
     }
     fn mark_nested_interaction_observed(&self) {
         self.nested_interaction_observed
@@ -151,9 +171,16 @@ impl<C> SessionNestedFlowBridge<'_, C> {
                 encoding_notice()
             }
         };
+        let Some(PendingChildReceipt::Unsigned(original)) = self.child_receipts.get(index) else {
+            return Err(KernelError::Internal(
+                "nested child lost its admission".into(),
+            ));
+        };
+        let reserved = original.body();
         let body = match prepare_child_request_receipt(
+            &reserved.id,
             self.policy_hash,
-            self.kernel_keypair.public_key(),
+            reserved.kernel_key.clone(),
             child_context,
             operation_kind,
             terminal_state.clone(),
@@ -163,8 +190,9 @@ impl<C> SessionNestedFlowBridge<'_, C> {
             Err(_) => {
                 encoding_failed = true;
                 prepare_child_request_receipt(
+                    &reserved.id,
                     self.policy_hash,
-                    self.kernel_keypair.public_key(),
+                    reserved.kernel_key.clone(),
                     child_context,
                     operation_kind,
                     terminal_state.clone(),
@@ -172,21 +200,13 @@ impl<C> SessionNestedFlowBridge<'_, C> {
                 )?
             }
         };
-        let Some(super::effect_obligation::recovery::PendingChildReceipt::Unsigned(original)) =
-            self.child_receipts.get(index)
+        let Some(PendingChildReceipt::Unsigned(pending)) = self.child_receipts.get_mut(index)
         else {
             return Err(KernelError::Internal(
-                "child attempt lost its reserved evidence owner".into(),
+                "nested child lost its reserved position".into(),
             ));
         };
-        let body = ChildRequestReceiptBody {
-            id: original.id.clone(),
-            ..body
-        };
-        let pending = self.child_receipts.get_mut(index).ok_or_else(|| {
-            KernelError::Internal("child attempt lost its reserved evidence position".into())
-        })?;
-        *pending = super::effect_obligation::recovery::PendingChildReceipt::Unsigned(body);
+        pending.record_outcome(body)?;
         complete_session_request_with_terminal_state_in_sessions(
             self.sessions,
             &child_context.session_id,
@@ -195,23 +215,10 @@ impl<C> SessionNestedFlowBridge<'_, C> {
         )?;
 
         let now = self.clock.unix_millis()?;
-        let Some(super::effect_obligation::recovery::PendingChildReceipt::Unsigned(body)) =
-            self.child_receipts.get(index)
-        else {
-            return Err(KernelError::Internal(
-                "nested child lost its unsigned evidence owner".into(),
-            ));
-        };
-        let body = ChildRequestReceiptBody {
-            timestamp: now.as_secs(),
-            ..body.clone()
-        };
-        let signed = ChildRequestReceipt::sign(body, self.kernel_keypair)
-            .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
         let child = self.child_receipts.get_mut(index).ok_or_else(|| {
             KernelError::Internal("nested child lost its reserved evidence position".into())
         })?;
-        *child = super::effect_obligation::recovery::PendingChildReceipt::Signed(signed);
+        child.sign_reserved(self.snapshot, now.get())?;
         if encoding_failed {
             tracing::warn!(request_id = %child_context.request_id, audit_fault = "child_outcome_encoding_unavailable",
                 "child completed but its outcome could not be encoded");
@@ -246,7 +253,7 @@ impl<C: NestedFlowClient> NestedFlowBridge for SessionNestedFlowBridge<'_, C> {
     fn list_roots(&mut self) -> Result<Vec<RootDefinition>, KernelError> {
         self.ensure_parent_not_cancelled()?;
         let request_id = nested_child_request_id(&self.parent_context.request_id, "roots");
-        self.reserve_child_receipt(&request_id, OperationKind::ListRoots)?;
+        let nonce = self.reserve_child_receipt(&request_id, OperationKind::ListRoots)?;
         self.mark_nested_interaction_observed();
         let (child_context, _start) = begin_child_request_in_sessions(
             self.sessions,
@@ -257,7 +264,8 @@ impl<C: NestedFlowClient> NestedFlowBridge for SessionNestedFlowBridge<'_, C> {
             false,
         )?;
 
-        let evidence_index = self.retain_child_attempt(&child_context, OperationKind::ListRoots)?;
+        let evidence_index =
+            self.retain_child_attempt(nonce, &child_context, OperationKind::ListRoots)?;
 
         let result = (|| {
             let session = session_from_map(self.sessions, &child_context.session_id)?;
@@ -291,7 +299,7 @@ impl<C: NestedFlowClient> NestedFlowBridge for SessionNestedFlowBridge<'_, C> {
     ) -> Result<CreateMessageResult, KernelError> {
         self.ensure_parent_not_cancelled()?;
         let request_id = nested_child_request_id(&self.parent_context.request_id, "sample");
-        self.reserve_child_receipt(&request_id, OperationKind::CreateMessage)?;
+        let nonce = self.reserve_child_receipt(&request_id, OperationKind::CreateMessage)?;
         self.mark_nested_interaction_observed();
         let (child_context, _start) = begin_child_request_in_sessions(
             self.sessions,
@@ -303,7 +311,7 @@ impl<C: NestedFlowClient> NestedFlowBridge for SessionNestedFlowBridge<'_, C> {
         )?;
 
         let evidence_index =
-            self.retain_child_attempt(&child_context, OperationKind::CreateMessage)?;
+            self.retain_child_attempt(nonce, &child_context, OperationKind::CreateMessage)?;
 
         let result = (|| {
             validate_sampling_request_in_sessions(
@@ -333,7 +341,7 @@ impl<C: NestedFlowClient> NestedFlowBridge for SessionNestedFlowBridge<'_, C> {
     ) -> Result<CreateElicitationResult, KernelError> {
         self.ensure_parent_not_cancelled()?;
         let request_id = nested_child_request_id(&self.parent_context.request_id, "elicit");
-        self.reserve_child_receipt(&request_id, OperationKind::CreateElicitation)?;
+        let nonce = self.reserve_child_receipt(&request_id, OperationKind::CreateElicitation)?;
         self.mark_nested_interaction_observed();
         let (child_context, _start) = begin_child_request_in_sessions(
             self.sessions,
@@ -345,7 +353,7 @@ impl<C: NestedFlowClient> NestedFlowBridge for SessionNestedFlowBridge<'_, C> {
         )?;
 
         let evidence_index =
-            self.retain_child_attempt(&child_context, OperationKind::CreateElicitation)?;
+            self.retain_child_attempt(nonce, &child_context, OperationKind::CreateElicitation)?;
 
         let result = (|| {
             validate_elicitation_request_in_sessions(

@@ -7,7 +7,7 @@ observations. Conversion helpers turn rates into minor-unit costs.
 
 ## Usage
 
-Convert a caller-supplied observation without network access:
+This offline example separates the converted amount from the budget margin.
 
 ```rust
 use chio_link::{convert::convert_supported_units, ExchangeRate};
@@ -22,28 +22,28 @@ fn main() -> Result<(), chio_link::PriceOracleError> {
         confidence_numerator: None, confidence_denominator: None,
     };
     rate.ensure_fresh(1_020)?;
-    let cost = convert_supported_units(
-        1_000_000_000_000_000, &rate, rate.conversion_margin_bps,
-    )?;
-    assert_eq!(cost, 306);
-    let evidence = rate.to_conversion_evidence(
-        1_000_000_000_000_000, "ETH", "USD", cost, 1_020,
-    )?;
-    assert!(evidence.signature.is_none());
+    let original = 1_000_000_000_000_000;
+    let cost = convert_supported_units(original, &rate, 0)?;
+    let budget = convert_supported_units(original, &rate, rate.conversion_margin_bps)?;
+    assert_eq!(budget, 306);
+    let evidence = rate.to_conversion_evidence(original, "ETH", "USD", cost, 1_020)?;
+    assert_eq!(evidence.converted_cost_units, 300);
+    assert_eq!(evidence.cache_age_seconds, 10);
     Ok(())
 }
 ```
 
-This converts 0.001 ETH at 3,000 USD/ETH with a 2% margin into 306 USD cents.
-The conversion helper checks arithmetic and scales; freshness is checked
-separately. The example observation has no external authenticity claim.
+At 3,000 USD per ETH, 0.001 ETH converts to 300 cents. A 2% budget
+margin raises the budget estimate to 306 cents. The Web3 validator
+recomputes the conversion without a margin, so the evidence records 300.
+The caller checks freshness separately from conversion arithmetic.
 
 ## Features
 
 | Feature | Default | Effect |
 | --- | --- | --- |
 | `default` | Yes | Enables `web3`. |
-| `web3` | Yes | Enables Alloy Chainlink RPC and sequencer reads. Pyth, cache, conversion, and runtime types remain available when disabled; Chainlink requests return `UnsupportedBackend`. |
+| `web3` | Yes | Enables Alloy Chainlink RPC and sequencer reads. Disabling this feature keeps Pyth, cache and conversion available. Chainlink requests then return `UnsupportedBackend`. |
 
 ## Guarantees
 
@@ -54,17 +54,19 @@ circuit breaker rejects excessive divergence. Secondary-source failure permits
 an otherwise valid primary result.
 
 `convert_units` uses checked `u128` arithmetic and ceiling rounding for costs
-and margins. `to_conversion_evidence` checks freshness and integer width but
-accepts the supplied cost/currency fields; downstream validators bind those
-fields. It emits unsigned evidence with the Chio link authority label.
+and margins. `to_conversion_evidence` checks freshness and rate width, then
+copies the supplied cost and currency fields into an unsigned body. The
+authority label names the oracle runtime. It provides no proof of feed
+authenticity.
 
 ## Status
 
 Chainlink and Hermes HTTP adapters, injected backends, runtime reports, and
 operator overrides are implemented. Cache and overrides live in process memory.
-Network adapters enforce `HttpEgressContract`; callers own feed trust and
-reconciliation with authoritative charging. Pyth parses Hermes observations
-without verifying a Pyth signed update in this crate.
+Network adapters enforce `HttpEgressContract`. Callers choose trusted providers
+and reconcile charges. As described in boundary register rows 2 and 4,
+Chainlink reads depend on the RPC provider and chain consensus. The Pyth
+adapter reads Hermes observations without verifying Pyth signatures.
 
 ## Related
 

@@ -6,11 +6,11 @@ use alloc::{
     vec,
     vec::Vec,
 };
+use chio_core_types::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
 use chio_core_types::recovery::{
     semantic_content_digest, semantic_package_digest, semantic_registry_digest,
     SignedSemanticDeploymentV1, SignedSemanticPackageV1,
 };
-use chio_core_types::PublicKey;
 use chio_security_types::recovery::{
     CanonicalPayloadDigest, ContractError, NonEmptyBoundedList, ProtectedText, RecoveryScopeV1,
     SemanticFieldId, SemanticPackageDigest, SemanticRegistryDigest,
@@ -256,13 +256,29 @@ fn validate_operation(
     Ok(())
 }
 
-/// Compile a deployment signed by `operator_root` for `expected_scope`, its
+/// Root identities and role pins selected independently of the deployment.
+pub struct SemanticRoots<'a> {
+    pub operator: KeyId,
+    pub publishers: &'a [KeyId],
+    pub keys: &'a dyn RoleKeyResolver,
+}
+
+pub(crate) fn resolve_semantic_key(
+    keys: &dyn RoleKeyResolver,
+    id: KeyId,
+) -> Result<PublicKey, ContractError> {
+    keys.resolve(AuthorityRole::SemanticRootRecovery, &id)
+        .filter(|key| key.id() == id)
+        .ok_or(ContractError::BindingMismatch)
+}
+
+/// Compile a deployment signed by `roots.operator` for `expected_scope`, its
 /// packages signed by distinct publisher roots, and the host's actual exposed
 /// tools.
 ///
 /// Refusals, in source order:
 /// - `BindingMismatch`: package, publisher root or tool counts outside 1..=16
-///   (zero tools allowed), a deployment not signed by `operator_root`, a
+///   (zero tools allowed), a deployment not signed by `roots.operator`, a
 ///   deployment for another scope, an exposure binding or package and route
 ///   count that differs from the inputs, a package not signed by a publisher
 ///   root or signed by the operator, a projection field outside the input
@@ -285,19 +301,19 @@ pub fn compile_semantic_registry(
     deployment: &SignedSemanticDeploymentV1,
     expected_scope: &RecoveryScopeV1,
     packages: &[SignedSemanticPackageV1],
-    operator_root: &PublicKey,
-    publisher_roots: &[PublicKey],
+    roots: SemanticRoots<'_>,
     exposed: &[ExposedSemanticToolV1],
     budget: &mut VerificationBudget,
 ) -> Result<CompiledSemanticRegistryV1, ContractError> {
     if packages.is_empty()
         || packages.len() > MAX_REGISTRY_PACKAGES
-        || publisher_roots.is_empty()
-        || publisher_roots.len() > MAX_PUBLISHER_ROOTS
+        || roots.publishers.is_empty()
+        || roots.publishers.len() > MAX_PUBLISHER_ROOTS
         || exposed.len() > MAX_EXPOSED_TOOLS
-        || deployment.authority_key() != operator_root
+        || roots.publishers.contains(&roots.operator)
+        || deployment.authority_key().id() != roots.operator
         || !deployment
-            .verify_integrity_embedded_key()
+            .verify_signature(&resolve_semantic_key(roots.keys, roots.operator)?)
             .map_err(|_| ContractError::Malformed)?
         || &deployment.body().scope != expected_scope
     {
@@ -318,10 +334,12 @@ pub fn compile_semantic_registry(
     let mut package_ids = BTreeSet::new();
     for package in packages {
         budget.charge(1)?;
-        if !publisher_roots.contains(package.authority_key())
-            || package.authority_key() == operator_root
+        if !roots.publishers.contains(&package.authority_key().id())
             || !package
-                .verify_integrity_embedded_key()
+                .verify_signature(&resolve_semantic_key(
+                    roots.keys,
+                    package.authority_key().id(),
+                )?)
                 .map_err(|_| ContractError::Malformed)?
         {
             return Err(ContractError::BindingMismatch);

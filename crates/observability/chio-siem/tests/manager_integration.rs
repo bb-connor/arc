@@ -1,7 +1,10 @@
 // Integration tests for ExporterManager cursor-pull, retry, DLQ, and failure isolation.
 //
-// CRITICAL: Does not import chio-kernel. Creates its own SQLite schema using raw rusqlite.
+// Creates its own SQLite schema using raw rusqlite.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "support/receipts.rs"]
+mod receipts;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -73,7 +76,10 @@ fn insert_receipt(conn: &Connection, receipt: &ChioReceipt) {
 }
 
 fn make_receipt(id: &str) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    make_receipt_with_key(id, &Keypair::generate())
+}
+
+fn make_receipt_with_key(id: &str, keypair: &Keypair) -> ChioReceipt {
     ChioReceipt::sign(
         ChioReceiptBody {
             id: id.to_string(),
@@ -99,10 +105,10 @@ fn make_receipt(id: &str) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &receipts::signer(keypair),
     )
     .expect("ChioReceipt::sign must succeed in tests")
 }
@@ -289,10 +295,15 @@ fn manager_rejects_zero_batch_size() {
 async fn manager_cursor_advance_after_export() {
     let db_path = unique_db_path("cursor-advance");
     let conn = create_db(&db_path);
+    let key = Keypair::generate();
+    let reader = receipts::reader([key.public_key()]);
 
     // Insert 5 receipts.
     for i in 0..5usize {
-        insert_receipt(&conn, &make_receipt(&format!("mgr-rcpt-{i:04}")));
+        insert_receipt(
+            &conn,
+            &make_receipt_with_key(&format!("mgr-rcpt-{i:04}"), &key),
+        );
     }
     drop(conn);
 
@@ -305,7 +316,7 @@ async fn manager_cursor_advance_after_export() {
         base_backoff_ms: 0,
         dlq_capacity: 100,
         rate_limit: None,
-        trusted_kernel_keys: std::collections::BTreeSet::new(),
+        trusted_kernel_keys: Some(reader),
         read_context: chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         cursor_db_path: db_path.with_extension("cursor.sqlite3"),
     };
@@ -337,7 +348,10 @@ async fn manager_cursor_advance_after_export() {
     // persisted high-water mark and exports only the new receipts.
     let conn2 = Connection::open(&db_path).expect("reopen db");
     for i in 5..8usize {
-        insert_receipt(&conn2, &make_receipt(&format!("mgr-rcpt-{i:04}")));
+        insert_receipt(
+            &conn2,
+            &make_receipt_with_key(&format!("mgr-rcpt-{i:04}"), &key),
+        );
     }
     drop(conn2);
 
@@ -385,7 +399,7 @@ async fn manager_failure_isolation_dlq() {
         base_backoff_ms: 0,
         dlq_capacity: 100,
         rate_limit: None,
-        trusted_kernel_keys: std::collections::BTreeSet::new(),
+        trusted_kernel_keys: None,
         read_context: chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         cursor_db_path: db_path.with_extension("cursor.sqlite3"),
     };
@@ -441,7 +455,7 @@ async fn manager_failed_exporter_does_not_advance_shared_cursor() {
         base_backoff_ms: 0,
         dlq_capacity: 100,
         rate_limit: None,
-        trusted_kernel_keys: std::collections::BTreeSet::new(),
+        trusted_kernel_keys: None,
         read_context: chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         cursor_db_path: db_path.with_extension("cursor.sqlite3"),
     })
@@ -476,7 +490,7 @@ async fn manager_failed_exporter_does_not_advance_shared_cursor() {
         base_backoff_ms: 0,
         dlq_capacity: 100,
         rate_limit: None,
-        trusted_kernel_keys: std::collections::BTreeSet::new(),
+        trusted_kernel_keys: None,
         read_context: chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         cursor_db_path: db_path.with_extension("cursor.sqlite3"),
     })
@@ -521,7 +535,7 @@ async fn manager_retries_transient_failure_without_dlq() {
         base_backoff_ms: 10,
         dlq_capacity: 100,
         rate_limit: None,
-        trusted_kernel_keys: std::collections::BTreeSet::new(),
+        trusted_kernel_keys: None,
         read_context: chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         cursor_db_path: db_path.with_extension("cursor.sqlite3"),
     })
@@ -582,7 +596,7 @@ async fn manager_rate_limits_bursts_without_silent_drop() {
             window: Duration::from_millis(150),
             burst_factor: 1.0,
         }),
-        trusted_kernel_keys: std::collections::BTreeSet::new(),
+        trusted_kernel_keys: None,
         read_context: chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         cursor_db_path: db_path.with_extension("cursor.sqlite3"),
     })

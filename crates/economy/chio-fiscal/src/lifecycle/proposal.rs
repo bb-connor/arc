@@ -1,17 +1,18 @@
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use std::collections::{BTreeMap, BTreeSet};
 
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::{KeyId, RoleSigner};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    fiscal_signer_key_id, FiscalError, SignedFiscalCharter, SignedFiscalSchedule,
-    VerifiedFiscalCharter, VerifiedFiscalSchedule,
+    FiscalError, SignedFiscalCharter, SignedFiscalSchedule, VerifiedFiscalCharter,
+    VerifiedFiscalSchedule,
 };
 
 use super::support::{
-    canonical_digest, is_digest, is_iso_currency, lifecycle_digest, require_digest,
-    require_positive, require_text, signed_envelope_digest, verify_envelope,
+    canonical_digest, is_iso_currency, lifecycle_digest, require_digest, require_positive,
+    require_text, statement_ref, verify_envelope,
 };
 
 pub const FISCAL_GENESIS_POLICY_SCHEMA: &str = "chio.fiscal.genesis-policy.v1";
@@ -28,13 +29,12 @@ pub struct FiscalGenesisPolicy {
     pub policy_id: String,
     pub governing_operator_id: String,
     pub genesis_charter_id: String,
-    pub genesis_charter_digest: String,
-    pub bootstrap_authority_key: PublicKey,
+    pub genesis_charter_ref: SignedBodyRef,
+    pub bootstrap_authority_key: KeyId,
     pub anchor_id: String,
     pub anchor_namespace: String,
-    pub anchor_signer_key_id: String,
     pub anchor_signer_key_epoch: u64,
-    pub anchor_authority_key: PublicKey,
+    pub anchor_authority_key: KeyId,
     pub bootstrap_tier_limits: BTreeMap<String, [u64; 4]>,
 }
 
@@ -44,13 +44,12 @@ struct FiscalGenesisPolicyIdPreimage<'a> {
     schema: &'a str,
     governing_operator_id: &'a str,
     genesis_charter_id: &'a str,
-    genesis_charter_digest: &'a str,
-    bootstrap_authority_key: &'a PublicKey,
+    genesis_charter_ref: &'a SignedBodyRef,
+    bootstrap_authority_key: &'a KeyId,
     anchor_id: &'a str,
     anchor_namespace: &'a str,
-    anchor_signer_key_id: &'a str,
     anchor_signer_key_epoch: u64,
-    anchor_authority_key: &'a PublicKey,
+    anchor_authority_key: &'a KeyId,
     bootstrap_tier_limits: &'a BTreeMap<String, [u64; 4]>,
 }
 
@@ -59,11 +58,11 @@ impl FiscalGenesisPolicy {
     pub fn new(
         governing_operator_id: String,
         genesis_charter: &VerifiedFiscalCharter,
-        bootstrap_authority_key: PublicKey,
+        bootstrap_authority_key: KeyId,
         anchor_id: String,
         anchor_namespace: String,
         anchor_signer_key_epoch: u64,
-        anchor_authority_key: PublicKey,
+        anchor_authority_key: KeyId,
         bootstrap_tier_limits: BTreeMap<String, [u64; 4]>,
     ) -> Result<Self, FiscalError> {
         let mut policy = Self {
@@ -71,11 +70,10 @@ impl FiscalGenesisPolicy {
             policy_id: String::new(),
             governing_operator_id,
             genesis_charter_id: genesis_charter.body().charter_id.clone(),
-            genesis_charter_digest: genesis_charter.digest().to_owned(),
+            genesis_charter_ref: genesis_charter.body_ref(),
             bootstrap_authority_key,
             anchor_id,
             anchor_namespace,
-            anchor_signer_key_id: fiscal_signer_key_id(&anchor_authority_key)?,
             anchor_signer_key_epoch,
             anchor_authority_key,
             bootstrap_tier_limits,
@@ -92,14 +90,13 @@ impl FiscalGenesisPolicy {
         require_text(&self.governing_operator_id, "genesis.governing_operator_id")?;
         require_text(&self.anchor_id, "genesis.anchor_id")?;
         require_text(&self.anchor_namespace, "genesis.anchor_namespace")?;
-        if genesis_charter.signed().signer_key != self.bootstrap_authority_key {
+        if genesis_charter.body().issuer_key_id != self.bootstrap_authority_key {
             return Err(FiscalError::InvalidField("genesis.bootstrap_authority_key"));
         }
         if self.anchor_signer_key_epoch == 0
-            || self.anchor_signer_key_id != fiscal_signer_key_id(&self.anchor_authority_key)?
             || self.governing_operator_id != genesis_charter.body().governing_operator_id
             || self.genesis_charter_id != genesis_charter.body().charter_id
-            || self.genesis_charter_digest != genesis_charter.digest()
+            || self.genesis_charter_ref != genesis_charter.body_ref()
         {
             return Err(FiscalError::InvalidField("genesis.binding"));
         }
@@ -124,11 +121,10 @@ impl FiscalGenesisPolicy {
                 schema: &self.schema,
                 governing_operator_id: &self.governing_operator_id,
                 genesis_charter_id: &self.genesis_charter_id,
-                genesis_charter_digest: &self.genesis_charter_digest,
+                genesis_charter_ref: &self.genesis_charter_ref,
                 bootstrap_authority_key: &self.bootstrap_authority_key,
                 anchor_id: &self.anchor_id,
                 anchor_namespace: &self.anchor_namespace,
-                anchor_signer_key_id: &self.anchor_signer_key_id,
                 anchor_signer_key_epoch: self.anchor_signer_key_epoch,
                 anchor_authority_key: &self.anchor_authority_key,
                 bootstrap_tier_limits: &self.bootstrap_tier_limits,
@@ -157,7 +153,30 @@ pub enum FiscalProposalTarget {
     },
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum FiscalProposalTargetRef {
+    Schedule { candidate_ref: SignedBodyRef },
+    CharterRotation { successor_ref: SignedBodyRef },
+}
+
 impl FiscalProposalTarget {
+    fn reference(&self) -> Result<FiscalProposalTargetRef, FiscalError> {
+        Ok(match self {
+            Self::Schedule { candidate } => FiscalProposalTargetRef::Schedule {
+                candidate_ref: statement_ref(candidate)?,
+            },
+            Self::CharterRotation { successor } => FiscalProposalTargetRef::CharterRotation {
+                successor_ref: statement_ref(successor)?,
+            },
+        })
+    }
+
     fn expires_at(&self) -> u64 {
         match self {
             Self::Schedule { candidate } => candidate.body.valid_until,
@@ -171,9 +190,9 @@ impl FiscalProposalTarget {
 pub struct FiscalProposal {
     pub schema: String,
     pub proposal_id: String,
-    pub target: FiscalProposalTarget,
+    pub target: FiscalProposalTargetRef,
     pub rationale_digest: String,
-    pub proposed_by: String,
+    pub proposed_by: KeyId,
     pub proposed_at: u64,
 }
 
@@ -181,9 +200,9 @@ pub struct FiscalProposal {
 #[serde(rename_all = "camelCase")]
 struct FiscalProposalIdPreimage<'a> {
     schema: &'a str,
-    target: &'a FiscalProposalTarget,
+    target: &'a FiscalProposalTargetRef,
     rationale_digest: &'a str,
-    proposed_by: &'a str,
+    proposed_by: &'a KeyId,
     proposed_at: u64,
 }
 
@@ -202,7 +221,13 @@ impl FiscalProposal {
     }
 }
 
-pub type SignedFiscalProposal = SignedExportEnvelope<FiscalProposal>;
+/// Detached evidence is verified against the signed target reference.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SignedFiscalProposal {
+    pub statement: SignedExportEnvelope<FiscalProposal>,
+    pub target: FiscalProposalTarget,
+}
 
 #[derive(Debug, Clone)]
 pub struct FiscalProposalBuilder {
@@ -212,25 +237,29 @@ pub struct FiscalProposalBuilder {
 }
 
 impl FiscalProposalBuilder {
-    pub fn sign(self, keypair: &Keypair) -> Result<SignedFiscalProposal, FiscalError> {
+    pub fn sign(self, signer: &RoleSigner) -> Result<SignedFiscalProposal, FiscalError> {
         let mut body = FiscalProposal {
             schema: FISCAL_PROPOSAL_SCHEMA.to_owned(),
             proposal_id: String::new(),
-            target: self.target,
+            target: self.target.reference()?,
             rationale_digest: self.rationale_digest,
-            proposed_by: fiscal_signer_key_id(&keypair.public_key())?,
+            proposed_by: crate::fiscal::signer_id(signer)?,
             proposed_at: self.proposed_at,
         };
         body.proposal_id = body.expected_id()?;
-        SignedFiscalProposal::sign(body, keypair)
-            .map_err(|error| FiscalError::Canonicalization(error.to_string()))
+        let statement = SignedExportEnvelope::sign(body, signer)
+            .map_err(|error| FiscalError::Canonicalization(error.to_string()))?;
+        Ok(SignedFiscalProposal {
+            statement,
+            target: self.target,
+        })
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct VerifiedFiscalProposal {
     signed: SignedFiscalProposal,
-    digest: String,
+    digest: SignedBodyRef,
 }
 
 impl VerifiedFiscalProposal {
@@ -239,26 +268,35 @@ impl VerifiedFiscalProposal {
         current_charter: &VerifiedFiscalCharter,
         predecessor_schedule: Option<&VerifiedFiscalSchedule>,
     ) -> Result<Self, FiscalError> {
-        if signed.body.schema != FISCAL_PROPOSAL_SCHEMA {
-            return Err(FiscalError::UnknownSchema(signed.body.schema.clone()));
+        if signed.statement.body.schema != FISCAL_PROPOSAL_SCHEMA {
+            return Err(FiscalError::UnknownSchema(
+                signed.statement.body.schema.clone(),
+            ));
         }
-        require_digest(&signed.body.rationale_digest, "proposal.rationale_digest")?;
-        require_positive(signed.body.proposed_at, "proposal.proposed_at")?;
-        if signed.body.proposal_id != signed.body.expected_id()?
-            || signed.body.proposed_by != fiscal_signer_key_id(&signed.signer_key)?
+        require_digest(
+            &signed.statement.body.rationale_digest,
+            "proposal.rationale_digest",
+        )?;
+        require_positive(signed.statement.body.proposed_at, "proposal.proposed_at")?;
+        if signed.statement.body.proposal_id != signed.statement.body.expected_id()?
+            || signed.statement.body.proposed_by != signed.statement.signer
         {
             return Err(FiscalError::InvalidSelfId);
         }
         let signer_set = &current_charter.body().signer_set;
         let proposer = signer_set
-            .binary_search_by(|candidate| candidate.key_id.cmp(&signed.body.proposed_by))
+            .binary_search_by(|candidate| candidate.key_id.cmp(&signed.statement.body.proposed_by))
             .ok()
             .and_then(|index| signer_set.get(index));
-        if proposer.map(|member| &member.public_key) != Some(&signed.signer_key) {
+        if proposer.map(|member| &member.key_id) != Some(&signed.statement.signer) {
             return Err(FiscalError::InvalidField("proposal.proposer"));
         }
-        verify_envelope(&signed)?;
-        match &signed.body.target {
+        super::support::check_size(&signed)?;
+        let digest = verify_envelope(&signed.statement, current_charter.enrollment.keys())?;
+        if signed.statement.body.target != signed.target.reference()? {
+            return Err(FiscalError::InvalidField("proposal.target"));
+        }
+        match &signed.target {
             FiscalProposalTarget::Schedule { candidate } => {
                 VerifiedFiscalSchedule::verify(
                     candidate.as_ref().clone(),
@@ -267,7 +305,10 @@ impl VerifiedFiscalProposal {
                 )?;
             }
             FiscalProposalTarget::CharterRotation { successor } => {
-                let successor = VerifiedFiscalCharter::verify(successor.as_ref().clone())?;
+                let successor = VerifiedFiscalCharter::verify(
+                    successor.as_ref().clone(),
+                    &current_charter.enrollment,
+                )?;
                 let expected_sequence = current_charter
                     .body()
                     .sequence
@@ -276,20 +317,18 @@ impl VerifiedFiscalProposal {
                 if successor.body().governing_operator_id
                     != current_charter.body().governing_operator_id
                     || successor.body().sequence != expected_sequence
-                    || successor.body().predecessor_charter_digest.as_deref()
-                        != Some(current_charter.digest())
+                    || successor.body().predecessor_charter_ref != Some(current_charter.body_ref())
                 {
                     return Err(FiscalError::InvalidLineage);
                 }
             }
         }
-        let digest = signed_envelope_digest(&signed)?;
         Ok(Self { signed, digest })
     }
 
     #[must_use]
     pub const fn body(&self) -> &FiscalProposal {
-        &self.signed.body
+        &self.signed.statement.body
     }
 
     #[must_use]
@@ -298,8 +337,8 @@ impl VerifiedFiscalProposal {
     }
 
     #[must_use]
-    pub fn digest(&self) -> &str {
-        &self.digest
+    pub fn body_ref(&self) -> SignedBodyRef {
+        self.digest
     }
 }
 
@@ -308,9 +347,8 @@ impl VerifiedFiscalProposal {
 pub struct FiscalAdmissionAuthority {
     pub governing_operator_id: String,
     pub admission_authority_id: String,
-    pub signer_key_id: String,
+    pub signer_key_id: KeyId,
     pub signer_key_epoch: u64,
-    pub public_key: PublicKey,
 }
 
 impl FiscalAdmissionAuthority {
@@ -318,14 +356,13 @@ impl FiscalAdmissionAuthority {
         governing_operator_id: String,
         admission_authority_id: String,
         signer_key_epoch: u64,
-        public_key: PublicKey,
+        signer_key_id: KeyId,
     ) -> Result<Self, FiscalError> {
         let authority = Self {
             governing_operator_id,
             admission_authority_id,
-            signer_key_id: fiscal_signer_key_id(&public_key)?,
+            signer_key_id,
             signer_key_epoch,
-            public_key,
         };
         authority.validate()?;
         Ok(authority)
@@ -344,9 +381,6 @@ impl FiscalAdmissionAuthority {
             self.signer_key_epoch,
             "admission_authority.signer_key_epoch",
         )?;
-        if self.signer_key_id != fiscal_signer_key_id(&self.public_key)? {
-            return Err(FiscalError::InvalidField("admission_authority.key_binding"));
-        }
         Ok(())
     }
 }
@@ -390,13 +424,13 @@ impl FiscalAdmissionTrustRegistry {
         &self,
         governing_operator_id: &str,
         admission_authority_id: &str,
-        signer_key_id: &str,
+        signer_key_id: &KeyId,
         signer_key_epoch: u64,
     ) -> Option<&FiscalAdmissionAuthority> {
         self.authorities.iter().find(|authority| {
             authority.governing_operator_id == governing_operator_id
                 && authority.admission_authority_id == admission_authority_id
-                && authority.signer_key_id == signer_key_id
+                && authority.signer_key_id == *signer_key_id
                 && authority.signer_key_epoch == signer_key_epoch
         })
     }
@@ -408,16 +442,16 @@ pub struct FiscalProposalAdmission {
     pub schema: String,
     pub admission_id: String,
     pub proposal_id: String,
-    pub proposal_digest: String,
+    pub proposal_ref: SignedBodyRef,
     pub governing_operator_id: String,
     pub predecessor_charter_id: String,
-    pub predecessor_charter_digest: String,
+    pub predecessor_charter_ref: SignedBodyRef,
     pub predecessor_charter_sequence: u64,
     pub admission_sequence: u64,
     pub admitted_at: u64,
     pub proposal_expires_at: u64,
     pub admission_authority_id: String,
-    pub signer_key_id: String,
+    pub signer_key_id: KeyId,
     pub signer_key_epoch: u64,
 }
 
@@ -426,16 +460,16 @@ pub struct FiscalProposalAdmission {
 struct FiscalProposalAdmissionIdPreimage<'a> {
     schema: &'a str,
     proposal_id: &'a str,
-    proposal_digest: &'a str,
+    proposal_ref: &'a SignedBodyRef,
     governing_operator_id: &'a str,
     predecessor_charter_id: &'a str,
-    predecessor_charter_digest: &'a str,
+    predecessor_charter_ref: &'a SignedBodyRef,
     predecessor_charter_sequence: u64,
     admission_sequence: u64,
     admitted_at: u64,
     proposal_expires_at: u64,
     admission_authority_id: &'a str,
-    signer_key_id: &'a str,
+    signer_key_id: &'a KeyId,
     signer_key_epoch: u64,
 }
 
@@ -446,10 +480,10 @@ impl FiscalProposalAdmission {
             &FiscalProposalAdmissionIdPreimage {
                 schema: &self.schema,
                 proposal_id: &self.proposal_id,
-                proposal_digest: &self.proposal_digest,
+                proposal_ref: &self.proposal_ref,
                 governing_operator_id: &self.governing_operator_id,
                 predecessor_charter_id: &self.predecessor_charter_id,
-                predecessor_charter_digest: &self.predecessor_charter_digest,
+                predecessor_charter_ref: &self.predecessor_charter_ref,
                 predecessor_charter_sequence: self.predecessor_charter_sequence,
                 admission_sequence: self.admission_sequence,
                 admitted_at: self.admitted_at,
@@ -477,7 +511,7 @@ impl FiscalProposalAdmissionBuilder {
         self,
         proposal: &VerifiedFiscalProposal,
         current_charter: &VerifiedFiscalCharter,
-        keypair: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<SignedFiscalProposalAdmission, FiscalError> {
         let proposal_expires_at = self
             .admitted_at
@@ -487,20 +521,20 @@ impl FiscalProposalAdmissionBuilder {
             schema: FISCAL_PROPOSAL_ADMISSION_SCHEMA.to_owned(),
             admission_id: String::new(),
             proposal_id: proposal.body().proposal_id.clone(),
-            proposal_digest: proposal.digest().to_owned(),
+            proposal_ref: proposal.body_ref(),
             governing_operator_id: current_charter.body().governing_operator_id.clone(),
             predecessor_charter_id: current_charter.body().charter_id.clone(),
-            predecessor_charter_digest: current_charter.digest().to_owned(),
+            predecessor_charter_ref: current_charter.body_ref(),
             predecessor_charter_sequence: current_charter.body().sequence,
             admission_sequence: self.admission_sequence,
             admitted_at: self.admitted_at,
             proposal_expires_at,
             admission_authority_id: self.admission_authority_id,
-            signer_key_id: fiscal_signer_key_id(&keypair.public_key())?,
+            signer_key_id: crate::fiscal::signer_id(signer)?,
             signer_key_epoch: self.signer_key_epoch,
         };
         body.admission_id = body.expected_id()?;
-        SignedFiscalProposalAdmission::sign(body, keypair)
+        SignedFiscalProposalAdmission::sign(body, signer)
             .map_err(|error| FiscalError::Canonicalization(error.to_string()))
     }
 }
@@ -508,7 +542,7 @@ impl FiscalProposalAdmissionBuilder {
 #[derive(Debug, Clone)]
 pub struct VerifiedFiscalProposalAdmission {
     signed: SignedFiscalProposalAdmission,
-    digest: String,
+    digest: SignedBodyRef,
 }
 
 impl VerifiedFiscalProposalAdmission {
@@ -541,10 +575,10 @@ impl VerifiedFiscalProposalAdmission {
             .ok_or(FiscalError::InvalidField("admission.activation_not_before"))?;
         if body.admission_id != body.expected_id()?
             || body.proposal_id != proposal.body().proposal_id
-            || body.proposal_digest != proposal.digest()
+            || body.proposal_ref != proposal.body_ref()
             || body.governing_operator_id != current_charter.body().governing_operator_id
             || body.predecessor_charter_id != current_charter.body().charter_id
-            || body.predecessor_charter_digest != current_charter.digest()
+            || body.predecessor_charter_ref != current_charter.body_ref()
             || body.predecessor_charter_sequence != current_charter.body().sequence
             || body.admission_sequence == 0
             || body.admitted_at < proposal.body().proposed_at
@@ -552,15 +586,14 @@ impl VerifiedFiscalProposalAdmission {
             || verify_at >= current_charter.body().expires_at
             || body.proposal_expires_at != expected_expiry
             || body.proposal_expires_at > current_charter.body().expires_at
-            || body.proposal_expires_at > proposal.body().target.expires_at()
+            || body.proposal_expires_at > proposal.signed().target.expires_at()
             || activation_not_before >= body.proposal_expires_at
-            || body.signer_key_id != fiscal_signer_key_id(&signed.signer_key)?
-            || signed.signer_key != authority.public_key
+            || body.signer_key_id != signed.signer
+            || signed.signer != authority.signer_key_id
         {
             return Err(FiscalError::InvalidField("admission.binding"));
         }
-        verify_envelope(&signed)?;
-        let digest = signed_envelope_digest(&signed)?;
+        let digest = verify_envelope(&signed, current_charter.enrollment.keys())?;
         Ok(Self { signed, digest })
     }
 
@@ -575,8 +608,8 @@ impl VerifiedFiscalProposalAdmission {
     }
 
     #[must_use]
-    pub fn digest(&self) -> &str {
-        &self.digest
+    pub fn body_ref(&self) -> SignedBodyRef {
+        self.digest
     }
 }
 
@@ -591,11 +624,11 @@ pub enum FiscalProposalAdmissionStatus {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FiscalProposalAdmissionState {
     pub signed_admission: SignedFiscalProposalAdmission,
-    pub admission_digest: String,
+    pub admission_ref: SignedBodyRef,
     pub version: u64,
     pub status: FiscalProposalAdmissionStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activation_digest: Option<String>,
+    pub activation_ref: Option<SignedBodyRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activated_sequence: Option<u64>,
 }
@@ -604,32 +637,31 @@ impl FiscalProposalAdmissionState {
     pub fn admitted(admission: &VerifiedFiscalProposalAdmission) -> Self {
         Self {
             signed_admission: admission.signed().clone(),
-            admission_digest: admission.digest().to_owned(),
+            admission_ref: admission.body_ref(),
             version: 1,
             status: FiscalProposalAdmissionStatus::Admitted,
-            activation_digest: None,
+            activation_ref: None,
             activated_sequence: None,
         }
     }
 
     pub fn activate(
         &self,
-        activation_digest: String,
+        activation_ref: SignedBodyRef,
         activated_sequence: u64,
     ) -> Result<Self, FiscalError> {
         if self.status != FiscalProposalAdmissionStatus::Admitted
             || self.version == u64::MAX
-            || !is_digest(&activation_digest)
             || activated_sequence == 0
         {
             return Err(FiscalError::InvalidField("admission_state.transition"));
         }
         Ok(Self {
             signed_admission: self.signed_admission.clone(),
-            admission_digest: self.admission_digest.clone(),
+            admission_ref: self.admission_ref,
             version: self.version + 1,
             status: FiscalProposalAdmissionStatus::Activated,
-            activation_digest: Some(activation_digest),
+            activation_ref: Some(activation_ref),
             activated_sequence: Some(activated_sequence),
         })
     }

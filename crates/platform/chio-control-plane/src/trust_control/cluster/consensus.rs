@@ -162,19 +162,20 @@ pub(crate) fn build_cluster_state(
     let mut persisted_term = 0u64;
     let mut persisted_leader_url = None;
     if let Some(path) = config.authority_db_path.as_deref() {
-        let authority = SqliteCapabilityAuthority::open_with_clock_and_replication_policy(
-            path,
-            clock,
-            config.authority_replication_clock_policy()?,
-        )?;
-        // Clustered authority replicates only as envelopes verified against an
-        // anchor provisioned out of band. Without one every authority sync is
-        // refused, so the node must not start.
-        if authority.pinned_replication_anchor()?.is_none() {
-            return Err(CliError::cli_other_error(UNPINNED_CLUSTER_AUTHORITY));
+        let host = config.sqlite_authority_for(path)?;
+        if !Arc::ptr_eq(&clock, &host.clock()) {
+            return Err(CliError::cli_other_error(
+                "cluster recovery requires the enrolled SQLite authority clock",
+            ));
         }
-        let status = authority.status()?;
-        let fence = authority.cluster_fence()?;
+        let authority = host.open_existing()?;
+        // The operator's enrollment must pin the exact stream before any
+        // election state can be restored from the catalog.
+        let anchor = authority
+            .pinned_replication_anchor()?
+            .ok_or_else(|| CliError::cli_other_error(UNPINNED_CLUSTER_AUTHORITY))?;
+        host.enrollment().require_anchor(&anchor)?;
+        let (status, fence) = authority.status_and_cluster_fence()?;
         if fence.authority_generation == status.generation
             && fence.authority_rotated_at == status.rotated_at
         {

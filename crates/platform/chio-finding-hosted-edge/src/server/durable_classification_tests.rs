@@ -97,7 +97,7 @@ impl HostedAuthPort for FailingAuthRepository {
     async fn principal_by_capability_key(
         &self,
         _: &HostedTenantId,
-        _: &str,
+        _: &KeyId,
         _: u64,
     ) -> Result<Option<HostedPrincipal>, HostedMarketPortError> {
         Err(self.failure.clone())
@@ -177,7 +177,9 @@ async fn auth_case(
         HostedAuthenticatorConfig {
             deployment_id: "deployment:test".into(),
             public_endpoint: "https://market.example".into(),
-            capability_authorities: vec![state.config.kernel_receipt_key.clone()],
+            capability_authorities: vec![
+                chio_core_types::crypto::Keypair::from_seed(&[47; 32]).public_key()
+            ],
             maximum_capability_ttl_secs: 300,
             dpop_replay_authority: None,
             dpop_nonce_capacity_per_tenant: 1000,

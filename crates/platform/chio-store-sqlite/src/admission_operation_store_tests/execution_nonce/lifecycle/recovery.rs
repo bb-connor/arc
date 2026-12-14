@@ -51,12 +51,18 @@ pub(in crate::admission_operation_store::tests::execution_nonce) fn reopen(
             },
         operation,
         original,
-        key,
+        originals,
+        subject,
         reservation,
     } = fixture;
     drop(store);
     drop(authority);
-    let authority = crate::test_authority::open_serving(&database, &lock_root)?;
+    let authority = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals.clone(),
+    )?;
     let store = authority.admission_operation_store();
     let fence = authority.mutation_fence();
     let operation = store
@@ -74,7 +80,8 @@ pub(in crate::admission_operation_store::tests::execution_nonce) fn reopen(
         },
         operation,
         original,
-        key,
+        originals,
+        subject,
         reservation,
     })
 }
@@ -150,10 +157,111 @@ fn durable_nonce_lifecycle_reopens_pending_committed_and_cancelled_with_current_
 }
 
 #[test]
+fn durable_nonce_history_cannot_authorize_capture_under_a_stale_grant() -> TestResult {
+    let mut fixture = ready()?;
+    let pending = command(&fixture)?;
+    let generation = fixture.fixture.authority.anchor_generation()?;
+    fixture.originals.fresh.store(false, Ordering::SeqCst);
+    let historical = fixture
+        .fixture
+        .store
+        .load_execution_nonce_reservation(
+            fixture.operation.binding().operation_id(),
+            &fixture.fixture.fence,
+            now_ms(),
+        )?
+        .ok_or("lost original reservation")?;
+    assert_eq!(
+        historical.canonical_bytes(),
+        fixture.reservation.canonical_bytes()
+    );
+    assert!(matches!(
+        fixture
+            .fixture
+            .store
+            .begin_execution_nonce_capture(&pending, now_ms()),
+        Err(AdmissionOperationStoreError::Fenced)
+    ));
+    assert_eq!(fixture.fixture.authority.anchor_generation()?, generation);
+    assert_eq!(state(&fixture)?, ("authorized".into(), 0, 0));
+    fixture.originals.fresh.store(true, Ordering::SeqCst);
+    fixture.operation = fixture
+        .fixture
+        .store
+        .begin_execution_nonce_capture(&pending, now_ms())?
+        .into_operation();
+    assert_eq!(
+        fixture.operation.state(),
+        AdmissionOperationState::CapturePending
+    );
+    assert_eq!(state(&fixture)?, ("authorized".into(), 1, 0));
+    Ok(())
+}
+
+#[test]
+fn durable_nonce_compensation_requires_the_original_receipt_and_fresh_grant() -> TestResult {
+    let mut fixture = ready()?;
+    prepare(&mut fixture)?;
+    release(&fixture)?;
+    let projection = projection(&fixture)?;
+    let authority = fixture
+        .originals
+        .resolve(fixture.operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    let capabilities = fixture.fixture.store.admission_projection_capabilities();
+    let other = terminal_receipts::original_snapshot(
+        &Keypair::generate(),
+        fixture.originals.dispatch.clone(),
+    )?;
+    assert_eq!(other.dispatch_key(), authority.dispatch_key());
+    assert!(matches!(
+        SignedAdmissionTerminalProjectionV1::from_verified(
+            &fixture.operation,
+            &projection,
+            &capabilities,
+            &other.authorities().receipt()?,
+            &authority,
+        ),
+        Err(chio_kernel::admission_operation::AdmissionOperationError::TerminalProjectionBindingMismatch)
+    ));
+    let signed = SignedAdmissionTerminalProjectionV1::from_verified(
+        &fixture.operation,
+        &projection,
+        &capabilities,
+        &fixture.originals.snapshot.authorities().receipt()?,
+        &authority,
+    )?;
+    let generation = fixture.fixture.authority.anchor_generation()?;
+    fixture.originals.fresh.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        fixture
+            .fixture
+            .store
+            .commit_signed_terminal_projection(&signed),
+        Err(AdmissionOperationStoreError::Fenced)
+    ));
+    assert_eq!(fixture.fixture.authority.anchor_generation()?, generation);
+    assert_eq!(state(&fixture)?, ("reversed".into(), 1, 0));
+    fixture.originals.fresh.store(true, Ordering::SeqCst);
+    let committed = fixture
+        .fixture
+        .store
+        .commit_signed_terminal_projection(&signed)?;
+    assert_eq!(
+        committed.state,
+        AdmissionOperationState::CompensatedBeforeDispatch
+    );
+    assert_eq!(state(&fixture)?, ("reversed".into(), 2, 0));
+    Ok(())
+}
+
+#[test]
 fn durable_nonce_lifecycle_signed_terminal_paths_preserve_disposition() -> TestResult {
     for cancel in [false, true] {
         let mut fixture = ready()?;
         prepare(&mut fixture)?;
+        let authority = fixture
+            .originals
+            .resolve(fixture.operation.binding(), AdmissionAuthorityUse::Fresh)?;
         let projection = if cancel {
             release(&fixture)?;
             projection(&fixture)?
@@ -177,12 +285,13 @@ fn durable_nonce_lifecycle_signed_terminal_paths_preserve_disposition() -> TestR
                 identifier("incident", "nonce-outcome-unknown"),
                 digest("incident", 'e'),
             )?;
-            let receipt = refusal_receipt(
+            let receipt = terminal_receipts::refusal_receipt_with_original(
                 &fixture.operation,
                 &context,
                 AdmissionOperationState::OutcomeUnknownAfterDispatch,
-                &fixture.key,
+                &fixture.originals.signer,
                 &fixture.original.request_for_revalidation().arguments,
+                &authority,
             )?;
             AdmissionTerminalProjection::OutcomeUnknownAfterDispatch {
                 context,
@@ -194,7 +303,8 @@ fn durable_nonce_lifecycle_signed_terminal_paths_preserve_disposition() -> TestR
             &fixture.operation,
             &projection,
             &fixture.fixture.store.admission_projection_capabilities(),
-            &fixture.key,
+            &fixture.originals.snapshot.authorities().receipt()?,
+            &authority,
         )?;
         let terminal = fixture
             .fixture
@@ -208,6 +318,8 @@ fn durable_nonce_lifecycle_signed_terminal_paths_preserve_disposition() -> TestR
                 AdmissionOperationState::OutcomeUnknownAfterDispatch
             }
         );
+        // Exact replay and reopening verify the original evidence with historical authority.
+        fixture.originals.fresh.store(false, Ordering::SeqCst);
         assert_eq!(
             fixture
                 .fixture
@@ -301,10 +413,10 @@ fn durable_nonce_lifecycle_history_rejects_missing_corrupt_and_oversized_phases(
         drop(connection);
         let error = fixture.fixture.store.load_by_operation_id(fixture.operation.binding().operation_id()).expect_err("corrupt history read");
         assert!(matches!(error, AdmissionOperationStoreError::Invariant(ref detail) if detail == expected), "{error}");
-        let NonceFixture { fixture: Fixture { _temp, database, lock_root, authority, store, .. }, .. } = fixture;
+        let NonceFixture { fixture: Fixture { _temp, database, lock_root, authority, store, .. }, originals, .. } = fixture;
         drop(store);
         drop(authority);
-        let error = match SqliteAuthorityStore::open_serving_with_clock(&database, &lock_root, chio_test_support::clock::clock()) {
+        let error = match SqliteAuthorityStore::open_serving_with_original_authorities(&database, &lock_root, chio_test_support::clock::clock(), originals) {
             Ok(_) => return Err("corrupt nonce history reopened".into()), Err(error) => error,
         };
         assert!(matches!(error, SqliteServingOwnerError::Invalid(ref detail) if detail == &format!("admission operation invariant failed: {expected}")), "{error}");

@@ -1,18 +1,13 @@
-use serde::{Deserialize, Serialize};
-
 #[path = "tests/backend_identity.rs"]
 mod backend_identity;
-#[path = "tests/strict_evidence.rs"]
-mod strict_evidence;
 
 use super::{
-    body::{chio_receipt_id, prepare_receipt_body_for_signing, ChioReceipt, ChioReceiptBody},
+    body::{chio_receipt_id, ChioReceipt, ChioReceiptBody, ChioReceiptIdInput},
     checkpoint::{
         CheckpointPublicationIdentity, CheckpointPublicationIdentityKind,
         CheckpointPublicationTrustAnchorBinding, CheckpointTrustAnchorIdentity,
         CheckpointTrustAnchorIdentityKind,
     },
-    crypto_floor::ReceiptCryptoFloor,
     decision::{Decision, ToolCallAction},
     economics::{
         EconomicAmountBoundsReceiptMetadata, EconomicAuthorizationMode,
@@ -37,20 +32,16 @@ use super::{
     lineage::{
         ChildRequestReceipt, ChildRequestReceiptBody, ReceiptLineageEndpoints,
         ReceiptLineageRelationKind, ReceiptLineageStatement, ReceiptLineageStatementBody,
-        SignedExportEnvelope,
     },
     metadata::{ActorRef, GuardEvidence, ReceiptAttributionMetadata, ReceiptSemanticFields},
     signing::{
-        bind_receipt_signing_nonce, BbsReceiptSignature, ChioReceiptSigningBody,
-        ReceiptSigningHandle, CHIO_RECEIPT_BBS_MESSAGE_COUNT_V1,
-        CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1, CHIO_RECEIPT_BBS_SIGNATURE_ALGORITHM,
-        CHIO_RECEIPT_BBS_SIGNATURE_SCHEMA, CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY,
+        bind_receipt_signing_nonce, ChioReceiptSigningBody, ReceiptSigningHandle,
+        CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY,
     },
 };
 use crate::capability::governance::{
     GovernedAutonomyTier, GovernedCallChainContext, GovernedCallChainEvidenceSource,
-    GovernedCallChainProvenance, GovernedUpstreamCallChainProof,
-    GovernedUpstreamCallChainProofBody, MeteredBillingQuote, MeteredSettlementMode,
+    GovernedCallChainProvenance, MeteredBillingQuote, MeteredSettlementMode,
 };
 use crate::capability::runtime_attestation::RuntimeAssuranceTier;
 use crate::capability::scope::MonetaryAmount;
@@ -103,8 +94,8 @@ fn make_receipt_body(kp: &Keypair) -> ChioReceiptBody {
         })),
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: kp.public_key(),
-        bbs_projection_version: None,
+        signer: kp.public_key().id(),
+        subject: None,
     }
 }
 
@@ -123,19 +114,6 @@ fn make_child_receipt_body(kp: &Keypair) -> ChildRequestReceiptBody {
             "outcome": "result"
         })),
         kernel_key: kp.public_key(),
-    }
-}
-
-fn bbs_signature_fixture() -> BbsReceiptSignature {
-    BbsReceiptSignature {
-        schema: CHIO_RECEIPT_BBS_SIGNATURE_SCHEMA.to_string(),
-        projection_version: CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string(),
-        algorithm: CHIO_RECEIPT_BBS_SIGNATURE_ALGORITHM.to_string(),
-        ciphersuite: "BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_".to_string(),
-        issuer_fingerprint: "issuer:chio:test-bbs".to_string(),
-        issuer_public_key_hex: "11".repeat(96),
-        message_count: CHIO_RECEIPT_BBS_MESSAGE_COUNT_V1,
-        signature_hex: "22".repeat(80),
     }
 }
 
@@ -225,7 +203,7 @@ fn receipt_sign_and_verify() {
     let expected_id = chio_receipt_id(&expected_body).unwrap();
     let receipt = ChioReceipt::sign(body, &kp).unwrap();
     assert_eq!(receipt.id, expected_id);
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
     assert!(receipt.is_allowed());
     assert!(!receipt.is_denied());
     assert_eq!(
@@ -239,71 +217,6 @@ fn receipt_sign_and_verify() {
 }
 
 #[test]
-fn receipt_floor_rejects_ed25519_under_pq_required() {
-    let kp = Keypair::generate();
-    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
-
-    let err = receipt
-        .verify_signature_with_floor(&receipt.kernel_key, ReceiptCryptoFloor::PqRequired)
-        .expect_err("ed25519 receipt must reject under pq_required");
-
-    assert!(err.to_string().contains("crypto_floor=pq_required"));
-    assert!(err.to_string().contains("ed25519"));
-}
-
-#[test]
-fn receipt_floor_accepts_ed25519_under_allow_classical() {
-    let kp = Keypair::generate();
-    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
-
-    assert!(receipt
-        .verify_signature_with_floor(&receipt.kernel_key, ReceiptCryptoFloor::AllowClassical)
-        .unwrap());
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn receipt_floor_accepts_hybrid_under_pq_required() {
-    use crate::crypto::{
-        Ed25519Backend, HybridBackend, MlDsa65Backend, SigningAlgorithm, SigningBackend,
-    };
-
-    let kp = Keypair::generate();
-    let seed = [7u8; 32];
-    let pq = MlDsa65Backend::from_seed(&seed);
-    let backend = HybridBackend::new(Box::new(Ed25519Backend::new(kp.clone())), pq).unwrap();
-    let mut body = make_receipt_body(&kp);
-    body.kernel_key = backend.public_key().unwrap();
-    let receipt = ChioReceipt::sign_with_backend(body, &backend).unwrap();
-
-    assert_eq!(receipt.signature.algorithm(), SigningAlgorithm::Hybrid);
-    assert!(receipt
-        .verify_signature_with_floor(&receipt.kernel_key, ReceiptCryptoFloor::PqRequired)
-        .unwrap());
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn receipt_floor_rejects_hybrid_under_allow_classical() {
-    use crate::crypto::{Ed25519Backend, HybridBackend, MlDsa65Backend, SigningBackend};
-
-    let kp = Keypair::generate();
-    let seed = [7u8; 32];
-    let pq = MlDsa65Backend::from_seed(&seed);
-    let backend = HybridBackend::new(Box::new(Ed25519Backend::new(kp.clone())), pq).unwrap();
-    let mut body = make_receipt_body(&kp);
-    body.kernel_key = backend.public_key().unwrap();
-    let receipt = ChioReceipt::sign_with_backend(body, &backend).unwrap();
-
-    let err = receipt
-        .verify_signature_with_floor(&receipt.kernel_key, ReceiptCryptoFloor::AllowClassical)
-        .expect_err("hybrid receipt must reject under allow_classical");
-
-    assert!(err.to_string().contains("crypto_floor=allow_classical"));
-    assert!(err.to_string().contains("hybrid"));
-}
-
-#[test]
 fn receipt_id_is_authoritative_and_content_addressed() {
     let kp = Keypair::generate();
     let mut body = make_receipt_body(&kp);
@@ -313,7 +226,7 @@ fn receipt_id_is_authoritative_and_content_addressed() {
 
     let mut tampered = receipt.clone();
     tampered.id = "not-the-content-address".to_string();
-    assert!(!tampered.verify_integrity_embedded_key().unwrap());
+    assert!(!tampered.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]
@@ -344,8 +257,8 @@ fn receipt_signing_nonce_preserves_repeated_invocation_identity() {
             .and_then(serde_json::Value::as_str),
         Some("request-2")
     );
-    assert!(first_receipt.verify_integrity_embedded_key().unwrap());
-    assert!(second_receipt.verify_integrity_embedded_key().unwrap());
+    assert!(first_receipt.verify_signature(&kp.public_key()).unwrap());
+    assert!(second_receipt.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]
@@ -358,7 +271,7 @@ fn receipt_signature_binds_typed_id_and_body_wrapper() {
     assert_eq!(signing_body.id, receipt.id);
     assert_eq!(chio_receipt_id(&body).unwrap(), receipt.id);
     crate::crypto::verify_wrapped(
-        &receipt.kernel_key,
+        &kp.public_key(),
         super::body::CHIO_RECEIPT_SCHEMA,
         &signing_body,
         &receipt.signature,
@@ -366,7 +279,7 @@ fn receipt_signature_binds_typed_id_and_body_wrapper() {
     .unwrap();
     assert!(matches!(
         crate::crypto::verify_wrapped(
-            &receipt.kernel_key,
+            &kp.public_key(),
             super::body::CHIO_RECEIPT_SCHEMA,
             &body,
             &receipt.signature,
@@ -427,7 +340,7 @@ fn chio_internal_tool_origin_roundtrips_as_closed_vocabulary() {
 
     let decoded: ChioReceipt = serde_json::from_value(json).unwrap();
     assert_eq!(decoded.tool_origin, ToolOrigin::ChioInternal);
-    assert!(decoded.verify_integrity_embedded_key().unwrap());
+    assert!(decoded.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]
@@ -496,7 +409,7 @@ fn trace_receipt_omits_decision_field() {
     assert!(json.get("decision").is_none());
     assert!(receipt.decision.is_none());
     assert!(!receipt.is_allowed());
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]
@@ -524,26 +437,106 @@ fn mediated_receipt_requires_decision() {
     assert!(err.to_string().contains("mediated_decision"));
 }
 
-#[test]
-fn signed_export_envelope_roundtrip() {
+mod envelope_roles {
+    use serde::{Deserialize, Serialize};
+
+    use crate::crypto::{
+        AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner, VERIFY_CALLS,
+    };
+    use crate::receipt::lineage::{SignedExportEnvelope, SignedExportPayload, VerifiedExport};
+    use crate::{Error, Result};
+
     #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
     struct ExampleExport {
-        schema: String,
         exported_at: u64,
     }
 
-    impl super::lineage::SignedExportPayload for ExampleExport {
-        const SCHEMA_ID: &'static str = crate::CHIO_COMPTROLLER_SURFACE_REPORT_V1_SCHEMA;
+    impl SignedExportPayload for ExampleExport {
+        const SCHEMA_ID: &'static str = crate::receipt::evidence::EVIDENCE_EXPORT_COMMITMENT_SCHEMA;
     }
 
-    let kp = Keypair::generate();
-    let export = ExampleExport {
-        schema: "chio.example-export.v1".to_string(),
-        exported_at: 1_710_000_000,
-    };
-    let envelope = SignedExportEnvelope::sign(export.clone(), &kp).unwrap();
-    assert_eq!(envelope.body, export);
-    assert!(envelope.verify_signature(&kp.public_key()).unwrap());
+    fn fixture() -> Result<(SignedExportEnvelope<ExampleExport>, PublicKey)> {
+        let kp = Keypair::from_seed(&[82; 32]);
+        let public = kp.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Receipt, std::sync::Arc::new(kp));
+        let envelope = SignedExportEnvelope::sign(
+            ExampleExport {
+                exported_at: 1_710_000_000,
+            },
+            &signer,
+        )?;
+        Ok((envelope, public))
+    }
+
+    fn counted_verify(
+        envelope: SignedExportEnvelope<ExampleExport>,
+        keys: &DisjointRoleKeys,
+        expected: usize,
+    ) -> Result<VerifiedExport<ExampleExport>> {
+        // Exclude signing self-checks. The counter sits at backend::verify.
+        let before = VERIFY_CALLS.get();
+        let result = envelope.verify(keys);
+        assert_eq!(VERIFY_CALLS.get() - before, expected);
+        result
+    }
+
+    #[test]
+    fn signed_export_envelope_roundtrip() -> Result<()> {
+        let (envelope, public) = fixture()?;
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, public.clone())])?;
+        let mut wire = serde_json::to_value(&envelope)?;
+        assert_eq!(wire["signer"], public.id().to_hex());
+        let decoded = serde_json::from_value(wire.clone())?;
+        let verified = counted_verify(decoded, &keys, 1)?;
+        assert_eq!(verified.body(), &envelope.body);
+        assert_eq!(verified.body_ref(), envelope.body_ref()?);
+        wire["signerKey"] = serde_json::to_value(public)?;
+        assert!(serde_json::from_value::<SignedExportEnvelope<ExampleExport>>(wire).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn envelope_signed_by_an_unresolved_key_id_is_refused_before_verification() -> Result<()> {
+        let (envelope, _) = fixture()?;
+        let other = Keypair::from_seed(&[83; 32]).public_key();
+        for keys in [
+            DisjointRoleKeys::from_pins([])?,
+            DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, other)])?,
+        ] {
+            assert!(matches!(
+                counted_verify(envelope.clone(), &keys, 0),
+                Err(Error::UnresolvedSigner {
+                    role: AuthorityRole::Receipt
+                })
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn envelope_role_mismatch_is_refused() -> Result<()> {
+        let (envelope, public) = fixture()?;
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, public)])?;
+        assert!(matches!(
+            counted_verify(envelope, &keys, 0),
+            Err(Error::UnresolvedSigner {
+                role: AuthorityRole::Receipt
+            })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn resolved_signer_with_invalid_signature_is_rejected() -> Result<()> {
+        let (mut envelope, public) = fixture()?;
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, public)])?;
+        envelope.body.exported_at += 1;
+        assert!(matches!(
+            counted_verify(envelope, &keys, 1),
+            Err(Error::SignatureRejected)
+        ));
+        Ok(())
+    }
 }
 
 #[test]
@@ -563,7 +556,7 @@ fn receipt_deny_decision() {
         ..make_receipt_body(&kp)
     };
     let receipt = ChioReceipt::sign(body, &kp).unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
     assert!(receipt.is_denied());
     assert!(!receipt.is_allowed());
 }
@@ -584,7 +577,7 @@ fn receipt_cancelled_decision() {
         ..make_receipt_body(&kp)
     };
     let receipt = ChioReceipt::sign(body, &kp).unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
     assert!(receipt.is_cancelled());
     assert!(!receipt.is_allowed());
     assert!(!receipt.is_denied());
@@ -606,7 +599,7 @@ fn receipt_incomplete_decision() {
         ..make_receipt_body(&kp)
     };
     let receipt = ChioReceipt::sign(body, &kp).unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
     assert!(receipt.is_incomplete());
     assert!(!receipt.is_allowed());
     assert!(!receipt.is_denied());
@@ -625,149 +618,105 @@ fn receipt_serde_roundtrip() {
     assert_eq!(receipt.capability_id, restored.capability_id);
     assert_eq!(receipt.tool_name, restored.tool_name);
     assert_eq!(receipt.content_hash, restored.content_hash);
-    assert!(restored.verify_integrity_embedded_key().unwrap());
+    assert!(restored.verify_signature(&kp.public_key()).unwrap());
+}
+
+// The cutover retires the entire optional BBS projection (refs #2054).
+// Even otherwise well-formed material must not survive as unsigned data.
+#[test]
+fn receipt_rejects_retired_projection_at_every_body_boundary() {
+    let kp = Keypair::generate();
+    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
+    let wrapper = ChioReceiptSigningBody::from(&receipt.body());
+    for (field, value) in [
+        ("kernel_key", serde_json::json!(kp.public_key())),
+        ("bbs_signature", serde_json::json!({"signature_hex":"abc"})),
+        (
+            "bbs_projection_version",
+            serde_json::json!("chio.bbs-projection.receipt.v1"),
+        ),
+        ("disclosure", serde_json::json!({})),
+    ] {
+        let mut full = serde_json::to_value(&receipt).unwrap();
+        full[field] = value.clone();
+        let mut body = serde_json::to_value(receipt.body()).unwrap();
+        body[field] = value.clone();
+        let mut signing = serde_json::to_value(&wrapper).unwrap();
+        signing["body"][field] = value;
+        for error in [
+            serde_json::from_value::<ChioReceipt>(full).unwrap_err(),
+            serde_json::from_value::<ChioReceiptBody>(body).unwrap_err(),
+            serde_json::from_value::<ChioReceiptIdInput>(signing["body"].clone()).unwrap_err(),
+            serde_json::from_value::<ChioReceiptSigningBody>(signing).unwrap_err(),
+        ] {
+            assert!(
+                error.to_string().contains("unknown field"),
+                "{field}: {error}"
+            );
+        }
+    }
 }
 
 #[test]
-fn receipt_round_trips_bbs_projection_metadata() {
+fn receipt_handle_rejects_render_a_sign_b() {
     let kp = Keypair::generate();
     let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string());
-    let bbs_signature = bbs_signature_fixture();
-
-    let receipt = ChioReceipt::sign_with_bbs(body, &kp, bbs_signature.clone()).unwrap();
-    assert_eq!(
-        receipt.bbs_projection_version.as_deref(),
-        Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1)
-    );
-    assert_eq!(
-        receipt.body().bbs_projection_version.as_deref(),
-        Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1)
-    );
-    assert_eq!(receipt.bbs_signature.as_ref(), Some(&bbs_signature));
-
-    let json = serde_json::to_string_pretty(&receipt).unwrap();
-    let restored: ChioReceipt = serde_json::from_str(&json).unwrap();
-
-    assert_eq!(
-        restored.bbs_projection_version.as_deref(),
-        Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1)
-    );
-    assert_eq!(
-        restored.body().bbs_projection_version.as_deref(),
-        Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1)
-    );
-    assert_eq!(restored.bbs_signature.as_ref(), Some(&bbs_signature));
-    assert!(restored.verify_integrity_embedded_key().unwrap());
-}
-
-#[test]
-fn sign_prepared_with_bbs_using_handle_rejects_render_a_sign_b() {
-    // The older BBS prepared-signing entrypoint does not recompute content_hash.
-    // A prepared body whose content_hash claims the hash of content B while the
-    // handle is bound to content A MUST be refused before any signature is
-    // produced.
-    let kp = Keypair::generate();
-    let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string());
-    body.content_hash = sha256_hex(br#"{"signed":"B"}"#);
-    let prepared = prepare_receipt_body_for_signing(body).unwrap();
-
-    // Handle bound to content A, not the body's claimed hash of B.
+    body.content_hash = sha256_hex(br#"{"shown":"B"}"#);
     let handle = ReceiptSigningHandle::from_content_preimage(br#"{"shown":"A"}"#.to_vec());
-
-    let result = ChioReceipt::sign_prepared_with_bbs_using_handle(
-        prepared,
-        &kp,
-        bbs_signature_fixture(),
-        handle,
-    );
-    assert!(
-        result.is_err(),
-        "render-A/sign-B must be refused at the prepared BBS signing boundary"
-    );
+    assert!(matches!(
+        ChioReceipt::sign_with_handle(body, &kp, handle),
+        Err(crate::Error::CanonicalJson(message)) if message.contains("content_hash mismatch")
+    ));
 }
 
 #[test]
-fn sign_prepared_with_bbs_using_handle_accepts_matching_content() {
+fn receipt_handle_accepts_matching_content_and_binds_subject() {
     let kp = Keypair::generate();
+    let subject = Keypair::generate().public_key().id();
     let content = br#"{"shown":"A"}"#;
     let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string());
     body.content_hash = sha256_hex(content);
-    let prepared = prepare_receipt_body_for_signing(body).unwrap();
-
+    body.subject = Some(subject);
     let handle = ReceiptSigningHandle::from_content_preimage(content.to_vec());
-
-    let receipt = ChioReceipt::sign_prepared_with_bbs_using_handle(
-        prepared,
-        &kp,
-        bbs_signature_fixture(),
-        handle,
-    )
-    .unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
-    assert_eq!(receipt.content_hash, sha256_hex(content));
+    let receipt = ChioReceipt::sign_with_handle(body, &kp, handle).unwrap();
+    assert!(receipt
+        .verify_signature_for_subject(&kp.public_key(), &subject)
+        .unwrap());
 }
 
 #[test]
-fn receipt_rejects_invalid_bbs_projection_bindings() {
+fn receipt_id_commits_to_signer_and_optional_subject() {
     let kp = Keypair::generate();
-    let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some("chio.bbs-projection.receipt.v999".to_string());
-    let mut bbs_signature = bbs_signature_fixture();
-    bbs_signature.projection_version = "chio.bbs-projection.receipt.v999".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body, &kp, bbs_signature).is_err());
-
-    let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string());
-    let bbs_signature = bbs_signature_fixture();
-    let mut receipt = ChioReceipt::sign_with_bbs(body, &kp, bbs_signature).unwrap();
-
-    receipt.bbs_projection_version = None;
-    assert!(!receipt.verify_integrity_embedded_key().unwrap());
-
-    receipt.bbs_projection_version = Some("chio.bbs-projection.receipt.v999".to_string());
-    assert!(!receipt.verify_integrity_embedded_key().unwrap());
+    let second = Keypair::generate().public_key().id();
+    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
+    let mut changed = receipt.body();
+    changed.signer = second;
+    assert_ne!(chio_receipt_id(&changed).unwrap(), receipt.id);
+    changed = receipt.body();
+    changed.subject = Some(second);
+    assert_ne!(chio_receipt_id(&changed).unwrap(), receipt.id);
+    let mut forged = receipt;
+    forged.subject = Some(second);
+    forged.id = chio_receipt_id(&forged.body()).unwrap();
+    assert!(!forged
+        .verify_signature_for_subject(&kp.public_key(), &second)
+        .unwrap());
 }
 
 #[test]
-fn receipt_rejects_schema_invalid_bbs_signature_material() {
+fn receipt_wire_rejects_null_subject_at_every_body_boundary() {
     let kp = Keypair::generate();
-    let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string());
-
-    let mut wrong_ciphersuite = bbs_signature_fixture();
-    wrong_ciphersuite.ciphersuite = "BBS_BLS12381G2_XMD:SHA-256_SSWU_RO_".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, wrong_ciphersuite).is_err());
-
-    let mut short_public_key = bbs_signature_fixture();
-    short_public_key.issuer_public_key_hex = "11".repeat(95);
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, short_public_key).is_err());
-
-    let mut wrong_message_count = bbs_signature_fixture();
-    wrong_message_count.message_count = CHIO_RECEIPT_BBS_MESSAGE_COUNT_V1 + 1;
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, wrong_message_count).is_err());
-
-    let mut whitespace_fingerprint = bbs_signature_fixture();
-    whitespace_fingerprint.issuer_fingerprint = "issuer chio test-bbs".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, whitespace_fingerprint).is_err());
-
-    let mut empty_after_trim_fingerprint = bbs_signature_fixture();
-    empty_after_trim_fingerprint.issuer_fingerprint = "   ".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, empty_after_trim_fingerprint).is_err());
-
-    let mut control_fingerprint = bbs_signature_fixture();
-    control_fingerprint.issuer_fingerprint = "issuer:chio:\nkey".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, control_fingerprint).is_err());
-
-    let mut overlong_fingerprint = bbs_signature_fixture();
-    overlong_fingerprint.issuer_fingerprint = "a".repeat(129);
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, overlong_fingerprint).is_err());
-
-    let mut odd_length_signature = bbs_signature_fixture();
-    odd_length_signature.signature_hex = "abc".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body, &kp, odd_length_signature).is_err());
+    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
+    let mut full = serde_json::to_value(&receipt).unwrap();
+    assert!(full.get("subject").is_none());
+    full["subject"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<ChioReceipt>(full).is_err());
+    let mut body = serde_json::to_value(receipt.body()).unwrap();
+    body["subject"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<ChioReceiptBody>(body).is_err());
+    let mut signing = serde_json::to_value(ChioReceiptSigningBody::from(&receipt.body())).unwrap();
+    signing["body"]["subject"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<ChioReceiptSigningBody>(signing).is_err());
 }
 
 #[test]
@@ -776,9 +725,13 @@ fn receipt_wrong_key_fails() {
     let other_kp = Keypair::generate();
     let body = make_receipt_body(&kp);
     let mut receipt = ChioReceipt::sign(body, &kp).unwrap();
-    receipt.kernel_key = other_kp.public_key();
-    // Tampering the embedded verifier key after signing should fail.
-    assert!(!receipt.verify_integrity_embedded_key().unwrap());
+    receipt.signer = other_kp.public_key().id();
+    assert!(matches!(
+        receipt.verify_signature(&kp.public_key()),
+        Err(crate::Error::SignerKeyMismatch)
+    ));
+    receipt.id = chio_receipt_id(&receipt.body()).unwrap();
+    assert!(!receipt.verify_signature(&other_kp.public_key()).unwrap());
 }
 
 #[test]
@@ -1107,8 +1060,7 @@ fn settlement_status_serde_roundtrip() {
 
 #[test]
 fn governed_transaction_receipt_metadata_serde_roundtrip() {
-    let proof_signer = Keypair::generate();
-    let proof_subject = Keypair::generate();
+    let receipt_key = Keypair::generate();
     let economic_authorization = make_economic_authorization_receipt_metadata();
     let metadata = GovernedTransactionReceiptMetadata {
         intent_id: "intent-1".to_string(),
@@ -1169,27 +1121,9 @@ fn governed_transaction_receipt_metadata_serde_roundtrip() {
                 origin_subject: "origin-subject".to_string(),
                 delegator_subject: "delegator-subject".to_string(),
             })
-            .with_upstream_proof(
-                GovernedUpstreamCallChainProof::sign(
-                    GovernedUpstreamCallChainProofBody {
-                        signer: proof_signer.public_key(),
-                        subject: proof_subject.public_key(),
-                        chain_id: "chain-1".to_string(),
-                        parent_request_id: "req-parent-1".to_string(),
-                        parent_receipt_id: Some("rc-parent-1".to_string()),
-                        origin_subject: "origin-subject".to_string(),
-                        delegator_subject: "delegator-subject".to_string(),
-                        issued_at: 1000,
-                        expires_at: 1600,
-                    },
-                    &proof_signer,
-                )
-                .unwrap(),
-            )
             .with_evidence_sources([
                 GovernedCallChainEvidenceSource::SessionParentRequestLineage,
                 GovernedCallChainEvidenceSource::LocalParentReceiptLinkage,
-                GovernedCallChainEvidenceSource::UpstreamDelegatorProof,
             ]),
         ),
         autonomy: Some(GovernedAutonomyReceiptMetadata {
@@ -1208,16 +1142,47 @@ fn governed_transaction_receipt_metadata_serde_roundtrip() {
         serde_json::from_value(value["governed_transaction"].clone()).unwrap();
     assert_eq!(restored, metadata);
 
+    let governed = &value["governed_transaction"];
+    for (field, retired) in [
+        ("upstreamProof", serde_json::json!({"chainId": "chain-1"})),
+        ("continuationTokenId", serde_json::json!("continuation-1")),
+    ] {
+        assert!(governed["call_chain"].get(field).is_none());
+        for former in [serde_json::Value::Null, retired] {
+            let mut invalid = governed.clone();
+            invalid["call_chain"][field] = former;
+            let err =
+                serde_json::from_value::<GovernedTransactionReceiptMetadata>(invalid).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains(&format!("unknown field `{field}`")),
+                "{err}"
+            );
+        }
+    }
+    let mut invalid = governed.clone();
+    invalid["call_chain"]["evidenceSources"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("upstream_delegator_proof"));
+    let err = serde_json::from_value::<GovernedTransactionReceiptMetadata>(invalid).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("unknown variant `upstream_delegator_proof`"),
+        "{err}"
+    );
+
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             metadata: Some(serde_json::json!({
                 "governed_transaction": metadata.clone()
             })),
-            ..make_receipt_body(&proof_signer)
+            ..make_receipt_body(&receipt_key)
         },
-        &proof_signer,
+        &receipt_key,
     )
     .unwrap();
+    assert!(receipt.verify_signature(&receipt_key.public_key()).unwrap());
     assert_eq!(receipt.governed_transaction_metadata(), Some(metadata));
 }
 
@@ -1367,50 +1332,13 @@ fn child_receipt_serde_roundtrip() {
 }
 
 #[test]
-fn ed25519_receipt_is_byte_identical_without_algorithm_field() {
-    // Back-compat: a standard Ed25519 receipt must still serialize
-    // without any `algorithm` envelope field. Persisted receipts from
-    // earlier Chio releases decode cleanly (the `algorithm` field is
-    // `#[serde(default)]`) and verify through the unchanged path.
-    let kp = Keypair::generate();
-    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
-    let value = serde_json::to_value(&receipt).unwrap();
-    assert!(
-        value.get("algorithm").is_none(),
-        "Ed25519 receipts must omit the `algorithm` envelope field"
-    );
-    // Simulate an old on-disk receipt by stripping any algorithm field we
-    // might later add and ensure it still verifies.
-    let wire = serde_json::to_string(&receipt).unwrap();
-    let restored: ChioReceipt = serde_json::from_str(&wire).unwrap();
-    assert!(restored.verify_integrity_embedded_key().unwrap());
-}
-
-#[test]
 fn receipt_wire_carries_no_algorithm_member() {
     let kp = Keypair::generate();
     let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
     let wire = serde_json::to_string(&receipt).unwrap();
     assert!(!wire.contains("\"algorithm\""));
     let restored: ChioReceipt = serde_json::from_str(&wire).unwrap();
-    assert!(restored.verify_integrity_embedded_key().unwrap());
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn receipt_signs_and_verifies_under_p256_backend() {
-    use crate::crypto::{P256Backend, SigningAlgorithm, SigningBackend};
-    let backend = P256Backend::generate().expect("p256 backend");
-    let mut body = make_receipt_body(&Keypair::generate());
-    body.kernel_key = backend.public_key().unwrap();
-    let receipt = ChioReceipt::sign_with_backend(body, &backend).unwrap();
-    assert_eq!(receipt.signature.algorithm(), SigningAlgorithm::P256);
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
-    // And through the wire.
-    let wire = serde_json::to_string(&receipt).unwrap();
-    assert!(wire.contains("\"p256:"));
-    let restored: ChioReceipt = serde_json::from_str(&wire).unwrap();
-    assert!(restored.verify_integrity_embedded_key().unwrap());
+    assert!(restored.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]
@@ -1422,12 +1350,6 @@ fn receipt_pinned_verify_refuses_another_kernel_key() {
     assert!(matches!(
         receipt.verify_signature(&other),
         Err(crate::Error::SignerKeyMismatch)
-    ));
-    assert!(matches!(
-        receipt.verify_signature_with_floor(&other, ReceiptCryptoFloor::AllowClassical),
-        Err(super::crypto_floor::ReceiptFloorVerifyError::Crypto(
-            crate::Error::SignerKeyMismatch
-        ))
     ));
     assert!(receipt.verify_signature(&kp.public_key()).unwrap());
 }

@@ -166,10 +166,12 @@ fn assert_signed_refusal_projection(fixture: &RealAdapterFixture, error_code: Er
         SqliteReceiptStore::open(&fixture.paths.receipts)
             .unwrap_or_else(|error| panic!("refusal receipt store: {error}")),
     );
-    let sink = NativeSecurityReceiptSink::new(
-        store,
-        Arc::new(Ed25519Backend::new(fixture.executor_signer.clone())),
-    );
+    let authority = real_adapter_receipt_authority(
+        &fixture.runtime.executor.identity(),
+        &fixture.executor_signer,
+    )
+    .unwrap_or_else(|error| panic!("refusal receipt enrollment: {error}"));
+    let sink = NativeSecurityReceiptSink::new(store, authority);
     sink.sign_and_append(&ReceiptAppendRequest {
         tenant_id: body.header().tenant_id.clone(),
         evidence_type: record(body.kind().as_str()),

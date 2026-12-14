@@ -8,7 +8,7 @@
 //! verifier accepts the token even though the issuer never had authority
 //! over `scope_BIGGER`.
 //!
-//! `verify_capability_with_floor_and_trust_root` closes this gap by
+//! `verify_capability_with_trust_root` closes this gap by
 //! requiring `parent_scope_hash` to equal the trust-root scope hash
 //! (direct issue) or `delegation_chain.last().scope_hash` (delegated).
 //! The negative case below asserts the rejection; a positive control
@@ -16,14 +16,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use chio_core::capability::crypto_floor::CapabilityCryptoFloor;
 use chio_core::capability::{
     attenuation::{compute_attenuation_witness, scope_hash, AttenuationProof},
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
 use chio_core::crypto::Keypair;
-use chio_kernel_core::{verify_capability_with_floor_and_trust_root, CapabilityError, FixedClock};
+use chio_kernel_core::{verify_capability_with_trust_root, CapabilityError, FixedClock};
 
 /// Build a tool grant with the requested operation set.
 fn grant(operations: Vec<Operation>) -> ToolGrant {
@@ -109,14 +108,9 @@ fn attenuated_token_with_inflated_parent_scope_hash_is_rejected() {
     let trust_root = scope_hash(&scope_x).unwrap();
     let clock = FixedClock::new(150);
 
-    let err = verify_capability_with_floor_and_trust_root(
-        &token,
-        &[issuer.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &trust_root,
-    )
-    .expect_err("chain-binding must reject inflated parent_scope_hash");
+    let err =
+        verify_capability_with_trust_root(&token, &[issuer.public_key()], &clock, &trust_root)
+            .expect_err("chain-binding must reject inflated parent_scope_hash");
 
     match err {
         CapabilityError::AttenuationViolation(reason) => {
@@ -173,14 +167,9 @@ fn attenuated_token_with_honest_trust_root_parent_scope_hash_verifies() {
     let trust_root = scope_hash(&scope_x).unwrap();
     let clock = FixedClock::new(150);
 
-    let verified = verify_capability_with_floor_and_trust_root(
-        &token,
-        &[issuer.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &trust_root,
-    )
-    .expect("honest attenuated token must verify under the trust-root binding");
+    let verified =
+        verify_capability_with_trust_root(&token, &[issuer.public_key()], &clock, &trust_root)
+            .expect("honest attenuated token must verify under the trust-root binding");
 
     assert_eq!(verified.id(), "cap-attenuated-honest");
 }

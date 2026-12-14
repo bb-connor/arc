@@ -7,7 +7,6 @@ pub mod aggregate_invocation;
 pub mod anchor;
 pub mod attenuation;
 pub mod caveat;
-pub mod crypto_floor;
 pub mod cumulative_approval;
 pub mod features;
 pub mod governance;

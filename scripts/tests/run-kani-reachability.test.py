@@ -93,25 +93,30 @@ if "--version" in args:
  print("cargo-kani 0.68.0");sys.exit(0)
 if "--exact" not in args or args[args.index("--harness")+1]!="kani_public_harnesses::proof_target":
  sys.exit(19)
+memcmp=os.environ["KANI_TEST_MEMCMP"]
 if "--list-goto-functions" in args:
- if "--export-json" in args or "--default-unwind" in args:
+ if memcmp or "--export-json" in args or "--default-unwind" in args:
   sys.exit(22)
  print("<chio_core_types::PublicKey as core::cmp::PartialEq>::eq /* _RNvPublicKeyEq */")
- print("chio_core_types::PublicKey::to_hex /* _RNvPublicKeyHex */")
+ print("chio_core_types::KeyId::to_hex /* _RNvKeyIdHex */")
  sys.exit(0)
-if "--cbmc-args" in args:
+expected=[]
+if memcmp:
+ expected.append("memcmp.0:"+memcmp)
+if os.environ["KANI_TEST_KEY_EQ"]:
+ expected.append("_RNvPublicKeyEq:8")
+if os.environ["KANI_TEST_KEY_HEX"]:
+ expected.append("_RNvKeyIdHex:"+os.environ["KANI_TEST_KEY_HEX"])
+if expected:
+ if len(expected)!=1 or args.count("--cbmc-args")!=1:
+  sys.exit(23)
  delimiter=args.index("--cbmc-args")
- expected=[]
- if os.environ["KANI_TEST_KEY_EQ"]:
-  expected.append("_RNvPublicKeyEq:8")
- if os.environ["KANI_TEST_KEY_HEX"]:
-  expected.append("_RNvPublicKeyHex:"+os.environ["KANI_TEST_KEY_HEX"])
- if not expected:
-  expected=["memcmp.0:66"]
- overrides=args[delimiter+1:]
- if "--default-unwind" in args or "--export-json" not in args[:delimiter] or len(overrides)!=2 or overrides[0]!="--unwindset" or set(overrides[1].split(","))!=set(expected):
+ if ("--default-unwind" in args or "--no-unwinding-checks" in args
+     or args.count("--export-json")!=1 or args.index("--export-json")+1>=delimiter
+     or args.count("--unwindset")!=1
+     or args[delimiter+1:]!=["--unwindset",expected[0]]):
   sys.exit(20)
-elif os.environ["KANI_TEST_KEY_EQ"] or os.environ["KANI_TEST_KEY_HEX"]:
+elif "--cbmc-args" in args or "--unwindset" in args:
  sys.exit(23)
 if "--export-json" in args and pathlib.Path(os.environ["KANI_TEST_RESULT"]).exists():
  shutil.copyfile(os.environ["KANI_TEST_RESULT"],args[args.index("--export-json")+1])
@@ -123,6 +128,7 @@ sys.exit(int(os.environ["KANI_TEST_EXIT"]))
                 "KANI_MANIFEST": str(manifest),
                 "KANI_TEST_RESULT": str(fixture),
                 "KANI_TEST_EXIT": str(cargo_exit),
+                "KANI_TEST_MEMCMP": memcmp or "",
                 "KANI_TEST_KEY_EQ": key_eq or "",
                 "KANI_TEST_KEY_HEX": key_hex or "",
             }
@@ -225,8 +231,27 @@ sys.exit(int(os.environ["KANI_TEST_EXIT"]))
                 self.assertNotEqual(self.run_proof(document).returncode, 0)
 
     def test_memcmp_override_keeps_export_flags_with_kani(self) -> None:
-        observed = self.run_proof(result(), memcmp="66")
-        self.assertEqual(observed.returncode, 0, observed.stdout + observed.stderr)
+        for bound in ("33", "66"):
+            with self.subTest(bound=bound):
+                observed = self.run_proof(result(), memcmp=bound)
+                self.assertEqual(
+                    observed.returncode, 0, observed.stdout + observed.stderr
+                )
+                self.assertIn(
+                    f"Kani reachable witness verified: {HARNESS}", observed.stdout
+                )
+
+    def test_memcmp_override_requires_reachable_witness(self) -> None:
+        document = result()
+        witness = document["verification_results"]["results"][0]["checks"][0]
+        witness["status"] = "Unreachable"
+        for bound in ("33", "66"):
+            with self.subTest(bound=bound):
+                observed = self.run_proof(document, memcmp=bound)
+                self.assertNotEqual(observed.returncode, 0)
+                self.assertIn(
+                    "required cover witness is not reachable", observed.stderr
+                )
 
     def test_public_key_recursion_bound_is_discovered_for_exact_harness(self) -> None:
         observed = self.run_proof(result(), key_eq="8")
@@ -246,14 +271,22 @@ sys.exit(int(os.environ["KANI_TEST_EXIT"]))
         )
 
     def test_invalid_memcmp_overrides_refuse(self) -> None:
-        for bound in ("0", "-1", "true", '"66"', "4294967296"):
+        for bound in ("0", "-1", "true", "33.0", '"66"', "4294967296"):
             with self.subTest(bound=bound):
-                self.assertNotEqual(
-                    self.run_proof(result(), memcmp=bound).returncode, 0
-                )
-        self.assertNotEqual(
-            self.run_proof(result(), memcmp="66", require_cover="false").returncode, 0
-        )
+                observed = self.run_proof(result(), memcmp=bound)
+                self.assertNotEqual(observed.returncode, 0)
+                self.assertIn("memcmp_unwind must be a positive u32", observed.stderr)
+        for bound in ("33", "66"):
+            for setting, reason in (
+                ("require_cover", "memcmp override requires checked reachability"),
+                ("unwinding", "cover requires unwinding checks"),
+            ):
+                with self.subTest(bound=bound, setting=setting):
+                    observed = self.run_proof(
+                        result(), memcmp=bound, **{setting: "false"}
+                    )
+                    self.assertNotEqual(observed.returncode, 0)
+                    self.assertIn(reason, observed.stderr)
 
     def test_cover_requires_complete_unwinding_checks(self) -> None:
         self.assertNotEqual(self.run_proof(result(), unwinding="false").returncode, 0)

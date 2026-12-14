@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::authority::{SwarmPlan, CALLS_PER_WORKER};
+use crate::authority::{reader_is_revoked, SwarmPlan, CALLS_PER_WORKER};
 use crate::edge::{CallOutcome, EdgeAdmin, EdgeSession, EdgeTarget};
 use crate::trust::TrustClient;
 
@@ -388,12 +388,20 @@ pub fn budget_exhaustion(context: &Context, plan: &SwarmPlan) -> ScenarioReport 
                     granted == CALLS_PER_WORKER && refused == 2,
                     format!("{task_id}: {granted} calls allowed, {refused} refused by the kernel's invocation budget"),
                 );
-                let server = if task_id == "task-reader" {
-                    &context.reader.server_id
-                } else {
-                    &context.writer.server_id
+                let Some((_, target, _, _)) = workers.iter().find(|(id, ..)| *id == task_id) else {
+                    report.fail(format!("unknown budget task: {task_id}"));
+                    continue;
                 };
-                match context.trust.receipts(&capability).and_then(|receipts| budget_receipts::verify_counts(receipts, &capability, server)) {
+                let server = &target.server_id;
+                let counts = context.trust.receipts(&capability).and_then(|receipts| {
+                    budget_receipts::verify_counts(
+                        receipts,
+                        &capability,
+                        server,
+                        plan.receipt_keys(server)?,
+                    )
+                });
+                match counts {
                     Ok((allowed, denied)) => report.check(
                         allowed == CALLS_PER_WORKER as usize && denied == 2,
                         format!("{task_id}: signed receipts confirm {allowed} allows and {denied} kernel budget denials"),
@@ -446,7 +454,7 @@ pub fn revocation(context: &Context, plan: &mut SwarmPlan) -> ScenarioReport {
                 ),
             ),
             Err(error) => report.check(
-                true,
+                reader_is_revoked(&error),
                 format!("bundle refused after revoking task-reader: {error}"),
             ),
         }

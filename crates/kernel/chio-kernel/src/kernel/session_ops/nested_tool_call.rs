@@ -31,6 +31,65 @@ impl std::fmt::Debug for NestedToolCallProofs {
 }
 
 impl ChioKernel {
+    pub(super) fn begin_fresh_session_tool_request(
+        &self,
+        context: &OperationContext,
+        operation: &ToolCallOperation,
+        execution_nonce: Option<&SignedExecutionNonce>,
+    ) -> Result<ToolRequestClaim<'_>, KernelError> {
+        // Neither continuation records the original authority snapshot. Even
+        // after a restart a supplied nonce cannot select today's authorities.
+        if execution_nonce.is_some() {
+            return Err(KernelError::GuardDenied(
+                "session tool nonce continuation requires its original authority snapshot".into(),
+            ));
+        }
+        let claim = self.begin_or_resume_tool_request(context, operation, execution_nonce)?;
+        if claim.retained().is_some() {
+            // Drop restores the original wait without terminalizing it.
+            return Err(KernelError::GuardDenied(
+                "session tool threshold continuation requires its original authority snapshot"
+                    .into(),
+            ));
+        }
+        Ok(claim)
+    }
+
+    pub(super) fn session_tool_request_tenant(
+        &self,
+        context: &OperationContext,
+    ) -> Result<String, KernelError> {
+        self.with_session(&context.session_id, |session| {
+            session.validate_context(context)?;
+            let anchor = session.session_anchor_snapshot();
+            let lineage = session
+                .request_lineage(&context.request_id)
+                .ok_or_else(|| {
+                    KernelError::GuardDenied("session tool request has no tracked lineage".into())
+                })?;
+            if lineage.operation_kind != OperationKind::ToolCall
+                || lineage.request_id != context.request_id
+                || lineage.parent_request_id != context.parent_request_id
+                || lineage.session_anchor_id != anchor.session_anchor.id()
+                || lineage.auth_epoch != anchor.session_anchor.auth_epoch()
+                || lineage.terminal_state.is_some()
+                || !anchor.auth_context.is_authenticated()
+            {
+                return Err(KernelError::GuardDenied(
+                    "session tool request lacks a current authenticated session anchor".into(),
+                ));
+            }
+            // No local-system provenance is supplied by this session API.
+            extract_tenant_id_from_auth_context(&anchor.auth_context)
+                .filter(|tenant| !tenant.trim().is_empty())
+                .ok_or_else(|| {
+                    KernelError::GuardDenied(
+                        "session tool request requires an authenticated session tenant".into(),
+                    )
+                })
+        })
+    }
+
     /// Evaluate a session-scoped tool call while allowing the target tool server to proxy
     /// negotiated nested flows back through a client transport owned by the edge.
     pub fn evaluate_tool_call_operation_with_nested_flow_client<C: NestedFlowClient>(
@@ -56,25 +115,40 @@ impl ChioKernel {
         client: &mut C,
         proofs: NestedToolCallProofs,
     ) -> Result<ToolCallResponse, KernelError> {
+        let selection = self.authority_snapshot();
         validate_caller_receipt_metadata(operation.extra_metadata.as_ref())?;
         self.validate_web3_evidence_prerequisites()?;
-        if let Some(response) = self.reject_conflicting_session_authorization(context, operation)? {
+        if let Some(response) = self.reject_conflicting_session_authorization(
+            &selection,
+            super::reports::ConflictEntry::Nested,
+            context,
+            operation,
+        )? {
             return Ok(response);
         }
         let proofs = merge_operation_proof(operation, proofs)?;
         let execution_nonce = parse_tool_call_operation_execution_nonce(operation)?;
         let mut claim =
-            self.begin_or_resume_tool_request(context, operation, execution_nonce.as_ref())?;
+            self.begin_fresh_session_tool_request(context, operation, execution_nonce.as_ref())?;
 
         let mut request = nested_tool_request(context, operation, execution_nonce, proofs);
 
         // Once begun, resolution failures must use the same terminal cleanup
         // as evaluation failures. Returning early would leak in-flight state.
         let result = self
-            .prepare_session_threshold_intent(context, &mut request, claim.retained())
-            .and_then(|()| self.resolve_security_invocation_context(context, operation))
-            .and_then(|security_context| {
+            .session_tool_request_tenant(context)
+            .and_then(|tenant| {
+                self.prepare_session_threshold_intent(context, &mut request, claim.retained())?;
+                let security_context =
+                    self.resolve_security_invocation_context(context, operation)?;
+                Ok((tenant, security_context))
+            })
+            .and_then(|(tenant, security_context)| {
                 self.evaluate_tool_call_with_nested_flow_client_and_security_context(
+                    EvaluationAuthority {
+                        snapshot: &selection,
+                        tenant: ReceiptTenant::Authenticated(tenant.as_str()),
+                    },
                     context,
                     &request,
                     client,
@@ -148,24 +222,39 @@ impl ChioKernel {
         client: &mut C,
         proofs: NestedToolCallProofs,
     ) -> Result<ToolCallResponse, KernelError> {
+        let selection = self.authority_snapshot();
         validate_caller_receipt_metadata(operation.extra_metadata.as_ref())?;
         self.validate_web3_evidence_prerequisites()?;
-        if let Some(response) = self.reject_conflicting_session_authorization(context, operation)? {
+        if let Some(response) = self.reject_conflicting_session_authorization(
+            &selection,
+            super::reports::ConflictEntry::Nested,
+            context,
+            operation,
+        )? {
             return Ok(response);
         }
         let proofs = merge_operation_proof(operation, proofs)?;
         let execution_nonce = parse_tool_call_operation_execution_nonce(operation)?;
         let mut claim =
-            self.begin_or_resume_tool_request(context, operation, execution_nonce.as_ref())?;
+            self.begin_fresh_session_tool_request(context, operation, execution_nonce.as_ref())?;
 
         let mut request = nested_tool_request(context, operation, execution_nonce, proofs);
 
         let prepared = self
-            .prepare_session_threshold_intent(context, &mut request, claim.retained())
-            .and_then(|()| self.resolve_security_invocation_context(context, operation));
+            .session_tool_request_tenant(context)
+            .and_then(|tenant| {
+                self.prepare_session_threshold_intent(context, &mut request, claim.retained())?;
+                let security_context =
+                    self.resolve_security_invocation_context(context, operation)?;
+                Ok((tenant, security_context))
+            });
         let result = match prepared {
-            Ok(security_context) => {
+            Ok((tenant, security_context)) => {
                 self.evaluate_tool_call_with_nested_flow_client_async_and_security_context(
+                    EvaluationAuthority {
+                        snapshot: &selection,
+                        tenant: ReceiptTenant::Authenticated(tenant.as_str()),
+                    },
                     context,
                     &request,
                     client,

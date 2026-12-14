@@ -622,8 +622,22 @@ mod tests {
         let tree = MerkleTree::from_leaves(&leaves).unwrap();
         assert_eq!(tree.leaf_count(), 2);
 
-        let expected_root = node_hash(&leaf_hash(b"left"), &leaf_hash(b"right"));
-        assert_eq!(tree.root(), expected_root);
+        // Recompute the complete RFC 6962 preimage independently of both tree helpers.
+        #[cfg(not(kani))]
+        {
+            let expected: [u8; 32] = sha2::Sha256::new()
+                .chain_update([0x01])
+                .chain_update(sha2::Sha256::digest(b"\x00left"))
+                .chain_update(sha2::Sha256::digest(b"\x00right"))
+                .finalize()
+                .into();
+            assert_eq!(tree.root().as_bytes(), &expected);
+        }
+        #[cfg(kani)]
+        assert_eq!(
+            tree.root(),
+            node_hash(&leaf_hash(b"left"), &leaf_hash(b"right"))
+        );
     }
 
     #[test]

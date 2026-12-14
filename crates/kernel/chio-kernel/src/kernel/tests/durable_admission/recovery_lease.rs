@@ -34,8 +34,15 @@ impl TestRecoveryLeaseFaults {
 fn exercise_panic(stage: Stage) -> Result<(), Box<dyn std::error::Error>> {
     let (kernel, request, store, invocations) = durable_admission_fixture("lease-qualification");
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let admission = kernel
-        .begin_durable_tool_admission(&request, &security_binding::matching(&request)?, now)?
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &security_binding::matching(&request)?,
+            now,
+        )?
         .ok_or("durable admission")?;
     let original = admission.operation();
     let fence = store.fence.lock().expect("fence").clone();
@@ -131,8 +138,15 @@ fn qualification_preserves_ordinary_errors_without_creating_claims(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (kernel, request, store, invocations) = durable_admission_fixture("lease-errors");
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let admission = kernel
-        .begin_durable_tool_admission(&request, &security_binding::matching(&request)?, now)?
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &security_binding::matching(&request)?,
+            now,
+        )?
         .ok_or("durable admission")?;
     let original = admission.operation();
     let fence = store.fence.lock().expect("fence").clone();

@@ -1,4 +1,4 @@
-use chio_core_types::{canonical_json_bytes, PublicKey};
+use chio_core_types::{canonical_json_bytes, KeyId};
 use chio_finding::{
     FindingHostedSettlementTerminal, SignedFindingAuditReport, SignedFindingChallenge,
     SignedFindingChallengeEnforcement, SignedFindingChallengeOutcome, SignedFindingClaimAllocation,
@@ -9,8 +9,8 @@ use chio_finding_market_port::HostedAuthenticatedFindingDelivery;
 use chio_open_market::penalty::SignedOpenMarketPenalty;
 
 use crate::{
-    unavailable, HostedCommerceSettlementPacket, HostedDomainPage, HostedDomainWrite,
-    HostedJobWriteOutcome, HostedMarketDomainArtifact, HostedMarketDomainEvent,
+    domain::DomainInput, unavailable, HostedCommerceSettlementPacket, HostedDomainPage,
+    HostedDomainUse, HostedDomainWrite, HostedJobWriteOutcome, HostedMarketDomainArtifact,
     HostedMarketDomainEventKind, HostedMarketStoreError, HostedSpendState, HostedTenantId,
     PostgresFindingMarketStore,
 };
@@ -37,12 +37,14 @@ impl PostgresFindingMarketStore {
             FindingHostedSettlementTerminal::Captured => HostedSpendState::Committed,
             FindingHostedSettlementTerminal::Released => HostedSpendState::Released,
         };
-        let terminal_event = HostedMarketDomainEvent::from_artifact(
+        let terminal_event = DomainInput::from_artifact(
+            tenant,
             &artifact.body.result_id,
             &terminal_write.event_id,
             &HostedMarketDomainArtifact::PurchaseSettlement(artifact.clone()),
         )?;
-        let reveal_event = HostedMarketDomainEvent::from_artifact(
+        let reveal_event = DomainInput::from_artifact(
+            tenant,
             &artifact.body.result_id,
             &reveal_write.event_id,
             &HostedMarketDomainArtifact::Reveal(artifact.clone()),
@@ -68,6 +70,23 @@ impl PostgresFindingMarketStore {
                 reveal_write.committed_at,
             )
             .await?;
+        // An exact historical result can confirm a finished reservation, but
+        // cannot authorize a new debit or release. Hold the same row lock as
+        // the spend transition while checking current authority.
+        let pending: bool = sqlx::query_scalar(
+            "SELECT state = 'reserved' FROM chio_finding_market_spend_reservations WHERE tenant_id = $1 AND reservation_id = $2 FOR UPDATE",
+        )
+        .bind(tenant.as_str())
+        .bind(&artifact.body.reservation_id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(unavailable)?
+        .ok_or(HostedMarketStoreError::NotFound)?;
+        if pending {
+            let fresh = self.domain_context(tenant, HostedDomainUse::Fresh);
+            terminal_event.verify(fresh)?;
+            reveal_event.verify(fresh)?;
+        }
         let spend = self
             .finish_monthly_spend_in_transaction(
                 &mut transaction,
@@ -238,11 +257,11 @@ impl PostgresFindingMarketStore {
     pub async fn accept_delivery(
         &self,
         tenant: &HostedTenantId,
-        expected_kernel_key: &PublicKey,
+        expected_kernel_key: &KeyId,
         artifact: &HostedAuthenticatedFindingDelivery,
         write: &HostedDomainWrite,
     ) -> Result<HostedJobWriteOutcome, HostedMarketStoreError> {
-        if artifact.receipt.kernel_key != *expected_kernel_key {
+        if artifact.receipt.signer != *expected_kernel_key {
             return Err(HostedMarketStoreError::Invalid("delivery receipt signer"));
         }
         let purchase_intent_id = artifact
@@ -257,7 +276,8 @@ impl PostgresFindingMarketStore {
             .ok_or(HostedMarketStoreError::Invalid("delivery receipt"))?;
         let payload_json = canonical_json_bytes(artifact)
             .map_err(|_| HostedMarketStoreError::Invalid("delivery receipt"))?;
-        let event = HostedMarketDomainEvent::from_canonical_payload(
+        let event = DomainInput::from_canonical_payload(
+            tenant,
             HostedMarketDomainEventKind::DeliveryAccepted,
             purchase_intent_id,
             &write.event_id,
@@ -265,7 +285,7 @@ impl PostgresFindingMarketStore {
             Some(expected_kernel_key),
             None,
         )?;
-        self.append_domain_event(
+        self.append_domain_input(
             tenant,
             &event,
             write.expected_revision,
@@ -392,17 +412,8 @@ impl PostgresFindingMarketStore {
         {
             return Err(HostedMarketStoreError::Invalid("market penalty authority"));
         }
-        let payload_json = canonical_json_bytes(artifact)
-            .map_err(|_| HostedMarketStoreError::Invalid("market penalty artifact"))?;
-        let event = HostedMarketDomainEvent::from_canonical_payload(
-            HostedMarketDomainEventKind::PenaltyAssessed,
-            &artifact.body.penalty_id,
-            &write.event_id,
-            payload_json,
-            Some(&artifact.signer_key),
-            Some(authority_id),
-        )?;
-        self.append_domain_event(
+        let event = DomainInput::penalty(tenant, &write.event_id, authority_id, artifact)?;
+        self.append_domain_input(
             tenant,
             &event,
             write.expected_revision,

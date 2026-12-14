@@ -347,6 +347,7 @@ impl Guard for AgentVelocityGuard {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
 
@@ -354,7 +355,9 @@ mod tests {
         scope::ChioScope,
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{
+        AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleKeyResolver, RoleSigner,
+    };
 
     use super::*;
 
@@ -363,6 +366,7 @@ mod tests {
         agent_id: &str,
         server_id: &str,
     ) -> chio_kernel::ToolCallRequest {
+        assert_eq!(agent_id, cap.subject.to_hex());
         chio_kernel::ToolCallRequest {
             request_id: "req-test".to_string(),
             capability: cap.clone(),
@@ -383,19 +387,48 @@ mod tests {
         }
     }
 
-    fn signed_cap(kp: &Keypair, cap_id: &str) -> CapabilityToken {
-        let scope = ChioScope::default();
-        let body = CapabilityTokenBody {
-            id: cap_id.to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
-            scope,
-            issued_at: 0,
-            expires_at: u64::MAX,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        };
-        CapabilityToken::sign(body, kp).expect("sign cap")
+    struct TestIssuer {
+        signer: RoleSigner,
+        pin: PublicKey,
+    }
+
+    impl TestIssuer {
+        fn new() -> Self {
+            let key = Keypair::generate();
+            let pin = key.public_key();
+            let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(key));
+            Self { signer, pin }
+        }
+
+        fn signed_cap(&self, agent: &Keypair, cap_id: &str) -> CapabilityToken {
+            let subject = agent.public_key();
+            let pins = DisjointRoleKeys::from_pins([
+                (AuthorityRole::Capability, self.pin.clone()),
+                (AuthorityRole::Subject, subject.clone()),
+            ])
+            .expect("distinct issuer and agent");
+            let body = CapabilityTokenBody {
+                id: cap_id.to_string(),
+                issuer: self.pin.id(),
+                subject: subject.id(),
+                scope: ChioScope::default(),
+                issued_at: 0,
+                expires_at: u64::MAX,
+                delegation_chain: vec![],
+                aggregate_invocation_budget: None,
+            };
+            let cap = CapabilityToken::sign(body, &self.signer).expect("sign cap");
+            let issuer = pins
+                .resolve(AuthorityRole::Capability, &cap.issuer)
+                .expect("issuer pin");
+            assert!(cap.verify_signature(&issuer).expect("verify cap"));
+            assert_eq!(cap.id, cap_id);
+            assert_eq!(
+                pins.resolve(AuthorityRole::Subject, &cap.subject),
+                Some(subject)
+            );
+            cap
+        }
     }
 
     fn guard_ctx<'a>(
@@ -422,9 +455,9 @@ mod tests {
     fn unlimited_config_allows_all() {
         let guard = AgentVelocityGuard::new(AgentVelocityConfig::default());
         let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-1");
+        let cap = TestIssuer::new().signed_cap(&kp, "cap-1");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = kp.public_key().id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -445,9 +478,9 @@ mod tests {
         });
 
         let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-1");
+        let cap = TestIssuer::new().signed_cap(&kp, "cap-1");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = kp.public_key().id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -472,9 +505,9 @@ mod tests {
         });
 
         let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-session");
+        let cap = TestIssuer::new().signed_cap(&kp, "cap-session");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = kp.public_key().id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -500,21 +533,24 @@ mod tests {
 
         let kp1 = Keypair::generate();
         let kp2 = Keypair::generate();
-        let cap = signed_cap(&kp1, "cap-shared");
+        let issuer = TestIssuer::new();
+        let cap1 = issuer.signed_cap(&kp1, "cap-shared");
+        let cap2 = issuer.signed_cap(&kp2, "cap-shared");
         let scope = ChioScope::default();
-        let agent1 = kp1.public_key().to_hex();
-        let agent2 = kp2.public_key().to_hex();
+        let agent1 = kp1.public_key().id().to_hex();
+        let agent2 = kp2.public_key().id().to_hex();
+        assert_ne!(agent1, agent2);
         let server = "srv".to_string();
 
         // Agent 1 exhausts its bucket.
-        let req1 = make_request(&cap, &agent1, &server);
+        let req1 = make_request(&cap1, &agent1, &server);
         let ctx1 = guard_ctx(&req1, &scope, &agent1, &server);
         assert_eq!(guard.evaluate(&ctx1).expect("ok"), Verdict::Allow);
         let ctx1b = guard_ctx(&req1, &scope, &agent1, &server);
         assert_eq!(guard.evaluate(&ctx1b).expect("ok"), Verdict::Deny);
 
         // Agent 2 should have its own bucket.
-        let req2 = make_request(&cap, &agent2, &server);
+        let req2 = make_request(&cap2, &agent2, &server);
         let ctx2 = guard_ctx(&req2, &scope, &agent2, &server);
         assert_eq!(guard.evaluate(&ctx2).expect("ok"), Verdict::Allow);
     }
@@ -529,10 +565,11 @@ mod tests {
         });
 
         let kp = Keypair::generate();
-        let cap_a = signed_cap(&kp, "session-a");
-        let cap_b = signed_cap(&kp, "session-b");
+        let issuer = TestIssuer::new();
+        let cap_a = issuer.signed_cap(&kp, "session-a");
+        let cap_b = issuer.signed_cap(&kp, "session-b");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = kp.public_key().id().to_hex();
         let server = "srv".to_string();
 
         // Session A: exhaust.
@@ -558,9 +595,9 @@ mod tests {
         });
 
         let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-refill");
+        let cap = TestIssuer::new().signed_cap(&kp, "cap-refill");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = kp.public_key().id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -588,9 +625,9 @@ mod tests {
         });
 
         let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-both");
+        let cap = TestIssuer::new().signed_cap(&kp, "cap-both");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = kp.public_key().id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -614,9 +651,9 @@ mod tests {
         });
 
         let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-deny-type");
+        let cap = TestIssuer::new().signed_cap(&kp, "cap-deny-type");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = kp.public_key().id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -650,12 +687,13 @@ mod tests {
         );
         let scope = ChioScope::default();
         let server = "srv".to_string();
+        let issuer = TestIssuer::new();
         // Distinct agent id AND distinct capability id per iteration, so each
         // mints both an agent bucket and a session bucket.
         for i in 0..500u64 {
             let kp = Keypair::generate();
-            let agent = format!("{}-{i}", kp.public_key().to_hex());
-            let cap = signed_cap(&kp, &format!("cap-{i}"));
+            let agent = kp.public_key().id().to_hex();
+            let cap = issuer.signed_cap(&kp, &format!("cap-{i}"));
             let request = make_request(&cap, &agent, &server);
             let ctx = guard_ctx(&request, &scope, &agent, &server);
             let _ = guard.evaluate(&ctx);
@@ -682,12 +720,18 @@ mod tests {
             burst_factor: 2.0, // capacity 4, steady refill 2 per window
         };
         let guard = AgentVelocityGuard::with_bucket_cap(config, 1);
-        let kp = Keypair::generate();
+        let issuer = TestIssuer::new();
+        let kp_x = Keypair::generate();
+        let kp_y = Keypair::generate();
         let scope = ChioScope::default();
         let server = "srv".to_string();
-        let agent_x = format!("{}-x", kp.public_key().to_hex());
-        let cap = signed_cap(&kp, "cap-1");
-        let req_x = make_request(&cap, &agent_x, &server);
+        let agent_x = kp_x.public_key().id().to_hex();
+        let agent_y = kp_y.public_key().id().to_hex();
+        assert_ne!(agent_x, agent_y);
+        let cap_x = issuer.signed_cap(&kp_x, "cap-1");
+        let cap_y = issuer.signed_cap(&kp_y, "cap-1");
+        let req_x = make_request(&cap_x, &agent_x, &server);
+        let req_y = make_request(&cap_y, &agent_y, &server);
 
         // Drain the full burst of 4 tokens.
         for _ in 0..4 {
@@ -714,8 +758,6 @@ mod tests {
         // A competing new agent trips the cap and attempts a prune. The partially
         // refilled bucket carries live state, so it is retained and the new agent is
         // denied rather than reaping the burst victim.
-        let agent_y = format!("{}-y", kp.public_key().to_hex());
-        let req_y = make_request(&cap, &agent_y, &server);
         assert_eq!(
             guard
                 .evaluate(&guard_ctx(&req_y, &scope, &agent_y, &server))

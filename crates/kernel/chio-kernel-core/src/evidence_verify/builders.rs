@@ -1,12 +1,13 @@
 //! Checkpoint issuance with explicit service-owned time.
 use super::*;
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::sign_wrapped_for_identity;
 use chio_core_types::receipt::checkpoint::CHECKPOINT_SCHEMA;
 
-/// Explicit signer and issuance time for a checkpoint authority owner.
-/// The caller obtains the reading from its fallible, fenced service clock.
+/// Explicit `Checkpoint`-role signer and issuance time for a checkpoint
+/// authority owner. The caller obtains the reading from its fallible,
+/// fenced service clock.
 pub struct CheckpointSigningContext<'a> {
-    pub keypair: &'a Keypair,
+    pub signer: CheckpointSigner<'a>,
     pub issued_at: chio_security_types::clock::UnixMillis,
 }
 
@@ -17,7 +18,7 @@ pub fn build_checkpoint_with_previous_at(
     batch_end_seq: u64,
     receipt_canonical_bytes_batch: &[Vec<u8>],
     signing: CheckpointSigningContext<'_>,
-    previous_checkpoint: Option<&VerifiedCheckpoint<'_>>,
+    previous_checkpoint: Option<&SignatureVerifiedCheckpoint<'_>>,
     prior_chain_leaf_hashes: &[Hash],
 ) -> Result<KernelCheckpoint, CheckpointError> {
     build_checkpoint_with_chain_frontier_at(
@@ -38,10 +39,11 @@ pub fn build_checkpoint_with_chain_frontier_at(
     batch_end_seq: u64,
     receipt_canonical_bytes_batch: &[Vec<u8>],
     signing: CheckpointSigningContext<'_>,
-    previous_checkpoint: Option<&VerifiedCheckpoint<'_>>,
+    previous_checkpoint: Option<&SignatureVerifiedCheckpoint<'_>>,
     prior_chain: &CheckpointChainFrontier,
 ) -> Result<KernelCheckpoint, CheckpointError> {
-    let CheckpointSigningContext { keypair, issued_at } = signing;
+    let CheckpointSigningContext { signer, issued_at } = signing;
+    let signer_key = signer.public_key()?;
     let tree = MerkleTree::from_leaves(receipt_canonical_bytes_batch)?;
     let merkle_root = tree.root();
     let covered_entries = batch_end_seq
@@ -118,16 +120,24 @@ pub fn build_checkpoint_with_chain_frontier_at(
         tree_size: tree.leaf_count(),
         merkle_root,
         issued_at: issued_at.as_secs(),
-        kernel_key: keypair.public_key(),
+        kernel_key: signer_key.clone(),
         previous_checkpoint_sha256: previous_checkpoint
             .map(|checkpoint| checkpoint_body_sha256(&checkpoint.body))
             .transpose()?,
         chain_root,
     };
-    let canonical = CanonicalBytes::from_serializable(&body)
-        .map_err(|e| CheckpointError::Serialization(e.to_string()))?;
-    let signature = keypair
-        .sign_wrapped(CHECKPOINT_SCHEMA, &canonical)
-        .map_err(|e| CheckpointError::Serialization(e.to_string()))?;
-    Ok(KernelCheckpoint { body, signature })
+    // Signed under the signer's own key: an outcome from any other key, or
+    // a signature that does not verify under the reported key, is refused.
+    let (outcome, _canonical) =
+        sign_wrapped_for_identity(signer.as_signer(), &signer_key, CHECKPOINT_SCHEMA, &body)
+            .map_err(|error| match error {
+                chio_core_types::Error::RoleRefusedSchema { role } => {
+                    CheckpointError::RoleMismatch { role }
+                }
+                other => CheckpointError::Serialization(other.to_string()),
+            })?;
+    Ok(KernelCheckpoint {
+        body,
+        signature: outcome.signature,
+    })
 }

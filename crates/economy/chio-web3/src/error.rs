@@ -1,3 +1,5 @@
+use crate::crypto::AuthorityRole;
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Web3ContractError {
     #[error("unsupported schema: {0}")]
@@ -8,6 +10,18 @@ pub enum Web3ContractError {
 
     #[error("duplicate id or value: {0}")]
     DuplicateValue(String),
+
+    #[error("no independently enrolled keys for {0}")]
+    EmptyTrustSet(&'static str),
+
+    #[error("signer not enrolled for {role:?}")]
+    UnresolvedSigner { role: AuthorityRole },
+
+    #[error("resolved key does not match the expected signer")]
+    SignerKeyMismatch,
+
+    #[error("signing role {role:?} does not authorize this schema")]
+    RoleRefused { role: AuthorityRole },
 
     #[error("unknown reference: {0}")]
     UnknownReference(String),

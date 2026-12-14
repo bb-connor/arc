@@ -1,9 +1,29 @@
+use super::anchor_proof_fixture::artifact_anchor_proof_at;
 use super::*;
+
+fn publisher_evidence<'a>(
+    policy: &'a FindingPenaltyAuthorityPolicy,
+    status: &'a SignedFindingAuthorityStatus,
+    publication: &'a SignedFindingAnchorCheckpointPublication,
+) -> FindingAnchorPublisherEvidence<'a> {
+    static OPERATOR: LazyLock<Web3OperatorPins> = LazyLock::new(operator_pins);
+    static STATUS: LazyLock<KeyId> = LazyLock::new(|| status_keypair().public_key().id());
+    FindingAnchorPublisherEvidence {
+        retained_policy: policy,
+        operator: &OPERATOR,
+        keys: fixture_keys(),
+        signed_status: status,
+        signed_checkpoint_publication: publication,
+        status_authority: &STATUS,
+        max_status_age_secs: MAX_SNAPSHOT_AGE_SECS,
+        trusted_now_secs: TRUSTED_NOW,
+    }
+}
 
 fn anchor_publisher_policy() -> FindingPenaltyAuthorityPolicy {
     FindingPenaltyAuthorityPolicy {
         authority_id: "anchor-publisher".to_owned(),
-        key: Keypair::from_seed(&[7; 32]).public_key(),
+        key: operator_pins().subject,
         key_epoch: 1,
         valid_from: 1,
         valid_until: 1_800_000_000,
@@ -60,14 +80,7 @@ pub(super) fn plan_with_anchor(
         operator_address,
         vault_snapshot,
         proof,
-        FindingAnchorPublisherEvidence {
-            retained_policy: &policy,
-            signed_status: &status,
-            signed_checkpoint_publication: &checkpoint_publication,
-            status_authority: &status_keypair().public_key(),
-            max_status_age_secs: MAX_SNAPSHOT_AGE_SECS,
-            trusted_now_secs: TRUSTED_NOW,
-        },
+        publisher_evidence(&policy, &status, &checkpoint_publication),
     )
 }
 
@@ -87,17 +100,12 @@ pub(super) fn plan_reconciliation_with_anchor(
         operator_address,
         vault_snapshot,
         proof,
-        FindingAnchorPublisherEvidence {
-            retained_policy: &policy,
-            signed_status: &status,
-            signed_checkpoint_publication: &checkpoint_publication,
-            status_authority: &status_keypair().public_key(),
-            max_status_age_secs: MAX_SNAPSHOT_AGE_SECS,
-            trusted_now_secs: TRUSTED_NOW,
-        },
+        publisher_evidence(&policy, &status, &checkpoint_publication),
     )
 }
 
+// These three planner controls still require genuine allocation evidence
+// from the C3/C4 path before verified() can return dispatch authority.
 #[test]
 fn plan_rejects_an_anchor_receipt_from_another_operation() {
     let verified = verified();
@@ -123,7 +131,7 @@ fn plan_rejects_an_anchor_publisher_outside_the_pinned_lifecycle() {
     let proof = enforcement_anchor_proof(&verified);
     let foreign_policy = FindingPenaltyAuthorityPolicy {
         authority_id: "foreign-anchor-publisher".to_owned(),
-        key: Keypair::from_seed(&[99; 32]).public_key(),
+        key: Keypair::from_seed(&[99; 32]).public_key().id(),
         key_epoch: 1,
         valid_from: 1,
         valid_until: 1_800_000_000,
@@ -134,7 +142,7 @@ fn plan_rejects_an_anchor_publisher_outside_the_pinned_lifecycle() {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: foreign_policy.revocation_status_ref.clone(),
             authority_id: foreign_policy.authority_id.clone(),
-            key: foreign_policy.key.clone(),
+            key: foreign_policy.key,
             key_epoch: foreign_policy.key_epoch,
             revoked_from: None,
             observed_at: TRUSTED_NOW,
@@ -148,14 +156,7 @@ fn plan_rejects_an_anchor_publisher_outside_the_pinned_lifecycle() {
         &operator_address(),
         &vault_snapshot(),
         &proof,
-        FindingAnchorPublisherEvidence {
-            retained_policy: &foreign_policy,
-            signed_status: &foreign_status,
-            signed_checkpoint_publication: &checkpoint_publication,
-            status_authority: &status_keypair().public_key(),
-            max_status_age_secs: MAX_SNAPSHOT_AGE_SECS,
-            trusted_now_secs: TRUSTED_NOW,
-        },
+        publisher_evidence(&foreign_policy, &foreign_status, &checkpoint_publication),
     )
     .test_expect_err("a proof-selected anchor publisher must not authorize impairment");
     assert!(
@@ -170,8 +171,8 @@ fn plan_rejects_an_anchor_publisher_outside_the_pinned_lifecycle() {
 fn plan_rejects_anchor_publishers_that_reuse_enforcement_authorities() {
     let verified = verified();
     for key in [
-        verified.enforcement().finalization_key.clone(),
-        verified.enforcement().penalty_key.clone(),
+        verified.enforcement().finalization_key,
+        verified.enforcement().penalty_key,
     ] {
         let mut policy = anchor_publisher_policy();
         policy.key = key;
@@ -188,24 +189,15 @@ fn plan_rejects_anchor_publishers_that_reuse_enforcement_authorities() {
 
 #[test]
 fn plan_rejects_anchor_receipt_times_outside_publisher_lifecycle() {
-    let verified = verified();
-    let mut proof = enforcement_anchor_proof(&verified);
     let policy = anchor_publisher_policy();
     let status = anchor_publisher_status_at(TRUSTED_NOW);
-    let checkpoint_publication = anchor_checkpoint_publication_at(&proof, TRUSTED_NOW);
-    let status_authority = status_keypair().public_key();
-    let evidence = FindingAnchorPublisherEvidence {
-        retained_policy: &policy,
-        signed_status: &status,
-        signed_checkpoint_publication: &checkpoint_publication,
-        status_authority: &status_authority,
-        max_status_age_secs: MAX_SNAPSHOT_AGE_SECS,
-        trusted_now_secs: TRUSTED_NOW,
-    };
-
-    proof.receipt.timestamp = policy.valid_until;
-    let error = require_anchor_publisher_lifecycle(&proof, evidence)
-        .test_expect_err("an expired publisher receipt must be rejected");
+    let proof = artifact_anchor_proof_at(policy.valid_until);
+    let publication = anchor_checkpoint_publication_at(&proof, TRUSTED_NOW);
+    let error = require_anchor_publisher_lifecycle(
+        &proof,
+        publisher_evidence(&policy, &status, &publication),
+    )
+    .test_expect_err("an expired publisher receipt must be rejected");
     assert!(
         error
             .to_string()
@@ -213,9 +205,13 @@ fn plan_rejects_anchor_receipt_times_outside_publisher_lifecycle() {
         "unexpected rejection: {error}"
     );
 
-    proof.receipt.timestamp = proof.checkpoint_statement.issued_at.saturating_add(1);
-    let error = require_anchor_publisher_lifecycle(&proof, evidence)
-        .test_expect_err("a receipt signed after its checkpoint must be rejected");
+    let proof = artifact_anchor_proof_at(proof.checkpoint_statement.issued_at.saturating_add(1));
+    let publication = anchor_checkpoint_publication_at(&proof, TRUSTED_NOW);
+    let error = require_anchor_publisher_lifecycle(
+        &proof,
+        publisher_evidence(&policy, &status, &publication),
+    )
+    .test_expect_err("a receipt signed after its checkpoint must be rejected");
     assert!(
         error
             .to_string()
@@ -226,24 +222,15 @@ fn plan_rejects_anchor_receipt_times_outside_publisher_lifecycle() {
 
 #[test]
 fn plan_rejects_checkpoint_publication_for_another_statement() {
-    let verified = verified();
-    let proof = enforcement_anchor_proof(&verified);
+    let proof = artifact_anchor_proof_at(TRUSTED_NOW - 20);
     let policy = anchor_publisher_policy();
     let status = anchor_publisher_status_at(TRUSTED_NOW);
     let mut publication_body = anchor_checkpoint_publication_at(&proof, TRUSTED_NOW).body;
     publication_body.checkpoint_statement_sha256 = "0".repeat(64);
     let publication = sign(publication_body, &status_keypair());
-    let status_authority = status_keypair().public_key();
     let error = require_anchor_publisher_lifecycle(
         &proof,
-        FindingAnchorPublisherEvidence {
-            retained_policy: &policy,
-            signed_status: &status,
-            signed_checkpoint_publication: &publication,
-            status_authority: &status_authority,
-            max_status_age_secs: MAX_SNAPSHOT_AGE_SECS,
-            trusted_now_secs: TRUSTED_NOW,
-        },
+        publisher_evidence(&policy, &status, &publication),
     )
     .test_expect_err("publication evidence for another checkpoint must be rejected");
     assert!(
@@ -256,8 +243,7 @@ fn plan_rejects_checkpoint_publication_for_another_statement() {
 
 #[test]
 fn plan_rejects_a_checkpoint_first_observed_after_publisher_revocation() {
-    let verified = verified();
-    let proof = enforcement_anchor_proof(&verified);
+    let proof = artifact_anchor_proof_at(TRUSTED_NOW - 20);
     let policy = anchor_publisher_policy();
     let revoked_from = proof.checkpoint_statement.issued_at.saturating_add(1);
     let status = sign(
@@ -265,7 +251,7 @@ fn plan_rejects_a_checkpoint_first_observed_after_publisher_revocation() {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: policy.revocation_status_ref.clone(),
             authority_id: policy.authority_id.clone(),
-            key: policy.key.clone(),
+            key: policy.key,
             key_epoch: policy.key_epoch,
             revoked_from: Some(revoked_from),
             observed_at: TRUSTED_NOW,
@@ -273,17 +259,9 @@ fn plan_rejects_a_checkpoint_first_observed_after_publisher_revocation() {
         &status_keypair(),
     );
     let publication = anchor_checkpoint_publication_at(&proof, TRUSTED_NOW);
-    let status_authority = status_keypair().public_key();
     let error = require_anchor_publisher_lifecycle(
         &proof,
-        FindingAnchorPublisherEvidence {
-            retained_policy: &policy,
-            signed_status: &status,
-            signed_checkpoint_publication: &publication,
-            status_authority: &status_authority,
-            max_status_age_secs: MAX_SNAPSHOT_AGE_SECS,
-            trusted_now_secs: TRUSTED_NOW,
-        },
+        publisher_evidence(&policy, &status, &publication),
     )
     .test_expect_err("a post-revocation publication cannot authenticate a backdated checkpoint");
     assert!(
@@ -292,4 +270,49 @@ fn plan_rejects_a_checkpoint_first_observed_after_publisher_revocation() {
             .contains("not independently observed before publisher revocation"),
         "unexpected rejection: {error}"
     );
+}
+
+#[test]
+fn signed_root_publication_requires_the_retained_status_authority_and_exact_checkpoint() {
+    let policy = anchor_publisher_policy();
+    let status = anchor_publisher_status_at(TRUSTED_NOW);
+    let proof = artifact_anchor_proof_at(TRUSTED_NOW - 20);
+    let publication = anchor_checkpoint_publication_at(&proof, TRUSTED_NOW);
+    let evidence = publisher_evidence(&policy, &status, &publication);
+    require_anchor_publisher_lifecycle(&proof, evidence)
+        .test_expect("the independent status and checkpoint publication verify");
+
+    let foreign = seller_keypair().public_key().id();
+    let error = require_anchor_publisher_lifecycle(
+        &proof,
+        FindingAnchorPublisherEvidence {
+            status_authority: &foreign,
+            ..evidence
+        },
+    )
+    .test_expect_err("another enrolled Subject cannot authorize this publication");
+    assert!(error
+        .to_string()
+        .contains("anchor publisher status is not signed by the independent status authority"));
+
+    let replacement = artifact_anchor_proof_at(TRUSTED_NOW - 21);
+    assert_eq!(
+        proof.checkpoint_statement.checkpoint_seq,
+        replacement.checkpoint_statement.checkpoint_seq
+    );
+    assert_eq!(
+        proof.checkpoint_statement.issued_at,
+        replacement.checkpoint_statement.issued_at
+    );
+    let error = require_anchor_publisher_lifecycle(&replacement, evidence)
+        .test_expect_err("same-sequence replacement requires its own publication evidence");
+    assert!(error
+        .to_string()
+        .contains("does not bind the exact checkpoint"));
+    let updated = anchor_checkpoint_publication_at(&replacement, TRUSTED_NOW);
+    require_anchor_publisher_lifecycle(
+        &replacement,
+        publisher_evidence(&policy, &status, &updated),
+    )
+    .test_expect("independently attested replacement verifies");
 }

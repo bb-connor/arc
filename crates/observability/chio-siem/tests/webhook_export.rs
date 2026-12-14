@@ -1,6 +1,9 @@
 // Integration tests for WebhookExporter against a wiremock mock server.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/receipts.rs"]
+pub mod receipts;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -42,10 +45,10 @@ fn allow_receipt(id: &str) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &receipts::signer(&keypair),
     )
     .expect("sign")
 }
@@ -78,10 +81,10 @@ fn deny_receipt(id: &str, guard: &str) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &receipts::signer(&keypair),
     )
     .expect("sign")
 }

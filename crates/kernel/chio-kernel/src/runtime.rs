@@ -1,8 +1,13 @@
 use chio_core::capability::{
-    governance::{GovernedApprovalToken, GovernedTransactionIntent, ThresholdApprovalProposal},
+    governance::{
+        verify_approvals, ApprovalSetBody, GovernedApprovalToken, GovernedTransactionIntent,
+        GovernedTransactionIntentBody, ThresholdApprovalProposal,
+    },
     scope::ModelMetadata,
+    threshold_approval::{ThresholdApprovalRefusal, MAX_THRESHOLD_APPROVAL_TOKENS},
     token::CapabilityToken,
 };
+use chio_core::crypto::{KeyId, RoleKeyResolver};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::session::{
     CreateElicitationOperation, CreateElicitationResult, CreateMessageOperation,
@@ -68,7 +73,7 @@ pub struct ToolCallRequest {
     pub tool_name: String,
     /// The server hosting the tool.
     pub server_id: ServerId,
-    /// The calling agent's identifier (hex-encoded public key).
+    /// The calling agent's identifier (lowercase KeyId hex).
     pub agent_id: AgentId,
     /// Tool arguments.
     pub arguments: serde_json::Value,
@@ -119,6 +124,29 @@ pub struct ToolCallRequest {
     pub declassification_grant: Option<SignedDeclassificationGrant>,
 }
 
+/// Independently selected verification material for one admitted request.
+/// Pins come from the original policy. A historical key may authenticate an
+/// earlier record but cannot authorize a new approval or a live dispatch.
+pub enum ApprovalArtifactEvidence<'a> {
+    /// The enrolled Subject allowed to sign this single approval.
+    Singular {
+        expected_approver: &'a KeyId,
+        keys: &'a dyn RoleKeyResolver,
+    },
+    /// The original reservation, its stored requirement and the policy's
+    /// independently authorized Capability signer.
+    Threshold {
+        retained: &'a crate::ThresholdApprovalReplayReservationV1,
+        expected_policy_authority: &'a KeyId,
+        keys: &'a dyn RoleKeyResolver,
+    },
+}
+
+enum SubmittedApproval<'a> {
+    Singular(&'a GovernedApprovalToken),
+    Threshold(&'a ThresholdApprovalProposal),
+}
+
 impl ToolCallRequest {
     /// The identity of this call across attempts: the request with its
     /// attempt-scoped credentials cleared. DPoP proofs, execution nonces,
@@ -161,19 +189,69 @@ impl ToolCallRequest {
         )
     }
 
+    /// Check the shape and internal consistency of the submitted credentials.
+    /// This preflight neither authenticates a signer nor produces a set identity.
     pub fn validate_authorization_extensions(&self) -> Result<(), chio_core::Error> {
-        self.approval_artifact_digest()?;
-        Ok(())
+        use std::collections::BTreeSet;
+
+        match self.submitted_approval()? {
+            None => Ok(()),
+            Some(SubmittedApproval::Singular(token)) => {
+                chio_core::canonical_json_bytes(&token.body())?;
+                Ok(())
+            }
+            Some(SubmittedApproval::Threshold(proposal)) => {
+                let body = proposal.body();
+                body.validate()?;
+                let hash = proposal.proposal_hash()?;
+                let mut ids = BTreeSet::new();
+                let mut approvers = BTreeSet::new();
+                for token in &self.approval_tokens {
+                    chio_core::canonical_json_bytes(&token.body())?;
+                    if token.threshold_proposal_hash.as_deref() != Some(hash.as_str())
+                        || token.request_id != body.request_id
+                        || token.subject != body.subject
+                        || token.governed_intent_hash != body.governed_intent_hash
+                    {
+                        return Err(chio_core::Error::ThresholdApprovalRefused(
+                            ThresholdApprovalRefusal::ProposalMismatch,
+                        ));
+                    }
+                    if token.id.is_empty()
+                        || token.id.trim() != token.id
+                        || token.id.chars().any(char::is_control)
+                    {
+                        return Err(chio_core::Error::ThresholdApprovalRefused(
+                            ThresholdApprovalRefusal::InvalidTokenId,
+                        ));
+                    }
+                    if !ids.insert(&token.id) {
+                        return Err(chio_core::Error::ThresholdApprovalRefused(
+                            ThresholdApprovalRefusal::DuplicateTokenId,
+                        ));
+                    }
+                    if !approvers.insert(token.approver) {
+                        return Err(chio_core::Error::ThresholdApprovalRefused(
+                            ThresholdApprovalRefusal::DuplicateApprover,
+                        ));
+                    }
+                }
+                Ok(())
+            }
+        }
     }
 
-    pub fn approval_artifact_digest(&self) -> Result<Option<String>, chio_core::Error> {
-        if self.approval_token.is_some() && !self.approval_tokens.is_empty() {
-            return Err(chio_core::Error::CanonicalJson(
-                "request supplies both singular and threshold approval tokens".to_string(),
-            ));
-        }
-        if let Some(token) = self.approval_token.as_ref() {
-            return token.artifact_digest().map(Some);
+    fn submitted_approval(&self) -> Result<Option<SubmittedApproval<'_>>, chio_core::Error> {
+        if let Some(token) = &self.approval_token {
+            if !self.approval_tokens.is_empty()
+                || self.threshold_approval_proposal.is_some()
+                || token.threshold_proposal_hash.is_some()
+            {
+                return Err(chio_core::Error::CanonicalJson(
+                    "request supplies both singular and threshold approval tokens".to_string(),
+                ));
+            }
+            return Ok(Some(SubmittedApproval::Singular(token)));
         }
         if self.approval_tokens.is_empty() {
             return if self.threshold_approval_proposal.is_none() {
@@ -184,12 +262,9 @@ impl ToolCallRequest {
                 ))
             };
         }
-        if self.approval_tokens.len()
-            > chio_core::capability::threshold_approval::MAX_THRESHOLD_APPROVAL_TOKENS
-        {
+        if self.approval_tokens.len() > MAX_THRESHOLD_APPROVAL_TOKENS {
             return Err(chio_core::Error::CanonicalJson(format!(
-                "threshold approval set exceeds {} tokens",
-                chio_core::capability::threshold_approval::MAX_THRESHOLD_APPROVAL_TOKENS
+                "threshold approval set exceeds {MAX_THRESHOLD_APPROVAL_TOKENS} tokens"
             )));
         }
         let proposal = self.threshold_approval_proposal.as_ref().ok_or_else(|| {
@@ -197,14 +272,123 @@ impl ToolCallRequest {
                 "threshold approval tokens have no signed proposal".to_string(),
             )
         })?;
-        let token_digests = self
-            .approval_tokens
-            .iter()
-            .map(GovernedApprovalToken::artifact_digest)
-            .collect::<Result<Vec<_>, chio_core::Error>>()?;
-        chio_core::capability::governance::ApprovalSetBody::new(token_digests, proposal)?
-            .approval_set_hash()
-            .map(Some)
+        Ok(Some(SubmittedApproval::Threshold(proposal)))
+    }
+
+    fn check_approval_binding(
+        &self,
+        request_id: &str,
+        subject: &KeyId,
+        intent_hash: &str,
+    ) -> Result<(), chio_core::Error> {
+        let mismatch =
+            || chio_core::Error::CanonicalJson("approval does not bind the tool request".into());
+        let intent = self.governed_intent.as_ref().ok_or_else(mismatch)?;
+        if request_id != self.request_id
+            || subject != &self.capability.subject
+            || intent.server_id != self.server_id
+            || intent.tool_name != self.tool_name
+            || intent.binding_hash()? != intent_hash
+        {
+            return Err(mismatch());
+        }
+        match &intent.body {
+            GovernedTransactionIntentBody::BoundToolInvocation {
+                capability_id,
+                parameters_hash,
+            } => {
+                if capability_id.is_empty()
+                    || capability_id != &self.capability.id
+                    || chio_core::sha256(&chio_core::canonical_json_bytes(&self.arguments)?)
+                        != *parameters_hash
+                {
+                    return Err(mismatch());
+                }
+            }
+            GovernedTransactionIntentBody::ActiveResponsePlan(_) => {}
+            GovernedTransactionIntentBody::ToolInvocation => return Err(mismatch()),
+        }
+        Ok(())
+    }
+
+    /// Authenticate the approval evidence and return its body identity.
+    /// This comparison makes no freshness, capability admission, or replay
+    /// decision. The execution path still checks live policy and time.
+    pub fn approval_artifact_digest(
+        &self,
+        evidence: Option<&ApprovalArtifactEvidence<'_>>,
+    ) -> Result<Option<String>, chio_core::Error> {
+        match (self.submitted_approval()?, evidence) {
+            (None, None) => Ok(None),
+            (
+                Some(SubmittedApproval::Singular(token)),
+                Some(ApprovalArtifactEvidence::Singular {
+                    expected_approver,
+                    keys,
+                }),
+            ) => {
+                if !token.verify_signature(expected_approver, *keys)? {
+                    return Err(chio_core::Error::SignatureVerificationFailed);
+                }
+                self.check_approval_binding(
+                    &token.request_id,
+                    &token.subject,
+                    &token.governed_intent_hash,
+                )?;
+                token.artifact_digest().map(Some)
+            }
+            (
+                Some(SubmittedApproval::Threshold(proposal)),
+                Some(ApprovalArtifactEvidence::Threshold {
+                    retained,
+                    expected_policy_authority,
+                    keys,
+                }),
+            ) => {
+                let requirement = retained.requirement();
+                requirement.validate().map_err(|_| {
+                    chio_core::Error::ThresholdApprovalRefused(
+                        ThresholdApprovalRefusal::RequirementInvalid,
+                    )
+                })?;
+                // Rebuild both sets from their own signed evidence. A matching
+                // digest alone cannot authenticate either physical signature.
+                let verified_set =
+                    |votes: &[GovernedApprovalToken], signed: &ThresholdApprovalProposal| {
+                        let verified = verify_approvals(
+                            votes,
+                            signed,
+                            requirement,
+                            expected_policy_authority,
+                            *keys,
+                        )?;
+                        ApprovalSetBody::new(&verified, signed)
+                    };
+                let stored = verified_set(retained.tokens(), retained.proposal())?;
+                let submitted = verified_set(&self.approval_tokens, proposal)?;
+                let body = proposal.body();
+                self.check_approval_binding(
+                    &body.request_id,
+                    &body.subject,
+                    &body.governed_intent_hash,
+                )?;
+                let capability_hash =
+                    crate::threshold_approval::authorization_capability_hash(&self.capability)
+                        .map_err(|error| chio_core::Error::CanonicalJson(error.to_string()))?;
+                if &stored != retained.verified_set()
+                    || submitted != stored
+                    || body.authorizing_capability_digest != capability_hash
+                {
+                    return Err(chio_core::Error::ThresholdApprovalRefused(
+                        ThresholdApprovalRefusal::ProposalMismatch,
+                    ));
+                }
+                submitted.approval_set_hash().map(Some)
+            }
+            _ => Err(chio_core::Error::InvalidSignature(
+                "approval verification evidence is missing or mismatched".into(),
+            )),
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 //! Extension of a published snapshot in finite cycles. Each cycle pins a
 //! target, authenticates only the claim entries, checkpoints and lineage rows
-//! appended since the previous version, and never re-reads authenticated
-//! history.
+//! appended since the previous version, and checks one previously authenticated
+//! checkpoint when retention advances.
 //!
 //! A range that a checkpoint in the target covers is published only after
 //! the checkpoint's signed root is verified over it: its leaves are staged
@@ -14,8 +14,8 @@ use super::db::SnapshotBatch;
 use super::service::Published;
 use super::walk::{
     authenticate, authenticate_checkpoints, check_sources, checked_prefix, commit_in_holds,
-    copy_checkpoints, copy_claims, copy_lineage, observe, owned_checkpoint, pending_leaves,
-    within_target, Observation, WalkContext, WalkError,
+    copy_checkpoints, copy_claims, copy_lineage, copy_live_tail, observe, owned_checkpoint,
+    pending_leaves, within_target, Observation, WalkContext, WalkError,
 };
 
 /// Lineage rows read per refresh step.
@@ -40,10 +40,10 @@ pub(super) fn extend_cycle(
             observation.head, state.through_entry_seq
         )));
     }
-    if observation.watermark < state.watermark {
+    if observation.boundary.end < state.watermark {
         return Err(WalkError::Regressed(format!(
             "retention watermark {} is below the previously observed watermark {}",
-            observation.watermark, state.watermark
+            observation.boundary.end, state.watermark
         )));
     }
 
@@ -91,7 +91,7 @@ pub(super) fn extend_cycle(
     // The uncheckpointed tail: rows and their pending leaves together.
     while next <= observation.head {
         ctx.check_cancel()?;
-        let rows = copy_claims(ctx, next, observation.head)?;
+        let rows = copy_live_tail(ctx, next, observation.head)?;
         let entries = authenticate(ctx, rows, None)?;
         let (tools, children) = check_sources(ctx, &entries)?;
         let entries = checked_prefix(&entries, tools.len() + children.len());
@@ -115,6 +115,12 @@ pub(super) fn extend_cycle(
             }
         }
         after = last;
+    }
+    ctx.check_cancel()?;
+    if observation.boundary.end > state.watermark {
+        observation
+            .boundary
+            .require_owned(ctx, |seq| published.with_db(|db| db.load_checkpoint(seq)))?;
     }
     published.observed(observation, observed_at_ms, observed_at)?;
     Ok(observation)

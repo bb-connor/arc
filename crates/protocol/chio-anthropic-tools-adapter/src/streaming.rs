@@ -47,6 +47,7 @@ impl AnthropicAdapter {
     where
         F: FnMut(&ToolInvocation) -> Result<VerdictResult, ProviderError>,
     {
+        self.require_current_config()?;
         let frames = parse_anthropic_sse_frames(raw)?;
         let mut gate = StreamGate::new(self);
 

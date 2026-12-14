@@ -2,26 +2,21 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::canonical::CanonicalBytes;
 use crate::capability::governance::ProvenanceEvidenceClass;
 use crate::crypto::{
-    canonical_json_bytes, sha256_hex, verify_wrapped, wrapped_verdict, Keypair, PublicKey,
-    Signature, SigningBackend,
+    canonical_json_bytes, ensure_schema_role, registered_wrapper_schema_role, sha256_hex,
+    sign_wrapped_bytes, verify_wrapped, verify_wrapped_bytes, wrapped_verdict, AuthorityRole,
+    KeyId, KeySet, PublicKey, RoleKeyResolver, RoleSigner, Signature, Signer,
 };
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::schema_binding::ensure_schema_matches;
 use crate::session::{
     OperationKind, OperationTerminalState, RequestId, SessionAnchorReference, SessionId,
 };
-use crate::signer_binding::{
-    ensure_backend_matches_embedded_key, ensure_keypair_matches_embedded_key,
-    sign_wrapped_for_embedded_key,
-};
-
-use super::crypto_floor::{
-    ensure_receipt_signature_algorithm_allowed, ReceiptCryptoFloor, ReceiptFloorVerifyError,
-};
+use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 /// Signing-wrapper schema id of a child-request receipt.
 pub const CHIO_CHILD_REQUEST_RECEIPT_SCHEMA: &str = "chio.child-request-receipt.v1";
@@ -122,47 +117,17 @@ fn parent_set_hash_for_normalized(parent_receipt_ids: &[String]) -> Result<Strin
 }
 
 impl ChildRequestReceipt {
-    pub fn sign(body: ChildRequestReceiptBody, keypair: &Keypair) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(
+    /// Sign a child-request receipt body.
+    pub fn sign(body: ChildRequestReceiptBody, signer: &dyn Signer) -> Result<Self> {
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.kernel_key,
-            keypair,
-            "child request receipt",
-            "kernel_key",
-        )?;
-        let signature = keypair.sign_wrapped(
-            CHIO_CHILD_REQUEST_RECEIPT_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?;
-        Ok(Self {
-            id: body.id,
-            timestamp: body.timestamp,
-            session_id: body.session_id,
-            parent_request_id: body.parent_request_id,
-            request_id: body.request_id,
-            operation_kind: body.operation_kind,
-            terminal_state: body.terminal_state,
-            outcome_hash: body.outcome_hash,
-            policy_hash: body.policy_hash,
-            metadata: body.metadata,
-            kernel_key: body.kernel_key,
-            signature,
-        })
-    }
-
-    /// Sign a child-request receipt body with an arbitrary [`SigningBackend`].
-    pub fn sign_with_backend(
-        body: ChildRequestReceiptBody,
-        backend: &dyn SigningBackend,
-    ) -> Result<Self> {
-        ensure_backend_matches_embedded_key(
-            &body.kernel_key,
-            backend,
             "child request receipt",
             "kernel_key",
         )?;
         let outcome = sign_wrapped_for_embedded_key(
             &body.kernel_key,
-            backend,
+            signer,
             CHIO_CHILD_REQUEST_RECEIPT_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
         )?;
@@ -219,24 +184,6 @@ impl ChildRequestReceipt {
             &self.body(),
             &self.signature,
         ))
-    }
-
-    /// Verify the child-request receipt signature against `pinned` and
-    /// enforce the configured crypto floor over the pinned key's algorithm.
-    pub fn verify_signature_with_floor(
-        &self,
-        pinned: &PublicKey,
-        floor: ReceiptCryptoFloor,
-    ) -> core::result::Result<bool, ReceiptFloorVerifyError> {
-        crate::crypto::ensure_pinned_signer(&self.kernel_key, pinned)
-            .map_err(ReceiptFloorVerifyError::Crypto)?;
-        ensure_receipt_signature_algorithm_allowed(
-            pinned.algorithm(),
-            self.signature.algorithm(),
-            floor,
-        )?;
-        self.verify_signature_against(pinned)
-            .map_err(ReceiptFloorVerifyError::Crypto)
     }
 }
 
@@ -371,22 +318,25 @@ pub struct ReceiptLineageStatement {
 }
 
 impl ReceiptLineageStatement {
-    pub fn sign(body: ReceiptLineageStatementBody, keypair: &Keypair) -> Result<Self> {
+    pub fn sign(body: ReceiptLineageStatementBody, signer: &dyn Signer) -> Result<Self> {
         ensure_schema_matches(
             &body.schema,
             CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA,
             "receipt lineage statement",
         )?;
-        ensure_keypair_matches_embedded_key(
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.kernel_key,
-            keypair,
             "receipt lineage statement",
             "kernel_key",
         )?;
-        let signature = keypair.sign_wrapped(
+        let signature = sign_wrapped_for_embedded_key(
+            &body.kernel_key,
+            signer,
             CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
-        )?;
+        )?
+        .signature;
         Ok(Self {
             schema: body.schema,
             id: body.id,
@@ -454,59 +404,298 @@ impl ReceiptLineageStatement {
 }
 
 /// A payload a [`SignedExportEnvelope`] signs, with its signing-wrapper
-/// schema id.
+/// schema id. The id must have a row in the schema-to-role table: an export
+/// is always verified under the key a resolver enrolls for that role.
 pub trait SignedExportPayload: Serialize {
     /// Registered schema id the wrapper binds this payload to.
     const SCHEMA_ID: &'static str;
 }
 
-/// Signed envelope for stable export/report artifacts.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Domain separator of a [`SignedBodyRef`].
+const SIGNED_BODY_REF_DOMAIN: &[u8] = b"chio.signed-body-ref.v1\0";
+
+/// Length of a [`SignedBodyRef`] in lowercase hex.
+const SIGNED_BODY_REF_HEX_LEN: usize = 64;
+
+/// The identity of a signed statement: its schema id, its signer's key id
+/// and its canonical body.
+///
+/// `SHA-256("chio.signed-body-ref.v1\0" || SHA-256(schema id) || signer key
+/// id || SHA-256(canonical body))`, 64 lowercase hex characters on the wire.
+/// It never covers signature bytes: two hedged signings of one body by one
+/// key have one reference, and a signing of the same body by another key
+/// has another.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SignedBodyRef([u8; 32]);
+
+impl SignedBodyRef {
+    fn compute(schema_id: &str, signer: &KeyId, canonical_body: &[u8]) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(SIGNED_BODY_REF_DOMAIN);
+        hasher.update(Sha256::digest(schema_id.as_bytes()));
+        hasher.update(signer.as_bytes());
+        hasher.update(Sha256::digest(canonical_body));
+        Self(hasher.finalize().into())
+    }
+
+    /// The 32 reference bytes.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// Parse exactly 64 characters of `[0-9a-f]`. No `0x`, no upper case,
+    /// no whitespace.
+    pub fn from_hex(text: &str) -> Result<Self> {
+        if text.len() != SIGNED_BODY_REF_HEX_LEN {
+            return Err(Error::InvalidHex(alloc::format!(
+                "signed body ref: expected {SIGNED_BODY_REF_HEX_LEN} lowercase hex characters, got {}",
+                text.len()
+            )));
+        }
+        if !text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(Error::InvalidHex(
+                "signed body ref must be lowercase hex".to_string(),
+            ));
+        }
+        let mut bytes = [0u8; 32];
+        hex::decode_to_slice(text, &mut bytes)
+            .map_err(|error| Error::InvalidHex(error.to_string()))?;
+        Ok(Self(bytes))
+    }
+
+    /// 64 lowercase hex characters.
+    #[must_use]
+    pub fn to_hex(&self) -> String {
+        hex::encode(self.0)
+    }
+}
+
+impl core::fmt::Debug for SignedBodyRef {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "SignedBodyRef({})", self.to_hex())
+    }
+}
+
+impl core::fmt::Display for SignedBodyRef {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.to_hex())
+    }
+}
+
+impl Serialize for SignedBodyRef {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> core::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_hex())
+    }
+}
+
+impl<'de> Deserialize<'de> for SignedBodyRef {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> core::result::Result<Self, D::Error> {
+        crate::wire_text::deserialize(
+            deserializer,
+            "a 64-character lowercase hex signed body ref",
+            Self::from_hex,
+        )
+    }
+}
+
+/// Signed envelope for stable export and report artifacts.
+///
+/// The envelope names its signer by key id only. The key is never taken
+/// from the envelope: [`Self::verify`] resolves it for the role the schema
+/// table gives `T::SCHEMA_ID`, and [`Self::verify_as`] takes it from side
+/// keys under an id a verified body names.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedExportEnvelope<T> {
     /// Unsigned export payload.
     pub body: T,
-    /// Public key that signed the export.
-    pub signer_key: PublicKey,
+    /// Id of the key that signed the export.
+    pub signer: KeyId,
     /// Signature over the signing wrapper of the canonical `body` under
     /// `T::SCHEMA_ID`.
     pub signature: Signature,
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for SignedExportEnvelope<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> core::result::Result<Self, D::Error> {
+        use crate::canonical::JsonObject;
+
+        // The registered export envelope and its body are both named records.
+        // Forward their maps directly to retain duplicate-field detection.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire<T> {
+            body: JsonObject<T>,
+            signer: KeyId,
+            signature: Signature,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire<T>>::deserialize(deserializer)?;
+        Ok(Self {
+            body: wire.body.0,
+            signer: wire.signer,
+            signature: wire.signature,
+        })
+    }
 }
 
 impl<T> SignedExportEnvelope<T>
 where
     T: SignedExportPayload + Clone,
 {
-    /// Sign an export payload with the provided keypair.
-    pub fn sign(body: T, keypair: &Keypair) -> Result<Self> {
-        let signature =
-            keypair.sign_wrapped(T::SCHEMA_ID, &CanonicalBytes::from_serializable(&body)?)?;
+    /// Sign an export payload. The role signer refuses a schema outside its
+    /// role.
+    pub fn sign(body: T, signer: &RoleSigner) -> Result<Self> {
+        // Even an any-role custody schema cannot be used as an export.
+        export_role(T::SCHEMA_ID)?;
+        let outcome = sign_wrapped_bytes(
+            signer,
+            T::SCHEMA_ID,
+            &CanonicalBytes::from_serializable(&body)?,
+        )?;
         Ok(Self {
             body,
-            signer_key: keypair.public_key(),
-            signature,
-        })
-    }
-
-    /// Sign an export payload through an external or platform signing backend.
-    pub fn sign_with_backend(body: T, backend: &dyn SigningBackend) -> Result<Self> {
-        let outcome =
-            backend.sign_wrapped(T::SCHEMA_ID, &CanonicalBytes::from_serializable(&body)?)?;
-        Ok(Self {
-            body,
-            signer_key: outcome.public_key,
+            signer: outcome.public_key.id(),
             signature: outcome.signature,
         })
     }
 
-    /// Verify the envelope signature against `pinned`, the key the caller
-    /// trusts for this export.
-    pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
-        wrapped_verdict(verify_wrapped(
-            pinned,
+    /// Verify under the key `keys` enrolls for the role the schema table
+    /// gives `T::SCHEMA_ID`.
+    ///
+    /// Refuses, in order: a schema id with no wrapper row (the any-role ids
+    /// included) with [`Error::UnregisteredSchemaId`]; a signer id the
+    /// resolver does not know for that role, or knows only for another
+    /// role, with [`Error::UnresolvedSigner`], before any signature check;
+    /// then a signature that does not verify.
+    pub fn verify(self, keys: &dyn RoleKeyResolver) -> Result<VerifiedExport<T>> {
+        let role = export_role(T::SCHEMA_ID)?;
+        let key = keys
+            .resolve(role, &self.signer)
+            .ok_or(Error::UnresolvedSigner { role })?;
+        self.verify_under(&key)
+    }
+
+    /// Verify under a party key named inside an already verified body
+    /// (seller, buyer, payer). `expected` is the id that body names;
+    /// `side_keys` are the untrusted keys that travel beside the envelope.
+    ///
+    /// Refuses a schema id with no wrapper row, an envelope signer other
+    /// than `expected` with [`Error::SignerKeyMismatch`], and an `expected`
+    /// id absent from `side_keys` with [`Error::UnresolvedSigner`], each
+    /// before any signature check.
+    pub fn verify_as(self, expected: &KeyId, side_keys: &KeySet) -> Result<VerifiedExport<T>> {
+        let role = export_role(T::SCHEMA_ID)?;
+        if self.signer != *expected {
+            return Err(Error::SignerKeyMismatch);
+        }
+        let key = side_keys
+            .get(expected)
+            .ok_or(Error::UnresolvedSigner { role })?;
+        self.verify_under(key)
+    }
+
+    /// The reference of this envelope's statement. Signature bytes play no
+    /// part in it.
+    pub fn body_ref(&self) -> Result<SignedBodyRef> {
+        let canonical = CanonicalBytes::from_serializable(&self.body)?;
+        Ok(SignedBodyRef::compute(
             T::SCHEMA_ID,
-            &self.body,
-            &self.signature,
+            &self.signer,
+            canonical.as_bytes(),
         ))
+    }
+
+    fn verify_under(self, key: &PublicKey) -> Result<VerifiedExport<T>> {
+        if key.id() != self.signer {
+            return Err(Error::SignerKeyMismatch);
+        }
+        let canonical = CanonicalBytes::from_serializable(&self.body)?;
+        verify_wrapped_bytes(key, T::SCHEMA_ID, &canonical, &self.signature)?;
+        let body_ref = SignedBodyRef::compute(T::SCHEMA_ID, &self.signer, canonical.as_bytes());
+        Ok(VerifiedExport {
+            body: self.body,
+            signer: self.signer,
+            body_ref,
+        })
+    }
+}
+
+/// The role an export schema is verified under: its wrapper row. An id with
+/// no row, the two any-role key-custody ids included, is refused.
+fn export_role(schema_id: &str) -> Result<AuthorityRole> {
+    let role = registered_wrapper_schema_role(schema_id)
+        .ok_or_else(|| Error::UnregisteredSchemaId(schema_id.to_string()))?;
+    ensure_schema_role(schema_id, role)?;
+    Ok(role)
+}
+
+/// An export whose signature verified under a resolved key.
+///
+/// Built only by [`SignedExportEnvelope::verify`] and
+/// [`SignedExportEnvelope::verify_as`]: the fields are private, and there is
+/// no `Deserialize` and no `Clone`.
+///
+/// ```compile_fail
+/// use chio_core_types::receipt::lineage::VerifiedExport;
+/// fn forge<T>(body: T, signer: chio_core_types::crypto::KeyId, body_ref: chio_core_types::receipt::lineage::SignedBodyRef) -> VerifiedExport<T> {
+///     VerifiedExport { body, signer, body_ref }
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use chio_core_types::receipt::lineage::VerifiedExport;
+/// fn decode(text: &str) -> serde_json::Result<VerifiedExport<serde_json::Value>> {
+///     serde_json::from_str(text)
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use chio_core_types::receipt::lineage::VerifiedExport;
+/// fn copy(verified: &VerifiedExport<serde_json::Value>) -> VerifiedExport<serde_json::Value> {
+///     verified.clone()
+/// }
+/// ```
+#[derive(Debug)]
+pub struct VerifiedExport<T> {
+    body: T,
+    signer: KeyId,
+    body_ref: SignedBodyRef,
+}
+
+impl<T> VerifiedExport<T> {
+    /// The verified payload.
+    #[must_use]
+    pub fn body(&self) -> &T {
+        &self.body
+    }
+
+    /// The id of the key the signature verified under.
+    #[must_use]
+    pub fn signer(&self) -> &KeyId {
+        &self.signer
+    }
+
+    /// The reference of the verified statement.
+    #[must_use]
+    pub fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
+    }
+
+    /// The verified payload, consuming the verification.
+    #[must_use]
+    pub fn into_body(self) -> T {
+        self.body
     }
 }

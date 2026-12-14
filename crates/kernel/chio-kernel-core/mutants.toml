@@ -16,7 +16,6 @@ examine_globs = [
     "crates/kernel/chio-kernel-core/src/capability_verify.rs",
     "crates/kernel/chio-kernel-core/src/scope.rs",
     "crates/kernel/chio-kernel-core/src/receipts.rs",
-    "crates/kernel/chio-kernel-core/src/passport_verify.rs",
     "crates/kernel/chio-kernel-core/src/guard.rs",
     "crates/kernel/chio-kernel-core/src/normalized.rs",
 ]

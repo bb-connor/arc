@@ -1,34 +1,47 @@
 //! Direct coverage for `verify_purchase_context_pure`, the deterministic
 //! decision that a buyer-presented purchase context is genuine.
 //!
-//! One valid carrier is assembled from real signed artifacts; every other
-//! case changes exactly one thing and asserts the exact typed rejection, so
-//! a dropped or reordered check cannot pass unnoticed.
-//!
-//! The four members the verifier resolves only by admission digest (market
-//! terms, seller backing, verifier profile, verifier report) travel as
-//! opaque canonical text. That is precisely their contract on this path:
-//! the verifier re-derives their envelope identities and never parses them,
-//! and their deep validity was proved at activation time.
+//! Each original is signed by a role-bound key. A complete v1 presentation
+//! must reach the exact missing-evidence refusal. Negative controls change
+//! one binding at a time and must fail earlier for the specified reason.
 
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 use chio_finding::{
-    compute_admission_id, compute_authorization_id, compute_finding_id, sign_finding, Finding,
-    FindingAdmission, FindingAuthorityKeyPolicy, FindingDescriptor, FindingError,
-    FindingEvidenceClass, FindingFeeEvent, FindingFeeTerminalBinding, FindingGuaranteeClass,
-    FindingOutcomeClass, FindingPayee, FindingPoolBinding, FindingPurchaseContext,
-    FindingSellerAuthorization, SignedFindingAdmission, SignedFindingSellerAuthorization,
-    FINDING_ADMISSION_SCHEMA_V1, FINDING_SCHEMA_V1, FINDING_SELLER_AUTHORIZATION_SCHEMA_V1,
-    PURCHASE_CONTEXT_MAX_ENCODED_BYTES, PURCHASE_CONTEXT_SCHEMA,
+    compute_admission_id, compute_allocation_id, compute_authorization_id, compute_finding_id,
+    compute_profile_id, compute_report_id, compute_terms_id, finding_checkpoint_log_id,
+    sign_finding, verify_finding, Finding, FindingAdmission, FindingAuthorityKeyPolicy,
+    FindingBackingRequirement, FindingBbsIssuerPolicy, FindingBondBacking, FindingBondClass,
+    FindingChallengeBondLimit, FindingChallengeVerifierProfile, FindingCheckpointLogPolicy,
+    FindingCollateralVault, FindingDescriptor, FindingError, FindingEvidenceClass,
+    FindingFacetKind, FindingFacetOutcome, FindingFacetResult, FindingFeeEvent,
+    FindingFeeTerminalBinding, FindingGuaranteeClass, FindingMarketTerms, FindingOutcomeClass,
+    FindingPayee, FindingPoolBinding, FindingPredicate, FindingPurchaseContext, FindingReceiptRole,
+    FindingReceiptSignerRole, FindingResourceCaps, FindingSellerAuthorization,
+    FindingVerifierReport, SignedFindingAdmission, SignedFindingBondBacking,
+    SignedFindingChallengeVerifierProfile, SignedFindingMarketTerms,
+    SignedFindingSellerAuthorization, SignedFindingVerifierReport, FINDING_ADMISSION_SCHEMA_V1,
+    FINDING_BOND_BACKING_SCHEMA_V1, FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
+    FINDING_MARKET_TERMS_SCHEMA_V1, FINDING_SCHEMA_V1, FINDING_SELLER_AUTHORIZATION_SCHEMA_V1,
+    FINDING_VERIFIER_REPORT_SCHEMA_V1, PURCHASE_CONTEXT_MAX_ENCODED_BYTES, PURCHASE_CONTEXT_SCHEMA,
 };
 use chio_open_market::{
     bidding::{
         bid, AcceptedBid, BidMintContext, BidRequest, RequestedScope, ReservationReceipt,
-        SignedAcceptedBid, SignedAskResponse, SignedBidRequest, SignedReservationReceipt,
-        ACCEPTED_BID_SCHEMA, BID_REQUEST_SCHEMA, RESERVATION_RECEIPT_SCHEMA,
+        SellerCapabilityBinding, SignedAcceptedBid, SignedAskResponse, SignedBidRequest,
+        SignedReservationReceipt, ACCEPTED_BID_SCHEMA, BID_REQUEST_SCHEMA,
+        RESERVATION_RECEIPT_SCHEMA,
     },
     canonical_json_bytes,
-    capability::{scope::MonetaryAmount, token::CapabilityToken},
-    crypto::{sha256_hex, Keypair, PublicKey},
+    capability::{
+        scope::{Constraint, FindingPurchaseMarkerV1, FindingSettlementSelector, MonetaryAmount},
+        token::CapabilityToken,
+    },
+    crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, KeySet, Keypair, RoleSigner},
+    fee_schedule::{
+        build_open_market_fee_schedule_artifact, OpenMarketBondClass, OpenMarketBondRequirement,
+        OpenMarketCollateralReferenceKind, OpenMarketEconomicsScope,
+        OpenMarketFeeScheduleIssueRequest, SignedOpenMarketFeeSchedule,
+    },
     listing::{
         GenericListingActorKind, GenericListingArtifact, GenericListingBoundary,
         GenericListingCompatibilityReference, GenericListingFreshnessState,
@@ -44,6 +57,7 @@ use chio_open_market::{
     },
 };
 use chio_test_support::prelude::*;
+use std::sync::Arc;
 
 const VENUE_ID: &str = "venue-wedge";
 const SERVER_ID: &str = "finding-server.seller.example";
@@ -67,30 +81,9 @@ const PRICE_UNITS: u64 = 300;
 // Encoding and digest helpers
 // ---------------------------------------------------------------------------
 
-/// Standard base64 (RFC 4648, padded): the exact transport encoding the
-/// carrier decoder accepts.
 fn base64_standard(input: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut encoded = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let first = u32::from(chunk[0]);
-        let second = chunk.get(1).copied().map_or(0, u32::from);
-        let third = chunk.get(2).copied().map_or(0, u32::from);
-        let triple = (first << 16) | (second << 8) | third;
-        encoded.push(char::from(ALPHABET[((triple >> 18) & 0x3f) as usize]));
-        encoded.push(char::from(ALPHABET[((triple >> 12) & 0x3f) as usize]));
-        encoded.push(if chunk.len() > 1 {
-            char::from(ALPHABET[((triple >> 6) & 0x3f) as usize])
-        } else {
-            '='
-        });
-        encoded.push(if chunk.len() > 2 {
-            char::from(ALPHABET[(triple & 0x3f) as usize])
-        } else {
-            '='
-        });
-    }
-    encoded
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(input)
 }
 
 fn canonical_text<T: serde::Serialize>(value: &T) -> String {
@@ -102,13 +95,13 @@ fn digest_of<T: serde::Serialize>(value: &T) -> String {
     sha256_hex(&canonical_json_bytes(value).test_expect("canonical bytes"))
 }
 
-/// Digest of an already-canonical carried member, which is what the
-/// verifier re-derives from the carrier text.
-fn digest_text(text: &str) -> String {
-    sha256_hex(text.as_bytes())
+fn statement<T: SignedExportPayload + Clone>(envelope: &SignedExportEnvelope<T>) -> SignedBodyRef {
+    envelope
+        .body_ref()
+        .test_expect("signed statement reference")
 }
 
-/// A carried member the verifier resolves only by digest.
+/// Canonical but deliberately malformed input for member decoding controls.
 fn opaque_member(tag: &str) -> String {
     canonical_text(&serde_json::json!({ "member": tag }))
 }
@@ -119,6 +112,49 @@ fn hex64(fill: char) -> String {
 
 fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
+}
+
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+fn subject(key: &Keypair) -> RoleSigner {
+    signer(AuthorityRole::Subject, key)
+}
+
+fn deployment() -> PurchaseVerificationAuthorities {
+    // All pins come from the fixture's independent deployment, before any
+    // carrier is constructed. Pool and purchase record use distinct keys.
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, keypair(11).public_key()),
+        (AuthorityRole::Subject, keypair(21).public_key()),
+        (AuthorityRole::Subject, keypair(31).public_key()),
+        (AuthorityRole::Subject, keypair(6).public_key()),
+        (AuthorityRole::Subject, keypair(1).public_key()),
+        (AuthorityRole::Subject, keypair(2).public_key()),
+        (AuthorityRole::Subject, keypair(15).public_key()),
+        (AuthorityRole::Subject, keypair(16).public_key()),
+        (AuthorityRole::Capability, keypair(22).public_key()),
+        (AuthorityRole::Capability, keypair(23).public_key()),
+        (AuthorityRole::FindingPool, keypair(41).public_key()),
+        (AuthorityRole::OperatorConfig, keypair(44).public_key()),
+    ])
+    .test_expect("disjoint deployment keys");
+    PurchaseVerificationAuthorities {
+        keys: Arc::new(keys),
+        finding_issuer: keypair(11).public_key().id(),
+        venue_authority: keypair(6).public_key().id(),
+        venue_id: VENUE_ID.to_owned(),
+        listing_signer: keypair(21).public_key().id(),
+        governance_authority: keypair(1).public_key().id(),
+        collateral_authority: keypair(2).public_key().id(),
+        seller_capability: SellerCapabilityBinding {
+            seller: keypair(21).public_key().id(),
+            issuer: keypair(22).public_key().id(),
+        },
+        reservation_authority: key_policy(41, "reservation"),
+        purchase_authority: key_policy(16, "purchase"),
+    }
 }
 
 fn usd(units: u64) -> MonetaryAmount {
@@ -155,13 +191,13 @@ fn signed_finding(issuer: &Keypair, media_type: &str) -> Finding {
         status_feed_ref: "finding-status-feed-01".to_string(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: issuer.public_key(),
+        issuer: issuer.public_key().id(),
         issued_at: ISSUED_AT,
         expires_at: WINDOW_EXPIRES_AT,
         signature: String::new(),
     };
     finding.finding_id = compute_finding_id(&finding).test_expect("finding id");
-    sign_finding(finding, issuer).test_expect("sign finding")
+    sign_finding(finding, &subject(issuer)).test_expect("sign finding")
 }
 
 fn signed_listing(operator: &Keypair, published_at: u64) -> SignedGenericListing {
@@ -177,7 +213,7 @@ fn signed_listing(operator: &Keypair, published_at: u64) -> SignedGenericListing
             owner_id: OPERATOR_ID.to_string(),
             owner_name: Some("Seller Operator".to_string()),
             registry_url: NAMESPACE.to_string(),
-            signer_public_key: operator.public_key(),
+            signer: operator.public_key().id(),
             registered_at: 1,
             transferred_from_owner_id: None,
         },
@@ -196,7 +232,7 @@ fn signed_listing(operator: &Keypair, published_at: u64) -> SignedGenericListing
         },
         boundary: GenericListingBoundary::default(),
     };
-    SignedGenericListing::sign(body, operator).test_expect("sign listing")
+    SignedGenericListing::sign(body, &subject(operator)).test_expect("sign listing")
 }
 
 struct PricingSpec<'a> {
@@ -225,7 +261,7 @@ fn signed_pricing(spec: &PricingSpec<'_>) -> SignedListingPricingHint {
             issued_at: ISSUED_AT,
             expires_at: WINDOW_EXPIRES_AT,
         },
-        spec.operator,
+        &subject(spec.operator),
     )
     .test_expect("sign pricing hint")
 }
@@ -254,7 +290,8 @@ fn listing_entry(listing: &SignedGenericListing, pricing: &SignedListingPricingH
 
 struct AuthorizationSpec<'a> {
     issuer: &'a Keypair,
-    seller: PublicKey,
+    seller: KeyId,
+    finding_ref: SignedBodyRef,
     finding_id: &'a str,
     listing_id: &'a str,
     server_id: &'a str,
@@ -266,10 +303,10 @@ fn signed_authorization(spec: &AuthorizationSpec<'_>) -> SignedFindingSellerAuth
         schema: FINDING_SELLER_AUTHORIZATION_SCHEMA_V1.to_string(),
         authorization_id: String::new(),
         finding_id: spec.finding_id.to_string(),
-        finding_artifact_sha256: hex64('d'),
+        finding_artifact_ref: spec.finding_ref,
         listing_id: spec.listing_id.to_string(),
-        issuer: spec.issuer.public_key(),
-        seller: spec.seller.clone(),
+        issuer: spec.issuer.public_key().id(),
+        seller: spec.seller,
         provider_server_id: spec.server_id.to_string(),
         provider_tool: spec.tool_name.to_string(),
         payee: FindingPayee::Beneficiary {
@@ -282,14 +319,14 @@ fn signed_authorization(spec: &AuthorizationSpec<'_>) -> SignedFindingSellerAuth
     };
     authorization.authorization_id =
         compute_authorization_id(&authorization).test_expect("authorization id");
-    SignedFindingSellerAuthorization::sign(authorization, spec.issuer)
+    SignedFindingSellerAuthorization::sign(authorization, &subject(spec.issuer))
         .test_expect("sign authorization")
 }
 
 fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: keypair(seed).public_key(),
+        key: keypair(seed).public_key().id(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -298,9 +335,14 @@ fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     }
 }
 
-fn fee_terminal(event: FindingFeeEvent, units: u64, fill: char) -> FindingFeeTerminalBinding {
+fn fee_terminal(
+    fee_schedule_ref: SignedBodyRef,
+    event: FindingFeeEvent,
+    units: u64,
+    fill: char,
+) -> FindingFeeTerminalBinding {
     FindingFeeTerminalBinding {
-        fee_schedule_envelope_sha256: hex64('5'),
+        fee_schedule_ref,
         event,
         payer: OPERATOR_ID.to_string(),
         amount: usd(units),
@@ -311,54 +353,299 @@ fn fee_terminal(event: FindingFeeEvent, units: u64, fill: char) -> FindingFeeTer
     }
 }
 
-/// Every identity and envelope digest the venue signs into one admission.
-struct AdmissionSpec<'a> {
-    venue: PublicKey,
-    venue_id: &'a str,
-    finding_id: &'a str,
-    listing_id: &'a str,
-    listing_sha256: String,
-    pricing_hint_sha256: String,
-    market_terms_sha256: String,
-    seller_backing_sha256: String,
-    seller_authorization_sha256: String,
-    verifier_profile_sha256: String,
-    verifier_report_sha256: String,
-    status_feed_operator_ref: &'a str,
+fn signed_schedule(
+    operator: &Keypair,
+    requirement_units: u64,
+    slashable: bool,
+    currency: &str,
+) -> SignedOpenMarketFeeSchedule {
+    let request = OpenMarketFeeScheduleIssueRequest {
+        scope: OpenMarketEconomicsScope {
+            namespace: "https://registry.seller.example".to_string(),
+            allowed_listing_operator_ids: Vec::new(),
+            allowed_actor_kinds: Vec::new(),
+            allowed_admission_classes: Vec::new(),
+            policy_reference: None,
+        },
+        publication_fee: usd(5),
+        dispute_fee: usd(25),
+        market_participation_fee: usd(3),
+        bond_requirements: vec![OpenMarketBondRequirement {
+            bond_class: OpenMarketBondClass::Listing,
+            required_amount: MonetaryAmount {
+                units: requirement_units,
+                currency: currency.to_string(),
+            },
+            collateral_reference_kind: OpenMarketCollateralReferenceKind::ExternalReference,
+            slashable,
+        }],
+        issued_by: "governance@seller.example".to_string(),
+        issued_at: Some(ISSUED_AT),
+        expires_at: None,
+        note: None,
+    };
+    let artifact = build_open_market_fee_schedule_artifact(
+        "https://registry.seller.example",
+        None,
+        &request,
+        ISSUED_AT,
+    )
+    .test_expect("build fee schedule");
+    SignedOpenMarketFeeSchedule::sign(artifact, &signer(AuthorityRole::OperatorConfig, operator))
+        .test_expect("sign fee schedule")
 }
 
-fn signed_admission(signer: &Keypair, spec: &AdmissionSpec<'_>) -> SignedFindingAdmission {
+fn resource_caps() -> FindingResourceCaps {
+    FindingResourceCaps {
+        max_recipe_bytes: 262_144,
+        max_evidence_receipts: 64,
+        max_runtime_secs: 900,
+        max_memory_bytes: 2_147_483_648,
+    }
+}
+
+fn signed_profile() -> SignedFindingChallengeVerifierProfile {
+    let profile = FindingChallengeVerifierProfile {
+        schema: FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1.to_string(),
+        profile_id: String::new(),
+        governance_authority: keypair(1).public_key().id(),
+        operator: "venue-operator".to_string(),
+        receipt_signers: vec![
+            FindingReceiptSignerRole {
+                role: FindingReceiptRole::Production,
+                policy: key_policy(121, "production"),
+            },
+            FindingReceiptSignerRole {
+                role: FindingReceiptRole::Delivery,
+                policy: key_policy(12, "delivery"),
+            },
+            FindingReceiptSignerRole {
+                role: FindingReceiptRole::Replay,
+                policy: key_policy(13, "replay"),
+            },
+        ],
+        checkpoint_logs: vec![FindingCheckpointLogPolicy {
+            log_id: finding_checkpoint_log_id(&keypair(14).public_key().id()),
+            signer: key_policy(14, "checkpoint"),
+        }],
+        bbs_projection_issuer: FindingBbsIssuerPolicy {
+            issuer_fingerprint: "bbs-issuer-fp".to_string(),
+            key_hex: hex64('d'),
+            registry_ref: "registry/bbs-issuers".to_string(),
+            key_epoch: 1,
+            valid_from: ISSUED_AT,
+            valid_until: WINDOW_EXPIRES_AT,
+            revocation_status_ref: "revocations/bbs".to_string(),
+        },
+        allowed_runner_manifests: vec![hex64('d')],
+        required_receipt_semantics: "chio.mediated_spend.v1".to_string(),
+        resolver_policy_ref: "resolver-policy-v1".to_string(),
+        retention_policy_ref: "retention-forever-v1".to_string(),
+        resource_caps: resource_caps(),
+        predicate_engine: "chio-replay-v1".to_string(),
+        allowed_predicates: vec![FindingPredicate::BaselineFailsCandidatePassesV1],
+        required_facets: vec![
+            FindingFacetKind::ArtifactIntegrity,
+            FindingFacetKind::ReceiptAuthenticity,
+            FindingFacetKind::CheckpointMembership,
+            FindingFacetKind::BondBacking,
+            FindingFacetKind::GuaranteeConsistency,
+        ],
+        verifier_report_signer: key_policy(15, "verifier-report"),
+        reservation_authority: key_policy(41, "reservation"),
+        purchase_authority: key_policy(16, "purchase"),
+        failed_delivery_authority: key_policy(17, "failed-delivery"),
+        issued_at: ISSUED_AT,
+        expires_at: WINDOW_EXPIRES_AT,
+    };
+    sign_profile(profile)
+}
+
+fn sign_profile(
+    mut profile: FindingChallengeVerifierProfile,
+) -> SignedFindingChallengeVerifierProfile {
+    profile.profile_id = compute_profile_id(&profile).test_expect("profile id");
+    profile.validate().test_expect("profile");
+    SignedFindingChallengeVerifierProfile::sign(profile, &subject(&keypair(1)))
+        .test_expect("sign profile")
+}
+
+fn sign_terms(mut body: FindingMarketTerms) -> SignedFindingMarketTerms {
+    body.terms_id = compute_terms_id(&body).test_expect("market terms id");
+    body.validate().test_expect("terms");
+    SignedFindingMarketTerms::sign(body, &subject(&keypair(21))).test_expect("sign terms")
+}
+
+fn sign_backing(mut body: FindingBondBacking) -> SignedFindingBondBacking {
+    body.allocation_id = compute_allocation_id(&body).test_expect("allocation id");
+    body.validate().test_expect("backing");
+    SignedFindingBondBacking::sign(body, &subject(&keypair(2))).test_expect("sign backing")
+}
+
+fn sign_report(mut body: FindingVerifierReport) -> SignedFindingVerifierReport {
+    body.report_id = compute_report_id(&body).test_expect("report id");
+    body.validate().test_expect("report");
+    SignedFindingVerifierReport::sign(body, &subject(&keypair(15))).test_expect("sign report")
+}
+
+#[derive(Clone)]
+struct Evidence {
+    profile: SignedFindingChallengeVerifierProfile,
+    terms: SignedFindingMarketTerms,
+    backing: SignedFindingBondBacking,
+    report: SignedFindingVerifierReport,
+}
+
+fn evidence(
+    finding: &Finding,
+    finding_ref: SignedBodyRef,
+    sale: &SignedFindingSellerAuthorization,
+    schedule: &SignedOpenMarketFeeSchedule,
+) -> Evidence {
+    let profile = signed_profile();
+    let terms = sign_terms(FindingMarketTerms {
+        schema: FINDING_MARKET_TERMS_SCHEMA_V1.into(),
+        terms_id: String::new(),
+        finding_id: finding.finding_id.clone(),
+        finding_artifact_ref: finding_ref,
+        listing_id: LISTING_ID.into(),
+        seller: sale.body.seller,
+        backing_requirement: FindingBackingRequirement {
+            base_finding_stake: usd(50),
+            maximum_sale_exposure: usd(450),
+            collateral_policy: "venue_ledger_exclusive_v1".into(),
+        },
+        filing_window_secs: 86_400,
+        claim_window_secs: 604_800,
+        appeal_window_secs: 259_200,
+        audit_epoch_length_secs: 2_592_000,
+        audit_eligible: true,
+        decision_rule_refs: vec!["decision/replay-v1".into()],
+        verifier_profile_ref: statement(&profile),
+        challenge_bond_limits: vec![FindingChallengeBondLimit {
+            guarantee_class: FindingGuaranteeClass::DeterministicReplay,
+            min_bond: usd(10),
+            max_bond: usd(100),
+        }],
+        payout_policy: "pro_rata_capped_v1".into(),
+        issued_at: ISSUED_AT,
+        expires_at: WINDOW_EXPIRES_AT,
+    });
+    let backing = sign_backing(FindingBondBacking {
+        schema: FINDING_BOND_BACKING_SCHEMA_V1.into(),
+        allocation_id: String::new(),
+        collateral_authority: keypair(2).public_key().id(),
+        seller: sale.body.seller,
+        authorization_ref: statement(sale),
+        finding_id: finding.finding_id.clone(),
+        listing_id: LISTING_ID.into(),
+        terms_ref: statement(&terms),
+        profile_ref: statement(&profile),
+        fee_requirement_sha256: digest_of(
+            schedule
+                .body
+                .bond_requirements
+                .first()
+                .test_expect("listing requirement"),
+        ),
+        fee_schedule_ref: statement(schedule),
+        bond_class: FindingBondClass::Listing,
+        locked_amount: usd(500),
+        maximum_sale_exposure: usd(450),
+        claim_horizon_secs: 604_800,
+        audit_horizon_secs: 2_592_000,
+        appeal_horizon_secs: 259_200,
+        settlement_buffer_secs: 86_400,
+        vault: FindingCollateralVault::VenueLedger {
+            ledger_account: "vault:finding-collateral".into(),
+            operator_epoch: 1,
+        },
+        issued_at: ISSUED_AT,
+        expires_at: WINDOW_EXPIRES_AT,
+    });
+    let report = sign_report(FindingVerifierReport {
+        schema: FINDING_VERIFIER_REPORT_SCHEMA_V1.into(),
+        report_id: String::new(),
+        finding_id: finding.finding_id.clone(),
+        finding_artifact_ref: finding_ref,
+        verifier_profile_id: profile.body.profile_id.clone(),
+        verifier_profile_ref: statement(&profile),
+        verifier_implementation_id: "chio-finding-verifier/0.1".into(),
+        resolved_evidence_bundle_sha256: hex64('8'),
+        replay_recipe_input_sha256: None,
+        status_proof_input_sha256: None,
+        finding_delivery_receipt_id: None,
+        finding_delivery: None,
+        trust_root_snapshot_sha256: hex64('6'),
+        resolver_policy_sha256: hex64('5'),
+        trusted_time_input_sha256: hex64('4'),
+        facets: FindingFacetKind::ALL
+            .into_iter()
+            .map(|facet| FindingFacetResult {
+                facet,
+                outcome: if facet == FindingFacetKind::StatusLiveness {
+                    FindingFacetOutcome::Unavailable
+                } else {
+                    FindingFacetOutcome::Verified
+                },
+                reason: "fixture observation under the verified profile".into(),
+                evidence_refs: vec![],
+            })
+            .collect(),
+        backing_allocation_id: Some(backing.body.allocation_id.clone()),
+        verifier_authority: keypair(15).public_key().id(),
+        verifier_key_epoch: 1,
+        evaluation_time: NOW,
+    });
+    Evidence {
+        profile,
+        terms,
+        backing,
+        report,
+    }
+}
+
+fn signed_admission(
+    signer: &Keypair,
+    sale: &SignedFindingSellerAuthorization,
+    listing: &SignedGenericListing,
+    pricing: &SignedListingPricingHint,
+    evidence: &Evidence,
+    status_feed_operator_ref: &str,
+) -> SignedFindingAdmission {
+    let fee_schedule_ref = evidence.backing.body.fee_schedule_ref;
     let mut admission = FindingAdmission {
         schema: FINDING_ADMISSION_SCHEMA_V1.to_string(),
         admission_id: String::new(),
-        venue: spec.venue.clone(),
-        venue_id: spec.venue_id.to_string(),
-        finding_id: spec.finding_id.to_string(),
-        finding_artifact_sha256: hex64('d'),
-        seller_authorization_envelope_sha256: spec.seller_authorization_sha256.clone(),
-        listing_id: spec.listing_id.to_string(),
-        listing_envelope_sha256: spec.listing_sha256.clone(),
+        venue: signer.public_key().id(),
+        venue_id: VENUE_ID.to_string(),
+        finding_id: sale.body.finding_id.clone(),
+        finding_artifact_ref: sale.body.finding_artifact_ref,
+        seller_authorization_ref: statement(sale),
+        listing_id: sale.body.listing_id.clone(),
+        listing_ref: statement(listing),
         server_id: SERVER_ID.to_string(),
-        metadata_url: format!("{NAMESPACE}/finding/{}", spec.finding_id),
-        pricing_hint_envelope_sha256: spec.pricing_hint_sha256.clone(),
-        capability_scope: format!("finding:{}", spec.finding_id),
+        metadata_url: format!("{NAMESPACE}/finding"),
+        pricing_hint_ref: statement(pricing),
+        capability_scope: format!("finding:{}", sale.body.finding_id),
         publisher_operator_id: OPERATOR_ID.to_string(),
         payee_destination: PAYOUT_DESTINATION.to_string(),
-        fee_schedule_envelope_sha256: hex64('5'),
-        verifier_report_id: hex64('7'),
-        verifier_report_envelope_sha256: spec.verifier_report_sha256.clone(),
-        terms_envelope_sha256: spec.market_terms_sha256.clone(),
-        profile_envelope_sha256: spec.verifier_profile_sha256.clone(),
+        fee_schedule_ref,
+        verifier_report_id: evidence.report.body.report_id.clone(),
+        verifier_report_ref: statement(&evidence.report),
+        terms_ref: statement(&evidence.terms),
+        profile_ref: statement(&evidence.profile),
         fee_terminals: vec![
-            fee_terminal(FindingFeeEvent::Publication, 5, '9'),
+            fee_terminal(fee_schedule_ref, FindingFeeEvent::Publication, 5, '9'),
             fee_terminal(
+                fee_schedule_ref,
                 FindingFeeEvent::ParticipationEpoch { epoch_index: 0 },
                 3,
                 'b',
             ),
         ],
-        backing_allocation_id: hex64('e'),
-        backing_envelope_sha256: spec.seller_backing_sha256.clone(),
+        backing_allocation_id: evidence.backing.body.allocation_id.clone(),
+        backing_ref: statement(&evidence.backing),
         audit_pool: FindingPoolBinding {
             principal_id: "pool:audit".to_string(),
             rail_destination: "rail:venue-ledger:audit-pool".to_string(),
@@ -372,14 +659,16 @@ fn signed_admission(signer: &Keypair, spec: &AdmissionSpec<'_>) -> SignedFinding
             authority_epoch: 1,
         },
         community_fund_destination: "0xcccccccccccccccccccccccccccccccccccccccc".to_string(),
-        status_feed_operator_ref: spec.status_feed_operator_ref.to_string(),
+        status_feed_operator_ref: status_feed_operator_ref.to_string(),
+        reservation_authority: key_policy(41, "reservation"),
         purchase_authority: key_policy(16, "purchase"),
         failed_delivery_authority: key_policy(17, "failed-delivery"),
-        issued_at: ISSUED_AT,
+        issued_at: NOW,
         expires_at: ADMISSION_EXPIRES_AT,
     };
     admission.admission_id = compute_admission_id(&admission).test_expect("admission id");
-    SignedFindingAdmission::sign(admission, signer).test_expect("sign admission")
+    admission.validate().test_expect("admission");
+    SignedFindingAdmission::sign(admission, &subject(signer)).test_expect("sign admission")
 }
 
 // ---------------------------------------------------------------------------
@@ -398,7 +687,7 @@ fn bid_request_body(spec: &BidSpec<'_>) -> BidRequest {
     BidRequest {
         schema: BID_REQUEST_SCHEMA.to_string(),
         agent_id: AGENT_ID.to_string(),
-        payout_destination: None,
+        payout_destination: Some("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string()),
         listing_id: spec.listing_id.to_string(),
         max_price_per_call: usd(PRICE_UNITS),
         window_seconds: 3_600,
@@ -417,13 +706,13 @@ fn accepted_bid_body(ask: &SignedAskResponse, ask_digest: &str) -> AcceptedBid {
         schema: ACCEPTED_BID_SCHEMA.to_string(),
         listing_id: ask.body.listing_id.clone(),
         agent_id: ask.body.agent_id.clone(),
-        bid_digest: ask.body.bid_digest.clone(),
+        bid_digest: ask.body.bid_digest,
         ask_digest: ask_digest.to_string(),
         bid_receipt_id: RESERVATION_ID.to_string(),
         quoted_price: ask.body.quoted_price.clone(),
         accepted_at: NOW + 60,
         token_id: ask.body.token_offer.id.clone(),
-        token_subject: ask.body.token_offer.subject.clone(),
+        token_subject: ask.body.token_offer.subject,
         token_expires_at: ask.body.token_offer.expires_at,
     }
 }
@@ -447,36 +736,52 @@ struct Handshake {
     capability: CapabilityToken,
 }
 
-/// Mint the ask through the real marketplace path, then bind the accepted
-/// bid and the reservation receipt to it exactly as `accept()` does.
+/// Mint the ask through the marketplace. Sign the existing v1 statements
+/// directly for verifier tests. The opaque legacy ask string has no authority.
 fn handshake(
     entry: &Listing,
     operator: &Keypair,
     agent: &Keypair,
     reservation_signer: &Keypair,
+    finding: &Finding,
     spec: &BidSpec<'_>,
 ) -> Handshake {
-    let bid_request =
-        SignedBidRequest::sign(bid_request_body(spec), agent).test_expect("sign bid request");
+    let bid_request = SignedBidRequest::sign(bid_request_body(spec), &subject(agent))
+        .test_expect("sign bid request");
+    let capability_key = keypair(22);
+    let side_keys = KeySet::from_untrusted_keys([operator.public_key(), agent.public_key()])
+        .test_expect("buyer and listing keys");
     let ask = bid(
         &bid_request,
         BidMintContext {
             listing: entry,
-            issuer_keypair: operator,
-            agent_subject: agent.public_key(),
+            issuer: &signer(AuthorityRole::Capability, &capability_key),
+            issuer_id: capability_key.public_key().id(),
+            listing_signer: operator.public_key().id(),
+            agent_subject: agent.public_key().id(),
+            side_keys: &side_keys,
             token_id: TOKEN_ID.to_string(),
             now: NOW,
-            grant_constraints: Vec::new(),
+            grant_constraints: vec![
+                Constraint::OutputDigestSha256(finding.payload_sha256.clone()),
+                Constraint::RequireFindingPurchase(Box::new(FindingPurchaseMarkerV1 {
+                    finding_id: finding.finding_id.clone(),
+                    listing_id: LISTING_ID.into(),
+                    settlement: FindingSettlementSelector::LocalReversibleHold,
+                })),
+            ],
             dpop_required: Some(true),
         },
     )
     .test_expect("mint ask");
-    let ask_digest = digest_of(&ask.body);
-    let accepted = SignedAcceptedBid::sign(accepted_bid_body(&ask, &ask_digest), agent)
+    let ask_digest = hex64('e');
+    let accepted = SignedAcceptedBid::sign(accepted_bid_body(&ask, &ask_digest), &subject(agent))
         .test_expect("sign accepted bid");
-    let reservation =
-        SignedReservationReceipt::sign(reservation_body(&ask, &ask_digest), reservation_signer)
-            .test_expect("sign reservation receipt");
+    let reservation = SignedReservationReceipt::sign(
+        reservation_body(&ask, &ask_digest),
+        &signer(AuthorityRole::FindingPool, reservation_signer),
+    )
+    .test_expect("sign reservation receipt");
     let capability = ask.body.token_offer.clone();
     Handshake {
         bid_request,
@@ -491,6 +796,7 @@ fn handshake(
 // The whole presentation, plus the knobs a case moves
 // ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 struct Web {
     issuer: Keypair,
     operator: Keypair,
@@ -498,9 +804,8 @@ struct Web {
     venue_signer: Keypair,
     reservation_signer: Keypair,
 
-    venue_key: PublicKey,
-    venue_id: String,
-    reservation_key: PublicKey,
+    authorities: PurchaseVerificationAuthorities,
+    caller_subject: KeyId,
 
     marker_finding_id: String,
     marker_listing_id: String,
@@ -509,7 +814,7 @@ struct Web {
     tool_name: String,
     arguments: serde_json::Value,
 
-    admission_venue: PublicKey,
+    admission_venue: KeyId,
     admission_venue_id: String,
     admission_finding_id: String,
     admission_listing_id: String,
@@ -519,10 +824,7 @@ struct Web {
     listing: SignedGenericListing,
     pricing: SignedListingPricingHint,
     authorization: SignedFindingSellerAuthorization,
-    market_terms_json: String,
-    seller_backing_json: String,
-    verifier_profile_json: String,
-    verifier_report_json: String,
+    evidence: Evidence,
     admission: SignedFindingAdmission,
     bid_request: SignedBidRequest,
     ask: SignedAskResponse,
@@ -532,6 +834,13 @@ struct Web {
 }
 
 fn base_web() -> Web {
+    // Expensive signatures are shared immutably. Each case mutates a private copy.
+    static BASE: std::sync::OnceLock<Web> = std::sync::OnceLock::new();
+    BASE.get_or_init(build_web).clone()
+}
+
+fn build_web() -> Web {
+    let authorities = deployment();
     let issuer = keypair(11);
     let operator = keypair(21);
     let agent = keypair(31);
@@ -539,6 +848,12 @@ fn base_web() -> Web {
     let reservation_signer = keypair(41);
 
     let finding = signed_finding(&issuer, MEDIA_TYPE);
+    let finding_ref = verify_finding(
+        &finding,
+        &authorities.finding_issuer,
+        authorities.keys.as_ref(),
+    )
+    .test_expect("enrolled finding issuer");
     let scope = format!("finding:{}", finding.finding_id);
     let listing = signed_listing(&operator, ISSUED_AT);
     let pricing = signed_pricing(&PricingSpec {
@@ -549,32 +864,26 @@ fn base_web() -> Web {
     });
     let authorization = signed_authorization(&AuthorizationSpec {
         issuer: &issuer,
-        seller: operator.public_key(),
+        seller: operator.public_key().id(),
+        finding_ref,
         finding_id: &finding.finding_id,
         listing_id: LISTING_ID,
         server_id: SERVER_ID,
         tool_name: TOOL_NAME,
     });
-    let market_terms_json = opaque_member("market-terms");
-    let seller_backing_json = opaque_member("seller-backing");
-    let verifier_profile_json = opaque_member("verifier-profile");
-    let verifier_report_json = opaque_member("verifier-report");
+    let schedule = signed_schedule(&keypair(44), 500, true, "USD");
+    schedule
+        .clone()
+        .verify(authorities.keys.as_ref())
+        .test_expect("operator fee schedule");
+    let evidence = evidence(&finding, finding_ref, &authorization, &schedule);
     let admission = signed_admission(
         &venue_signer,
-        &AdmissionSpec {
-            venue: venue_signer.public_key(),
-            venue_id: VENUE_ID,
-            finding_id: &finding.finding_id,
-            listing_id: LISTING_ID,
-            listing_sha256: digest_of(&listing),
-            pricing_hint_sha256: digest_of(&pricing),
-            market_terms_sha256: digest_text(&market_terms_json),
-            seller_backing_sha256: digest_text(&seller_backing_json),
-            seller_authorization_sha256: digest_of(&authorization),
-            verifier_profile_sha256: digest_text(&verifier_profile_json),
-            verifier_report_sha256: digest_text(&verifier_report_json),
-            status_feed_operator_ref: &finding.status_feed_ref,
-        },
+        &authorization,
+        &listing,
+        &pricing,
+        &evidence,
+        &finding.status_feed_ref,
     );
 
     let entry = listing_entry(&listing, &pricing);
@@ -583,6 +892,7 @@ fn base_web() -> Web {
         &operator,
         &agent,
         &reservation_signer,
+        &finding,
         &BidSpec {
             listing_id: LISTING_ID,
             server_id: SERVER_ID,
@@ -593,16 +903,15 @@ fn base_web() -> Web {
     );
 
     Web {
-        venue_key: venue_signer.public_key(),
-        venue_id: VENUE_ID.to_string(),
-        reservation_key: reservation_signer.public_key(),
+        authorities,
+        caller_subject: agent.public_key().id(),
         marker_finding_id: finding.finding_id.clone(),
         marker_listing_id: LISTING_ID.to_string(),
         expected_output_digest: finding.payload_sha256.clone(),
         server_id: SERVER_ID.to_string(),
         tool_name: TOOL_NAME.to_string(),
         arguments: serde_json::json!({ "finding_id": finding.finding_id }),
-        admission_venue: venue_signer.public_key(),
+        admission_venue: venue_signer.public_key().id(),
         admission_venue_id: VENUE_ID.to_string(),
         admission_finding_id: finding.finding_id.clone(),
         admission_listing_id: LISTING_ID.to_string(),
@@ -616,10 +925,7 @@ fn base_web() -> Web {
         listing,
         pricing,
         authorization,
-        market_terms_json,
-        seller_backing_json,
-        verifier_profile_json,
-        verifier_report_json,
+        evidence,
         admission,
         bid_request: handshake.bid_request,
         ask: handshake.ask,
@@ -641,11 +947,11 @@ impl Web {
             listing_envelope_json: canonical_text(&self.listing),
             pricing_hint_envelope_json: canonical_text(&self.pricing),
             venue_admission_envelope_json: canonical_text(&self.admission),
-            market_terms_envelope_json: self.market_terms_json.clone(),
+            market_terms_envelope_json: canonical_text(&self.evidence.terms),
             seller_authorization_envelope_json: canonical_text(&self.authorization),
-            verifier_profile_envelope_json: self.verifier_profile_json.clone(),
-            seller_backing_envelope_json: self.seller_backing_json.clone(),
-            verifier_report_envelope_json: self.verifier_report_json.clone(),
+            verifier_profile_envelope_json: canonical_text(&self.evidence.profile),
+            seller_backing_envelope_json: canonical_text(&self.evidence.backing),
+            verifier_report_envelope_json: canonical_text(&self.evidence.report),
             bid_request_envelope_json: canonical_text(&self.bid_request),
             ask_response_envelope_json: canonical_text(&self.ask),
             accepted_bid_envelope_json: canonical_text(&self.accepted),
@@ -655,29 +961,23 @@ impl Web {
         }
     }
 
-    /// Re-sign the admission so it binds exactly the envelopes this context
-    /// now carries. Cases that must reach a check sitting behind the
-    /// admission's digest bindings call this after swapping a member.
+    /// Re-sign the venue statement after changing a typed original. A
+    /// negative test can bind a modified body without making its signature valid.
     fn rebind_admission(&self, context: &mut FindingPurchaseContext) {
-        let admission = signed_admission(
-            &self.venue_signer,
-            &AdmissionSpec {
-                venue: self.admission_venue.clone(),
-                venue_id: &self.admission_venue_id,
-                finding_id: &self.admission_finding_id,
-                listing_id: &self.admission_listing_id,
-                listing_sha256: digest_text(&context.listing_envelope_json),
-                pricing_hint_sha256: digest_text(&context.pricing_hint_envelope_json),
-                market_terms_sha256: digest_text(&context.market_terms_envelope_json),
-                seller_backing_sha256: digest_text(&context.seller_backing_envelope_json),
-                seller_authorization_sha256: digest_text(
-                    &context.seller_authorization_envelope_json,
-                ),
-                verifier_profile_sha256: digest_text(&context.verifier_profile_envelope_json),
-                verifier_report_sha256: digest_text(&context.verifier_report_envelope_json),
-                status_feed_operator_ref: &self.admission_status_feed_operator_ref,
-            },
-        );
+        let mut body = self.admission.body.clone();
+        body.venue = self.admission_venue;
+        body.venue_id.clone_from(&self.admission_venue_id);
+        body.finding_id.clone_from(&self.admission_finding_id);
+        body.listing_id.clone_from(&self.admission_listing_id);
+        body.capability_scope = format!("finding:{}", body.finding_id);
+        body.status_feed_operator_ref
+            .clone_from(&self.admission_status_feed_operator_ref);
+        body.listing_ref = statement(&self.listing);
+        body.pricing_hint_ref = statement(&self.pricing);
+        body.seller_authorization_ref = statement(&self.authorization);
+        body.admission_id = compute_admission_id(&body).test_expect("recomputed admission id");
+        let admission = SignedFindingAdmission::sign(body, &subject(&self.venue_signer))
+            .test_expect("reissue admission");
         context.venue_admission_envelope_json = canonical_text(&admission);
     }
 
@@ -691,16 +991,13 @@ impl Web {
                 marker_listing_id: &self.marker_listing_id,
                 expected_output_digest: &self.expected_output_digest,
                 context_b64: carrier,
+                caller_subject: self.caller_subject,
                 capability: &self.capability,
                 server_id: &self.server_id,
                 tool_name: &self.tool_name,
                 arguments: &self.arguments,
             },
-            &PurchaseVerificationAuthorities {
-                venue_authority: self.venue_key.clone(),
-                venue_id: self.venue_id.clone(),
-                reservation_authority: self.reservation_key.clone(),
-            },
+            &self.authorities,
         )
     }
 
@@ -717,11 +1014,13 @@ impl Web {
     }
 
     fn reject(&self) -> PurchaseVerificationError {
-        self.verify().test_unwrap_err()
+        self.verify().err().test_expect("purchase must fail closed")
     }
 
     fn reject_context(&self, context: &FindingPurchaseContext) -> PurchaseVerificationError {
-        self.verify_context(context).test_unwrap_err()
+        self.verify_context(context)
+            .err()
+            .test_expect("purchase must fail closed")
     }
 }
 
@@ -740,47 +1039,108 @@ type CapabilityCase = (&'static str, fn(&mut CapabilityToken));
 type ReservationCase = (&'static str, fn(&mut ReservationReceipt));
 
 // ---------------------------------------------------------------------------
-// The accepting case
+// The complete v1 presentation
 // ---------------------------------------------------------------------------
 
 #[test]
 fn a_genuine_purchase_context_verifies_and_reports_its_bindings() {
     let web = base_web();
-    let outcome = web
-        .verify()
-        .test_expect("genuine purchase context verifies");
-
-    assert_eq!(outcome.finding.finding_id, web.finding.finding_id);
-    assert_eq!(outcome.admission.body.listing_id, LISTING_ID);
+    let keys = web.authorities.keys.as_ref();
+    let finding_ref = verify_finding(&web.finding, &web.authorities.finding_issuer, keys)
+        .test_expect("original finding");
+    let admission = web
+        .admission
+        .clone()
+        .verify(keys)
+        .test_expect("venue admission");
+    let admitted = admission.body();
+    assert_eq!(admitted.finding_artifact_ref, finding_ref);
+    assert_eq!(admitted.finding_id, web.finding.finding_id);
+    assert_eq!(admitted.listing_id, LISTING_ID);
     assert_eq!(
-        outcome.seller_authorization.body.seller,
-        web.operator.public_key()
-    );
-    assert_eq!(outcome.reservation_id, RESERVATION_ID);
-    assert_eq!(outcome.reservation_store_key, RESERVATION_STORE_KEY);
-    assert_eq!(outcome.accepted_price, usd(PRICE_UNITS));
-    assert_eq!(outcome.payer_key_hex, web.agent.public_key().to_hex());
-    assert_eq!(web.ask.body.bid_digest, digest_of(&web.bid_request.body));
-    assert_eq!(
-        outcome.bid_request_envelope_sha256,
-        digest_of(&web.bid_request)
-    );
-    assert_ne!(outcome.bid_request_envelope_sha256, web.ask.body.bid_digest);
-    assert_eq!(
-        outcome.accepted_bid_envelope_sha256,
-        digest_of(&web.accepted)
+        admitted.reservation_authority,
+        web.authorities.reservation_authority
     );
     assert_eq!(
-        outcome.venue_admission_envelope_sha256,
-        digest_of(&web.admission)
+        admitted.purchase_authority,
+        web.authorities.purchase_authority
+    );
+    assert_ne!(
+        admitted.reservation_authority.key,
+        admitted.purchase_authority.key
     );
     assert_eq!(
-        outcome.purchase_intent_id,
-        derive_purchase_intent_id(RESERVATION_ID)
+        web.authorization.body.seller,
+        web.operator.public_key().id()
+    );
+    macro_rules! bound {
+        ($artifact:expr, $reference:expr) => {
+            assert_eq!(
+                $artifact
+                    .clone()
+                    .verify(keys)
+                    .test_expect("authenticated constituent")
+                    .body_ref(),
+                $reference
+            );
+        };
+    }
+    bound!(web.listing, admitted.listing_ref);
+    bound!(web.pricing, admitted.pricing_hint_ref);
+    bound!(web.authorization, admitted.seller_authorization_ref);
+    bound!(web.evidence.terms, admitted.terms_ref);
+    bound!(web.evidence.backing, admitted.backing_ref);
+    bound!(web.evidence.profile, admitted.profile_ref);
+    bound!(web.evidence.report, admitted.verifier_report_ref);
+    let bid = web
+        .bid_request
+        .clone()
+        .verify(keys)
+        .test_expect("buyer bid");
+    let ask = web.ask.clone().verify(keys).test_expect("seller ask");
+    let accepted = web
+        .accepted
+        .clone()
+        .verify(keys)
+        .test_expect("buyer acceptance statement");
+    let reservation = web
+        .reservation
+        .clone()
+        .verify(keys)
+        .test_expect("pool reservation");
+    assert_eq!(*bid.signer(), web.caller_subject);
+    assert_eq!(*ask.signer(), web.authorities.seller_capability.issuer);
+    assert_eq!(*accepted.signer(), web.caller_subject);
+    assert_eq!(
+        *reservation.signer(),
+        web.authorities.reservation_authority.key
+    );
+    assert_eq!(ask.body().token_offer.subject, web.caller_subject);
+    assert!(web
+        .capability
+        .verify_signature(&keypair(22).public_key())
+        .test_expect("token original"));
+    assert_eq!(ask.body().bid_digest, bid.body_ref());
+    assert_eq!(accepted.body().bid_digest, bid.body_ref());
+    assert_eq!(accepted.body().quoted_price, usd(PRICE_UNITS));
+    assert_eq!(reservation.body().reserved_amount, usd(PRICE_UNITS));
+    assert_eq!(reservation.body().receipt_id, RESERVATION_ID);
+    assert_eq!(web.context().reservation_store_key, RESERVATION_STORE_KEY);
+    assert_eq!(accepted.body_ref(), statement(&web.accepted));
+    assert_eq!(admission.body_ref(), statement(&web.admission));
+    assert_eq!(
+        derive_purchase_intent_id(&reservation.body().receipt_id),
+        sha256_hex(format!("chio.finding.purchase-intent.v1\0{RESERVATION_ID}").as_bytes())
     );
     assert_eq!(
-        outcome.authoritative_payment_operation_id,
-        derive_payment_operation_id(RESERVATION_ID)
+        derive_payment_operation_id(&reservation.body().receipt_id),
+        sha256_hex(format!("chio.finding.payment-operation.v1\0{RESERVATION_ID}").as_bytes())
+    );
+    // A verified buyer has no implied debit authority. Neither the opaque
+    // ask string nor the signed status pointer supplies the missing evidence.
+    assert_eq!(
+        web.reject(),
+        PurchaseVerificationError::PurchaseEvidenceUnavailable
     );
 }
 
@@ -796,7 +1156,7 @@ fn carrier_decode_and_bound_failures_reject() {
     let carrier = base64_standard(&bytes);
 
     assert_eq!(
-        web.verify_carrier("").test_unwrap_err(),
+        web.verify_carrier("").err().test_expect("invalid carrier"),
         PurchaseVerificationError::Carrier(FindingError::SizeLimitExceeded(
             "purchase_context.encoded"
         )),
@@ -804,26 +1164,31 @@ fn carrier_decode_and_bound_failures_reject() {
     );
     assert_eq!(
         web.verify_carrier(&"A".repeat(PURCHASE_CONTEXT_MAX_ENCODED_BYTES + 1))
-            .test_unwrap_err(),
+            .err()
+            .test_expect("invalid carrier"),
         PurchaseVerificationError::Carrier(FindingError::SizeLimitExceeded(
             "purchase_context.encoded"
         )),
         "the encoded bound is enforced before any decode work"
     );
     assert_eq!(
-        web.verify_carrier("not base64 at all!!").test_unwrap_err(),
+        web.verify_carrier("not base64 at all!!")
+            .err()
+            .test_expect("invalid carrier"),
         PurchaseVerificationError::Carrier(FindingError::InvalidField("purchase_context.encoded"))
     );
     assert_eq!(
         web.verify_carrier(&base64_standard(b"{}"))
-            .test_unwrap_err(),
+            .err()
+            .test_expect("invalid carrier"),
         PurchaseVerificationError::Carrier(FindingError::InvalidField("purchase_context"))
     );
 
     let pretty = serde_json::to_vec_pretty(&context).test_expect("pretty carrier");
     assert_eq!(
         web.verify_carrier(&base64_standard(&pretty))
-            .test_unwrap_err(),
+            .err()
+            .test_expect("invalid carrier"),
         PurchaseVerificationError::Carrier(FindingError::NonCanonicalBytes("purchase_context"))
     );
 
@@ -841,41 +1206,37 @@ fn carrier_decode_and_bound_failures_reject() {
         PurchaseVerificationError::Carrier(FindingError::NonCanonicalBytes("finding_json"))
     );
 
-    // The accepting carrier is unchanged by any of the above.
-    web.verify_carrier(&carrier)
-        .test_expect("the untouched carrier still verifies");
+    assert_eq!(
+        web.verify_carrier(&carrier).err(),
+        Some(PurchaseVerificationError::PurchaseEvidenceUnavailable)
+    );
 }
 
 #[test]
 fn a_member_that_is_not_its_artifact_rejects() {
-    // Each label is the field name the verifier reports for the member it
-    // could not parse. Members behind the admission's digest bindings need
-    // the admission re-bound first so the parse is what actually fails.
-    let rebind: [ContextCase; 3] = [
+    // Strict decoding precedes the signed-body comparison for each original.
+    let direct: [ContextCase; 13] = [
         ("listing", |context| {
-            context.listing_envelope_json = opaque_member("listing");
+            context.listing_envelope_json = opaque_member("listing")
         }),
         ("pricing_hint", |context| {
-            context.pricing_hint_envelope_json = opaque_member("pricing-hint");
+            context.pricing_hint_envelope_json = opaque_member("pricing-hint")
         }),
         ("seller_authorization", |context| {
-            context.seller_authorization_envelope_json = opaque_member("seller-authorization");
+            context.seller_authorization_envelope_json = opaque_member("seller-authorization")
         }),
-    ];
-    for (member, mutate) in rebind {
-        let web = base_web();
-        let mut context = web.context();
-        mutate(&mut context);
-        web.rebind_admission(&mut context);
-        assert!(
-            matches!(web.reject_context(&context),
-            PurchaseVerificationError::MemberInput { member: actual, source }
-            if actual == member && source.code() == "urn:chio:error:attest:signed-json-invalid-shape"),
-            "member {member}"
-        );
-    }
-
-    let direct: [ContextCase; 6] = [
+        ("market_terms", |context| {
+            context.market_terms_envelope_json = opaque_member("market-terms")
+        }),
+        ("seller_backing", |context| {
+            context.seller_backing_envelope_json = opaque_member("seller-backing")
+        }),
+        ("verifier_profile", |context| {
+            context.verifier_profile_envelope_json = opaque_member("verifier-profile")
+        }),
+        ("verifier_report", |context| {
+            context.verifier_report_envelope_json = opaque_member("verifier-report")
+        }),
         ("finding_json", |context| {
             context.finding_json = opaque_member("finding");
         }),
@@ -978,17 +1339,19 @@ fn request_arguments_naming_another_finding_reject() {
 fn a_bid_validly_signed_by_a_key_other_than_the_token_subject_rejects() {
     let mut web = base_web();
     let other = keypair(99);
-    web.bid_request = SignedBidRequest::sign(web.bid_request.body.clone(), &other)
+    web.bid_request = SignedBidRequest::sign(web.bid_request.body.clone(), &subject(&other))
         .test_expect("re-sign bid under another key");
-    assert!(matches!(
-        web.bid_request.verify_signature(&other.public_key()),
-        Ok(true)
-    ));
+    let other_keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, other.public_key())])
+        .test_expect("other enrollment");
+    web.bid_request
+        .clone()
+        .verify(&other_keys)
+        .test_expect("valid alternate signature");
     let mut context = web.context();
     web.rebind_admission(&mut context);
     assert_eq!(
         web.reject_context(&context),
-        PurchaseVerificationError::HandshakeBinding("bid_signer")
+        PurchaseVerificationError::SignerMismatch("bid_request")
     );
 }
 
@@ -1006,7 +1369,7 @@ fn an_admission_outside_the_pinned_venue_authority_rejects() {
     );
 
     let mut web = base_web();
-    web.admission_venue = keypair(9).public_key();
+    web.admission_venue = keypair(9).public_key().id();
     web.venue_signer = keypair(9);
     let mut context = web.context();
     web.rebind_admission(&mut context);
@@ -1075,28 +1438,37 @@ fn every_envelope_the_admission_binds_is_bound_independently() {
                 price_units: PRICE_UNITS + 1,
             }));
         }),
-        ("market_terms", |_web, context| {
-            context.market_terms_envelope_json = opaque_member("market-terms-elsewhere");
+        ("market_terms", |web, context| {
+            let mut body = web.evidence.terms.body.clone();
+            body.claim_window_secs += 1;
+            context.market_terms_envelope_json = canonical_text(&sign_terms(body));
         }),
-        ("seller_backing", |_web, context| {
-            context.seller_backing_envelope_json = opaque_member("seller-backing-elsewhere");
+        ("seller_backing", |web, context| {
+            let mut body = web.evidence.backing.body.clone();
+            body.locked_amount.units += 1;
+            context.seller_backing_envelope_json = canonical_text(&sign_backing(body));
         }),
         ("seller_authorization", |web, context| {
             context.seller_authorization_envelope_json =
                 canonical_text(&signed_authorization(&AuthorizationSpec {
                     issuer: &web.issuer,
-                    seller: web.operator.public_key(),
+                    seller: web.operator.public_key().id(),
+                    finding_ref: web.admission.body.finding_artifact_ref,
                     finding_id: &web.finding.finding_id,
                     listing_id: LISTING_ID,
                     server_id: SERVER_ID,
                     tool_name: "read_finding_v2",
                 }));
         }),
-        ("verifier_profile", |_web, context| {
-            context.verifier_profile_envelope_json = opaque_member("verifier-profile-elsewhere");
+        ("verifier_profile", |web, context| {
+            let mut body = web.evidence.profile.body.clone();
+            body.retention_policy_ref = "retention-v2".into();
+            context.verifier_profile_envelope_json = canonical_text(&sign_profile(body));
         }),
-        ("verifier_report", |_web, context| {
-            context.verifier_report_envelope_json = opaque_member("verifier-report-elsewhere");
+        ("verifier_report", |web, context| {
+            let mut body = web.evidence.report.body.clone();
+            body.evaluation_time += 1;
+            context.verifier_report_envelope_json = canonical_text(&sign_report(body));
         }),
     ];
     for (member, substitute) in substitutions {
@@ -1117,8 +1489,7 @@ fn every_envelope_the_admission_binds_is_bound_independently() {
 
 #[test]
 fn an_unverifiable_envelope_signature_rejects() {
-    // The admission is re-bound to the tampered bytes so the signature
-    // check, not the digest binding, is what refuses.
+    // Re-bind the admission to isolate each signature failure.
     let mut web = base_web();
     web.listing.body.published_at += 1;
     let mut context = web.context();
@@ -1212,9 +1583,11 @@ fn a_seller_authorization_that_fails_its_own_verification_rejects() {
     // An envelope signed by anyone other than its embedded issuer is not
     // an issuer authorization at all.
     let mut web = base_web();
-    web.authorization =
-        SignedFindingSellerAuthorization::sign(web.authorization.body.clone(), &keypair(9))
-            .test_expect("sign authorization with an interloper");
+    web.authorization = SignedFindingSellerAuthorization::sign(
+        web.authorization.body.clone(),
+        &subject(&keypair(9)),
+    )
+    .test_expect("sign authorization with an interloper");
     let mut context = web.context();
     web.rebind_admission(&mut context);
     assert_eq!(
@@ -1233,7 +1606,8 @@ fn a_seller_authorization_that_does_not_cover_this_sale_rejects() {
         ("finding", |web| {
             signed_authorization(&AuthorizationSpec {
                 issuer: &web.issuer,
-                seller: web.operator.public_key(),
+                seller: web.operator.public_key().id(),
+                finding_ref: web.admission.body.finding_artifact_ref,
                 finding_id: &hex64('9'),
                 listing_id: LISTING_ID,
                 server_id: SERVER_ID,
@@ -1243,7 +1617,8 @@ fn a_seller_authorization_that_does_not_cover_this_sale_rejects() {
         ("listing", |web| {
             signed_authorization(&AuthorizationSpec {
                 issuer: &web.issuer,
-                seller: web.operator.public_key(),
+                seller: web.operator.public_key().id(),
+                finding_ref: web.admission.body.finding_artifact_ref,
                 finding_id: &web.finding.finding_id,
                 listing_id: "listing-elsewhere",
                 server_id: SERVER_ID,
@@ -1253,7 +1628,8 @@ fn a_seller_authorization_that_does_not_cover_this_sale_rejects() {
         ("issuer", |web| {
             signed_authorization(&AuthorizationSpec {
                 issuer: &keypair(9),
-                seller: web.operator.public_key(),
+                seller: web.operator.public_key().id(),
+                finding_ref: web.admission.body.finding_artifact_ref,
                 finding_id: &web.finding.finding_id,
                 listing_id: LISTING_ID,
                 server_id: SERVER_ID,
@@ -1263,7 +1639,8 @@ fn a_seller_authorization_that_does_not_cover_this_sale_rejects() {
         ("server", |web| {
             signed_authorization(&AuthorizationSpec {
                 issuer: &web.issuer,
-                seller: web.operator.public_key(),
+                seller: web.operator.public_key().id(),
+                finding_ref: web.admission.body.finding_artifact_ref,
                 finding_id: &web.finding.finding_id,
                 listing_id: LISTING_ID,
                 server_id: "finding-server.elsewhere.example",
@@ -1273,7 +1650,8 @@ fn a_seller_authorization_that_does_not_cover_this_sale_rejects() {
         ("tool", |web| {
             signed_authorization(&AuthorizationSpec {
                 issuer: &web.issuer,
-                seller: web.operator.public_key(),
+                seller: web.operator.public_key().id(),
+                finding_ref: web.admission.body.finding_artifact_ref,
                 finding_id: &web.finding.finding_id,
                 listing_id: LISTING_ID,
                 server_id: SERVER_ID,
@@ -1286,22 +1664,25 @@ fn a_seller_authorization_that_does_not_cover_this_sale_rejects() {
         web.authorization = build(&web);
         let mut context = web.context();
         web.rebind_admission(&mut context);
-        assert_eq!(
-            web.reject_context(&context),
-            PurchaseVerificationError::SellerAuthorizationScope,
-            "surface {surface}"
-        );
+        let expected = if surface == "issuer" {
+            PurchaseVerificationError::SellerAuthorization(FindingError::AuthorityMismatch(
+                "seller_authorization",
+            ))
+        } else {
+            PurchaseVerificationError::SellerAuthorizationScope
+        };
+        assert_eq!(web.reject_context(&context), expected, "surface {surface}");
     }
 }
 
 #[test]
 fn a_token_issuer_no_one_authorized_rejects() {
-    // The ask is minted by the listing operator; an authorization naming a
-    // different seller leaves that issuer unvouched for.
+    // The configured Capability signer has no designation for this other seller.
     let mut web = base_web();
     web.authorization = signed_authorization(&AuthorizationSpec {
         issuer: &web.issuer,
-        seller: keypair(7).public_key(),
+        seller: keypair(7).public_key().id(),
+        finding_ref: web.admission.body.finding_artifact_ref,
         finding_id: &web.finding.finding_id,
         listing_id: LISTING_ID,
         server_id: SERVER_ID,
@@ -1318,8 +1699,14 @@ fn a_token_issuer_no_one_authorized_rejects() {
 #[test]
 fn an_ask_advertising_an_issuer_it_did_not_sign_with_rejects() {
     let mut web = base_web();
-    web.ask = SignedAskResponse::sign(web.ask.body.clone(), &keypair(9))
-        .test_expect("re-sign ask with an interloper");
+    // The outer signer is independently authorized for the seller, but
+    // the token is still signed by the previously designated key.
+    web.authorities.seller_capability.issuer = keypair(23).public_key().id();
+    web.ask = SignedAskResponse::sign(
+        web.ask.body.clone(),
+        &signer(AuthorityRole::Capability, &keypair(23)),
+    )
+    .test_expect("re-sign ask with a different designated issuer");
     assert_eq!(
         web.reject(),
         PurchaseVerificationError::HandshakeBinding("ask_issuer")
@@ -1342,6 +1729,7 @@ fn web_with_requested_scope(tool_name: &str, max_invocations: Option<u32>) -> We
         &web.operator,
         &web.agent,
         &web.reservation_signer,
+        &web.finding,
         &BidSpec {
             listing_id: LISTING_ID,
             server_id: SERVER_ID,
@@ -1360,12 +1748,12 @@ fn web_with_requested_scope(tool_name: &str, max_invocations: Option<u32>) -> We
 
 #[test]
 fn a_bid_that_does_not_cross_bind_the_ask_rejects() {
-    // A validly signed bid whose canonical digest is not the one the ask
-    // quoted.
+    // A different validly signed bid has a different statement reference.
     let mut web = base_web();
     let mut body = web.bid_request.body.clone();
-    body.issued_at += 1;
-    web.bid_request = SignedBidRequest::sign(body, &web.agent).test_expect("re-sign bid request");
+    body.issued_at -= 1;
+    web.bid_request =
+        SignedBidRequest::sign(body, &subject(&web.agent)).test_expect("re-sign bid request");
     assert_eq!(
         web.reject(),
         PurchaseVerificationError::HandshakeBinding("bid_request")
@@ -1376,71 +1764,54 @@ fn a_bid_that_does_not_cross_bind_the_ask_rejects() {
     let web = web_with_requested_scope(TOOL_NAME, Some(2));
     assert_eq!(
         web.reject(),
-        PurchaseVerificationError::HandshakeBinding("bid_request")
+        PurchaseVerificationError::HandshakeBinding("token_grant")
     );
 
     // A bid for a different tool than the reveal request names.
     let web = web_with_requested_scope("read_finding_preview", Some(1));
     assert_eq!(
         web.reject(),
-        PurchaseVerificationError::HandshakeBinding("bid_request")
+        PurchaseVerificationError::HandshakeBinding("token_grant")
     );
 }
 
 #[test]
 fn a_bid_for_another_server_or_listing_rejects() {
-    // The reveal targets a server the bid never asked for. The seller
-    // authorization is reissued for the same target so the scope check
-    // ahead of the bid check still passes.
-    let mut web = base_web();
-    web.server_id = "finding-server.elsewhere.example".to_string();
-    web.authorization = signed_authorization(&AuthorizationSpec {
-        issuer: &web.issuer,
-        seller: web.operator.public_key(),
-        finding_id: &web.finding.finding_id,
-        listing_id: LISTING_ID,
-        server_id: &web.server_id,
-        tool_name: TOOL_NAME,
-    });
-    let mut context = web.context();
-    web.rebind_admission(&mut context);
-    assert_eq!(
-        web.reject_context(&context),
-        PurchaseVerificationError::HandshakeBinding("bid_request")
-    );
-
-    // The marked listing moves and every artifact the verifier compares
-    // against the marker moves with it, leaving the bid alone behind.
-    let mut web = base_web();
-    web.marker_listing_id = "listing-elsewhere".to_string();
-    web.admission_listing_id = "listing-elsewhere".to_string();
-    web.authorization = signed_authorization(&AuthorizationSpec {
-        issuer: &web.issuer,
-        seller: web.operator.public_key(),
-        finding_id: &web.finding.finding_id,
-        listing_id: "listing-elsewhere",
-        server_id: SERVER_ID,
-        tool_name: TOOL_NAME,
-    });
-    web.pricing = signed_pricing(&PricingSpec {
-        operator: &web.operator,
-        listing_id: "listing-elsewhere",
-        capability_scope: &web.scope(),
-        price_units: PRICE_UNITS,
-    });
-    let mut context = web.context();
-    web.rebind_admission(&mut context);
-    assert_eq!(
-        web.reject_context(&context),
-        PurchaseVerificationError::HandshakeBinding("bid_request")
-    );
+    // Re-sign the ask and accepted bid over each changed bid reference.
+    // The disagreement with the actual call is the only broken link.
+    for target in ["server", "listing", "tool", "count"] {
+        let mut web = base_web();
+        let mut bid = web.bid_request.body.clone();
+        match target {
+            "server" => bid.requested_scope.server_id = "finding-server.elsewhere.example".into(),
+            "listing" => bid.listing_id = "listing-elsewhere".into(),
+            "tool" => bid.requested_scope.tool_name = "read_finding_preview".into(),
+            _ => bid.requested_scope.max_invocations = Some(2),
+        }
+        web.bid_request = SignedBidRequest::sign(bid, &subject(&web.agent)).test_expect("bid");
+        let mut ask = web.ask.body.clone();
+        ask.bid_digest = statement(&web.bid_request);
+        web.ask = SignedAskResponse::sign(ask, &signer(AuthorityRole::Capability, &keypair(22)))
+            .test_expect("ask");
+        let mut accepted = web.accepted.body.clone();
+        accepted.bid_digest = statement(&web.bid_request);
+        web.accepted =
+            SignedAcceptedBid::sign(accepted, &subject(&web.agent)).test_expect("accepted bid");
+        assert_eq!(
+            web.reject(),
+            PurchaseVerificationError::HandshakeBinding("bid_request"),
+            "{target}"
+        );
+    }
 }
 
 #[test]
 fn an_accepted_bid_that_does_not_cross_bind_the_ask_rejects() {
     let mutations: [AcceptedBidCase; 8] = [
         ("ask_digest", |body| body.ask_digest = hex64('9')),
-        ("bid_digest", |body| body.bid_digest = hex64('9')),
+        ("bid_digest", |body| {
+            body.bid_digest = base_web().admission.body.listing_ref
+        }),
         ("listing", |body| {
             body.listing_id = "listing-elsewhere".to_string();
         }),
@@ -1452,7 +1823,7 @@ fn an_accepted_bid_that_does_not_cross_bind_the_ask_rejects() {
             body.token_id = "finding-purchase-token-0002".to_string();
         }),
         ("token_subject", |body| {
-            body.token_subject = keypair(9).public_key();
+            body.token_subject = keypair(9).public_key().id();
         }),
         ("token_expiry", |body| body.token_expires_at += 1),
     ];
@@ -1461,22 +1832,23 @@ fn an_accepted_bid_that_does_not_cross_bind_the_ask_rejects() {
         let mut body = web.accepted.body.clone();
         mutate(&mut body);
         web.accepted =
-            SignedAcceptedBid::sign(body, &web.agent).test_expect("re-sign accepted bid");
-        assert_eq!(
-            web.reject(),
-            PurchaseVerificationError::HandshakeBinding("accepted_bid"),
-            "field {field}"
-        );
+            SignedAcceptedBid::sign(body, &subject(&web.agent)).test_expect("re-sign accepted bid");
+        let expected = if field == "ask_digest" {
+            PurchaseVerificationError::ReservationBinding("ask_digest")
+        } else {
+            PurchaseVerificationError::HandshakeBinding("accepted_bid")
+        };
+        assert_eq!(web.reject(), expected, "field {field}");
     }
 
     // The acceptance must come from the token subject, not from anyone
     // else holding the same bytes.
     let mut web = base_web();
-    web.accepted = SignedAcceptedBid::sign(web.accepted.body.clone(), &keypair(9))
+    web.accepted = SignedAcceptedBid::sign(web.accepted.body.clone(), &subject(&keypair(9)))
         .test_expect("re-sign accepted bid with an interloper");
     assert_eq!(
         web.reject(),
-        PurchaseVerificationError::HandshakeBinding("accepted_bid")
+        PurchaseVerificationError::SignerMismatch("accepted_bid")
     );
 }
 
@@ -1492,18 +1864,37 @@ fn a_presented_capability_that_is_not_the_exact_offer_rejects() {
         ("id", |token| {
             token.id = "finding-purchase-token-0002".to_string();
         }),
-        ("issuer", |token| token.issuer = keypair(9).public_key()),
-        ("subject", |token| token.subject = keypair(9).public_key()),
+        ("issuer", |token| {
+            token.issuer = keypair(9).public_key().id()
+        }),
+        ("subject", |token| {
+            token.subject = keypair(9).public_key().id()
+        }),
         ("issued_at", |token| token.issued_at -= 1),
         ("expires_at", |token| token.expires_at += 1),
         ("grant_tool", |token| {
-            token.scope.grants[0].tool_name = "read_finding_preview".to_string();
+            token
+                .scope
+                .grants
+                .first_mut()
+                .test_expect("purchase grant")
+                .tool_name = "read_finding_preview".to_string();
         }),
         ("grant_invocations", |token| {
-            token.scope.grants[0].max_invocations = Some(2);
+            token
+                .scope
+                .grants
+                .first_mut()
+                .test_expect("purchase grant")
+                .max_invocations = Some(2);
         }),
         ("grant_dpop", |token| {
-            token.scope.grants[0].dpop_required = Some(false);
+            token
+                .scope
+                .grants
+                .first_mut()
+                .test_expect("purchase grant")
+                .dpop_required = Some(false);
         }),
     ];
     for (field, mutate) in mutations {
@@ -1537,8 +1928,11 @@ fn a_presented_capability_that_is_not_the_exact_offer_rejects() {
 #[test]
 fn a_reservation_receipt_outside_the_pinned_authority_rejects() {
     let mut web = base_web();
-    web.reservation = SignedReservationReceipt::sign(web.reservation.body.clone(), &keypair(9))
-        .test_expect("re-sign reservation with an interloper");
+    web.reservation = SignedReservationReceipt::sign(
+        web.reservation.body.clone(),
+        &signer(AuthorityRole::FindingPool, &keypair(9)),
+    )
+    .test_expect("re-sign reservation with an interloper");
     assert_eq!(web.reject(), PurchaseVerificationError::ReservationReceipt);
 
     let mut web = base_web();
@@ -1571,12 +1965,97 @@ fn a_reservation_that_does_not_bind_this_purchase_rejects() {
         let mut web = base_web();
         let mut body = web.reservation.body.clone();
         mutate(&mut body);
-        web.reservation = SignedReservationReceipt::sign(body, &web.reservation_signer)
-            .test_expect("re-sign reservation receipt");
+        web.reservation = SignedReservationReceipt::sign(
+            body,
+            &signer(AuthorityRole::FindingPool, &web.reservation_signer),
+        )
+        .test_expect("re-sign reservation receipt");
         assert_eq!(
             web.reject(),
             PurchaseVerificationError::ReservationBinding(member),
             "member {member}"
         );
     }
+}
+
+#[test]
+fn deployment_policies_must_match_the_verified_venue_and_profile() {
+    let mut reservation_epoch = base_web();
+    reservation_epoch
+        .authorities
+        .reservation_authority
+        .key_epoch += 1;
+    assert_eq!(
+        reservation_epoch.reject(),
+        PurchaseVerificationError::PurchaseAuthorityMismatch
+    );
+
+    let mut record_status = base_web();
+    record_status
+        .authorities
+        .purchase_authority
+        .revocation_status_ref = "another-status-source".into();
+    assert_eq!(
+        record_status.reject(),
+        PurchaseVerificationError::PurchaseAuthorityMismatch
+    );
+
+    let mut substituted = base_web();
+    substituted.authorities.reservation_authority.key =
+        substituted.authorities.purchase_authority.key;
+    assert_eq!(
+        substituted.reject(),
+        PurchaseVerificationError::PurchaseAuthorityMismatch
+    );
+
+    // Even agreement between a newly signed venue and local configuration
+    // cannot supersede a different policy in the signed verifier profile.
+    let mut web = base_web();
+    web.authorities.purchase_authority.key_epoch += 1;
+    web.admission.body.purchase_authority = web.authorities.purchase_authority.clone();
+    let mut context = web.context();
+    web.rebind_admission(&mut context);
+    assert_eq!(
+        web.reject_context(&context),
+        PurchaseVerificationError::PurchaseAuthorityMismatch
+    );
+}
+
+#[test]
+fn a_signature_change_cannot_hide_behind_an_unchanged_statement_reference() {
+    let web = base_web();
+    let mut context = web.context();
+    let mut report = web.evidence.report.clone();
+    report.signature = web.evidence.terms.signature.clone();
+    assert_eq!(statement(&report), web.admission.body.verifier_report_ref);
+    context.verifier_report_envelope_json = canonical_text(&report);
+    assert_eq!(
+        web.reject_context(&context),
+        PurchaseVerificationError::EnvelopeSignature("verifier_report")
+    );
+}
+
+#[test]
+fn agreeing_legacy_ask_strings_never_supply_status_or_consent() {
+    let mut web = base_web();
+    let mut accepted = web.accepted.body.clone();
+    let mut reservation = web.reservation.body.clone();
+    accepted.ask_digest = hex64('a');
+    reservation.ask_digest.clone_from(&accepted.ask_digest);
+    web.accepted =
+        SignedAcceptedBid::sign(accepted, &subject(&web.agent)).test_expect("buyer statement");
+    web.reservation = SignedReservationReceipt::sign(
+        reservation,
+        &signer(AuthorityRole::FindingPool, &web.reservation_signer),
+    )
+    .test_expect("reservation");
+    assert_eq!(
+        web.reject(),
+        PurchaseVerificationError::PurchaseEvidenceUnavailable
+    );
+    web.caller_subject = web.operator.public_key().id();
+    assert_eq!(
+        web.reject(),
+        PurchaseVerificationError::HandshakeBinding("buyer")
+    );
 }

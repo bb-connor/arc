@@ -1,9 +1,9 @@
 //! Chio settlement runtime over the official web3 contract family.
 //!
 //! `chio-settle` turns approved Chio capital instructions into real contract
-//! calls, projects on-chain state back into the frozen web3 receipt family, and
-//! exposes the bounded Solana-native settlement model used for Ed25519-first
-//! parity checks.
+//! calls and projects on-chain state back into the frozen web3 receipt family.
+//! The cutover targets ML-DSA-87 Chio signatures and an LM-OTS release on
+//! chain. Chain account signatures stay with the RPC node.
 
 #![forbid(unsafe_code)]
 #![cfg(feature = "web3")]
@@ -22,13 +22,12 @@ mod ops;
 mod outcome_store;
 mod payments;
 mod retry;
-mod solana;
 
 use chio_core::capability::scope::MonetaryAmount;
 use serde::{Deserialize, Serialize};
 
 pub use approval_witness::{
-    verify_governed_approval, ApprovalReplayOutcome, ApprovalReplayStore,
+    verify_governed_approval, ApprovalReplayOutcome, ApprovalReplayStore, ApprovalWitnessPins,
     InMemoryApprovalReplayStore, VerifiedApproval,
 };
 
@@ -82,15 +81,15 @@ pub use finding_enforcement::{
     FindingImpairmentPublishError, FindingImpairmentPublisher,
     FindingImpairmentPublisherConfigError, FindingImpairmentPublisherOperation,
     FindingImpairmentPublisherRequest, FindingImpairmentPublisherResponse,
-    FindingImpairmentQuarantine, FindingOperatorQualification, FindingPenaltyAuthorityPolicy,
-    FindingSettlementObserverEvidence, FindingVaultRejection, PlannedFindingImpairment,
-    PlannedFindingImpairmentReconciliation, ReconciledFindingEnforcement,
-    RemoteFindingBondObservationSource, RemoteFindingBondObservationSourceConfig,
-    RemoteFindingImpairmentPublisher, RemoteFindingImpairmentPublisherConfig,
-    SignedFindingAnchorCheckpointPublication, StoredImpairmentTransaction,
-    VerifiedFindingEnforcement, FINDING_ANCHOR_CHECKPOINT_PUBLICATION_SCHEMA_V1,
-    FINDING_BOND_OBSERVATION_REQUEST_SCHEMA, FINDING_BOND_OBSERVATION_RESPONSE_SCHEMA,
-    FINDING_BOND_OBSERVE_PATH, FINDING_BOND_RECONCILE_PATH, FINDING_ENFORCEMENT_ANCHOR_SCHEMA_V1,
+    FindingImpairmentQuarantine, FindingPenaltyAuthorityPolicy, FindingSettlementObserverEvidence,
+    FindingVaultRejection, PlannedFindingImpairment, PlannedFindingImpairmentReconciliation,
+    ReconciledFindingEnforcement, RemoteFindingBondObservationSource,
+    RemoteFindingBondObservationSourceConfig, RemoteFindingImpairmentPublisher,
+    RemoteFindingImpairmentPublisherConfig, SignedFindingAnchorCheckpointPublication,
+    StoredImpairmentTransaction, VerifiedFindingEnforcement,
+    FINDING_ANCHOR_CHECKPOINT_PUBLICATION_SCHEMA_V1, FINDING_BOND_OBSERVATION_REQUEST_SCHEMA,
+    FINDING_BOND_OBSERVATION_RESPONSE_SCHEMA, FINDING_BOND_OBSERVE_PATH,
+    FINDING_BOND_RECONCILE_PATH, FINDING_ENFORCEMENT_ANCHOR_SCHEMA_V1,
     FINDING_ENFORCEMENT_ANCHOR_TOOL_NAME, FINDING_ENFORCEMENT_ANCHOR_TOOL_SERVER,
     FINDING_IMPAIRMENT_DISPATCH_PATH, FINDING_IMPAIRMENT_OBSERVE_PATH,
     FINDING_IMPAIRMENT_PUBLISHER_REQUEST_SCHEMA, FINDING_IMPAIRMENT_PUBLISHER_RESPONSE_SCHEMA,
@@ -130,11 +129,6 @@ pub use retry::{
     classify_attempt, DeadLetterRecord, RetryDecision, RetryPolicy, RetryPolicyError,
     DEFAULT_BACKOFF_CAP_MS, DEFAULT_BACKOFF_MULTIPLIER, DEFAULT_INITIAL_BACKOFF_MS,
     DEFAULT_MAX_RETRIES, SETTLE_DEAD_LETTER_SCHEMA,
-};
-pub use solana::{
-    compare_commitments, prepare_solana_settlement, verify_solana_binding_and_receipt,
-    CommitmentConsistencyReport, PreparedSolanaSettlement, SolanaSettlementConfig,
-    SolanaSettlementRequest, SOLANA_ED25519_PROGRAM_ID,
 };
 
 pub const SETTLEMENT_COMPLETION_FLOW_ROW_ID_PREFIX: &str = "economic-completion-flow:";
@@ -216,6 +210,9 @@ pub enum SettlementError {
 
     #[error("verification error: {0}")]
     Verification(String),
+
+    #[error("finding allocation hold evidence is unavailable")]
+    FindingAllocationHoldUnavailable,
 }
 
 impl SettlementError {

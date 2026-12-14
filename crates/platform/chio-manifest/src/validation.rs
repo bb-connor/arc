@@ -9,9 +9,8 @@ use crate::{
 
 /// Validate that a manifest is structurally well-formed.
 ///
-/// This does not authenticate signer material. Use [`crate::sign_manifest`] or
-/// [`crate::verify_manifest`] when the embedded public key must be parsed and
-/// matched against a signer.
+/// This checks structure only. Use [`crate::sign_manifest`] or
+/// [`crate::verify_manifest`] to bind the signer ID to a key.
 pub fn validate_manifest(manifest: &ToolManifest) -> Result<(), ManifestError> {
     if manifest.schema != TOOL_MANIFEST_SCHEMA {
         return Err(ManifestError::UnsupportedSchema(manifest.schema.clone()));
@@ -24,13 +23,28 @@ pub fn validate_manifest(manifest: &ToolManifest) -> Result<(), ManifestError> {
 }
 
 fn validate_manifest_identity(manifest: &ToolManifest) -> Result<(), ManifestError> {
-    validate_manifest_text_field("server_id", &manifest.server_id)?;
-    validate_manifest_text_field("name", &manifest.name)?;
-    validate_manifest_text_field("version", &manifest.version)?;
+    validate_manifest_text_field("server_id", &manifest.server_id, 256)?;
+    validate_manifest_text_field("name", &manifest.name, 256)?;
+    validate_manifest_text_field("version", &manifest.version, 64)?;
+    if manifest
+        .description
+        .as_ref()
+        .is_some_and(|text| text.is_empty() || text.chars().count() > 4096)
+    {
+        return Err(ManifestError::InvalidManifestField("description"));
+    }
     Ok(())
 }
 
-fn validate_manifest_text_field(field: &'static str, value: &str) -> Result<(), ManifestError> {
+// JSON Schema length limits count Unicode scalar values.
+fn validate_manifest_text_field(
+    field: &'static str,
+    value: &str,
+    max_chars: usize,
+) -> Result<(), ManifestError> {
+    if value.chars().count() > max_chars {
+        return Err(ManifestError::InvalidManifestField(field));
+    }
     validate_text_value(field, value)
 }
 
@@ -46,6 +60,9 @@ fn validate_tools(tools: &[ToolDefinition]) -> Result<(), ManifestError> {
     if tools.is_empty() {
         return Err(ManifestError::EmptyManifest);
     }
+    if tools.len() > 512 {
+        return Err(ManifestError::InvalidManifestField("tools"));
+    }
 
     let mut seen = HashSet::new();
     for tool in tools {
@@ -59,12 +76,16 @@ fn validate_tools(tools: &[ToolDefinition]) -> Result<(), ManifestError> {
 }
 
 fn validate_tool(tool: &ToolDefinition) -> Result<(), ManifestError> {
-    if tool.name.trim().is_empty()
+    if tool.name.chars().count() > 256
+        || tool.name.trim().is_empty()
         || tool.name.trim() != tool.name
         || tool.name.chars().any(char::is_control)
         || crate::ServerTool::from_anthropic_wire_name(&tool.name).is_some()
     {
         return Err(ManifestError::InvalidToolName(tool.name.clone()));
+    }
+    if tool.description.chars().count() > 4096 {
+        return Err(ManifestError::InvalidManifestField("tools.description"));
     }
     if !tool.input_schema.is_object() {
         return Err(ManifestError::InvalidInputSchema(tool.name.clone()));
@@ -175,6 +196,28 @@ fn validate_required_permissions(
         return Ok(());
     };
 
+    for (field, count) in [
+        (
+            "required_permissions.read_paths",
+            permissions.read_paths.as_ref().map(Vec::len),
+        ),
+        (
+            "required_permissions.write_paths",
+            permissions.write_paths.as_ref().map(Vec::len),
+        ),
+        (
+            "required_permissions.network_destinations",
+            permissions.network_destinations.as_ref().map(Vec::len),
+        ),
+        (
+            "required_permissions.environment_variables",
+            permissions.environment_variables.as_ref().map(Vec::len),
+        ),
+    ] {
+        if count.is_some_and(|len| len > 256) {
+            return Err(ManifestError::InvalidManifestField(field));
+        }
+    }
     validate_path_permission_values(
         "required_permissions.read_paths",
         permissions.read_paths.as_deref(),
@@ -204,6 +247,9 @@ fn validate_path_permission_values(
 
     let mut seen = HashSet::new();
     for value in values {
+        if value.chars().count() > 4096 {
+            return Err(ManifestError::InvalidManifestField(field));
+        }
         let path = std::path::Path::new(value);
         let components_are_canonical = value.strip_prefix('/').is_some_and(|suffix| {
             !suffix.is_empty()

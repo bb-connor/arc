@@ -354,7 +354,7 @@ fn validate_cage_registry_binding<'a>(
     if compiled.admitted().manifest_digest() != manifest_digest
         || compiled.plan().manifest_digest != manifest_digest
         || compiled.profile().manifest_digest != manifest_digest
-        || compiled.admitted().signed_manifest_digest() != authorization.signed_manifest_digest()
+        || compiled.admitted().signer() != authorization.signer()
         || compiled.admitted().registry_digest() != authorization.registry_digest()
         || compiled.admitted().cage_authorization_digest() != authorization_digest
         || compiled.profile().cage_authorization_digest != authorization_digest
@@ -501,7 +501,12 @@ mod cage_launch_tests {
         flow: Option<chio_manifest::ToolFlowDeclaration>,
     ) -> chio_manifest::VerifiedManifestRegistry {
         let server_id = "flow-cage";
-        let signer = chio_core::Keypair::from_seed(&[73; 32]);
+        let keypair = chio_core::Keypair::from_seed(&[73; 32]);
+        let pin = keypair.public_key();
+        let signer = chio_core::RoleSigner::new(
+            chio_core::AuthorityRole::Manifest,
+            std::sync::Arc::new(keypair),
+        );
         let manifest = chio_manifest::ToolManifest {
             schema: chio_manifest::TOOL_MANIFEST_SCHEMA.to_string(),
             server_id: server_id.to_string(),
@@ -531,7 +536,7 @@ mod cage_launch_tests {
                 environment_variables: None,
                 native_syscall_profile: chio_manifest::NativeSyscallProfile::NativeMinimalV1,
             }),
-            public_key: signer.public_key().to_hex(),
+            signer: pin.id(),
         };
         let signed = chio_manifest::sign_manifest(&manifest, &signer)
             .test_expect("sign manifest authorization");
@@ -539,7 +544,8 @@ mod cage_launch_tests {
         registry
             .register_public_only(
                 signed,
-                &signer.public_key(),
+                server_id,
+                &pin,
                 chio_manifest::RuntimeToolTopology::local(),
             )
             .test_expect("register manifest authorization");
@@ -618,10 +624,16 @@ for line in sys.stdin:
 
     #[test]
     fn cage_launch_contract_requires_registry_authorized_local_topology() {
+        let server_id = "flow-cage";
         let keypair = chio_core::Keypair::from_seed(&[73; 32]);
+        let pin = keypair.public_key();
+        let signer = chio_core::RoleSigner::new(
+            chio_core::AuthorityRole::Manifest,
+            std::sync::Arc::new(keypair),
+        );
         let manifest = chio_manifest::ToolManifest {
             schema: chio_manifest::TOOL_MANIFEST_SCHEMA.to_string(),
-            server_id: "flow-cage".to_string(),
+            server_id: server_id.to_string(),
             name: "Flow cage".to_string(),
             description: None,
             version: "1".to_string(),
@@ -648,15 +660,16 @@ for line in sys.stdin:
                 environment_variables: None,
                 native_syscall_profile: chio_manifest::NativeSyscallProfile::NativeMinimalV1,
             }),
-            public_key: keypair.public_key().to_hex(),
+            signer: pin.id(),
         };
-        let signed = chio_manifest::sign_manifest(&manifest, &keypair).test_expect("sign manifest");
+        let signed = chio_manifest::sign_manifest(&manifest, &signer).test_expect("sign manifest");
 
         let mut remote_registry = chio_manifest::VerifiedManifestRegistry::default();
         remote_registry
             .register_public_only(
                 signed.clone(),
-                &keypair.public_key(),
+                server_id,
+                &pin,
                 chio_manifest::RuntimeToolTopology::remote(),
             )
             .test_expect("register remote manifest");
@@ -668,7 +681,8 @@ for line in sys.stdin:
         local_registry
             .register_public_only(
                 signed,
-                &keypair.public_key(),
+                server_id,
+                &pin,
                 chio_manifest::RuntimeToolTopology::local(),
             )
             .test_expect("register local manifest");

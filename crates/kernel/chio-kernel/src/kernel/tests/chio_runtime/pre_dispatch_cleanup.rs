@@ -1,4 +1,8 @@
 use super::*;
+use crate::kernel::tests::drop_guard_proptest::{
+    issue_drop_capability, verify_drop_capability, verify_drop_request,
+};
+use crate::kernel::tests::support_monetary::make_sibling_sum_monetary_fixture_with_snapshot;
 
 #[test]
 fn chio_runtime_admission_releases_reservations_on_pre_dispatch_budget_denial(
@@ -17,7 +21,7 @@ fn chio_runtime_admission_releases_reservations_on_pre_dispatch_budget_denial(
         capability: child_a,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: child_a_kp.public_key().to_hex(),
+        agent_id: child_a_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -53,7 +57,7 @@ fn chio_runtime_admission_releases_reservations_on_pre_dispatch_budget_denial(
         capability: child_b,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: child_b_kp.public_key().to_hex(),
+        agent_id: child_b_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -113,7 +117,7 @@ fn chio_runtime_release_failure_does_not_mask_pre_dispatch_budget_denial(
         capability: child_a,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: child_a_kp.public_key().to_hex(),
+        agent_id: child_a_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -148,7 +152,7 @@ fn chio_runtime_release_failure_does_not_mask_pre_dispatch_budget_denial(
         capability: child_b,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: child_b_kp.public_key().to_hex(),
+        agent_id: child_b_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -450,17 +454,25 @@ fn exhausted_grant_receipt_retains_failed_runtime_release_evidence(
     Ok(())
 }
 
+fn cleanup_kernel_with_receipt_pin() -> Result<(ChioKernel, PublicKey), Box<dyn std::error::Error>>
+{
+    let config = make_config();
+    let receipt_pin = config
+        .authorities
+        .slot_keys()
+        .find_map(|(role, key)| {
+            (role == chio_core_types::crypto::AuthorityRole::Receipt).then(|| key.clone())
+        })
+        .ok_or("missing cleanup fixture Receipt key")?;
+    Ok((make_kernel(config), receipt_pin))
+}
+
 #[test]
-fn drop_guard_reverse_failure_records_cleanup_fault() {
-    let mut kernel = make_kernel(make_config());
+fn drop_guard_reverse_failure_records_cleanup_fault() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut kernel, receipt_pin) = cleanup_kernel_with_receipt_pin()?;
     kernel.set_budget_store(Box::new(ReverseFailingBudgetStore::new()));
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
     let request = make_request_with_arguments(
         "req-drop-reverse-failure",
         &cap,
@@ -468,20 +480,24 @@ fn drop_guard_reverse_failure_records_cleanup_fault() {
         "srv-chio-runtime",
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
+    let (authority, verified) = verify_drop_request(&kernel, &snapshot, &request, &agent_kp)?;
     authorize_fabricated_drop_hold(&kernel, &cap.id).unwrap();
     let mutation = PreExecutionBudgetMutation::Charge(make_fabricated_drop_charge());
 
     drop(PostAdmissionDropGuard::new(
         &kernel,
         &request,
-        &cap,
-        Some(0),
+        (authority, &verified),
+        0usize,
         &mutation,
         None,
         PostAdmissionReceiptContext {
+            session_id: None,
+            security_context: None,
+            operation: None,
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         false,
     ));
@@ -498,9 +514,8 @@ fn drop_guard_reverse_failure_records_cleanup_fault() {
         chio_core::receipt::kinds::ReceiptKind::TraceObservation
     );
     assert!(receipt.decision.is_none());
-    assert!(receipt
-        .verify_integrity_embedded_key()
-        .expect("observation signature"));
+    assert!(receipt.verify_signature(&receipt_pin)?);
+    assert_eq!(receipt.subject, Some(agent_kp.public_key().id()));
     let metadata = receipt
         .metadata
         .as_ref()
@@ -523,6 +538,248 @@ fn drop_guard_reverse_failure_records_cleanup_fault() {
             })),
         "cleanup fault receipt must identify the failed monetary hold"
     );
+    Ok(())
+}
+
+fn drop_after_regex_grant_reverse_failure(
+    kernel: &mut ChioKernel,
+    subject: &Keypair,
+    selected_index: usize,
+    intent: Option<GovernedTransactionIntent>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    kernel.set_budget_store(Box::new(ReverseFailingBudgetStore::new()));
+    let grant = |pattern: &str| {
+        let mut grant =
+            make_monetary_grant("srv-chio-runtime", "destructive_update", 100, 1_000, "USD");
+        grant
+            .constraints
+            .push(Constraint::RegexMatch(pattern.into()));
+        grant
+    };
+    let scope = make_scope(vec![
+        grant("^vendor-ledger-[0-9]+$"),
+        grant("^internal-ledger-[0-9]+$"),
+    ]);
+    set_capability_trust_root_for_scope(kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let cap = kernel.issue_capability(&subject.public_key(), scope, 300)?;
+    let mut request = make_request_with_arguments(
+        "req-regex-drop-reverse-failure",
+        &cap,
+        "destructive_update",
+        "srv-chio-runtime",
+        serde_json::json!({"record": "vendor-ledger-7"}),
+    );
+
+    request.governed_intent = intent;
+    // Full verification and native matching select only grant zero. The
+    // control supplies a different in-range index without changing the token.
+    let (authority, verified) = verify_drop_request(kernel, &snapshot, &request, subject)?;
+    let selected = verified
+        .scope()
+        .grants
+        .get(selected_index)
+        .ok_or("missing signed grant")?;
+    assert!(matches!(
+        selected.constraints.as_slice(),
+        [Constraint::RegexMatch(_)]
+    ));
+    let validated_governed_admission = match kernel.validate_governed_transaction_pure(
+        &request,
+        &request.capability,
+        verified
+            .scope()
+            .grants
+            .first()
+            .ok_or("missing original grant")?,
+        crate::kernel::GovernedValidationContext {
+            snapshot: &snapshot,
+            parent_context: None,
+            now: kernel.read_authority_time()?.as_secs(),
+        },
+    ) {
+        Ok(admission) => admission,
+        Err(error) => {
+            assert!(kernel
+                .with_budget_store(|store| Ok(store.get_usage(&cap.id, 0)?))?
+                .is_none());
+            return Err(error.into());
+        }
+    };
+    assert_eq!(
+        validated_governed_admission.is_some(),
+        request.governed_intent.is_some()
+    );
+    authorize_fabricated_drop_hold(kernel, &cap.id)?;
+    let mutation = PreExecutionBudgetMutation::Charge(make_fabricated_drop_charge());
+    drop(PostAdmissionDropGuard::new(
+        kernel,
+        &request,
+        (authority, &verified),
+        selected_index,
+        &mutation,
+        None,
+        PostAdmissionReceiptContext {
+            session_id: None,
+            security_context: None,
+            operation: None,
+            extra_metadata: None,
+            pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
+            validated_governed_admission,
+        },
+        false,
+    ));
+
+    // A refused observation must not be mistaken for successful cleanup.
+    let usage = kernel
+        .with_budget_store(|store| Ok(store.get_usage(&cap.id, 0)?))?
+        .ok_or("missing admitted exposure")?;
+    assert_eq!(usage.total_cost_exposed, 5);
+    assert_eq!(usage.total_cost_realized_spend, 0);
+    Ok(())
+}
+
+fn cleanup_governed_intent(id: &str) -> GovernedTransactionIntent {
+    make_governed_intent(
+        id,
+        "srv-chio-runtime",
+        "destructive_update",
+        "update the vendor ledger",
+        100,
+        "USD",
+    )
+}
+
+#[test]
+fn empty_governed_intent_is_denied_before_cleanup_can_be_armed(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut kernel, _) = cleanup_kernel_with_receipt_pin()?;
+    let subject = make_keypair();
+    let error = drop_after_regex_grant_reverse_failure(
+        &mut kernel,
+        &subject,
+        0,
+        Some(cleanup_governed_intent("")),
+    )
+    .expect_err("an empty intent ID must fail at governed admission");
+    assert!(matches!(
+        error.downcast_ref::<KernelError>(),
+        Some(KernelError::GovernedTransactionDenied(reason))
+            if reason == "governed transaction intent ID must not be empty"
+    ));
+    assert_eq!(kernel.receipt_log().len(), 0);
+    Ok(())
+}
+
+#[test]
+fn failed_unwind_keeps_the_verified_intent_hash_without_economic_authority(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut kernel, receipt_pin) = cleanup_kernel_with_receipt_pin()?;
+    let subject = make_keypair();
+    let intent = cleanup_governed_intent("vendor-update-17");
+    let expected_hash = intent.binding_hash()?;
+    assert!(intent.max_amount.is_some());
+    drop_after_regex_grant_reverse_failure(&mut kernel, &subject, 0, Some(intent))?;
+
+    let log = kernel.receipt_log();
+    assert_eq!(log.len(), 1);
+    let receipt = log.get(0).ok_or("missing governed cleanup observation")?;
+    assert!(receipt.verify_signature_for_subject(&receipt_pin, &subject.public_key().id())?);
+    assert!(receipt.decision.is_none());
+    assert_eq!(
+        receipt.receipt_kind,
+        chio_core::receipt::kinds::ReceiptKind::TraceObservation
+    );
+    let provenance = receipt
+        .governed_transaction_metadata()
+        .ok_or("missing verified intent")?;
+    assert_eq!(provenance.intent_id, "vendor-update-17");
+    assert_eq!(provenance.intent_hash, expected_hash);
+    assert!(provenance.max_amount.is_none());
+    assert!(provenance.approval.is_none());
+    assert!(provenance.economic_authorization.is_none());
+    assert_eq!(
+        receipt
+            .metadata
+            .as_ref()
+            .and_then(|m| m.pointer("/chio_runtime/pre_dispatch_cleanup_faults/0/step"))
+            .and_then(serde_json::Value::as_str),
+        Some("monetary_unwind")
+    );
+    Ok(())
+}
+
+#[test]
+fn drop_guard_records_verified_regex_grant_cleanup_fault() -> Result<(), Box<dyn std::error::Error>>
+{
+    use chio_core::receipt::kinds::{
+        BoundaryClass, ObservationOutcome, ReceiptKind, ToolOrigin, TrustLevel,
+    };
+
+    let (mut kernel, receipt_pin) = cleanup_kernel_with_receipt_pin()?;
+    let subject = make_keypair();
+    drop_after_regex_grant_reverse_failure(&mut kernel, &subject, 0, None)?;
+
+    let log = kernel.receipt_log();
+    assert_eq!(log.len(), 1);
+    let receipt = log.get(0).ok_or("missing regex cleanup observation")?;
+    assert_eq!(receipt.signer, receipt_pin.id());
+    assert!(receipt.verify_signature_for_subject(&receipt_pin, &subject.public_key().id())?);
+    assert!(receipt.decision.is_none());
+    assert_eq!(receipt.receipt_kind, ReceiptKind::TraceObservation);
+    assert_eq!(receipt.boundary_class, BoundaryClass::DetectOnly);
+    assert_eq!(
+        receipt.observation_outcome,
+        Some(ObservationOutcome::Observed)
+    );
+    assert_eq!(receipt.tool_origin, ToolOrigin::ChioInternal);
+    assert_eq!(receipt.trust_level, TrustLevel::Verified);
+    assert_eq!(
+        receipt.action.parameters,
+        serde_json::json!({"record": "vendor-ledger-7"})
+    );
+    let metadata = receipt
+        .metadata
+        .as_ref()
+        .ok_or("missing cleanup metadata")?;
+    assert_eq!(
+        metadata
+            .pointer("/attribution/grant_index")
+            .and_then(serde_json::Value::as_u64),
+        Some(0)
+    );
+    assert_eq!(
+        metadata
+            .pointer("/chio_runtime/pre_dispatch_cleanup_failed")
+            .and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    let fault = metadata
+        .pointer("/chio_runtime/pre_dispatch_cleanup_faults/0")
+        .ok_or("missing reversal fault")?;
+    assert_eq!(
+        fault.get("step").and_then(serde_json::Value::as_str),
+        Some("monetary_unwind")
+    );
+    assert_eq!(
+        fault.get("hold_ids"),
+        Some(&serde_json::json!(["hold-drop-guard-tests"]))
+    );
+    Ok(())
+}
+
+#[test]
+fn drop_guard_refuses_cleanup_for_nonmatching_signed_regex_grant(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut kernel, _) = cleanup_kernel_with_receipt_pin()?;
+    let subject = make_keypair();
+    drop_after_regex_grant_reverse_failure(&mut kernel, &subject, 1, None)?;
+    assert_eq!(
+        kernel.receipt_log().len(),
+        0,
+        "an in-range grant for other arguments cannot authorize this observation"
+    );
+    Ok(())
 }
 
 #[test]
@@ -540,12 +797,7 @@ fn drop_pre_dispatch_releases_reservations_no_receipt() -> Result<(), Box<dyn st
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
     let request = make_request_with_arguments(
         "req-chio-runtime-pre-dispatch-dropped",
         &cap,
@@ -553,6 +805,7 @@ fn drop_pre_dispatch_releases_reservations_no_receipt() -> Result<(), Box<dyn st
         "srv-chio-runtime",
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
+    let (authority, verified) = verify_drop_request(&kernel, &snapshot, &request, &agent_kp)?;
     let metadata = serde_json::json!({
         "chio_runtime": {
             "admission_id": "adm-pre-dispatch-dropped",
@@ -569,14 +822,17 @@ fn drop_pre_dispatch_releases_reservations_no_receipt() -> Result<(), Box<dyn st
     drop(PostAdmissionDropGuard::new(
         &kernel,
         &request,
-        &cap,
-        Some(0),
+        (authority, &verified),
+        0usize,
         &mutation,
         None,
         PostAdmissionReceiptContext {
+            session_id: None,
+            security_context: None,
+            operation: None,
             extra_metadata: Some(metadata),
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -613,12 +869,7 @@ fn drop_pre_dispatch_monetary_unwinds_without_receipt() -> Result<(), Box<dyn st
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
     let request = make_request_with_arguments(
         "req-chio-runtime-monetary-pre-dispatch-drop",
         &cap,
@@ -626,6 +877,7 @@ fn drop_pre_dispatch_monetary_unwinds_without_receipt() -> Result<(), Box<dyn st
         "srv-chio-runtime",
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
+    let (authority, verified) = verify_drop_request(&kernel, &snapshot, &request, &agent_kp)?;
     let metadata = serde_json::json!({
         "chio_runtime": {
             "admission_id": "adm-monetary-pre-dispatch-drop",
@@ -648,14 +900,17 @@ fn drop_pre_dispatch_monetary_unwinds_without_receipt() -> Result<(), Box<dyn st
     drop(PostAdmissionDropGuard::new(
         &kernel,
         &request,
-        &cap,
-        Some(0),
+        (authority, &verified),
+        0usize,
         &mutation,
         Some(&authorization),
         PostAdmissionReceiptContext {
+            session_id: None,
+            security_context: None,
+            operation: None,
             extra_metadata: Some(metadata),
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -685,12 +940,7 @@ fn drop_pre_dispatch_reverses_invocation_budget() -> Result<(), Box<dyn std::err
     // a never-dispatched call does not permanently consume the slot.
     let kernel = make_kernel(make_config());
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
     let request = make_request_with_arguments(
         "req-chio-runtime-pre-dispatch-invocation",
         &cap,
@@ -698,6 +948,7 @@ fn drop_pre_dispatch_reverses_invocation_budget() -> Result<(), Box<dyn std::err
         "srv-chio-runtime",
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
+    let (authority, verified) = verify_drop_request(&kernel, &snapshot, &request, &agent_kp)?;
 
     // Model admission consuming the single invocation slot for grant 0.
     let admitted =
@@ -711,14 +962,17 @@ fn drop_pre_dispatch_reverses_invocation_budget() -> Result<(), Box<dyn std::err
     drop(PostAdmissionDropGuard::new(
         &kernel,
         &request,
-        &cap,
-        Some(0),
+        (authority, &verified),
+        0usize,
         &mutation,
         None,
         PostAdmissionReceiptContext {
+            session_id: None,
+            security_context: None,
+            operation: None,
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -743,20 +997,16 @@ fn drop_pre_dispatch_releases_admitted_child_budget() -> Result<(), Box<dyn std:
     // A delegated capability admitted its share of the parent budget at admission.
     // A future dropped BEFORE dispatch must release that share or the child's claim
     // is permanently recorded.
+    let (fixture, snapshot) =
+        make_sibling_sum_monetary_fixture_with_snapshot("chio-runtime-pre-dispatch-child-budget");
     let SiblingSumMonetaryFixture {
         kernel,
         child_a,
         child_b,
+        child_a_kp,
+        child_b_kp,
         path: _path,
-        ..
-    } = make_sibling_sum_monetary_fixture("chio-runtime-pre-dispatch-child-budget");
-
-    // Admit child_a's share. In the fixture (parent share 5000 bps, each child
-    // 4000 bps) child_a alone fits but child_a + child_b does not.
-    kernel
-        .admit_capability_budget(&child_a)
-        .map_err(std::io::Error::other)?;
-
+    } = fixture;
     let request = make_request_with_arguments(
         "req-chio-runtime-pre-dispatch-child-budget",
         &child_a,
@@ -764,18 +1014,30 @@ fn drop_pre_dispatch_releases_admitted_child_budget() -> Result<(), Box<dyn std:
         "cost-srv",
         serde_json::json!({}),
     );
+    let (authority, verified) = verify_drop_request(&kernel, &snapshot, &request, &child_a_kp)?;
+    let _verified_sibling = verify_drop_capability(&kernel, &snapshot, &child_b, &child_b_kp)?;
+
+    // Admit child_a's share. In the fixture (parent share 5000 bps, each child
+    // 4000 bps) child_a alone fits but child_a + child_b does not.
+    kernel
+        .admit_capability_budget(&child_a)
+        .map_err(std::io::Error::other)?;
+
     let mutation = PreExecutionBudgetMutation::None;
     drop(PostAdmissionDropGuard::new(
         &kernel,
         &request,
-        &child_a,
-        Some(0),
+        (authority, &verified),
+        0usize,
         &mutation,
         None,
         PostAdmissionReceiptContext {
+            session_id: None,
+            security_context: None,
+            operation: None,
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         // Genuinely-new admission (child_a inserted above): the drop MUST
         // release it, so child_b can admit. Verifies no under-release leak.
@@ -807,13 +1069,26 @@ fn drop_pre_dispatch_overlapping_readmit_keeps_sibling_denied(
     // (holders 2 -> 1); it must NOT free the edge the first evaluation still holds,
     // so an oversubscribing sibling child_b stays DENIED. A non-refcounted release
     // would free child_a's only edge and wrongly admit child_b.
+    let (fixture, snapshot) = make_sibling_sum_monetary_fixture_with_snapshot(
+        "chio-runtime-pre-dispatch-overlapping-readmit",
+    );
     let SiblingSumMonetaryFixture {
         kernel,
         child_a,
         child_b,
+        child_a_kp,
+        child_b_kp,
         path: _path,
-        ..
-    } = make_sibling_sum_monetary_fixture("chio-runtime-pre-dispatch-overlapping-readmit");
+    } = fixture;
+    let request = make_request_with_arguments(
+        "req-chio-runtime-pre-dispatch-overlapping-readmit",
+        &child_a,
+        "compute",
+        "cost-srv",
+        serde_json::json!({}),
+    );
+    let (authority, verified) = verify_drop_request(&kernel, &snapshot, &request, &child_a_kp)?;
+    let _verified_sibling = verify_drop_capability(&kernel, &snapshot, &child_b, &child_b_kp)?;
 
     // Earlier evaluation: fresh admission of child_a (4000 of 5000 bps).
     let first = kernel
@@ -831,13 +1106,6 @@ fn drop_pre_dispatch_overlapping_readmit_keeps_sibling_denied(
         "an idempotent re-admit of child_a must also acquire a lease (holders 2)"
     );
 
-    let request = make_request_with_arguments(
-        "req-chio-runtime-pre-dispatch-overlapping-readmit",
-        &child_a,
-        "compute",
-        "cost-srv",
-        serde_json::json!({}),
-    );
     let mutation = PreExecutionBudgetMutation::None;
     // The second evaluation's future is dropped before dispatch. It acquired a
     // lease, so the refcounted release drops ONE holder (holders 2 -> 1) and
@@ -845,14 +1113,17 @@ fn drop_pre_dispatch_overlapping_readmit_keeps_sibling_denied(
     drop(PostAdmissionDropGuard::new(
         &kernel,
         &request,
-        &child_a,
-        Some(0),
+        (authority, &verified),
+        0usize,
         &mutation,
         None,
         PostAdmissionReceiptContext {
+            session_id: None,
+            security_context: None,
+            operation: None,
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -878,7 +1149,7 @@ fn drop_pre_dispatch_records_receipt_on_cleanup_fault() -> Result<(), Box<dyn st
     // When a pre-dispatch cleanup step FAILS, the drop must record a signed receipt
     // documenting the fault so a stuck hold/reservation lands on the append-only
     // log rather than being silently burned.
-    let mut kernel = make_kernel(make_config());
+    let (mut kernel, receipt_pin) = cleanup_kernel_with_receipt_pin()?;
     let admission_calls = std::sync::Arc::new(AtomicU64::new(0));
     let releases = std::sync::Arc::new(AtomicU64::new(0));
     kernel.set_runtime_admission_hook(std::sync::Arc::new(FailingReleaseRuntimeAdmissionHook {
@@ -890,12 +1161,7 @@ fn drop_pre_dispatch_records_receipt_on_cleanup_fault() -> Result<(), Box<dyn st
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
     let request = make_request_with_arguments(
         "req-chio-runtime-pre-dispatch-cleanup-fault",
         &cap,
@@ -903,6 +1169,7 @@ fn drop_pre_dispatch_records_receipt_on_cleanup_fault() -> Result<(), Box<dyn st
         "srv-chio-runtime",
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
+    let (authority, verified) = verify_drop_request(&kernel, &snapshot, &request, &agent_kp)?;
     let metadata = serde_json::json!({
         "chio_runtime": {
             "admission_id": "adm-pre-dispatch-cleanup-fault",
@@ -916,14 +1183,17 @@ fn drop_pre_dispatch_records_receipt_on_cleanup_fault() -> Result<(), Box<dyn st
     drop(PostAdmissionDropGuard::new(
         &kernel,
         &request,
-        &cap,
-        Some(0),
+        (authority, &verified),
+        0usize,
         &mutation,
         None,
         PostAdmissionReceiptContext {
+            session_id: None,
+            security_context: None,
+            operation: None,
             extra_metadata: Some(metadata),
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -947,7 +1217,8 @@ fn drop_pre_dispatch_records_receipt_on_cleanup_fault() -> Result<(), Box<dyn st
         chio_core::receipt::kinds::ReceiptKind::TraceObservation
     );
     assert!(receipt.decision.is_none());
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verify_signature(&receipt_pin)?);
+    assert_eq!(receipt.subject, Some(agent_kp.public_key().id()));
     let receipt_metadata = receipt
         .metadata
         .as_ref()
@@ -985,15 +1256,10 @@ fn drop_pre_dispatch_cleanup_fault_receipt_includes_monetary_hold_id(
     // possibly-stuck hold from the fault receipt alone. The fabricated charge has no
     // matching open hold in the store, so the monetary reversal fails and records a
     // fault.
-    let kernel = make_kernel(make_config());
+    let (kernel, receipt_pin) = cleanup_kernel_with_receipt_pin()?;
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
     let request = make_request_with_arguments(
         "req-chio-runtime-monetary-cleanup-fault-hold-id",
         &cap,
@@ -1001,6 +1267,7 @@ fn drop_pre_dispatch_cleanup_fault_receipt_includes_monetary_hold_id(
         "srv-chio-runtime",
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
+    let (authority, verified) = verify_drop_request(&kernel, &snapshot, &request, &agent_kp)?;
 
     // Charge WITHOUT authorizing the matching hold: the monetary reversal fails
     // and records a monetary_unwind fault (no mark_dispatch_started, so this is
@@ -1009,14 +1276,17 @@ fn drop_pre_dispatch_cleanup_fault_receipt_includes_monetary_hold_id(
     drop(PostAdmissionDropGuard::new(
         &kernel,
         &request,
-        &cap,
-        Some(0),
+        (authority, &verified),
+        0usize,
         &mutation,
         None,
         PostAdmissionReceiptContext {
+            session_id: None,
+            security_context: None,
+            operation: None,
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -1030,6 +1300,7 @@ fn drop_pre_dispatch_cleanup_fault_receipt_includes_monetary_hold_id(
     let receipt = receipt_log
         .get(0)
         .ok_or_else(|| std::io::Error::other("monetary cleanup fault receipt missing"))?;
+    assert!(receipt.verify_signature_for_subject(&receipt_pin, &agent_kp.public_key().id())?);
     let receipt_metadata = receipt
         .metadata
         .as_ref()

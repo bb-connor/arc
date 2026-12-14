@@ -32,6 +32,7 @@ fn enterprise_provider_registry_file(
 }
 
 async fn serve_http_async(mut config: RemoteServeHttpConfig) -> Result<(), CliError> {
+    config.validate_receipt_enrollment()?;
     let transport =
         chio_control_plane::server_transport::prepare(&config.transport, config.listen)?;
     let tls = transport.is_tls();

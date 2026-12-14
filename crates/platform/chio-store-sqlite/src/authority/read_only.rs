@@ -9,6 +9,7 @@
 use super::*;
 use crate::store_clock::StoreClock;
 use chio_security_types::clock::{Clock, UnixMillis};
+use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -42,6 +43,7 @@ pub struct SqliteAuthorityInspection {
     clock: StoreClock,
     replication_clock_policy: AuthorityEnvelopeClockPolicy,
     custody: custody::AuthorityCustody,
+    enrollment: Arc<AuthorityEnrollment>,
 }
 
 /// Live verification state together with whether this node holds the head's
@@ -49,6 +51,8 @@ pub struct SqliteAuthorityInspection {
 pub struct AuthorityVerificationStatus {
     pub status: AuthorityStatus,
     pub holds_current_signing_custody: bool,
+    enrollment: Arc<AuthorityEnrollment>,
+    publication: HeadPublication,
     verified_envelope_digest: Option<String>,
     verified_envelope_expires_at: Option<u64>,
     inspected_at: UnixMillis,
@@ -85,6 +89,88 @@ impl AuthorityPeerChainEvidence {
     }
 }
 
+/// Identifies one host publication without retaining its lease while callers
+/// wait on a peer. Reinstalling even the same generation must invalidate a view.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HeadPublication {
+    Observer,
+    Issuer(NonZeroU64),
+}
+
+impl HeadPublication {
+    fn from_id(id: Option<u64>) -> Result<Self, AuthorityStoreError> {
+        match id {
+            None => Ok(Self::Observer),
+            Some(id) => NonZeroU64::new(id).map(Self::Issuer).ok_or_else(|| {
+                AuthorityStoreError::Fence("authority head publication is invalid".into())
+            }),
+        }
+    }
+
+    pub(super) fn capture(
+        local: Option<&AuthorityHeadLease>,
+        snapshot: &AuthoritySnapshot,
+    ) -> Result<Self, AuthorityStoreError> {
+        if let Some(lease) = local {
+            lease.require_current(snapshot)?;
+        }
+        Self::from_id(local.map(AuthorityHeadLease::publication_id))
+    }
+
+    pub(super) fn require_current(
+        self,
+        local: Option<&AuthorityHeadLease>,
+        snapshot: &AuthoritySnapshot,
+    ) -> Result<(), AuthorityStoreError> {
+        self.require_same(Self::capture(local, snapshot)?)
+    }
+
+    fn require_same(self, observed: Self) -> Result<(), AuthorityStoreError> {
+        if observed != self {
+            return Err(AuthorityStoreError::Fence(
+                "authority head publication changed".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn within_window(self, inspected_at: UnixMillis, now: UnixMillis, expiry: Option<u64>) -> bool {
+        now >= inspected_at
+            && match expiry {
+                Some(end) => now.as_secs() < end,
+                None => self.is_local(),
+            }
+    }
+
+    fn is_local(self) -> bool {
+        matches!(self, Self::Issuer(_))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ReadPurpose {
+    History,
+    Verification,
+    ReplicatedVerification,
+}
+
+impl ReadPurpose {
+    fn requires_envelope(self, publication: HeadPublication) -> bool {
+        match self {
+            Self::History => false,
+            Self::Verification => !publication.is_local(),
+            Self::ReplicatedVerification => true,
+        }
+    }
+}
+
+struct InspectedAuthority {
+    status: AuthorityStatus,
+    publication: HeadPublication,
+    inspected_at: UnixMillis,
+    proof: replication::AuthenticatedRead,
+}
+
 impl AuthorityVerificationStatus {
     /// Match a successful import against the envelope authenticated in the
     /// same read transaction as this status. No digest is added to HTTP status.
@@ -100,25 +186,40 @@ impl AuthorityVerificationStatus {
             .any(|known| known == commitment)
     }
 
+    /// A standalone issuer must still hold the same external publication.
+    /// Followers additionally need live evidence at the point of acceptance.
     pub fn is_live_at(&self, now: UnixMillis) -> bool {
-        now >= self.inspected_at
-            && self
-                .verified_envelope_expires_at
-                .is_none_or(|expiry| now.as_secs() < expiry)
+        if self.holds_current_signing_custody != self.publication.is_local()
+            || !self.publication.within_window(
+                self.inspected_at,
+                now,
+                self.verified_envelope_expires_at,
+            )
+        {
+            return false;
+        }
+        let Ok(local) = self.enrollment.observe_head() else {
+            return false;
+        };
+        self.publication
+            .require_current(local.as_ref(), &self.status.issuer_state)
+            .is_ok()
     }
 }
 
 impl SqliteAuthorityInspection {
     /// Open existing authority storage, validating custody, the schema stamp,
-    /// the bootstrapped head and the persisted clock floor.
+    /// the externally anchored history and the persisted clock floor.
     pub fn open_existing_with_clock(
         path: impl AsRef<Path>,
         clock: Arc<dyn Clock>,
+        enrollment: Arc<AuthorityEnrollment>,
     ) -> Result<Self, AuthorityInspectionError> {
         Self::open_existing_with_clock_and_replication_policy(
             path,
             clock,
             AuthorityEnvelopeClockPolicy::default(),
+            enrollment,
         )
     }
 
@@ -126,6 +227,7 @@ impl SqliteAuthorityInspection {
         path: impl AsRef<Path>,
         clock: Arc<dyn Clock>,
         replication_clock_policy: AuthorityEnvelopeClockPolicy,
+        enrollment: Arc<AuthorityEnrollment>,
     ) -> Result<Self, AuthorityInspectionError> {
         let custody = custody::AuthorityCustody::inspect_existing(path.as_ref())?
             .ok_or(AuthorityInspectionError::Uninitialized)?;
@@ -133,19 +235,15 @@ impl SqliteAuthorityInspection {
             clock: StoreClock::new(clock),
             replication_clock_policy,
             custody,
+            enrollment,
         };
-        inspection.read(|_, _| Ok(()))?;
+        inspection.inspect(ReadPurpose::History)?;
         Ok(inspection)
     }
 
     /// The current head, lifecycle state and live issuer keys at this clock.
     pub fn status(&self) -> Result<AuthorityStatus, AuthorityInspectionError> {
-        self.read(|connection, now| {
-            let snapshot = replication::read_snapshot(connection)?;
-            let mut status = SqliteCapabilityAuthority::read_status_from_connection(connection)?;
-            status.trusted_public_keys = lifecycle::live_public_keys(&snapshot, now.as_secs())?;
-            Ok(status)
-        })
+        Ok(self.inspect(ReadPurpose::History)?.status)
     }
 
     /// Current issuer trust for admission. Historical inspection remains
@@ -153,61 +251,38 @@ impl SqliteAuthorityInspection {
     pub fn verification_status(
         &self,
     ) -> Result<AuthorityVerificationStatus, AuthorityInspectionError> {
-        self.read_verification_status(false)
+        self.read_verification_status(ReadPurpose::Verification)
     }
 
-    /// Verification state authenticated by an unexpired replication envelope,
-    /// including when this database still holds the head's local signing seed.
+    /// Require an unexpired replication envelope even for a local issuer.
     /// Signing custody alone cannot establish the node's consensus role.
     pub fn replicated_verification_status(
         &self,
     ) -> Result<AuthorityVerificationStatus, AuthorityInspectionError> {
-        self.read_verification_status(true)
+        self.read_verification_status(ReadPurpose::ReplicatedVerification)
     }
 
     fn read_verification_status(
         &self,
-        require_live_envelope: bool,
+        purpose: ReadPurpose,
     ) -> Result<AuthorityVerificationStatus, AuthorityInspectionError> {
-        self.read(|connection, now| {
-            let snapshot = replication::read_snapshot(connection)?;
-            let holds_current_signing_custody = holds_signing_custody(connection, &snapshot)?;
-            let verified_envelope_digest =
-                if require_live_envelope || !holds_current_signing_custody {
-                    Some(replication::verify_live_envelope(
-                        connection,
-                        &snapshot,
-                        now,
-                        self.replication_clock_policy,
-                    )?)
-                } else {
-                    None
-                };
-            let verified_envelope_expires_at = if verified_envelope_digest.is_some() {
-                Some(replication::live_envelope_expiry(connection)?)
-            } else {
-                None
-            };
-            let authenticated_history_commitments =
-                replication::authenticated_chain_commitments(connection, &snapshot)?;
-            let mut status = SqliteCapabilityAuthority::read_status_from_connection(connection)?;
-            status.trusted_public_keys = lifecycle::live_public_keys(&snapshot, now.as_secs())?;
-            Ok(AuthorityVerificationStatus {
-                status,
-                holds_current_signing_custody,
-                verified_envelope_digest,
-                verified_envelope_expires_at,
-                inspected_at: now,
-                authenticated_history_commitments,
-            })
+        let read = self.inspect(purpose)?;
+        let (verified_envelope_digest, verified_envelope_expires_at) = read.proof.envelope.unzip();
+        Ok(AuthorityVerificationStatus {
+            status: read.status,
+            holds_current_signing_custody: read.publication.is_local(),
+            enrollment: Arc::clone(&self.enrollment),
+            publication: read.publication,
+            verified_envelope_digest,
+            verified_envelope_expires_at,
+            inspected_at: read.inspected_at,
+            authenticated_history_commitments: read.proof.authenticated_history_commitments,
         })
     }
 
-    /// Whether the local signing seed signs this database's own head.
+    /// Whether the host's current lease matches this exact authenticated head.
     pub fn holds_current_signing_custody(&self) -> Result<bool, AuthorityInspectionError> {
-        self.read(|connection, _| {
-            holds_signing_custody(connection, &replication::read_snapshot(connection)?)
-        })
+        Ok(self.inspect(ReadPurpose::History)?.publication.is_local())
     }
 
     /// Authenticate the peer's complete envelope and classify its history
@@ -216,52 +291,97 @@ impl SqliteAuthorityInspection {
         &self,
         envelope: &chio_kernel::authority::replication::SignedAuthoritySnapshot,
     ) -> Result<AuthorityPeerChainEvidence, AuthorityInspectionError> {
-        self.read(|connection, now| {
+        let (_, evidence) = self.read(ReadPurpose::History, |connection, now| {
             replication::inspect_peer_chain(
                 connection,
                 envelope,
                 now,
                 self.replication_clock_policy,
+                &self.enrollment,
             )
-        })
+        })?;
+        Ok(evidence)
     }
 
-    /// The locally held signing seed. A follower holds its own seed while the
-    /// replicated head may name another custodian.
-    pub fn local_keypair(&self) -> Result<Keypair, AuthorityInspectionError> {
-        self.read(|connection, _| {
-            SqliteCapabilityAuthority::read_keypair_from_connection(connection)
-        })
+    fn inspect(
+        &self,
+        purpose: ReadPurpose,
+    ) -> Result<InspectedAuthority, AuthorityInspectionError> {
+        let (view, ()) = self.read(purpose, |_, _| Ok(()))?;
+        Ok(view)
     }
 
     fn read<T>(
         &self,
+        purpose: ReadPurpose,
         inspect: impl FnOnce(&Connection, UnixMillis) -> Result<T, AuthorityStoreError>,
-    ) -> Result<T, AuthorityInspectionError> {
+    ) -> Result<(InspectedAuthority, T), AuthorityInspectionError> {
+        // Ask the host before taking the SQLite transaction. An unavailable
+        // provider must never fall back to the observer path.
+        let local = self.enrollment.observe_head()?;
         let mut connection = self.custody.open_read_only_connection()?;
         connection.busy_timeout(AUTHORITY_READ_BUSY_TIMEOUT)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         validate_existing_schema(&transaction)?;
         let now = self.clock.unix_millis()?;
-        replication::validate_replication_time_floor(
-            &transaction,
-            now,
-            self.replication_clock_policy,
-        )?;
-        let head = SqliteCapabilityAuthority::read_status_from_connection(&transaction)?;
-        if !head.trusted_public_keys.contains(&head.public_key) {
+        let mut status =
+            SqliteCapabilityAuthority::read_status_from_connection(&transaction, &self.enrollment)?;
+        let snapshot = &status.issuer_state;
+        if status.public_key.id() != snapshot.key_id
+            || status.generation != snapshot.generation
+            || status.rotated_at != snapshot.rotated_at
+        {
+            return Err(AuthorityStoreError::Fence(
+                "authority status differs from the persisted head".into(),
+            )
+            .into());
+        }
+        if !status.trusted_public_keys.iter().any(|key| {
+            key.id() == snapshot.key_id && key.as_bytes() == status.public_key.as_bytes()
+        }) {
             return Err(AuthorityStoreError::MissingIssuerHistory.into());
         }
+        let publication = HeadPublication::capture(local.as_ref(), snapshot)?;
+        let require_live = purpose.requires_envelope(publication);
+        let proof = replication::authenticated_read(
+            &transaction,
+            snapshot,
+            now,
+            self.replication_clock_policy,
+            &self.enrollment,
+            local.as_ref(),
+            require_live,
+        )?;
+        if require_live && proof.envelope.is_none() {
+            return Err(AuthorityStoreError::Fence(
+                "authority verification requires a live envelope".into(),
+            )
+            .into());
+        }
+        status.trusted_public_keys =
+            lifecycle::live_public_keys(snapshot, now.as_secs(), &self.enrollment)?;
         let value = inspect(&transaction, now)?;
         self.custody.validate(&transaction)?;
+        publication.require_current(local.as_ref(), snapshot)?;
         transaction.commit()?;
-        Ok(value)
+        publication.require_current(local.as_ref(), snapshot)?;
+        Ok((
+            InspectedAuthority {
+                status,
+                publication,
+                inspected_at: now,
+                proof,
+            },
+            value,
+        ))
     }
 }
 
 /// Accept only storage the writable owner provisioned at this binary's schema
 /// revision.
-fn validate_existing_schema(connection: &Connection) -> Result<(), AuthorityInspectionError> {
+pub(super) fn validate_existing_schema(
+    connection: &Connection,
+) -> Result<(), AuthorityInspectionError> {
     let user_tables: i64 = connection.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
         [],
@@ -304,14 +424,50 @@ fn validate_existing_schema(connection: &Connection) -> Result<(), AuthorityInsp
 #[path = "read_only_tests.rs"]
 mod tests;
 
-fn holds_signing_custody(
-    connection: &Connection,
-    snapshot: &AuthoritySnapshot,
-) -> Result<bool, AuthorityStoreError> {
-    Ok(
-        SqliteCapabilityAuthority::read_keypair_from_connection(connection)?
-            .public_key()
-            .to_hex()
-            == snapshot.public_key_hex,
-    )
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_current_issuer_can_verify_without_a_live_envelope() -> Result<(), AuthorityStoreError>
+    {
+        let local = HeadPublication::from_id(Some(1))?;
+        let observer = HeadPublication::from_id(None)?;
+        for publication in [local, observer] {
+            assert!(!ReadPurpose::History.requires_envelope(publication));
+            assert!(ReadPurpose::ReplicatedVerification.requires_envelope(publication));
+        }
+        assert!(ReadPurpose::Verification.requires_envelope(observer));
+        assert!(!ReadPurpose::Verification.requires_envelope(local));
+        Ok(())
+    }
+
+    #[test]
+    fn verification_refuses_a_regressing_clock_or_expired_envelope(
+    ) -> Result<(), AuthorityStoreError> {
+        let inspected = UnixMillis::new(1_000);
+        let local = HeadPublication::from_id(Some(1))?;
+        let observer = HeadPublication::Observer;
+        assert!(local.within_window(inspected, inspected, None));
+        assert!(!observer.within_window(inspected, inspected, None));
+        for publication in [local, observer] {
+            assert!(!publication.within_window(inspected, UnixMillis::new(999), Some(2)));
+            assert!(publication.within_window(inspected, UnixMillis::new(1_999), Some(2)));
+            assert!(!publication.within_window(inspected, UnixMillis::new(2_000), Some(2)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn zero_and_reinstalled_publications_are_refused() -> Result<(), AuthorityStoreError> {
+        assert!(HeadPublication::from_id(Some(0)).is_err());
+        let original = HeadPublication::from_id(Some(1))?;
+        original.require_same(HeadPublication::from_id(Some(1))?)?;
+        assert!(original
+            .require_same(HeadPublication::from_id(Some(2))?)
+            .is_err());
+        assert!(original.require_same(HeadPublication::Observer).is_err());
+        assert!(HeadPublication::Observer.require_same(original).is_err());
+        Ok(())
+    }
 }

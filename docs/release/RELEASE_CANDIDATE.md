@@ -93,7 +93,7 @@ and conservative cross-currency budget-enforcement surface added in phases
 OpenTimestamps linkage, Solana memo normalization, discovery, and
 qualification surface added in phases `153` through `156`, plus the bounded
 `chio-settle` escrow dispatch, anchored release, timeout refund, bond
-lifecycle, Solana-preparation, and runtime-devnet qualification surface added
+lifecycle, and runtime-devnet qualification surface added
 in phases `157` through `160`, plus the bounded Functions fallback,
 automation-job, CCIP settlement-coordination, and machine-payment interop
 surface added in phases `161` through `164`, plus the bounded web3
@@ -256,7 +256,7 @@ kernel/browser/mobile qualification lanes.
 - Chio now also ships one bounded `chio-settle` runtime over the official
   escrow and bond-vault contracts, with explicit Merkle-proof and
   dual-signature release lanes, timeout refund, bond lifecycle observation,
-  Solana-native Ed25519 settlement preparation, finality/recovery state
+  finality/recovery state
   projected back into canonical web3 settlement receipts, explicit
   collateral-versus-reserve-requirement parity on the bond lane, and one
   generated end-to-end settlement proof bundle for FX-backed dual-sign and

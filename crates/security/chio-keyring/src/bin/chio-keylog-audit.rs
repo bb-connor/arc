@@ -8,11 +8,11 @@ use std::thread;
 use std::time::Duration;
 
 #[cfg(unix)]
-use chio_core_types::SigningBackend;
+use chio_core_types::{RoleSigner, Signer};
 #[cfg(unix)]
 use chio_keyring::bind_private_unix_listener;
 use chio_keyring::{
-    load_audit_service_config, load_key_log_policy, load_witness_seed_backend,
+    load_audit_service_config, load_auditor_seed_signer, load_key_log_policy,
     read_single_canonical_frame, write_canonical_frame, AuditServiceOperation,
     AuditServiceReadinessBody, AuditServiceReadinessProof, AuditServiceRequest,
     AuditServiceResponse, AuditServiceResult, CheckpointStage, Clock, KeyLogAuditMonitor,
@@ -52,7 +52,7 @@ struct AuditConnectionContext<'a> {
     health: &'a Mutex<AuditHealth>,
     force_poll: &'a AtomicBool,
     monitor_id: &'a str,
-    readiness_backend: &'a dyn chio_core_types::SigningBackend,
+    readiness_signer: &'a RoleSigner,
     configuration_binding: chio_core_types::Hash,
     storage_identity: chio_core_types::Hash,
     started_at: u64,
@@ -73,11 +73,11 @@ fn run() -> chio_keyring::Result<()> {
     let config_path = parse_config_argument().map_err(KeyringError::Canonical)?;
     let config = load_audit_service_config(&config_path)?;
     let policy = load_key_log_policy(&config.policy_path)?;
-    let readiness_backend = load_witness_seed_backend(&config.seed_file_path)?;
+    let readiness_signer = load_auditor_seed_signer(&config.seed_file_path)?;
     let expected_auditor_key = policy
         .auditor_public_key(&config.monitor_id)
         .ok_or(KeyringError::InvalidSignature)?;
-    if readiness_backend.public_key()? != *expected_auditor_key {
+    if readiness_signer.public_key()? != *expected_auditor_key {
         return Err(KeyringError::InvalidSignature);
     }
     let configured_witnesses = config
@@ -182,7 +182,7 @@ fn run() -> chio_keyring::Result<()> {
                             health: &health,
                             force_poll: &force_poll,
                             monitor_id: &config.monitor_id,
-                            readiness_backend: &readiness_backend,
+                            readiness_signer: &readiness_signer,
                             configuration_binding,
                             storage_identity,
                             started_at,
@@ -481,7 +481,7 @@ fn handle_connection(
         health,
         force_poll,
         monitor_id,
-        readiness_backend,
+        readiness_signer,
         configuration_binding,
         storage_identity,
         started_at,
@@ -526,7 +526,7 @@ fn handle_connection(
                             witness_proofs: current.witness_proofs,
                             conflict_count: current.conflict_count,
                         },
-                        readiness_backend,
+                        readiness_signer,
                     )?),
                 }
             }

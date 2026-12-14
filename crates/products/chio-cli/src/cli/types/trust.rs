@@ -16,6 +16,19 @@ pub(crate) enum TrustCommands {
         #[arg(long, value_name = "PATH")]
         access_config: PathBuf,
 
+        /// Enroll a canonical pk1. Receipt public key. Repeat for each signer.
+        /// Required unless --trusted-kernel-keys-file is supplied.
+        #[arg(
+            long = "trusted-kernel-key",
+            value_name = "PK1_PUBLIC_KEY",
+            conflicts_with = "trusted_kernel_keys_file"
+        )]
+        trusted_kernel_keys: Vec<String>,
+
+        /// Read Receipt pins at startup from a nonempty JSON list of canonical pk1. public keys.
+        #[arg(long, value_name = "PATH")]
+        trusted_kernel_keys_file: Option<PathBuf>,
+
         /// Witnessed authority-key transparency runtime configuration.
         ///
         /// This requires the global `--authority-seed-file`, `--receipt-db`,
@@ -185,12 +198,16 @@ pub(crate) enum TrustCommands {
 
     /// Inspect shared remote evidence references used by local delegated activity.
     EvidenceShare {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustEvidenceShareCommands,
     },
 
     /// Render derived external authorization context from governed receipts.
     AuthorizationContext {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustAuthorizationContextCommands,
     },
@@ -203,96 +220,128 @@ pub(crate) enum TrustCommands {
 
     /// Export a signed insurer-facing behavioral feed from canonical trust data.
     BehavioralFeed {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustBehavioralFeedCommands,
     },
 
     /// Export a signed exposure ledger from canonical trust and underwriting data.
     ExposureLedger {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustExposureLedgerCommands,
     },
 
     /// Export a signed subject-scoped credit scorecard from exposure and reputation data.
     CreditScorecard {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCreditScorecardCommands,
     },
 
     /// Export a signed live capital book with explicit source-of-funds attribution.
     CapitalBook {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCapitalBookCommands,
     },
 
     /// Issue one custody-neutral escrow or reserve instruction artifact.
     CapitalInstruction {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCapitalInstructionCommands,
     },
 
     /// Issue one simulation-first capital-allocation decision for a governed action.
     CapitalAllocation {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCapitalAllocationCommands,
     },
 
     /// Evaluate, issue, and list bounded credit facilities from subject-scoped evidence.
     Facility {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCreditFacilityCommands,
     },
 
     /// Evaluate, issue, and list reserve-lock bond artifacts from credit evidence.
     Bond {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCreditBondCommands,
     },
 
     /// Evaluate, issue, and list immutable bond loss-lifecycle artifacts.
     Loss {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCreditLossLifecycleCommands,
     },
 
     /// Export deterministic credit backtests over historical subject-scoped evidence.
     CreditBacktest {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCreditBacktestCommands,
     },
 
     /// Export one signed provider-facing risk package over canonical credit truth.
     ProviderRiskPackage {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustProviderRiskPackageCommands,
     },
 
     /// Issue, list, and resolve curated liability-market provider registry entries.
     LiabilityProvider {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustLiabilityProviderCommands,
     },
 
     /// Issue quote, placement, and bound-coverage artifacts and list workflow state.
     LiabilityMarket {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustLiabilityMarketCommands,
     },
 
     /// Export a signed underwriting policy-input snapshot from canonical trust data.
     UnderwritingInput {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustUnderwritingInputCommands,
     },
 
     /// Evaluate a bounded underwriting decision from canonical trust data.
     UnderwritingDecision {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustUnderwritingDecisionCommands,
     },
 
     /// Create or resolve underwriting appeals against persisted decisions.
     UnderwritingAppeal {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustUnderwritingAppealCommands,
     },

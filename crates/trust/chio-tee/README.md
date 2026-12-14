@@ -29,7 +29,6 @@ tenant id, and an explicit at-rest key for a persistent blob store.
 | Feature | Default | Effect |
 | --- | --- | --- |
 | `default` | Yes | Empty; capture/redaction and the binary are available. |
-| `fips` | No | Routes the aliased core dependency through its FIPS feature. |
 
 ## Guarantees
 

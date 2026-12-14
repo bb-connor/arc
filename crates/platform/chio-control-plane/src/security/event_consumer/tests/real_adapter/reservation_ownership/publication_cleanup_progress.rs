@@ -1,7 +1,9 @@
 //! Cold governed runtime publication over the real durable stores must finish
 //! every recovery pass before refusing cleanup that another lease holder owns.
 use super::*;
-use chio_kernel::approval::{ApprovalReservationMember, ApprovalSetReservationInput};
+use chio_kernel::approval::{
+    ApprovalReservationCreateOutcome, ApprovalReservationMember, ApprovalSetReservationInput,
+};
 use chio_kernel::security_admission_operation::{
     AdmissionCleanupAction, AdmissionCleanupActionClaimOutcome,
     AdmissionCleanupActionCreateOutcome, AdmissionCleanupActionKind, AdmissionCleanupActionState,
@@ -147,11 +149,17 @@ fn seed_reserved_operation(
         matches!(&created, AdmissionCleanupActionCreateOutcome::Created(action) if *action == anchor),
         "{created:?}"
     );
-    fixture
+    let ApprovalReservationCreateOutcome::Created(reservation) = fixture
         .runtime
         .approvals
         .reserve_approval_set(operation.operation_id(), &approval_set)
-        .unwrap_or_else(|error| panic!("reserve approval set: {error}"));
+        .unwrap_or_else(|error| panic!("reserve approval set: {error}"))
+    else {
+        panic!("expected a newly created approval reservation");
+    };
+    assert_eq!(reservation.operation_id(), operation.operation_id());
+    assert_eq!(reservation.approval_set(), &approval_set);
+    assert_eq!(reservation.state(), ReplayReservationState::Reserved);
     operation
 }
 

@@ -1,5 +1,6 @@
 use super::reports::build_exposure_ledger_report;
 use super::*;
+use chio_kernel::receipt_store::ReceiptTrustSource;
 
 #[path = "capital_and_liability/liability.rs"]
 mod liability;
@@ -1141,7 +1142,7 @@ pub fn build_credit_facility_report(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<CreditFacilityReport, CliError> {
     build_credit_facility_report_from_store(
         receipt_store,
@@ -1149,7 +1150,7 @@ pub fn build_credit_facility_report(
         certification_registry_file,
         issuance_policy,
         query,
-        trusted_kernel_keys,
+        receipt_trust,
     )
     .map_err(CliError::from)
 }
@@ -1163,6 +1164,7 @@ pub struct CreditIssuanceArgs<'a> {
     pub issuance_policy: Option<&'a crate::policy::ReputationIssuancePolicy>,
     pub query: &'a ExposureLedgerQuery,
     pub supersedes_artifact_id: Option<&'a str>,
+    pub receipt_trust: &'a ReceiptTrustSource,
 }
 
 pub fn issue_signed_credit_facility(
@@ -1186,7 +1188,7 @@ pub fn build_credit_bond_report(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<CreditBondReport, CliError> {
     build_credit_bond_report_from_store(
         receipt_store,
@@ -1194,7 +1196,7 @@ pub fn build_credit_bond_report(
         certification_registry_file,
         issuance_policy,
         query,
-        trusted_kernel_keys,
+        receipt_trust,
     )
     .map_err(CliError::from)
 }
@@ -1261,7 +1263,7 @@ pub fn build_credit_backtest_report(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &CreditBacktestQuery,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<CreditBacktestReport, CliError> {
     build_credit_backtest_report_from_store(
         receipt_store,
@@ -1269,7 +1271,7 @@ pub fn build_credit_backtest_report(
         certification_registry_file,
         issuance_policy,
         query,
-        trusted_kernel_keys,
+        receipt_trust,
     )
     .map_err(CliError::from)
 }
@@ -1282,7 +1284,9 @@ pub fn build_signed_credit_provider_risk_package(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &CreditProviderRiskPackageQuery,
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCreditProviderRiskPackage, CliError> {
+    let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
     let package = build_credit_provider_risk_package_from_store(
         receipt_store,
@@ -1292,9 +1296,11 @@ pub fn build_signed_credit_provider_risk_package(
         &keypair,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
+        receipt_trust,
     )
     .map_err(CliError::from)?;
-    SignedCreditProviderRiskPackage::sign(package, &keypair).map_err(Into::into)
+    enrollment
+        .checked(|| SignedCreditProviderRiskPackage::sign(package, &keypair).map_err(Into::into))
 }
 
 pub(crate) fn build_credit_backtest_report_from_store(
@@ -1303,8 +1309,9 @@ pub(crate) fn build_credit_backtest_report_from_store(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &CreditBacktestQuery,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<CreditBacktestReport, TrustHttpError> {
+    let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let clock_now = unix_timestamp_now()?;
     let normalized = query.normalized();
     if let Err(message) = normalized.validate() {
@@ -1350,6 +1357,7 @@ pub(crate) fn build_credit_backtest_report_from_store(
         }
         .exposure_query()
         .normalized();
+        enrollment.current()?;
         let exposure = match build_exposure_ledger_report(receipt_store, &exposure_query) {
             Ok(report) => report,
             Err(error) if error.status == StatusCode::CONFLICT => continue,
@@ -1360,7 +1368,7 @@ pub(crate) fn build_credit_backtest_report_from_store(
             budget_db_path,
             issuance_policy,
             &exposure_query,
-            trusted_kernel_keys,
+            receipt_trust,
         )?;
         let facility = build_credit_facility_report_from_store(
             receipt_store,
@@ -1368,7 +1376,7 @@ pub(crate) fn build_credit_backtest_report_from_store(
             certification_registry_file,
             issuance_policy,
             &exposure_query,
-            trusted_kernel_keys,
+            receipt_trust,
         )?;
         let simulated_terms = facility
             .terms
@@ -1455,6 +1463,7 @@ pub(crate) fn build_credit_backtest_report_from_store(
         previous_disposition = Some(facility.disposition);
     }
 
+    enrollment.current()?;
     if windows.is_empty() {
         return Err(TrustHttpError::new(
             StatusCode::CONFLICT,

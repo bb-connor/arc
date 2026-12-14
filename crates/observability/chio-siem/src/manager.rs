@@ -1,6 +1,6 @@
 //! ExporterManager: cursor-pull loop that reads receipts from SQLite and fans out to exporters.
 
-use std::collections::BTreeSet;
+use chio_kernel::receipt_store::ReceiptTrustSource;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -32,7 +32,7 @@ pub enum SiemError {
 }
 
 /// Configuration for the ExporterManager cursor-pull loop.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SiemConfig {
     /// Path to the Chio kernel receipt SQLite database.
     pub db_path: PathBuf,
@@ -48,8 +48,8 @@ pub struct SiemConfig {
     pub dlq_capacity: usize,
     /// Optional per-exporter batch rate limit. None means unlimited.
     pub rate_limit: Option<RateLimitConfig>,
-    /// Kernel public keys trusted to produce authoritative receipts.
-    pub trusted_kernel_keys: BTreeSet<String>,
+    /// Host-published Receipt authorities. Without a reader, events are untrusted.
+    pub trusted_kernel_keys: Option<ReceiptTrustSource>,
     /// Explicit read authority for local receipt polling. SIEM polling is an
     /// operator surface and must not run with tenant-scoped authority.
     pub read_context: ReceiptReadContext,
@@ -58,6 +58,17 @@ pub struct SiemConfig {
     /// a failed exporter forces bounded redelivery instead of a silent skip.
     /// Distinct from the read-only receipt DB.
     pub cursor_db_path: PathBuf,
+}
+
+impl std::fmt::Debug for SiemConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiemConfig")
+            .field("poll_interval", &self.poll_interval)
+            .field("batch_size", &self.batch_size)
+            .field("max_retries", &self.max_retries)
+            .field("has_receipt_reader", &self.trusted_kernel_keys.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for SiemConfig {
@@ -70,7 +81,7 @@ impl Default for SiemConfig {
             base_backoff_ms: 500,
             dlq_capacity: DeadLetterQueue::DEFAULT_CAPACITY,
             rate_limit: None,
-            trusted_kernel_keys: BTreeSet::new(),
+            trusted_kernel_keys: None,
             read_context: ReceiptReadContext::local_operator_admin_all(),
             cursor_db_path: PathBuf::from("siem-cursor.sqlite3"),
         }
@@ -302,7 +313,7 @@ impl ExporterManager {
                 Ok(receipt) => {
                     events.push(SiemEvent::from_receipt_with_trusted_kernel_keys(
                         receipt,
-                        Some(&self.config.trusted_kernel_keys),
+                        self.config.trusted_kernel_keys.as_ref(),
                     ));
                     event_seqs.push(*seq);
                     if *seq > max_seq {
@@ -666,6 +677,8 @@ mod tests {
     use std::error::Error;
 
     use super::*;
+    use crate::event::test_receipts as receipts;
+    use chio_core::crypto::Keypair;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -721,7 +734,6 @@ mod tests {
 
     #[tokio::test]
     async fn retry_dlq_retains_only_unsigned_sink_projection() -> TestResult {
-        use chio_core::crypto::Keypair;
         use chio_core::receipt::{body::ChioReceipt, decision::Decision, decision::ToolCallAction};
         use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
 
@@ -730,15 +742,15 @@ mod tests {
         let db = dir.path().join("receipts.sqlite");
         seed_valid_receipt_db(&db, 0)?;
         let key = Keypair::generate();
-        let mut body = sample_receipt("dlq-canary")?.body();
+        let reader = receipts::reader([key.public_key()]);
+        let mut body = sample_receipt_with_key("dlq-canary", &key)?.body();
         body.action = ToolCallAction::from_parameters(serde_json::json!({"token":SECRET}))?;
         body.decision = Some(Decision::Deny {
             guard: "SecretLeakGuard".into(),
             reason: SECRET.into(),
         });
         body.metadata = Some(serde_json::json!({"private":SECRET}));
-        body.kernel_key = key.public_key();
-        let receipt = ChioReceipt::sign(body, &key)?;
+        let receipt = ChioReceipt::sign(body, &receipts::signer(&key))?;
         let raw = serde_json::to_string(&receipt)?;
         let conn = rusqlite::Connection::open(&db)?;
         conn.execute("INSERT INTO chio_tool_receipts(receipt_id,timestamp,capability_id,tool_server,tool_name,decision_kind,policy_hash,content_hash,raw_json) VALUES (?1,1,'c','s','t','deny','p','h',?2)", rusqlite::params![receipt.id,raw])?;
@@ -761,6 +773,7 @@ mod tests {
             db_path: db,
             max_retries: 1,
             base_backoff_ms: 1,
+            trusted_kernel_keys: Some(reader),
             ..SiemConfig::default()
         })?;
         manager.add_exporter(Box::new(webhook));
@@ -1149,11 +1162,16 @@ mod tests {
 
     /// Sign a minimal-but-valid receipt so the poll loop parses it into an event.
     fn sample_receipt(id: &str) -> Result<chio_core::receipt::body::ChioReceipt, Box<dyn Error>> {
-        use chio_core::crypto::Keypair;
+        sample_receipt_with_key(id, &Keypair::generate())
+    }
+
+    fn sample_receipt_with_key(
+        id: &str,
+        keypair: &Keypair,
+    ) -> Result<chio_core::receipt::body::ChioReceipt, Box<dyn Error>> {
         use chio_core::receipt::{
             body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         };
-        let keypair = Keypair::generate();
         let action = ToolCallAction::from_parameters(serde_json::json!({}))
             .map_err(|error| format!("action parameters serialize in tests: {error}"))?;
         let body = ChioReceiptBody {
@@ -1176,10 +1194,10 @@ mod tests {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         };
-        ChioReceipt::sign(body, &keypair)
+        ChioReceipt::sign(body, &receipts::signer(keypair))
             .map_err(|error| format!("ChioReceipt::sign must succeed in tests: {error}").into())
     }
 
@@ -1188,12 +1206,11 @@ mod tests {
     fn sample_deny_receipt(
         id: &str,
         guard: &str,
+        keypair: &Keypair,
     ) -> Result<chio_core::receipt::body::ChioReceipt, Box<dyn Error>> {
-        use chio_core::crypto::Keypair;
         use chio_core::receipt::{
             body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         };
-        let keypair = Keypair::generate();
         let action = ToolCallAction::from_parameters(serde_json::json!({}))
             .map_err(|error| format!("action parameters serialize in tests: {error}"))?;
         let body = ChioReceiptBody {
@@ -1219,10 +1236,10 @@ mod tests {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         };
-        ChioReceipt::sign(body, &keypair)
+        ChioReceipt::sign(body, &receipts::signer(keypair))
             .map_err(|error| format!("ChioReceipt::sign must succeed in tests: {error}").into())
     }
 
@@ -1231,8 +1248,20 @@ mod tests {
     /// under that severity instead of always "info".
     #[test]
     fn batch_max_severity_tag_uses_the_highest_severity_present() -> TestResult {
-        let allow = SiemEvent::from_receipt(sample_receipt("allow-1")?);
-        let critical = SiemEvent::from_receipt(sample_deny_receipt("deny-1", "secret_leak")?);
+        let key = Keypair::generate();
+        let reader = receipts::reader([key.public_key()]);
+        let receipt = sample_receipt_with_key("allow-1", &key)?;
+        let unpinned = SiemEvent::from_receipt(receipt.clone());
+        assert!(!unpinned.authoritative);
+        assert!(!unpinned.signature_valid);
+        assert!(!unpinned.authorized);
+        let allow = SiemEvent::from_receipt_with_trusted_kernel_keys(receipt, Some(&reader));
+        let critical = SiemEvent::from_receipt_with_trusted_kernel_keys(
+            sample_deny_receipt("deny-1", "secret_leak", &key)?,
+            Some(&reader),
+        );
+        assert!(allow.authoritative && allow.signature_valid && allow.authorized);
+        assert!(critical.authoritative && critical.signature_valid && !critical.authorized);
 
         assert_eq!(
             batch_max_severity_tag(&[allow.clone(), critical]),

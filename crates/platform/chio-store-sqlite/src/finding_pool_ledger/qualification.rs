@@ -4,9 +4,8 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use chio_core::crypto::{PublicKey, SigningAlgorithm, SigningBackend};
+use chio_core::crypto::{Keypair, PublicKey};
 use chio_kernel::finding_pool::FindingPoolLedgerError;
-use rand_core::{OsRng, RngCore};
 use rusqlite::{Transaction, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
@@ -234,11 +233,9 @@ pub(super) fn open_rollback_anchor(
     root: &Path,
     ledger_domain: &str,
     database_identity: &QualifiedDatabaseIdentity,
-    store_identity: &dyn SigningBackend,
+    store_identity: &Keypair,
 ) -> Result<Arc<RollbackGenerationAnchor>, FindingPoolLedgerError> {
-    let public_key = store_identity
-        .public_key()
-        .map_err(|_| FindingPoolLedgerError::InvalidLedgerStoreIdentity)?;
+    let public_key = store_identity.public_key();
     let public_key_bytes = chio_core::canonical::canonical_json_bytes(&public_key)
         .map_err(|_| FindingPoolLedgerError::InvalidLedgerStoreIdentity)?;
     let mut scope = Vec::new();
@@ -339,16 +336,16 @@ pub(super) fn bind_receipt_authority(
     transaction: &rusqlite::Transaction<'_>,
     authority: &PublicKey,
 ) -> Result<(), FindingPoolLedgerError> {
-    let authority_json = canonical_receipt_authority_json(authority)?;
+    let authority_id = authority.id().to_hex();
     let persisted = transaction
         .query_row(
-            "SELECT receipt_authority_json FROM finding_pool_ledger_metadata WHERE singleton = 1",
+            "SELECT receipt_authority_id FROM finding_pool_ledger_metadata WHERE singleton = 1",
             [],
             |row| row.get::<_, Option<String>>(0),
         )
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
     if let Some(persisted) = persisted.as_deref() {
-        if persisted != authority_json {
+        if persisted != authority_id {
             return Err(FindingPoolLedgerError::ReceiptAuthorityMismatch);
         }
     } else {
@@ -356,19 +353,19 @@ pub(super) fn bind_receipt_authority(
     }
     transaction
         .execute(
-            "UPDATE finding_pool_ledger_metadata SET receipt_authority_json = ?1 \
-             WHERE singleton = 1 AND receipt_authority_json IS NULL",
-            [&authority_json],
+            "UPDATE finding_pool_ledger_metadata SET receipt_authority_id = ?1 \
+             WHERE singleton = 1 AND receipt_authority_id IS NULL",
+            [&authority_id],
         )
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
     let persisted = transaction
         .query_row(
-            "SELECT receipt_authority_json FROM finding_pool_ledger_metadata WHERE singleton = 1",
+            "SELECT receipt_authority_id FROM finding_pool_ledger_metadata WHERE singleton = 1",
             [],
             |row| row.get::<_, Option<String>>(0),
         )
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-    if persisted.as_deref() != Some(authority_json.as_str()) {
+    if persisted.as_deref() != Some(authority_id.as_str()) {
         return Err(FindingPoolLedgerError::ReceiptAuthorityMismatch);
     }
     Ok(())
@@ -380,10 +377,10 @@ pub(super) fn bind_receipt_configuration(
     receipt_sink_id: &str,
 ) -> Result<(), FindingPoolLedgerError> {
     super::validate_receipt_sink_id(receipt_sink_id)?;
-    let authority_json = canonical_receipt_authority_json(authority)?;
+    let authority_id = authority.id().to_hex();
     let (persisted_sink, persisted_authority) = transaction
         .query_row(
-            "SELECT receipt_sink_id, receipt_authority_json \
+            "SELECT receipt_sink_id, receipt_authority_id \
              FROM finding_pool_ledger_metadata WHERE singleton = 1",
             [],
             |row| {
@@ -402,7 +399,7 @@ pub(super) fn bind_receipt_configuration(
     }
     if persisted_authority
         .as_deref()
-        .is_some_and(|persisted| persisted != authority_json)
+        .is_some_and(|persisted| persisted != authority_id)
     {
         return Err(FindingPoolLedgerError::ReceiptAuthorityMismatch);
     }
@@ -413,14 +410,14 @@ pub(super) fn bind_receipt_configuration(
         .execute(
             "UPDATE finding_pool_ledger_metadata \
              SET receipt_sink_id = COALESCE(receipt_sink_id, ?1), \
-                 receipt_authority_json = COALESCE(receipt_authority_json, ?2) \
+                 receipt_authority_id = COALESCE(receipt_authority_id, ?2) \
              WHERE singleton = 1",
-            rusqlite::params![receipt_sink_id, authority_json],
+            rusqlite::params![receipt_sink_id, authority_id],
         )
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
     let rebound = transaction
         .query_row(
-            "SELECT receipt_sink_id, receipt_authority_json \
+            "SELECT receipt_sink_id, receipt_authority_id \
              FROM finding_pool_ledger_metadata WHERE singleton = 1",
             [],
             |row| {
@@ -432,7 +429,7 @@ pub(super) fn bind_receipt_configuration(
         )
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
     if rebound.0.as_deref() != Some(receipt_sink_id)
-        || rebound.1.as_deref() != Some(authority_json.as_str())
+        || rebound.1.as_deref() != Some(authority_id.as_str())
     {
         return Err(FindingPoolLedgerError::ReceiptConfigurationMismatch);
     }
@@ -443,7 +440,7 @@ pub(super) fn bind_ledger_store(
     connection: &mut rusqlite::Connection,
     ledger_domain: &str,
     database_identity: &QualifiedDatabaseIdentity,
-    store_identity: &dyn SigningBackend,
+    store_identity: &Keypair,
     rollback_anchor: &RollbackGenerationAnchor,
 ) -> Result<String, FindingPoolLedgerError> {
     let anchor_instance_id = rollback_anchor
@@ -507,55 +504,18 @@ pub(super) fn bind_ledger_store(
     Ok(expected)
 }
 
-/// Signing-wrapper schema id of the store identity proof over a fresh challenge.
-const STORE_IDENTITY_PROOF_SCHEMA: &str = "chio.finding-pool.store-identity-proof.v1";
-
+// Admission requires the host's live, locally held keypair. A public key or
+// stored digest alone cannot open a ledger. Never copy or persist the seed.
 fn derive_ledger_store_binding(
     ledger_domain: &str,
     database_identity: &QualifiedDatabaseIdentity,
-    store_identity: &dyn SigningBackend,
+    store_identity: &Keypair,
     anchor_instance_id: &str,
 ) -> Result<String, FindingPoolLedgerError> {
-    let public_key = store_identity
-        .public_key()
-        .map_err(|_| FindingPoolLedgerError::InvalidLedgerStoreIdentity)?;
-    if public_key.algorithm() == SigningAlgorithm::Ed25519 && public_key.is_weak_ed25519() {
-        return Err(FindingPoolLedgerError::InvalidLedgerStoreIdentity);
-    }
+    let public_key = store_identity.public_key();
     let identity_material = database_identity_material(database_identity)?;
     let public_key_bytes = chio_core::canonical::canonical_json_bytes(&public_key)
         .map_err(|_| FindingPoolLedgerError::InvalidLedgerStoreIdentity)?;
-
-    let mut nonce = [0_u8; 32];
-    OsRng.try_fill_bytes(&mut nonce).map_err(|error| {
-        FindingPoolLedgerError::Storage(format!(
-            "qualified finding pool store identity challenge entropy failed: {error}"
-        ))
-    })?;
-    let mut challenge = Vec::new();
-    append_binding_part(&mut challenge, b"chio.finding-pool.store-identity-proof.v1");
-    append_binding_part(&mut challenge, ledger_domain.as_bytes());
-    append_binding_part(&mut challenge, &identity_material);
-    append_binding_part(&mut challenge, &nonce);
-    let proof_body = chio_core::CanonicalBytes::from_serializable(&serde_json::json!({
-        "challenge": hex::encode(&challenge),
-        "schema": STORE_IDENTITY_PROOF_SCHEMA,
-    }))
-    .map_err(|_| FindingPoolLedgerError::InvalidLedgerStoreIdentity)?;
-    let proof = store_identity
-        .sign_wrapped_for_identity(&public_key, STORE_IDENTITY_PROOF_SCHEMA, &proof_body)
-        .map_err(|_| FindingPoolLedgerError::InvalidLedgerStoreIdentity)?
-        .signature;
-    if chio_core::crypto::verify_wrapped_bytes(
-        &public_key,
-        STORE_IDENTITY_PROOF_SCHEMA,
-        &proof_body,
-        &proof,
-    )
-    .is_err()
-    {
-        return Err(FindingPoolLedgerError::InvalidLedgerStoreIdentity);
-    }
 
     let mut binding = Sha256::new();
     binding.update(b"chio.finding-pool.store-binding.v1");
@@ -600,7 +560,7 @@ pub(super) fn refuse_unauthored_receipt_outbox(
 ) -> Result<(), FindingPoolLedgerError> {
     let unauthored = connection
         .query_row(
-            "SELECT receipt_authority_json IS NULL \
+            "SELECT receipt_authority_id IS NULL \
                     AND EXISTS(SELECT 1 FROM finding_pool_receipt_outbox LIMIT 1) \
              FROM finding_pool_ledger_metadata WHERE singleton = 1",
             [],
@@ -611,19 +571,6 @@ pub(super) fn refuse_unauthored_receipt_outbox(
         return Err(FindingPoolLedgerError::UnauthoredReceiptOutbox);
     }
     Ok(())
-}
-
-pub(super) fn canonical_receipt_authority_json(
-    authority: &PublicKey,
-) -> Result<String, FindingPoolLedgerError> {
-    if authority.algorithm() != SigningAlgorithm::Ed25519 || authority.is_weak_ed25519() {
-        return Err(FindingPoolLedgerError::InvalidReceiptAuthority);
-    }
-    String::from_utf8(
-        chio_core::canonical::canonical_json_bytes(authority)
-            .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?,
-    )
-    .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))
 }
 
 fn sqlite_uri_filename(path: &str) -> Result<&str, FindingPoolLedgerError> {

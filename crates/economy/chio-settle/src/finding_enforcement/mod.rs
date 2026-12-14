@@ -7,6 +7,10 @@
 //! those inputs, freezes the exact call they authorize, and reconciles what
 //! the chain reports back.
 //!
+//! An authenticated allocation hold is required before collateral sizing,
+//! dispatch or confirmation. These actions remain unavailable until the
+//! matching source and bond terms can be verified.
+//!
 //! Three properties hold everywhere in here:
 //!
 //! - **Preparation is not publication.** [`plan_finding_impairment`] composes
@@ -74,15 +78,25 @@ pub use verify::{
     verify_finding_collateral_snapshot, verify_finding_enforcement,
     verify_finding_enforcement_for_reconciliation, FindingBondObservationRecheck,
     FindingBondObservationSource, FindingBondObservationVerdict, FindingDispatchPolicy,
-    FindingEnforcementPins, FindingFinalityRequirement, FindingOperatorQualification,
-    FindingPenaltyAuthorityPolicy, FindingSettlementObserverEvidence, ReconciledFindingEnforcement,
-    VerifiedFindingEnforcement,
+    FindingEnforcementPins, FindingFinalityRequirement, FindingPenaltyAuthorityPolicy,
+    FindingSettlementObserverEvidence, ReconciledFindingEnforcement, VerifiedFindingEnforcement,
 };
 
 use alloy_primitives::{Address, FixedBytes, B256};
 use std::str::FromStr;
 
 use crate::SettlementError;
+use chio_core::receipt::lineage::SignedBodyRef;
+
+/// B8 requires a fresh authenticated allocation hold bound to this snapshot,
+/// its exact chain, vault, allocation, denomination and finalized block.
+/// Neither the observer's amount nor a vault balance proves that hold, even
+/// when it is zero. No qualified hold source exists on this deployment.
+fn require_authenticated_allocation_hold(
+    _snapshot_ref: SignedBodyRef,
+) -> Result<(), SettlementError> {
+    Err(SettlementError::FindingAllocationHoldUnavailable)
+}
 
 /// Reject with the verification disposition every artifact and binding
 /// failure in this module shares. The paired hook classification treats

@@ -1,7 +1,7 @@
 //! A host restarted during a durable stop retains every returned operation:
 //! the sweep neither releases its output nor records a deferral, and resume
 //! releases it exactly once.
-use super::signer_identity::{journal, retain, signing_kernel, state, status};
+use super::signer_identity::{journal, retain, signing_kernel, state, status, SweepKeys};
 use super::*;
 use chio_kernel::stop::{
     ResumeCommand, StopAuthorizer, StopCommand, StopControl, StopEpochId, StopReadiness,
@@ -18,7 +18,7 @@ fn sqlite_restart_while_stopped_retains_finalizing_work_until_resume() -> TestRe
     let clock = SweepClock::new()?;
     let calls = Arc::new(PaymentCalls::default());
     let invocations = Arc::new(AtomicU64::new(0));
-    let signer = Keypair::generate();
+    let signer = SweepKeys::new().signer()?;
     let retained = {
         let serving = Serving::open(&database, &locks, &clock)?;
         let kernel = signing_kernel(&serving, &clock, &signer, &calls, &invocations)?;
@@ -100,8 +100,7 @@ fn sqlite_restart_while_stopped_retains_finalizing_work_until_resume() -> TestRe
 
     let replay = kernel.evaluate_tool_call_blocking(&retained.request)?;
     assert_eq!(replay.verdict, Verdict::Allow);
-    assert_eq!(replay.receipt.kernel_key, signer.public_key());
-    assert!(replay.receipt.verify_integrity_embedded_key()?);
+    retained.signer.check_receipt(&replay.receipt)?;
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
     Ok(())
 }
@@ -182,7 +181,7 @@ fn sqlite_stop_after_capture_refuses_terminal_transaction_until_resume() -> Test
     let clock = SweepClock::new()?;
     let calls = Arc::new(PaymentCalls::default());
     let invocations = Arc::new(AtomicU64::new(0));
-    let signer = Keypair::generate();
+    let signer = SweepKeys::new().signer()?;
     let serving = Serving::open(&database, &locks, &clock)?;
     let mut kernel = signing_kernel(&serving, &clock, &signer, &calls, &invocations)?;
     assert_eq!(kernel.reconcile_durable_admission_startup()?, 0);
@@ -248,7 +247,7 @@ fn sqlite_stop_after_capture_refuses_terminal_transaction_until_resume() -> Test
     let released = kernel.evaluate_tool_call_blocking(&retained.request)?;
     assert_eq!(released.verdict, Verdict::Allow);
     assert!(released.output.is_some());
-    assert!(released.receipt.verify_integrity_embedded_key()?);
+    retained.signer.check_receipt(&released.receipt)?;
     assert_eq!(
         released
             .receipt

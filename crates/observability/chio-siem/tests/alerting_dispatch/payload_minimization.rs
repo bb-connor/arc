@@ -16,7 +16,7 @@ async fn p0p1_paging_omits_arguments_denial_text_evidence_and_metadata() {
     let key = Keypair::generate();
     let authority = test_server_authority(&server);
     let exporter = AlertingExporter::builder(AlertingConfig::default())
-        .with_trusted_kernel_keys(vec![key.public_key()])
+        .with_trusted_kernel_keys(receipts::reader([key.public_key()]))
         .with_backend(Box::new(
             PagerDutyBackend::with_endpoint_and_contract(
                 "routing-key".into(),
@@ -34,7 +34,7 @@ async fn p0p1_paging_omits_arguments_denial_text_evidence_and_metadata() {
             .unwrap(),
         ))
         .build();
-    let mut body = deny_receipt("private", "SecretLeakGuard").body();
+    let mut body = deny_body("private", "SecretLeakGuard", &key);
     body.action = ToolCallAction::from_parameters(serde_json::json!({"token":SECRET})).unwrap();
     body.decision = Some(Decision::Deny {
         guard: "SecretLeakGuard".into(),
@@ -42,8 +42,7 @@ async fn p0p1_paging_omits_arguments_denial_text_evidence_and_metadata() {
     });
     body.evidence[0].details = Some(SECRET.into());
     body.metadata = Some(serde_json::json!({"request":SECRET}));
-    body.kernel_key = key.public_key();
-    let receipt = ChioReceipt::sign(body, &key).unwrap();
+    let receipt = ChioReceipt::sign(body, &receipts::signer(&key)).unwrap();
     let receipt_id = receipt.id.clone();
     let parameter_hash = receipt.action.parameter_hash.clone();
     let event = SiemEvent::from_receipt(receipt);

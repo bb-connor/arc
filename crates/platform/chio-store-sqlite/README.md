@@ -56,7 +56,6 @@ qualified durable sink identity.
 | Feature | Default | Effect |
 | --- | --- | --- |
 | `default` | Enabled | Empty feature set. |
-| `pq` | Off | Enables `chio-core/pq` and `chio-kernel/pq`. |
 | `lineage` | Off | Exports recursive-CTE lineage query helpers. |
 | `cognition-market-test-support` | Off | Exposes helpers for seeding verified cognition-market test records. |
 | `admission-test-support` | Off | Exposes fail-only admission fault controls. |

@@ -1,5 +1,5 @@
 use super::*;
-use chio_core::crypto::Signature;
+use chio_core::crypto::SigningOutcome;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Clock;
@@ -21,16 +21,16 @@ struct CountingBackend {
     key: Keypair,
     signs: AtomicUsize,
 }
-impl SigningBackend for CountingBackend {
+impl Signer for CountingBackend {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
         Ok(self.key.public_key())
     }
-    fn sign_bytes(
+    fn sign(
         &self,
         message: chio_core::crypto::SigningMessage<'_>,
-    ) -> chio_core::error::Result<Signature> {
+    ) -> chio_core::error::Result<SigningOutcome> {
         self.signs.fetch_add(1, Ordering::SeqCst);
-        chio_core::crypto::Ed25519Backend::new(self.key.clone()).sign_bytes(message)
+        self.key.sign(message)
     }
 }
 

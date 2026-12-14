@@ -403,39 +403,6 @@
       "deferred_to": "future milestone (WASM execution and compilation resource qualification): real mutation evidence closes core-module byte-cap admission; fuel-enforcement mutation evidence, component-backend parity, linear-memory, stack, and table ceilings, compilation-complexity bounds, and deployment-specific fuel tuning remain deferred (see audits/evidence/threats/wasm_guard_resource_exhaustion.json::deferred_follow_up)"
     },
     {
-      "id": "pq_signature_downgrade",
-      "name": "Post-quantum signature downgrade",
-      "surfaces": [
-        "trust_control",
-        "hosted_mcp",
-        "native_chio"
-      ],
-      "mitigations": [
-        {
-          "status": "existing",
-          "control": "Capability, receipt, and compliance-certificate artifacts carry self-describing signature algorithms plus consistency-checked algorithm metadata."
-        },
-        {
-          "status": "existing",
-          "control": "Capability, receipt, and compliance-certificate verification enforce the configured cryptographic floor before accepting an artifact."
-        },
-        {
-          "status": "existing",
-          "control": "Migration tests cover classical compatibility, hybrid ML-DSA-65 signing, and post-quantum-required rejection of classical artifacts."
-        }
-      ],
-      "residualRisk": "The classical-substitution capability boundary is mutation-qualified, but stripped or corrupted post-quantum components and cross-artifact floor enforcement still require attributable mutation evidence and deployment key-rotation qualification.",
-      "coverage_state": "partial",
-      "deferred_to": "future milestone (cross-artifact hybrid downgrade and operations qualification): real mutation evidence closes rejection of classical capability tokens under a post-quantum-required floor; stripped or corrupted hybrid components across capabilities, receipts, and compliance certificates, policy-loader continuity, and deployment key rotation remain deferred (see audits/evidence/threats/pq_signature_downgrade.json::deferred_follow_up)",
-      "covered_by_tests": [
-        "crates/trust/chio-attest-verify/tests/migration.rs::end_to_end_migration_walks_three_stages",
-        "crates/trust/chio-attest-verify/tests/migration.rs::stage3_pq_required_accepts_rolled_hybrid_and_rejects_v318_bundle",
-        "crates/trust/chio-attest-verify/tests/v318_migration.rs::v318_fixture_rejected_under_pq_required",
-        "crates/kernel/chio-kernel/tests/pq_key_load_after_self_quote.rs::rejected_self_quote_refuses_to_load_pq_key",
-        "crates/kernel/chio-kernel/tests/hybrid_receipt_sign.rs::pq_required_with_seed_constructs_hybrid_backend"
-      ]
-    },
-    {
       "id": "tee_quote_forgery",
       "name": "TEE quote forgery or misbinding",
       "surfaces": [
@@ -465,8 +432,7 @@
         "crates/trust/chio-attest-verify/tests/tdx_integration.rs",
         "crates/trust/chio-attest-verify/tests/sev_snp_integration.rs",
         "crates/trust/chio-attest-verify/tests/nitro_unit.rs",
-        "crates/trust/chio-attest-verify/tests/nitro_root_rotation.rs",
-        "crates/kernel/chio-kernel/tests/pq_key_load_after_self_quote.rs::allow_hybrid_loads_pq_only_after_verified_self_quote"
+        "crates/trust/chio-attest-verify/tests/nitro_root_rotation.rs"
       ],
       "deferred_to": "future milestone (platform-verifier mutation and collateral operations): real mutation evidence closes canonical TEE-frame tenant-key, body, signature, and tee-ID binding; TDX, SEV-SNP, and Nitro verifier bypass mutations plus production collateral freshness, revocation, and trust-root rotation remain deferred (see audits/evidence/threats/tee_quote_forgery.json::deferred_follow_up)"
     },

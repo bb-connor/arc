@@ -2,77 +2,81 @@
 pragma solidity ^0.8.20;
 
 import {IChioBondVault} from "./interfaces/IChioBondVault.sol";
-import {IChioIdentityRegistry} from "./interfaces/IChioIdentityRegistry.sol";
 import {IERC20} from "./interfaces/IERC20.sol";
-import {ChioMerkle} from "./lib/ChioMerkle.sol";
-import {ChioRootRegistry} from "./ChioRootRegistry.sol";
+import {ChioLmots} from "./lib/ChioLmots.sol";
 
 contract ChioBondVault is IChioBondVault {
-    bytes32 private constant BOND_PROOF_LEAF_TYPEHASH =
-        keccak256("ChioBondProof(uint256 chainId,address vault,bytes32 vaultId,bytes32 operatorKeyHash,bytes32 evidenceHash,uint8 action,uint256 slashAmount,bytes32 distributionHash)");
-    uint8 private constant BOND_ACTION_RELEASE = 0;
-    uint8 private constant BOND_ACTION_IMPAIR = 1;
-    uint256 private constant MAX_IMPAIR_BENEFICIARIES = 16;
+    bytes32 private constant BOND_ID_TYPEHASH =
+        keccak256("ChioBondTerms(uint256 chainId,address vault,bytes32 bondId,bytes32 facilityId,address principal,address token,uint256 collateralAmount,uint256 reserveRequirementAmount,uint256 expiresAt,uint16 reserveRequirementRatioBps,bytes32 operatorKeyId,bytes16 releaseKeyIdentifier,bytes32 releaseKey,bytes32 releaseKeyOfferDigest)");
+    bytes32 private constant BOND_SETTLEMENT_TYPEHASH =
+        keccak256("ChioBondSettlement(uint256 chainId,address vault,bytes32 vaultId,bytes32 evidenceHash,uint256 slashAmount,bytes32 distributionHash)");
+    uint256 private constant MAX_BENEFICIARIES = 16;
 
     error InvalidTerms();
     error BondNotFound();
     error BondAlreadyExists();
-    error UnauthorizedCaller();
-    error AlreadyClosed();
+    error BondAlreadySettled();
+    error BondAlreadyWithdrawn();
     error BondNotExpired();
     error InvalidSlashDistribution();
-    error ProofMetadataRequired();
     error InvalidEvidence();
-    error TransferFailed();
     error EvidenceAlreadyUsed();
-    error OperatorNotActive();
+    error InvalidSignature();
+    error NothingToClaim();
+    error TransferFailed();
     error ReentrantCall();
     error NotAdmin();
     error TokenNotAllowed();
     error Paused();
-    error InvalidRegistry();
-    error OperatorKeyHashMismatch();
     error NotPendingAdmin();
 
     struct BondState {
         BondTerms terms;
         uint256 lockedAmount;
         uint256 slashedAmount;
-        bool released;
-        bool expired;
+        bool settled;
+        bool withdrawn;
     }
 
-    ChioRootRegistry public immutable rootRegistry;
-    IChioIdentityRegistry public immutable identityRegistry;
     address public admin;
     address public pendingAdmin;
     bool public paused;
 
     mapping(bytes32 => BondState) private bonds;
-    mapping(bytes32 => mapping(bytes32 => bool)) private consumedEvidence;
+    mapping(bytes32 => mapping(address => uint256)) private credit;
     mapping(bytes32 => bool) private consumedEvidenceHashes;
     mapping(address => bool) public tokenAllowed;
     uint256 private reentrancyStatus;
 
-    constructor(address rootRegistry_, address identityRegistry_, address admin_) {
+    constructor(address admin_) {
         if (admin_ == address(0)) revert InvalidTerms();
-        if (
-            rootRegistry_ == address(0) ||
-            identityRegistry_ == address(0) ||
-            rootRegistry_.code.length == 0 ||
-            identityRegistry_.code.length == 0
-        ) {
-            revert InvalidRegistry();
-        }
-        ChioRootRegistry root = ChioRootRegistry(rootRegistry_);
-        if (address(root.identityRegistry()) != identityRegistry_) revert InvalidRegistry();
-        rootRegistry = root;
-        identityRegistry = IChioIdentityRegistry(identityRegistry_);
         admin = admin_;
     }
 
-    function deriveVaultId(BondTerms calldata terms) external view returns (bytes32 vaultId) {
-        return _deriveVaultId(terms);
+    function deriveVaultId(BondTerms calldata terms) public view returns (bytes32 vaultId) {
+        // All twelve terms are static, so the tuple encodes inline in declaration order.
+        vaultId = keccak256(abi.encode(BOND_ID_TYPEHASH, block.chainid, address(this), terms));
+    }
+
+    function settlementDigest(
+        bytes32 vaultId,
+        bytes32 evidenceHash,
+        uint256 slashAmount,
+        address[] calldata beneficiaries,
+        uint256[] calldata shares
+    ) public view returns (bytes32) {
+        bytes32 distributionHash = keccak256(abi.encode(beneficiaries, shares));
+        return keccak256(
+            abi.encode(
+                BOND_SETTLEMENT_TYPEHASH,
+                block.chainid,
+                address(this),
+                vaultId,
+                evidenceHash,
+                slashAmount,
+                distributionHash
+            )
+        );
     }
 
     modifier nonReentrant() {
@@ -120,22 +124,22 @@ contract ChioBondVault is IChioBondVault {
     function lockBond(BondTerms calldata terms) external nonReentrant whenNotPaused returns (bytes32 vaultId) {
         if (
             terms.principal != msg.sender ||
+            terms.principal == address(0) ||
             terms.bondId == bytes32(0) ||
             terms.facilityId == bytes32(0) ||
             terms.token == address(0) ||
             terms.collateralAmount == 0 ||
             terms.expiresAt <= block.timestamp ||
-            terms.operatorKeyHash == bytes32(0) ||
-            !identityRegistry.isOperator(terms.operator)
+            terms.operatorKeyId == bytes32(0) ||
+            terms.releaseKeyIdentifier == bytes16(0) ||
+            terms.releaseKey == bytes32(0) ||
+            terms.releaseKeyOfferDigest == bytes32(0)
         ) {
             revert InvalidTerms();
         }
         if (!tokenAllowed[terms.token]) revert TokenNotAllowed();
-        IChioIdentityRegistry.OperatorRecord memory operatorRecord =
-            identityRegistry.getOperator(terms.operator);
-        if (operatorRecord.edKeyHash != terms.operatorKeyHash) revert OperatorKeyHashMismatch();
 
-        vaultId = _deriveVaultId(terms);
+        vaultId = deriveVaultId(terms);
         if (bonds[vaultId].terms.principal != address(0)) revert BondAlreadyExists();
         uint256 received =
             _transferFromToken(terms.token, msg.sender, address(this), terms.collateralAmount);
@@ -143,124 +147,78 @@ contract ChioBondVault is IChioBondVault {
             terms: terms,
             lockedAmount: received,
             slashedAmount: 0,
-            released: false,
-            expired: false
+            settled: false,
+            withdrawn: false
         });
+        _emitBondLocked(vaultId, terms);
+    }
 
+    function _emitBondLocked(bytes32 vaultId, BondTerms calldata terms) internal {
         emit BondLocked(
             vaultId,
             terms.bondId,
             terms.facilityId,
             terms.principal,
             terms.token,
-            received,
-            terms.expiresAt
+            terms.collateralAmount,
+            terms.expiresAt,
+            terms.operatorKeyId,
+            terms.releaseKeyIdentifier,
+            terms.releaseKey,
+            terms.releaseKeyOfferDigest
         );
     }
 
-    function releaseBond(
-        bytes32,
-        bytes32[] calldata,
-        bytes32,
-        bytes32
-    ) external pure {
-        revert ProofMetadataRequired();
-    }
-
-    function releaseBondDetailed(
+    function settleBond(
         bytes32 vaultId,
-        ChioMerkle.Proof calldata proof,
-        bytes32 root,
-        bytes32 evidenceHash
-    ) external nonReentrant whenNotPaused {
-        BondState storage bond = _requireBond(vaultId);
-        if (msg.sender != bond.terms.operator) revert UnauthorizedCaller();
-        if (bond.released || bond.expired) revert AlreadyClosed();
-        _ensureBondLive(bond);
-        _requireCurrentOperatorKey(bond.terms.operator, bond.terms.operatorKeyHash);
-        bytes32 leafHash = _proofLeaf(bond, vaultId, evidenceHash, BOND_ACTION_RELEASE, 0, bytes32(0));
-        if (
-            !rootRegistry.verifyInclusionDetailedForKeyHash(
-                proof,
-                root,
-                leafHash,
-                bond.terms.operator,
-                bond.terms.operatorKeyHash
-            )
-        ) {
-            revert InvalidEvidence();
-        }
-
-        _consumeEvidence(vaultId, evidenceHash);
-        bond.released = true;
-        uint256 returned = bond.lockedAmount - bond.slashedAmount;
-        if (returned > 0) {
-            _transferToken(bond.terms.token, bond.terms.principal, returned);
-        }
-        emit BondReleased(vaultId, bond.terms.bondId, returned);
-    }
-
-    function impairBond(
-        bytes32,
-        uint256,
-        address[] calldata,
-        uint256[] calldata,
-        bytes32[] calldata,
-        bytes32,
-        bytes32
-    ) external pure {
-        revert ProofMetadataRequired();
-    }
-
-    function impairBondDetailed(
-        bytes32 vaultId,
+        bytes32 evidenceHash,
         uint256 slashAmount,
         address[] calldata beneficiaries,
         uint256[] calldata shares,
-        ChioMerkle.Proof calldata proof,
-        bytes32 root,
-        bytes32 evidenceHash
-    ) external nonReentrant whenNotPaused {
+        bytes calldata signature
+    ) external nonReentrant {
         BondState storage bond = _requireBond(vaultId);
-        if (msg.sender != bond.terms.operator) revert UnauthorizedCaller();
-        if (bond.released || bond.expired) revert AlreadyClosed();
-        _ensureBondLive(bond);
-        _requireCurrentOperatorKey(bond.terms.operator, bond.terms.operatorKeyHash);
-        bytes32 leafHash =
-            _impairProofLeaf(bond, vaultId, evidenceHash, slashAmount, beneficiaries, shares);
-        if (
-            !rootRegistry.verifyInclusionDetailedForKeyHash(
-                proof,
-                root,
-                leafHash,
-                bond.terms.operator,
-                bond.terms.operatorKeyHash
-            )
-        ) {
-            revert InvalidEvidence();
-        }
+        if (bond.settled) revert BondAlreadySettled();
+        if (bond.withdrawn) revert BondAlreadyWithdrawn();
+        if (block.timestamp > bond.terms.expiresAt) revert BondNoLongerLive();
+        if (evidenceHash == bytes32(0)) revert InvalidEvidence();
+        if (consumedEvidenceHashes[evidenceHash]) revert EvidenceAlreadyUsed();
+        if (slashAmount > bond.lockedAmount) revert InvalidSlashDistribution();
+        _validateDistribution(slashAmount, beneficiaries, shares);
 
-        _consumeEvidence(vaultId, evidenceHash);
-        bond.slashedAmount += slashAmount;
-        for (uint256 i = 0; i < beneficiaries.length; ++i) {
-            _transferToken(bond.terms.token, beneficiaries[i], shares[i]);
-        }
+        bytes32 digest = settlementDigest(vaultId, evidenceHash, slashAmount, beneficiaries, shares);
+        _verifySettlement(bond.terms, digest, signature);
 
-        uint256 returned = bond.lockedAmount - bond.slashedAmount;
-        emit BondImpaired(vaultId, bond.terms.bondId, slashAmount, returned);
+        bond.settled = true;
+        bond.slashedAmount = slashAmount;
+        consumedEvidenceHashes[evidenceHash] = true;
+        _creditShares(vaultId, beneficiaries, shares);
+        emit BondSettled(vaultId, bond.terms.bondId, evidenceHash, slashAmount, bond.lockedAmount - slashAmount);
     }
 
-    function expireRelease(bytes32 vaultId) external nonReentrant {
-        BondState storage bond = _requireBond(vaultId);
-        if (bond.released || bond.expired) revert AlreadyClosed();
-        if (block.timestamp <= bond.terms.expiresAt) revert BondNotExpired();
+    function claim(bytes32 vaultId, address beneficiary) external nonReentrant {
+        uint256 amount = credit[vaultId][beneficiary];
+        if (amount == 0) revert NothingToClaim();
+        credit[vaultId][beneficiary] = 0;
+        _transferToken(bonds[vaultId].terms.token, beneficiary, amount);
+        emit BondShareClaimed(vaultId, beneficiary, amount);
+    }
 
-        bond.expired = true;
+    function claimable(bytes32 vaultId, address beneficiary) external view returns (uint256) {
+        return credit[vaultId][beneficiary];
+    }
+
+    function withdraw(bytes32 vaultId) external nonReentrant {
+        BondState storage bond = _requireBond(vaultId);
+        if (bond.withdrawn) revert BondAlreadyWithdrawn();
+        if (!bond.settled && block.timestamp <= bond.terms.expiresAt) revert BondNotExpired();
+
+        bond.withdrawn = true;
         uint256 returned = bond.lockedAmount - bond.slashedAmount;
         if (returned > 0) {
             _transferToken(bond.terms.token, bond.terms.principal, returned);
         }
-        emit BondExpired(vaultId, bond.terms.bondId, returned);
+        emit BondWithdrawn(vaultId, bond.terms.bondId, returned);
     }
 
     function getBond(bytes32 vaultId)
@@ -270,98 +228,55 @@ contract ChioBondVault is IChioBondVault {
             BondTerms memory terms,
             uint256 lockedAmount,
             uint256 slashedAmount,
-            bool released,
-            bool expired
+            bool settled,
+            bool withdrawn
         )
     {
         BondState storage bond = bonds[vaultId];
-        return (bond.terms, bond.lockedAmount, bond.slashedAmount, bond.released, bond.expired);
+        return (bond.terms, bond.lockedAmount, bond.slashedAmount, bond.settled, bond.withdrawn);
     }
 
-    function _consumeEvidence(bytes32 vaultId, bytes32 evidenceHash) internal {
-        if (evidenceHash == bytes32(0)) {
-            revert InvalidEvidence();
-        }
-        if (consumedEvidence[vaultId][evidenceHash] || consumedEvidenceHashes[evidenceHash]) {
-            revert EvidenceAlreadyUsed();
-        }
-        consumedEvidence[vaultId][evidenceHash] = true;
-        consumedEvidenceHashes[evidenceHash] = true;
-    }
-
-    function _impairProofLeaf(
-        BondState storage bond,
-        bytes32 vaultId,
-        bytes32 evidenceHash,
+    function _validateDistribution(
         uint256 slashAmount,
         address[] calldata beneficiaries,
         uint256[] calldata shares
-    ) internal view returns (bytes32) {
-        if (
-            beneficiaries.length == 0 ||
-            beneficiaries.length > MAX_IMPAIR_BENEFICIARIES ||
-            beneficiaries.length != shares.length ||
-            slashAmount == 0 ||
-            slashAmount > bond.lockedAmount - bond.slashedAmount
-        ) {
+    ) internal pure {
+        if (beneficiaries.length != shares.length || shares.length > MAX_BENEFICIARIES) {
             revert InvalidSlashDistribution();
         }
 
-        uint256 totalShares = 0;
+        // Subtract from the signed amount so an oversized sum cannot overflow.
+        // Positive shares also force an empty distribution for a zero slash.
+        uint256 remaining = slashAmount;
         for (uint256 i = 0; i < shares.length; ++i) {
-            if (beneficiaries[i] == address(0)) revert InvalidSlashDistribution();
-            totalShares += shares[i];
+            uint256 share = shares[i];
+            if (beneficiaries[i] == address(0) || share == 0 || share > remaining) {
+                revert InvalidSlashDistribution();
+            }
+            remaining -= share;
         }
-        if (totalShares != slashAmount) revert InvalidSlashDistribution();
-        return _proofLeaf(
-            bond,
-            vaultId,
-            evidenceHash,
-            BOND_ACTION_IMPAIR,
-            slashAmount,
-            keccak256(abi.encode(beneficiaries, shares))
-        );
+        if (remaining != 0) revert InvalidSlashDistribution();
     }
 
-    function _ensureOperatorActive(address operator) internal view {
-        if (!identityRegistry.isOperator(operator)) revert OperatorNotActive();
-    }
-
-    function _requireCurrentOperatorKey(address operator, bytes32 operatorKeyHash)
-        internal
-        view
-        returns (IChioIdentityRegistry.OperatorRecord memory operatorRecord)
-    {
-        operatorRecord = identityRegistry.getOperator(operator);
-        if (!operatorRecord.active) revert OperatorNotActive();
-        if (operatorRecord.edKeyHash != operatorKeyHash) revert OperatorKeyHashMismatch();
-    }
-
-    function _ensureBondLive(BondState storage bond) internal view {
-        if (block.timestamp > bond.terms.expiresAt) revert BondNoLongerLive();
-    }
-
-    function _proofLeaf(
-        BondState storage bond,
-        bytes32 vaultId,
-        bytes32 evidenceHash,
-        uint8 action,
-        uint256 slashAmount,
-        bytes32 distributionHash
-    ) internal view returns (bytes32) {
-        return keccak256(
-            abi.encode(
-                BOND_PROOF_LEAF_TYPEHASH,
-                block.chainid,
-                address(this),
-                vaultId,
-                bond.terms.operatorKeyHash,
-                evidenceHash,
-                action,
-                slashAmount,
-                distributionHash
+    function _verifySettlement(BondTerms storage terms, bytes32 digest, bytes calldata signature) internal view {
+        if (
+            !ChioLmots.verify(
+                terms.releaseKeyIdentifier, 0, terms.releaseKey, abi.encodePacked(digest), signature
             )
-        );
+        ) {
+            revert InvalidSignature();
+        }
+    }
+
+    function _creditShares(
+        bytes32 vaultId,
+        address[] calldata beneficiaries,
+        uint256[] calldata shares
+    ) internal {
+        for (uint256 i = 0; i < beneficiaries.length; ++i) {
+            credit[vaultId][beneficiaries[i]] += shares[i];
+            emit BondShareCredited(vaultId, beneficiaries[i], shares[i]);
+        }
     }
 
     function _transferFromToken(address token, address from, address to, uint256 amount)
@@ -396,24 +311,5 @@ contract ChioBondVault is IChioBondVault {
     function _requireBond(bytes32 vaultId) internal view returns (BondState storage bond) {
         bond = bonds[vaultId];
         if (bond.terms.principal == address(0)) revert BondNotFound();
-    }
-
-    function _deriveVaultId(BondTerms calldata terms) internal view returns (bytes32 vaultId) {
-        vaultId = keccak256(
-            abi.encode(
-                block.chainid,
-                address(this),
-                terms.bondId,
-                terms.facilityId,
-                terms.principal,
-                terms.token,
-                terms.collateralAmount,
-                terms.reserveRequirementAmount,
-                terms.expiresAt,
-                terms.reserveRequirementRatioBps,
-                terms.operator,
-                terms.operatorKeyHash
-            )
-        );
     }
 }

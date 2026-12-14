@@ -9,17 +9,30 @@
 
 use chio_core::capability::scope::FindingRecoveryMarkerV1;
 use chio_core::capability::token::CapabilityToken;
+use chio_core::crypto::{KeyId, PublicKey};
+use chio_kernel_core::VerifiedCapability;
 
 use crate::finding_denial::FindingDenial;
+use crate::finding_purchase::{FindingCallerBinding, PurchaseSubjectUse};
 
 /// Top-level argument carrying the base64 canonical recovery context.
 pub const FINDING_RECOVERY_CONTEXT_ARGUMENT: &str = "chio_finding_recovery_context_b64";
+
+/// Independently authenticated buyer and retained full admission of the paid
+/// purchase. Neither can be reconstructed from the recovery carrier.
+pub struct FindingRecoveryAuthority {
+    pub buyer: PublicKey,
+    pub original_admission: VerifiedCapability,
+}
 
 /// Inputs to deterministic recovery verification.
 pub struct FindingRecoveryContextView<'a> {
     pub marker: &'a FindingRecoveryMarkerV1,
     pub context_b64: &'a str,
     pub recovery_capability: &'a CapabilityToken,
+    pub original_admission: &'a VerifiedCapability,
+    pub recovery_subject: KeyId,
+    pub recovery_issuer: KeyId,
     pub server_id: &'a str,
     pub tool_name: &'a str,
     pub arguments: &'a serde_json::Value,
@@ -38,6 +51,7 @@ pub struct VerifiedFindingRecovery {
     pub original_capability_id: String,
     pub original_delivery_receipt_id: String,
     pub purchase_key: String,
+    /// Canonical public key text. The serialized field name is fixed.
     pub original_subject_key_hex: String,
 }
 
@@ -84,8 +98,23 @@ impl FindingRecoveryReplaySnapshotV1 {
 
 /// Injected recovery verification, durable quota, and receipt-lineage seam.
 pub trait FindingRecoveryVerifier: Send + Sync {
+    /// Resolve the authenticated Subject and original paid admission for
+    /// this exact tenant, request, operation and recovery grant. Independently
+    /// corroborate the purchase key, capability, original delivery receipt
+    /// and issuer selections. Refuse missing, ambiguous or mismatched custody.
+    /// Historical lookups must be read-only and use only retained selections,
+    /// never live policy, carrier claims or a row as a source of authority.
+    fn resolve_recovery(
+        &self,
+        binding: &FindingCallerBinding<'_>,
+        marker: &FindingRecoveryMarkerV1,
+        usage: PurchaseSubjectUse,
+    ) -> Result<FindingRecoveryAuthority, FindingDenial>;
+
     /// Purely re-verify every artifact in the carrier and return only derived
-    /// facts. This method is replayed by the durable finalizer.
+    /// facts. Check the original token body against the full paid admission
+    /// and its signature under the enrolled seller key at admission time.
+    /// Independently require the enrolled recovery issuer and buyer roles.
     fn verify_recovery(
         &self,
         view: &FindingRecoveryContextView<'_>,

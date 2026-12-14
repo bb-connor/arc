@@ -168,6 +168,9 @@ pub(super) fn config_with(
         transport: Default::default(),
         listen: "127.0.0.1:0".parse().test_unwrap(),
         access: crate::trust_control::caller_credentials::tests::test_access("token"),
+        receipt_trust: TrustServiceConfig::test_receipt_trust(),
+        capability_issuance: None,
+        sqlite_authority: None,
         receipt_db_path: None,
         receipt_query_snapshot_quota_bytes: 2_147_483_648,
         revocation_db_path: None,
@@ -212,13 +215,12 @@ fn build_passport_until(
     now: u64,
     valid_until: u64,
 ) -> chio_credentials::AgentPassport {
-    let subject_did = chio_did::DidChio::from_public_key(subject.public_key())
-        .test_unwrap()
-        .to_string();
+    let subject_key = subject.public_key();
+    let subject_did = chio_did::DidChio::for_public_key(&subject_key).to_string();
     let credential = issue_reputation_credential(
         &Keypair::generate(),
         chio_reputation::compute_local_scorecard(
-            &subject.public_key().to_hex(),
+            &subject_key.id().to_hex(),
             now.saturating_sub(120),
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),

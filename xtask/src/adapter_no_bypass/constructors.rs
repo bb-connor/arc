@@ -31,7 +31,11 @@ const FACTORIES: &[&str] = &[
 
 const DISPATCH_PREFIXES: &[&str] = &[
     "evaluate_tool_call",
+    // Local callers enroll once at boot and consume one request ID per evaluation.
+    "enroll_local_tool_calls",
+    "evaluate_local_tool_call",
     "authorize_tool_call",
+    "reserve_local_mediated_call",
     "reserve_caller_execution",
     "verdict_for_provider_invocation",
     "start_caller_execution",
@@ -367,6 +371,9 @@ mod tests {
             "type K = ChioKernel;",
             "macro_rules! make { () => { ChioKernel::new() } }",
             "macro_rules! run { () => { kernel.evaluate_tool_call(request) } }",
+            "macro_rules! run { () => { kernel.evaluate_local_tool_call(request) } }",
+            "use host::enroll_local_tool_calls as untracked_setup;",
+            "use host::reserve_local_mediated_call as untracked_reservation;",
             "use host::start_caller_execution as unchecked_start;",
         ] {
             assert!(inspect(source)?.unsupported.is_some());
@@ -375,6 +382,76 @@ mod tests {
             inspect("#[cfg(test)] mod tests { fn fixture() { ChioKernel::new(); } }")?
                 .references
                 .is_empty()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn local_authority_inventory_counts_boot_and_dispatch_but_excludes_replay_tests(
+    ) -> Result<(), String> {
+        let temporary = crate::support::TempDir::new("chio-local-authority-inventory")
+            .map_err(|error| error.to_string())?;
+        let root = temporary.path();
+        for directory in ["crates", "examples", "integrations", "bench", "sdks"] {
+            fs::create_dir(root.join(directory)).map_err(|error| error.to_string())?;
+        }
+        let path = "bench/stack.rs";
+        fs::write(
+            root.join(path),
+            r#"
+                impl Harness {
+                    fn boot() { kernel.enroll_local_tool_calls(subject, scope, ttl, prefix, capacity); }
+                    fn run(&self) { self.kernel.evaluate_local_tool_call(request); }
+                }
+                #[cfg(test)]
+                mod tests {
+                    fn replay() { kernel.evaluate_local_tool_call(request); }
+                }
+            "#,
+        )
+        .map_err(|error| error.to_string())?;
+        let site = |id: &str, symbol: &str, target: &str| Site {
+            id: id.to_string(),
+            path: path.to_string(),
+            symbol: symbol.to_string(),
+            target: target.to_string(),
+            references: 1,
+        };
+        let sites = [
+            site("boot", "Harness::boot", ".enroll_local_tool_calls"),
+            site("run", "Harness::run", ".evaluate_local_tool_call"),
+        ];
+        validate(root, &sites)?;
+        assert!(validate(root, &sites[..1]).is_err());
+        assert!(validate(root, &sites[1..]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn local_reservations_and_standalone_fixture_closures_are_physical_sites(
+    ) -> Result<(), syn::Error> {
+        let visitor = inspect(
+            r#"
+                fn handler() { kernel.reserve_local_mediated_call(request); }
+                impl Fixture {
+                    fn enroll() {
+                        let run = move || kernel.evaluate_tool_call_sync_with_session_and_security_context(request);
+                    }
+                }
+            "#,
+        )?;
+        assert_eq!(
+            visitor
+                .references
+                .get(&("handler".into(), ".reserve_local_mediated_call".into())),
+            Some(&1)
+        );
+        assert_eq!(
+            visitor.references.get(&(
+                "Fixture::enroll".into(),
+                ".evaluate_tool_call_sync_with_session_and_security_context".into()
+            )),
+            Some(&1)
         );
         Ok(())
     }

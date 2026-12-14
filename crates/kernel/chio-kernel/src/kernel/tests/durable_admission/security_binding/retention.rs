@@ -7,7 +7,13 @@ use chio_core::canonical::canonical_json_bytes;
 
 #[test]
 fn retained_current_profile_binds_security_but_not_mutable_flow_generation() -> TestResult {
-    let (kernel, request, _, _) = durable_admission_fixture("retained-security");
+    let ((_kernel, request, _, _), origin) = durable_approval_fixture(
+        "retained-security",
+        vec![make_grant("durable-server", "mutate")],
+    );
+    let signer = origin
+        .authorities
+        .freeze(chio_core_types::crypto::AuthorityRole::Receipt)?;
     let original = context(&request, 1)?;
     let binding = AdmissionSecurityBindingV1::from_trusted_context(Some(&original), false, false)?;
     let matching = matching(&request)?;
@@ -17,7 +23,7 @@ fn retained_current_profile_binds_security_but_not_mutable_flow_generation() -> 
         &[],
         binding.as_ref(),
         &crate::admission_operation::AdmissionAuthorityProfileV1::unconfigured_for_test()?,
-        &kernel.freeze_receipt_signing_identity()?,
+        &signer,
         None,
     )?;
     let decoded = RetainedToolAdmissionRequestV1::from_canonical_bytes(retained.canonical_bytes())?;
@@ -51,7 +57,13 @@ fn retained_current_profile_binds_security_but_not_mutable_flow_generation() -> 
 #[test]
 fn retained_security_decoder_rejects_schema_downgrade_unknown_fields_and_invalid_generations(
 ) -> TestResult {
-    let (kernel, request, _, _) = durable_admission_fixture("security-codec");
+    let ((_kernel, request, _, _), origin) = durable_approval_fixture(
+        "security-codec",
+        vec![make_grant("durable-server", "mutate")],
+    );
+    let signer = origin
+        .authorities
+        .freeze(chio_core_types::crypto::AuthorityRole::Receipt)?;
     let binding =
         AdmissionSecurityBindingV1::from_trusted_context(Some(&context(&request, 1)?), true, true)?;
     let retained = RetainedToolAdmissionRequestV1::from_admission(
@@ -60,7 +72,7 @@ fn retained_security_decoder_rejects_schema_downgrade_unknown_fields_and_invalid
         &[],
         binding.as_ref(),
         &crate::admission_operation::AdmissionAuthorityProfileV1::unconfigured_for_test()?,
-        &kernel.freeze_receipt_signing_identity()?,
+        &signer,
         None,
     )?;
     let original: serde_json::Value = serde_json::from_slice(retained.canonical_bytes())?;
@@ -131,7 +143,13 @@ fn retained_security_decoder_rejects_schema_downgrade_unknown_fields_and_invalid
 
 #[test]
 fn current_profile_without_security_context_has_exact_authority_bound_hash() -> TestResult {
-    let (kernel, request, _, _) = durable_admission_fixture("profile-without-security-context");
+    let ((_kernel, request, _, _), origin) = durable_approval_fixture(
+        "profile-without-security-context",
+        vec![make_grant("durable-server", "mutate")],
+    );
+    let signer = origin
+        .authorities
+        .freeze(chio_core_types::crypto::AuthorityRole::Receipt)?;
     let matching = matching(&request)?;
     let retained = RetainedToolAdmissionRequestV1::from_admission(
         &request,
@@ -139,7 +157,7 @@ fn current_profile_without_security_context_has_exact_authority_bound_hash() -> 
         &[],
         None,
         &crate::admission_operation::AdmissionAuthorityProfileV1::unconfigured_for_test()?,
-        &kernel.freeze_receipt_signing_identity()?,
+        &signer,
         None,
     )?;
     let encoded: serde_json::Value = serde_json::from_slice(retained.canonical_bytes())?;

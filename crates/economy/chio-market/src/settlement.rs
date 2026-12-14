@@ -9,7 +9,9 @@ use crate::credit::{
     CapitalExecutionReconciledState, CapitalExecutionRole, CapitalExecutionWindow,
     SignedCapitalBookReport, SignedCapitalExecutionInstruction, TrustedCapitalAuthority,
 };
-use crate::receipt::lineage::SignedExportEnvelope;
+use crate::crypto::RoleKeyResolver;
+use crate::quote::validate_declared_schema;
+use crate::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 
 use crate::error::MarketError;
 use crate::{
@@ -18,6 +20,39 @@ use crate::{
     SignedLiabilityClaimDispute, SignedLiabilityClaimPackage, SignedLiabilityClaimResponse,
     MAX_LIABILITY_CLAIM_WORKFLOW_LIMIT,
 };
+
+/// Authenticate each signed statement and its projection into the enclosing
+/// chain. Enrollment for Subject signatures does not confer a capital mandate.
+pub(super) fn verify_capital_steps(
+    steps: &[CapitalExecutionAuthorityStep],
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), MarketError> {
+    for step in steps {
+        let envelope = &step.authority_proof;
+        verify_signed_artifact(envelope, "capital execution authority step", keys)?;
+        let proof = &envelope.body;
+        validate_declared_schema(
+            &proof.schema,
+            crate::credit::CAPITAL_EXECUTION_AUTHORITY_STEP_PROOF_SCHEMA,
+            "capital execution authority step",
+        )?;
+        if envelope.signer != proof.principal_id || step.principal_id != envelope.signer.to_hex() {
+            return Err(MarketError::signature_invalid(
+                "capital execution authority proof is invalid: signer must match principalId",
+            ));
+        }
+        if proof.role != step.role
+            || proof.approved_at != step.approved_at
+            || proof.expires_at != step.expires_at
+            || proof.approved_at > proof.expires_at
+        {
+            return Err(MarketError::signature_invalid(
+                "capital execution authority proof is invalid: body must match authorityChain step",
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Whether a payout receipt reconciles against its instruction amount.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -116,18 +151,31 @@ impl LiabilityClaimPayoutInstructionArtifact {
     /// Fail closed on the instruction shape: the embedded adjudication
     /// and capital instruction must verify and the payout amount must
     /// equal the adjudicated award in its currency.
-    pub fn validate(&self) -> Result<(), MarketError> {
-        verify_signed_artifact(&self.adjudication, "claim payout instruction adjudication")?;
-        self.adjudication.body.validate()?;
-        if !self
-            .capital_instruction
-            .verify_signature(&self.capital_instruction.signer_key)
-            .map_err(|error| MarketError::signature_invalid(error.to_string()))?
-        {
-            return Err(MarketError::signature_invalid(
-                "claim payout instruction capital_instruction signature verification failed",
-            ));
-        }
+    /// Before moving capital, the caller must also authorize the execution
+    /// chain against its independently configured capital trust set.
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "claim payout instruction")?;
+        verify_signed_artifact(
+            &self.adjudication,
+            "claim payout instruction adjudication",
+            keys,
+        )?;
+        self.adjudication.body.validate(keys)?;
+        verify_signed_artifact(
+            &self.capital_instruction,
+            "claim payout instruction capital_instruction",
+            keys,
+        )?;
+        let capital_instruction = &self.capital_instruction.body;
+        validate_declared_schema(
+            &capital_instruction.schema,
+            crate::credit::CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA,
+            "claim payout capital instruction",
+        )?;
+        verify_capital_steps(&capital_instruction.authority_chain, keys)?;
+        capital_instruction
+            .validate()
+            .map_err(MarketError::field_invalid)?;
         validate_positive_money(&self.payout_amount, "payout_amount")?;
         let awarded_amount = liability_claim_adjudication_payable_amount(&self.adjudication.body)?;
         if &self.payout_amount != awarded_amount {
@@ -135,7 +183,6 @@ impl LiabilityClaimPayoutInstructionArtifact {
                 "claim payout instruction payout_amount must match adjudication awarded_amount",
             ));
         }
-        let capital_instruction = &self.capital_instruction.body;
         if capital_instruction.action != CapitalExecutionInstructionAction::TransferFunds {
             return Err(MarketError::field_invalid(
                 "claim payout instructions require capital_instruction action transfer_funds",
@@ -220,13 +267,16 @@ pub struct LiabilityClaimPayoutReceiptArtifact {
 impl LiabilityClaimPayoutReceiptArtifact {
     /// Fail closed on the receipt shape: the embedded instruction must
     /// verify and the reconciliation state must agree with whether the
-    /// observed amount matches the instructed one.
-    pub fn validate(&self) -> Result<(), MarketError> {
+    /// observed amount matches the instructed one. Reconciliation alone
+    /// does not supply the operator's capital authorization.
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "claim payout receipt")?;
         verify_signed_artifact(
             &self.payout_instruction,
             "claim payout receipt payout_instruction",
+            keys,
         )?;
-        self.payout_instruction.body.validate()?;
+        self.payout_instruction.body.validate(keys)?;
         if self.payout_receipt_ref.trim().is_empty() {
             return Err(MarketError::field_invalid(
                 "claim payout receipts require a non-empty payout_receipt_ref",
@@ -317,21 +367,30 @@ impl LiabilityClaimSettlementInstructionArtifact {
     /// Fail closed on the instruction shape: the embedded payout receipt
     /// must verify, the topology must validate, and the settlement
     /// amount must be positive in the payout currency.
-    pub fn validate(&self) -> Result<(), MarketError> {
+    /// This verifies roles and proofs only. For capital authorization use
+    /// [Self::validate_with_capital_authority] with the operator's pins.
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(
+            &self.schema,
+            Self::SCHEMA_ID,
+            "claim settlement instruction",
+        )?;
         verify_signed_artifact(
             &self.payout_receipt,
             "claim settlement instruction payout_receipt",
+            keys,
         )?;
-        self.payout_receipt.body.validate()?;
-        if !self
-            .capital_book
-            .verify_signature(&self.capital_book.signer_key)
-            .map_err(|error| MarketError::signature_invalid(error.to_string()))?
-        {
-            return Err(MarketError::signature_invalid(
-                "claim settlement instruction capital_book signature verification failed",
-            ));
-        }
+        self.payout_receipt.body.validate(keys)?;
+        verify_signed_artifact(
+            &self.capital_book,
+            "claim settlement instruction capital_book",
+            keys,
+        )?;
+        validate_declared_schema(
+            &self.capital_book.body.schema,
+            crate::credit::CAPITAL_BOOK_REPORT_SCHEMA,
+            "claim settlement capital book",
+        )?;
         validate_positive_money(&self.settlement_amount, "settlement_amount")?;
         self.topology.validate()?;
         if self.payout_receipt.body.reconciliation_state
@@ -426,7 +485,8 @@ impl LiabilityClaimSettlementInstructionArtifact {
                 "claim settlement instructions require a non-stale execution_window",
             ));
         }
-        let mut payer_role_present = false;
+        verify_capital_steps(&self.authority_chain, keys)?;
+        let mut payer_approved = false;
         let mut custodian_present = false;
         for step in &self.authority_chain {
             if step.principal_id.trim().is_empty() {
@@ -439,6 +499,11 @@ impl LiabilityClaimSettlementInstructionArtifact {
                     "claim settlement authority_chain requires approved_at <= expires_at",
                 ));
             }
+            if step.approved_at > self.issued_at {
+                return Err(MarketError::window_invalid(
+                    "claim settlement authority step was approved after issuance",
+                ));
+            }
             if step.expires_at < self.issued_at {
                 return Err(MarketError::window_invalid(format!(
                     "claim settlement authority step `{}` is stale at issuance time",
@@ -449,8 +514,10 @@ impl LiabilityClaimSettlementInstructionArtifact {
                 return Err(MarketError::window_invalid(format!("claim settlement authority step `{}` expires before the execution window closes",
                     step.principal_id)));
             }
-            if step.role == self.topology.payer.role {
-                payer_role_present = true;
+            if step.role == self.topology.payer.role
+                && step.principal_id == self.topology.payer.party_id
+            {
+                payer_approved = true;
             }
             if step.role == CapitalExecutionRole::Custodian
                 && step.principal_id == self.rail.custody_provider_id
@@ -458,7 +525,7 @@ impl LiabilityClaimSettlementInstructionArtifact {
                 custodian_present = true;
             }
         }
-        if !payer_role_present {
+        if !payer_approved {
             return Err(MarketError::binding_mismatch(
                 "claim settlement authority_chain is missing payer-role approval",
             ));
@@ -473,16 +540,37 @@ impl LiabilityClaimSettlementInstructionArtifact {
 }
 
 impl LiabilityClaimSettlementInstructionArtifact {
-    /// Structural validation plus every authority step verified under the
-    /// trusted capital authority key matching its signer.
+    /// Apply the operator's independent capital mandate to every approval
+    /// used by this settlement, its payout and any reserve-control evidence.
     pub fn validate_with_capital_authority(
         &self,
         trust: &TrustedCapitalAuthority,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<(), MarketError> {
-        self.validate()?;
+        self.validate(keys)?;
+        let payout = &self.payout_receipt.body.payout_instruction.body;
+        let claim = &payout
+            .adjudication
+            .body
+            .dispute
+            .body
+            .provider_response
+            .body
+            .claim
+            .body;
+        let loss_chain = &claim.loss_event.body.authority_chain;
         trust
             .verify_chain(&self.authority_chain)
-            .map_err(market_error_from_capital_authority)
+            .map_err(market_error_from_capital_authority)?;
+        trust
+            .verify_chain(&payout.capital_instruction.body.authority_chain)
+            .map_err(market_error_from_capital_authority)?;
+        if !loss_chain.is_empty() {
+            trust
+                .verify_chain(loss_chain)
+                .map_err(market_error_from_capital_authority)?;
+        }
+        Ok(())
     }
 }
 
@@ -524,13 +612,16 @@ pub struct LiabilityClaimSettlementReceiptArtifact {
 impl LiabilityClaimSettlementReceiptArtifact {
     /// Fail closed on the receipt shape: the embedded instruction must
     /// verify and the reconciliation state must agree with the observed
-    /// amount and counterparties.
-    pub fn validate(&self) -> Result<(), MarketError> {
+    /// amount and counterparties. This checks historical evidence only.
+    /// Use the instruction's scoped validation before executing a settlement.
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "claim settlement receipt")?;
         verify_signed_artifact(
             &self.settlement_instruction,
             "claim settlement receipt settlement_instruction",
+            keys,
         )?;
-        self.settlement_instruction.body.validate()?;
+        self.settlement_instruction.body.validate(keys)?;
         if self.settlement_receipt_ref.trim().is_empty() {
             return Err(MarketError::field_invalid(
                 "claim settlement receipts require a non-empty settlement_receipt_ref",
@@ -772,4 +863,107 @@ impl chio_core_types::receipt::lineage::SignedExportPayload
     for LiabilityClaimSettlementReceiptArtifact
 {
     const SCHEMA_ID: &'static str = crate::LIABILITY_CLAIM_SETTLEMENT_RECEIPT_ARTIFACT_SCHEMA;
+}
+
+#[cfg(test)]
+mod authority_proof_tests {
+    use super::*;
+    use crate::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer};
+    use crate::MarketErrorCode;
+    use std::sync::Arc;
+
+    fn approval(
+        principal: &RoleSigner,
+    ) -> Result<CapitalExecutionAuthorityStep, Box<dyn std::error::Error>> {
+        let expected = principal.public_key()?.id();
+        Ok(CapitalExecutionAuthorityStep::signed(
+            CapitalExecutionRole::FacilityProvider,
+            &expected,
+            principal,
+            10,
+            20,
+            None,
+        )?)
+    }
+
+    #[test]
+    fn capital_step_requires_subject_enrollment_and_separate_operator_trust(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let principal = RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()));
+        let key = principal.public_key()?;
+        let other = Keypair::generate().public_key();
+        let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, key.clone())])?;
+        let wrong_role = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, key.clone())])?;
+        let wrong_key = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, other.clone())])?;
+        let capital = TrustedCapitalAuthority::new(vec![key])?;
+        let foreign_capital = TrustedCapitalAuthority::new(vec![other])?;
+        let chain = [approval(&principal)?];
+
+        verify_capital_steps(&chain, &enrolled)?;
+        capital.verify_chain(&chain)?;
+        assert!(matches!(
+            foreign_capital.verify_chain(&chain),
+            Err(CapitalAuthorityTrustError::UntrustedSigner { .. })
+        ));
+        for keys in [&wrong_key, &wrong_role] {
+            assert!(matches!(
+                verify_capital_steps(&chain, keys),
+                Err(error) if error.code() == MarketErrorCode::AuthorityUntrusted
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn capital_step_binds_every_projection_to_its_signed_proof(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let principal = RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()));
+        let keys =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Subject, principal.public_key()?)])?;
+        let step = approval(&principal)?;
+        verify_capital_steps(std::slice::from_ref(&step), &keys)?;
+
+        let mut changed_role = step.clone();
+        changed_role.role = CapitalExecutionRole::Custodian;
+        let mut changed_principal = step.clone();
+        changed_principal.principal_id = Keypair::generate().public_key().id().to_hex();
+        let mut changed_start = step.clone();
+        changed_start.approved_at = 11;
+        let mut changed_end = step;
+        changed_end.expires_at = 19;
+        for changed in [changed_role, changed_principal, changed_start, changed_end] {
+            changed.authority_proof.clone().verify(&keys)?;
+            assert!(matches!(
+                verify_capital_steps(&[changed], &keys),
+                Err(error) if error.code() == MarketErrorCode::SignatureInvalid
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn capital_step_refuses_a_resigned_foreign_principal_or_unknown_schema(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let principal = RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()));
+        let keys =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Subject, principal.public_key()?)])?;
+        let step = approval(&principal)?;
+        let mut foreign = step.authority_proof.body.clone();
+        foreign.principal_id = Keypair::generate().public_key().id();
+        let mut unsupported = step.authority_proof.body.clone();
+        unsupported.schema = "chio.credit.unknown.v1".to_string();
+        for (body, expected) in [
+            (foreign, MarketErrorCode::SignatureInvalid),
+            (unsupported, MarketErrorCode::SchemaUnsupported),
+        ] {
+            let mut changed = step.clone();
+            changed.authority_proof = SignedExportEnvelope::sign(body, &principal)?;
+            changed.authority_proof.clone().verify(&keys)?;
+            assert!(matches!(
+                verify_capital_steps(&[changed], &keys),
+                Err(error) if error.code() == expected
+            ));
+        }
+        Ok(())
+    }
 }

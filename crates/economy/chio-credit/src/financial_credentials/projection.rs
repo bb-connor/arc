@@ -76,8 +76,9 @@ pub(super) fn project_exposure_history_subject(
 
 pub(super) fn project_premium_history_subject(
     decisions: &[SignedUnderwritingDecision],
+    trust: &FinancialSourceTrustV1,
 ) -> Result<PremiumHistoryCredentialSubjectV1, FinancialCredentialProjectionError> {
-    let ordered = ordered_underwriting_decisions(decisions)?;
+    let ordered = ordered_underwriting_decisions(decisions, trust)?;
     let mut subject = None;
     let mut quoted_count = 0_u64;
     let mut totals = BTreeMap::<String, u64>::new();
@@ -180,9 +181,10 @@ pub(super) fn project_loss_history_subject(
     })
 }
 
-pub(super) fn ordered_underwriting_decisions(
-    decisions: &[SignedUnderwritingDecision],
-) -> Result<Vec<&SignedUnderwritingDecision>, FinancialCredentialProjectionError> {
+pub(super) fn ordered_underwriting_decisions<'a>(
+    decisions: &'a [SignedUnderwritingDecision],
+    trust: &FinancialSourceTrustV1,
+) -> Result<Vec<&'a SignedUnderwritingDecision>, FinancialCredentialProjectionError> {
     if decisions.is_empty() || decisions.len() > MAX_SOURCE_ARTIFACTS {
         return Err(FinancialCredentialProjectionError::IncompleteSource);
     }
@@ -192,12 +194,10 @@ pub(super) fn ordered_underwriting_decisions(
             .cmp(&(right.body.issued_at, right.body.decision_id.as_str()))
     });
     let mut ids = BTreeSet::new();
-    let signer = &ordered[0].signer_key;
-    for decision in &ordered {
-        inspect_source_signature(decision.verify_signature(&decision.signer_key))?;
+    for &decision in &ordered {
+        trust.verify_source(decision)?;
         if decision.body.schema != crate::underwriting::UNDERWRITING_DECISION_ARTIFACT_SCHEMA
             || !ids.insert(decision.body.decision_id.as_str())
-            || &decision.signer_key != signer
         {
             return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
         }
@@ -206,9 +206,10 @@ pub(super) fn ordered_underwriting_decisions(
     Ok(ordered)
 }
 
-pub(super) fn ordered_loss_events(
-    events: &[SignedCreditLossLifecycle],
-) -> Result<Vec<&SignedCreditLossLifecycle>, FinancialCredentialProjectionError> {
+pub(super) fn ordered_loss_events<'a>(
+    events: &'a [SignedCreditLossLifecycle],
+    trust: &FinancialSourceTrustV1,
+) -> Result<Vec<&'a SignedCreditLossLifecycle>, FinancialCredentialProjectionError> {
     if events.is_empty() || events.len() > MAX_SOURCE_ARTIFACTS {
         return Err(FinancialCredentialProjectionError::IncompleteSource);
     }
@@ -225,18 +226,16 @@ pub(super) fn ordered_loss_events(
                 right.body.event_id.as_str(),
             ))
     });
-    let signer = &ordered[0].signer_key;
     let mut ids = BTreeSet::new();
     let mut bond_times = BTreeSet::new();
-    for event in &ordered {
-        inspect_source_signature(event.verify_signature(&event.signer_key))?;
+    for &event in &ordered {
+        trust.verify_source(event)?;
         ensure_i_json(event.body.issued_at)?;
         ensure_i_json(event.body.report.generated_at)?;
         if event.body.schema != CREDIT_LOSS_LIFECYCLE_ARTIFACT_SCHEMA
             || event.body.report.schema != CREDIT_LOSS_LIFECYCLE_REPORT_SCHEMA
             || !ids.insert(event.body.event_id.as_str())
             || !bond_times.insert((event.body.bond_id.as_str(), event.body.issued_at))
-            || &event.signer_key != signer
             || event.body.bond_id != event.body.report.query.bond_id
             || event.body.bond_id != event.body.report.summary.bond_id
             || event.body.event_kind != event.body.report.query.event_kind
@@ -298,13 +297,4 @@ pub(super) fn ensure_complete_counts(
         return Err(FinancialCredentialProjectionError::IncompleteSource);
     }
     Ok(())
-}
-
-pub(super) fn inspect_source_signature(
-    result: Result<bool, chio_core_types::Error>,
-) -> Result<(), FinancialCredentialProjectionError> {
-    match result {
-        Ok(true) => Ok(()),
-        Ok(false) | Err(_) => Err(FinancialCredentialProjectionError::InvalidSourceSignature),
-    }
 }

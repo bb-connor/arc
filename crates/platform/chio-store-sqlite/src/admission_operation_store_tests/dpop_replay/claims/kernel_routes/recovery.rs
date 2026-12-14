@@ -54,7 +54,10 @@ fn committed_dpop_survives_kernel_reopen_and_rejects_a_fresh_signature_for_the_s
     request.request_id = "spent-nonce-after-restart".into();
     let mut body = request.dpop_proof.take().ok_or("proof missing")?.body;
     body.issued_at = expires;
-    request.dpop_proof = Some(DpopProof::sign(body, &agent)?);
+    request.dpop_proof = Some(sign_dpop_proof(
+        body,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(agent)),
+    )?);
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Deny, "{:?}", response.reason);
     assert!(
@@ -79,8 +82,13 @@ fn startup_releases_expired_pre_dispatch_dpop_without_recreating_the_source() ->
         let fixture = fixture_real_time();
         let source = Source::new(&fixture, true)?;
         let domain = activate(&fixture, &source)?;
-        let (operation, lease, credential) =
-            setup(&fixture, &domain, "recover-dpop", "nonce", phase)?;
+        let (operation, lease, credential) = setup(
+            &fixture,
+            &domain,
+            "recover-dpop",
+            "recovery-dpop-nonce",
+            phase,
+        )?;
         let expires = credential.valid_through_unix_secs()? + 1;
         let intent = candidate(&operation, "owned", credential, phase)?;
         let (operation, reference) =

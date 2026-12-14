@@ -10,7 +10,7 @@ pub(super) struct ContinuationValidationContext<'a, 'b> {
     pub(super) route_by_id: &'a BTreeMap<&'b str, &'b SwarmRoutePlanReceipt>,
     pub(super) join_by_id: &'a BTreeMap<&'b str, &'b SwarmJoinReceipt>,
     pub(super) allocation_by_id: &'a BTreeMap<&'b str, &'b SwarmBudgetAllocation>,
-    pub(super) trusted_witness_issuer_keys: &'a [PublicKey],
+    pub(super) trusted_witness_issuer_keys: &'a dyn RoleKeyResolver,
 }
 
 pub(super) fn validate_continuation_tokens(
@@ -189,7 +189,7 @@ fn validate_continuation_witness_chain(
             token.token_id
         )));
     }
-    let actual_sha256 = canonical_sha256(chain)?;
+    let actual_sha256 = swarm_witness_chain_ref(chain)?;
     if actual_sha256 != witness_chain_sha256 {
         return Err(util::digest_mismatch(format!(
             "swarm continuation witness chain digest mismatch: {}",
@@ -201,11 +201,10 @@ fn validate_continuation_witness_chain(
 
 fn verify_continuation_token_signature(
     token: &SwarmContinuationToken,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
-    let public_key = witness_issuer_public_key(&token.issuer)?;
-    ensure_continuation_issuer_is_pinned(token, &public_key, trusted_witness_issuer_keys)?;
-    let signature = Signature::from_hex(&token.signature).map_err(|error| {
+    let public_key = resolve_swarm_issuer(&token.issuer, trusted_witness_issuer_keys)?;
+    let signature = Signature::from_text(&token.signature).map_err(|error| {
         util::signature_invalid(format!(
             "swarm continuation signature invalid: {}: {error}",
             token.token_id
@@ -224,29 +223,6 @@ fn verify_continuation_token_signature(
     } else {
         Err(util::signature_invalid(format!(
             "swarm continuation signature invalid: {}",
-            token.token_id
-        )))
-    }
-}
-
-fn ensure_continuation_issuer_is_pinned(
-    token: &SwarmContinuationToken,
-    public_key: &PublicKey,
-    trusted_witness_issuer_keys: &[PublicKey],
-) -> Result<(), SwarmAuthorityError> {
-    if trusted_witness_issuer_keys.is_empty() {
-        return Err(util::unsupported(
-            "trusted swarm witness keys missing: CHIO_SWARM_TRUSTED_WITNESS_KEYS must pin trusted swarm witness keys",
-        ));
-    }
-    if trusted_witness_issuer_keys
-        .iter()
-        .any(|trusted_key| trusted_key == public_key)
-    {
-        Ok(())
-    } else {
-        Err(rejected(format!(
-            "swarm continuation issuer is not trusted: {}",
             token.token_id
         )))
     }

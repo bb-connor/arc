@@ -1,4 +1,7 @@
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::receipt_identity::ReceiptTenant;
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, RoleKeyResolver};
 
 #[path = "receipt_publication/concurrency.rs"]
 mod concurrency;
@@ -93,8 +96,35 @@ impl ReceiptStore for PublicationStore {
     }
 }
 
-fn signed_receipt() -> ChioReceipt {
+// These fixtures exercise storage without an authenticated tool admission.
+// Capture the signing slot before publication, including when a different
+// kernel owns the store. Never source the verification pin from the receipt.
+fn sign_storage_receipt(
+    kernel: &ChioKernel,
+    original: &KernelAuthoritySnapshot,
+    params: ReceiptParams<'_>,
+) -> ChioReceipt {
+    assert!(params.subject.is_none());
+    let id = original
+        .authorities()
+        .key_id(AuthorityRole::Receipt)
+        .unwrap();
+    let pin = original.resolve(AuthorityRole::Receipt, &id).unwrap();
+    assert_eq!(pin.id(), id);
+    let content_hash = sha256_hex(&params.canonical_content);
+    let receipt = kernel
+        .build_and_sign_receipt(original, None, params)
+        .unwrap();
+    assert_eq!(receipt.signer, id);
+    assert!(receipt.subject.is_none());
+    assert_eq!(receipt.content_hash, content_hash);
+    assert!(receipt.verify_signature(&pin).unwrap());
+    receipt
+}
+
+fn signed_receipt() -> (Arc<KernelAuthoritySnapshot>, ChioReceipt) {
     let kernel = make_kernel(make_config());
+    let original = kernel.authority_snapshot();
     let capability = make_capability(
         &kernel,
         &make_keypair(),
@@ -102,16 +132,53 @@ fn signed_receipt() -> ChioReceipt {
         300,
     );
     let request = make_request("publication-test", &capability, "read_file", "srv-a");
-    kernel
-        .build_deny_response_with_metadata(
-            &request,
-            &Denial::new(crate::ClientDenialCode::Denied, "publication fixture"),
-            current_unix_timestamp(),
-            None,
+    let timestamp = current_unix_timestamp();
+    let denial = Denial::new(crate::ClientDenialCode::Denied, "publication fixture");
+    let refusal = kernel
+        .prepare_refusal_receipt_metadata(
+            &original,
+            ReceiptTenant::LocalSystem,
+            &request.request_id,
             RefusalReceiptMetadata::new(None, IdentityDisposition::Reusable),
         )
-        .unwrap()
-        .receipt
+        .unwrap();
+    let request_metadata = request_receipt_metadata(
+        &request,
+        kernel.attestation_trust_policy.as_ref(),
+        timestamp,
+        refusal.as_ref(),
+    )
+    .unwrap();
+    let content = receipt_content_for_output(None, None).unwrap();
+    let receipt = sign_storage_receipt(
+        &kernel,
+        &original,
+        ReceiptParams {
+            request_id: Some(&request.request_id),
+            capability_id: &capability.id,
+            subject: None,
+            tool_name: &request.tool_name,
+            server_id: &request.server_id,
+            decision: Decision::Deny {
+                reason: denial.detail().to_string(),
+                guard: "kernel".to_string(),
+            },
+            action: ToolCallAction::from_parameters(request.arguments.clone()).unwrap(),
+            content_hash: content.content_hash,
+            canonical_content: content.canonical_content,
+            metadata: merge_metadata_objects(
+                merge_metadata_objects(
+                    merge_metadata_objects(content.metadata, request_metadata),
+                    refusal,
+                ),
+                receipt_attribution_metadata(&capability, None).unwrap(),
+            ),
+            timestamp,
+            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+            tenant_id: None,
+        },
+    );
+    (original, receipt)
 }
 
 fn fixture(mode: AppendMode) -> (ChioKernel, Arc<Mutex<Journal>>) {
@@ -128,9 +195,9 @@ fn fixture(mode: AppendMode) -> (ChioKernel, Arc<Mutex<Journal>>) {
 
 #[test]
 fn committed_timeout_reports_original_receipt_as_unresolved() {
-    let receipt = signed_receipt();
+    let (original, receipt) = signed_receipt();
     let (kernel, journal) = fixture(AppendMode::CommittedThenTimeout);
-    let error = kernel.record_chio_receipt(&receipt).unwrap_err();
+    let error = kernel.record_chio_receipt(&original, &receipt).unwrap_err();
     assert_eq!(journal.lock().unwrap().committed.len(), 1);
     let report = error.report();
     assert_eq!(report.code, "CHIO-KERNEL-RECEIPT-APPEND-OUTCOME-UNKNOWN");
@@ -139,9 +206,9 @@ fn committed_timeout_reports_original_receipt_as_unresolved() {
 
 #[test]
 fn queued_timeout_cannot_be_treated_as_a_refused_append() {
-    let receipt = signed_receipt();
+    let (original, receipt) = signed_receipt();
     let (kernel, journal) = fixture(AppendMode::QueuedThenTimeout);
-    let error = kernel.record_chio_receipt(&receipt).unwrap_err();
+    let error = kernel.record_chio_receipt(&original, &receipt).unwrap_err();
     assert!(journal.lock().unwrap().committed.is_empty());
     assert_eq!(journal.lock().unwrap().queued.len(), 1);
     kernel
@@ -161,13 +228,13 @@ impl RuntimeTraceObserver for TraceObserver {
 
 #[test]
 fn trace_failure_after_append_reports_committed_receipt() {
-    let receipt = signed_receipt();
+    let (original, receipt) = signed_receipt();
     let (mut kernel, journal) = fixture(AppendMode::Acknowledged);
     kernel.set_runtime_trace_observer(Arc::new(TraceObserver));
     kernel
         .runtime_trace_sequence
         .store(u64::MAX, Ordering::SeqCst);
-    let error = kernel.record_chio_receipt(&receipt).unwrap_err();
+    let error = kernel.record_chio_receipt(&original, &receipt).unwrap_err();
     assert_eq!(journal.lock().unwrap().committed.len(), 1);
     assert_eq!(kernel.receipt_log().len(), 1);
     let report = error.report();
@@ -178,19 +245,19 @@ fn trace_failure_after_append_reports_committed_receipt() {
 
 #[test]
 fn acknowledged_append_records_one_receipt() {
-    let receipt = signed_receipt();
+    let (original, receipt) = signed_receipt();
     let (kernel, journal) = fixture(AppendMode::Acknowledged);
-    kernel.record_chio_receipt(&receipt).unwrap();
+    kernel.record_chio_receipt(&original, &receipt).unwrap();
     assert_eq!(journal.lock().unwrap().committed.len(), 1);
     assert_eq!(kernel.receipt_log().len(), 1);
 }
 
 #[test]
 fn producer_append_panic_preserves_unknown_identity_and_recovery_locks() {
-    let receipt = signed_receipt();
+    let (original, receipt) = signed_receipt();
     let (kernel, journal) = fixture(AppendMode::CommittedThenPanic);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        kernel.record_chio_receipt(&receipt)
+        kernel.record_chio_receipt(&original, &receipt)
     }));
     assert_eq!(journal.lock().unwrap().committed.len(), 1);
     assert!(

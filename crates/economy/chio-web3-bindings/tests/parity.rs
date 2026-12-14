@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use alloy::sol_types::SolCall;
 use chio_core::web3::anchors::CHIO_LINK_ORACLE_AUTHORITY;
 use chio_core::web3::chain::{
     validate_web3_chain_configuration, Web3ChainConfiguration, Web3ChainRole,
@@ -14,12 +15,11 @@ use chio_core::web3::settlement::{
 };
 use chio_link::config::{ARBITRUM_ONE_CAIP2, BASE_MAINNET_CAIP2};
 use chio_web3_bindings::{
-    IChioBondVault, IChioEscrow, IChioIdentityRegistry, IChioPriceResolver, IChioRootRegistry,
+    IChioAnchorRegistry, IChioBondVault, IChioEscrow, IChioPriceResolver,
+    CHIO_ANCHOR_REGISTRY_ARTIFACT, CHIO_ANCHOR_REGISTRY_INTERFACE_ARTIFACT,
     CHIO_BOND_VAULT_ARTIFACT, CHIO_BOND_VAULT_INTERFACE_ARTIFACT, CHIO_ESCROW_ARTIFACT,
-    CHIO_ESCROW_INTERFACE_ARTIFACT, CHIO_IDENTITY_REGISTRY_ARTIFACT,
-    CHIO_IDENTITY_REGISTRY_INTERFACE_ARTIFACT, CHIO_PRICE_RESOLVER_ARTIFACT,
-    CHIO_PRICE_RESOLVER_INTERFACE_ARTIFACT, CHIO_ROOT_REGISTRY_ARTIFACT,
-    CHIO_ROOT_REGISTRY_INTERFACE_ARTIFACT,
+    CHIO_ESCROW_INTERFACE_ARTIFACT, CHIO_PRICE_RESOLVER_ARTIFACT,
+    CHIO_PRICE_RESOLVER_INTERFACE_ARTIFACT,
 };
 use serde_json::Value;
 
@@ -103,26 +103,18 @@ fn signature_set_rejects_duplicate_abi_entries() {
 fn assert_generated_bindings_match_interface_artifact(
     artifact: &str,
     function_signatures: &[&str],
-    event_signatures: Option<&[&str]>,
-    error_signatures: Option<&[&str]>,
+    event_signatures: &[&str],
+    error_signatures: &[&str],
 ) {
-    assert_eq!(
-        generated_signature_set(function_signatures),
-        signature_set(artifact, "function"),
-        "function signatures drifted between generated bindings and interface artifact",
-    );
-    if let Some(signatures) = event_signatures {
+    for (kind, signatures) in [
+        ("function", function_signatures),
+        ("event", event_signatures),
+        ("error", error_signatures),
+    ] {
         assert_eq!(
             generated_signature_set(signatures),
-            signature_set(artifact, "event"),
-            "event signatures drifted between generated bindings and interface artifact",
-        );
-    }
-    if let Some(signatures) = error_signatures {
-        assert_eq!(
-            generated_signature_set(signatures),
-            signature_set(artifact, "error"),
-            "error signatures drifted between generated bindings and interface artifact",
+            signature_set(artifact, kind),
+            "{kind} signatures drifted between generated bindings and interface artifact",
         );
     }
 }
@@ -141,49 +133,61 @@ fn assert_interface_subset_of_implementation(
     }
 }
 
+// Comparing generated bindings with the JSON that generated them cannot
+// detect a stale pair. Pin the contract calls the runtimes actually encode.
+#[test]
+fn anchor_and_settlement_calls_match_the_protocol() {
+    assert_eq!(
+        generated_signature_set(IChioAnchorRegistry::IChioAnchorRegistryCalls::SIGNATURES),
+        generated_signature_set(&[
+            "anchorId(bytes32,uint64,bytes32,uint64)",
+            "anchor(bytes32,uint64,bytes32,uint64)",
+            "anchoredAt(bytes32)",
+        ])
+    );
+    assert_eq!(
+        IChioEscrow::releaseCall::SIGNATURE,
+        "release(bytes32,bytes32,uint256,bytes)"
+    );
+    assert_eq!(
+        IChioBondVault::settleBondCall::SIGNATURE,
+        "settleBond(bytes32,bytes32,uint256,address[],uint256[],bytes)"
+    );
+}
+
 #[test]
 fn generated_bindings_track_compiled_interface_artifacts() {
     assert_generated_bindings_match_interface_artifact(
-        CHIO_ROOT_REGISTRY_INTERFACE_ARTIFACT,
-        IChioRootRegistry::IChioRootRegistryCalls::SIGNATURES,
-        Some(IChioRootRegistry::IChioRootRegistryEvents::SIGNATURES),
-        None,
-    );
-    assert_generated_bindings_match_interface_artifact(
-        CHIO_IDENTITY_REGISTRY_INTERFACE_ARTIFACT,
-        IChioIdentityRegistry::IChioIdentityRegistryCalls::SIGNATURES,
-        Some(IChioIdentityRegistry::IChioIdentityRegistryEvents::SIGNATURES),
-        None,
+        CHIO_ANCHOR_REGISTRY_INTERFACE_ARTIFACT,
+        IChioAnchorRegistry::IChioAnchorRegistryCalls::SIGNATURES,
+        IChioAnchorRegistry::IChioAnchorRegistryEvents::SIGNATURES,
+        &[],
     );
     assert_generated_bindings_match_interface_artifact(
         CHIO_ESCROW_INTERFACE_ARTIFACT,
         IChioEscrow::IChioEscrowCalls::SIGNATURES,
-        Some(IChioEscrow::IChioEscrowEvents::SIGNATURES),
-        None,
+        IChioEscrow::IChioEscrowEvents::SIGNATURES,
+        &[],
     );
     assert_generated_bindings_match_interface_artifact(
         CHIO_BOND_VAULT_INTERFACE_ARTIFACT,
         IChioBondVault::IChioBondVaultCalls::SIGNATURES,
-        Some(IChioBondVault::IChioBondVaultEvents::SIGNATURES),
-        None,
+        IChioBondVault::IChioBondVaultEvents::SIGNATURES,
+        IChioBondVault::IChioBondVaultErrors::SIGNATURES,
     );
     assert_generated_bindings_match_interface_artifact(
         CHIO_PRICE_RESOLVER_INTERFACE_ARTIFACT,
         IChioPriceResolver::IChioPriceResolverCalls::SIGNATURES,
-        None,
-        None,
+        IChioPriceResolver::IChioPriceResolverEvents::SIGNATURES,
+        &[],
     );
 }
 
 #[test]
 fn official_contract_implementations_cover_the_interface_surface() {
     assert_interface_subset_of_implementation(
-        CHIO_ROOT_REGISTRY_INTERFACE_ARTIFACT,
-        CHIO_ROOT_REGISTRY_ARTIFACT,
-    );
-    assert_interface_subset_of_implementation(
-        CHIO_IDENTITY_REGISTRY_INTERFACE_ARTIFACT,
-        CHIO_IDENTITY_REGISTRY_ARTIFACT,
+        CHIO_ANCHOR_REGISTRY_INTERFACE_ARTIFACT,
+        CHIO_ANCHOR_REGISTRY_ARTIFACT,
     );
     assert_interface_subset_of_implementation(CHIO_ESCROW_INTERFACE_ARTIFACT, CHIO_ESCROW_ARTIFACT);
     assert_interface_subset_of_implementation(
@@ -219,6 +223,8 @@ fn standards_and_runtime_constants_remain_in_sync() {
     validate_web3_settlement_execution_receipt(&settlement_receipt)
         .unwrap_or_else(|error| panic!("validate web3 settlement receipt standard: {error:?}"));
 
+    assert_eq!(contract_package.version, "0.2.0");
+    assert_eq!(contract_package.chio_contract_version, "3.0");
     assert_eq!(contract_package.package_id, chain_configuration.package_id);
     assert_eq!(
         contract_package.package_id,
@@ -245,15 +251,20 @@ fn standards_and_runtime_constants_remain_in_sync() {
     );
 
     assert_eq!(chain_configuration.primary_chain_id, BASE_MAINNET_CAIP2);
+    assert_eq!(contract_package.contracts.len(), 4);
     for contract in &contract_package.contracts {
-        let artifact = match contract.contract_id.as_str() {
-            "chio.root-registry" => CHIO_ROOT_REGISTRY_ARTIFACT,
-            "chio.escrow" => CHIO_ESCROW_ARTIFACT,
-            "chio.bond-vault" => CHIO_BOND_VAULT_ARTIFACT,
-            "chio.identity-registry" => CHIO_IDENTITY_REGISTRY_ARTIFACT,
-            "chio.price-resolver" => CHIO_PRICE_RESOLVER_ARTIFACT,
+        let (interface, artifact) = match contract.contract_id.as_str() {
+            "chio.anchor-registry" => ("IChioAnchorRegistry", CHIO_ANCHOR_REGISTRY_ARTIFACT),
+            "chio.escrow" => ("IChioEscrow", CHIO_ESCROW_ARTIFACT),
+            "chio.bond-vault" => ("IChioBondVault", CHIO_BOND_VAULT_ARTIFACT),
+            "chio.price-resolver" => ("IChioPriceResolver", CHIO_PRICE_RESOLVER_ARTIFACT),
             other => panic!("unexpected web3 contract id in package: {other}"),
         };
+        assert_eq!(contract.interface_name, interface);
+        assert_eq!(
+            contract.abi_reference,
+            format!("contracts/artifacts/interfaces/{interface}.json")
+        );
         let parsed: Value = serde_json::from_str(artifact)
             .unwrap_or_else(|error| panic!("parse artifact for {}: {error}", contract.contract_id));
         assert_eq!(
@@ -306,11 +317,10 @@ fn standards_and_runtime_constants_remain_in_sync() {
     assert_eq!(
         abi_references,
         BTreeSet::from([
+            "contracts/artifacts/interfaces/IChioAnchorRegistry.json",
             "contracts/artifacts/interfaces/IChioBondVault.json",
             "contracts/artifacts/interfaces/IChioEscrow.json",
-            "contracts/artifacts/interfaces/IChioIdentityRegistry.json",
             "contracts/artifacts/interfaces/IChioPriceResolver.json",
-            "contracts/artifacts/interfaces/IChioRootRegistry.json",
         ])
     );
 }

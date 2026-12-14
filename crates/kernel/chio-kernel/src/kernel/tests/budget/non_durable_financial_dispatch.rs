@@ -23,7 +23,7 @@ fn non_durable_monetary_kernel_denies_before_ambiguous_dispatch() {
             capability: cap,
             tool_name: "drop_stream".to_string(),
             server_id: "broken".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({}),
             dpop_proof: None,
             execution_nonce: None,

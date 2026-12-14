@@ -5,7 +5,7 @@
 
 use chio_core::capability::scope::{ChioScope, MonetaryAmount};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::sha256_hex;
 use serde_json::{json, Value};
 
@@ -36,24 +36,25 @@ pub fn returned_value(
         .cloned()
         .ok_or(ToolOutcomeError::Binding("test_support.provider_attempt"))?;
     let issuer = Keypair::from_seed(&[0x71; 32]);
+    let subject = Keypair::from_seed(&[0x74; 32]).public_key().id();
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: operation.binding().capability_id().as_str().to_owned(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject,
             scope: ChioScope::default(),
             issued_at: 1,
             expires_at: 2,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer)),
     )
     .map_err(|error| ToolOutcomeError::Canonical(error.to_string()))?;
     let request: ToolCallRequest = serde_json::from_value(json!({
         "request_id": operation.binding().request_id(),
         "capability": capability,
-        "agent_id": issuer.public_key().to_hex(),
+        "agent_id": subject.to_hex(),
         "arguments": {},
         "server_id": "tool-outcome-test-server",
         "tool_name": "tool-outcome-test-tool",
@@ -82,10 +83,9 @@ pub fn returned_value(
             security_invocation_context: None,
             federation_context_json: None,
             security_release_required: false,
-            receipt_signing_identity: FrozenReceiptSigningIdentityV1::new(
-                Keypair::from_seed(&[0x72; 32]).public_key(),
-                chio_core::receipt::crypto_floor::ReceiptCryptoFloor::AllowClassical,
-            )?,
+            receipt_signing_identity: FrozenSignerIdentityV1::receipt_for_test(
+                &Keypair::from_seed(&[0x72; 32]).public_key(),
+            ),
             caller_delivery_evidence: None,
             original_security_dispatch_binding: None,
         },
@@ -125,7 +125,6 @@ pub struct NativeReturnedValueContext<'a> {
     pub security_context: &'a crate::SecurityInvocationContext,
     pub ledger: &'a crate::admission_operation::NativeSecurityDispatchLedgerRecordV1,
     pub receipt_signing_public_key: chio_core::PublicKey,
-    pub receipt_crypto_floor: chio_core::receipt::crypto_floor::ReceiptCryptoFloor,
 }
 
 /// Build native return data for physical journal tests. This bypasses connector
@@ -142,7 +141,6 @@ pub fn native_returned_value(
         security_context: context,
         ledger,
         receipt_signing_public_key,
-        receipt_crypto_floor,
     } = input;
     let live =
         crate::admission_operation::NativeSecurityDispatchRequestBindingV1::from_live_request(
@@ -188,10 +186,9 @@ pub fn native_returned_value(
             security_invocation_context: Some(context.clone()),
             federation_context_json: None,
             security_release_required: true,
-            receipt_signing_identity: FrozenReceiptSigningIdentityV1::new(
-                receipt_signing_public_key,
-                receipt_crypto_floor,
-            )?,
+            receipt_signing_identity: FrozenSignerIdentityV1::receipt_for_test(
+                &receipt_signing_public_key,
+            ),
             caller_delivery_evidence: None,
             original_security_dispatch_binding: Some(Box::new(original)),
         },

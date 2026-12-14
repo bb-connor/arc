@@ -15,11 +15,10 @@
 //! never exceed it, and both amounts share one currency.
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::validate::{
     require_bounded_id, require_currency, require_hex64, require_i_json_u64, require_nonzero,
     FindingError,
@@ -38,23 +37,23 @@ const PURCHASE_KEY_DOMAIN: &[u8] = b"chio.finding.purchase.v1\0";
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct FindingPurchaseRecord {
     pub schema: String,
-    /// Derived from the accepted-bid envelope digest and the authoritative
+    /// Derived from the accepted-bid statement reference and the authoritative
     /// payment operation; see [`derive_purchase_key`].
     pub purchase_key: String,
     pub purchase_intent_id: String,
     pub authoritative_payment_operation_id: String,
-    pub buyer: PublicKey,
+    pub buyer: KeyId,
     /// The principal the rail actually debited, which may be a sponsor
     /// rather than the buyer.
-    pub payer: PublicKey,
+    pub payer: KeyId,
     pub finding_id: String,
     pub listing_id: String,
-    pub accepted_bid_envelope_sha256: String,
-    pub venue_admission_envelope_sha256: String,
+    pub accepted_bid_ref: SignedBodyRef,
+    pub venue_admission_ref: SignedBodyRef,
     pub accepted_price: MonetaryAmount,
     /// Never above `accepted_price`; a partial capture settles below it.
     pub realized_spend: MonetaryAmount,
-    pub seller_backing_envelope_sha256: String,
+    pub seller_backing_ref: SignedBodyRef,
     pub encumbrance_id: String,
     pub delivery_receipt_id: String,
     pub payment_reference: String,
@@ -79,18 +78,9 @@ impl FindingPurchaseRecord {
             &self.authoritative_payment_operation_id,
             "authoritative_payment_operation_id",
         )?;
-        require_ed25519(&self.buyer, "buyer")?;
-        require_ed25519(&self.payer, "payer")?;
         require_hex64(&self.finding_id, "finding_id")?;
         require_bounded_id(&self.listing_id, "listing_id")?;
-        require_hex64(
-            &self.accepted_bid_envelope_sha256,
-            "accepted_bid_envelope_sha256",
-        )?;
-        require_hex64(
-            &self.venue_admission_envelope_sha256,
-            "venue_admission_envelope_sha256",
-        )?;
+
         require_nonzero(self.accepted_price.units, "accepted_price")?;
         require_currency(&self.accepted_price.currency, "accepted_price.currency")?;
         require_i_json_u64(self.realized_spend.units, "realized_spend")?;
@@ -101,10 +91,7 @@ impl FindingPurchaseRecord {
         if self.realized_spend.units > self.accepted_price.units {
             return Err(FindingError::InvalidField("realized_spend"));
         }
-        require_hex64(
-            &self.seller_backing_envelope_sha256,
-            "seller_backing_envelope_sha256",
-        )?;
+
         require_bounded_id(&self.encumbrance_id, "encumbrance_id")?;
         require_bounded_id(&self.delivery_receipt_id, "delivery_receipt_id")?;
         require_bounded_id(&self.payment_reference, "payment_reference")?;
@@ -116,7 +103,7 @@ impl FindingPurchaseRecord {
     /// Recompute and compare the derived purchase key.
     pub fn verify_purchase_key(&self) -> Result<(), FindingError> {
         let expected = derive_purchase_key(
-            &self.accepted_bid_envelope_sha256,
+            &self.accepted_bid_ref,
             &self.authoritative_payment_operation_id,
         );
         if expected == self.purchase_key {
@@ -166,20 +153,21 @@ pub fn canonical_evm_payout_destination(destination: &str) -> Result<String, Fin
 }
 
 /// Derive the purchase key: sha256 over the domain-separated preimage of the
-/// accepted-bid envelope digest and the authoritative payment operation id,
+/// accepted-bid statement reference and the authoritative payment operation id,
 /// separated by a NUL so no two distinct pairs share a preimage.
 pub fn derive_purchase_key(
-    accepted_bid_envelope_sha256: &str,
+    accepted_bid_ref: &SignedBodyRef,
     authoritative_payment_operation_id: &str,
 ) -> String {
+    let accepted_bid_hex = accepted_bid_ref.to_hex();
     let mut preimage = Vec::with_capacity(
         PURCHASE_KEY_DOMAIN.len()
-            + accepted_bid_envelope_sha256.len()
+            + accepted_bid_hex.len()
             + 1
             + authoritative_payment_operation_id.len(),
     );
     preimage.extend_from_slice(PURCHASE_KEY_DOMAIN);
-    preimage.extend_from_slice(accepted_bid_envelope_sha256.as_bytes());
+    preimage.extend_from_slice(accepted_bid_hex.as_bytes());
     preimage.push(0);
     preimage.extend_from_slice(authoritative_payment_operation_id.as_bytes());
     chio_core_types::crypto::sha256_hex(&preimage)
@@ -187,13 +175,20 @@ pub fn derive_purchase_key(
 
 /// Verify a signed purchase record against the externally pinned purchase
 /// authority. The body names the buyer and payer, never the signing
-/// authority, so the pin is the only thing that authorizes this record.
+/// authority. This verifies only the configured record signer. Reservation,
+/// both authority statuses, buyer and payer consent, and standing remain separate.
 pub fn verify_signed_purchase_record(
     signed: &SignedFindingPurchaseRecord,
-    pinned_purchase_authority: &PublicKey,
+    pinned_purchase_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
-    crate::envelope::verify_pinned_envelope(signed, pinned_purchase_authority, "purchase_record")
+    crate::envelope::verify_pinned_envelope(
+        signed,
+        pinned_purchase_authority,
+        "purchase_record",
+        keys,
+    )
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingPurchaseRecord {

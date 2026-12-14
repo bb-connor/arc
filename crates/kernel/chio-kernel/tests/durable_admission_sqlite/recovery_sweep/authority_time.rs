@@ -54,7 +54,7 @@ fn prepared(
     )?;
     let request: ToolCallRequest = serde_json::from_value(serde_json::json!({
         "request_id": request_id, "capability": capability,
-        "server_id": "server", "tool_name": "tool", "agent_id": key.public_key().to_hex(),
+        "server_id": "server", "tool_name": "tool", "agent_id": key.public_key().id().to_hex(),
         "arguments": {"sweep": index},
     }))?;
     let profile = AdmissionAuthorityProfileV1::new(AdmissionAuthoritySelectionV1 {
@@ -66,9 +66,7 @@ fn prepared(
         approval: None,
         dpop: None,
     })?;
-    let signing = serde_json::json!({
-        "public_key": signer.public_key(), "crypto_floor": "allow_classical",
-    });
+    let signing = serde_json::json!({ "public_key": signer.public_key() });
     let immutable = serde_json::json!({
         "schema": "chio.tool-admission-request.v1",
         "server_id": request.server_id, "tool_name": request.tool_name,

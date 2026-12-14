@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::GovernanceAuthorizationError;
-use crate::receipt::lineage::SignedExportEnvelope;
 use crate::validation::{validate_non_empty, validate_sha256_hex};
+use chio_core_types::{
+    crypto::{AuthorityRole, RoleKeyResolver},
+    receipt::lineage::SignedExportEnvelope,
+};
 
 pub const CAPABILITY_LEASE_SCHEMA_V1: &str = "chio.capability-lease.v1";
 
@@ -58,16 +61,12 @@ impl chio_core_types::receipt::lineage::SignedExportPayload for CapabilityLeaseA
 
 pub fn verify_capability_lease(
     lease: &SignedCapabilityLease,
+    keys: &dyn RoleKeyResolver,
+    expected_scope_digest: &str,
     now_unix_ms: u64,
-    expected_scope_digest: Option<String>,
 ) -> Result<(), GovernanceAuthorizationError> {
     lease.body.validate()?;
-    if !lease
-        .verify_signature(&lease.signer_key)
-        .map_err(|e| GovernanceAuthorizationError::Crypto(e.to_string()))?
-    {
-        return Err(GovernanceAuthorizationError::InvalidSignature);
-    }
+    crate::verify_export(lease, AuthorityRole::Capability, keys)?;
     if lease.body.issued_at_unix_ms > now_unix_ms {
         return Err(GovernanceAuthorizationError::LeaseNotYetValid(
             lease.body.lease_id.clone(),
@@ -78,11 +77,9 @@ pub fn verify_capability_lease(
             lease.body.lease_id.clone(),
         ));
     }
-    if let Some(expected) = expected_scope_digest {
-        validate_sha256_hex(&expected, "expected_scope_digest")?;
-        if lease.body.scope_digest != expected {
-            return Err(GovernanceAuthorizationError::ScopeDigestMismatch);
-        }
+    validate_sha256_hex(expected_scope_digest, "expected_scope_digest")?;
+    if lease.body.scope_digest != expected_scope_digest {
+        return Err(GovernanceAuthorizationError::ScopeDigestMismatch);
     }
     Ok(())
 }

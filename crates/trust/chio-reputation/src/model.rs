@@ -2,6 +2,8 @@
 pub enum ReputationError {
     #[error("failed to decode capability scope json: {0}")]
     InvalidScopeJson(#[from] chio_core::canonical::UntrustedJsonError),
+    #[error("repeated receipt public key ID {0}")]
+    DuplicateKernelKey(KeyId),
 }
 
 /// Normalized local view of a persisted capability-lineage snapshot.
@@ -118,7 +120,74 @@ pub struct ReputationConfig {
     pub history_day_target: u64,
     pub incident_penalty: f64,
     #[serde(default)]
-    pub trusted_kernel_keys: BTreeSet<String>,
+    pub trusted_kernel_keys: TrustedKernelKeys,
+}
+
+/// Receipt authorities enrolled by the host, serialized as a list of
+/// `pk1.` public keys. Each index entry comes from the public key itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Vec<PublicKey>")]
+pub struct TrustedKernelKeys(BTreeMap<KeyId, PublicKey>);
+
+impl TrustedKernelKeys {
+    /// Validate the entire host policy before exposing it to scoring.
+    /// Repeated IDs reject the policy. An empty policy admits no receipts.
+    pub fn new(keys: impl IntoIterator<Item = PublicKey>) -> Result<Self, ReputationError> {
+        let mut pins = BTreeMap::new();
+        for key in keys {
+            let id = key.id();
+            if pins.insert(id, key).is_some() {
+                return Err(ReputationError::DuplicateKernelKey(id));
+            }
+        }
+        Ok(Self(pins))
+    }
+
+    /// Whether the host has enrolled no receipt keys.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Number of distinct receipt keys.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the host enrolled this ID for Receipt.
+    #[must_use]
+    pub fn contains(&self, id: &KeyId) -> bool {
+        self.0.contains_key(id)
+    }
+
+    /// Iterate over the host's keys in ID order.
+    pub fn iter(&self) -> impl Iterator<Item = &PublicKey> {
+        self.0.values()
+    }
+}
+
+impl TryFrom<Vec<PublicKey>> for TrustedKernelKeys {
+    type Error = ReputationError;
+
+    fn try_from(keys: Vec<PublicKey>) -> Result<Self, Self::Error> {
+        Self::new(keys)
+    }
+}
+
+impl Serialize for TrustedKernelKeys {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+
+impl RoleKeyResolver for TrustedKernelKeys {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        if role != AuthorityRole::Receipt {
+            return None;
+        }
+        self.0.get(id).cloned()
+    }
 }
 
 impl Default for ReputationConfig {
@@ -138,52 +207,27 @@ impl Default for ReputationConfig {
             history_receipt_target: DEFAULT_HISTORY_RECEIPT_TARGET,
             history_day_target: DEFAULT_HISTORY_DAY_TARGET,
             incident_penalty: DEFAULT_INCIDENT_PENALTY,
-            trusted_kernel_keys: BTreeSet::new(),
+            trusted_kernel_keys: TrustedKernelKeys::default(),
         }
     }
 }
 
 impl ReputationConfig {
-    /// Builder: replace the trusted-kernel-key set with the supplied keys.
-    /// Each accepted item is the exact hex form returned by
-    /// `PublicKey::to_hex()`. Empty or whitespace-padded inputs are ignored so
-    /// malformed trust anchors cannot make the config appear trusted.
-    ///
-    /// Returns `self` for chaining, e.g.
-    /// ```ignore
-    /// let config = ReputationConfig::default()
-    ///     .with_trusted_kernel_keys([kernel_pubkey.to_hex()]);
-    /// ```
-    ///
-    /// Calling this with an empty iterator preserves the fail-closed behaviour
-    /// of [`Default`]: every receipt will continue to fail integrity validation.
-    #[must_use]
-    pub fn with_trusted_kernel_keys<I, S>(mut self, trusted_kernel_keys: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.trusted_kernel_keys = trusted_kernel_keys
-            .into_iter()
-            .filter_map(|trusted_kernel_key| {
-                let trusted_kernel_key = trusted_kernel_key.into();
-                is_non_empty_unpadded(&trusted_kernel_key).then_some(trusted_kernel_key)
-            })
-            .collect();
-        self
+    /// Replace all receipt authorities with the supplied host keys.
+    /// Repeated IDs are an error. An empty set disables receipt scoring.
+    pub fn with_trusted_kernel_keys(
+        mut self,
+        trusted_kernel_keys: impl IntoIterator<Item = PublicKey>,
+    ) -> Result<Self, ReputationError> {
+        self.trusted_kernel_keys = TrustedKernelKeys::new(trusted_kernel_keys)?;
+        Ok(self)
     }
 
-    /// Returns true when the configuration has no trusted kernel keys and
-    /// therefore cannot validate any receipt. Callers should treat this as a
-    /// misconfiguration: scoring will return unknown / zero metrics.
+    /// Returns true when at least one receipt key is pinned.
     #[must_use]
     pub fn has_trusted_kernel_keys(&self) -> bool {
         !self.trusted_kernel_keys.is_empty()
     }
-}
-
-fn is_non_empty_unpadded(value: &str) -> bool {
-    !value.is_empty() && value.trim() == value
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -264,10 +308,10 @@ pub struct LocalReputationScorecard {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportedIssuerIdentity {
     pub issuer: String,
-    pub signer_public_key: String,
+    pub signer: KeyId,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -286,12 +330,13 @@ impl ImportedTrustMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportedReputationProvenance {
     pub share_id: String,
     pub issuer: String,
     pub partner: String,
-    pub signer_public_key: String,
+    /// The `KeyId` of the key that signed the exported evidence share.
+    pub signer: KeyId,
     pub imported_at: u64,
     pub exported_at: u64,
     pub require_proofs: bool,
@@ -299,39 +344,146 @@ pub struct ImportedReputationProvenance {
     pub capability_lineage: u64,
 }
 
+/// Why an imported-trust allow list was refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ImportedAllowListError {
+    #[error("imported-trust issuer allow list is empty")]
+    EmptyIssuers,
+    #[error("imported-trust issuer `{0}` is blank, padded, or contains control characters")]
+    MalformedIssuer(String),
+    #[error("imported-trust signer allow list is empty")]
+    EmptySigners,
+    #[error("repeated imported-trust issuer")]
+    DuplicateIssuer,
+    #[error("repeated imported-trust signer")]
+    DuplicateSigner,
+}
+
+/// Distinct issuers permitted to contribute imported signals.
+/// The configuration must identify at least one issuer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<String>", into = "Vec<String>")]
+pub struct AllowedIssuers(BTreeSet<String>);
+
+impl AllowedIssuers {
+    /// The non-empty set of `issuers`. A blank, padded, or control-character
+    /// issuer is refused.
+    pub fn new<I, S>(issuers: I) -> Result<Self, ImportedAllowListError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut set = BTreeSet::new();
+        for issuer in issuers {
+            let issuer = issuer.into();
+            if issuer.is_empty() || issuer.trim() != issuer || issuer.chars().any(char::is_control)
+            {
+                return Err(ImportedAllowListError::MalformedIssuer(issuer));
+            }
+            if !set.insert(issuer) {
+                return Err(ImportedAllowListError::DuplicateIssuer);
+            }
+        }
+        if set.is_empty() {
+            return Err(ImportedAllowListError::EmptyIssuers);
+        }
+        Ok(Self(set))
+    }
+
+    /// Whether `issuer` is allowed.
+    #[must_use]
+    pub fn contains(&self, issuer: &str) -> bool {
+        self.0.contains(issuer)
+    }
+}
+
+impl TryFrom<Vec<String>> for AllowedIssuers {
+    type Error = ImportedAllowListError;
+
+    fn try_from(issuers: Vec<String>) -> Result<Self, Self::Error> {
+        Self::new(issuers)
+    }
+}
+
+impl From<AllowedIssuers> for Vec<String> {
+    fn from(issuers: AllowedIssuers) -> Self {
+        issuers.0.into_iter().collect()
+    }
+}
+
+/// Distinct signer IDs permitted to contribute imported signals.
+/// The configuration must identify at least one signer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<KeyId>", into = "Vec<KeyId>")]
+pub struct AllowedSigners(BTreeSet<KeyId>);
+
+impl AllowedSigners {
+    /// The non-empty set of `signers`.
+    pub fn new<I: IntoIterator<Item = KeyId>>(signers: I) -> Result<Self, ImportedAllowListError> {
+        let mut set = BTreeSet::new();
+        for signer in signers {
+            if !set.insert(signer) {
+                return Err(ImportedAllowListError::DuplicateSigner);
+            }
+        }
+        if set.is_empty() {
+            return Err(ImportedAllowListError::EmptySigners);
+        }
+        Ok(Self(set))
+    }
+
+    /// Whether `signer` is allowed.
+    #[must_use]
+    pub fn contains(&self, signer: &KeyId) -> bool {
+        self.0.contains(signer)
+    }
+}
+
+impl TryFrom<Vec<KeyId>> for AllowedSigners {
+    type Error = ImportedAllowListError;
+
+    fn try_from(signers: Vec<KeyId>) -> Result<Self, Self::Error> {
+        Self::new(signers)
+    }
+}
+
+impl From<AllowedSigners> for Vec<KeyId> {
+    fn from(signers: AllowedSigners) -> Self {
+        signers.0.into_iter().collect()
+    }
+}
+
+/// How an imported reputation signal is admitted. Both allow lists are
+/// required and non-empty, so a policy that would admit any issuer or any
+/// signer cannot be built or decoded.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportedTrustPolicy {
     pub attenuation_factor: f64,
     pub require_proofs: bool,
-    #[serde(default = "default_require_signer_identity")]
-    pub require_signer_identity: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_signal_age_days: Option<u32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub allowed_issuers: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub allowed_signer_public_keys: Vec<String>,
+    pub allowed_issuers: AllowedIssuers,
+    pub allowed_signers: AllowedSigners,
     #[serde(default)]
     pub required_trust_mode: ImportedTrustMode,
 }
 
-impl Default for ImportedTrustPolicy {
-    fn default() -> Self {
+impl ImportedTrustPolicy {
+    /// A policy admitting only `allowed_issuers` and `allowed_signers`, with
+    /// attenuation 0.50, proofs required, a 30-day age limit, and the
+    /// bilateral-evidence-share trust mode.
+    #[must_use]
+    pub fn new(allowed_issuers: AllowedIssuers, allowed_signers: AllowedSigners) -> Self {
         Self {
             attenuation_factor: 0.50,
             require_proofs: true,
-            require_signer_identity: default_require_signer_identity(),
             max_signal_age_days: Some(30),
-            allowed_issuers: Vec::new(),
-            allowed_signer_public_keys: Vec::new(),
+            allowed_issuers,
+            allowed_signers,
             required_trust_mode: ImportedTrustMode::BilateralEvidenceShare,
         }
     }
-}
-
-fn default_require_signer_identity() -> bool {
-    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

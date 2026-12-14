@@ -1,4 +1,5 @@
 use super::*;
+use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VerifiedChannelTerminalProjectionV1 {
@@ -114,8 +115,16 @@ impl VerifiedChannelTerminalProjectionV1 {
         receipt: &VerifiedAdmissionReceipt,
         tool_outcome: &ToolOutcomeTerminalEvidenceV1,
         advance: &VerifiedChannelTerminalAdvanceV1,
+        authority: &OriginalAdmissionAuthority,
     ) -> Result<(Self, Option<ObligationProjection>), AdmissionOperationError> {
-        Self::from_verified(operation, context, receipt, tool_outcome, advance)
+        Self::from_verified(
+            operation,
+            context,
+            receipt,
+            tool_outcome,
+            advance,
+            authority,
+        )
     }
 
     pub(in crate::admission_operation) fn from_canonical_record_verified(
@@ -151,6 +160,7 @@ impl VerifiedChannelTerminalProjectionV1 {
         receipt: &VerifiedAdmissionReceipt,
         tool_outcome: &ToolOutcomeTerminalEvidenceV1,
         advance: &VerifiedChannelTerminalAdvanceV1,
+        authority: &OriginalAdmissionAuthority,
     ) -> Result<(Self, Option<ObligationProjection>), AdmissionOperationError> {
         let obligation = ObligationProjection::from_verified_channel_advance(
             operation,
@@ -266,8 +276,9 @@ impl VerifiedChannelTerminalProjectionV1 {
             operation,
             context,
             receipt,
-            tool_outcome,
-            obligation.as_ref(),
+            (tool_outcome, obligation.as_ref()),
+            authority,
+            AdmissionAuthorityUse::Fresh,
         )?;
         Ok((projection, obligation))
     }
@@ -504,10 +515,23 @@ impl VerifiedChannelTerminalProjectionV1 {
         operation: &AdmissionOperationV1,
         context: &AdmissionProjectionContext,
         receipt: &VerifiedAdmissionReceipt,
-        tool_outcome: &ToolOutcomeTerminalEvidenceV1,
-        obligation: Option<&ObligationProjection>,
+        evidence: (
+            &ToolOutcomeTerminalEvidenceV1,
+            Option<&ObligationProjection>,
+        ),
+        authority: &OriginalAdmissionAuthority,
+        usage: AdmissionAuthorityUse,
     ) -> Result<(), AdmissionOperationError> {
+        let (tool_outcome, obligation) = evidence;
         let mismatch = || AdmissionOperationError::TerminalProjectionBindingMismatch;
+        authority
+            .require_binding(operation.binding(), usage)
+            .map_err(|_| mismatch())?;
+        if authority.receipt_key().id() == authority.dispatch_key().id()
+            || receipt.receipt().signer != authority.receipt_key().id()
+        {
+            return Err(mismatch());
+        }
         self.binding
             .validate_against(operation, context, AdmissionOperationState::Completed)?;
         tool_outcome
@@ -516,9 +540,13 @@ impl VerifiedChannelTerminalProjectionV1 {
         receipt.validate_against(
             operation,
             context,
-            AdmissionOperationState::Completed,
-            AdmissionCompensationStatus::NotCompensated,
+            (
+                AdmissionOperationState::Completed,
+                AdmissionCompensationStatus::NotCompensated,
+            ),
             Some((tool_outcome.outcome_id(), tool_outcome.outcome_version())),
+            authority,
+            usage,
         )?;
         self.completed_effect_slot
             .validate()
@@ -571,7 +599,7 @@ impl VerifiedChannelTerminalProjectionV1 {
         let receipt_digest = receipt_digest(receipt.receipt())?;
         let expected_receipt_authority_digest = AdmissionDigest::try_new(
             "channel_receipt_authority_digest",
-            derive_channel_receipt_authority_digest(&receipt.receipt().kernel_key)
+            derive_channel_receipt_authority_digest(authority.receipt_key())
                 .map_err(|_| mismatch())?,
         )?;
         let financial = receipt

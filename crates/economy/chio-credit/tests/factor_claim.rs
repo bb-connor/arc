@@ -1,22 +1,26 @@
 mod factor_claim_support;
 
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{sha256_hex, Keypair};
-use chio_core_types::receipt::crypto_floor::ReceiptCryptoFloor;
+use chio_core_types::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, Keypair, PublicKey, RoleKeyResolver,
+};
+use chio_core_types::receipt::receipt_body_ref;
 use chio_credit::factor::{
-    verify_receivable_claim, FactorError, ReceivableClaimInputV1, ReceivableClaimTrustV1,
-    ReceivableClaimV1, ReceivableClaimVerificationV1,
+    verify_receivable_claim, verify_receivable_claim_evidence, FactorError, ReceivableClaimInputV1,
+    ReceivableClaimTrustV1, ReceivableClaimV1, ReceivableClaimVerificationV1,
 };
 use chio_credit::obligation::{
     CreditFacilityBindTrustInputV1, CreditFacilityBindTrustV1, ObligationSettlementTransitionV1,
-    ObligationStatusProofTrustV1,
 };
-use chio_credit::{ReceivableIouCryptoFloor, ReceivableIouIssuerTrust, ReceivableIouReceiptTrust};
+use chio_credit::{ReceivableIouIssuerTrust, ReceivableIouReceiptTrust};
 use factor_claim_support::{
     build_claim_evidence, ClaimEvidence, SupportResult, ATOM_CREATED_AT, CREDITOR_KEY_EPOCH,
-    CREDIT_AUTHORITY_EPOCH, CREDIT_AUTHORITY_ID, DEBTOR_ID, DEBTOR_KEY_EPOCH, IOU_ISSUER_EPOCH,
-    IOU_ISSUER_ID, RESULT_AUTHORITY_EPOCH, RESULT_AUTHORITY_ID, SELLER_ID, STATUS_EXPIRES_AT,
-    TRUSTED_NOW,
+    CREDIT_AUTHORITY_EPOCH, CREDIT_AUTHORITY_ID, DEBTOR_ID, DEBTOR_KEY_EPOCH, DUE_AT,
+    IOU_ISSUER_EPOCH, IOU_ISSUER_ID, SELLER_ID, TRUSTED_NOW,
+};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 fn require_factor_error<T>(result: Result<T, FactorError>) -> FactorError {
@@ -32,8 +36,8 @@ fn verify_with(
     iou: &[u8],
     trust: &ReceivableClaimTrustV1,
     trusted_now_unix_ms: u64,
-) -> Result<chio_credit::factor::VerifiedReceivableClaimV1, FactorError> {
-    verify_receivable_claim(
+) -> Result<chio_credit::factor::VerifiedReceivableClaimEvidenceV1, FactorError> {
+    verify_receivable_claim_evidence(
         &evidence.claim_bytes,
         receipt,
         iou,
@@ -42,27 +46,10 @@ fn verify_with(
             atom: &evidence.atom,
             disposition: &evidence.disposition,
             settlement_lifecycle: &evidence.settlement_lifecycle,
-            status_proof: &evidence.status_proof,
             trusted_now_unix_ms,
             trust,
         },
     )
-}
-
-fn tamper_signature(canonical: &[u8]) -> SupportResult<Vec<u8>> {
-    let mut value: serde_json::Value = serde_json::from_slice(canonical)?;
-    let signature = match value.get("signature").and_then(serde_json::Value::as_str) {
-        Some(signature) => signature,
-        None => return Err("signed evidence omitted its signature".into()),
-    };
-    let mut tampered = signature.as_bytes().to_vec();
-    let last = match tampered.last_mut() {
-        Some(last) => last,
-        None => return Err("signed evidence contained an empty signature".into()),
-    };
-    *last = if *last == b'0' { b'1' } else { b'0' };
-    value["signature"] = serde_json::Value::String(String::from_utf8(tampered)?);
-    Ok(canonical_json_bytes(&value)?)
 }
 
 fn rotated_credit_facility_bind_trust(
@@ -71,7 +58,7 @@ fn rotated_credit_facility_bind_trust(
     Ok(CreditFacilityBindTrustV1::new(
         CreditFacilityBindTrustInputV1 {
             authority_id: CREDIT_AUTHORITY_ID.to_owned(),
-            authority_key: Keypair::from_seed(&[120; 32]).public_key(),
+            authority_key: Keypair::generate().public_key(),
             authority_key_epoch: CREDIT_AUTHORITY_EPOCH + 1,
             debtor_id: DEBTOR_ID.to_owned(),
             debtor_key: evidence.debtor_key.clone(),
@@ -119,13 +106,10 @@ fn sealed_claim_retains_exact_verified_evidence() -> SupportResult<()> {
     assert_eq!(verified.claim_digest(), verified.claim().digest()?);
     assert_eq!(
         verified.receipt_digest(),
-        sha256_hex(&evidence.receipt_bytes)
+        receipt_body_ref(&evidence.receipt)?.to_hex()
     );
-    assert_eq!(verified.iou_digest(), sha256_hex(&evidence.iou_bytes));
-    assert_eq!(
-        evidence.status_proof.trust_configuration_digest(),
-        evidence.trust.status_proof_trust_configuration_digest()
-    );
+    assert_eq!(verified.iou_ref(), verified.claim().iou_ref());
+    assert_eq!(verified.iou().signer(), &evidence.issuer_key.id());
     assert_eq!(
         verified.trust_configuration_digest(),
         evidence.trust.configuration_digest()
@@ -133,10 +117,8 @@ fn sealed_claim_retains_exact_verified_evidence() -> SupportResult<()> {
     assert_eq!(verified.receipt().id, evidence.receipt.id);
     assert_eq!(verified.iou().body().iou_id(), verified.claim().iou_id());
     assert!(verified.receipt().timestamp * 1_000 <= evidence.atom.created_at_unix_ms());
-    assert!(evidence.atom.created_at_unix_ms() <= evidence.status_proof.body().issued_at_unix_ms());
-    assert!(
-        evidence.status_proof.body().issued_at_unix_ms() <= verified.claim().built_at_unix_ms()
-    );
+    assert!(evidence.atom.created_at_unix_ms() <= verified.iou().body().issued_at_unix_ms());
+    assert!(verified.iou().body().issued_at_unix_ms() <= verified.claim().built_at_unix_ms());
     assert_eq!(evidence.trust.configuration_digest().len(), 64);
     Ok(())
 }
@@ -144,136 +126,138 @@ fn sealed_claim_retains_exact_verified_evidence() -> SupportResult<()> {
 #[test]
 fn claim_trust_is_deterministic_and_role_separated() -> SupportResult<()> {
     let evidence = build_claim_evidence()?;
-    let status_trust = ObligationStatusProofTrustV1::new(
-        RESULT_AUTHORITY_ID.to_owned(),
-        evidence.result_signer.public_key(),
-        RESULT_AUTHORITY_EPOCH,
-        600,
-    )?;
-    let receipt_trust = ReceivableIouReceiptTrust::new(
-        [evidence.kernel_key.clone()],
-        ReceiptCryptoFloor::AllowClassical,
-    );
+    let receipt_trust = evidence.trust.receipt_trust().clone();
+    let enrolled = [evidence.kernel_key.id()];
     let retained = ReceivableIouIssuerTrust::new(
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         evidence.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let rotated = ReceivableIouIssuerTrust::new(
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH + 1,
-        Keypair::from_seed(&[113; 32]).public_key(),
-        ReceivableIouCryptoFloor::PqRequired,
+        Keypair::generate().public_key(),
     )?;
     let retained_bind = evidence.credit_facility_bind_trust.clone();
     let rotated_bind = rotated_credit_facility_bind_trust(&evidence)?;
     let first = ReceivableClaimTrustV1::new(
-        &status_trust,
         receipt_trust.clone(),
+        enrolled,
         [rotated.clone(), retained.clone()],
         [rotated_bind.clone(), retained_bind.clone()],
     )?;
     let second = ReceivableClaimTrustV1::new(
-        &status_trust,
         receipt_trust.clone(),
+        enrolled,
         [retained.clone(), rotated],
         [retained_bind.clone(), rotated_bind.clone()],
     )?;
     assert_eq!(first.configuration_digest(), second.configuration_digest());
     assert_eq!(
-        first.retained_iou_issuers()[0].issuer_key_epoch(),
-        IOU_ISSUER_EPOCH
+        first.retained_iou_issuers().get(&evidence.issuer_key.id()),
+        Some(&retained)
     );
-    assert_eq!(
+    assert!(matches!(
         ReceivableClaimTrustV1::new(
-            &status_trust,
-            ReceivableIouReceiptTrust::new(
-                std::iter::empty::<chio_core_types::crypto::PublicKey>(),
-                ReceiptCryptoFloor::AllowClassical,
-            ),
+            receipt_trust.clone(),
+            [],
             [retained.clone()],
             [retained_bind.clone()],
         ),
         Err(FactorError::InvalidField("claim_receipt_trust"))
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         ReceivableClaimTrustV1::new(
-            &status_trust,
             receipt_trust.clone(),
+            enrolled,
             std::iter::empty::<ReceivableIouIssuerTrust>(),
             [retained_bind.clone()],
         ),
         Err(FactorError::InvalidField("claim_iou_issuer_trust"))
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         ReceivableClaimTrustV1::new(
-            &status_trust,
             receipt_trust.clone(),
+            enrolled,
             [retained.clone(), retained.clone()],
             [retained_bind.clone()],
         ),
         Err(FactorError::InvalidField("claim_iou_issuer_coordinate"))
-    );
+    ));
     let conflicting = ReceivableIouIssuerTrust::new(
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
-        Keypair::from_seed(&[114; 32]).public_key(),
-        ReceivableIouCryptoFloor::AllowClassical,
+        Keypair::generate().public_key(),
     )?;
-    assert_eq!(
+    assert!(matches!(
         ReceivableClaimTrustV1::new(
-            &status_trust,
             receipt_trust.clone(),
+            enrolled,
             [retained.clone(), conflicting],
             [retained_bind.clone()],
         ),
         Err(FactorError::InvalidField("claim_iou_issuer_key"))
-    );
+    ));
+    let alias = ReceivableIouIssuerTrust::new(
+        "other-issuer".to_owned(),
+        IOU_ISSUER_EPOCH + 1,
+        evidence.issuer_key.clone(),
+    )?;
+    assert!(matches!(
+        ReceivableClaimTrustV1::new(
+            receipt_trust.clone(),
+            enrolled,
+            [retained.clone(), alias],
+            [retained_bind.clone()],
+        ),
+        Err(FactorError::InvalidField("claim_iou_issuer_key"))
+    ));
     let cross_role = ReceivableIouIssuerTrust::new(
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
-        evidence.kernel_key,
-        ReceivableIouCryptoFloor::AllowClassical,
+        evidence.kernel_key.clone(),
     )?;
-    assert_eq!(
+    assert!(matches!(
         ReceivableClaimTrustV1::new(
-            &status_trust,
             receipt_trust.clone(),
+            enrolled,
             [cross_role],
             [retained_bind.clone()],
         ),
         Err(FactorError::InvalidField("claim_iou_issuer_key_role"))
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         ReceivableClaimTrustV1::new(
-            &status_trust,
             receipt_trust.clone(),
+            enrolled,
             [retained.clone()],
             std::iter::empty::<CreditFacilityBindTrustV1>(),
         ),
         Err(FactorError::InvalidField(
             "claim_credit_facility_bind_trust"
         ))
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         ReceivableClaimTrustV1::new(
-            &status_trust,
             receipt_trust,
+            enrolled,
             [retained],
             [retained_bind.clone(), retained_bind],
         ),
         Err(FactorError::InvalidField(
             "claim_credit_facility_bind_trust_coordinate"
         ))
-    );
+    ));
     Ok(())
 }
 
 #[test]
 fn sealed_claim_rejects_tampered_receipt_and_iou() -> SupportResult<()> {
     let evidence = build_claim_evidence()?;
-    let tampered_receipt = tamper_signature(&evidence.receipt_bytes)?;
+    let mut receipt: serde_json::Value = serde_json::from_slice(&evidence.receipt_bytes)?;
+    let mut iou: serde_json::Value = serde_json::from_slice(&evidence.iou_bytes)?;
+    std::mem::swap(&mut receipt["signature"], &mut iou["envelope"]["signature"]);
+    let tampered_receipt = canonical_json_bytes(&receipt)?;
     assert_eq!(
         require_factor_error(verify_with(
             &evidence,
@@ -284,7 +268,7 @@ fn sealed_claim_rejects_tampered_receipt_and_iou() -> SupportResult<()> {
         )),
         FactorError::AuthorityVerification
     );
-    let tampered_iou = tamper_signature(&evidence.iou_bytes)?;
+    let tampered_iou = canonical_json_bytes(&iou)?;
     assert_eq!(
         require_factor_error(verify_with(
             &evidence,
@@ -301,12 +285,6 @@ fn sealed_claim_rejects_tampered_receipt_and_iou() -> SupportResult<()> {
 #[test]
 fn sealed_claim_rejects_legacy_and_untrusted_evidence() -> SupportResult<()> {
     let evidence = build_claim_evidence()?;
-    let status_trust = ObligationStatusProofTrustV1::new(
-        RESULT_AUTHORITY_ID.to_owned(),
-        evidence.result_signer.public_key(),
-        RESULT_AUTHORITY_EPOCH,
-        600,
-    )?;
     assert!(matches!(
         verify_with(
             &evidence,
@@ -321,15 +299,11 @@ fn sealed_claim_rejects_legacy_and_untrusted_evidence() -> SupportResult<()> {
     let wrong_issuer = ReceivableIouIssuerTrust::new(
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
-        Keypair::from_seed(&[115; 32]).public_key(),
-        ReceivableIouCryptoFloor::AllowClassical,
+        Keypair::generate().public_key(),
     )?;
     let untrusted_issuer = ReceivableClaimTrustV1::new(
-        &status_trust,
-        ReceivableIouReceiptTrust::new(
-            [evidence.kernel_key.clone()],
-            ReceiptCryptoFloor::AllowClassical,
-        ),
+        evidence.trust.receipt_trust().clone(),
+        [evidence.kernel_key.id()],
         [wrong_issuer],
         [evidence.credit_facility_bind_trust.clone()],
     )?;
@@ -347,14 +321,15 @@ fn sealed_claim_rejects_legacy_and_untrusted_evidence() -> SupportResult<()> {
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         evidence.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
+    let other = Keypair::generate().public_key();
+    let broad = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Receipt, other.clone()),
+        (AuthorityRole::Receipt, evidence.kernel_key.clone()),
+    ])?;
     let untrusted_receipt = ReceivableClaimTrustV1::new(
-        &status_trust,
-        ReceivableIouReceiptTrust::new(
-            [Keypair::from_seed(&[116; 32]).public_key()],
-            ReceiptCryptoFloor::AllowClassical,
-        ),
+        ReceivableIouReceiptTrust::new(Arc::new(broad)),
+        [other.id()],
         [retained_issuer],
         [evidence.credit_facility_bind_trust.clone()],
     )?;
@@ -372,14 +347,10 @@ fn sealed_claim_rejects_legacy_and_untrusted_evidence() -> SupportResult<()> {
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         evidence.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let untrusted_bind = ReceivableClaimTrustV1::new(
-        &status_trust,
-        ReceivableIouReceiptTrust::new(
-            [evidence.kernel_key.clone()],
-            ReceiptCryptoFloor::AllowClassical,
-        ),
+        evidence.trust.receipt_trust().clone(),
+        [evidence.kernel_key.id()],
         [retained_issuer],
         [rotated_credit_facility_bind_trust(&evidence)?],
     )?;
@@ -401,14 +372,10 @@ fn sealed_claim_rejects_legacy_and_untrusted_evidence() -> SupportResult<()> {
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         evidence.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let ambiguous_bind = ReceivableClaimTrustV1::new(
-        &status_trust,
-        ReceivableIouReceiptTrust::new(
-            [evidence.kernel_key.clone()],
-            ReceiptCryptoFloor::AllowClassical,
-        ),
+        evidence.trust.receipt_trust().clone(),
+        [evidence.kernel_key.id()],
         [retained_issuer],
         [
             evidence.credit_facility_bind_trust.clone(),
@@ -429,26 +396,16 @@ fn sealed_claim_rejects_legacy_and_untrusted_evidence() -> SupportResult<()> {
 }
 
 #[test]
-fn sealed_claim_rejects_mixed_status_trust_and_premature_build() -> SupportResult<()> {
+fn sealed_claim_rejects_mixed_issuer_coordinates_and_premature_build() -> SupportResult<()> {
     let evidence = build_claim_evidence()?;
-    let mismatched_status_trust = ObligationStatusProofTrustV1::new(
-        RESULT_AUTHORITY_ID.to_owned(),
-        evidence.result_signer.public_key(),
-        RESULT_AUTHORITY_EPOCH,
-        601,
-    )?;
     let issuer_trust = ReceivableIouIssuerTrust::new(
         IOU_ISSUER_ID.to_owned(),
-        IOU_ISSUER_EPOCH,
+        IOU_ISSUER_EPOCH + 1,
         evidence.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let mismatched_claim_trust = ReceivableClaimTrustV1::new(
-        &mismatched_status_trust,
-        ReceivableIouReceiptTrust::new(
-            [evidence.kernel_key.clone()],
-            ReceiptCryptoFloor::AllowClassical,
-        ),
+        evidence.trust.receipt_trust().clone(),
+        [evidence.kernel_key.id()],
         [issuer_trust],
         [evidence.credit_facility_bind_trust.clone()],
     )?;
@@ -472,17 +429,16 @@ fn sealed_claim_rejects_mixed_status_trust_and_premature_build() -> SupportResul
         obligation_atom_digest: evidence.atom.digest()?,
         seller_id: evidence.atom.original_creditor_id().to_owned(),
         receipt_id: evidence.receipt.id.clone(),
-        receipt_digest: sha256_hex(&evidence.receipt_bytes),
+        receipt_digest: receipt_body_ref(&evidence.receipt)?.to_hex(),
         iou_id: evidence.verified_claim.iou().body().iou_id().to_owned(),
-        iou_digest: sha256_hex(&evidence.iou_bytes),
+        iou_ref: evidence.verified_claim.iou_ref(),
         payee_binding_digest: evidence.atom.payee_binding_digest().to_owned(),
-        status_proof_digest: evidence.status_proof.envelope_digest().to_owned(),
         face_value: evidence.atom.amount().clone(),
         due_at_unix_ms: evidence.atom.due_at_unix_ms(),
         built_at_unix_ms: ATOM_CREATED_AT,
     })?;
     assert_eq!(
-        require_factor_error(verify_receivable_claim(
+        require_factor_error(verify_receivable_claim_evidence(
             &premature_claim.canonical_bytes()?,
             &evidence.receipt_bytes,
             &evidence.iou_bytes,
@@ -491,7 +447,6 @@ fn sealed_claim_rejects_mixed_status_trust_and_premature_build() -> SupportResul
                 atom: &evidence.atom,
                 disposition: &evidence.disposition,
                 settlement_lifecycle: &evidence.settlement_lifecycle,
-                status_proof: &evidence.status_proof,
                 trusted_now_unix_ms: TRUSTED_NOW,
                 trust: &evidence.trust,
             },
@@ -510,7 +465,7 @@ fn sealed_claim_rejects_expiry_and_nonpending_state() -> SupportResult<()> {
             &evidence.receipt_bytes,
             &evidence.iou_bytes,
             &evidence.trust,
-            STATUS_EXPIRES_AT,
+            DUE_AT,
         )),
         FactorError::NotCurrent
     );
@@ -523,7 +478,7 @@ fn sealed_claim_rejects_expiry_and_nonpending_state() -> SupportResult<()> {
         },
     )?;
     assert_eq!(
-        require_factor_error(verify_receivable_claim(
+        require_factor_error(verify_receivable_claim_evidence(
             &evidence.claim_bytes,
             &evidence.receipt_bytes,
             &evidence.iou_bytes,
@@ -532,12 +487,101 @@ fn sealed_claim_rejects_expiry_and_nonpending_state() -> SupportResult<()> {
                 atom: &evidence.atom,
                 disposition: &evidence.disposition,
                 settlement_lifecycle: &settled,
-                status_proof: &evidence.status_proof,
                 trusted_now_unix_ms: TRUSTED_NOW,
                 trust: &evidence.trust,
             },
         )),
         FactorError::BindingMismatch
     );
+    Ok(())
+}
+
+#[test]
+fn claim_receipt_enrollment_cannot_bypass_live_revocation() -> SupportResult<()> {
+    struct LiveReceipt {
+        pin: PublicKey,
+        active: AtomicBool,
+    }
+    impl RoleKeyResolver for LiveReceipt {
+        fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+            (role == AuthorityRole::Receipt
+                && *id == self.pin.id()
+                && self.active.load(Ordering::SeqCst))
+            .then(|| self.pin.clone())
+        }
+    }
+    let evidence = build_claim_evidence()?;
+    let keys = Arc::new(LiveReceipt {
+        pin: evidence.kernel_key.clone(),
+        active: AtomicBool::new(true),
+    });
+    let enroll = |id| {
+        ReceivableClaimTrustV1::new(
+            ReceivableIouReceiptTrust::new(keys.clone()),
+            [id],
+            evidence.trust.retained_iou_issuers().values().cloned(),
+            [evidence.credit_facility_bind_trust.clone()],
+        )
+    };
+    assert!(matches!(
+        enroll(evidence.issuer_key.id()),
+        Err(FactorError::InvalidField("claim_receipt_trust"))
+    ));
+    let trust = enroll(evidence.kernel_key.id())?;
+    let verify = || {
+        verify_with(
+            &evidence,
+            &evidence.receipt_bytes,
+            &evidence.iou_bytes,
+            &trust,
+            TRUSTED_NOW,
+        )
+    };
+    assert_eq!(verify()?.iou_ref(), evidence.verified_claim.iou_ref());
+    keys.active.store(false, Ordering::SeqCst);
+    assert_eq!(
+        require_factor_error(verify()),
+        FactorError::AuthorityVerification
+    );
+    assert!(matches!(
+        enroll(evidence.kernel_key.id()),
+        Err(FactorError::InvalidField("claim_receipt_trust"))
+    ));
+    Ok(())
+}
+
+#[test]
+fn verified_source_evidence_cannot_grant_claim_acceptance() -> SupportResult<()> {
+    let evidence = build_claim_evidence()?;
+    let verify = |claim: &[u8]| {
+        verify_receivable_claim(
+            claim,
+            &evidence.receipt_bytes,
+            &evidence.iou_bytes,
+            &evidence.credit_admission_store.adapter(),
+            &ReceivableClaimVerificationV1 {
+                atom: &evidence.atom,
+                disposition: &evidence.disposition,
+                settlement_lifecycle: &evidence.settlement_lifecycle,
+                trusted_now_unix_ms: TRUSTED_NOW,
+                trust: &evidence.trust,
+            },
+        )
+    };
+    assert_eq!(
+        require_factor_error(verify(&evidence.claim_bytes)),
+        FactorError::AuthenticatedStateUnavailable
+    );
+    let mut wire: serde_json::Value = serde_json::from_slice(&evidence.claim_bytes)?;
+    for retired in [
+        serde_json::Value::Null,
+        serde_json::json!(sha256_hex(b"retired")),
+    ] {
+        wire["statusProofDigest"] = retired;
+        assert!(matches!(
+            verify(&canonical_json_bytes(&wire)?),
+            Err(FactorError::Input(_))
+        ));
+    }
     Ok(())
 }

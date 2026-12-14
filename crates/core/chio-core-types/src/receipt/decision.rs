@@ -1,7 +1,8 @@
 use alloc::string::String;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::canonical::JsonObject;
 use crate::crypto::{canonical_json_bytes, sha256_hex};
 use crate::error::Result;
 
@@ -37,13 +38,30 @@ chio_security_types::lossless_serde! {
 }
 
 /// Describes the tool call that was evaluated.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ToolCallAction {
     /// The parameters that were passed to the tool (or attempted).
     pub parameters: serde_json::Value,
     /// SHA-256 hash of the canonical JSON of `parameters`.
     pub parameter_hash: String,
+}
+
+impl<'de> Deserialize<'de> for ToolCallAction {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
+        // Only the action is a record. Its parameters may be any JSON value.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            parameters: serde_json::Value,
+            parameter_hash: String,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+        Ok(Self {
+            parameters: wire.parameters,
+            parameter_hash: wire.parameter_hash,
+        })
+    }
 }
 
 impl ToolCallAction {

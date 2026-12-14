@@ -1,10 +1,11 @@
-use chio_core_types::crypto::{Keypair, PublicKey};
+use super::SignedBodyRef;
+use chio_core_types::crypto::{KeyId, RoleSigner};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 
 use super::{
     contract::authenticate_outcome_eligibility_at, domain_digest, domain_digest_without_field,
-    envelope_digest, load_canonical_outcome_json, validate_digest, validate_text, validate_time,
+    load_canonical_outcome_json, validate_digest, validate_text, validate_time,
     AuthenticatedOutcomeEligibilityV1, OutcomeEligibilityAuthenticationV1, OutcomeError,
     OutcomeSignerTrustV1,
 };
@@ -40,7 +41,7 @@ pub struct OutcomeDeliveryCheckpointInputV1 {
     pub idempotency_key: String,
     pub receiver_queue_id: String,
     pub request_id: String,
-    pub eligibility_digest: String,
+    pub eligibility_digest: SignedBodyRef,
     pub provider_acceptance_digest: String,
     pub output_digest: String,
     pub trusted_clock_high_water_unix_ms: u64,
@@ -50,12 +51,12 @@ pub struct OutcomeDeliveryCheckpointInputV1 {
 pub struct OutcomeReceiverBindingV1 {
     receiver_binding_digest: String,
     anchor_id: String,
-    anchor_key: PublicKey,
+    anchor_key: KeyId,
     anchor_key_epoch: u64,
     receiver_id: String,
     receiver_namespace: String,
     receiver_key_id: String,
-    receiver_key: PublicKey,
+    receiver_key: KeyId,
     receiver_key_epoch: u64,
 }
 
@@ -84,12 +85,12 @@ impl OutcomeReceiverBindingV1 {
         Ok(Self {
             receiver_binding_digest,
             anchor_id: anchor_trust.principal_id().to_owned(),
-            anchor_key: anchor_trust.key().clone(),
+            anchor_key: *anchor_trust.key(),
             anchor_key_epoch: anchor_trust.key_epoch(),
             receiver_id,
             receiver_namespace,
             receiver_key_id: receiver_trust.principal_id().to_owned(),
-            receiver_key: receiver_trust.key().clone(),
+            receiver_key: *receiver_trust.key(),
             receiver_key_epoch: receiver_trust.key_epoch(),
         })
     }
@@ -104,12 +105,12 @@ impl OutcomeReceiverBindingV1 {
 #[serde(rename_all = "camelCase")]
 struct OutcomeReceiverBindingPreimageV1<'a> {
     anchor_id: &'a str,
-    anchor_key: &'a PublicKey,
+    anchor_key: &'a KeyId,
     anchor_key_epoch: u64,
     receiver_id: &'a str,
     receiver_namespace: &'a str,
     receiver_key_id: &'a str,
-    receiver_key: &'a PublicKey,
+    receiver_key: &'a KeyId,
     receiver_key_epoch: u64,
 }
 
@@ -127,11 +128,11 @@ pub struct OutcomeDeliveryCheckpointBodyV1 {
     idempotency_key: String,
     receiver_queue_id: String,
     sequence: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    predecessor_digest: Option<String>,
+    #[serde(rename = "predecessorDigest", skip_serializing_if = "Option::is_none")]
+    predecessor_ref: Option<SignedBodyRef>,
     state: OutcomeDeliveryCheckpointStateV1,
     request_id: String,
-    eligibility_digest: String,
+    eligibility_digest: SignedBodyRef,
     provider_acceptance_digest: String,
     output_digest: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -161,7 +162,7 @@ impl OutcomeDeliveryCheckpointBodyV1 {
             idempotency_key: input.idempotency_key,
             receiver_queue_id: input.receiver_queue_id,
             sequence: 1,
-            predecessor_digest: None,
+            predecessor_ref: None,
             state: OutcomeDeliveryCheckpointStateV1::Pending,
             request_id: input.request_id,
             eligibility_digest: input.eligibility_digest,
@@ -194,7 +195,6 @@ impl OutcomeDeliveryCheckpointBodyV1 {
         }
         for (field, value) in [
             ("receiver_binding_digest", &self.receiver_binding_digest),
-            ("eligibility_digest", &self.eligibility_digest),
             (
                 "provider_acceptance_digest",
                 &self.provider_acceptance_digest,
@@ -213,9 +213,6 @@ impl OutcomeDeliveryCheckpointBodyV1 {
             ),
         ] {
             validate_time(field, value)?;
-        }
-        if let Some(digest) = &self.predecessor_digest {
-            validate_digest("predecessor_digest", digest)?;
         }
         if let Some(reference) = &self.blob_reference {
             validate_text("blob_reference", reference)?;
@@ -243,7 +240,7 @@ impl OutcomeDeliveryCheckpointBodyV1 {
         let shape_valid = match self.state {
             OutcomeDeliveryCheckpointStateV1::Pending => {
                 self.sequence == 1
-                    && self.predecessor_digest.is_none()
+                    && self.predecessor_ref.is_none()
                     && self.blob_reference.is_none()
                     && self.blob_digest.is_none()
                     && self.blob_absence_proof_digest.is_none()
@@ -251,7 +248,7 @@ impl OutcomeDeliveryCheckpointBodyV1 {
             }
             OutcomeDeliveryCheckpointStateV1::Acknowledged => {
                 self.sequence > 1
-                    && self.predecessor_digest.is_some()
+                    && self.predecessor_ref.is_some()
                     && self.blob_reference.is_some()
                     && self.blob_digest.is_some()
                     && self.blob_absence_proof_digest.is_none()
@@ -259,7 +256,7 @@ impl OutcomeDeliveryCheckpointBodyV1 {
             }
             OutcomeDeliveryCheckpointStateV1::Cancelled => {
                 self.sequence > 1
-                    && self.predecessor_digest.is_some()
+                    && self.predecessor_ref.is_some()
                     && self.blob_reference.is_none()
                     && self.blob_digest.is_none()
                     && self.blob_absence_proof_digest.is_some()
@@ -295,7 +292,7 @@ pub struct SignedOutcomeDeliveryCheckpointV1(SignedExportEnvelope<OutcomeDeliver
 impl SignedOutcomeDeliveryCheckpointV1 {
     pub fn sign(
         body: OutcomeDeliveryCheckpointBodyV1,
-        signer: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<Self, OutcomeError> {
         body.validate()?;
         SignedExportEnvelope::sign(body, signer)
@@ -312,7 +309,7 @@ impl SignedOutcomeDeliveryCheckpointV1 {
 #[derive(Debug, Clone)]
 pub struct AuthenticatedOutcomeDeliveryCheckpointV1 {
     signed: SignedOutcomeDeliveryCheckpointV1,
-    envelope_digest: String,
+    body_ref: SignedBodyRef,
     receiver_binding: OutcomeReceiverBindingV1,
 }
 
@@ -323,8 +320,8 @@ impl AuthenticatedOutcomeDeliveryCheckpointV1 {
     }
 
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 
     pub fn acknowledgement_assertion(
@@ -385,7 +382,7 @@ impl AuthenticatedOutcomeDeliveryCheckpointV1 {
             .sequence
             .checked_add(1)
             .ok_or(OutcomeError::ArithmeticOverflow)?;
-        next.predecessor_digest = Some(self.envelope_digest.clone());
+        next.predecessor_ref = Some(self.body_ref);
         next.state = state;
         next.blob_reference = blob_reference;
         next.blob_digest = blob_digest;
@@ -405,6 +402,7 @@ pub fn authenticate_outcome_delivery_checkpoint(
 ) -> Result<AuthenticatedOutcomeDeliveryCheckpointV1, OutcomeError> {
     let signed: SignedOutcomeDeliveryCheckpointV1 =
         load_canonical_outcome_json(canonical_envelope)?;
+    let body_ref = trust.verify(&signed.0)?;
     signed.body().validate()?;
     if signed.body().anchor_id != trust.principal_id()
         || signed.body().anchor_key_epoch != trust.key_epoch()
@@ -418,21 +416,13 @@ pub fn authenticate_outcome_delivery_checkpoint(
     {
         return Err(OutcomeError::BindingMismatch);
     }
-    if signed.0.signer_key != *trust.key()
-        || !signed
-            .0
-            .verify_signature(&signed.0.signer_key)
-            .map_err(|error| OutcomeError::Canonicalization(error.to_string()))?
-    {
-        return Err(OutcomeError::AuthorityVerification);
-    }
     match current {
         None if signed.body().state == OutcomeDeliveryCheckpointStateV1::Pending => {}
         Some(current) => validate_checkpoint_advance(current, signed.body())?,
         None => return Err(OutcomeError::IllegalTransition),
     }
     Ok(AuthenticatedOutcomeDeliveryCheckpointV1 {
-        envelope_digest: envelope_digest(&signed)?,
+        body_ref,
         signed,
         receiver_binding: receiver_binding.clone(),
     })
@@ -449,7 +439,7 @@ pub fn authenticate_outcome_eligibility_from_checkpoint(
         checkpoint.body().trusted_clock_high_water_unix_ms,
     )?;
     if checkpoint.body().request_id != eligibility.body().request_id()
-        || checkpoint.body().eligibility_digest != eligibility.envelope_digest()
+        || checkpoint.body().eligibility_digest != eligibility.body_ref()
         || checkpoint.body().receiver_binding_digest != eligibility.body().receiver_binding_digest()
     {
         return Err(OutcomeError::BindingMismatch);
@@ -486,7 +476,7 @@ fn validate_checkpoint_advance(
                 | OutcomeDeliveryCheckpointStateV1::Cancelled
         )
         || candidate.sequence != expected_sequence
-        || candidate.predecessor_digest.as_deref() != Some(current.envelope_digest())
+        || candidate.predecessor_ref != Some(current.body_ref())
         || candidate.trusted_clock_high_water_unix_ms < previous.trusted_clock_high_water_unix_ms
         || !immutable
     {
@@ -506,7 +496,7 @@ pub struct OutcomeDeliveryAcknowledgementBodyV1 {
     schema: String,
     acknowledgement_id: String,
     request_id: String,
-    eligibility_digest: String,
+    eligibility_digest: SignedBodyRef,
     provider_acceptance_digest: String,
     final_output_digest: String,
     receiver_binding_digest: String,
@@ -517,7 +507,7 @@ pub struct OutcomeDeliveryAcknowledgementBodyV1 {
     receiver_key_id: String,
     receiver_key_epoch: u64,
     delivery_checkpoint_sequence: u64,
-    delivery_checkpoint_digest: String,
+    delivery_checkpoint_digest: SignedBodyRef,
     durable_blob_reference: String,
     durable_blob_digest: String,
 }
@@ -530,7 +520,7 @@ impl OutcomeDeliveryAcknowledgementBodyV1 {
     ) -> Result<Self, OutcomeError> {
         let checkpoint_body = checkpoint.body();
         if checkpoint_body.state != OutcomeDeliveryCheckpointStateV1::Acknowledged
-            || checkpoint_body.eligibility_digest != eligibility.envelope_digest()
+            || checkpoint_body.eligibility_digest != eligibility.body_ref()
             || checkpoint_body.request_id != eligibility.body().request_id()
             || checkpoint_body.receiver_binding_digest
                 != eligibility.body().receiver_binding_digest()
@@ -541,7 +531,7 @@ impl OutcomeDeliveryAcknowledgementBodyV1 {
             schema: OUTCOME_DELIVERY_ACKNOWLEDGEMENT_SCHEMA.to_owned(),
             acknowledgement_id: String::new(),
             request_id: checkpoint_body.request_id.clone(),
-            eligibility_digest: checkpoint_body.eligibility_digest.clone(),
+            eligibility_digest: checkpoint_body.eligibility_digest,
             provider_acceptance_digest: checkpoint_body.provider_acceptance_digest.clone(),
             final_output_digest: checkpoint_body.output_digest.clone(),
             receiver_binding_digest: eligibility.body().receiver_binding_digest().to_owned(),
@@ -552,7 +542,7 @@ impl OutcomeDeliveryAcknowledgementBodyV1 {
             receiver_key_id: input.receiver_key_id,
             receiver_key_epoch: checkpoint_body.receiver_key_epoch,
             delivery_checkpoint_sequence: checkpoint_body.sequence,
-            delivery_checkpoint_digest: checkpoint.envelope_digest.clone(),
+            delivery_checkpoint_digest: checkpoint.body_ref,
             durable_blob_reference: checkpoint_body
                 .blob_reference
                 .clone()
@@ -573,17 +563,12 @@ impl OutcomeDeliveryAcknowledgementBodyV1 {
         }
         for (field, value) in [
             ("acknowledgement_id", &self.acknowledgement_id),
-            ("eligibility_digest", &self.eligibility_digest),
             (
                 "provider_acceptance_digest",
                 &self.provider_acceptance_digest,
             ),
             ("final_output_digest", &self.final_output_digest),
             ("receiver_binding_digest", &self.receiver_binding_digest),
-            (
-                "delivery_checkpoint_digest",
-                &self.delivery_checkpoint_digest,
-            ),
             ("durable_blob_digest", &self.durable_blob_digest),
         ] {
             validate_digest(field, value)?;
@@ -635,8 +620,8 @@ impl OutcomeDeliveryAcknowledgementBodyV1 {
     }
 
     #[must_use]
-    pub fn eligibility_digest(&self) -> &str {
-        &self.eligibility_digest
+    pub const fn eligibility_digest(&self) -> SignedBodyRef {
+        self.eligibility_digest
     }
 
     #[must_use]
@@ -664,7 +649,7 @@ pub struct SignedOutcomeDeliveryAcknowledgementV1(
 impl SignedOutcomeDeliveryAcknowledgementV1 {
     pub fn sign(
         body: OutcomeDeliveryAcknowledgementBodyV1,
-        signer: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<Self, OutcomeError> {
         body.validate()?;
         SignedExportEnvelope::sign(body, signer)
@@ -676,13 +661,13 @@ impl SignedOutcomeDeliveryAcknowledgementV1 {
 #[derive(Debug, Clone)]
 pub struct AuthenticatedOutcomeDeliveryAcknowledgementV1 {
     signed: SignedOutcomeDeliveryAcknowledgementV1,
-    envelope_digest: String,
+    body_ref: SignedBodyRef,
 }
 
 impl AuthenticatedOutcomeDeliveryAcknowledgementV1 {
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 
     #[must_use]
@@ -699,13 +684,14 @@ pub fn authenticate_outcome_delivery_acknowledgement(
 ) -> Result<AuthenticatedOutcomeDeliveryAcknowledgementV1, OutcomeError> {
     let signed: SignedOutcomeDeliveryAcknowledgementV1 =
         load_canonical_outcome_json(canonical_envelope)?;
-    signed.0.body.validate()?;
     if trust.principal_id() != checkpoint.receiver_binding.receiver_key_id
         || trust.key() != &checkpoint.receiver_binding.receiver_key
         || trust.key_epoch() != checkpoint.receiver_binding.receiver_key_epoch
     {
         return Err(OutcomeError::BindingMismatch);
     }
+    let body_ref = trust.verify(&signed.0)?;
+    signed.0.body.validate()?;
     let expected = OutcomeDeliveryAcknowledgementBodyV1::from_receiver_assertion(
         eligibility,
         checkpoint,
@@ -716,14 +702,6 @@ pub fn authenticate_outcome_delivery_acknowledgement(
     if signed.0.body != expected || signed.0.body.receiver_key_epoch != trust.key_epoch() {
         return Err(OutcomeError::BindingMismatch);
     }
-    if signed.0.signer_key != *trust.key()
-        || !signed
-            .0
-            .verify_signature(&signed.0.signer_key)
-            .map_err(|error| OutcomeError::Canonicalization(error.to_string()))?
-    {
-        return Err(OutcomeError::AuthorityVerification);
-    }
     if signed.0.body.delivery_accepted_at_unix_ms < eligibility.body().issued_at_unix_ms()
         || signed.0.body.delivery_accepted_at_unix_ms
             > eligibility.body().delivery_ack_deadline_unix_ms()
@@ -733,10 +711,7 @@ pub fn authenticate_outcome_delivery_acknowledgement(
     {
         return Err(OutcomeError::NotCurrent);
     }
-    Ok(AuthenticatedOutcomeDeliveryAcknowledgementV1 {
-        envelope_digest: envelope_digest(&signed)?,
-        signed,
-    })
+    Ok(AuthenticatedOutcomeDeliveryAcknowledgementV1 { body_ref, signed })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -750,7 +725,7 @@ pub struct OutcomeDeliveryNonacceptanceBodyV1 {
     schema: String,
     nonacceptance_id: String,
     request_id: String,
-    eligibility_digest: String,
+    eligibility_digest: SignedBodyRef,
     provider_acceptance_digest: String,
     output_digest: String,
     receiver_binding_digest: String,
@@ -761,7 +736,7 @@ pub struct OutcomeDeliveryNonacceptanceBodyV1 {
     receiver_key_id: String,
     receiver_key_epoch: u64,
     delivery_checkpoint_sequence: u64,
-    delivery_checkpoint_digest: String,
+    delivery_checkpoint_digest: SignedBodyRef,
     blob_absence_proof_digest: String,
     cancellation_fence_digest: String,
 }
@@ -774,7 +749,7 @@ impl OutcomeDeliveryNonacceptanceBodyV1 {
     ) -> Result<Self, OutcomeError> {
         let checkpoint_body = checkpoint.body();
         if checkpoint_body.state != OutcomeDeliveryCheckpointStateV1::Cancelled
-            || checkpoint_body.eligibility_digest != eligibility.envelope_digest()
+            || checkpoint_body.eligibility_digest != eligibility.body_ref()
             || checkpoint_body.request_id != eligibility.body().request_id()
             || checkpoint_body.receiver_binding_digest
                 != eligibility.body().receiver_binding_digest()
@@ -785,7 +760,7 @@ impl OutcomeDeliveryNonacceptanceBodyV1 {
             schema: OUTCOME_DELIVERY_NONACCEPTANCE_SCHEMA.to_owned(),
             nonacceptance_id: String::new(),
             request_id: checkpoint_body.request_id.clone(),
-            eligibility_digest: checkpoint_body.eligibility_digest.clone(),
+            eligibility_digest: checkpoint_body.eligibility_digest,
             provider_acceptance_digest: checkpoint_body.provider_acceptance_digest.clone(),
             output_digest: checkpoint_body.output_digest.clone(),
             receiver_binding_digest: eligibility.body().receiver_binding_digest().to_owned(),
@@ -796,7 +771,7 @@ impl OutcomeDeliveryNonacceptanceBodyV1 {
             receiver_key_id: input.receiver_key_id,
             receiver_key_epoch: checkpoint_body.receiver_key_epoch,
             delivery_checkpoint_sequence: checkpoint_body.sequence,
-            delivery_checkpoint_digest: checkpoint.envelope_digest.clone(),
+            delivery_checkpoint_digest: checkpoint.body_ref,
             blob_absence_proof_digest: checkpoint_body
                 .blob_absence_proof_digest
                 .clone()
@@ -817,17 +792,12 @@ impl OutcomeDeliveryNonacceptanceBodyV1 {
         }
         for (field, value) in [
             ("nonacceptance_id", &self.nonacceptance_id),
-            ("eligibility_digest", &self.eligibility_digest),
             (
                 "provider_acceptance_digest",
                 &self.provider_acceptance_digest,
             ),
             ("output_digest", &self.output_digest),
             ("receiver_binding_digest", &self.receiver_binding_digest),
-            (
-                "delivery_checkpoint_digest",
-                &self.delivery_checkpoint_digest,
-            ),
             ("blob_absence_proof_digest", &self.blob_absence_proof_digest),
             ("cancellation_fence_digest", &self.cancellation_fence_digest),
         ] {
@@ -873,8 +843,8 @@ impl OutcomeDeliveryNonacceptanceBodyV1 {
     }
 
     #[must_use]
-    pub fn eligibility_digest(&self) -> &str {
-        &self.eligibility_digest
+    pub const fn eligibility_digest(&self) -> SignedBodyRef {
+        self.eligibility_digest
     }
 
     #[must_use]
@@ -902,7 +872,7 @@ pub struct SignedOutcomeDeliveryNonacceptanceV1(
 impl SignedOutcomeDeliveryNonacceptanceV1 {
     pub fn sign(
         body: OutcomeDeliveryNonacceptanceBodyV1,
-        signer: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<Self, OutcomeError> {
         body.validate()?;
         SignedExportEnvelope::sign(body, signer)
@@ -914,13 +884,13 @@ impl SignedOutcomeDeliveryNonacceptanceV1 {
 #[derive(Debug, Clone)]
 pub struct AuthenticatedOutcomeDeliveryNonacceptanceV1 {
     signed: SignedOutcomeDeliveryNonacceptanceV1,
-    envelope_digest: String,
+    body_ref: SignedBodyRef,
 }
 
 impl AuthenticatedOutcomeDeliveryNonacceptanceV1 {
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 
     #[must_use]
@@ -937,13 +907,14 @@ pub fn authenticate_outcome_delivery_nonacceptance(
 ) -> Result<AuthenticatedOutcomeDeliveryNonacceptanceV1, OutcomeError> {
     let signed: SignedOutcomeDeliveryNonacceptanceV1 =
         load_canonical_outcome_json(canonical_envelope)?;
-    signed.0.body.validate()?;
     if trust.principal_id() != checkpoint.receiver_binding.receiver_key_id
         || trust.key() != &checkpoint.receiver_binding.receiver_key
         || trust.key_epoch() != checkpoint.receiver_binding.receiver_key_epoch
     {
         return Err(OutcomeError::BindingMismatch);
     }
+    let body_ref = trust.verify(&signed.0)?;
+    signed.0.body.validate()?;
     let expected = OutcomeDeliveryNonacceptanceBodyV1::from_receiver_assertion(
         eligibility,
         checkpoint,
@@ -954,21 +925,10 @@ pub fn authenticate_outcome_delivery_nonacceptance(
     if signed.0.body != expected || signed.0.body.receiver_key_epoch != trust.key_epoch() {
         return Err(OutcomeError::BindingMismatch);
     }
-    if signed.0.signer_key != *trust.key()
-        || !signed
-            .0
-            .verify_signature(&signed.0.signer_key)
-            .map_err(|error| OutcomeError::Canonicalization(error.to_string()))?
-    {
-        return Err(OutcomeError::AuthorityVerification);
-    }
     if signed.0.body.cancelled_at_unix_ms < eligibility.body().issued_at_unix_ms() {
         return Err(OutcomeError::NotCurrent);
     }
-    Ok(AuthenticatedOutcomeDeliveryNonacceptanceV1 {
-        envelope_digest: envelope_digest(&signed)?,
-        signed,
-    })
+    Ok(AuthenticatedOutcomeDeliveryNonacceptanceV1 { body_ref, signed })
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload

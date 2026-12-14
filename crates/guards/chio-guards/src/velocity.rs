@@ -484,7 +484,9 @@ mod tests {
         scope::{ChioScope, MonetaryAmount, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{
+        AuthorityRole, DisjointRoleKeys, KeyId, Keypair, PublicKey, RoleKeyResolver, RoleSigner,
+    };
 
     use super::*;
 
@@ -494,6 +496,7 @@ mod tests {
         agent_id: &str,
         server_id: &str,
     ) -> chio_kernel::ToolCallRequest {
+        assert_eq!(agent_id, cap.subject.to_hex());
         chio_kernel::ToolCallRequest {
             request_id: "req-test".to_string(),
             capability: cap.clone(),
@@ -514,19 +517,57 @@ mod tests {
         }
     }
 
-    fn signed_cap(kp: &Keypair, cap_id: &str) -> CapabilityToken {
-        let scope = ChioScope::default();
-        let body = CapabilityTokenBody {
-            id: cap_id.to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
-            scope,
-            issued_at: 0,
-            expires_at: u64::MAX,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        };
-        CapabilityToken::sign(body, kp).expect("sign cap")
+    struct CapabilityFixture {
+        issuer_id: KeyId,
+        pins: DisjointRoleKeys,
+        signer: RoleSigner,
+        subject: PublicKey,
+    }
+
+    impl CapabilityFixture {
+        fn new() -> Self {
+            let issuer = Keypair::generate();
+            let issuer_pin = issuer.public_key();
+            let subject = Keypair::generate().public_key();
+            let issuer_id = issuer_pin.id();
+            let pins = DisjointRoleKeys::from_pins([
+                (AuthorityRole::Capability, issuer_pin),
+                (AuthorityRole::Subject, subject.clone()),
+            ])
+            .expect("distinct issuer and subject");
+            Self {
+                issuer_id,
+                pins,
+                signer: RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer)),
+                subject,
+            }
+        }
+
+        fn signed_cap(&self, cap_id: &str) -> CapabilityToken {
+            let body = CapabilityTokenBody {
+                id: cap_id.to_string(),
+                issuer: self.issuer_id,
+                subject: self.subject.id(),
+                scope: ChioScope::default(),
+                issued_at: 0,
+                expires_at: u64::MAX,
+                delegation_chain: vec![],
+                aggregate_invocation_budget: None,
+            };
+            let cap = CapabilityToken::sign(body, &self.signer).expect("sign cap");
+            let issuer = self
+                .pins
+                .resolve(AuthorityRole::Capability, &cap.issuer)
+                .expect("issuer pin");
+            assert!(cap.verify_signature(&issuer).expect("verify cap"));
+            assert_eq!(
+                self.pins
+                    .resolve(AuthorityRole::Subject, &cap.subject)
+                    .as_ref(),
+                Some(&self.subject)
+            );
+            cap
+        }
     }
 
     fn spend_scope(max_cost_per_invocation: u64) -> ChioScope {
@@ -578,13 +619,13 @@ mod tests {
             ..VelocityConfig::default()
         };
         let guard = VelocityGuard::with_bucket_cap(config, 8);
-        let kp = Keypair::generate();
-        let agent = kp.public_key().to_hex();
+        let fixture = CapabilityFixture::new();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         // Drive many distinct capability ids (the self-minted-leaf flood): each
         // makes a new bucket, but the cap holds the total.
         for i in 0..500u64 {
-            let cap = signed_cap(&kp, &format!("cap-{i}"));
+            let cap = fixture.signed_cap(&format!("cap-{i}"));
             let scope = ChioScope::default();
             let request = make_request(&cap, &agent, &server);
             let ctx = guard_ctx(&request, &scope, &agent, &server, None);
@@ -611,13 +652,13 @@ mod tests {
         };
         let cap_total = 8;
         let guard = VelocityGuard::with_bucket_cap(config, cap_total);
-        let kp = Keypair::generate();
-        let agent = kp.public_key().to_hex();
+        let fixture = CapabilityFixture::new();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         // A grant with max_cost_per_invocation so the spend path mints buckets.
         let scope = spend_scope(1);
         for i in 0..500u64 {
-            let cap = signed_cap(&kp, &format!("cap-{i}"));
+            let cap = fixture.signed_cap(&format!("cap-{i}"));
             let request = make_request(&cap, &agent, &server);
             let ctx = guard_ctx(&request, &scope, &agent, &server, Some(0));
             let _ = guard.evaluate(&ctx);
@@ -664,14 +705,14 @@ mod tests {
                 let guard = Arc::clone(&guard);
                 let max_observed = Arc::clone(&max_observed);
                 thread::spawn(move || {
-                    let kp = Keypair::generate();
-                    let agent = kp.public_key().to_hex();
+                    let fixture = CapabilityFixture::new();
+                    let agent = fixture.subject.id().to_hex();
                     let server = "srv".to_string();
                     let scope = spend_scope(1);
                     for i in 0..per_thread {
                         // Distinct capability id per (thread, iteration): each is a
                         // brand-new key, exercising the new-key insert + cap path.
-                        let cap = signed_cap(&kp, &format!("cap-{t}-{i}"));
+                        let cap = fixture.signed_cap(&format!("cap-{t}-{i}"));
                         let request = make_request(&cap, &agent, &server);
                         let ctx = guard_ctx(&request, &scope, &agent, &server, Some(0));
                         let _ = guard.evaluate(&ctx);
@@ -711,10 +752,10 @@ mod tests {
             ..VelocityConfig::default()
         };
         let guard = VelocityGuard::with_bucket_cap(config, 1);
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-update");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-update");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -754,14 +795,14 @@ mod tests {
             ..VelocityConfig::default()
         };
         let guard = VelocityGuard::with_bucket_cap(config, 2);
-        let kp = Keypair::generate();
-        let agent = kp.public_key().to_hex();
+        let fixture = CapabilityFixture::new();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let scope = ChioScope::default();
 
-        let cap_a = signed_cap(&kp, "cap-a");
-        let cap_b = signed_cap(&kp, "cap-b");
-        let cap_c = signed_cap(&kp, "cap-c");
+        let cap_a = fixture.signed_cap("cap-a");
+        let cap_b = fixture.signed_cap("cap-b");
+        let cap_c = fixture.signed_cap("cap-c");
         let req_a = make_request(&cap_a, &agent, &server);
         let req_b = make_request(&cap_b, &agent, &server);
         let req_c = make_request(&cap_c, &agent, &server);
@@ -822,12 +863,12 @@ mod tests {
             ..VelocityConfig::default()
         };
         let guard = VelocityGuard::with_bucket_cap(config, 1);
-        let kp = Keypair::generate();
-        let agent = kp.public_key().to_hex();
+        let fixture = CapabilityFixture::new();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let scope = ChioScope::default();
 
-        let cap_x = signed_cap(&kp, "cap-x");
+        let cap_x = fixture.signed_cap("cap-x");
         let req_x = make_request(&cap_x, &agent, &server);
 
         // Drain the full burst of 4 tokens.
@@ -855,7 +896,7 @@ mod tests {
         // A competing new key trips the cap and attempts a prune. The partially
         // refilled bucket carries live state, so it is retained and the new key is
         // denied rather than reaping the burst victim.
-        let cap_y = signed_cap(&kp, "cap-y");
+        let cap_y = fixture.signed_cap("cap-y");
         let req_y = make_request(&cap_y, &agent, &server);
         assert_eq!(
             guard
@@ -908,13 +949,13 @@ mod tests {
         // Odd cap: two fully tracked keys use four slots (inv+spend each), leaving
         // exactly one free slot.
         let guard = VelocityGuard::with_bucket_cap(config, 5);
-        let kp = Keypair::generate();
-        let agent = kp.public_key().to_hex();
+        let fixture = CapabilityFixture::new();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let scope = spend_scope(1);
 
         for id in ["cap-a", "cap-b"] {
-            let cap = signed_cap(&kp, id);
+            let cap = fixture.signed_cap(id);
             let request = make_request(&cap, &agent, &server);
             let ctx = guard_ctx(&request, &scope, &agent, &server, Some(0));
             assert_eq!(
@@ -928,7 +969,7 @@ mod tests {
 
         // A third brand-new key needs two slots but only one is free: it must be
         // DENIED without creating an invocation-only bucket in the last slot.
-        let cap_c = signed_cap(&kp, "cap-c");
+        let cap_c = fixture.signed_cap("cap-c");
         let request_c = make_request(&cap_c, &agent, &server);
         let ctx_c = guard_ctx(&request_c, &scope, &agent, &server, Some(0));
         assert_eq!(
@@ -961,13 +1002,13 @@ mod tests {
             burst_factor: 1.0,
         };
         let guard = VelocityGuard::with_bucket_cap(config, 4);
-        let kp = Keypair::generate();
-        let agent = kp.public_key().to_hex();
+        let fixture = CapabilityFixture::new();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         // Cost 100 exceeds the burst ceiling of 10 (max_spend 10 * burst 1.0).
         let scope = spend_scope(100);
 
-        let cap = signed_cap(&kp, "cap-impossible");
+        let cap = fixture.signed_cap("cap-impossible");
         let request = make_request(&cap, &agent, &server);
         let ctx = guard_ctx(&request, &scope, &agent, &server, Some(0));
         assert_eq!(
@@ -995,13 +1036,13 @@ mod tests {
             burst_factor: 1.0,
         };
         let guard = VelocityGuard::with_bucket_cap(config, 2);
-        let kp = Keypair::generate();
-        let agent = kp.public_key().to_hex();
+        let fixture = CapabilityFixture::new();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let impossible = spend_scope(100);
 
         for i in 0..100u64 {
-            let cap = signed_cap(&kp, &format!("cap-impossible-{i}"));
+            let cap = fixture.signed_cap(&format!("cap-impossible-{i}"));
             let request = make_request(&cap, &agent, &server);
             let ctx = guard_ctx(&request, &impossible, &agent, &server, Some(0));
             assert_eq!(
@@ -1017,7 +1058,7 @@ mod tests {
 
         // An affordable key (cost 5 <= ceiling 10) still fits and is allowed.
         let affordable = spend_scope(5);
-        let cap = signed_cap(&kp, "cap-affordable");
+        let cap = fixture.signed_cap("cap-affordable");
         let request = make_request(&cap, &agent, &server);
         let ctx = guard_ctx(&request, &affordable, &agent, &server, Some(0));
         assert_eq!(
@@ -1041,13 +1082,13 @@ mod tests {
             ..VelocityConfig::default()
         };
         let guard = VelocityGuard::with_bucket_cap(config, 1);
-        let kp = Keypair::generate();
-        let agent = kp.public_key().to_hex();
+        let fixture = CapabilityFixture::new();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let scope = ChioScope::default();
 
-        let cap_a = signed_cap(&kp, "cap-a");
-        let cap_b = signed_cap(&kp, "cap-b");
+        let cap_a = fixture.signed_cap("cap-a");
+        let cap_b = fixture.signed_cap("cap-b");
         let req_a = make_request(&cap_a, &agent, &server);
         let req_b = make_request(&cap_b, &agent, &server);
 
@@ -1095,12 +1136,12 @@ mod tests {
             ..VelocityConfig::default()
         };
         let guard = VelocityGuard::from_memory_budget(config, &budget);
-        let kp = Keypair::generate();
-        let agent = kp.public_key().to_hex();
+        let fixture = CapabilityFixture::new();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let scope = ChioScope::default();
         for i in 0..200u64 {
-            let cap = signed_cap(&kp, &format!("cap-{i}"));
+            let cap = fixture.signed_cap(&format!("cap-{i}"));
             let request = make_request(&cap, &agent, &server);
             let ctx = guard_ctx(&request, &scope, &agent, &server, None);
             let _ = guard.evaluate(&ctx);
@@ -1124,10 +1165,10 @@ mod tests {
     #[test]
     fn unlimited_config_always_allows() {
         let guard = VelocityGuard::new(VelocityConfig::default());
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-unlimited");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-unlimited");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
 
         let request = make_request(&cap, &agent, &server);
@@ -1147,10 +1188,10 @@ mod tests {
             burst_factor: 1.0,
         });
 
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-limited");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-limited");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -1174,10 +1215,10 @@ mod tests {
             burst_factor: 1.0,
         });
 
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-missing-grant-index");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-missing-grant-index");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -1199,10 +1240,10 @@ mod tests {
             burst_factor: 1.0,
         });
 
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-exceed");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-exceed");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -1226,10 +1267,10 @@ mod tests {
             window_secs: 60,
             burst_factor: 1.0,
         });
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-revalidation");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-revalidation");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
         let ctx = guard_ctx(&request, &scope, &agent, &server, Some(0));
@@ -1262,10 +1303,10 @@ mod tests {
             burst_factor: 1.0,
         });
 
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-refill");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-refill");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -1300,10 +1341,10 @@ mod tests {
             burst_factor: 1.0,
         });
 
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-multi-grant");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-multi-grant");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -1336,11 +1377,11 @@ mod tests {
             burst_factor: 1.0,
         });
 
-        let kp = Keypair::generate();
-        let cap_a = signed_cap(&kp, "cap-a");
-        let cap_b = signed_cap(&kp, "cap-b");
+        let fixture = CapabilityFixture::new();
+        let cap_a = fixture.signed_cap("cap-a");
+        let cap_b = fixture.signed_cap("cap-b");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
 
         let request_a = chio_kernel::ToolCallRequest {
@@ -1408,10 +1449,10 @@ mod tests {
             burst_factor: 1.0,
         });
 
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-deny-type");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-deny-type");
         let scope = ChioScope::default();
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -1437,10 +1478,10 @@ mod tests {
             burst_factor: 1.0,
         });
 
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-spend");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-spend");
         let scope = spend_scope(100);
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -1468,10 +1509,10 @@ mod tests {
             burst_factor: 1.0,
         });
 
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-spend-costed");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-spend-costed");
         let scope = spend_scope(125);
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 
@@ -1494,8 +1535,8 @@ mod tests {
             burst_factor: 1.0,
         });
 
-        let kp = Keypair::generate();
-        let cap = signed_cap(&kp, "cap-spend-missing-cost");
+        let fixture = CapabilityFixture::new();
+        let cap = fixture.signed_cap("cap-spend-missing-cost");
         let scope = ChioScope {
             grants: vec![ToolGrant {
                 server_id: "srv".to_string(),
@@ -1509,7 +1550,7 @@ mod tests {
             }],
             ..ChioScope::default()
         };
-        let agent = kp.public_key().to_hex();
+        let agent = fixture.subject.id().to_hex();
         let server = "srv".to_string();
         let request = make_request(&cap, &agent, &server);
 

@@ -1,6 +1,9 @@
 use super::obligation::{insert_obligation_projection, verify_obligation_projection};
 use super::*;
-use chio_kernel::admission_operation::MAX_ADMISSION_IDENTIFIER_BYTES;
+use chio_kernel::admission_operation::{
+    AdmissionAuthorityUse, OriginalAdmissionAuthorities, OriginalAdmissionAuthority,
+    MAX_ADMISSION_IDENTIFIER_BYTES,
+};
 
 #[path = "projection/terminal_time.rs"]
 mod terminal_time;
@@ -14,6 +17,86 @@ use terminal_record_read::{
 
 pub(super) fn full_projection_capabilities() -> AdmissionProjectionCapabilities {
     AdmissionProjectionCapabilities::ALL
+}
+
+/// Receipt records are evidence under the independently selected Receipt
+/// slot. The envelope signer and the lease claimant prove different facts.
+fn require_receipt_record<'a>(
+    operation: &AdmissionOperationV1,
+    authority: &OriginalAdmissionAuthority,
+    mut receipts: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> Result<(), AdmissionOperationStoreError> {
+    let record = receipts.next();
+    let Some(AdmissionTerminalReplay::Receipt { receipt_id, .. }) = operation.terminal_replay()
+    else {
+        return if record.is_none() {
+            Ok(())
+        } else {
+            Err(AdmissionOperationError::TerminalProjectionBindingMismatch.into())
+        };
+    };
+    let (record_id, bytes) =
+        record.ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
+    if receipts.next().is_some() || record_id != receipt_id.as_str() {
+        return Err(AdmissionOperationError::TerminalProjectionBindingMismatch.into());
+    }
+    let receipt: ChioReceipt =
+        chio_core::canonical::UntrustedJsonText::from_wire(bytes, MAX_TERMINAL_RECORD_BYTES)
+            .and_then(|input| input.decode_signed())
+            .map_err(|_| invariant("terminal receipt is not a signed receipt"))?;
+    if receipt.id != record_id
+        || receipt.signer != authority.receipt_key().id()
+        || canonical_json_bytes(&receipt)
+            .map_err(|_| invariant("terminal receipt encoding failed"))?
+            != bytes
+        || !receipt
+            .verify_signature(authority.receipt_key())
+            .map_err(|_| invariant("terminal receipt verification failed"))?
+    {
+        return Err(AdmissionOperationError::TerminalProjectionBindingMismatch.into());
+    }
+    Ok(())
+}
+
+pub(super) fn checked_signed_authority(
+    projection: &VerifiedAdmissionTerminalProjectionV1,
+    usage: AdmissionAuthorityUse,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<OriginalAdmissionAuthority, AdmissionOperationStoreError> {
+    let source = projection.source_operation();
+    let terminal = projection.terminal_operation();
+    let authority = execution_nonce::checked_authority(source, usage, authorities)?;
+    if source.binding() != terminal.binding() || projection.signer_key() != authority.receipt_key()
+    {
+        return Err(AdmissionOperationError::TerminalProjectionBindingMismatch.into());
+    }
+    require_receipt_record(
+        terminal,
+        &authority,
+        projection.records().iter().filter_map(|record| {
+            (record.kind() == AdmissionProjectionRecordKind::Receipt)
+                .then_some((record.record_id().as_str(), record.canonical_json()))
+        }),
+    )?;
+    Ok(authority)
+}
+
+fn require_canonical_receipt(
+    operation: &AdmissionOperationV1,
+    canonical: &CanonicalAdmissionTerminalProjection,
+    usage: AdmissionAuthorityUse,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<(), AdmissionOperationStoreError> {
+    let authority = execution_nonce::checked_authority(operation, usage, authorities)?;
+    require_receipt_record(
+        operation,
+        &authority,
+        canonical.records().iter().filter_map(|record| {
+            let commitment = record.commitment();
+            (commitment.kind() == AdmissionProjectionRecordKind::Receipt)
+                .then_some((commitment.record_id().as_str(), record.canonical_bytes()))
+        }),
+    )
 }
 
 pub(super) fn validate_canonical_projection_size(
@@ -79,7 +162,14 @@ pub(super) fn insert_terminal_projection(
     projection: &AdmissionTerminalProjection,
     canonical: &CanonicalAdmissionTerminalProjection,
     terminal_operation: &AdmissionOperationV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
+    require_canonical_receipt(
+        terminal_operation,
+        canonical,
+        AdmissionAuthorityUse::Fresh,
+        authorities,
+    )?;
     runtime_participant::verify_operation(transaction, terminal_operation)?;
     governed_approval_claim::verify_stored_operation(transaction, terminal_operation)?;
     dpop_claim::verify_stored_operation(transaction, terminal_operation)?;
@@ -289,7 +379,9 @@ pub(super) fn insert_verified_terminal_projection(
     projection: &VerifiedAdmissionTerminalProjectionV1,
     apply_time_unix_ms: u64,
     apply_fence: &StoreMutationFence,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
+    checked_signed_authority(projection, AdmissionAuthorityUse::Fresh, authorities)?;
     let context = projection.context();
     let terminal_operation = projection.terminal_operation();
     runtime_participant::verify_operation(transaction, terminal_operation)?;
@@ -522,7 +614,14 @@ pub(super) fn verify_exact_terminal_replay(
     operation: &AdmissionOperationV1,
     projection: &AdmissionTerminalProjection,
     canonical: &CanonicalAdmissionTerminalProjection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<AdmissionTerminal, AdmissionOperationStoreError> {
+    require_canonical_receipt(
+        operation,
+        canonical,
+        AdmissionAuthorityUse::Historical,
+        authorities,
+    )?;
     let context = projection.context();
     if context.operation_id != *operation.binding().operation_id()
         || context.request_id != operation.replay_key().request_id
@@ -581,7 +680,12 @@ pub(super) fn verify_exact_signed_terminal_replay(
         .recovery_claim
         .as_ref()
         .ok_or(AdmissionOperationStoreError::Fenced)?;
-    let expected_claimant = execution_nonce_coordinator_id(projection.signer_key())?;
+    let authority = checked_signed_authority(
+        projection,
+        AdmissionAuthorityUse::Historical,
+        history.original_authorities(),
+    )?;
+    let expected_claimant = execution_nonce_coordinator_id(authority.dispatch_key())?;
     if recovery_claim.claimant_id().as_str() != expected_claimant.as_str()
         || recovery_claim.coordinator_lease_id() != &projection.context().coordinator_lease_id
         || recovery_claim.store_fence() != &projection.context().store_fence
@@ -882,8 +986,9 @@ fn verify_exact_typed_projection_rows(
 pub(super) fn verify_stored_terminal_projection(
     connection: &Connection,
     stored_operation: &StoredOperation,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
-    let history = CheckedHistoryScope::new(connection);
+    let history = CheckedHistoryScope::new(connection, authorities);
     verify_stored_terminal_projection_with_history(connection, stored_operation, &history)
 }
 
@@ -1000,11 +1105,30 @@ pub(super) fn load_verified_terminal_receipt_with_history(
             ));
         }
     }
+    let authority = execution_nonce::checked_authority(
+        operation,
+        AdmissionAuthorityUse::Historical,
+        history.original_authorities(),
+    )?;
+    let claim = stored_operation
+        .recovery_claim
+        .as_ref()
+        .ok_or(AdmissionOperationStoreError::Fenced)?;
+    execution_nonce::require_claimant(&authority, claim.claimant_id())?;
+    require_receipt_record(
+        operation,
+        &authority,
+        records.iter().filter_map(|record| {
+            (record.kind == AdmissionProjectionRecordKind::Receipt.as_str())
+                .then_some((record.record_id.as_str(), record.record_json.as_slice()))
+        }),
+    )?;
     verify_stored_authorization_projection(
         connection,
         operation,
         &projection.projection_json,
         &records,
+        &authority,
     )?;
     verify_stored_observer_projection(connection, operation, &projection, &records)?;
     let obligation_record = projection_record(&records, AdmissionProjectionRecordKind::Obligation)?
@@ -1251,6 +1375,7 @@ fn verify_stored_authorization_projection(
     operation: &AdmissionOperationV1,
     projection_json: &[u8],
     records: &[StoredProjectionRecord],
+    authority: &OriginalAdmissionAuthority,
 ) -> Result<(), AdmissionOperationStoreError> {
     let record = projection_record(
         records,
@@ -1319,7 +1444,7 @@ fn verify_stored_authorization_projection(
             predecessor.terminal_replay = None;
             let predecessor = AdmissionOperationV1::from_persisted(predecessor)?;
             let proof = chio_kernel::admission_operation::VerifiedAuthorizationReceiptConsumption::from_canonical_record_verified(
-                &record.record_json, &predecessor, &body.context, &receipt, &receipt.kernel_key)?;
+                &record.record_json, &predecessor, &body.context, &receipt, authority, AdmissionAuthorityUse::Historical)?;
             let consumption = proof.consumption();
             if stored.0 != consumption.authorization_receipt_id
                 || stored.0 != record.record_id
@@ -1435,6 +1560,44 @@ fn verify_stored_observer_projection(
 }
 
 impl SqliteAdmissionOperationStore {
+    pub(crate) fn read_verified_terminal_receipt_bytes(
+        &self,
+        expected: &AdmissionOperationV1,
+        active_fence: &StoreMutationFence,
+    ) -> Result<Vec<u8>, ReceiptStoreError> {
+        if !expected.state().is_terminal() {
+            return Err(ReceiptStoreError::Conflict(
+                "terminal receipt requires a completed operation".to_owned(),
+            ));
+        }
+        let mut connection = self.connection().map_err(receipt_projection_error)?;
+        let transaction = self
+            .begin_read(&mut connection)
+            .map_err(receipt_projection_error)?;
+        verify_active_owner(&transaction, &self.serving_owner, Some(active_fence))
+            .map_err(receipt_projection_error)?;
+        let history = CheckedHistoryScope::new(&transaction, self.original_authorities());
+        // Verify the operation, projection digest, unique record commitment
+        // and original Receipt signature without reading outside this snapshot.
+        let verified = load_by_operation_id_tx_with_history_and_terminal_receipt(
+            &transaction,
+            expected.binding().operation_id(),
+            &history,
+        )
+        .map_err(receipt_projection_error)?
+        .ok_or_else(|| receipt_projection_error(AdmissionOperationStoreError::NotFound))?;
+        if &verified.stored.operation != expected {
+            return Err(ReceiptStoreError::Conflict(
+                "terminal receipt operation differs from the requested operation".to_owned(),
+            ));
+        }
+        let bytes = verified
+            .terminal_receipt
+            .ok_or_else(|| ReceiptStoreError::NotFound("admission terminal receipt".to_owned()))?;
+        transaction.commit()?;
+        Ok(bytes)
+    }
+
     pub(crate) fn list_terminal_receipts_after(
         &self,
         after_receipt_id: Option<&str>,
@@ -1456,7 +1619,7 @@ impl SqliteAdmissionOperationStore {
         let transaction = self
             .begin_read(&mut connection)
             .map_err(receipt_projection_error)?;
-        let history = CheckedHistoryScope::new(&transaction);
+        let history = CheckedHistoryScope::new(&transaction, self.original_authorities());
         let receipts = {
             let mut statement = transaction.prepare(
                 r#"
@@ -1481,17 +1644,20 @@ impl SqliteAdmissionOperationStore {
                 let bytes = read_terminal_record_bytes(row, 2).map_err(receipt_projection_error)?;
                 let operation_id = AdmissionOperationId::from_persisted(operation_id)
                     .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
-                let operation =
-                    load_by_operation_id_tx_with_history(&transaction, &operation_id, &history)
-                        .map_err(receipt_projection_error)?
-                        .ok_or_else(|| {
-                            ReceiptStoreError::Conflict(
-                                "admission receipt references a missing operation".to_owned(),
-                            )
-                        })?;
-                let receipt = decode_projection_receipt(bytes)?;
+                let operation = load_by_operation_id_tx_with_history_and_terminal_receipt(
+                    &transaction,
+                    &operation_id,
+                    &history,
+                )
+                .map_err(receipt_projection_error)?
+                .ok_or_else(|| {
+                    ReceiptStoreError::Conflict(
+                        "admission receipt references a missing operation".to_owned(),
+                    )
+                })?;
+                let receipt = operation.decode_matching_receipt(&bytes)?;
                 let replay_matches = matches!(
-                    operation.operation.terminal_replay(),
+                    operation.stored.operation.terminal_replay(),
                     Some(AdmissionTerminalReplay::Receipt { receipt_id, .. })
                         if receipt_id.as_str() == record_id
                 );
@@ -1606,14 +1772,19 @@ impl ReceiptStore for SqliteAdmissionOperationStore {
             Some((operation_id, bytes)) => {
                 let operation_id = AdmissionOperationId::from_persisted(operation_id)
                     .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
-                load_by_operation_id_tx(&transaction, &operation_id)
-                    .map_err(receipt_projection_error)?
-                    .ok_or_else(|| {
-                        ReceiptStoreError::Conflict(
-                            "admission receipt references a missing operation".to_string(),
-                        )
-                    })?;
-                let receipt = decode_projection_receipt(bytes)?;
+                let history = CheckedHistoryScope::new(&transaction, self.original_authorities());
+                let operation = load_by_operation_id_tx_with_history_and_terminal_receipt(
+                    &transaction,
+                    &operation_id,
+                    &history,
+                )
+                .map_err(receipt_projection_error)?
+                .ok_or_else(|| {
+                    ReceiptStoreError::Conflict(
+                        "admission receipt references a missing operation".to_string(),
+                    )
+                })?;
+                let receipt = operation.decode_matching_receipt(&bytes)?;
                 if receipt.id != receipt_id.as_str() {
                     return Err(ReceiptStoreError::Conflict(
                         "admission receipt id does not match its projection key".to_owned(),

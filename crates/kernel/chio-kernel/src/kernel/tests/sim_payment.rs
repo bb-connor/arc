@@ -78,19 +78,16 @@ fn mustprepay_tool_call(
     mut intent: GovernedTransactionIntent,
     kernel: &mut ChioKernel,
 ) -> ToolCallRequest {
-    bind_test_tool_approval(kernel, cap, &serde_json::json!({}), request_id, &mut intent);
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let reviewer =
+        bind_test_tool_approval(kernel, cap, &serde_json::json!({}), request_id, &mut intent);
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
     ToolCallRequest {
         request_id: request_id.to_string(),
         capability: cap.clone(),
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -317,25 +314,21 @@ async fn sim_adapter_abort_after_dispatch_retains_authorization() {
         .unwrap();
 
     let mut intent = make_mustprepay_intent("intent-sim-abort", "cost-srv", "compute", 100, "USD");
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({}),
         "req-sim-abort",
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        "req-sim-abort",
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, "req-sim-abort");
     let request = ToolCallRequest {
         request_id: "req-sim-abort".to_string(),
         capability: cap.clone(),
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -670,7 +663,7 @@ fn governed_mustprepay_quote_above_threshold_requires_approval() {
     // Quote 100 > threshold 50, max_amount absent: the prepaid quote alone forces approval.
     let mut intent =
         make_no_ceiling_mustprepay_intent_over_threshold("intent-quote-gate", 100, "USD");
-    bind_test_tool_approval(
+    let _reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({}),
@@ -683,7 +676,7 @@ fn governed_mustprepay_quote_above_threshold_requires_approval() {
         capability: cap.clone(),
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -733,7 +726,7 @@ fn mustprepay_request_without_token(
         capability: cap.clone(),
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1036,9 +1029,7 @@ fn reserving_authorization_denies_governed_mustprepay_without_settled_prepayment
         &mut kernel,
     );
 
-    let response = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let response = kernel.reserve_local_mediated_call(&request).unwrap();
 
     assert_eq!(
         response.verdict,
@@ -1089,9 +1080,7 @@ fn reserving_authorization_admits_governed_mustprepay_with_settled_prepayment() 
         &mut kernel,
     );
 
-    let response = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let response = kernel.reserve_local_mediated_call(&request).unwrap();
 
     assert_eq!(
         response.verdict,
@@ -1166,9 +1155,7 @@ fn reserving_mustprepay_stamp_failure_refunds_captured_prepayment() {
     );
 
     // The reservation stamp fails after the prepayment is captured.
-    let err = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap_err();
+    let err = kernel.reserve_local_mediated_call(&request).unwrap_err();
     assert!(
         err.to_string().contains("stamp") || err.to_string().contains("reservation"),
         "the reservation stamp failure must surface: {err}"
@@ -1211,9 +1198,7 @@ fn reserving_mustprepay_stamp_failure_refunds_captured_prepayment() {
         intent_ok,
         &mut kernel,
     );
-    let reserved = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request_ok, None)
-        .unwrap();
+    let reserved = kernel.reserve_local_mediated_call(&request_ok).unwrap();
     assert_eq!(
         reserved.verdict,
         Verdict::Allow,
@@ -1260,9 +1245,7 @@ fn reserving_authorization_leaves_non_mustprepay_path_unchanged() {
         .unwrap();
     let request = reserve_request("req-reserve-plain", &cap, &agent_kp);
 
-    let response = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let response = kernel.reserve_local_mediated_call(&request).unwrap();
 
     assert_eq!(response.verdict, Verdict::Allow);
     let nonce = *response
@@ -1383,9 +1366,7 @@ fn reconcile_stamps_mustprepay_prepayment_rail_reference() {
         &mut kernel,
     );
 
-    let reserved = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let reserved = kernel.reserve_local_mediated_call(&request).unwrap();
     assert_eq!(
         reserved.verdict,
         Verdict::Allow,
@@ -1627,7 +1608,7 @@ fn aborted_settled_non_mustprepay_charge_refunds_the_charged_amount(
         capability: cap.clone(),
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1747,6 +1728,227 @@ fn make_provisional_charge(cost_charged: u64, currency: &str) -> BudgetChargeRes
     }
 }
 
+// Exercise the same admission check as dispatch before invoking the payment
+// adapter directly. The quoted amount and the synthetic hold are separate inputs.
+fn admitted_sim_quote(
+    kernel: &mut ChioKernel,
+    grant: ToolGrant,
+    request_id: &str,
+    intent_id: &str,
+) -> Result<(ToolCallRequest, ValidatedGovernedAdmission), Box<dyn std::error::Error>> {
+    admitted_sim_quote_with_lifetimes(kernel, grant, request_id, intent_id, 300, 300)
+}
+
+fn admitted_sim_quote_with_lifetimes(
+    kernel: &mut ChioKernel,
+    grant: ToolGrant,
+    request_id: &str,
+    intent_id: &str,
+    quote_secs: u64,
+    approval_secs: u64,
+) -> Result<(ToolCallRequest, ValidatedGovernedAdmission), Box<dyn std::error::Error>> {
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+    let tenant = "dispatch-fixture-tenant";
+    let agent = Keypair::generate();
+    let subject = agent.public_key();
+    let reviewer = Keypair::generate();
+    let approver = reviewer.public_key();
+    assert_ne!(subject.id(), approver.id());
+    kernel.set_governed_approval_policy(tenant.into(), vec![approver.clone()])?;
+    let policy = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(kernel, &policy);
+    let snapshot = kernel.authority_snapshot();
+    let cap = kernel.issue_capability(&subject, policy, 3600)?;
+    let verified = kernel.verify_capability_full_pre_admit(
+        &snapshot,
+        &cap,
+        None,
+        kernel.read_authority_time()?.as_secs(),
+    )?;
+    assert_eq!(verified.subject(), subject.id());
+    assert!(verified.matches_verified_token_body(&cap));
+    let mut intent = make_mustprepay_intent(intent_id, "cost-srv", "compute", 100, "USD");
+    // Select deadlines on the supplied clock before binding the intent and signing the approval.
+    let quote_now = kernel.read_authority_time()?.as_secs();
+    let quote = &mut intent
+        .metered_billing
+        .as_mut()
+        .ok_or("missing metered billing")?
+        .quote;
+    quote.issued_at = quote_now.saturating_sub(5);
+    quote.expires_at = Some(quote_now + quote_secs);
+    crate::approval::ToolApprovalContext::bind(
+        &mut intent,
+        &cap,
+        &serde_json::json!({}),
+        request_id,
+        kernel.policy_hash(),
+        tenant,
+    )?;
+    let issued_at = kernel.read_authority_time()?.as_secs();
+    let approval = GovernedApprovalToken::sign(
+        GovernedApprovalTokenBody {
+            id: format!("approval-{request_id}"),
+            approver: approver.id(),
+            subject: subject.id(),
+            governed_intent_hash: intent.binding_hash()?,
+            request_id: request_id.to_owned(),
+            threshold_proposal_hash: None,
+            issued_at: issued_at.saturating_sub(1),
+            expires_at: issued_at + approval_secs,
+            decision: GovernedApprovalDecision::Approved,
+        },
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(reviewer)),
+    )?;
+    let mut request = mustprepay_request_without_token(request_id, &cap, &agent, intent);
+    request.approval_token = Some(approval);
+    crate::request_matching::check_subject_binding(&request.capability, &request.agent_id)?;
+    let matching = resolve_required_matching_grants(
+        &request.capability,
+        &request.tool_name,
+        &request.server_id,
+        &request.arguments,
+        request.model_metadata.as_ref(),
+    )?;
+    let [selected] = matching.as_slice() else {
+        return Err("expected one payment grant".into());
+    };
+    assert_eq!(selected.index, 0);
+    assert!(std::ptr::eq(
+        selected.grant,
+        &request.capability.scope.grants[0]
+    ));
+    let admission = kernel
+        .validate_governed_transaction_pure(
+            &request,
+            &request.capability,
+            &verified.scope().grants[selected.index],
+            GovernedValidationContext {
+                snapshot: &snapshot,
+                parent_context: None,
+                now: kernel.read_authority_time()?.as_secs(),
+            },
+        )?
+        .ok_or("missing governed payment admission")?;
+    assert!(admission.approval_reservation.is_some());
+    Ok((request, admission))
+}
+
+#[test]
+fn payment_authority_uses_fenced_milliseconds_and_trusted_floor(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use chio_security_types::clock::{ClockError, FixedClock};
+    const NOW_MS: u64 = 1_800_000_000_123;
+    let mut kernel = ChioKernel::new_with_clock(
+        make_monetary_config(),
+        Arc::new(FixedClock::from_millis(NOW_MS)),
+    )?;
+    let adapter = AmountRecordingPaymentAdapter::default();
+    kernel.set_payment_adapter(Box::new(adapter.clone()));
+    kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 5, "USD")));
+    let (request, admission) = admitted_sim_quote_with_lifetimes(
+        &mut kernel,
+        make_no_ceiling_mustprepay_grant(),
+        "req-floor",
+        "intent-floor",
+        30,
+        60,
+    )?;
+    let expiry_ms = (NOW_MS / 1000 + 30) * 1000;
+    assert_eq!(
+        kernel.require_live_payment_authority(&request, NOW_MS - 1)?,
+        NOW_MS
+    );
+    assert_eq!(
+        kernel.require_live_payment_authority(&request, expiry_ms - 1)?,
+        expiry_ms - 1
+    );
+    assert!(matches!(
+        kernel.require_live_payment_authority(&request, expiry_ms),
+        Err(KernelError::Clock(ClockError::Expired))
+    ));
+    assert_no_payment_time_effects(&kernel, &adapter, &request, &admission, expiry_ms);
+    Ok(())
+}
+
+#[test]
+fn payment_authority_refuses_a_stale_floor_at_quote_or_approval_expiry(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::replay_retention::tests::TestClock;
+    use chio_security_types::clock::ClockError;
+    const NOW: u64 = 1_800_000_000;
+    for (quote_secs, approval_secs) in [(30, 60), (60, 30)] {
+        let clock = Arc::new(TestClock::new(NOW));
+        let mut kernel = ChioKernel::new_with_clock(make_monetary_config(), clock.clone())?;
+        let adapter = AmountRecordingPaymentAdapter::default();
+        kernel.set_payment_adapter(Box::new(adapter.clone()));
+        kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 5, "USD")));
+        let (request, admission) = admitted_sim_quote_with_lifetimes(
+            &mut kernel,
+            make_no_ceiling_mustprepay_grant(),
+            "req-advance",
+            "intent-advance",
+            quote_secs,
+            approval_secs,
+        )?;
+        assert_eq!(
+            request
+                .approval_token
+                .as_ref()
+                .ok_or("missing approval")?
+                .expires_at,
+            NOW + approval_secs
+        );
+        assert_eq!(
+            request
+                .governed_intent
+                .as_ref()
+                .and_then(|intent| intent.metered_billing.as_ref())
+                .and_then(|metered| metered.quote.expires_at),
+            Some(NOW + quote_secs)
+        );
+        assert!(request.capability.expires_at > NOW + 60);
+        clock.set(NOW + 29, 29);
+        let floor = (NOW + 30) * 1000 - 1;
+        assert_eq!(
+            kernel.require_live_payment_authority(&request, floor)?,
+            floor
+        );
+        clock.set(NOW + 30, 30);
+        assert!(matches!(
+            kernel.require_live_payment_authority(&request, floor),
+            Err(KernelError::Clock(ClockError::Expired))
+        ));
+        assert_no_payment_time_effects(&kernel, &adapter, &request, &admission, floor);
+        clock.set(NOW + 29, 31);
+        assert!(matches!(
+            kernel.require_live_payment_authority(&request, floor),
+            Err(KernelError::Clock(ClockError::WallClockRegression))
+        ));
+    }
+    Ok(())
+}
+
+fn assert_no_payment_time_effects(
+    kernel: &ChioKernel,
+    adapter: &AmountRecordingPaymentAdapter,
+    request: &ToolCallRequest,
+    admission: &ValidatedGovernedAdmission,
+    floor: u64,
+) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let expired = KernelError::Clock(chio_security_types::clock::ClockError::Expired);
+    let result = kernel.authorize_payment_if_needed(request, None, None, floor, Some(admission));
+    assert!(
+        matches!(result, Err(PaymentError::RailError(reason)) if reason == expired.to_string())
+    );
+    assert_eq!(adapter.authorized_amount.load(SeqCst), 0);
+    assert!(adapter.authorized_currency.lock().unwrap().is_empty());
+    assert_eq!(adapter.release_calls.load(SeqCst), 0);
+    assert_eq!(adapter.refund_calls.load(SeqCst), 0);
+    assert_eq!(kernel.receipt_log().len(), 0);
+}
+
 // A governed MustPrepay intent whose quote (100) is the amount the payer prepays
 // while a provisional per-invocation budget hold (10) accompanies it. The
 // prepayment must fund the quoted cost, not the provisional hold, or the tool
@@ -1762,20 +1964,25 @@ fn governed_mustprepay_with_charge_funds_the_quoted_cost_not_the_hold() {
     kernel.set_payment_adapter(Box::new(adapter));
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 5, "USD")));
 
-    let agent_kp = Keypair::generate();
-    let grant = make_governed_monetary_grant("cost-srv", "compute", 10, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
-
-    let intent = make_mustprepay_intent("intent-charge-fund", "cost-srv", "compute", 100, "USD");
-    let request = mustprepay_tool_call("req-charge-fund", &cap, &agent_kp, intent, &mut kernel);
+    let (request, admission) = admitted_sim_quote(
+        &mut kernel,
+        make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50),
+        "req-charge-fund",
+        "intent-charge-fund",
+    )
+    .expect("admit the quoted payment");
 
     // Provisional budget hold of 10 in a different currency accompanies the quote.
     let charge = make_provisional_charge(10, "EUR");
 
     let authorization = kernel
-        .authorize_payment_if_needed(&request, Some(&charge), None, 0, None)
+        .authorize_payment_if_needed(
+            &request,
+            Some(&charge),
+            None,
+            kernel.trusted_now_millis().expect("payment time").get(),
+            Some(&admission),
+        )
         .expect("MustPrepay-with-charge authorization must succeed")
         .expect("MustPrepay-with-charge must authorize a prepayment");
     assert!(
@@ -1807,18 +2014,24 @@ fn no_ceiling_mustprepay_authorizes_with_the_payment_journal_active() {
     kernel.set_payment_adapter(Box::new(crate::payment::SimPaymentAdapter::new()));
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 5, "USD")));
 
-    let agent_kp = Keypair::generate();
-    let grant = make_governed_monetary_grant("cost-srv", "compute", 10, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
-    let intent = make_mustprepay_intent("intent-no-ceiling", "cost-srv", "compute", 100, "USD");
-    let request = mustprepay_tool_call("req-no-ceiling", &cap, &agent_kp, intent, &mut kernel);
+    let (request, admission) = admitted_sim_quote(
+        &mut kernel,
+        make_no_ceiling_mustprepay_grant(),
+        "req-no-ceiling",
+        "intent-no-ceiling",
+    )
+    .expect("admit the quoted payment");
 
     // `None` models the no-ceiling admission outcome: no monetary charge, hence no
     // HoldPlaced row. This must not deny; the prepayment is journal-free by design.
     let authorization = kernel
-        .authorize_payment_if_needed(&request, None, None, 0, None)
+        .authorize_payment_if_needed(
+            &request,
+            None,
+            None,
+            kernel.trusted_now_millis().expect("payment time").get(),
+            Some(&admission),
+        )
         .expect("a no-ceiling MustPrepay must authorize with the journal active, not deny")
         .expect("a no-ceiling MustPrepay must authorize a prepayment");
     assert!(
@@ -1851,7 +2064,7 @@ fn non_mustprepay_charge_authorizes_the_charged_amount() {
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,

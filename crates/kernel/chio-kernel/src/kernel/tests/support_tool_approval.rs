@@ -8,11 +8,21 @@ pub(super) fn bind_test_tool_approval(
     arguments: &serde_json::Value,
     request_id: &str,
     intent: &mut GovernedTransactionIntent,
-) {
-    // These fixtures deliberately give their local signer the approver role.
-    // General kernel construction must not infer that role from receipt trust.
+) -> Keypair {
+    // Install a fresh reviewer before binding. Replacing the roster retires
+    // the previous reviewer, so each caller keeps its own signing key.
+    let reviewer = make_keypair();
+    let pin = reviewer.public_key();
+    assert_ne!(pin.id(), capability.subject);
+    assert_ne!(pin.id(), capability.issuer);
+    assert!(kernel
+        .authority_snapshot()
+        .authorities()
+        .slot_keys()
+        .all(|(_, key)| key.id() != pin.id() && key.as_bytes() != pin.as_bytes()));
+    let tenant = "dispatch-fixture-tenant";
     kernel
-        .set_governed_approval_policy("dispatch-fixture-tenant".into(), vec![kernel.public_key()])
+        .set_governed_approval_policy(tenant.into(), vec![pin])
         .test_unwrap();
     crate::approval::ToolApprovalContext::bind(
         intent,
@@ -20,7 +30,8 @@ pub(super) fn bind_test_tool_approval(
         arguments,
         request_id,
         kernel.policy_hash(),
-        "dispatch-fixture-tenant",
+        tenant,
     )
     .test_unwrap();
+    reviewer
 }

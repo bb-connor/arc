@@ -18,11 +18,10 @@
 //! signed is a fact about that instant, and it does not change with the
 //! reader's clock.
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::validate::{require_bounded_id, require_nonzero, FindingError};
 
 /// Governance-signed authority key revocation.
@@ -45,7 +44,7 @@ pub struct FindingKeyRevocation {
     pub revocation_status_ref: String,
     /// The pinned authority whose key this statement withdraws.
     pub authority_id: String,
-    pub key: PublicKey,
+    pub key: KeyId,
     /// The key epoch the pinned policy names. A rotation opens a new epoch,
     /// so a statement about an earlier one says nothing about the key in use.
     pub key_epoch: u64,
@@ -65,7 +64,7 @@ pub struct FindingAuthorityStatus {
     pub schema: String,
     pub status_ref: String,
     pub authority_id: String,
-    pub key: PublicKey,
+    pub key: KeyId,
     pub key_epoch: u64,
     pub revoked_from: Option<u64>,
     pub observed_at: u64,
@@ -81,7 +80,6 @@ impl FindingKeyRevocation {
         }
         require_bounded_id(&self.revocation_status_ref, "revocation_status_ref")?;
         require_bounded_id(&self.authority_id, "authority_id")?;
-        require_ed25519(&self.key, "key")?;
         require_nonzero(self.key_epoch, "key_epoch")?;
         require_nonzero(self.revoked_from, "revoked_from")?;
         require_nonzero(self.recorded_at, "recorded_at")?;
@@ -96,7 +94,6 @@ impl FindingAuthorityStatus {
         }
         require_bounded_id(&self.status_ref, "status_ref")?;
         require_bounded_id(&self.authority_id, "authority_id")?;
-        require_ed25519(&self.key, "key")?;
         require_nonzero(self.key_epoch, "key_epoch")?;
         require_nonzero(self.observed_at, "observed_at")?;
         if let Some(revoked_from) = self.revoked_from {
@@ -114,10 +111,16 @@ impl FindingAuthorityStatus {
 /// the only thing that authorizes this statement.
 pub fn verify_signed_key_revocation(
     signed: &SignedFindingKeyRevocation,
-    pinned_governance_authority: &PublicKey,
+    pinned_governance_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
-    crate::envelope::verify_pinned_envelope(signed, pinned_governance_authority, "key_revocation")
+    crate::envelope::verify_pinned_envelope(
+        signed,
+        pinned_governance_authority,
+        "key_revocation",
+        keys,
+    )
 }
 
 /// Verify a status reading against the independently pinned status-feed
@@ -125,10 +128,16 @@ pub fn verify_signed_key_revocation(
 /// and enforce freshness at the action time they are authenticating.
 pub fn verify_signed_authority_status(
     signed: &SignedFindingAuthorityStatus,
-    pinned_status_authority: &PublicKey,
+    pinned_status_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
-    crate::envelope::verify_pinned_envelope(signed, pinned_status_authority, "authority_status")
+    crate::envelope::verify_pinned_envelope(
+        signed,
+        pinned_status_authority,
+        "authority_status",
+        keys,
+    )
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingAuthorityStatus {

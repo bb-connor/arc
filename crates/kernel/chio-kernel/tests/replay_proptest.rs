@@ -3,14 +3,13 @@
 // Three properties over arbitrary `(decision, payload, clock, nonce)` receipt
 // tuples:
 //
-//   1. Signing is a function (same canonical body, same signed bytes).
+//   1. Hedged signatures differ while canonical bodies, IDs and references agree.
 //   2. Replaying the receipt log twice yields the same anchored Merkle root.
 //   3. Shuffling independent receipts (no shared nonce) does not change the
-//      per-receipt canonical signing bytes.
+//      per-receipt canonical body bytes.
 //
-// CI budget: 30 seconds (enforced at the workflow level via timeout-minutes
-// and PROPTEST_CASES). Failed shrinks persist under
-// `tests/replay/proptest-regressions/` so future runs replay the seed.
+// The replay gate limits execution to 30 seconds after compilation.
+// Failed shrinks persist under `tests/replay/proptest-regressions/`.
 //
 // `unwrap_used` / `expect_used` are denied workspace-wide; we allow them
 // inside this file because the proptest harness constructs ad-hoc fixtures
@@ -24,42 +23,35 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_core::merkle::MerkleTree;
 use chio_core::receipt::{
     body::chio_receipt_id, body::ChioReceipt, body::ChioReceiptBody, decision::Decision,
-    decision::ToolCallAction, kinds::TrustLevel, signing::CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY,
+    decision::ToolCallAction, kinds::TrustLevel, receipt_body_ref,
+    signing::CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY,
 };
 use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, FileFailurePersistence};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
-// Deterministic test signing key. The kernel verifies receipts off the
-// embedded `kernel_key`, so a fixed seed keeps the fixture reproducible
-// across machines without coupling to the production key-rotation runbook.
+// Select the Receipt pin from the fixture seed before signing. Only the
+// key is reproducible. Each signature uses fresh randomness.
 const KERNEL_SEED: [u8; 32] = [
     0xC4, 0x10, 0x73, 0x29, 0xA6, 0xB2, 0x4D, 0x5F, 0x91, 0x08, 0x42, 0x6E, 0xD7, 0xCB, 0x33, 0x80,
     0x1E, 0x55, 0xAA, 0x77, 0x16, 0x9C, 0x3B, 0xE0, 0x4F, 0x82, 0x69, 0x12, 0xBD, 0x05, 0x2A, 0xCC,
 ];
 
-/// Higher case count for `signing_is_a_function`. Signing is the cheapest
-/// property to evaluate (one body, one keypair, no Merkle anchoring) so we
-/// can afford a denser sweep without breaching the 30s CI budget.
+/// Each case signs one input three times across two signer instances.
 const SIGNING_FUNCTION_CASES: u32 = 256;
 
-/// Higher case count for `replay_root_is_idempotent`. Each case builds two
-/// Merkle trees over up to 32 leaves and asserts byte equality on the root.
-/// 256 cases stays inside the 30s CI budget because the per-case work (two
-/// anchors, no signature verification) is cheap.
+/// Each case anchors the canonical bodies of two independently signed batches.
 const REPLAY_ROOT_CASES: u32 = 256;
 
-/// Higher case count for `shuffle_independent_receipts_preserves_bytes`. Each
-/// case signs up to 16 receipts and compares per-receipt canonical bytes
-/// across a deterministic permutation; 256 cases stays inside the 30s CI
-/// budget because the per-case work (signatures only, no Merkle anchoring) is
-/// bounded.
+/// Each case compares one signed batch with its seeded permutation.
 const SHUFFLE_INDEPENDENCE_CASES: u32 = 256;
 
 /// Maximum batch size for the independence shuffle property. Capped at 16 so
@@ -71,8 +63,17 @@ const SHUFFLE_INDEPENDENCE_MAX: usize = 16;
 /// of 32 receipts exercises the next power-of-two RFC 6962 padding boundary.
 const REPLAY_RANDOM_MAX: usize = 32;
 
-fn kernel_keypair() -> Keypair {
-    Keypair::from_seed(&KERNEL_SEED)
+struct ReceiptFixture {
+    pin: PublicKey,
+    signer: RoleSigner,
+}
+
+fn kernel_keypair() -> ReceiptFixture {
+    let key = Keypair::from_seed(&KERNEL_SEED);
+    ReceiptFixture {
+        pin: key.public_key(),
+        signer: RoleSigner::new(AuthorityRole::Receipt, Arc::new(key)),
+    }
 }
 
 /// One element of the strategy: `(decision, payload, clock, nonce)`.
@@ -163,7 +164,7 @@ fn edge_case_payload() -> impl Strategy<Value = serde_json::Value> {
 
 /// `signing_edge_tuple()`: tuples that exercise boundary conditions of the
 /// signing surface area. The strategy mixes random tuples with a curated set
-/// of edge cases (zero clock, max-u64 clock, empty/min-length nonce,
+/// of edge cases (zero clock, max-u64 clock, one-character nonce,
 /// max-length nonce, and the edge-case payload shapes above).
 fn signing_edge_tuple() -> impl Strategy<Value = ReceiptTuple> {
     prop_oneof![
@@ -244,12 +245,9 @@ fn replay_sequence() -> impl Strategy<Value = Vec<ReceiptTuple>> {
 /// receipt id, the capability id, and the policy hash so two tuples with
 /// distinct nonces produce different canonical bytes.
 ///
-/// The body's `id` is pre-computed via `chio_receipt_id` so it matches the
-/// content-addressed id that `ChioReceipt::sign` will rewrite into the
-/// receipt. That keeps the input body's canonical bytes byte-identical to
-/// the body extracted from the signed receipt, which property 1
-/// (`signing_is_a_function`) asserts via `body_bytes_a == body_bytes_direct`.
-fn body_from_tuple(tuple: &ReceiptTuple, kernel_key: &Keypair) -> ChioReceiptBody {
+/// The initial ID supplies the signing nonce. Property 1 recomputes the
+/// final ID after independently binding that nonce into the metadata.
+fn body_from_tuple(tuple: &ReceiptTuple, kernel_key: &ReceiptFixture) -> ChioReceiptBody {
     let action =
         ToolCallAction::from_parameters(tuple.payload.clone()).expect("payload canonicalises");
     let content_hash = sha256_hex(action.parameter_hash.as_bytes());
@@ -274,15 +272,16 @@ fn body_from_tuple(tuple: &ReceiptTuple, kernel_key: &Keypair) -> ChioReceiptBod
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: kernel_key.public_key(),
-        bbs_projection_version: None,
+        signer: kernel_key.pin.id(),
+        // These generated tuples carry no verified capability subject.
+        subject: None,
     };
     body.id = chio_receipt_id(&body).expect("canonical receipt id computes");
     body
 }
 
-fn sign_body(body: &ChioReceiptBody, kernel_key: &Keypair) -> ChioReceipt {
-    ChioReceipt::sign(body.clone(), kernel_key).expect("signing succeeds")
+fn sign_body(body: &ChioReceiptBody, kernel_key: &ReceiptFixture) -> ChioReceipt {
+    ChioReceipt::sign(body.clone(), &kernel_key.signer).expect("signing succeeds")
 }
 
 fn canonical_body_bytes(body: &ChioReceiptBody) -> Vec<u8> {
@@ -291,7 +290,7 @@ fn canonical_body_bytes(body: &ChioReceiptBody) -> Vec<u8> {
 
 /// Bind the `chio_receipt_signing_nonce` metadata key to the pre-nonce
 /// receipt id, mirroring `chio_core_types::receipt::signing::bind_receipt_signing_nonce`
-/// (the private step every `ChioReceipt::sign*` path runs before computing the
+/// (the step every `ChioReceipt::sign*` path runs before computing the
 /// content-addressed id). The nonce is the trimmed pre-nonce `body.id`; an
 /// existing non-object metadata value is preserved under `original_metadata`.
 /// The signed receipt's projected body therefore carries this key, so the
@@ -366,9 +365,7 @@ fn regression_persistence() -> Box<FileFailurePersistence> {
     )))
 }
 
-// Property 1 lives in its own `proptest!` block so we can dial up the case
-// count specifically for `signing_is_a_function` without slowing the other
-// two properties (which build full Merkle trees per case).
+// The historical selector now checks the deterministic logical projection.
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: SIGNING_FUNCTION_CASES,
@@ -376,83 +373,52 @@ proptest! {
         .. ProptestConfig::default()
     })]
 
-    /// Property 1:
-    /// signing is a pure function: same canonical body, same signed bytes.
-    /// We sign the same body three times across two independently-derived
-    /// keypair instances and assert byte equality across every pairing.
-    /// The strategy is biased toward edge cases (boundary clocks, empty and
-    /// all-zero payloads, min and max nonce lengths) on top of the random
-    /// `arbitrary_receipt_tuple` baseline.
+    /// Three independent hedged signatures cover the same nonce-bound body.
+    /// Each physical record must survive its own exact round trip.
     #[test]
     fn signing_is_a_function(tuple in signing_edge_tuple()) {
-        // Two keypair instances from the same seed must behave identically.
-        // This catches regressions where signer state (e.g. RNG) leaks into
-        // the signature bytes.
         let kp = kernel_keypair();
         let kp_twin = kernel_keypair();
-        prop_assert_eq!(kp.public_key(), kp_twin.public_key());
+        prop_assert_eq!(&kp.pin, &kp_twin.pin);
 
         let body = body_from_tuple(&tuple, &kp);
-
-        // Triple-sign across both keypair instances. Three signatures over
-        // the same body must produce identical bytes; if any pair drifts,
-        // signing is not a pure function of (body, key).
         let receipt_a = sign_body(&body, &kp);
         let receipt_b = sign_body(&body, &kp);
         let receipt_c = sign_body(&body, &kp_twin);
+        prop_assert_ne!(&receipt_a.signature, &receipt_b.signature);
+        prop_assert_ne!(&receipt_a.signature, &receipt_c.signature);
+        prop_assert_ne!(&receipt_b.signature, &receipt_c.signature);
 
-        let bytes_a = canonical_json_bytes(&receipt_a).expect("receipt a canonicalises");
-        let bytes_b = canonical_json_bytes(&receipt_b).expect("receipt b canonicalises");
-        let bytes_c = canonical_json_bytes(&receipt_c).expect("receipt c canonicalises");
-        prop_assert_eq!(&bytes_a, &bytes_b);
-        prop_assert_eq!(&bytes_a, &bytes_c);
+        // Compute the logical identity from the input independently of all
+        // three signed records and of the production body-reference helper.
+        let mut expected = body;
+        bind_signing_nonce(&mut expected);
+        expected.id = chio_receipt_id(&expected).expect("nonce-bound receipt id computes");
+        let expected_body = canonical_body_bytes(&expected);
+        let expected_ref: [u8; 32] = Sha256::new()
+            .chain_update(b"chio.kernel.receipt-body-ref.v1\0")
+            .chain_update(&expected_body)
+            .finalize()
+            .into();
 
-        // Raw signature bytes must agree exactly. We compare both the
-        // canonical-JSON encoding of the signature container and the
-        // structural equality of the signature itself, so a bug that
-        // reordered hex chars or changed the encoding would still fail.
-        let sig_a = canonical_json_bytes(&receipt_a.signature)
-            .expect("signature a canonicalises");
-        let sig_b = canonical_json_bytes(&receipt_b.signature)
-            .expect("signature b canonicalises");
-        let sig_c = canonical_json_bytes(&receipt_c.signature)
-            .expect("signature c canonicalises");
-        prop_assert_eq!(&sig_a, &sig_b);
-        prop_assert_eq!(&sig_a, &sig_c);
+        for receipt in [&receipt_a, &receipt_b, &receipt_c] {
+            prop_assert!(receipt.verify_signature(&kp.pin).expect("verify original"));
+            prop_assert_eq!(&receipt.id, &expected.id);
+            let actual_body = canonical_body_bytes(&receipt.body());
+            prop_assert_eq!(&actual_body, &expected_body);
+            let reference = receipt_body_ref(receipt).expect("compute body reference");
+            prop_assert_eq!(reference.as_bytes(), &expected_ref);
+            prop_assert!(receipt.action.verify_hash().expect("parameter hash verifies"));
 
-        // Verification must succeed for every signed copy.
-        prop_assert!(receipt_a.verify_integrity_embedded_key().expect("verify a"));
-        prop_assert!(receipt_b.verify_integrity_embedded_key().expect("verify b"));
-        prop_assert!(receipt_c.verify_integrity_embedded_key().expect("verify c"));
-
-        // Canonical body bytes must round-trip independent of which receipt
-        // we project from: the body is the input to signing and must remain
-        // a fixed point. Signing binds `chio_receipt_signing_nonce` into the
-        // body metadata before computing the id, so the fixed point is the
-        // nonce-bound body, not the bare pre-sign body.
-        let body_bytes_a = canonical_body_bytes(&receipt_a.body());
-        let body_bytes_b = canonical_body_bytes(&receipt_b.body());
-        // Reproduce the signer's body transform: bind the nonce, then
-        // recompute the content-addressed id over the nonce-bound body. The
-        // signed receipt's projected body carries this final id.
-        let mut nonce_bound_body = body.clone();
-        bind_signing_nonce(&mut nonce_bound_body);
-        nonce_bound_body.id =
-            chio_receipt_id(&nonce_bound_body).expect("nonce-bound receipt id computes");
-        let body_bytes_direct = canonical_body_bytes(&nonce_bound_body);
-        prop_assert_eq!(&body_bytes_a, &body_bytes_b);
-        prop_assert_eq!(&body_bytes_a, &body_bytes_direct);
-
-        // The action's parameter hash must verify against its own canonical
-        // bytes. This guards against a regression where signing accepted a
-        // body with a stale `parameter_hash`.
-        prop_assert!(
-            receipt_a
-                .body()
-                .action
-                .verify_hash()
-                .expect("parameter hash verifies")
-        );
+            let retained = canonical_json_bytes(receipt).expect("encode signed receipt");
+            let decoded: ChioReceipt = serde_json::from_slice(&retained).expect("decode signed receipt");
+            prop_assert!(decoded.verify_signature(&kp.pin).expect("verify decoded receipt"));
+            prop_assert_eq!(&decoded.signature, &receipt.signature);
+            prop_assert_eq!(
+                canonical_json_bytes(&decoded).expect("re-encode signed receipt"),
+                retained
+            );
+        }
     }
 }
 
@@ -521,7 +487,7 @@ proptest! {
 /// bytes of the payload via `ToolCallAction::from_parameters`).
 ///
 /// Independence here means no cross-reference: each tuple is signed in
-/// isolation and shares no fields with any other tuple in the batch. This is
+/// isolation with a distinct nonce and payload. This is
 /// the precondition the shuffle-invariance property depends on; the property
 /// body re-asserts it (see the `independence_*` checks) so a future strategy
 /// regression cannot silently weaken the guarantee.

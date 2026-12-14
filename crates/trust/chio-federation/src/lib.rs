@@ -11,7 +11,6 @@ pub use chio_core_types::{capability, receipt};
 pub use chio_listing as listing;
 pub use chio_open_market as open_market;
 
-pub mod activation;
 pub mod artifacts;
 pub mod bilateral;
 pub mod bilateral_dsse;
@@ -19,12 +18,11 @@ pub mod bilateral_verifier;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo;
 pub mod error;
-pub mod frost;
 pub mod metrics;
 pub mod open_admission;
-pub mod pheromone_gossip;
 pub mod qualification;
 pub mod quorum;
+pub mod quorum_cert;
 pub mod reputation;
 pub mod revocation_gossip;
 pub mod treaty;
@@ -34,5 +32,4 @@ pub(crate) mod validation;
 mod input;
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;

@@ -71,19 +71,6 @@ fn nonce_signing_refuses_a_backend_that_is_not_the_receipt_kernel() -> Result<()
     Ok(())
 }
 
-#[cfg(feature = "pq")]
-#[test]
-fn hybrid_production_backend_signs_hybrid_receipts_and_nonces() -> Result<(), String> {
-    use chio_core::crypto::{HybridBackend, MlDsa65Backend};
-
-    let backend = HybridBackend::new(
-        Box::new(Ed25519Backend::generate()),
-        MlDsa65Backend::generate().map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    assert_signed_by(&backend, SigningAlgorithm::Hybrid)
-}
-
 #[test]
 fn nonce_signed_over_bare_canonical_bytes_is_refused() -> Result<(), String> {
     let seed = [7_u8; 32];

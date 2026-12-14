@@ -3,15 +3,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_federation::revocation_gossip::{
     respond_to_catchup, RevocationCatchupHistory, RevocationCatchupRequest,
     RevocationGossipPushQueue, RevocationRootGossip,
 };
 use chio_kernel_core::{RevocationSnapshot, RevocationView, RevocationViewSubject};
 use chio_revocation_oracle::{
-    verify_fresh_epoch_root, Ed25519RootSigner, EpochNonce, FreshnessConfig,
-    InMemoryRevocationOracle, RevocationKey, RevocationOracle, SignedEpochRoot, SubjectId,
+    verify_epoch_root, verify_fresh_epoch_root, EpochNonce, EpochRootAuthority, FreshnessConfig,
+    InMemoryRevocationOracle, RevocationFeedPin, RevocationKey, RevocationOracle,
+    RevocationOracleError, SignedEpochRoot, SubjectId,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -120,9 +123,18 @@ fn write_trace(name: &str, states: &[TraceState]) {
     .expect("write ITF trace");
 }
 
+fn feed(seed: u8) -> (EpochRootAuthority, RevocationFeedPin) {
+    let key = Keypair::from_seed(&[seed; 32]);
+    let pin = RevocationFeedPin::new(key.public_key());
+    let authority =
+        EpochRootAuthority::new(RoleSigner::new(AuthorityRole::Revocation, Arc::new(key)))
+            .expect("enroll Revocation signer");
+    (authority, pin)
+}
+
 fn revoke(
     oracle: &mut InMemoryRevocationOracle,
-    signer: &Ed25519RootSigner,
+    signer: &EpochRootAuthority,
     subject: &str,
     nonce: u64,
 ) -> SignedEpochRoot {
@@ -144,20 +156,18 @@ fn revoked_through(epoch: u64) -> BTreeSet<RevocationViewSubject> {
 fn install_verified(
     view: &RevocationView,
     frame: &RevocationRootGossip,
-    signer: &Ed25519RootSigner,
+    pin: &RevocationFeedPin,
 ) -> Result<(), String> {
     frame
         .validate_envelope()
         .map_err(|error| error.to_string())?;
-    frame
-        .signed_root
-        .verify(&signer.verifier())
-        .map_err(|error| error.to_string())?;
+    let verified = verify_epoch_root(&frame.signed_root, pin).map_err(|error| error.to_string())?;
+    let root = verified.root();
     let snapshot = RevocationSnapshot {
-        epoch: frame.epoch,
-        root_hash: frame.signed_root.root.root_hash,
-        issued_at_unix_ms: frame.signed_root.root.issued_at_unix_ms,
-        revoked: revoked_through(frame.epoch),
+        epoch: root.epoch,
+        root_hash: root.root_hash,
+        issued_at_unix_ms: root.issued_at_unix_ms,
+        revoked: revoked_through(root.epoch),
     };
     view.install_if_newer(snapshot)
         .map(|_| ())
@@ -177,7 +187,7 @@ impl RevocationCatchupHistory for History {
 
 #[test]
 fn loss_duplicate_and_reorder_preserve_monotone_view() {
-    let signer = Ed25519RootSigner::from_signing_key("oracle-a", "generate").expect("test signer");
+    let (signer, pin) = feed(41);
     let mut oracle = InMemoryRevocationOracle::new();
     let queue = RevocationGossipPushQueue::new(4).expect("push queue");
     queue.subscribe(PEER).expect("subscribe peer");
@@ -254,15 +264,15 @@ fn loss_duplicate_and_reorder_preserve_monotone_view() {
     trace.push(state);
 
     let newest = in_flight.pop().expect("newest frame");
-    install_verified(&view, &newest, &signer).expect("newest root installs");
+    install_verified(&view, &newest, &pin).expect("newest root installs");
     let mut state = trace.last().unwrap().after("Deliver");
-    state.view_epoch = newest.epoch;
-    state.view_issued_at = newest.signed_root.root.issued_at_unix_ms;
+    state.view_epoch = view.current_epoch();
+    state.view_issued_at = view.load().issued_at_unix_ms;
     state.channel_count = 1;
     trace.push(state);
 
     let stale = in_flight.pop().expect("stale frame");
-    let error = install_verified(&view, &stale, &signer).expect_err("stale root is rejected");
+    let error = install_verified(&view, &stale, &pin).expect_err("stale root is rejected");
     assert!(error.contains("not strictly greater"));
     assert_eq!(view.current_epoch(), newest.epoch);
     let mut state = trace.last().unwrap().after("Deliver");
@@ -274,17 +284,21 @@ fn loss_duplicate_and_reorder_preserve_monotone_view() {
 
 #[test]
 fn forged_root_is_rejected_by_pinned_signer() {
-    let pinned =
-        Ed25519RootSigner::from_signing_key("oracle-a", "generate").expect("pinned signer");
-    let attacker =
-        Ed25519RootSigner::from_signing_key("oracle-z", "generate").expect("attacker signer");
+    let (_, pin) = feed(41);
+    let (attacker, _) = feed(42);
     let mut oracle = InMemoryRevocationOracle::new();
     let forged = revoke(&mut oracle, &attacker, "subject-1", 1);
     let frame = RevocationRootGossip::from_signed(forged, 1_700_000_000_001);
     frame
         .validate_envelope()
         .expect("forged envelope is well formed");
-    assert!(frame.signed_root.verify(&pinned.verifier()).is_err());
+    assert_eq!(
+        verify_epoch_root(&frame.signed_root, &pin),
+        Err(RevocationOracleError::UnknownSigner)
+    );
+    let view = RevocationView::new();
+    assert!(install_verified(&view, &frame, &pin).is_err());
+    assert_eq!(view.current_epoch(), 0);
 
     let mut trace = vec![TraceState::initial()];
     let mut state = trace.last().unwrap().after("InjectForged");
@@ -297,8 +311,47 @@ fn forged_root_is_rejected_by_pinned_signer() {
 }
 
 #[test]
+fn verified_inner_root_cannot_bypass_envelope_consistency() {
+    let (authority, pin) = feed(41);
+    let mut oracle = InMemoryRevocationOracle::new();
+    let view = RevocationView::new();
+    let signed = revoke(&mut oracle, &authority, "subject-1", 1);
+    let mut frame = RevocationRootGossip::from_signed(signed, ROOT_ISSUED_AT_BASE + 1);
+    frame.signer_id = Keypair::from_seed(&[42; 32]).public_key().id();
+    verify_epoch_root(&frame.signed_root, &pin).expect("inner root remains authentic");
+    assert!(install_verified(&view, &frame, &pin).is_err());
+    assert_eq!(view.current_epoch(), 0);
+    frame.signer_id = authority.key_id();
+    install_verified(&view, &frame, &pin).expect("matching envelope admits the same root");
+    assert_eq!(view.current_epoch(), 1);
+}
+
+#[test]
+fn matching_signer_ids_cannot_install_a_root_signed_by_another_key() {
+    let (authority, pin) = feed(41);
+    let (other, _) = feed(42);
+    let mut oracle = InMemoryRevocationOracle::new();
+    let view = RevocationView::new();
+    let first = revoke(&mut oracle, &authority, "subject-1", 1);
+    let original = RevocationRootGossip::from_signed(first, ROOT_ISSUED_AT_BASE + 1);
+    install_verified(&view, &original, &pin).expect("install pinned root");
+    let previous = view.load();
+    let mut second = revoke(&mut oracle, &other, "subject-2", 2);
+    second.signature.signer = authority.key_id();
+    let frame = RevocationRootGossip::from_signed(second, ROOT_ISSUED_AT_BASE + 2);
+    frame.validate_envelope().expect("both signer ids agree");
+    assert_eq!(
+        verify_epoch_root(&frame.signed_root, &pin),
+        Err(RevocationOracleError::SignatureVerificationFailed)
+    );
+    assert!(install_verified(&view, &frame, &pin).is_err());
+    assert!(Arc::ptr_eq(&previous, &view.load()));
+    assert!(!view.is_revoked(&RevocationViewSubject::from("subject-2")));
+}
+
+#[test]
 fn partition_suspends_delivery_then_catchup_converges() {
-    let signer = Ed25519RootSigner::from_signing_key("oracle-a", "generate").expect("test signer");
+    let (signer, pin) = feed(41);
     let mut oracle = InMemoryRevocationOracle::new();
     let queue = RevocationGossipPushQueue::new(4).expect("push queue");
     queue.subscribe(PEER).expect("subscribe peer");
@@ -353,42 +406,38 @@ fn partition_suspends_delivery_then_catchup_converges() {
     let response = respond_to_catchup(&request, "oracle-a", &history, 1_700_000_000_005)
         .expect("catch-up response");
     response.validate_response().expect("contiguous response");
-    let latest_issued_at = response
-        .frames
-        .last()
-        .expect("catch-up response has a final root")
-        .signed_root
-        .root
-        .issued_at_unix_ms;
+    assert!(
+        !response.frames.is_empty(),
+        "catch-up response has a final root"
+    );
     for frame in &response.frames {
-        install_verified(&view, frame, &signer).expect("ascending catch-up root installs");
+        install_verified(&view, frame, &pin).expect("ascending catch-up root installs");
     }
     assert_eq!(view.current_epoch(), 3);
     let mut state = trace.last().unwrap().after("Catchup");
     state.view_epoch = 3;
-    state.view_issued_at = latest_issued_at;
+    state.view_issued_at = view.load().issued_at_unix_ms;
     trace.push(state);
     write_trace("partition-heal-catchup", &trace);
 }
 
 #[test]
 fn wall_clock_staleness_fails_closed() {
-    let signer = Ed25519RootSigner::from_signing_key("oracle-a", "generate").expect("test signer");
+    let (signer, pin) = feed(41);
     let mut oracle = InMemoryRevocationOracle::new();
-    let root = revoke(&mut oracle, &signer, "subject-1", 1);
+    let signed = revoke(&mut oracle, &signer, "subject-1", 1);
+    let verified =
+        verify_epoch_root(&signed, &pin).expect("authenticate the root before freshness");
+    let root = verified.root();
     let freshness = FreshnessConfig::with_offline_grace(2, 0);
-    assert!(
-        verify_fresh_epoch_root(&root.root, root.root.issued_at_unix_ms + 2, freshness).is_ok()
-    );
-    assert!(
-        verify_fresh_epoch_root(&root.root, root.root.issued_at_unix_ms + 3, freshness).is_err()
-    );
+    assert!(verify_fresh_epoch_root(root, root.issued_at_unix_ms + 2, freshness).is_ok());
+    assert!(verify_fresh_epoch_root(root, root.issued_at_unix_ms + 3, freshness).is_err());
 
     let mut initial = TraceState::initial();
-    initial.origin_epoch = root.root.epoch;
-    initial.view_epoch = root.root.epoch;
-    initial.local_time = root.root.issued_at_unix_ms;
-    initial.view_issued_at = root.root.issued_at_unix_ms;
+    initial.origin_epoch = root.epoch;
+    initial.view_epoch = root.epoch;
+    initial.local_time = root.issued_at_unix_ms;
+    initial.view_issued_at = root.issued_at_unix_ms;
     let mut trace = vec![initial];
     for _ in 0..3 {
         let mut state = trace.last().unwrap().after("Tick");

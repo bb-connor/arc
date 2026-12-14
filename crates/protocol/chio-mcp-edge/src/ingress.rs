@@ -63,9 +63,12 @@ pub fn decode_mcp_request(bytes: &[u8], bound: usize) -> Result<Value, Untrusted
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PROOF_REQUEST_BOUND: usize = 16 * 1024;
+
     fn signed_proof() -> Result<chio_kernel::DpopProof, Box<dyn std::error::Error>> {
         let key = chio_core::crypto::Keypair::generate();
-        Ok(chio_kernel::DpopProof::sign(
+        Ok(chio_kernel::dpop::sign_dpop_proof(
             chio_kernel::DpopProofBody {
                 schema: chio_kernel::DPOP_SCHEMA.into(),
                 replay_authority: serde_json::from_value(serde_json::json!({
@@ -79,11 +82,14 @@ mod tests {
                 tool_server: "srv".into(),
                 tool_name: "read".into(),
                 action_hash: chio_core::sha256_hex(b"{}"),
-                nonce: "proof".into(),
+                nonce: "mcp-proof-nonce-01".into(),
                 issued_at: 1,
-                agent_key: key.public_key(),
+                agent_key_id: key.public_key().id(),
             },
-            &key,
+            &chio_core::RoleSigner::new(
+                chio_core::AuthorityRole::Subject,
+                std::sync::Arc::new(key),
+            ),
         )?)
     }
 
@@ -94,22 +100,21 @@ mod tests {
         let honest_proof = serde_json::to_string(
             &serde_json::json!({"params":{"_meta":{"chioDpopProof":proof}}}),
         )?;
-        assert!(decode_mcp_request(honest_proof.as_bytes(), 4096).is_ok());
+        assert!(decode_mcp_request(honest_proof.as_bytes(), PROOF_REQUEST_BOUND).is_ok());
         // The native signed contract preserves the complete u64 domain.
         let full_width =
             honest_proof.replace("\"issued_at\":1", "\"issued_at\":18446744073709551615");
-        assert!(decode_mcp_request(full_width.as_bytes(), 4096).is_ok());
+        assert!(decode_mcp_request(full_width.as_bytes(), PROOF_REQUEST_BOUND).is_ok());
         // A Value projection alone would collapse this to the honest proof.
-        let malicious = honest_proof.replace(
-            "\"nonce\":\"proof\"",
-            "\"nonce\":\"shadow\",\"nonce\":\"proof\"",
-        );
+        let malicious =
+            honest_proof.replace("\"nonce\":", "\"nonce\":\"mcp-shadow-nonce-01\",\"nonce\":");
         assert_ne!(malicious, honest_proof);
+        assert!(malicious.len() <= PROOF_REQUEST_BOUND);
         let projected: serde_json::Value = serde_json::from_str(&malicious)?;
         let collapsed: chio_kernel::DpopProof =
             serde_json::from_value(projected["params"]["_meta"]["chioDpopProof"].clone())?;
         assert_eq!(collapsed, proof);
-        assert!(decode_mcp_request(malicious.as_bytes(), 4096).is_err());
+        assert!(decode_mcp_request(malicious.as_bytes(), PROOF_REQUEST_BOUND).is_err());
         let duplicate = br#"{"params":{"_meta":{"chioDpopProof":{},"chioDpopProof":null}}}"#;
         assert!(decode_mcp_request(duplicate, 4096).is_err());
         let honest = br#"{"params":{"arguments":{"ratio":0.50,"tiny":1e-5}}}"#;
@@ -136,7 +141,7 @@ mod tests {
             let bytes = serde_json::to_vec(&serde_json::json!({
                 "params": {"_meta": {"chioDpopProof": proof}}
             }))?;
-            let error = decode_mcp_request(&bytes, 4096)
+            let error = decode_mcp_request(&bytes, PROOF_REQUEST_BOUND)
                 .err()
                 .ok_or("an authority-free DPoP proof entered dispatch")?;
             assert!(matches!(&error, UntrustedJsonError::Decode(_)));

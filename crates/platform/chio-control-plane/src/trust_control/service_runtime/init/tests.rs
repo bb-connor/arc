@@ -92,6 +92,9 @@ fn test_config(joint_authority_db_path: PathBuf) -> TrustServiceConfig {
             .parse()
             .unwrap_or_else(|error| panic!("fixed loopback address must parse: {error}")),
         access: crate::trust_control::caller_credentials::tests::test_access("service-token"),
+        receipt_trust: TrustServiceConfig::test_receipt_trust(),
+        capability_issuance: None,
+        sqlite_authority: None,
         receipt_db_path: None,
         receipt_query_snapshot_quota_bytes: 2_147_483_648,
         revocation_db_path: None,
@@ -281,6 +284,8 @@ fn startup_refuses_a_receipt_history_that_fails_verification(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let temp = chio_test_support::private_tempdir()?;
     let database = temp.path().join("receipts.sqlite3");
+    let receipt_trust = TrustServiceConfig::test_receipt_trust();
+    let selected = receipt_trust.snapshot()?;
     checkpointed_history(&database, 20)?;
     let tamper = rusqlite::Connection::open(&database)?;
     let triggers = tamper
@@ -309,7 +314,7 @@ fn startup_refuses_a_receipt_history_that_fails_verification(
     }
     drop(tamper);
 
-    let error = match open_service_receipt_store(Some(&database)) {
+    let error = match open_service_receipt_store(Some(&database), receipt_trust, &selected) {
         Ok(_) => panic!("a receipt history that fails verification must refuse startup"),
         Err(error) => error.to_string(),
     };
@@ -324,14 +329,17 @@ fn startup_refuses_a_receipt_history_that_fails_verification(
 #[test]
 fn startup_serves_while_its_one_writer_still_verifies_a_healthy_history(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    assert!(open_service_receipt_store(None)?.is_none());
+    let receipt_trust = TrustServiceConfig::test_receipt_trust();
+    let selected = receipt_trust.snapshot()?;
+    assert!(open_service_receipt_store(None, receipt_trust.clone(), &selected)?.is_none());
     let temp = chio_test_support::private_tempdir()?;
     let database = temp.path().join("receipts.sqlite3");
     checkpointed_history(&database, 200)?;
 
     // A writer probed before its seed finishes is never a startup failure; the
     // store crate holds a seed to prove the Seeding state deterministically.
-    let store = SqliteReceiptStore::open(&database)?;
+    let store = SqliteReceiptStore::open(&database, receipt_trust.clone())?;
+    store.require_current_receipt_trust(&selected)?;
     assert!(matches!(
         await_receipt_writer(&store, Duration::ZERO)?,
         ReceiptWriterStartup::Seeding | ReceiptWriterStartup::Ready
@@ -344,7 +352,9 @@ fn startup_serves_while_its_one_writer_still_verifies_a_healthy_history(
         ReceiptWriterStartup::Ready
     );
 
-    let shared = open_service_receipt_store(Some(&database))?.ok_or("store was not opened")?;
+    let shared = open_service_receipt_store(Some(&database), receipt_trust, &selected)?
+        .ok_or("store was not opened")?;
+    shared.require_current_receipt_trust(&selected)?;
     assert!(shared.writer_joins_on_reaper());
     Ok(())
 }
@@ -423,12 +433,49 @@ mod snapshot_recovery {
     }
 
     #[test]
+    fn queued_startup_rejects_republished_receipt_keys_before_reclaim() -> TestResult {
+        use chio_kernel::receipt_store::{ReceiptTrustController, ReceiptTrustError};
+        use std::error::Error;
+
+        let fixture = Fixture::new("foreign.sqlite3")?;
+        let snapshot = fixture.abandoned.join("snapshot.sqlite3");
+        let original_snapshot = fs::read(&snapshot)?;
+        let enrolled = TrustServiceConfig::test_receipt_trust().snapshot()?;
+        let (controller, source) = ReceiptTrustController::new(enrolled.as_ref().clone());
+        let selected = source.snapshot()?;
+        controller.replace(enrolled.as_ref().clone())?;
+        let current = source.snapshot()?;
+        assert_eq!(selected, current);
+        assert!(!std::sync::Arc::ptr_eq(&selected, &current));
+
+        for path in [None, Some(fixture.database.as_path())] {
+            let Err(error) = open_service_receipt_store(path, source.clone(), &selected) else {
+                return Err("startup accepted a superseded Receipt selection".into());
+            };
+            assert_eq!(
+                error
+                    .source()
+                    .and_then(Error::source)
+                    .and_then(|cause| cause.downcast_ref::<ReceiptTrustError>()),
+                Some(&ReceiptTrustError::InvalidKernelEnrollment)
+            );
+        }
+        assert!(open_service_receipt_store(None, source, &current)?.is_none());
+        assert_eq!(fs::read(&fixture.database)?, fixture.original_database);
+        assert_eq!(fs::read(snapshot)?, original_snapshot);
+        Ok(())
+    }
+
+    #[test]
     fn final12_plain_startup_reclaims_before_receipt_store_open_can_refuse() -> TestResult {
         let fixture = Fixture::new("foreign.sqlite3")?;
-        let error = match open_service_receipt_store(Some(&fixture.database)) {
-            Ok(_) => return Err("a foreign receipt database was admitted".into()),
-            Err(error) => error,
-        };
+        let receipt_trust = TrustServiceConfig::test_receipt_trust();
+        let selected = receipt_trust.snapshot()?;
+        let error =
+            match open_service_receipt_store(Some(&fixture.database), receipt_trust, &selected) {
+                Ok(_) => return Err("a foreign receipt database was admitted".into()),
+                Err(error) => error,
+            };
         assert!(error.to_string().contains("is not a Chio store"), "{error}");
         fixture.assert_reclaimed_before_open_refusal()
     }

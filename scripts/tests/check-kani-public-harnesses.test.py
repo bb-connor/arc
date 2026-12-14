@@ -192,6 +192,51 @@ def test_freshness_is_checked_reachable() -> None:
             )
 
 
+def test_receipt_key_and_skew_bounds() -> None:
+    skew = "verify_time_window_not_before_skew_boundary"
+    with tempfile.TemporaryDirectory(prefix="chio-kani-core-bounds-") as raw:
+        source, multi, public, _ = copied_fixture(Path(raw))
+        original = multi.read_text()
+
+        def reject(name: str, field: str, value: int | float | bool, message: str) -> None:
+            document = tomllib.loads(original)
+            row = next(
+                row for row in document["harness"]
+                if row["crate"] == "chio-kernel-core" and row["harness"] == name
+            )
+            row[field] = value
+            write_toml(multi, document)
+            require_failure(
+                invoke(source, multi, public), f"{name} {field}={value}", message
+            )
+
+        for name in (
+            "public_sign_receipt_rejects_kernel_key_mismatch_before_signing",
+            "public_sign_receipt_accepts_matching_kernel_key",
+        ):
+            for bound in (32, 66):
+                reject(name, "memcmp_unwind", bound, "complete 32-byte KeyId")
+            reject(name, "memcmp_unwind", 33.0, "memcmp_unwind must be a positive u32 integer")
+
+        for bound in (8.0, True, 0, -1, 2**32):
+            reject(skew, "default_unwind", bound, "default_unwind must be a positive u32 integer")
+
+        reject(skew, "unwinding_checks", False, "proof must enable unwinding checks")
+        reject(skew, "require_cover", False, "proof must require a reachable witness")
+        reject(skew, "default_unwind", 9, "time window harness must declare")
+        multi.write_text(original)
+        replace_once(
+            source,
+            f"#[kani::unwind(8)]\npub fn {skew}()",
+            f"#[kani::unwind(7)]\npub fn {skew}()",
+        )
+        require_failure(
+            invoke(source, multi, public),
+            "time window source bound drift",
+            "time window harness must declare",
+        )
+
+
 def main() -> int:
     baseline = invoke(
         SOURCE, MULTI_MANIFEST, PUBLIC_MANIFEST, trust_sources=TRUST_SOURCES
@@ -205,6 +250,7 @@ def main() -> int:
 
     test_attest_profile_is_standalone()
     test_freshness_is_checked_reachable()
+    test_receipt_key_and_skew_bounds()
 
     with tempfile.TemporaryDirectory(prefix="chio-kani-public-harnesses-") as raw:
         work = Path(raw)
@@ -406,16 +452,6 @@ def main() -> int:
             invoke(source, multi_manifest, public_manifest),
             "ordinary loop bound drift",
             "ordinary bound 8",
-        )
-
-        reset()
-        head, tail = multi_manifest.read_text().split(f'harness = "{receipt}"', 1)
-        tail = tail.replace("memcmp_unwind = 66", "memcmp_unwind = 8", 1)
-        multi_manifest.write_text(head + f'harness = "{receipt}"' + tail)
-        require_failure(
-            invoke(source, multi_manifest, public_manifest),
-            "truncated key comparison",
-            "complete 65-byte contract",
         )
 
         reset()

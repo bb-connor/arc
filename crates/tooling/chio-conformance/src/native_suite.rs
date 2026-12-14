@@ -15,7 +15,7 @@ use chio_core::capability::{
     scope::{ChioScope, Constraint, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver, RoleSigner};
 use chio_core::message::{AgentMessage, KernelMessage, ToolCallError, ToolCallResult};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -23,7 +23,9 @@ use chio_core::receipt::{
     kinds::RedactionMode, kinds::ToolOrigin, metadata::GuardEvidence,
 };
 use chio_kernel::dpop::authority::DpopReplayAuthority;
-use chio_kernel::dpop::{verify_dpop_proof_stateless, DpopProof, DpopProofBody};
+use chio_kernel::dpop::{
+    sign_dpop_proof, verify_dpop_proof_stateless, DpopInvocation, DpopProof, DpopProofBody,
+};
 use chio_kernel::transport::{read_frame, write_frame, TransportError};
 use chio_kernel::{
     ChioKernel, KernelConfig, KernelError, NestedFlowBridge, RevocationStore, RevocationStoreError,
@@ -1106,17 +1108,7 @@ fn evaluate_artifact_assertion(
             compare_bool_assertion(assertion, actual)
         }
         NativeAssertionKind::DpopProofValid => {
-            let dpop = fixture.dpop_case()?;
-            let actual = verify_dpop_proof_stateless(
-                dpop.proof,
-                dpop.capability,
-                dpop.expected_tool_server,
-                dpop.expected_tool_name,
-                dpop.expected_action_hash,
-                dpop.authority,
-                current_unix_timestamp(),
-            )
-            .is_ok();
+            let actual = fixture.dpop_case()?.is_valid_at(dpop_fixture_time()?)?;
             compare_bool_assertion(assertion, actual)
         }
         _ => Ok(NativeAssertionResult {
@@ -1369,7 +1361,7 @@ enum NativeFixture {
         capability: Box<CapabilityToken>,
         expected_tool_server: String,
         expected_tool_name: String,
-        expected_action_hash: String,
+        expected_arguments: serde_json::Value,
     },
     Request(AgentMessage),
 }
@@ -1419,14 +1411,14 @@ impl NativeFixture {
                 capability,
                 expected_tool_server,
                 expected_tool_name,
-                expected_action_hash,
+                expected_arguments,
             } => Ok(DpopCase {
                 authority,
                 proof: proof.as_ref(),
                 capability,
                 expected_tool_server,
                 expected_tool_name,
-                expected_action_hash,
+                expected_arguments,
             }),
             _ => Err(NativeSuiteError::Http(
                 "fixture is not a dpop case".to_string(),
@@ -1448,7 +1440,56 @@ struct DpopCase<'a> {
     capability: &'a CapabilityToken,
     expected_tool_server: &'a str,
     expected_tool_name: &'a str,
-    expected_action_hash: &'a str,
+    expected_arguments: &'a serde_json::Value,
+}
+
+const DPOP_CAPABILITY_ID: &str = "cap-dpop-001";
+
+fn dpop_fixture_time() -> Result<u64, NativeSuiteError> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(std::io::Error::other)?
+        .as_secs())
+}
+
+impl DpopCase<'_> {
+    fn is_valid_at(&self, now: u64) -> Result<bool, NativeSuiteError> {
+        // Both roles are harness policy. The stateless proof verifier requires
+        // its caller to authenticate the capability before using its subject.
+        let pins = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, authority_keypair().public_key()),
+            (AuthorityRole::Subject, dpop_subject_keypair().public_key()),
+        ])?;
+        chio_core::crypto::ensure_schema_role(
+            chio_core::capability::token::CHIO_CAPABILITY_SCHEMA,
+            AuthorityRole::Capability,
+        )?;
+        let Some(issuer) = pins.resolve(AuthorityRole::Capability, &self.capability.issuer) else {
+            return Ok(false);
+        };
+        if !matches!(self.capability.verify_signature_at(&issuer, now), Ok(true))
+            || self.capability.id != DPOP_CAPABILITY_ID
+            || !self.capability.delegation_chain.is_empty()
+            || scope_hash(&self.capability.scope)?
+                != scope_hash(&build_scope("transfer", Some(true), vec![]))?
+        {
+            return Ok(false);
+        }
+        let action_hash = chio_core::sha256_hex(&canonical_json_bytes(self.expected_arguments)?);
+        Ok(verify_dpop_proof_stateless(
+            self.proof,
+            DpopInvocation {
+                capability: self.capability,
+                subject_keys: &pins,
+                tool_server: self.expected_tool_server,
+                tool_name: self.expected_tool_name,
+                action_hash: &action_hash,
+            },
+            self.authority,
+            now,
+        )
+        .is_ok())
+    }
 }
 
 fn build_fixture(id: &str) -> Result<NativeFixture, NativeSuiteError> {
@@ -1495,34 +1536,31 @@ fn build_fixture(id: &str) -> Result<NativeFixture, NativeSuiteError> {
                 proof_ttl_secs: 300,
                 max_clock_skew_secs: 30,
             })?;
-            let capability = build_dpop_capability();
+            let subject = dpop_subject_keypair();
+            let now = dpop_fixture_time()?;
+            let capability = build_dpop_capability(&subject, now)?;
             let params = serde_json::json!({"amount": 25, "currency": "USD"});
-            let action_hash = chio_core::sha256_hex(
-                &canonical_json_bytes(&params)
-                    .map_err(|error| NativeSuiteError::Http(error.to_string()))?,
-            );
-            let proof = DpopProof::sign(
+            let proof = sign_dpop_proof(
                 DpopProofBody {
-                    replay_authority: authority.clone(),
+                    replay_authority: authority.proof_authority(),
                     schema: chio_kernel::dpop::DPOP_SCHEMA.to_string(),
                     capability_id: capability.id.clone(),
                     tool_server: "conformance".to_string(),
                     tool_name: "transfer".to_string(),
-                    action_hash: action_hash.clone(),
-                    nonce: "nonce-001".to_string(),
-                    issued_at: current_unix_timestamp(),
-                    agent_key: dpop_subject_keypair().public_key(),
+                    action_hash: chio_core::sha256_hex(&canonical_json_bytes(&params)?),
+                    nonce: "conformance-nonce-001".to_string(),
+                    issued_at: now,
+                    agent_key_id: subject.public_key().id(),
                 },
-                &dpop_subject_keypair(),
-            )
-            .map_err(|error| NativeSuiteError::Http(error.to_string()))?;
+                &RoleSigner::new(AuthorityRole::Subject, Arc::new(subject)),
+            )?;
             Ok(NativeFixture::Dpop {
                 authority,
                 proof: Box::new(proof),
                 capability: Box::new(capability),
                 expected_tool_server: "conformance".to_string(),
                 expected_tool_name: "transfer".to_string(),
-                expected_action_hash: action_hash,
+                expected_arguments: params,
             })
         }
         "revoked_capability_request" => Ok(NativeFixture::Request(build_revoked_request())),
@@ -1603,13 +1641,28 @@ fn build_valid_capability() -> CapabilityToken {
     )
 }
 
-fn build_dpop_capability() -> CapabilityToken {
-    build_capability(
-        "cap-dpop-001",
-        &dpop_subject_keypair(),
-        build_scope("transfer", Some(true), vec![]),
-        vec![],
-    )
+fn build_dpop_capability(
+    subject: &Keypair,
+    issued_at: u64,
+) -> Result<CapabilityToken, NativeSuiteError> {
+    let issuer = authority_keypair();
+    // Keep the capability live beyond the fixture's 300-second proof lifetime.
+    let expires_at = issued_at
+        .checked_add(600)
+        .ok_or_else(|| std::io::Error::other("DPoP capability lifetime overflow"))?;
+    Ok(CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: DPOP_CAPABILITY_ID.to_string(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
+            scope: build_scope("transfer", Some(true), vec![]),
+            issued_at,
+            expires_at,
+            delegation_chain: vec![],
+            aggregate_invocation_budget: None,
+        },
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
+    )?)
 }
 
 #[allow(clippy::expect_used)]

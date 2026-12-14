@@ -240,7 +240,7 @@ pub enum AdapterError {
 fn build_manifest(
     server_id: &str,
     server_version: &str,
-    public_key: &str,
+    signer: chio_core::KeyId,
     agent_card: &A2aAgentCard,
     binding: &A2aProtocolBinding,
 ) -> Result<ToolManifest, AdapterError> {
@@ -274,7 +274,7 @@ fn build_manifest(
         tools,
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: public_key.to_string(),
+        signer,
     };
     validate_manifest(&manifest)
         .map_err(|error| AdapterError::Protocol(format!("invalid generated manifest: {error}")))?;

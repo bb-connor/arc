@@ -17,8 +17,7 @@ impl ReceiptCommitWriterHealth {
             backlog_started_unix_ms: AtomicU64::new(0),
             last_error: Mutex::new(None),
             retention_error: Mutex::new(None),
-            head_checkpoint_seq: AtomicU64::new(0),
-            head_checkpointed_entry_seq: AtomicU64::new(0),
+            published_head: Mutex::new(WriterHeadSnapshot::default()),
             // Fail closed until the actor thread seeds a verified head. The head
             // is seeded asynchronously after construction, so starting open would
             // let a corrupt or still-attaching store pass the pre-dispatch gate

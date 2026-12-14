@@ -141,20 +141,14 @@ copy_if_exists \
   "contracts/reports/local-devnet-qualification.json" \
   "${dest_root}/historical/contracts/reports/local-devnet-qualification.json"
 copy_if_exists \
-  "contracts/reports/CHIO_WEB3_CONTRACT_SECURITY_REVIEW.md" \
-  "${dest_root}/historical/contracts/reports/CHIO_WEB3_CONTRACT_SECURITY_REVIEW.md"
-copy_if_exists \
   "contracts/reports/CHIO_WEB3_CONTRACT_GAS_AND_STORAGE.md" \
   "${dest_root}/historical/contracts/reports/CHIO_WEB3_CONTRACT_GAS_AND_STORAGE.md"
 copy_required \
   "contracts/release/CHIO_WEB3_CONTRACT_RELEASE.json" \
   "${dest_root}/contracts/release/CHIO_WEB3_CONTRACT_RELEASE.json"
 copy_required \
-  "contracts/artifacts/ChioRootRegistry.json" \
-  "${dest_root}/contracts/artifacts/ChioRootRegistry.json"
-copy_required \
-  "contracts/artifacts/ChioIdentityRegistry.json" \
-  "${dest_root}/contracts/artifacts/ChioIdentityRegistry.json"
+  "contracts/artifacts/ChioAnchorRegistry.json" \
+  "${dest_root}/contracts/artifacts/ChioAnchorRegistry.json"
 copy_required \
   "contracts/artifacts/ChioEscrow.json" \
   "${dest_root}/contracts/artifacts/ChioEscrow.json"
@@ -165,11 +159,11 @@ copy_required \
   "contracts/artifacts/ChioPriceResolver.json" \
   "${dest_root}/contracts/artifacts/ChioPriceResolver.json"
 copy_required \
-  "contracts/artifacts/interfaces/IChioRootRegistry.json" \
-  "${dest_root}/contracts/artifacts/interfaces/IChioRootRegistry.json"
+  "contracts/artifacts/lib/ChioLmots.json" \
+  "${dest_root}/contracts/artifacts/lib/ChioLmots.json"
 copy_required \
-  "contracts/artifacts/interfaces/IChioIdentityRegistry.json" \
-  "${dest_root}/contracts/artifacts/interfaces/IChioIdentityRegistry.json"
+  "contracts/artifacts/interfaces/IChioAnchorRegistry.json" \
+  "${dest_root}/contracts/artifacts/interfaces/IChioAnchorRegistry.json"
 copy_required \
   "contracts/artifacts/interfaces/IChioEscrow.json" \
   "${dest_root}/contracts/artifacts/interfaces/IChioEscrow.json"
@@ -191,6 +185,30 @@ copy_required \
 copy_required \
   "scripts/qualify-web3-promotion.sh" \
   "${dest_root}/scripts/qualify-web3-promotion.sh"
+copy_required \
+  "scripts/qualify-web3-examples.sh" \
+  "${dest_root}/scripts/qualify-web3-examples.sh"
+copy_required \
+  "examples/internet-of-agents-web3-network/smoke.sh" \
+  "${dest_root}/examples/internet-of-agents-web3-network/smoke.sh"
+copy_required \
+  "scripts/check-web3-contract-parity.sh" \
+  "${dest_root}/scripts/check-web3-contract-parity.sh"
+copy_required \
+  "scripts/check-chio-schema-registry.sh" \
+  "${dest_root}/scripts/check-chio-schema-registry.sh"
+copy_required \
+  "contracts/scripts/deploy-base-sepolia-dependencies.mjs" \
+  "${dest_root}/contracts/scripts/deploy-base-sepolia-dependencies.mjs"
+copy_required \
+  "contracts/scripts/refresh-base-sepolia-mock-feeds.mjs" \
+  "${dest_root}/contracts/scripts/refresh-base-sepolia-mock-feeds.mjs"
+copy_required \
+  "contracts/scripts/smoke-base-sepolia.mjs" \
+  "${dest_root}/contracts/scripts/smoke-base-sepolia.mjs"
+copy_required \
+  "contracts/scripts/prepare-reviewed-manifest.mjs" \
+  "${dest_root}/contracts/scripts/prepare-reviewed-manifest.mjs"
 copy_required \
   "contracts/scripts/promote-deployment.mjs" \
   "${dest_root}/contracts/scripts/promote-deployment.mjs"
@@ -877,23 +895,44 @@ def require_deployment_transactions(relative_path: str, report: dict) -> None:
             require_tx_hash_value(relative_path, tx_hash, f"{contract_id}.tx_hash")
         require_tx_hash_value(relative_path, tx.get("init_code_hash"), f"{contract_id}.init_code_hash")
 
-def require_transaction_ids(relative_path: str, report: dict, required_ids: set[str]) -> None:
+def require_smoke_transactions(relative_path: str, report: dict, required_ids: set[str]) -> None:
     transactions = report.get("transactions")
     if not isinstance(transactions, list) or not transactions:
         errors.append(f"{relative_path} has no transaction list")
         return
-    found: dict[str, dict] = {}
+    found: set[str] = set()
+    hashes: set[str] = set()
+    # Token allowlist writes only occur for tokens not already allowed.
+    allowed = required_ids | {"settlement.usdc_allowlist", "bond.usdc_allowlist"}
     for tx in transactions:
-        if isinstance(tx, dict) and isinstance(tx.get("id"), str):
-            found[tx["id"]] = tx
-    for tx_id in sorted(required_ids):
-        tx = found.get(tx_id)
-        if not tx:
-            errors.append(f"{relative_path} missing transaction id {tx_id}")
+        tx_id = tx.get("id") if isinstance(tx, dict) else None
+        if not isinstance(tx_id, str) or tx_id not in allowed or tx_id in found:
+            errors.append(f"{relative_path} unexpected or duplicate smoke transaction {tx_id}")
             continue
+        found.add(tx_id)
+        if type(tx.get("status")) is not int or tx["status"] != 1:
+            errors.append(f"{relative_path} transaction {tx_id} was not confirmed successfully")
         tx_hash = tx.get("tx_hash")
-        if not isinstance(tx_hash, str) or not re.fullmatch(r"0x[0-9a-fA-F]{64}", tx_hash):
-            errors.append(f"{relative_path} transaction {tx_id} has no valid tx_hash")
+        require_tx_hash_value(relative_path, tx_hash, f"{tx_id}.tx_hash")
+        require_tx_hash_value(relative_path, tx.get("block_hash"), f"{tx_id}.block_hash")
+        if isinstance(tx_hash, str):
+            if tx_hash.lower() in hashes:
+                errors.append(f"{relative_path} repeated transaction hash for {tx_id}")
+            hashes.add(tx_hash.lower())
+    for tx_id in sorted(required_ids - found):
+        errors.append(f"{relative_path} missing transaction id {tx_id}")
+
+def require_check_ids(relative_path: str, report: dict, required_ids: set[str]) -> None:
+    checks = report.get("checks")
+    if not isinstance(checks, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in checks
+    ):
+        errors.append(f"{relative_path} has malformed qualification checks")
+        return
+    require_checks_pass(relative_path, report)
+    ids = {item["id"] for item in checks}
+    if len(ids) != len(checks) or not required_ids.issubset(ids):
+        errors.append(f"{relative_path} duplicate checks or missing {sorted(required_ids - ids)}")
 
 def require_runtime_codehashes(relative_path: str, report: dict) -> None:
     records = report.get("deployed_runtime_codehashes") or report.get("runtime_codehashes")
@@ -1214,6 +1253,64 @@ def require_external_assurance(relative_path: str, report: dict) -> None:
         if not non_empty_field(report, "approved_by", "operator_approval_id"):
             errors.append(f"{relative_path} has no operator approver or approval id")
 
+def require_local_devnet() -> None:
+    # Only the runtime job's current smoke outputs are eligible here. The
+    # deterministic fixture has kind keys and no reviewed CREATE2 plan.
+    path = "contracts/deployments/local-devnet.json"
+    report_path = "contracts/reports/local-devnet-qualification.json"
+    local = load_json(path)
+    report = load_json(report_path)
+    require_nested_equals(path, local, ("manifest_id",), "chio.web3-deployment.local-devnet.v1")
+    require_nested_equals(path, local, ("chain_id",), "eip155:31337")
+    require_nested_equals(report_path, report, ("report_id",), "chio.web3-contract-qualification.local-devnet.v1")
+    require_nested_equals(report_path, report, ("chain_id",), "eip155:31337")
+    require_nested_equals(report_path, report, ("environment",), "local-devnet")
+    require_nested_equals(report_path, report, ("status",), "pass")
+    require_nested_equals(report_path, report, ("lmots", "typecode"), 3)
+    require_nested_equals(report_path, report, ("lmots", "signature_bytes"), 2180)
+    require_check_ids(report_path, report, {
+        "anchor.first_seen", "anchor.zero_root", "oracle.price_read",
+        "escrow.release", "escrow.paused_timeout_refund_exit", "escrow.wrong_key", "escrow.duplicate",
+        "bond.settlement", "bond.paused_expiry_principal_exit", "deployment.pause_scope",
+        "deployment.constructor_wiring", "deployment.runtime_codehashes", "deployment.gas_budget",
+    })
+    addresses = local.get("contracts")
+    records = local.get("deployed_runtime_codehashes")
+    kinds = set(contract_kinds.values())
+    if not isinstance(addresses, dict) or set(addresses) != kinds:
+        errors.append(f"{path} needs exactly the four local contract addresses")
+        return
+    if not isinstance(records, dict) or set(records) != kinds or records != report.get("deployed_runtime_codehashes"):
+        errors.append(f"{path} needs the four runtime observations from {report_path}")
+        return
+    for contract in expected_runtime_contracts:
+        kind = contract["kind"]
+        require_evm_address(path, addresses[kind], kind)
+        expected_hash = contract["deployed_runtime_codehash"]
+        for field in ("immutable_normalized_runtime_codehash", "package_runtime_codehash"):
+            require_nested_equals(path, local, ("deployed_runtime_codehashes", kind, field), expected_hash)
+    if len({str(address).lower() for address in addresses.values()}) != len(kinds):
+        errors.append(f"{path} has duplicate contract addresses")
+
+def require_reviewed_pair(deployment_path: str, deployment: dict, report_path: str, report: dict) -> None:
+    # Reviewed deployments use contract IDs. Compare the two records of
+    # this rollout, including the local resume run's own reviewed digest.
+    for field in ("manifest_id", "manifest_sha256", "approval_id", "approval_sha256",
+                  "chain_id", "environment", "create2_factory_address"):
+        if not deployment.get(field) or deployment.get(field) != report.get(field):
+            errors.append(f"{report_path} {field} does not match {deployment_path}")
+    for field in ("manifest_sha256", "approval_sha256"):
+        value = deployment.get(field)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+            errors.append(f"{deployment_path} has no valid {field}")
+    for field in ("planned_contract_addresses", "deployed_contract_addresses", "deployed_runtime_codehashes"):
+        records = deployment.get(field)
+        if not isinstance(records, dict) or records.keys() != contract_kinds.keys() or records != report.get(field):
+            errors.append(f"{report_path} {field} must match the four contracts in {deployment_path}")
+    transactions = deployment.get("deployment_transactions")
+    if not isinstance(transactions, dict) or transactions.keys() != contract_kinds.keys():
+        errors.append(f"{deployment_path} must have deployment transactions for exactly four contracts")
+
 def require_base_sepolia_cutover() -> None:
     deployment_path = "live/base-sepolia/promotion/deployment.json"
     promotion_path = "live/base-sepolia/promotion/promotion-report.json"
@@ -1254,6 +1351,7 @@ def require_base_sepolia_cutover() -> None:
     require_runtime_codehashes(deployment_path, deployment)
 
     promotion = load_json(promotion_path)
+    require_reviewed_pair(deployment_path, deployment, promotion_path, promotion)
     if promotion.get("status") != "promoted":
         errors.append(f"{promotion_path} status is not promoted")
     require_top_field_equals(
@@ -1304,7 +1402,7 @@ def require_base_sepolia_cutover() -> None:
     )
 
     smoke = load_json(smoke_path)
-    require_status(smoke_path, smoke)
+    require_nested_equals(smoke_path, smoke, ("status",), "pass")
     require_top_field_equals(
         smoke_path,
         smoke,
@@ -1326,25 +1424,43 @@ def require_base_sepolia_cutover() -> None:
         "target/web3-live-rollout/base-sepolia/promotion/deployment.json",
         "deployment path",
     )
-    require_transaction_ids(
+    require_top_field_equals(
+        smoke_path, smoke, ("report_id",), "chio.web3-base-sepolia-smoke.v1", "report id"
+    )
+    fixture_hash = smoke.get("fixture_sha256")
+    if not isinstance(fixture_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", fixture_hash):
+        errors.append(f"{smoke_path} has no valid smoke fixture digest")
+    if smoke.get("contracts") != deployment.get("deployed_contract_addresses"):
+        errors.append(f"{smoke_path} contracts do not match the reviewed deployment")
+    require_smoke_transactions(
         smoke_path,
         smoke,
         {
-            "identity.operator_registration",
-            "identity.entity_registration",
-            "anchor.partial_root_publish",
-            "anchor.final_root_publish",
-            "settlement.usdc_approval",
-            "settlement.primary_escrow_create",
-            "settlement.partial_release",
-            "settlement.final_release",
-            "settlement.refund_escrow_create",
-            "settlement.timeout_refund",
+            "anchor.first", "anchor.repeat",
+            "feed.sequencer_uptime_feed.refresh",
+            "feed.eth_usd_feed.refresh", "feed.eth_usd_feed.register",
+            "feed.btc_usd_feed.refresh", "feed.btc_usd_feed.register",
+            "feed.usdc_usd_feed.refresh", "feed.usdc_usd_feed.register",
+            "feed.link_usd_feed.refresh", "feed.link_usd_feed.register",
+            "settlement.usdc_approval", "settlement.primary_escrow_create",
+            "settlement.pause", "settlement.release", "settlement.restore",
+            "settlement.claim", "settlement.refund",
+            "settlement.refund_escrow_create", "settlement.timeout_refund",
+            "bond.usdc_approval", "bond.lock", "bond.pause", "bond.settle", "bond.restore",
+            "bond.claim.0", "bond.claim.1", "bond.withdraw",
+            "bond.expiry_lock", "bond.timeout_withdraw",
         },
     )
-    require_checks_pass(smoke_path, smoke)
+    require_check_ids(smoke_path, smoke, {
+        "anchor.first_and_repeat", "oracle.mock_feeds_refreshed", "oracle.price_readback",
+        "settlement.pause", "settlement.release_claim_refund", "settlement.timeout_refund",
+        "bond.pause", "bond.settle_claim_withdraw", "bond.timeout_withdraw",
+    })
 
     dependencies = load_json(dependency_path)
+    require_evm_address(smoke_path, smoke.get("actor"), "actor")
+    if smoke.get("actor") != dependencies.get("role_address"):
+        errors.append(f"{smoke_path} actor does not match the dedicated test role")
     require_top_field_equals(
         dependency_path,
         dependencies,
@@ -1543,8 +1659,17 @@ expected_runtime_contracts = [
     and contract.get("kind")
     and contract.get("deployed_runtime_codehash")
 ]
-if not expected_runtime_contracts:
-    errors.append("docs/standards/CHIO_WEB3_CONTRACT_PACKAGE.json has no runtime contract entries")
+contract_kinds = {
+    "chio.anchor-registry": "anchor_registry",
+    "chio.escrow": "escrow",
+    "chio.bond-vault": "bond_vault",
+    "chio.price-resolver": "price_resolver",
+}
+if (len(contract_package.get("contracts", [])) != len(contract_kinds)
+        or {entry["contract_id"]: entry["kind"] for entry in expected_runtime_contracts} != contract_kinds):
+    errors.append("contract package must contain exactly the four reviewed runtime contracts")
+else:
+    require_local_devnet()
 required_digest_path_set = set()
 artifact_digest_excluded_paths = {
     "target/web3-external-assurance/artifact-digest-gate.json",
@@ -1554,10 +1679,9 @@ artifact_digest_excluded_paths = {
 for source in (
     [
         "docs/standards/CHIO_WEB3_CONTRACT_PACKAGE.json",
-        "contracts/artifacts/ChioRootRegistry.json",
+        "contracts/artifacts/ChioAnchorRegistry.json",
         "contracts/artifacts/ChioEscrow.json",
         "contracts/artifacts/ChioBondVault.json",
-        "contracts/artifacts/ChioIdentityRegistry.json",
         "contracts/artifacts/ChioPriceResolver.json",
     ],
     policy_doc.get("requiredEvidence", []),
@@ -1573,18 +1697,47 @@ for source in (
 required_digest_paths = sorted(required_digest_path_set)
 
 promotion_root = "promotion"
+prep_path = f"{promotion_root}/review-prep/qualification.json"
+prep = load_json(prep_path)
+require_nested_equals(prep_path, prep, ("deployment_status",), "review-required")
+require_check_ids(prep_path, prep, {
+    "review_prep.local_manifest_without_approval", "review_prep.invalid_inputs_refused",
+    "review_prep.templates_prepare_cleanly",
+})
 promotion_summary = load_json(f"{promotion_root}/promotion-qualification.json")
-require_checks_pass(f"{promotion_root}/promotion-qualification.json", promotion_summary)
+require_check_ids(f"{promotion_root}/promotion-qualification.json", promotion_summary, {
+    "promotion.reproducible_rollout", "promotion.base_builder_code_attribution",
+    "promotion.resume_existing_create2", "promotion.approval_gate",
+    "promotion.rollback_on_failure", "promotion.non_testnet_security_owner_gate",
+})
 parse_generated_at(
     f"{promotion_root}/promotion-qualification.json",
     promotion_summary.get("generated_at"),
 )
 
+local_approval_path = f"{promotion_root}/run-a/approval.json"
+local_approval = load_json(local_approval_path)
+require_nested_equals(local_approval_path, local_approval, ("environment",), "local-devnet")
+require_nested_equals(local_approval_path, local_approval, ("status",), "approved")
+require_nested_equals(local_approval_path, local_approval, ("candidate_release_id",), expected_release_id)
+require_nested_equals(local_approval_path, local_approval, ("deployment_policy_id",), expected_policy_id)
 for promotion_run in ["run-a", "run-b", "resume-existing"]:
     relative_path = f"{promotion_root}/{promotion_run}/promotion-report.json"
     deployment_path = f"{promotion_root}/{promotion_run}/deployment.json"
     report = load_json(relative_path)
     deployment = load_json(deployment_path)
+    require_reviewed_pair(deployment_path, deployment, relative_path, report)
+    require_nested_equals(deployment_path, deployment, ("environment",), "local-devnet")
+    require_nested_equals(deployment_path, deployment, ("chain_id",), "eip155:31337")
+    require_nested_equals(deployment_path, deployment, ("deployment_id",), "chio.web3-reviewed-rollout.local-devnet.v1")
+    manifest_id = "chio.web3-deployment.local-devnet.reviewed.v1"
+    if promotion_run == "resume-existing":
+        manifest_id += ".duplicate-salt-test"
+    else:
+        require_nested_equals(deployment_path, deployment, ("manifest_sha256",), local_approval.get("reviewed_manifest_sha256"))
+    if promotion_run == "run-a":
+        require_nested_equals(deployment_path, deployment, ("approval_sha256",), sha256_file(local_approval_path))
+    require_nested_equals(deployment_path, deployment, ("manifest_id",), manifest_id)
     if report.get("status") != "promoted":
         errors.append(f"{relative_path} status is not promoted")
     require_checks_pass(relative_path, report)
@@ -1657,11 +1810,10 @@ const chainConfig = readJson("docs/standards/CHIO_WEB3_CHAIN_CONFIGURATION.json"
 const contractRelease = readJson("contracts/release/CHIO_WEB3_CONTRACT_RELEASE.json");
 const deploymentPolicy = readJson("docs/standards/CHIO_WEB3_DEPLOYMENT_POLICY.json");
 const artifactByContractId = {
-  "chio.root-registry": "contracts/artifacts/ChioRootRegistry.json",
+  "chio.anchor-registry": "contracts/artifacts/ChioAnchorRegistry.json",
   "chio.escrow": "contracts/artifacts/ChioEscrow.json",
   "chio.bond-vault": "contracts/artifacts/ChioBondVault.json",
-  "chio.identity-registry": "contracts/artifacts/ChioIdentityRegistry.json",
-  "chio.price-resolver": "contracts/artifacts/ChioPriceResolver.json",
+  "chio.price-resolver": "contracts/artifacts/ChioPriceResolver.json"
 };
 const providers = new Map();
 
@@ -1707,7 +1859,11 @@ function replaceExactPlaceholders(value, replacements) {
       return value;
     }
     const replacement = replacements[match[1]];
-    return replacement === undefined ? value : replacement;
+    if (!Object.hasOwn(replacements, match[1]) || typeof replacement !== "string" ||
+        /^<[^>]+>$/.test(replacement)) {
+      throw new Error(`Base Sepolia reviewed manifest has unresolved placeholder ${value}`);
+    }
+    return replacement;
   }
   if (Array.isArray(value)) {
     return value.map((item) => replaceExactPlaceholders(item, replacements));
@@ -1867,54 +2023,45 @@ function addressFromSource(source, contract) {
 
 function requiredBaseSepoliaRoleAddress(reviewInputs, fieldName) {
   const value = reviewInputs[fieldName] ?? reviewInputs.role_address;
-  if (typeof value !== "string" || !ethers.isAddress(value)) {
-    throw new Error(`Base Sepolia review inputs missing ${fieldName}`);
+  if (typeof value !== "string" || !ethers.isAddress(value) || ethers.getAddress(value) === ethers.ZeroAddress) {
+    throw new Error(`Base Sepolia review inputs missing or invalid ${fieldName}`);
   }
-  return ethers.getAddress(value);
+  // The preparer preserves spelling. Checksumming before serialization changes the reviewed digest.
+  return value;
 }
 
 function baseSepoliaReviewedManifestAndInputs() {
   const template = readJson("contracts/deployments/base-sepolia.template.json");
   const reviewInputs = readJson("live/base-sepolia/dependencies/base-sepolia.review-inputs.json");
-  const replacements = {
-    ...(reviewInputs.placeholders ?? {}),
+  if (template.deployment_mode !== "deterministic-template" || template.chain_id !== "eip155:84532") {
+    throw new Error("expected the Base Sepolia deterministic template");
+  }
+  for (const values of [template, reviewInputs, reviewInputs.placeholders ?? {}]) {
+    if (!values || typeof values !== "object" || Array.isArray(values) ||
+        Object.keys(values).some((key) => /^(operator|delegate)(-|_|$)/.test(key))) {
+      throw new Error("unsupported Base Sepolia review input");
+    }
+  }
+  if ((reviewInputs.candidate_release_id ?? contractRelease.release_id) !== contractRelease.release_id ||
+      (reviewInputs.deployment_policy_id ?? deploymentPolicy.policyId) !== deploymentPolicy.policyId) {
+    throw new Error("Base Sepolia review inputs do not match the staged release and policy");
+  }
+  const admins = {
     registry_admin_address: requiredBaseSepoliaRoleAddress(reviewInputs, "registry_admin_address"),
-    price_admin_address: requiredBaseSepoliaRoleAddress(reviewInputs, "price_admin_address"),
-    operator_address: requiredBaseSepoliaRoleAddress(reviewInputs, "operator_address"),
-    delegate_address: requiredBaseSepoliaRoleAddress(reviewInputs, "delegate_address")
+    price_admin_address: requiredBaseSepoliaRoleAddress(reviewInputs, "price_admin_address")
   };
-  let manifest = structuredClone(template);
+  const manifest = structuredClone(template);
   manifest.manifest_id = normalizeReviewedManifestId(template.manifest_id);
   manifest.deployment_mode = "reviewed-manifest";
   manifest.review_context = {
     candidate_release_id: contractRelease.release_id,
     deployment_policy_id: deploymentPolicy.policyId
   };
-  manifest.operator_configuration = {
-    registry_admin_address: replacements.registry_admin_address,
-    price_admin_address: replacements.price_admin_address,
-    operator_address: replacements.operator_address,
-    operator_ed_key_label: reviewInputs.operator_ed_key_label ?? "chio-operator-ed25519-key",
-    delegate_address: replacements.delegate_address,
-    delegate_expiry_seconds: Number(reviewInputs.delegate_expiry_seconds ?? 3600)
+  manifest.operator_configuration = admins;
+  return {
+    manifest: replaceExactPlaceholders(manifest, { ...reviewInputs.placeholders, ...admins }),
+    reviewInputs
   };
-  manifest = replaceExactPlaceholders(manifest, replacements);
-  return { manifest, reviewInputs };
-}
-
-function resolveReviewedConstructorValue(value, state) {
-  if (typeof value !== "string") {
-    return value;
-  }
-  const match = /^<([^>]+)>$/.exec(value);
-  if (!match) {
-    return value;
-  }
-  const resolved = state.contractAddresses[match[1]];
-  if (!resolved) {
-    throw new Error(`Base Sepolia reviewed manifest has unresolved constructor placeholder ${value}`);
-  }
-  return resolved;
 }
 
 function packageContractById(contractId) {
@@ -1949,30 +2096,48 @@ function baseSepoliaReviewedPlannedAddresses(report) {
     throw new Error("live Base Sepolia deployment CREATE2 factory does not match review inputs");
   }
 
-  const state = { contractAddresses: {} };
+  const { registry_admin_address: registry, price_admin_address: price } = manifest.operator_configuration;
+  const sequencer = manifest.oracle_configuration?.sequencer_uptime_feed;
+  if (!ethers.isAddress(sequencer)) {
+    throw new Error("Base Sepolia reviewed manifest has no sequencer feed address");
+  }
+  const constructors = new Map([
+    ["chio.anchor-registry", []],
+    ["chio.escrow", [registry]],
+    ["chio.bond-vault", [registry]],
+    ["chio.price-resolver", [price, sequencer]]
+  ]);
+  if (!Array.isArray(manifest.contracts) || manifest.contracts.length !== constructors.size ||
+      manifest.contracts[0]?.contract_id !== "chio.anchor-registry") {
+    throw new Error("Base Sepolia requires four contracts starting with the anchor registry");
+  }
+
   const addresses = {};
-  for (const contract of manifest.contracts ?? []) {
-    const artifact = readJson(contract.artifact);
-    const constructorArgs = (contract.constructor_args ?? []).map((arg) =>
-      resolveReviewedConstructorValue(arg, state)
-    );
-    const factory = new ethers.ContractFactory(artifact.abi, artifact.bytecode);
-    const initCode = ethers.concat([artifact.bytecode, factory.interface.encodeDeploy(constructorArgs)]);
-    const plannedAddress = ethers.getCreate2Address(
-      trustedFactory,
-      saltForReviewedContract(manifest.salt_namespace, contract.create2_salt),
-      ethers.keccak256(initCode)
-    );
-    const packageEntry = packageContractById(contract.contract_id);
-    if (!packageEntry?.kind) {
-      throw new Error(`contract package missing kind for ${contract.contract_id}`);
+  for (const contract of manifest.contracts) {
+    const id = contract.contract_id;
+    const args = constructors.get(id);
+    const packageEntry = packageContractById(id);
+    if (!args || !packageEntry?.kind || contract.artifact !== artifactByContractId[id] ||
+        contract.source !== packageEntry.implementation_reference ||
+        JSON.stringify(contract.constructor_args) !== JSON.stringify(args)) {
+      throw new Error(`${id} does not match the reviewed contract and constructor arguments`);
     }
-    addresses[contract.contract_id] = plannedAddress;
-    addresses[`${packageEntry.kind}_address`] = plannedAddress;
-    state.contractAddresses[contract.contract_id] = plannedAddress;
-    const placeholderKey = contract.contract_id.replace("chio.", "").replaceAll("-", "_");
-    state.contractAddresses[`${placeholderKey}_address`] = plannedAddress;
-    state.contractAddresses[placeholderKey] = plannedAddress;
+    constructors.delete(id);
+    const artifact = readJson(artifactByContractId[id]);
+    // compile.mjs emits unprefixed hex. Hash the exact CREATE2 init code from the reviewed arguments.
+    const bytecode = `0x${artifact.bytecode}`;
+    const creationHash = ethers.keccak256(bytecode);
+    if (creationHash !== artifact.creationBytecodeHash || creationHash !== packageEntry.creation_bytecode_hash) {
+      throw new Error(`${id} creation bytecode does not match its artifact and package`);
+    }
+    const encoded = new ethers.Interface(artifact.abi).encodeDeploy(args);
+    const initHash = ethers.keccak256(ethers.concat([bytecode, encoded]));
+    if (report.deployment_transactions?.[id]?.init_code_hash !== initHash) {
+      throw new Error(`${id} init code does not match the reviewed deployment`);
+    }
+    addresses[id] = ethers.getCreate2Address(
+      trustedFactory, saltForReviewedContract(manifest.salt_namespace, contract.create2_salt), initHash
+    );
   }
   return addresses;
 }

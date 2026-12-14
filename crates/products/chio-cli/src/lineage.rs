@@ -133,16 +133,21 @@ mod tests {
     use chio_lineage::ingest_replay_corpus::{ingest_corpus, CorpusIngestError, CorpusReceiptRow};
 
     fn fixture_graph() -> Result<LineageGraph, CorpusIngestError> {
-        ingest_corpus(&[CorpusReceiptRow {
-            receipt_id: "r1".into(),
-            parent_receipt_id: None,
-            capability_id: Some("cap.x".into()),
-            parent_capability_id: None,
-            tool_name: Some("fs.read".into()),
-            tenant_id: None,
-            recorded_at: Some(1),
-            signed_lineage_statement: None,
-        }])
+        let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([])
+            .expect("empty resolver for unsigned fixture");
+        ingest_corpus(
+            &keys,
+            &[CorpusReceiptRow {
+                receipt_id: "r1".into(),
+                parent_receipt_id: None,
+                capability_id: Some("cap.x".into()),
+                parent_capability_id: None,
+                tool_name: Some("fs.read".into()),
+                tenant_id: None,
+                recorded_at: Some(1),
+                signed_lineage_statement: None,
+            }],
+        )
     }
 
     #[test]

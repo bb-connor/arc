@@ -129,7 +129,7 @@ fn write_synthetic_goldens(manifest: &Value, manifest_path: &Path, scenario_dir:
 
     let nonce = driver.next_nonce();
     let nonce_hex = hex::encode(nonce);
-    let issuer_hex = hex::encode(driver.verifying_key().to_bytes());
+    let issuer_hex = driver.issuer_key_id().to_hex();
 
     let receipt = json!({
         "scenario": scenario_name,

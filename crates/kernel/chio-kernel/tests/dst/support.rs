@@ -1670,7 +1670,7 @@ fn request(seed: u64, capability: &CapabilityToken) -> ToolCallRequest {
         capability: capability.clone(),
         tool_name: TOOL_NAME.to_string(),
         server_id: SERVER_ID.to_string(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         arguments: serde_json::json!({"seed": seed}),
         dpop_proof: None,
         execution_nonce: None,

@@ -286,30 +286,7 @@ fn handle_action(
             encode(&replay)
         }
         AdmissionAuthorityAction::RecordToolReturned => {
-            let request: RecordToolReturnedWire = decode(payload)?;
-            let operation = AdmissionOperationV1::from_persisted(request.operation)
-                .map_err(invalid_operation)?;
-            let lease = qualify_lease(
-                operations,
-                request.recovery_claim,
-                request.trusted_now_unix_ms,
-                fence,
-            )?;
-            let raw =
-                RawInvocationOutcomeV1::from_persisted(request.raw).map_err(invalid_outcome)?;
-            let blob = raw.canonical_blob().map_err(invalid_outcome)?;
-            let record =
-                ToolOutcomeRecordV1::from_persisted(request.record).map_err(invalid_outcome)?;
-            let result = outcomes
-                .record_tool_returned(
-                    &operation,
-                    &lease,
-                    &blob,
-                    &record,
-                    &request.active_fence,
-                    request.trusted_now_unix_ms,
-                )
-                .map_err(outcome_store_error)?;
+            let result = record_tool_returned(operations, outcomes, fence, decode(payload)?)?;
             let (inserted, outcome, operation) = match result {
                 ToolOutcomeInsertResultV1::Inserted { outcome, operation } => {
                     (true, outcome, operation)
@@ -717,6 +694,73 @@ fn handle_action(
             encode(&receipts)
         }
     }
+}
+
+fn record_tool_returned(
+    operations: &SqliteAdmissionOperationStore,
+    outcomes: &SqliteToolOutcomeStore,
+    fence: &StoreMutationFence,
+    request: RecordToolReturnedWire,
+) -> Result<ToolOutcomeInsertResultV1, AdmissionAuthorityWireError> {
+    if request.active_fence != *fence {
+        return Err(wire_error(
+            AdmissionAuthorityErrorCode::Fenced,
+            "tool return serving owner changed",
+        ));
+    }
+    let operation =
+        AdmissionOperationV1::from_persisted(request.operation).map_err(invalid_operation)?;
+    let record = ToolOutcomeRecordV1::from_persisted(request.record).map_err(invalid_outcome)?;
+    record
+        .validate_against(&operation)
+        .map_err(invalid_outcome)?;
+    let caller = request.raw.provider_attempt.is_caller_report();
+    if operation.provider_attempt() != Some(&request.raw.provider_attempt)
+        || caller != request.raw.caller_delivery_evidence.is_some()
+        || record.version() != 1
+        || !matches!(
+            record.disposition(),
+            chio_kernel::tool_outcome::ResolvedToolOutcomeV1::Returned
+        )
+    {
+        return Err(invalid_request(
+            "tool return does not match the registered attempt or initial state",
+        ));
+    }
+    // The client has already acquired this claim. Revalidate exactly that
+    // lease. Never claim on the strength of a submitted return.
+    let lease = recovery::original_lease(
+        operations,
+        &operation,
+        request.recovery_claim,
+        fence,
+        request.trusted_now_unix_ms,
+    )
+    .map_err(recovery::wire_projection)?;
+    if caller {
+        return outcomes
+            .record_caller_returned_from_wire(
+                &operation,
+                &lease,
+                &request.raw,
+                &record,
+                fence,
+                request.trusted_now_unix_ms,
+            )
+            .map_err(outcome_store_error);
+    }
+    let raw = RawInvocationOutcomeV1::from_persisted(request.raw).map_err(invalid_outcome)?;
+    let blob = raw.canonical_blob().map_err(invalid_outcome)?;
+    outcomes
+        .record_tool_returned(
+            &operation,
+            &lease,
+            &blob,
+            &record,
+            fence,
+            request.trusted_now_unix_ms,
+        )
+        .map_err(outcome_store_error)
 }
 
 fn qualify_lease(

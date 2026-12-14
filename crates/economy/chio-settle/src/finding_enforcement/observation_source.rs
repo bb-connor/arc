@@ -5,6 +5,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chio_core::crypto::KeyId;
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_core::{canonical_json_bytes, sha256_hex};
 use chio_egress_contract::{system_lookup, ContractLookup, HttpEgressContract};
 use chio_finding::FindingObservedFinality;
@@ -52,8 +54,8 @@ impl FindingBondObservationOperation {
 pub struct FindingBondObservationRequest {
     pub schema: String,
     pub operation: FindingBondObservationOperation,
-    pub enforcement_envelope_sha256: String,
-    pub bond_snapshot_envelope_sha256: String,
+    pub enforcement_body_ref: SignedBodyRef,
+    pub bond_snapshot_body_ref: SignedBodyRef,
     pub enforcement_id: String,
     pub liability_key: String,
     pub chain_id: String,
@@ -61,9 +63,7 @@ pub struct FindingBondObservationRequest {
     pub vault_id: String,
     pub block_number: u64,
     pub block_hash: String,
-    pub identity_registry_record: String,
-    pub operator_key_hash: String,
-    pub operator_key_epoch: u64,
+    pub operator_key_id: KeyId,
     pub finality_requirement: FindingFinalityRequirement,
 }
 
@@ -343,8 +343,8 @@ fn request_for(
     FindingBondObservationRequest {
         schema: FINDING_BOND_OBSERVATION_REQUEST_SCHEMA.to_owned(),
         operation,
-        enforcement_envelope_sha256: verified.enforcement_envelope_sha256().to_owned(),
-        bond_snapshot_envelope_sha256: verified.bond_snapshot_envelope_sha256().to_owned(),
+        enforcement_body_ref: verified.enforcement_body_ref(),
+        bond_snapshot_body_ref: verified.bond_snapshot_body_ref(),
         enforcement_id: enforcement.enforcement_id.clone(),
         liability_key: enforcement.liability_key.clone(),
         chain_id: snapshot.chain_id.clone(),
@@ -352,9 +352,7 @@ fn request_for(
         vault_id: snapshot.vault_id.clone(),
         block_number: snapshot.block_number,
         block_hash: snapshot.block_hash.clone(),
-        identity_registry_record: snapshot.identity_registry_record.clone(),
-        operator_key_hash: snapshot.operator_key_hash.clone(),
-        operator_key_epoch: snapshot.operator_key_epoch,
+        operator_key_id: snapshot.operator_key_id,
         finality_requirement: verified.finality_requirement(),
     }
 }
@@ -364,7 +362,7 @@ fn decode_response(
     bytes: &[u8],
 ) -> Result<FindingBondObservationRecheck, SettlementError> {
     let response: FindingBondObservationResponse =
-        crate::input::external_canonical(bytes, MAX_OBSERVATION_RESPONSE_BYTES)?;
+        crate::input::canonical(bytes, MAX_OBSERVATION_RESPONSE_BYTES)?;
     if response.schema != FINDING_BOND_OBSERVATION_RESPONSE_SCHEMA
         || response.request_sha256 != request_sha256
         || !valid_observation(&response.observation)
@@ -381,13 +379,13 @@ fn valid_observation(observation: &FindingBondObservationRecheck) -> bool {
         .block_hash
         .as_deref()
         .is_none_or(valid_chain_hash)
-        && valid_text(&observation.identity_registry_record)
-        && valid_chain_hash(&observation.operator_key_hash)
-        && observation.operator_key_epoch > 0
-        && !matches!(
-            observation.observed_finality,
-            FindingObservedFinality::Confirmations { depth: 0 }
-        )
+        && observation.operator_key_id != KeyId::from_bytes([0; 32])
+        && match observation.observed_finality {
+            FindingObservedFinality::Finalized => true,
+            FindingObservedFinality::Confirmations { depth } => {
+                (1..=super::verify::MAX_FINALITY_DEPTH).contains(&depth)
+            }
+        }
 }
 
 fn valid_chain_hash(value: &str) -> bool {
@@ -396,13 +394,6 @@ fn valid_chain_hash(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn valid_text(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 2048
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
 }
 
 #[cfg(test)]
@@ -418,10 +409,7 @@ mod tests {
         FindingBondObservationRecheck {
             block_hash: Some("a".repeat(64)),
             observed_finality: FindingObservedFinality::Confirmations { depth: 12 },
-            identity_registry_record: "registry:operator-1".to_owned(),
-            operator_key_hash: "b".repeat(64),
-            operator_key_epoch: 7,
-            operator_active: true,
+            operator_key_id: KeyId::from_bytes([0xbb; 32]),
         }
     }
 
@@ -443,11 +431,74 @@ mod tests {
     #[test]
     fn response_rejects_malformed_chain_state() {
         let mut invalid = observation();
-        invalid.operator_key_epoch = 0;
+        invalid.operator_key_id = KeyId::from_bytes([0; 32]);
         assert!(!valid_observation(&invalid));
-        invalid.operator_key_epoch = 1;
-        invalid.operator_key_hash = "0xABC".to_owned();
+        let mut invalid = observation();
+        invalid.block_hash = Some("0xABC".to_owned());
         assert!(!valid_observation(&invalid));
+        for depth in [0, 1 << 53] {
+            let mut invalid = observation();
+            invalid.observed_finality = FindingObservedFinality::Confirmations { depth };
+            assert!(!valid_observation(&invalid));
+        }
+    }
+
+    #[test]
+    fn response_requires_explicit_nullable_block_and_closed_operator_terms() -> Result<(), String> {
+        let digest = "c".repeat(64);
+        let read = |observation: serde_json::Value| -> Result<bool, String> {
+            let value = serde_json::json!({
+                "schema": FINDING_BOND_OBSERVATION_RESPONSE_SCHEMA,
+                "requestSha256": digest,
+                "observation": observation,
+            });
+            let bytes = canonical_json_bytes(&value).map_err(|e| e.to_string())?;
+            Ok(decode_response(&digest, &bytes).is_ok())
+        };
+        let mut current = observation();
+        current.block_hash = None;
+        current.observed_finality = FindingObservedFinality::Finalized;
+        let wire = serde_json::to_value(&current).map_err(|e| e.to_string())?;
+        assert!(read(wire.clone())?);
+        for name in [
+            "operatorActive",
+            "identityRegistryRecord",
+            "operatorKeyEpoch",
+            "operatorKeyHash",
+        ] {
+            let mut changed = wire.clone();
+            changed
+                .as_object_mut()
+                .ok_or("observation object")?
+                .insert(name.into(), serde_json::Value::Null);
+            assert!(!read(changed)?, "{name}");
+        }
+        for name in ["operatorKeyId", "blockHash", "observedFinality"] {
+            let mut missing = wire.clone();
+            missing
+                .as_object_mut()
+                .ok_or("observation object")?
+                .remove(name);
+            assert!(!read(missing)?, "{name}");
+        }
+        for invalid in [
+            "B".repeat(64),
+            format!("0x{}", "b".repeat(64)),
+            "0".repeat(64),
+        ] {
+            let mut changed = wire.clone();
+            changed
+                .as_object_mut()
+                .ok_or("observation object")?
+                .insert("operatorKeyId".into(), invalid.into());
+            assert!(!read(changed)?);
+        }
+        let positional = serde_json::json!([null, "finalized", "b".repeat(64)]);
+        assert!(
+            serde_json::from_value::<FindingBondObservationRecheck>(positional.clone()).is_err()
+        );
+        assert!(!read(positional)?);
+        Ok(())
     }
 
     #[test]
@@ -547,8 +598,10 @@ mod tests {
         let request = FindingBondObservationRequest {
             schema: FINDING_BOND_OBSERVATION_REQUEST_SCHEMA.to_owned(),
             operation: FindingBondObservationOperation::Observe,
-            enforcement_envelope_sha256: "1".repeat(64),
-            bond_snapshot_envelope_sha256: "2".repeat(64),
+            enforcement_body_ref: SignedBodyRef::from_hex(&"1".repeat(64))
+                .map_err(|e| e.to_string())?,
+            bond_snapshot_body_ref: SignedBodyRef::from_hex(&"2".repeat(64))
+                .map_err(|e| e.to_string())?,
             enforcement_id: "3".repeat(64),
             liability_key: "4".repeat(64),
             chain_id: "eip155:1".to_owned(),
@@ -556,9 +609,7 @@ mod tests {
             vault_id: "5".repeat(64),
             block_number: 100,
             block_hash: "6".repeat(64),
-            identity_registry_record: "registry:operator-1".to_owned(),
-            operator_key_hash: "7".repeat(64),
-            operator_key_epoch: 2,
+            operator_key_id: KeyId::from_bytes([0xbb; 32]),
             finality_requirement: FindingFinalityRequirement::Confirmations { min_depth: 12 },
         };
         validate_schema(

@@ -6,13 +6,15 @@ mod settlement_routing_tests {
     use std::thread;
     use std::time::Duration;
 
-    use chio_core::crypto::Keypair;
+    use crate::kernel::authorities::{KernelAuthorities, KernelAuthoritySnapshot};
+    use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, PublicKey, RoleSigner};
     use chio_core::receipt::{
         body::{ChioReceipt, ChioReceiptBody},
         decision::{Decision, ToolCallAction},
         kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
         lineage::ChildRequestReceipt,
     };
+    use chio_kernel_core::{sign_receipt, ReceiptSigner};
     use chio_settle::{
         RetryPolicy, SettlementAttemptClaim, SettlementFailureCode, SettlementFailureReason,
         SettlementHook, SettlementHookError, SettlementObservation, SettlementOutcome,
@@ -468,8 +470,26 @@ mod settlement_routing_tests {
         }
     }
 
+    fn receipt_pin(authorities: &KernelAuthorities) -> PublicKey {
+        authorities
+            .slot_keys()
+            .find_map(|(role, key)| (role == AuthorityRole::Receipt).then(|| key.clone()))
+            .expect("installed Receipt slot")
+    }
+
+    fn selected_receipt(snapshot: &KernelAuthoritySnapshot) -> ReceiptSigner<'_> {
+        let authorities = snapshot.authorities();
+        let signer = authorities.receipt().expect("Receipt role");
+        let pin = receipt_pin(authorities);
+        let selected = signer.public_key().expect("fixture Receipt signer");
+        assert_eq!(selected.id(), pin.id());
+        assert_eq!(selected.as_bytes(), pin.as_bytes());
+        signer
+    }
+
+    // Subjectless stored receipt. This routing fixture has no capability admission.
     fn signed_receipt(
-        keypair: &Keypair,
+        signer: ReceiptSigner<'_>,
         sequence: u64,
         financial: Option<serde_json::Value>,
     ) -> ChioReceipt {
@@ -480,6 +500,7 @@ mod settlement_routing_tests {
             Err(error) => panic!("test action construction failed: {error}"),
         };
         let metadata = financial.map(|financial| serde_json::json!({ "financial": financial }));
+        let content = sequence.to_string();
         let body = ChioReceiptBody {
             id: format!("settlement-routing-{sequence}"),
             timestamp: 1_700_000_000 + sequence,
@@ -494,24 +515,24 @@ mod settlement_routing_tests {
             tool_origin: ToolOrigin::CallerExecuted,
             redaction_mode: RedactionMode::None,
             actor_chain: Vec::new(),
-            content_hash: format!("{sequence:064x}"),
+            content_hash: sha256_hex(content.as_bytes()),
             policy_hash: "test-policy-hash".to_string(),
             evidence: Vec::new(),
             metadata,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key().expect("fixture signer").id(),
+            subject: None,
         };
-        match ChioReceipt::sign(body, keypair) {
+        match sign_receipt(body, &signer, content.as_bytes()) {
             Ok(receipt) => receipt,
             Err(error) => panic!("test receipt signing failed: {error}"),
         }
     }
 
-    fn positive_receipt(keypair: &Keypair, sequence: u64) -> ChioReceipt {
+    fn positive_receipt(signer: ReceiptSigner<'_>, sequence: u64) -> ChioReceipt {
         signed_receipt(
-            keypair,
+            signer,
             sequence,
             Some(serde_json::json!({
                 "cost_charged": 100,
@@ -521,9 +542,8 @@ mod settlement_routing_tests {
         )
     }
 
-    fn test_kernel(keypair: &Keypair) -> ChioKernel {
+    fn test_kernel() -> ChioKernel {
         let mut config = make_config();
-        config.keypair = keypair.clone();
         config.checkpoint_batch_size = 0;
         make_kernel(config)
     }
@@ -539,22 +559,24 @@ mod settlement_routing_tests {
         kernel: &mut ChioKernel,
         store: &Arc<RoutingStore>,
         hook: Arc<dyn SettlementHook>,
-    ) {
+    ) -> Arc<KernelAuthoritySnapshot> {
+        let original = kernel.authority_snapshot();
         attach_store(kernel, store);
         let outcome_store: Arc<dyn SettlementOutcomeStore> = store.clone();
         if let Err(error) = kernel.set_settlement_observer_runtime(
             hook,
             outcome_store,
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            crate::SettlementDrainTrust::from(receipt_pin(original.authorities())),
         ) {
             panic!("test settlement runtime installation failed: {error}");
         }
+        original
     }
 
     struct RecordingHarness {
         kernel: ChioKernel,
-        keypair: Keypair,
+        original: Arc<KernelAuthoritySnapshot>,
         store: Arc<RoutingStore>,
         hook: Arc<RecordingHook>,
     }
@@ -564,15 +586,14 @@ mod settlement_routing_tests {
         route_mode: RouteMode,
         behavior: HookBehavior,
     ) -> RecordingHarness {
-        let keypair = Keypair::generate();
         let store = Arc::new(RoutingStore::new(claim_mode, route_mode));
         let hook = Arc::new(RecordingHook::new(behavior, Arc::clone(&store)));
-        let mut kernel = test_kernel(&keypair);
+        let mut kernel = test_kernel();
         let hook_handle: Arc<dyn SettlementHook> = hook.clone();
-        install_runtime(&mut kernel, &store, hook_handle);
+        let original = install_runtime(&mut kernel, &store, hook_handle);
         RecordingHarness {
             kernel,
-            keypair,
+            original,
             store,
             hook,
         }
@@ -584,8 +605,11 @@ mod settlement_routing_tests {
         sequence: u64,
     ) -> (SettlementRoutingInput, usize) {
         let harness = recording_harness(ClaimMode::Claim, RouteMode::Contract, behavior);
-        let receipt = signed_receipt(&harness.keypair, sequence, financial);
-        if let Err(error) = harness.kernel.record_chio_receipt(&receipt) {
+        let receipt = signed_receipt(selected_receipt(&harness.original), sequence, financial);
+        if let Err(error) = harness
+            .kernel
+            .record_chio_receipt(&harness.original, &receipt)
+        {
             panic!("test receipt routing failed: {error}");
         }
         let state = harness.store.state();
@@ -598,13 +622,13 @@ mod settlement_routing_tests {
 
     #[test]
     fn no_runtime_uses_plain_append_without_routing() {
-        let keypair = Keypair::generate();
         let store = Arc::new(RoutingStore::new(ClaimMode::Claim, RouteMode::Contract));
-        let mut kernel = test_kernel(&keypair);
+        let mut kernel = test_kernel();
+        let original = kernel.authority_snapshot();
         attach_store(&mut kernel, &store);
-        let receipt = positive_receipt(&keypair, 1);
+        let receipt = positive_receipt(selected_receipt(&original), 1);
 
-        assert!(kernel.record_chio_receipt(&receipt).is_ok());
+        assert!(kernel.record_chio_receipt(&original, &receipt).is_ok());
 
         let state = store.state();
         assert_eq!(state.plain_appends, 1);
@@ -623,8 +647,16 @@ mod settlement_routing_tests {
             HookBehavior::Accepted,
         );
         let pool_authority = Keypair::generate();
-        assert_ne!(pool_authority.public_key(), harness.keypair.public_key());
-        let receipt = signed_receipt(&pool_authority, 91, None);
+        assert_ne!(
+            pool_authority.public_key(),
+            receipt_pin(harness.original.authorities())
+        );
+        let slot = RoleSigner::new(AuthorityRole::Receipt, Arc::new(pool_authority));
+        let receipt = signed_receipt(
+            ReceiptSigner::new(&slot).expect("independent receipt"),
+            91,
+            None,
+        );
 
         assert!(harness
             .kernel
@@ -700,9 +732,12 @@ mod settlement_routing_tests {
             RouteMode::Contract,
             HookBehavior::Accepted,
         );
-        let receipt = positive_receipt(&harness.keypair, 2);
+        let receipt = positive_receipt(selected_receipt(&harness.original), 2);
 
-        assert!(harness.kernel.record_chio_receipt(&receipt).is_ok());
+        assert!(harness
+            .kernel
+            .record_chio_receipt(&harness.original, &receipt)
+            .is_ok());
 
         let state = harness.store.state();
         assert_eq!(state.plain_appends, 0);
@@ -722,22 +757,20 @@ mod settlement_routing_tests {
 
     #[test]
     fn installed_runtime_uses_the_configured_bounded_atomic_append() {
-        let keypair = Keypair::generate();
         let store = Arc::new(RoutingStore::new(ClaimMode::Claim, RouteMode::Contract));
         let hook = Arc::new(RecordingHook::new(
             HookBehavior::Accepted,
             Arc::clone(&store),
         ));
         let mut config = make_config();
-        config.keypair = keypair.clone();
         config.checkpoint_batch_size = 0;
         config.deadlines.receipt_append_budget_ms = 321;
         let mut kernel = make_kernel(config);
         let hook_handle: Arc<dyn SettlementHook> = hook;
-        install_runtime(&mut kernel, &store, hook_handle);
-        let receipt = positive_receipt(&keypair, 21);
+        let original = install_runtime(&mut kernel, &store, hook_handle);
+        let receipt = positive_receipt(selected_receipt(&original), 21);
 
-        assert!(kernel.record_chio_receipt(&receipt).is_ok());
+        assert!(kernel.record_chio_receipt(&original, &receipt).is_ok());
 
         let state = store.state();
         assert_eq!(state.timed_atomic_appends, 1);
@@ -754,9 +787,11 @@ mod settlement_routing_tests {
             HookBehavior::Accepted,
         );
         harness.store.set_seed_failure();
-        let receipt = positive_receipt(&harness.keypair, 3);
+        let receipt = positive_receipt(selected_receipt(&harness.original), 3);
 
-        let result = harness.kernel.record_chio_receipt(&receipt);
+        let result = harness
+            .kernel
+            .record_chio_receipt(&harness.original, &receipt);
 
         let Err(KernelError::ReceiptAppendOutcomeUnknown { receipt_id, source }) = result else {
             panic!("a store error cannot certify non-commit at the kernel boundary");
@@ -776,9 +811,12 @@ mod settlement_routing_tests {
     fn a_live_claimant_leaves_the_seeded_row_without_invoking_the_hook() {
         let harness =
             recording_harness(ClaimMode::None, RouteMode::Contract, HookBehavior::Accepted);
-        let receipt = positive_receipt(&harness.keypair, 4);
+        let receipt = positive_receipt(selected_receipt(&harness.original), 4);
 
-        assert!(harness.kernel.record_chio_receipt(&receipt).is_ok());
+        assert!(harness
+            .kernel
+            .record_chio_receipt(&harness.original, &receipt)
+            .is_ok());
 
         let state = harness.store.state();
         assert!(state.attempts.contains_key(&receipt.id));
@@ -794,9 +832,12 @@ mod settlement_routing_tests {
             RouteMode::Contract,
             HookBehavior::Accepted,
         );
-        let receipt = positive_receipt(&harness.keypair, 5);
+        let receipt = positive_receipt(selected_receipt(&harness.original), 5);
 
-        assert!(harness.kernel.record_chio_receipt(&receipt).is_ok());
+        assert!(harness
+            .kernel
+            .record_chio_receipt(&harness.original, &receipt)
+            .is_ok());
 
         let state = harness.store.state();
         assert!(state.receipts.contains_key(&receipt.id));
@@ -867,9 +908,12 @@ mod settlement_routing_tests {
     #[test]
     fn route_failure_leaves_the_receipt_and_work_durable() {
         let harness = recording_harness(ClaimMode::Claim, RouteMode::Error, HookBehavior::Accepted);
-        let receipt = positive_receipt(&harness.keypair, 20);
+        let receipt = positive_receipt(selected_receipt(&harness.original), 20);
 
-        assert!(harness.kernel.record_chio_receipt(&receipt).is_ok());
+        assert!(harness
+            .kernel
+            .record_chio_receipt(&harness.original, &receipt)
+            .is_ok());
 
         let state = harness.store.state();
         assert!(state.receipts.contains_key(&receipt.id));
@@ -880,7 +924,6 @@ mod settlement_routing_tests {
 
     #[test]
     fn settlement_hook_does_not_hold_the_receipt_store_write_lock() {
-        let keypair = Keypair::generate();
         let store = Arc::new(RoutingStore::new(ClaimMode::Claim, RouteMode::Contract));
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
@@ -890,21 +933,24 @@ mod settlement_routing_tests {
             entered: entered_tx,
             release: Mutex::new(release_rx),
         });
-        let mut kernel = test_kernel(&keypair);
+        let mut kernel = test_kernel();
         let hook_handle: Arc<dyn SettlementHook> = hook.clone();
-        install_runtime(&mut kernel, &store, hook_handle);
+        let original = install_runtime(&mut kernel, &store, hook_handle);
         let kernel = Arc::new(kernel);
-        let first_receipt = positive_receipt(&keypair, 30);
-        let second_receipt = signed_receipt(&keypair, 31, None);
+        let first_receipt = positive_receipt(selected_receipt(&original), 30);
+        let second_receipt = signed_receipt(selected_receipt(&original), 31, None);
 
         let first_kernel = Arc::clone(&kernel);
-        let first = thread::spawn(move || first_kernel.record_chio_receipt(&first_receipt));
+        let first_snapshot = Arc::clone(&original);
+        let first = thread::spawn(move || {
+            first_kernel.record_chio_receipt(&first_snapshot, &first_receipt)
+        });
         let entered = entered_rx.recv_timeout(Duration::from_secs(2)).is_ok();
 
         let (second_tx, second_rx) = mpsc::channel();
         let second_kernel = Arc::clone(&kernel);
         let second = thread::spawn(move || {
-            let result = second_kernel.record_chio_receipt(&second_receipt);
+            let result = second_kernel.record_chio_receipt(&original, &second_receipt);
             let _ = second_tx.send(result);
         });
         let second_result = second_rx.recv_timeout(Duration::from_secs(2));
@@ -936,7 +982,7 @@ mod settlement_routing_tests {
             RouteMode::Contract,
             HookBehavior::Accepted,
         );
-        let receipt = positive_receipt(&harness.keypair, 40);
+        let receipt = positive_receipt(selected_receipt(&harness.original), 40);
 
         // A durable monetary receipt must seed its settlement attempt exactly
         // as the non-durable path does, so the observation the terminal

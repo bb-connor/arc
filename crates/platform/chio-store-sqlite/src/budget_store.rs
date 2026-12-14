@@ -60,9 +60,10 @@ mod store;
 mod trait_impl;
 
 pub use reaper::ReapSummary;
+pub(crate) use snapshot::AnchorSelection;
 pub use snapshot::{
     budget_snapshot_anchor_authenticator, budget_snapshot_anchor_chain_digest,
-    budget_snapshot_anchor_set_digest, BudgetSnapshotAnchorCommitment,
+    budget_snapshot_anchor_set_digest, BudgetAnchorAuthorization, BudgetSnapshotAnchorCommitment,
     BudgetSnapshotAnchorProvenance, BudgetStoreSnapshot, SignedBudgetSnapshotAnchorCommitment,
 };
 #[cfg(test)]

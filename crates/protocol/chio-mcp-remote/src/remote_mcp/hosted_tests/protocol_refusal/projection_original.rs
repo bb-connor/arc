@@ -361,9 +361,7 @@ async fn mcp_projection_control_valid_v2_nonce_is_preserved_through_delivery_and
         dpop: None,
     })?;
     let keypair = runtime.kernel_keypair();
-    let frozen_receipt_signing_identity = json!({
-        "public_key": keypair.public_key(), "crypto_floor": "allow_classical",
-    });
+    let frozen_receipt_signing_identity = json!({ "public_key": keypair.public_key() });
     let immutable_request_hash = AdmissionDigest::try_new(
         "immutable_request_hash",
         sha256_hex(&canonical_json_bytes(&json!({

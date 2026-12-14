@@ -369,3 +369,54 @@ fn builds_conversion_evidence() {
     );
     assert_eq!(evidence.cache_age_seconds, 35);
 }
+
+#[test]
+fn conversion_evidence_is_an_unsigned_body() {
+    let rate = sample_rate("chainlink", "feed-1", 300_000);
+    let original = 1_000_000_000_000_000;
+    let cost = convert::convert_supported_units(original, &rate, 0).test_unwrap("conversion");
+    let evidence = rate
+        .to_conversion_evidence(original, "ETH", "USD", cost, rate.fetched_at + 10)
+        .test_unwrap("conversion evidence");
+    let body = serde_json::to_value(&evidence).test_unwrap("serialized conversion body");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "schema": CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA,
+            "base": "ETH",
+            "quote": "USD",
+            "authority": CHIO_LINK_ORACLE_AUTHORITY,
+            "rate_numerator": 300_000,
+            "rate_denominator": 100,
+            "source": "chainlink",
+            "feed_address": "feed-1",
+            "updated_at": rate.updated_at,
+            "max_age_seconds": 600,
+            "cache_age_seconds": 10,
+            "converted_cost_units": 300,
+            "original_cost_units": original,
+            "original_currency": "ETH",
+            "grant_currency": "USD",
+        })
+    );
+    let decoded: OracleConversionEvidence =
+        serde_json::from_value(body.clone()).test_unwrap("body-only record");
+    chio_core::web3::anchors::validate_oracle_conversion_evidence(&decoded)
+        .test_unwrap("conversion arithmetic");
+
+    for field in ["signature", "oracle_public_key"] {
+        assert!(body.get(field).is_none());
+        for value in [serde_json::Value::Null, serde_json::json!("retired")] {
+            let mut changed = body.clone();
+            changed
+                .as_object_mut()
+                .test_unwrap("conversion object")
+                .insert(field.into(), value);
+            let error = serde_json::from_value::<OracleConversionEvidence>(changed)
+                .test_unwrap_err("unexpected signature or key field");
+            assert!(error
+                .to_string()
+                .contains(&format!("unknown field `{field}`")));
+        }
+    }
+}

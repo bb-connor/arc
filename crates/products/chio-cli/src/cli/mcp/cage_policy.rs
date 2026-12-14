@@ -10,8 +10,15 @@ use serde::{Deserialize, Serialize};
 pub(crate) const MCP_CAGE_LAUNCH_POLICY_SCHEMA: &str = "chio.mcp.cage-launch-policy.v1";
 const MAX_CAGE_POLICY_BYTES: usize = 4 * 1024 * 1024;
 
+#[path = "cage_policy/bounds.rs"]
+mod bounds;
 #[path = "cage_policy/evidence.rs"]
 mod evidence;
+#[path = "cage_policy/strict_wrap.rs"]
+mod strict_wrap;
+pub(super) use strict_wrap::load_strict_wrap_launch;
+#[path = "cage_policy/wire.rs"]
+mod wire;
 #[cfg(target_os = "linux")]
 pub(crate) use evidence::{
     export_broker_native_launch_evidence, export_native_launch_evidence,
@@ -30,7 +37,7 @@ mod receipt_tests;
 #[derive(Clone)]
 pub(crate) struct SignedCagePolicyLaunchFactory {
     path: PathBuf,
-    trusted_policy_signer: String,
+    policy_body_digest: String,
     trusted_policy_signer_key: chio_core::PublicKey,
     signed_policy_bytes: Arc<[u8]>,
 }
@@ -92,10 +99,11 @@ impl SignedCagePolicyLaunchFactory {
     pub(crate) fn new(path: PathBuf, trusted_policy_signer: String) -> Result<Self, CliError> {
         let signed_policy_bytes = read_cage_policy(&path)?;
         let trusted_policy_signer_key = parse_cage_policy_trust_root(&trusted_policy_signer)?;
-        let _ = decode_cage_policy(&path, &signed_policy_bytes, &trusted_policy_signer_key)?;
+        let policy = decode_cage_policy(&path, &signed_policy_bytes, &trusted_policy_signer_key)?;
+        let policy_body_digest = wire::body_digest(&policy)?;
         Ok(Self {
             path,
-            trusted_policy_signer,
+            policy_body_digest,
             trusted_policy_signer_key,
             signed_policy_bytes: Arc::from(signed_policy_bytes),
         })
@@ -131,7 +139,7 @@ impl chio_mcp_adapter::transport::NativeMcpLaunchFactory for SignedCagePolicyLau
             .map_err(|error| AdapterError::ConnectionFailed(error.to_string()))?;
         compose_cage_required_launch_with_prepared_broker(
             policy,
-            &chio_core::sha256_hex(self.signed_policy_bytes.as_ref()),
+            &self.policy_body_digest,
             command,
             args,
             &contract,
@@ -149,16 +157,16 @@ impl chio_mcp_adapter::transport::NativeMcpLaunchFactory for SignedCagePolicyLau
     ) -> Result<String, chio_mcp_adapter::edge::AdapterError> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct LaunchFactoryContract<'a> {
+        struct LaunchFactoryContract {
             schema: &'static str,
             signed_policy_digest: String,
-            trusted_policy_signer: &'a str,
+            trusted_policy_signer: chio_core::KeyId,
         }
 
         let contract = chio_core::canonical_json_bytes(&LaunchFactoryContract {
             schema: "chio.native-mcp.launch-factory-contract.v1",
-            signed_policy_digest: chio_core::sha256_hex(self.signed_policy_bytes.as_ref()),
-            trusted_policy_signer: &self.trusted_policy_signer,
+            signed_policy_digest: self.policy_body_digest.clone(),
+            trusted_policy_signer: self.trusted_policy_signer_key.id(),
         })
         .map_err(|error| {
             chio_mcp_adapter::edge::AdapterError::ConnectionFailed(format!(
@@ -194,14 +202,6 @@ impl chio_mcp_adapter::transport::NativeMcpLaunchFactory for SignedCagePolicyLau
         }
         Ok(launch)
     }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct SignedMcpCageLaunchPolicy {
-    body: McpCageLaunchPolicy,
-    signer_public_key: chio_core::PublicKey,
-    signature: chio_core::Signature,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -499,27 +499,30 @@ impl ProvisionedCagePolicyFactory {
     pub(super) fn signed_policy_bytes(
         &self,
         head: chio_security_types::EnterpriseMigrationHead,
-        signer: &chio_core::Keypair,
+        signer: &chio_core::RoleSigner,
     ) -> Result<Vec<u8>, CliError> {
-        if signer.public_key() != self.input.policy_signer_public_key {
+        wire::seal(
+            &self.policy(head)?,
+            signer,
+            &self.input.policy_signer_public_key,
+        )
+    }
+
+    /// Verify the stored envelope and compare the stable policy identities.
+    /// Reopening a deployment does not issue new signatures.
+    pub(super) fn verified_policy_digest(
+        &self,
+        head: chio_security_types::EnterpriseMigrationHead,
+        bytes: &[u8],
+    ) -> Result<String, CliError> {
+        let stored = wire::open(bytes, &self.input.policy_signer_public_key)?;
+        let actual = wire::body_digest(&stored)?;
+        if actual != wire::body_digest(&self.policy(head)?)? {
             return Err(CliError::cli_other_error(
-                "cage policy signer does not match the committed policy trust root".to_string(),
+                "cage policy differs from the provisioned launch contract",
             ));
         }
-        let body = self.policy(head)?;
-        let signature = chio_core::canonical::CanonicalBytes::from_serializable(&body)
-            .and_then(|canonical| signer.sign_wrapped(MCP_CAGE_LAUNCH_POLICY_SCHEMA, &canonical))
-            .map_err(|error| {
-                CliError::cli_other_error(format!("failed to sign cage policy: {error}"))
-            })?;
-        chio_core::canonical_json_bytes(&SignedMcpCageLaunchPolicy {
-            body,
-            signer_public_key: signer.public_key(),
-            signature,
-        })
-        .map_err(|error| {
-            CliError::cli_other_error(format!("failed to encode cage policy: {error}"))
-        })
+        Ok(actual)
     }
 
     fn policy(
@@ -569,7 +572,7 @@ impl ProvisionedCagePolicyFactory {
                 database_path: self.input.receipt_database_path.clone(),
                 rollback_anchor_root: Some(self.input.receipt_rollback_anchor_root.clone()),
                 signer_seed_path: self.input.receipt_signer_seed_path.clone(),
-                trusted_signer_public_key: self.input.receipt_signer_public_key.to_hex(),
+                trusted_signer_public_key: self.input.receipt_signer_public_key.to_text(),
                 capability_id: self.input.receipt_capability_id.clone(),
                 tenant_id: self.input.receipt_tenant_id.clone(),
             },
@@ -608,7 +611,7 @@ fn is_sha256_hex(value: &str) -> bool {
 struct CageMigrationLedgerDigest<'a> {
     state_database_path: &'a Path,
     deployment_id: &'a chio_security_types::ports::RecordId,
-    trusted_transition_signers: &'a [chio_core::PublicKey],
+    trusted_transition_signers: Vec<chio_core::KeyId>,
 }
 
 fn canonical_component_digest<T: Serialize>(
@@ -626,22 +629,59 @@ fn cage_launch_contract_digests(
     policy: &McpCageLaunchPolicy,
     trusted_policy_signer: &chio_core::PublicKey,
 ) -> Result<chio_security_types::CageLaunchContractDigests, CliError> {
+    // Use the registry's domain over the verified manifest body. Signatures
+    // on the same reviewed manifest may differ on every issue.
+    chio_manifest::verify_manifest(&policy.signed_manifest, &policy.registered_public_key)
+        .map_err(|error| {
+            CliError::cli_other_error(format!("manifest verification failed: {error}"))
+        })?;
+    let mut preimage = b"chio.manifest.tool-manifest.body-digest.v1\0".to_vec();
+    preimage.extend_from_slice(&chio_core::canonical_json_bytes(
+        &policy.signed_manifest.manifest,
+    )?);
     Ok(chio_security_types::CageLaunchContractDigests {
         policy_schema_digest: canonical_component_digest(&policy.schema)?,
-        policy_signer_digest: canonical_component_digest(trusted_policy_signer)?,
-        signed_manifest_digest: canonical_component_digest(&policy.signed_manifest)?,
-        registered_public_key_digest: canonical_component_digest(&policy.registered_public_key)?,
+        policy_signer_digest: canonical_component_digest(&trusted_policy_signer.id())?,
+        signed_manifest_digest: chio_security_types::ports::Digest32::new(
+            *chio_core::sha256(&preimage).as_bytes(),
+        ),
+        registered_public_key_digest: canonical_component_digest(
+            &policy.registered_public_key.id(),
+        )?,
         operator_ceilings_digest: canonical_component_digest(&policy.operator_ceilings)?,
         runtime_digest: canonical_component_digest(&policy.runtime)?,
         limits_digest: canonical_component_digest(&policy.limits)?,
-        receipt_digest: canonical_component_digest(&policy.receipt)?,
+        receipt_digest: wire::receipt_component_digest(policy)?,
         broker_binding_digest: canonical_component_digest(&policy.broker)?,
         migration_ledger_digest: canonical_component_digest(&CageMigrationLedgerDigest {
             state_database_path: &policy.enterprise_migration.state_database_path,
             deployment_id: &policy.enterprise_migration.deployment_id,
-            trusted_transition_signers: &policy.enterprise_migration.trusted_transition_signers,
+            trusted_transition_signers: policy
+                .enterprise_migration
+                .trusted_transition_signers
+                .iter()
+                .map(chio_core::PublicKey::id)
+                .collect(),
         })?,
     })
+}
+
+/// Only the operator-authorized migration subset may open this ledger.
+pub(super) fn migration_open_policy(
+    pins: &[chio_core::PublicKey],
+    heads: Vec<chio_security_types::EnterpriseMigrationHead>,
+) -> Result<chio_store_sqlite::SqliteEnterpriseMigrationOpenPolicy, CliError> {
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+
+    let enrolled = DisjointRoleKeys::from_pins(
+        pins.iter()
+            .cloned()
+            .map(|key| (AuthorityRole::OperatorConfig, key)),
+    )?;
+    chio_store_sqlite::SqliteEnterpriseMigrationOpenPolicy::new(pins.to_vec(), heads, &enrolled)
+        .map_err(|error| {
+            CliError::cli_other_error(format!("invalid cage migration open policy: {error}"))
+        })
 }
 
 fn load_cage_migration_enforcer(
@@ -656,7 +696,7 @@ fn load_cage_migration_enforcer(
         || policy
             .trusted_transition_signers
             .windows(2)
-            .any(|pair| pair[0].to_hex() >= pair[1].to_hex())
+            .any(|pair| pair[0].id() >= pair[1].id())
     {
         return Err(CliError::cli_other_error(
             "cage migration trust roots must be nonempty, bounded, sorted, and unique".to_string(),
@@ -685,13 +725,10 @@ fn load_cage_migration_enforcer(
     .map_err(|error| {
         CliError::cli_other_error(format!("cage migration posture denied: {error}"))
     })?;
-    let open_policy = chio_store_sqlite::SqliteEnterpriseMigrationOpenPolicy::new(
-        policy.trusted_transition_signers.clone(),
+    let open_policy = migration_open_policy(
+        &policy.trusted_transition_signers,
         vec![policy.head.clone()],
-    )
-    .map_err(|error| {
-        CliError::cli_other_error(format!("invalid cage migration open policy: {error}"))
-    })?;
+    )?;
     let concrete = Arc::new(
         chio_store_sqlite::SqliteEnterpriseMigrationStateStore::open(
             &policy.state_database_path,
@@ -716,10 +753,7 @@ pub(crate) fn load_native_mcp_launch(
     admitted_manifest_registry: Option<Arc<chio_manifest::VerifiedManifestRegistry>>,
 ) -> Result<chio_mcp_adapter::transport::CageRequiredLaunch, CliError> {
     let bytes = read_cage_policy(path)?;
-    let trusted_policy_signer =
-        chio_core::PublicKey::from_hex(trusted_policy_signer).map_err(|error| {
-            CliError::cli_other_error(format!("invalid cage policy trust root: {error}"))
-        })?;
+    let trusted_policy_signer = parse_cage_policy_trust_root(trusted_policy_signer)?;
     load_native_mcp_launch_from_bytes(
         path,
         &bytes,
@@ -735,15 +769,14 @@ pub(crate) fn load_native_mcp_launch(
 /// registration it pins. Composing the launch retains the cage helper and the
 /// target on the enforcing host, which is the edge's and the preflight's job.
 pub(super) fn validate_provisioned_policy(
-    path: &Path,
+    bytes: &[u8],
     trusted_policy_signer: &chio_core::PublicKey,
     command: &str,
     args: &[&str],
     expected_server_id: &str,
     physical_migration_database_path: &Path,
 ) -> Result<(), CliError> {
-    let bytes = read_cage_policy(path)?;
-    let policy = decode_cage_policy(path, &bytes, trusted_policy_signer)?;
+    let policy = wire::open(bytes, trusted_policy_signer)?;
     if policy.signed_manifest.manifest.server_id != expected_server_id {
         return Err(CliError::cli_other_error(
             "provisioned policy must bind the exact server".to_string(),
@@ -763,11 +796,16 @@ pub(super) fn validate_provisioned_policy(
     let launch_contract = cage_launch_contract_digests(&policy, trusted_policy_signer)?;
     let mut migration = policy.enterprise_migration;
     migration.state_database_path = physical_migration_database_path.to_path_buf();
-    load_cage_migration_enforcer(
+    let binding = load_cage_migration_enforcer(
         &migration,
         &policy.signed_manifest.manifest.server_id,
         &launch_contract,
     )?;
+    if binding.state().head() != migration.head {
+        return Err(CliError::cli_other_error(
+            "migration ledger does not hold the published registration",
+        ));
+    }
     Ok(())
 }
 
@@ -781,9 +819,10 @@ fn load_native_mcp_launch_from_bytes(
 ) -> Result<chio_mcp_adapter::transport::CageRequiredLaunch, CliError> {
     let policy = decode_cage_policy(path, bytes, trusted_policy_signer)?;
     let launch_contract = cage_launch_contract_digests(&policy, trusted_policy_signer)?;
+    let policy_digest = wire::body_digest(&policy)?;
     compose_cage_required_launch(
         policy,
-        &chio_core::sha256_hex(bytes),
+        &policy_digest,
         command,
         args,
         &launch_contract,
@@ -799,67 +838,40 @@ fn read_cage_policy(path: &Path) -> Result<Vec<u8>, CliError> {
     Ok(bytes)
 }
 
-/// Parse an operator-pinned cage policy trust root. Only a strong Ed25519 key
-/// can authenticate a launch policy.
-pub(crate) fn parse_cage_policy_trust_root(hex: &str) -> Result<chio_core::PublicKey, CliError> {
-    let key = chio_core::PublicKey::from_hex(hex).map_err(|error| {
+/// Parse an independently enrolled OperatorConfig public key.
+pub(crate) fn parse_cage_policy_trust_root(text: &str) -> Result<chio_core::PublicKey, CliError> {
+    let key = chio_core::PublicKey::from_text(text).map_err(|error| {
         CliError::cli_other_error(format!("invalid cage policy trust root: {error}"))
     })?;
-    if key.algorithm() != chio_core::SigningAlgorithm::Ed25519 || key.is_weak_ed25519() {
+    if key.to_text() != text {
         return Err(CliError::cli_other_error(
-            "cage policy trust root must be strong Ed25519".to_string(),
+            "noncanonical cage policy trust root",
         ));
     }
     Ok(key)
 }
 
 fn decode_cage_policy(
-    path: &Path,
+    _path: &Path,
     bytes: &[u8],
     trusted_policy_signer: &chio_core::PublicKey,
 ) -> Result<McpCageLaunchPolicy, CliError> {
-    let policy: SignedMcpCageLaunchPolicy = crate::input::json(bytes).map_err(|error| {
-        CliError::cli_other_error(format!(
-            "failed to parse cage launch policy {}: {error}",
-            path.display()
-        ))
-    })?;
-    let canonical = chio_core::canonical_json_bytes(&policy).map_err(|error| {
-        CliError::cli_other_error(format!(
-            "failed to canonicalize cage launch policy {}: {error}",
-            path.display()
-        ))
-    })?;
-    if canonical != bytes {
-        return Err(CliError::cli_other_error(format!(
-            "cage launch policy {} must be canonical JSON",
-            path.display()
-        )));
-    }
-    if &policy.signer_public_key != trusted_policy_signer
-        || chio_core::crypto::verify_wrapped(
-            trusted_policy_signer,
-            MCP_CAGE_LAUNCH_POLICY_SCHEMA,
-            &policy.body,
-            &policy.signature,
-        )
-        .is_err()
-    {
+    wire::open(bytes, trusted_policy_signer)
+}
+
+/// Route attribution and evidence verification must commit to the same policy.
+pub(crate) fn verified_cage_policy_digest(
+    bytes: &[u8],
+    expected_server_id: &str,
+    trusted: &chio_core::PublicKey,
+) -> Result<String, CliError> {
+    let policy = wire::open(bytes, trusted)?;
+    if policy.signed_manifest.manifest.server_id != expected_server_id {
         return Err(CliError::cli_other_error(
-            "cage launch policy is not signed by the configured trust root".to_string(),
+            "cage policy names a different server",
         ));
     }
-    policy
-        .body
-        .runtime
-        .execution_identity
-        .validate()
-        .map_err(|error| {
-            CliError::cli_other_error(format!(
-                "cage launch policy execution identity is invalid: {error}"
-            ))
-        })?;
-    Ok(policy.body)
+    wire::body_digest(&policy)
 }
 
 fn resolve_launch_manifest_registry(
@@ -876,22 +888,22 @@ fn resolve_launch_manifest_registry(
                     "{context} server is absent from the live admitted manifest registry"
                 ))
             })?;
-            let policy_envelope = chio_core::canonical_json_bytes(&policy.signed_manifest)
+            // Authenticate both copies under the enrolled pin before comparing bodies.
+            chio_manifest::verify_manifest(&policy.signed_manifest, &policy.registered_public_key)
+                .and_then(|()| {
+                    chio_manifest::verify_manifest(admitted, &policy.registered_public_key)
+                })
                 .map_err(|error| {
                     CliError::cli_other_error(format!(
-                        "{context} policy manifest encoding failed: {error}"
+                        "{context} manifest body or signer verification failed: {error}"
                     ))
                 })?;
-            let admitted_envelope = chio_core::canonical_json_bytes(admitted).map_err(|error| {
-                CliError::cli_other_error(format!(
-                    "{context} admitted manifest encoding failed: {error}"
-                ))
-            })?;
-            if policy_envelope != admitted_envelope
-                || policy.registered_public_key != admitted.signer_key
+            if policy.signed_manifest.manifest.signer != admitted.manifest.signer
+                || chio_core::canonical_json_bytes(&policy.signed_manifest.manifest)?
+                    != chio_core::canonical_json_bytes(&admitted.manifest)?
             {
                 return Err(CliError::cli_other_error(format!(
-                    "{context} cage policy manifest is not byte-identical to the live admitted signed envelope"
+                    "{context} cage policy manifest body or signer differs from live admission"
                 )));
             }
             registry
@@ -901,6 +913,7 @@ fn resolve_launch_manifest_registry(
             registry
                 .register_public_only(
                     policy.signed_manifest.clone(),
+                    server_id,
                     &policy.registered_public_key,
                     topology,
                 )
@@ -1173,6 +1186,17 @@ fn validate_runtime_file_declarations(
     Ok(())
 }
 
+fn cage_receipt_trust(
+    pin: &chio_core::PublicKey,
+) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, CliError> {
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+    use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
+    let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, pin.clone())])?;
+    let keys = TrustedKernelKeys::new([pin.clone()], &enrolled)
+        .map_err(|error| CliError::cli_other_error(format!("invalid cage Receipt pin: {error}")))?;
+    Ok(ReceiptTrustSource::fixed(keys))
+}
+
 fn cage_receipt_persistence(
     policy: &CageReceiptRuntimePolicy,
     server_id: &str,
@@ -1189,13 +1213,16 @@ fn cage_receipt_persistence(
                 .to_string(),
         ));
     }
-    let signer = crate::load_existing_authority_keypair(&policy.signer_seed_path)?;
-    let trusted_signer = chio_core::PublicKey::from_hex(&policy.trusted_signer_public_key)
+    use chio_core::crypto::{AuthorityRole, Signer};
+    let trusted_signer = chio_core::PublicKey::from_text(&policy.trusted_signer_public_key)
         .map_err(|error| {
             CliError::cli_other_error(format!(
                 "invalid cage receipt trusted signer public key: {error}"
             ))
         })?;
+    if trusted_signer.to_text() != policy.trusted_signer_public_key {
+        return Err(CliError::cli_other_error("noncanonical cage Receipt pin"));
+    }
     let anchor = policy.rollback_anchor_root.as_ref().ok_or_else(|| {
         CliError::cli_other_error(
             "Enforced cage receipt storage requires a signed receipt rollback anchor on a separate filesystem snapshot domain".to_string(),
@@ -1206,13 +1233,33 @@ fn cage_receipt_persistence(
             "cage receipt rollback anchor must be absolute".to_string(),
         ));
     }
+    let trust = cage_receipt_trust(&trusted_signer)?;
+    let signer = chio_control_plane::load_role_seed(
+        &policy.signer_seed_path,
+        chio_control_plane::SeedBinding::Role(AuthorityRole::Receipt),
+    )?
+    .role_signer(AuthorityRole::Receipt)
+    .map_err(|error| CliError::cli_other_error(format!("invalid cage Receipt slot: {error}")))?;
+    let current = signer.public_key()?;
+    if signer.role() != AuthorityRole::Receipt
+        || current.id() != trusted_signer.id()
+        || current.as_bytes() != trusted_signer.as_bytes()
+    {
+        return Err(CliError::cli_other_error(
+            "cage Receipt slot differs from its independent pin",
+        ));
+    }
     // Reuse the existing independently anchored sink qualification. Opening an
     // ordinary SQLite store must never substitute for its rollback authority.
     let receipt_store: Arc<dyn chio_kernel::ReceiptStore> = Arc::new(
-        chio_store_sqlite::SqliteReceiptStore::open_for_finding_pool(&policy.database_path, anchor)
-            .map_err(|error| {
-                CliError::cli_other_error(format!("failed to open cage receipt store: {error}"))
-            })?,
+        chio_store_sqlite::SqliteReceiptStore::open_for_finding_pool(
+            &policy.database_path,
+            anchor,
+            trust,
+        )
+        .map_err(|error| {
+            CliError::cli_other_error(format!("failed to open cage receipt store: {error}"))
+        })?,
     );
     let context = chio_cage::CageReceiptSigningContext::new(
         policy.capability_id.clone(),
@@ -1240,7 +1287,7 @@ fn cage_receipt_persistence(
     chio_mcp_adapter::transport::CageReceiptPersistence::new(
         attempt_id,
         context,
-        Arc::new(chio_core::Ed25519Backend::new(signer)),
+        Arc::new(signer),
         trusted_signer,
         receipt_store,
     )

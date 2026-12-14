@@ -1,5 +1,8 @@
 use super::*;
 
+use crate::runtime_cli::receipt_trust::operator_receipt_trust;
+use crate::types_cli::FindingReceiptTrustArgs;
+
 use std::fs::{self, OpenOptions};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -32,6 +35,7 @@ use chio_control_plane::trust_control::{
     FINDING_STATUS_OPERATOR_ROLE,
 };
 use chio_core::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_kernel::receipt_store::ReceiptTrustSource;
 use chio_store_sqlite::{
     FindingDisputeLockDisposition, FindingOperatorBundleStoreError, SqliteAuthorityStore,
     SqliteFindingOperatorBundleStore, SqliteFindingOperatorPaymentAdapter, SqliteReceiptStore,
@@ -776,9 +780,14 @@ pub(super) fn cmd_finding_operator_init(
     buyer_payout: &str,
     seller_principal: &str,
     seller_payout: &str,
+    receipt_keys: &FindingReceiptTrustArgs,
     json_output: bool,
 ) -> Result<(), CliError> {
     set_operator_umask();
+    let (_receipt_controller, receipt_trust) = operator_receipt_trust(
+        &receipt_keys.trusted_kernel_keys,
+        receipt_keys.trusted_kernel_keys_file.as_deref(),
+    )?;
     let repository_root = fs::canonicalize(repository_root)?;
     if !repository_root.is_dir() {
         return Err(CliError::cli_other_error(
@@ -972,7 +981,7 @@ pub(super) fn cmd_finding_operator_init(
         )?;
     }
     initialize_operator_database(&paths.operator_database)?;
-    SqliteReceiptStore::open(&paths.receipt_database)
+    SqliteReceiptStore::open(&paths.receipt_database, receipt_trust)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     let completion_path = directory.join(INIT_COMPLETE_FILE);
     write_public_exact_or_new(
@@ -1010,8 +1019,16 @@ pub(super) fn cmd_finding_operator_init(
     Ok(())
 }
 
-pub(super) fn cmd_finding_operator_serve(profile_path: &Path) -> Result<(), CliError> {
+pub(super) fn cmd_finding_operator_serve(
+    profile_path: &Path,
+    receipt_keys: &FindingReceiptTrustArgs,
+) -> Result<(), CliError> {
     set_operator_umask();
+    // The purchase executor and trust service must observe one live publication.
+    let (_receipt_controller, receipt_trust) = operator_receipt_trust(
+        &receipt_keys.trusted_kernel_keys,
+        receipt_keys.trusted_kernel_keys_file.as_deref(),
+    )?;
     let (profile, root) = load_profile(profile_path)?;
     let paths = ResolvedOperatorPaths::new(&root, &profile.paths);
     let clock = crate::input::time::clock();
@@ -1051,6 +1068,7 @@ pub(super) fn cmd_finding_operator_serve(profile_path: &Path) -> Result<(), CliE
                 authority: authority.clone(),
                 operator_db_path: paths.operator_database.clone(),
                 receipt_db_path: paths.receipt_database.clone(),
+                receipt_trust: receipt_trust.clone(),
                 payload_tenant_id: TenantId::new("cognition-market-pilot"),
                 payload_key: TenantKey::from_bytes(
                     profile
@@ -1107,7 +1125,7 @@ pub(super) fn cmd_finding_operator_serve(profile_path: &Path) -> Result<(), CliE
     );
     let challenge_runtime = FindingChallengeSubmissionRuntime::new(authority, challenge)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    let config = trust_config(&profile, &paths)?;
+    let config = trust_config(&profile, &paths, receipt_trust)?;
     chio_control_plane::trust_control::serve_with_finding_operator_market_runtime(
         config,
         challenge_runtime,
@@ -1182,6 +1200,7 @@ impl ResolvedOperatorPaths {
 fn trust_config(
     profile: &FindingOperatorProfile,
     paths: &ResolvedOperatorPaths,
+    receipt_trust: ReceiptTrustSource,
 ) -> Result<TrustServiceConfig, CliError> {
     let access = chio_control_plane::trust_control::caller_credentials::TrustAccess::single_client(
         "finding-operator",
@@ -1194,6 +1213,9 @@ fn trust_config(
         listen: profile.listen,
         access: std::sync::Arc::new(access),
         receipt_db_path: None,
+        receipt_trust,
+        // The finding operator's joint ledger provides no Capability issuer.
+        capability_issuance: None,
         receipt_query_snapshot_quota_bytes: 2_147_483_648,
         revocation_db_path: None,
         authority_seed_path: None,

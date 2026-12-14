@@ -4,8 +4,8 @@
 //! time live in `chio_kernel_core::evidence_verify`; this module only adds
 //! the `SystemClock` reading.
 //!
-//! A predecessor must arrive as a `VerifiedCheckpoint`, which only signature
-//! verification constructs. A predecessor that was never verified does not
+//! A predecessor must arrive as a `SignatureVerifiedCheckpoint`, which only
+//! signature verification constructs. A predecessor that was never verified does not
 //! type-check:
 //!
 //! ```compile_fail,E0308
@@ -29,13 +29,22 @@
 //! # }
 //! ```
 
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::hashing::Hash;
 use chio_core::receipt::checkpoint::KernelCheckpoint;
 use chio_kernel_core::evidence_verify::{
     build_checkpoint_with_chain_frontier_at, build_checkpoint_with_previous_at,
-    CheckpointChainFrontier, CheckpointError, CheckpointSigningContext, VerifiedCheckpoint,
+    CheckpointChainFrontier, CheckpointError, CheckpointSigner, CheckpointSigningContext,
+    SignatureVerifiedCheckpoint,
 };
+
+/// `keypair` bound to [`AuthorityRole::Checkpoint`]: the core signer then
+/// refuses every schema but the checkpoint statement.
+fn checkpoint_role_signer(keypair: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(keypair.clone()))
+}
 
 /// Build a signed kernel checkpoint from a batch of canonical receipt bytes.
 ///
@@ -74,17 +83,18 @@ pub fn build_checkpoint_with_previous(
     batch_end_seq: u64,
     receipt_canonical_bytes_batch: &[Vec<u8>],
     keypair: &Keypair,
-    previous_checkpoint: Option<&VerifiedCheckpoint<'_>>,
+    previous_checkpoint: Option<&SignatureVerifiedCheckpoint<'_>>,
     prior_chain_leaf_hashes: &[Hash],
 ) -> Result<KernelCheckpoint, CheckpointError> {
     use chio_security_types::clock::{Clock, SystemClock};
+    let role_signer = checkpoint_role_signer(keypair);
     build_checkpoint_with_previous_at(
         checkpoint_seq,
         batch_start_seq,
         batch_end_seq,
         receipt_canonical_bytes_batch,
         CheckpointSigningContext {
-            keypair,
+            signer: CheckpointSigner::new(&role_signer)?,
             issued_at: SystemClock.unix_millis()?,
         },
         previous_checkpoint,
@@ -100,17 +110,18 @@ pub fn build_checkpoint_with_chain_frontier(
     batch_end_seq: u64,
     receipt_canonical_bytes_batch: &[Vec<u8>],
     keypair: &Keypair,
-    previous_checkpoint: Option<&VerifiedCheckpoint<'_>>,
+    previous_checkpoint: Option<&SignatureVerifiedCheckpoint<'_>>,
     prior_chain: &CheckpointChainFrontier,
 ) -> Result<KernelCheckpoint, CheckpointError> {
     use chio_security_types::clock::{Clock, SystemClock};
+    let role_signer = checkpoint_role_signer(keypair);
     build_checkpoint_with_chain_frontier_at(
         checkpoint_seq,
         batch_start_seq,
         batch_end_seq,
         receipt_canonical_bytes_batch,
         CheckpointSigningContext {
-            keypair,
+            signer: CheckpointSigner::new(&role_signer)?,
             issued_at: SystemClock.unix_millis()?,
         },
         previous_checkpoint,

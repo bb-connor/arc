@@ -69,9 +69,21 @@ pub struct VerifiedBilateralCoSignInvocation {
     pub joint_verdict: String,
     /// Present only when the strict predicate declared n_of_m.
     ///
-    /// This proves threshold authorization. The effect still requires its
-    /// rollback-independent current-resource and idempotent-effect gate.
-    pub frost_authorization: Option<crate::frost::VerifiedFrostAuthorization>,
+    /// This is a record only. The consumed authorization cannot be replayed
+    /// from it, and the effect still needs its current-resource and effect gate.
+    pub quorum_authorization: Option<crate::quorum_cert::QuorumAuthorizationRef>,
+}
+
+/// Expected action from the caller's trusted invocation context. Obtain the
+/// domain and digest from the independently constructed quorum action for
+/// this exact request, before inspecting the certificate or the envelope.
+#[derive(Clone, Copy, Debug)]
+pub struct ExpectedQuorumAction<'a> {
+    pub treaty_id: &'a str,
+    pub invocation_id: &'a str,
+    pub request_sha256: crate::quorum_cert::Digest32,
+    pub domain: crate::quorum_cert::QuorumAuthorizationDomain,
+    pub action_digest: crate::quorum_cert::Digest32,
 }
 
 /// Strict Chio verifier wrapper over the local bilateral DSSE verifier.
@@ -93,5 +105,8 @@ pub struct TreatyBoundBilateralDsseReview<'a> {
     pub expected_capability_lease_ref: &'a CapabilityLeaseRef,
     pub expected_governance_receipt_ref: &'a GovernanceReceiptRef,
     pub expected_consistency_anchor: &'a str,
+    /// Dedicated ExemptDsse pins from the independently authenticated treaty.
+    /// The review binds a receipt digest. Direct Receipt verification needs
+    /// the separate Receipt pins used by the invocation verifier.
     pub signer_public_keys: &'a BTreeMap<String, PublicKey>,
 }

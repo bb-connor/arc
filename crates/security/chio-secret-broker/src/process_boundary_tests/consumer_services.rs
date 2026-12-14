@@ -90,7 +90,7 @@ fn provision(
         "--tool-name".into(),
         route.tool.clone(),
         "--receipt-signer".into(),
-        fixture.config.broker_identity.to_hex(),
+        fixture.config.broker_identity.to_text(),
     ];
     let mut args: Vec<String> = [
         "security",

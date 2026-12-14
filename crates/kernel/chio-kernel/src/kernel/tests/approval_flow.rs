@@ -1,4 +1,6 @@
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 // HITL kernel-level flow tests.
 //
 // Shared fixtures are imported from the parent test module.
@@ -23,11 +25,18 @@ impl ThresholdApprovalRequirementResolver for FixedThresholdRequirement {
 
 pub(super) type CoreKeypair = Keypair;
 
+fn voter(key: &CoreKeypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, StdArc::new(key.clone()))
+}
+
 pub(super) fn hitl_make_request() -> ToolCallRequest {
-    let subject_kp = CoreKeypair::generate();
+    hitl_request_for(&CoreKeypair::generate())
+}
+
+fn hitl_request_for(subject_kp: &CoreKeypair) -> ToolCallRequest {
     let cap_builder_kernel = make_kernel(make_config());
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let cap = make_capability(&cap_builder_kernel, &subject_kp, scope, 300);
+    let cap = make_capability(&cap_builder_kernel, subject_kp, scope, 300);
     make_request("hitl-req-1", &cap, "read_file", "srv-a")
 }
 
@@ -41,8 +50,8 @@ pub(super) fn hitl_sign_token(
 ) -> GovernedApprovalToken {
     let body = GovernedApprovalTokenBody {
         id: format!("tok-{approval_id}"),
-        approver: approver.public_key(),
-        subject: subject.public_key(),
+        approver: approver.public_key().id(),
+        subject: subject.public_key().id(),
         governed_intent_hash: parameter_hash.to_string(),
         request_id: approval_id.to_string(),
         threshold_proposal_hash: None,
@@ -50,12 +59,49 @@ pub(super) fn hitl_sign_token(
         expires_at: now + 600,
         decision,
     };
-    GovernedApprovalToken::sign(body, approver).unwrap()
+    GovernedApprovalToken::sign(body, &voter(approver)).unwrap()
 }
 
-fn bound_tool_invocation_fixture() -> (ChioKernel, ToolGrant, ToolCallRequest, u64) {
-    let config = make_config();
-    let approver = config.keypair.clone();
+struct BoundInvocation {
+    kernel: ChioKernel,
+    grant: ToolGrant,
+    request: ToolCallRequest,
+    now: u64,
+    snapshot: StdArc<KernelAuthoritySnapshot>,
+    subject: PublicKey,
+    approver: CoreKeypair,
+}
+
+fn bound_vote(
+    approver: &CoreKeypair,
+    subject: &PublicKey,
+    intent: &GovernedTransactionIntent,
+    request_id: &str,
+    now: u64,
+) -> GovernedApprovalToken {
+    GovernedApprovalToken::sign(
+        GovernedApprovalTokenBody {
+            id: format!("approval-{request_id}"),
+            approver: approver.public_key().id(),
+            subject: subject.id(),
+            governed_intent_hash: intent.binding_hash().unwrap(),
+            request_id: request_id.to_owned(),
+            threshold_proposal_hash: None,
+            issued_at: now.saturating_sub(1),
+            expires_at: now + 300,
+            decision: GovernedApprovalDecision::Approved,
+        },
+        &voter(approver),
+    )
+    .unwrap()
+}
+
+fn bound_tool_invocation_fixture() -> BoundInvocation {
+    bound_invocation_with_config(make_config())
+}
+
+fn bound_invocation_with_config(config: KernelConfig) -> BoundInvocation {
+    let approver = CoreKeypair::generate();
     let mut kernel = make_kernel(config);
     assert!(kernel
         .set_governed_approval_policy("test-tenant".into(), vec![approver.public_key()])
@@ -65,7 +111,11 @@ fn bound_tool_invocation_fixture() -> (ChioKernel, ToolGrant, ToolCallRequest, u
     grant
         .constraints
         .push(Constraint::RequireApprovalAbove { threshold_units: 0 });
-    let capability = make_capability(&kernel, &subject, make_scope(vec![grant.clone()]), 300);
+    let scope = make_scope(vec![grant.clone()]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let capability = make_capability(&kernel, &subject, scope, 300);
+    assert_eq!(capability.subject, subject.public_key().id());
     let mut request = make_request_with_arguments(
         "bound-request-1",
         &capability,
@@ -94,20 +144,37 @@ fn bound_tool_invocation_fixture() -> (ChioKernel, ToolGrant, ToolCallRequest, u
         "test-tenant"
     )
     .is_ok());
-    request.approval_token = Some(make_governed_approval_token(
+    let now = current_unix_timestamp();
+    request.approval_token = Some(bound_vote(
         &approver,
-        &capability.subject,
+        &subject.public_key(),
         &intent,
         &request.request_id,
+        now,
     ));
     request.governed_intent = Some(intent);
-    (kernel, grant, request, current_unix_timestamp())
+    BoundInvocation {
+        kernel,
+        grant,
+        request,
+        now,
+        snapshot,
+        subject: subject.public_key(),
+        approver,
+    }
 }
 
 #[test]
 fn bound_tool_invocation_accepts_approved_canonical_arguments(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (kernel, grant, mut request, now) = bound_tool_invocation_fixture();
+    let BoundInvocation {
+        kernel,
+        grant,
+        mut request,
+        now,
+        snapshot,
+        ..
+    } = bound_tool_invocation_fixture();
     let bound = kernel.bind_tool_approval_intent(&request)?;
     let serialized = serde_json::to_value(&bound)?;
     assert_eq!(
@@ -124,6 +191,7 @@ fn bound_tool_invocation_accepts_approved_canonical_arguments(
             &request.capability,
             &grant,
             GovernedValidationContext {
+                snapshot: &snapshot,
                 parent_context: None,
                 now,
             },
@@ -131,7 +199,12 @@ fn bound_tool_invocation_accepts_approved_canonical_arguments(
         .unwrap();
     assert!(result.is_some());
     assert!(kernel
-        .validate_governed_approval_for_dispatch_non_consuming(&request, &request.capability, now,)
+        .validate_governed_approval_for_dispatch_non_consuming(
+            &snapshot,
+            &request,
+            &request.capability,
+            now,
+        )
         .unwrap()
         .is_some());
     Ok(())
@@ -139,7 +212,14 @@ fn bound_tool_invocation_accepts_approved_canonical_arguments(
 
 #[test]
 fn bound_tool_invocation_denies_parameter_mutation_with_valid_approval() {
-    let (kernel, grant, original, now) = bound_tool_invocation_fixture();
+    let BoundInvocation {
+        kernel,
+        grant,
+        request: original,
+        now,
+        snapshot,
+        ..
+    } = bound_tool_invocation_fixture();
     for arguments in [
         serde_json::json!({"path": "/workspace/forbidden.txt", "options": {"limit": 10}}),
         serde_json::json!({"path": "/workspace/approved.txt", "options": {"limit": 100}}),
@@ -155,6 +235,7 @@ fn bound_tool_invocation_denies_parameter_mutation_with_valid_approval() {
                 &request.capability,
                 &grant,
                 GovernedValidationContext {
+                    snapshot: &snapshot,
                     parent_context: None,
                     now,
                 },
@@ -167,6 +248,7 @@ fn bound_tool_invocation_denies_parameter_mutation_with_valid_approval() {
 
         let direct_error = kernel
             .validate_governed_approval_for_dispatch_non_consuming(
+                &snapshot,
                 &request,
                 &request.capability,
                 now,
@@ -183,13 +265,17 @@ fn bound_tool_invocation_denies_parameter_mutation_with_valid_approval() {
 
 #[test]
 fn bound_tool_invocation_denies_capability_transfer_for_same_subject() {
-    let (kernel, grant, mut request, now) = bound_tool_invocation_fixture();
+    let BoundInvocation {
+        kernel,
+        grant,
+        mut request,
+        now,
+        snapshot,
+        subject,
+        ..
+    } = bound_tool_invocation_fixture();
     let alternate = kernel
-        .issue_capability(
-            &request.capability.subject,
-            make_scope(vec![grant.clone()]),
-            300,
-        )
+        .issue_capability(&subject, make_scope(vec![grant.clone()]), 300)
         .unwrap();
     assert_ne!(alternate.id, request.capability.id);
     assert_eq!(alternate.subject, request.capability.subject);
@@ -201,6 +287,7 @@ fn bound_tool_invocation_denies_capability_transfer_for_same_subject() {
             &request.capability,
             &grant,
             GovernedValidationContext {
+                snapshot: &snapshot,
                 parent_context: None,
                 now,
             },
@@ -212,7 +299,12 @@ fn bound_tool_invocation_denies_capability_transfer_for_same_subject() {
     );
 
     let direct_error = kernel
-        .validate_governed_approval_for_dispatch_non_consuming(&request, &request.capability, now)
+        .validate_governed_approval_for_dispatch_non_consuming(
+            &snapshot,
+            &request,
+            &request.capability,
+            now,
+        )
         .unwrap_err();
     assert!(
         direct_error
@@ -228,7 +320,13 @@ fn bound_tool_invocation_denies_capability_transfer_for_same_subject() {
         .binding_hash()
         .unwrap();
     let threshold_error = kernel
-        .validate_threshold_approval_set(&request, &request.capability, &intent_hash, now)
+        .validate_threshold_approval_set(
+            &snapshot,
+            &request,
+            &request.capability,
+            &intent_hash,
+            now,
+        )
         .unwrap_err();
     assert!(
         threshold_error
@@ -240,7 +338,14 @@ fn bound_tool_invocation_denies_capability_transfer_for_same_subject() {
 
 #[test]
 fn bound_tool_invocation_rejects_mutation_before_approval_checks() {
-    let (kernel, grant, mut request, now) = bound_tool_invocation_fixture();
+    let BoundInvocation {
+        kernel,
+        grant,
+        mut request,
+        now,
+        snapshot,
+        ..
+    } = bound_tool_invocation_fixture();
     request.arguments = serde_json::json!({"path": "/workspace/forbidden.txt"});
     request.approval_token = None;
     let error = kernel
@@ -249,6 +354,7 @@ fn bound_tool_invocation_rejects_mutation_before_approval_checks() {
             &request.capability,
             &grant,
             GovernedValidationContext {
+                snapshot: &snapshot,
                 parent_context: None,
                 now,
             },
@@ -266,7 +372,13 @@ fn bound_tool_invocation_rejects_mutation_before_approval_checks() {
         .binding_hash()
         .unwrap();
     let threshold_error = kernel
-        .validate_threshold_approval_set(&request, &request.capability, &intent_hash, now)
+        .validate_threshold_approval_set(
+            &snapshot,
+            &request,
+            &request.capability,
+            &intent_hash,
+            now,
+        )
         .unwrap_err();
     assert!(
         threshold_error
@@ -280,13 +392,11 @@ fn bound_tool_invocation_rejects_mutation_before_approval_checks() {
 fn threshold_approval_set_is_policy_bound_and_order_independent(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let policy_hash = sha256_hex(b"threshold-policy");
-    let policy_authority = CoreKeypair::generate();
     let approver_a = CoreKeypair::generate();
     let approver_b = CoreKeypair::generate();
     let approver_c = CoreKeypair::generate();
     let mut config = make_config();
     config.policy_hash = policy_hash.clone();
-    config.ca_public_keys.push(policy_authority.public_key());
     let mut kernel = make_kernel(config);
     let requirement = ThresholdApprovalRequirement::new(
         policy_hash.clone(),
@@ -314,12 +424,13 @@ fn threshold_approval_set_is_policy_bound_and_order_independent(
     )));
 
     let subject = CoreKeypair::generate();
-    let cap = make_capability(
-        &kernel,
-        &subject,
-        make_scope(vec![make_grant("srv-threshold", "transfer")]),
-        600,
-    );
+    let scope = make_scope(vec![make_grant("srv-threshold", "transfer")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let policy_authority = snapshot.authorities().capability();
+    let policy_pin = kernel.threshold_proposal_signing_key(&snapshot)?.id();
+    let cap = make_capability(&kernel, &subject, scope, 600);
+    assert_eq!(cap.subject, subject.public_key().id());
     let intent = GovernedTransactionIntent {
         id: "intent-threshold-1".to_string(),
         server_id: "srv-threshold".to_string(),
@@ -356,16 +467,16 @@ fn threshold_approval_set_is_policy_bound_and_order_independent(
             proposal_id: "proposal-threshold-1".to_string(),
             request_id: "request-threshold-1".to_string(),
             governed_intent_hash: intent_hash.clone(),
-            subject: cap.subject.clone(),
+            subject: subject.public_key().id(),
             authorizing_capability_digest: capability_digest,
             policy_hash,
             threshold: requirement.threshold,
             eligible_set_digest: requirement.eligible_set_digest.clone(),
             proposal_created_at,
             proposal_deadline,
-            policy_authority: policy_authority.public_key(),
+            policy_authority: policy_pin,
         },
-        &policy_authority,
+        policy_authority,
     )
     .unwrap();
     let proposal_hash = proposal.artifact_digest().unwrap();
@@ -373,8 +484,8 @@ fn threshold_approval_set_is_policy_bound_and_order_independent(
         GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: id.to_string(),
-                approver: approver.public_key(),
-                subject: cap.subject.clone(),
+                approver: approver.public_key().id(),
+                subject: subject.public_key().id(),
                 governed_intent_hash: intent_hash.clone(),
                 request_id: "request-threshold-1".to_string(),
                 threshold_proposal_hash: Some(proposal_hash.clone()),
@@ -382,7 +493,7 @@ fn threshold_approval_set_is_policy_bound_and_order_independent(
                 expires_at: proposal.body.proposal_deadline,
                 decision: GovernedApprovalDecision::Approved,
             },
-            approver,
+            &voter(approver),
         )
         .unwrap()
     };
@@ -392,27 +503,47 @@ fn threshold_approval_set_is_policy_bound_and_order_independent(
     request.governed_intent = Some(intent);
     request.approval_tokens = vec![token_b.clone(), token_a.clone()];
     request.threshold_approval_proposal = Some(proposal.clone());
-    let first_digest = request.approval_artifact_digest().unwrap();
+    let original =
+        kernel.validate_threshold_approval_set(&snapshot, &request, &cap, &intent_hash, now)?;
+    assert_eq!(original.replay.requirement(), &requirement);
+    let evidence = crate::runtime::ApprovalArtifactEvidence::Threshold {
+        retained: &original.replay,
+        expected_policy_authority: &policy_pin,
+        keys: snapshot.as_ref(),
+    };
+    assert!(request.approval_artifact_digest(None).is_err());
+    let dispatch_pin = snapshot.dispatch_id();
+    let wrong = crate::runtime::ApprovalArtifactEvidence::Threshold {
+        retained: &original.replay,
+        expected_policy_authority: &dispatch_pin,
+        keys: snapshot.as_ref(),
+    };
+    assert!(request.approval_artifact_digest(Some(&wrong)).is_err());
+    let first_digest = request.approval_artifact_digest(Some(&evidence))?;
+    assert_eq!(first_digest, Some(original.body.approval_set_hash()?));
     request.approval_tokens = vec![token_a, token_b];
-    assert_eq!(first_digest, request.approval_artifact_digest().unwrap());
+    assert_eq!(
+        first_digest,
+        request.approval_artifact_digest(Some(&evidence))?
+    );
 
     let verified = kernel
-        .validate_threshold_approval_set(&request, &cap, &intent_hash, now)
+        .validate_threshold_approval_set(&snapshot, &request, &cap, &intent_hash, now)
         .unwrap();
-    assert_eq!(verified.body.threshold, 2);
-    assert_eq!(verified.body.token_digests.len(), 2);
+    assert_eq!(verified.body.threshold(), 2);
+    assert_eq!(verified.body.token_digests().len(), 2);
 
     let mut insufficient = request.clone();
     insufficient.approval_tokens.pop();
     let error = kernel
-        .validate_threshold_approval_set(&insufficient, &cap, &intent_hash, now)
+        .validate_threshold_approval_set(&snapshot, &insufficient, &cap, &intent_hash, now)
         .unwrap_err();
     assert!(error.to_string().contains("quorum"));
 
     let mut extended_proposal = proposal.body.clone();
     extended_proposal.proposal_deadline = extended_proposal.proposal_deadline.saturating_add(1);
     let extended_proposal =
-        ThresholdApprovalProposal::sign(extended_proposal, &policy_authority).unwrap();
+        ThresholdApprovalProposal::sign(extended_proposal, policy_authority).unwrap();
     let extended_hash = extended_proposal.artifact_digest().unwrap();
     let mut extended = request;
     extended.approval_tokens = [&approver_a, &approver_b]
@@ -422,8 +553,8 @@ fn threshold_approval_set_is_policy_bound_and_order_independent(
             GovernedApprovalToken::sign(
                 GovernedApprovalTokenBody {
                     id: format!("extended-token-{index}"),
-                    approver: approver.public_key(),
-                    subject: cap.subject.clone(),
+                    approver: approver.public_key().id(),
+                    subject: subject.public_key().id(),
                     governed_intent_hash: intent_hash.clone(),
                     request_id: "request-threshold-1".to_string(),
                     threshold_proposal_hash: Some(extended_hash.clone()),
@@ -431,14 +562,14 @@ fn threshold_approval_set_is_policy_bound_and_order_independent(
                     expires_at: extended_proposal.body.proposal_deadline,
                     decision: GovernedApprovalDecision::Approved,
                 },
-                approver,
+                &voter(approver),
             )
             .unwrap()
         })
         .collect();
     extended.threshold_approval_proposal = Some(extended_proposal);
     let error = kernel
-        .validate_threshold_approval_set(&extended, &cap, &intent_hash, now)
+        .validate_threshold_approval_set(&snapshot, &extended, &cap, &intent_hash, now)
         .unwrap_err();
     assert!(error.to_string().contains("active policy"));
     Ok(())
@@ -451,7 +582,8 @@ fn threshold_approval_set_is_policy_bound_and_order_independent(
 #[test]
 fn hitl_resume_approved_executes() {
     let store = InMemoryApprovalStore::new();
-    let request = hitl_make_request();
+    let subject = CoreKeypair::generate();
+    let request = hitl_request_for(&subject);
     let hash = compute_parameter_hash(
         &request.server_id,
         &request.tool_name,
@@ -460,7 +592,6 @@ fn hitl_resume_approved_executes() {
     );
 
     let approver = CoreKeypair::generate();
-    let subject = CoreKeypair::generate();
     let approval = ApprovalRequest {
         approval_id: "ap-approve-1".into(),
         policy_id: "policy-hitl".into(),
@@ -519,7 +650,8 @@ fn hitl_resume_approved_executes() {
 #[test]
 fn hitl_resume_denied_records_denial() {
     let store = InMemoryApprovalStore::new();
-    let request = hitl_make_request();
+    let subject = CoreKeypair::generate();
+    let request = hitl_request_for(&subject);
     let hash = compute_parameter_hash(
         &request.server_id,
         &request.tool_name,
@@ -528,7 +660,6 @@ fn hitl_resume_denied_records_denial() {
     );
 
     let approver = CoreKeypair::generate();
-    let subject = CoreKeypair::generate();
     let approval = ApprovalRequest {
         approval_id: "ap-deny-1".into(),
         policy_id: "policy-hitl".into(),
@@ -587,7 +718,8 @@ fn hitl_resume_denied_records_denial() {
 #[test]
 fn hitl_replay_of_consumed_token_rejected() {
     let store = InMemoryApprovalStore::new();
-    let request = hitl_make_request();
+    let subject = CoreKeypair::generate();
+    let request = hitl_request_for(&subject);
     let hash = compute_parameter_hash(
         &request.server_id,
         &request.tool_name,
@@ -595,7 +727,6 @@ fn hitl_replay_of_consumed_token_rejected() {
         request.governed_intent.as_ref(),
     );
     let approver = CoreKeypair::generate();
-    let subject = CoreKeypair::generate();
     let approval = ApprovalRequest {
         approval_id: "ap-replay-1".into(),
         policy_id: "policy-hitl".into(),
@@ -680,7 +811,8 @@ fn hitl_replay_of_consumed_token_rejected() {
 #[test]
 fn hitl_batch_respond_applies_multiple_decisions() {
     let store = InMemoryApprovalStore::new();
-    let request = hitl_make_request();
+    let subject = CoreKeypair::generate();
+    let request = hitl_request_for(&subject);
     let hash = compute_parameter_hash(
         &request.server_id,
         &request.tool_name,
@@ -689,7 +821,6 @@ fn hitl_batch_respond_applies_multiple_decisions() {
     );
 
     let approver = CoreKeypair::generate();
-    let subject = CoreKeypair::generate();
     let ids = ["ap-batch-1", "ap-batch-2", "ap-batch-3"];
     for id in &ids {
         let approval = ApprovalRequest {
@@ -770,8 +901,8 @@ fn hitl_token_verification_rejects_expired_tokens() {
     let subject = CoreKeypair::generate();
     let body = GovernedApprovalTokenBody {
         id: "expired".into(),
-        approver: approver.public_key(),
-        subject: subject.public_key(),
+        approver: approver.public_key().id(),
+        subject: subject.public_key().id(),
         governed_intent_hash: "h".into(),
         request_id: "a".into(),
         threshold_proposal_hash: None,
@@ -779,11 +910,11 @@ fn hitl_token_verification_rejects_expired_tokens() {
         expires_at: 20, // in the past relative to now=100
         decision: GovernedApprovalDecision::Approved,
     };
-    let token = GovernedApprovalToken::sign(body, &approver).unwrap();
+    let token = GovernedApprovalToken::sign(body, &voter(&approver)).unwrap();
     let req = ApprovalRequest {
         approval_id: "a".into(),
         policy_id: "p".into(),
-        subject_id: "s".into(),
+        subject_id: subject.public_key().id().to_hex(),
         capability_id: "c".into(),
         subject_public_key: Some(subject.public_key()),
         tool_server: "srv".into(),
@@ -826,8 +957,8 @@ fn governed_approval_token_binds_every_authorization_field_and_time_window(
     let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "governed-token-binding".to_string(),
-            approver: approver.public_key(),
-            subject: subject.public_key(),
+            approver: approver.public_key().id(),
+            subject: subject.public_key().id(),
             governed_intent_hash: "intent-hash".to_string(),
             request_id: "request-1".to_string(),
             threshold_proposal_hash: None,
@@ -835,10 +966,12 @@ fn governed_approval_token_binds_every_authorization_field_and_time_window(
             expires_at: 2_000,
             decision: GovernedApprovalDecision::Approved,
         },
-        &approver,
+        &voter(&approver),
     )?;
 
-    assert!(token.verify_integrity_embedded_key_at(1_500)?);
+    let pin = approver.public_key().id();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, approver.public_key())])?;
+    assert!(token.verify_signature_at(&pin, 1_500, &keys)?);
 
     for mutation in [
         Mutation::RequestId,
@@ -855,26 +988,33 @@ fn governed_approval_token_binds_every_authorization_field_and_time_window(
             Mutation::IntentHash => {
                 mutated.governed_intent_hash = "different-intent-hash".to_string();
             }
-            Mutation::Subject => mutated.subject = CoreKeypair::generate().public_key(),
-            Mutation::Approver => mutated.approver = CoreKeypair::generate().public_key(),
+            Mutation::Subject => mutated.subject = CoreKeypair::generate().public_key().id(),
+            Mutation::Approver => mutated.approver = CoreKeypair::generate().public_key().id(),
             Mutation::Decision => mutated.decision = GovernedApprovalDecision::Denied,
             Mutation::IssuedAt => mutated.issued_at = 999,
             Mutation::ExpiresAt => mutated.expires_at = 2_001,
         }
-        assert!(
-            matches!(mutated.verify_integrity_embedded_key_at(1_500), Ok(false)),
-            "{mutation:?} mutation must invalidate the signature"
-        );
+        let result = mutated.verify_signature_at(&pin, 1_500, &keys);
+        match mutation {
+            Mutation::Approver => assert!(matches!(
+                result,
+                Err(chio_core_types::Error::SignerKeyMismatch)
+            )),
+            _ => assert!(
+                matches!(result, Ok(false)),
+                "{mutation:?} mutation must invalidate the signature"
+            ),
+        }
     }
 
-    let not_yet_valid = token.verify_integrity_embedded_key_at(999);
+    let not_yet_valid = token.verify_signature_at(&pin, 999, &keys);
     assert!(
         not_yet_valid
             .as_ref()
             .is_err_and(|error| error.to_string().contains("not yet valid")),
         "unexpected not-yet-valid result: {not_yet_valid:?}"
     );
-    let expired = token.verify_integrity_embedded_key_at(2_000);
+    let expired = token.verify_signature_at(&pin, 2_000, &keys);
     assert!(
         expired
             .as_ref()
@@ -885,29 +1025,221 @@ fn governed_approval_token_binds_every_authorization_field_and_time_window(
     Ok(())
 }
 
+// Only these two controls can create the input to the public evaluation wrapper.
+// Neither the caller nor a presented vote can choose the owner or the authority.
+mod singular_refusal {
+    use super::*;
+    use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+    use crate::kernel::evaluation::OriginalEvaluationAuthority;
+    use chio_kernel_core::VerifiedCapability;
+
+    pub(in crate::kernel) struct SingularRefusal<'a> {
+        owner: &'a ChioKernel,
+        snapshot: &'a StdArc<KernelAuthoritySnapshot>,
+        request: &'a ToolCallRequest,
+        admitted: VerifiedCapability,
+    }
+
+    impl<'a> SingularRefusal<'a> {
+        pub(in crate::kernel) fn into_parts(
+            self,
+        ) -> (
+            &'a ChioKernel,
+            &'a StdArc<KernelAuthoritySnapshot>,
+            &'a ToolCallRequest,
+        ) {
+            assert!(self
+                .admitted
+                .matches_verified_token_body(&self.request.capability));
+            (self.owner, self.snapshot, self.request)
+        }
+    }
+
+    pub(super) enum Case {
+        Unbound,
+        ReceiptSigner,
+    }
+
+    fn verify_original(
+        fixture: &BoundInvocation,
+    ) -> Result<VerifiedCapability, Box<dyn std::error::Error>> {
+        let BoundInvocation {
+            kernel,
+            grant,
+            request,
+            now,
+            snapshot,
+            subject,
+            approver,
+        } = fixture;
+        // The scope and full keys were chosen before capability issuance.
+        // Check ownership once. Only the retained snapshot crosses evaluation.
+        assert!(StdArc::ptr_eq(snapshot, &kernel.authority_snapshot()));
+        let issuer = snapshot
+            .authorities()
+            .key_id(AuthorityRole::Capability)
+            .ok_or("missing Capability slot")?;
+        let policy = make_scope(vec![grant.clone()]);
+        assert_eq!(
+            snapshot.trusted_scope_hash(&issuer),
+            Some(scope_hash(&policy)?)
+        );
+        let keys = DisjointRoleKeys::from_pins(
+            snapshot
+                .authorities()
+                .slot_keys()
+                .map(|(role, key)| (role, key.clone()))
+                .chain([
+                    (AuthorityRole::Subject, subject.clone()),
+                    (AuthorityRole::Subject, approver.public_key()),
+                ]),
+        )?;
+        let admitted = kernel.verify_capability_full_pre_admit(
+            snapshot,
+            &request.capability,
+            None,
+            kernel.read_authority_time()?.as_secs(),
+        )?;
+        assert_eq!(admitted.issuer(), issuer);
+        assert_eq!(admitted.subject(), subject.id());
+        crate::request_matching::check_subject_binding(&request.capability, &request.agent_id)?;
+        crate::request_matching::check_time_bounds(&request.capability, admitted.evaluated_at())?;
+        let matching = crate::request_matching::resolve_required_matching_grants(
+            &request.capability,
+            &request.tool_name,
+            &request.server_id,
+            &request.arguments,
+            request.model_metadata.as_ref(),
+        )?;
+        assert!(matches!(matching.as_slice(), [only] if only.index == 0));
+        assert!(admitted.matches_verified_token_body(&request.capability));
+        assert_eq!(scope_hash(admitted.scope())?, scope_hash(&policy)?);
+        assert!(request
+            .approval_token
+            .as_ref()
+            .ok_or("missing original vote")?
+            .verify_signature_at(&approver.public_key().id(), *now, &keys)?);
+        assert!(kernel
+            .validate_governed_approval_for_dispatch_non_consuming(
+                snapshot,
+                request,
+                &request.capability,
+                *now,
+            )?
+            .is_some());
+        Ok(admitted)
+    }
+
+    fn configure(
+        case: Case,
+    ) -> Result<(KernelConfig, Option<CoreKeypair>), Box<dyn std::error::Error>> {
+        let mut config = make_config();
+        let receipt = match case {
+            Case::Unbound => None,
+            Case::ReceiptSigner => {
+                let receipt = CoreKeypair::generate();
+                let fresh = |role| RoleSigner::new(role, StdArc::new(CoreKeypair::generate()));
+                config.authorities = StdArc::new(KernelAuthorities::new(
+                    KernelAuthoritiesSpec {
+                        receipt: RoleSigner::new(
+                            AuthorityRole::Receipt,
+                            StdArc::new(receipt.clone()),
+                        ),
+                        dispatch: fresh(AuthorityRole::Dispatch),
+                        capability: fresh(AuthorityRole::Capability),
+                        checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+                        finding_pool: None,
+                        exempt_dsse: None,
+                    },
+                    AuthorityProfile::Checkpointing,
+                )?);
+                Some(receipt)
+            }
+        };
+        Ok((config, receipt))
+    }
+
+    pub(super) fn evaluate(case: Case) -> Result<ToolCallResponse, Box<dyn std::error::Error>> {
+        let (config, receipt) = configure(case)?;
+        let mut fixture = bound_invocation_with_config(config);
+        let invocations = StdArc::new(AtomicU64::new(0));
+        fixture.kernel.register_tool_server(Box::new(
+            super::super::dispatch_credentials::CountingDispatchServer {
+                id: fixture.grant.server_id.clone(),
+                tool: fixture.grant.tool_name.clone(),
+                invocations: invocations.clone(),
+            },
+        ));
+        let admitted = verify_original(&fixture)?;
+
+        // Keep the original request intact and change only the approval under test.
+        let mut request = fixture.request.clone();
+        let intent = request
+            .governed_intent
+            .as_mut()
+            .ok_or("missing fixture intent")?;
+        let (signer, expected) = if let Some(ref receipt) = receipt {
+            assert_eq!(
+                fixture
+                    .snapshot
+                    .authorities()
+                    .key_id(AuthorityRole::Receipt),
+                Some(receipt.public_key().id())
+            );
+            fixture
+                .kernel
+                .set_governed_approval_policy("test-tenant".into(), Vec::new())?;
+            (receipt, "approval signer is not in configured roster")
+        } else {
+            intent.body = GovernedTransactionIntentBody::ToolInvocation;
+            (&fixture.approver, "bound tool invocation is required")
+        };
+        let vote = bound_vote(
+            signer,
+            &fixture.subject,
+            intent,
+            &request.request_id,
+            fixture.now,
+        );
+        // This isolated signature check never registers Receipt as an approver.
+        let verification =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Subject, signer.public_key())])?;
+        assert!(vote.verify_signature_at(&signer.public_key().id(), fixture.now, &verification)?);
+        request.approval_token = Some(vote);
+        assert_eq!(
+            canonical_json_bytes(&request.capability)?,
+            canonical_json_bytes(&fixture.request.capability)?,
+        );
+        let error = fixture
+            .kernel
+            .validate_governed_approval_for_dispatch_non_consuming(
+                &fixture.snapshot,
+                &request,
+                &request.capability,
+                fixture.now,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+        let original =
+            OriginalEvaluationAuthority::for_test_local_singular_refusal(SingularRefusal {
+                owner: &fixture.kernel,
+                snapshot: &fixture.snapshot,
+                request: &request,
+                admitted,
+            });
+        let result = fixture
+            .kernel
+            .evaluate_tool_call_blocking(original, &request)?;
+        assert_eq!(invocations.load(Ordering::SeqCst), 0);
+        Ok(result)
+    }
+}
+
+pub(in crate::kernel) use singular_refusal::SingularRefusal;
+
 #[test]
 fn ap23_unbound_tool_approval_denies_before_dispatch() -> Result<(), Box<dyn std::error::Error>> {
-    let (mut kernel, _, mut request, _) = bound_tool_invocation_fixture();
-    let invocations = std::sync::Arc::new(AtomicU64::new(0));
-    kernel.register_tool_server(Box::new(
-        super::dispatch_credentials::CountingDispatchServer {
-            id: request.server_id.clone(),
-            tool: request.tool_name.clone(),
-            invocations: invocations.clone(),
-        },
-    ));
-    let intent = request
-        .governed_intent
-        .as_mut()
-        .ok_or("missing fixture intent")?;
-    intent.body = GovernedTransactionIntentBody::ToolInvocation;
-    request.approval_token = Some(make_governed_approval_token(
-        &kernel.config.keypair,
-        &request.capability.subject,
-        intent,
-        &request.request_id,
-    ));
-    let result = kernel.evaluate_tool_call_blocking(&request)?;
+    let result = singular_refusal::evaluate(singular_refusal::Case::Unbound)?;
     assert_eq!(result.verdict, Verdict::Deny);
     assert!(
         result
@@ -917,24 +1249,13 @@ fn ap23_unbound_tool_approval_denies_before_dispatch() -> Result<(), Box<dyn std
         "{:?}",
         result.reason
     );
-    assert_eq!(invocations.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
 #[test]
 fn ap23_receipt_signer_has_no_implicit_approval_authority() -> Result<(), Box<dyn std::error::Error>>
 {
-    let (mut kernel, _, request, _) = bound_tool_invocation_fixture();
-    let invocations = std::sync::Arc::new(AtomicU64::new(0));
-    kernel.register_tool_server(Box::new(
-        super::dispatch_credentials::CountingDispatchServer {
-            id: request.server_id.clone(),
-            tool: request.tool_name.clone(),
-            invocations: invocations.clone(),
-        },
-    ));
-    kernel.set_governed_approval_policy("test-tenant".into(), Vec::new())?;
-    let result = kernel.evaluate_tool_call_blocking(&request)?;
+    let result = singular_refusal::evaluate(singular_refusal::Case::ReceiptSigner)?;
     assert_eq!(result.verdict, Verdict::Deny);
     assert!(
         result
@@ -944,7 +1265,6 @@ fn ap23_receipt_signer_has_no_implicit_approval_authority() -> Result<(), Box<dy
         "{:?}",
         result.reason
     );
-    assert_eq!(invocations.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
@@ -956,12 +1276,17 @@ fn ap23_roster_rejects_duplicate_and_weak_principals() -> Result<(), Box<dyn std
     assert!(
         matches!(duplicate, Err(KernelError::GovernedTransactionDenied(ref reason)) if reason == "approval roster contains duplicate principals")
     );
-    let weak = chio_core::PublicKey::from_hex(
-        "0100000000000000000000000000000000000000000000000000000000000000",
-    )?;
-    let invalid = kernel.set_governed_approval_policy("tenant".into(), vec![weak]);
-    assert!(
-        matches!(invalid, Err(KernelError::GovernedTransactionDenied(ref reason)) if reason == "approval roster contains a weak signing key")
-    );
+    // The retired weak Ed25519 identity cannot become a typed roster entry.
+    let weak = "0100000000000000000000000000000000000000000000000000000000000000";
+    assert!(matches!(
+        PublicKey::from_text(weak),
+        Err(chio_core_types::Error::InvalidPublicKey(_))
+    ));
+    let mut raw = [0_u8; 32];
+    raw[0] = 1;
+    assert!(matches!(
+        PublicKey::from_bytes(&raw),
+        Err(chio_core_types::Error::InvalidPublicKey(_))
+    ));
     Ok(())
 }

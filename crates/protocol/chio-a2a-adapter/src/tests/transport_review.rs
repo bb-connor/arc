@@ -12,7 +12,8 @@ fn default_request_auth() -> A2aResolvedRequestAuth {
 #[test]
 fn config_debug_output_redacts_credentials_and_private_keys() {
     let materials = generate_mtls_test_materials();
-    let config = A2aAdapterConfig::new("https://agent.example", "public-key-hex")
+    let signer = Keypair::generate().public_key().id();
+    let config = A2aAdapterConfig::new("https://agent.example", signer)
         .with_bearer_token("bearer-secret-value")
         .with_api_key_header("X-Api-Key", "header-secret-value")
         .with_api_key_query_param("api_key", "query-secret-value")

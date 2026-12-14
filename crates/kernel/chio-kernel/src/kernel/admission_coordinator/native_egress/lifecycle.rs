@@ -53,6 +53,7 @@ impl CapturedLifecycle {
     /// `stage` names the refusing check for the private host log only.
     pub(super) fn finish(
         self,
+        snapshot: &KernelAuthoritySnapshot,
         kernel: &ChioKernel,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
@@ -78,6 +79,7 @@ impl CapturedLifecycle {
             request,
             self.context.security_invocation_context.as_ref(),
             None,
+            snapshot,
         )?;
         kernel.check_revocation(&request.capability)?;
         if kernel.is_emergency_stopped() {
@@ -156,7 +158,8 @@ impl CapturedLifecycle {
             })?
             .ok_or_else(|| invalid("native caller handoff lost committed release custody"))?;
             drop(_guard);
-            let restored = kernel.restore_caller_return_context(admission, &frame, now)?;
+            let restored =
+                kernel.restore_caller_return_context(snapshot, admission, &frame, now)?;
             // No local execution or release owner is published to the caller.
             // Only authenticated original delivery may consume durable custody.
             return Ok((restored, None));
@@ -184,6 +187,8 @@ impl ChioKernel {
     /// or return successfully without an original, privately created owner.
     pub(crate) fn freeze_and_commit_evaluation_dispatch<'kernel>(
         &'kernel self,
+        snapshot: &KernelAuthoritySnapshot,
+        admitted: &VerifiedCapability,
         admission: &mut DurableToolAdmission,
         budget: &mut PreExecutionBudgetMutation,
         credentials: &mut DispatchCredentialReservation<'kernel>,
@@ -201,6 +206,8 @@ impl ChioKernel {
         {
             return self
                 .freeze_and_commit_durable_dispatch(
+                    snapshot,
+                    admitted,
                     admission,
                     &input.request.capability,
                     budget,
@@ -220,6 +227,8 @@ impl ChioKernel {
         let metadata = input.extra_receipt_metadata.clone();
         let mut authority = NativeSecurityDispatchCaptureAuthority {
             kernel: self,
+            snapshot,
+            admitted,
             request,
             context: security_context,
             admission,
@@ -253,7 +262,27 @@ impl ChioKernel {
             let mut stage = NativeDispatchFault::HandoffEntry;
             let handoff =
                 crate::kernel::security_dispatch::callback("native lifecycle handoff", || {
-                    captured.finish(self, authority.admission, request, &mut stage)
+                    let deadline = captured.valid_until_unix_ms;
+                    let owner = captured.finish(
+                        snapshot,
+                        self,
+                        authority.admission,
+                        request,
+                        &mut stage,
+                    )?;
+                    // The hook, physical readback and caller restoration may all
+                    // outlast the original selection. No mutation lock is held.
+                    self.require_fresh_return_authority(
+                        snapshot,
+                        admitted,
+                        authority.admission,
+                        request,
+                    )?;
+                    if self.durable_runtime()?.refresh_trusted_time(0)? >= deadline {
+                        stage = NativeDispatchFault::HandoffDeadlineAfterReadback;
+                        return Err(invalid("native lifecycle expired before handoff"));
+                    }
+                    Ok(owner)
                 });
             fault = Some(stage);
             handoff

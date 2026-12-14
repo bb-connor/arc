@@ -23,11 +23,13 @@ fn gate_captures(kernel: &mut ChioKernel, calls: &Arc<RailCalls>) -> Arc<Gate> {
 fn start_operation_a(
     kernel: Arc<ChioKernel>,
     request: &ToolCallRequest,
+    origin: Arc<PaymentOrigin>,
 ) -> mpsc::Receiver<Outcome> {
     let request = request.clone();
     run_operation_a(move || {
+        let original = origin.paid_evaluation(&kernel, &request)?;
         kernel
-            .evaluate_tool_call_blocking(&request)
+            .evaluate_tool_call_blocking(original, &request)
             .map(|response| (response.verdict, response.receipt.id))
     })
 }
@@ -65,13 +67,41 @@ fn is_fenced(error: &KernelError) -> bool {
 
 #[test]
 fn parked_capture_defers_a_live_duplicate_and_a_concurrent_tick() -> TestResult {
-    let (mut kernel, request, store, invocations, calls) =
-        payment_fixture("external-call-lock-duplicate", false);
-    isolated_fence(&mut kernel, &store, "duplicate")?;
+    let RetainedRail {
+        mut kernel,
+        request,
+        store,
+        invocations,
+        calls,
+        origin,
+    } = retained_rail("external-call-lock-duplicate", false)?;
+    isolated_fence(&mut kernel, &store, "duplicate", &origin)?;
     let gate = gate_captures(&mut kernel, &calls);
     let _open = OpenOnDrop(gate.clone());
     let kernel = Arc::new(kernel);
-    let finished = start_operation_a(kernel.clone(), &request);
+    let origin = Arc::new(origin);
+    let _verified = origin.enroll_paid(&kernel, &request)?;
+    let replay_original = origin.paid_evaluation(&kernel, &request)?;
+
+    // The duplicate must already hold its own borrowed selection when A starts.
+    // An early return drops the trigger sender, cancelling the parked worker.
+    let duplicate = kernel.clone();
+    let duplicate_request = request.clone();
+    let duplicate_origin = origin.clone();
+    let (ready, prepared) = mpsc::channel();
+    let (trigger, start) = mpsc::channel();
+    let duplicate_result = run_operation_a(move || -> Result<_, String> {
+        let original = duplicate_origin
+            .paid_evaluation(&duplicate, &duplicate_request)
+            .map_err(|error| error.to_string())?;
+        ready.send(()).map_err(|error| error.to_string())?;
+        start
+            .recv_timeout(PARK_BOUND)
+            .map_err(|error| error.to_string())?;
+        Ok(duplicate.evaluate_tool_call_blocking(original, &duplicate_request))
+    });
+    prepared.recv_timeout(SETTLE_BOUND)?;
+    let finished = start_operation_a(kernel.clone(), &request, origin.clone());
     wait_for_entry(&gate, &finished)?;
     let parked = store.operation();
     let operation_id = parked.binding().operation_id().as_str().to_owned();
@@ -84,9 +114,9 @@ fn parked_capture_defers_a_live_duplicate_and_a_concurrent_tick() -> TestResult 
             .map_err(|error| error.to_string()))??,
         0
     );
-    let duplicate = kernel.clone();
-    let duplicate_request = request.clone();
-    let refusal = concurrently(move || duplicate.evaluate_tool_call_blocking(&duplicate_request))?
+    trigger.send(())?;
+    let refusal = duplicate_result
+        .recv_timeout(SETTLE_BOUND)??
         .expect_err("the live finalization owns its terminal receipt");
     assert_eq!(
         refusal.to_string(),
@@ -107,7 +137,7 @@ fn parked_capture_defers_a_live_duplicate_and_a_concurrent_tick() -> TestResult 
     );
     assert_eq!(captures(&calls)?, [(operation_id.clone(), 10)]);
     assert_eq!(kernel.reconcile_recoverable_admissions_batch(256)?, 0);
-    let replay = kernel.evaluate_tool_call_blocking(&request)?;
+    let replay = kernel.evaluate_tool_call_blocking(replay_original, &request)?;
     assert_eq!(replay.receipt.id, receipt_id);
     assert_eq!(captures(&calls)?, [(operation_id, 10)]);
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
@@ -116,13 +146,20 @@ fn parked_capture_defers_a_live_duplicate_and_a_concurrent_tick() -> TestResult 
 
 #[test]
 fn capture_outliving_its_claim_fails_closed_and_the_next_tick_completes() -> TestResult {
-    let (mut kernel, request, store, invocations, calls) =
-        payment_fixture("external-call-lock-expiry", false);
-    isolated_fence(&mut kernel, &store, "expiry")?;
+    let RetainedRail {
+        mut kernel,
+        request,
+        store,
+        invocations,
+        calls,
+        origin,
+    } = retained_rail("external-call-lock-expiry", false)?;
+    isolated_fence(&mut kernel, &store, "expiry", &origin)?;
     let gate = gate_captures(&mut kernel, &calls);
     let _open = OpenOnDrop(gate.clone());
     let kernel = Arc::new(kernel);
-    let finished = start_operation_a(kernel.clone(), &request);
+    let _verified = origin.enroll_paid(&kernel, &request)?;
+    let finished = start_operation_a(kernel.clone(), &request, Arc::new(origin));
     wait_for_entry(&gate, &finished)?;
     let parked = store.operation();
     let operation_id = parked.binding().operation_id().as_str().to_owned();
@@ -182,12 +219,19 @@ fn capture_outliving_its_claim_fails_closed_and_the_next_tick_completes() -> Tes
 
 #[test]
 fn capture_across_owner_rotation_is_fenced_without_recording() -> TestResult {
-    let (mut kernel, request, store, _, calls) =
-        payment_fixture("external-call-lock-rotation", false);
-    let fence = isolated_fence(&mut kernel, &store, "rotation")?;
+    let RetainedRail {
+        mut kernel,
+        request,
+        store,
+        invocations: _,
+        calls,
+        origin,
+    } = retained_rail("external-call-lock-rotation", false)?;
+    let fence = isolated_fence(&mut kernel, &store, "rotation", &origin)?;
     let gate = gate_captures(&mut kernel, &calls);
     let _open = OpenOnDrop(gate.clone());
-    let finished = start_operation_a(Arc::new(kernel), &request);
+    let _verified = origin.enroll_paid(&kernel, &request)?;
+    let finished = start_operation_a(Arc::new(kernel), &request, Arc::new(origin));
     wait_for_entry(&gate, &finished)?;
     let parked = store.operation();
     let operation_id = parked.binding().operation_id().as_str().to_owned();
@@ -210,9 +254,15 @@ fn capture_across_owner_rotation_is_fenced_without_recording() -> TestResult {
 
 #[test]
 fn release_across_owner_rotation_is_fenced_without_recording() -> TestResult {
-    let (mut kernel, request, store, invocations, calls) =
-        payment_fixture("external-call-lock-release-rotation", false);
-    let fence = isolated_fence(&mut kernel, &store, "release-rotation")?;
+    let RetainedRail {
+        mut kernel,
+        request,
+        store,
+        invocations,
+        calls,
+        origin,
+    } = retained_rail("external-call-lock-release-rotation", false)?;
+    let fence = isolated_fence(&mut kernel, &store, "release-rotation", &origin)?;
     let gate = Arc::new(Gate::default());
     let _open = OpenOnDrop(gate.clone());
     kernel.set_payment_adapter(Box::new(GatedRail {
@@ -223,7 +273,8 @@ fn release_across_owner_rotation_is_fenced_without_recording() -> TestResult {
         gate: gate.clone(),
         gated: GatedCall::Release,
     }));
-    authorize_without_dispatch(&kernel, &request)?;
+    let verified = origin.enroll_paid(&kernel, &request)?;
+    authorize_without_dispatch(&kernel, &request, (&origin.snapshot, &verified))?;
     let operation = store.operation();
     let operation_id = operation.binding().operation_id().as_str().to_owned();
     let compensated = operation.clone();
@@ -233,7 +284,7 @@ fn release_across_owner_rotation_is_fenced_without_recording() -> TestResult {
             serde_json::json!({"authority": "external-call-lock"}),
             current_unix_timestamp_ms(),
             None,
-            compensation_response(),
+            compensation_response((&origin.snapshot, &verified), &request, None),
         )
     });
     wait_for_entry(&gate, &finished)?;

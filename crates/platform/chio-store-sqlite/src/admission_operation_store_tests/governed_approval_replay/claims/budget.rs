@@ -48,9 +48,13 @@ fn real_budget_authorization_checks_new_authority_but_acknowledges_expired_histo
     for already_authorized in [false, true] {
         let fixture = fixture();
         let binding = install(&fixture)?;
-        let (operation, lease, mut credential) = setup(&fixture, "real-budget-authorization")?;
         let expires = now_ms() / 1000 + 60;
-        credential.expires_at_unix_secs = expires;
+        let (operation, lease, credential) = setup_with_expiry(
+            &fixture,
+            "real-budget-authorization",
+            GovernedApprovalClaimPhase::Dispatch,
+            expires,
+        )?;
         let intent = candidate(&operation, &binding, "claim", credential)?;
         let (operation, _) =
             fixture
@@ -105,9 +109,13 @@ fn real_capture_checks_new_authority_but_acknowledges_expired_dispatch_history(
     for already_captured in [false, true] {
         let fixture = fixture();
         let binding = install(&fixture)?;
-        let (operation, lease, mut credential) = setup(&fixture, "real-budget-capture")?;
         let expires = now_ms() / 1000 + 60;
-        credential.expires_at_unix_secs = expires;
+        let (operation, lease, credential) = setup_with_expiry(
+            &fixture,
+            "real-budget-capture",
+            GovernedApprovalClaimPhase::Dispatch,
+            expires,
+        )?;
         let intent = candidate(&operation, &binding, "claim", credential)?;
         let (operation, _) =
             fixture

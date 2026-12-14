@@ -10,8 +10,7 @@ use crate::listing::GenericTrustAdmissionClass;
 use crate::open_admission::FederatedStakeRequirement;
 use crate::quorum::FederationAntiEclipsePolicy;
 use crate::reputation::{
-    FederatedReputationClearingContinuity, FederatedReputationInputKind,
-    FederatedReputationInputReference, FederatedSybilControl,
+    FederatedReputationInputKind, FederatedReputationInputReference, FederatedSybilControl,
 };
 
 pub(crate) fn validate_federation_artifact_reference(
@@ -24,112 +23,117 @@ pub(crate) fn validate_federation_artifact_reference(
     validate_hex_digest(&reference.sha256, field)
 }
 
-pub(crate) fn validate_federation_scope(
-    scope: &FederationTrustScope,
-) -> Result<(), FederationContractError> {
-    ensure_non_empty(&scope.namespace, "federation_scope.namespace")?;
-    ensure_non_empty(
-        &scope.subject_operator_id,
-        "federation_scope.subject_operator_id",
-    )?;
-    if scope.allowed_actor_kinds.is_empty() {
-        return Err(FederationContractError::MissingField(
+impl FederationTrustScope {
+    /// Check required scope fields and uniqueness of the declared classes.
+    pub fn validate(&self) -> Result<(), FederationContractError> {
+        ensure_non_empty(&self.namespace, "federation_scope.namespace")?;
+        ensure_non_empty(
+            &self.subject_operator_id,
+            "federation_scope.subject_operator_id",
+        )?;
+        if self.allowed_actor_kinds.is_empty() {
+            return Err(FederationContractError::MissingField(
+                "federation_scope.allowed_actor_kinds",
+            ));
+        }
+        if self.allowed_admission_classes.is_empty() {
+            return Err(FederationContractError::MissingField(
+                "federation_scope.allowed_admission_classes",
+            ));
+        }
+        ensure_unique_copy_values(
+            &self.allowed_actor_kinds,
             "federation_scope.allowed_actor_kinds",
-        ));
-    }
-    if scope.allowed_admission_classes.is_empty() {
-        return Err(FederationContractError::MissingField(
+        )?;
+        ensure_unique_copy_values(
+            &self.allowed_admission_classes,
             "federation_scope.allowed_admission_classes",
-        ));
+        )?;
+        if let Some(policy_reference) = self.policy_reference.as_deref() {
+            ensure_non_empty(policy_reference, "federation_scope.policy_reference")?;
+        }
+        Ok(())
     }
-    ensure_unique_copy_values(
-        &scope.allowed_actor_kinds,
-        "federation_scope.allowed_actor_kinds",
-    )?;
-    ensure_unique_copy_values(
-        &scope.allowed_admission_classes,
-        "federation_scope.allowed_admission_classes",
-    )?;
-    if let Some(policy_reference) = scope.policy_reference.as_deref() {
-        ensure_non_empty(policy_reference, "federation_scope.policy_reference")?;
-    }
-    Ok(())
 }
 
-pub(crate) fn validate_delegation_control(
-    control: &FederationDelegationControl,
-) -> Result<(), FederationContractError> {
-    ensure_non_empty(
-        &control.delegator_operator_id,
-        "federation_delegation.delegator_operator_id",
-    )?;
-    ensure_non_empty(
-        &control.delegate_operator_id,
-        "federation_delegation.delegate_operator_id",
-    )?;
-    if control.delegator_operator_id == control.delegate_operator_id {
-        return Err(FederationContractError::InvalidExchange(
-            "delegator and delegate operators must differ".to_string(),
-        ));
+impl FederationDelegationControl {
+    /// Check declared delegation constraints. A chain requires separate verification.
+    pub fn validate(&self) -> Result<(), FederationContractError> {
+        ensure_non_empty(
+            &self.delegator_operator_id,
+            "federation_delegation.delegator_operator_id",
+        )?;
+        ensure_non_empty(
+            &self.delegate_operator_id,
+            "federation_delegation.delegate_operator_id",
+        )?;
+        if self.delegator_operator_id == self.delegate_operator_id {
+            return Err(FederationContractError::InvalidExchange(
+                "delegator and delegate operators must differ".to_string(),
+            ));
+        }
+        if self.max_hops == 0 {
+            return Err(FederationContractError::InvalidExchange(
+                "delegation max_hops must be non-zero".to_string(),
+            ));
+        }
+        if !self.attenuation_required {
+            return Err(FederationContractError::InvalidExchange(
+                "federation delegation must require attenuation".to_string(),
+            ));
+        }
+        if !self.visibility_only_until_local_activation {
+            return Err(FederationContractError::InvalidExchange(
+                "federation delegation must remain visibility-only until local activation"
+                    .to_string(),
+            ));
+        }
+        Ok(())
     }
-    if control.max_hops == 0 {
-        return Err(FederationContractError::InvalidExchange(
-            "delegation max_hops must be non-zero".to_string(),
-        ));
-    }
-    if !control.attenuation_required {
-        return Err(FederationContractError::InvalidExchange(
-            "federation delegation must require attenuation".to_string(),
-        ));
-    }
-    if !control.visibility_only_until_local_activation {
-        return Err(FederationContractError::InvalidExchange(
-            "federation delegation must remain visibility-only until local activation".to_string(),
-        ));
-    }
-    Ok(())
 }
 
-pub(crate) fn validate_import_control(
-    control: &FederationImportControl,
-) -> Result<(), FederationContractError> {
-    if !control.explicit_local_activation_required {
-        return Err(FederationContractError::InvalidExchange(
-            "federation imports must require explicit local activation".to_string(),
-        ));
+impl FederationImportControl {
+    /// Require explicit local review and activation before importing trust.
+    pub fn validate(&self) -> Result<(), FederationContractError> {
+        if !self.explicit_local_activation_required {
+            return Err(FederationContractError::InvalidExchange(
+                "federation imports must require explicit local activation".to_string(),
+            ));
+        }
+        if !self.manual_review_required {
+            return Err(FederationContractError::InvalidExchange(
+                "federation imports must require manual review".to_string(),
+            ));
+        }
+        if !self.reject_stale_inputs {
+            return Err(FederationContractError::InvalidExchange(
+                "federation imports must reject stale inputs".to_string(),
+            ));
+        }
+        if !self.allow_visibility_without_runtime_trust {
+            return Err(FederationContractError::InvalidExchange(
+                "federation imports must preserve visibility without runtime trust".to_string(),
+            ));
+        }
+        if !self.prohibit_ambient_runtime_admission {
+            return Err(FederationContractError::InvalidExchange(
+                "federation imports must prohibit ambient runtime admission".to_string(),
+            ));
+        }
+        Ok(())
     }
-    if !control.manual_review_required {
-        return Err(FederationContractError::InvalidExchange(
-            "federation imports must require manual review".to_string(),
-        ));
-    }
-    if !control.reject_stale_inputs {
-        return Err(FederationContractError::InvalidExchange(
-            "federation imports must reject stale inputs".to_string(),
-        ));
-    }
-    if !control.allow_visibility_without_runtime_trust {
-        return Err(FederationContractError::InvalidExchange(
-            "federation imports must preserve visibility without runtime trust".to_string(),
-        ));
-    }
-    if !control.prohibit_ambient_runtime_admission {
-        return Err(FederationContractError::InvalidExchange(
-            "federation imports must prohibit ambient runtime admission".to_string(),
-        ));
-    }
-    Ok(())
 }
 
-pub(crate) fn validate_anti_eclipse_policy(
-    policy: &FederationAntiEclipsePolicy,
-) -> Result<(), FederationContractError> {
-    if policy.minimum_distinct_operators == 0 {
-        return Err(FederationContractError::InvalidQuorum(
-            "minimum_distinct_operators must be non-zero".to_string(),
-        ));
+impl FederationAntiEclipsePolicy {
+    /// Require a positive lower bound for distinct operators.
+    pub fn validate(&self) -> Result<(), FederationContractError> {
+        if self.minimum_distinct_operators == 0 {
+            return Err(FederationContractError::InvalidQuorum(
+                "minimum_distinct_operators must be non-zero".to_string(),
+            ));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 pub(crate) fn validate_stake_requirement(
@@ -182,122 +186,104 @@ pub(crate) fn validate_stake_requirement(
     Ok(())
 }
 
-pub(crate) fn validate_reputation_input_reference(
-    input: &FederatedReputationInputReference,
-    generated_at: u64,
-    subject_key: &str,
-) -> Result<(), FederationContractError> {
-    validate_federation_artifact_reference(&input.artifact_ref, "federated_clearing.inputs")?;
-    ensure_non_empty(&input.subject_key, "federated_clearing.inputs.subject_key")?;
-    ensure_non_empty(
-        &input.issuer_operator_id,
-        "federated_clearing.inputs.issuer_operator_id",
-    )?;
-    if let Some(group_id) = input.issuer_independence_group_id.as_deref() {
+impl FederatedReputationInputReference {
+    /// Check a declared input against the expected subject and assessment time.
+    pub fn validate(
+        &self,
+        generated_at: u64,
+        subject_key: &str,
+    ) -> Result<(), FederationContractError> {
+        validate_federation_artifact_reference(&self.artifact_ref, "federated_clearing.inputs")?;
+        ensure_non_empty(&self.subject_key, "federated_clearing.inputs.subject_key")?;
         ensure_non_empty(
-            group_id,
-            "federated_clearing.inputs.issuer_independence_group_id",
+            &self.issuer_operator_id,
+            "federated_clearing.inputs.issuer_operator_id",
         )?;
-    }
-    if input.subject_key != subject_key {
-        return Err(FederationContractError::InvalidClearing(
-            "reputation clearing inputs must target the same subject_key".to_string(),
-        ));
-    }
-    if input.weight_bps == 0 || input.weight_bps > 10_000 {
-        return Err(FederationContractError::InvalidClearing(
-            "reputation clearing weight_bps must be between 1 and 10000".to_string(),
-        ));
-    }
-    if input.published_at > generated_at {
-        return Err(FederationContractError::InvalidClearing(
-            "reputation clearing inputs cannot be published in the future".to_string(),
-        ));
-    }
-    if let Some(expires_at) = input.expires_at {
-        if expires_at <= input.published_at {
+        if let Some(group_id) = self.issuer_independence_group_id.as_deref() {
+            ensure_non_empty(
+                group_id,
+                "federated_clearing.inputs.issuer_independence_group_id",
+            )?;
+        }
+        if self.subject_key != subject_key {
             return Err(FederationContractError::InvalidClearing(
-                "reputation clearing input expires_at must be greater than published_at"
-                    .to_string(),
+                "reputation clearing inputs must target the same subject_key".to_string(),
             ));
         }
-        if expires_at <= generated_at {
+        if self.weight_bps == 0 || self.weight_bps > 10_000 {
             return Err(FederationContractError::InvalidClearing(
-                "reputation clearing inputs cannot be expired at generated_at".to_string(),
+                "reputation clearing weight_bps must be between 1 and 10000".to_string(),
             ));
         }
-    }
-    match input.kind {
-        FederatedReputationInputKind::ReputationSummary => {
-            if input.blocking {
+        if self.published_at > generated_at {
+            return Err(FederationContractError::InvalidClearing(
+                "reputation clearing inputs cannot be published in the future".to_string(),
+            ));
+        }
+        if let Some(expires_at) = self.expires_at {
+            if expires_at <= self.published_at {
                 return Err(FederationContractError::InvalidClearing(
-                    "reputation summaries cannot be marked blocking".to_string(),
-                ));
-            }
-            if input.artifact_ref.kind != FederationArtifactKind::PortableReputationSummary {
-                return Err(FederationContractError::InvalidClearing(
-                    "reputation summary inputs must reference portable reputation summaries"
+                    "reputation clearing input expires_at must be greater than published_at"
                         .to_string(),
                 ));
             }
-        }
-        FederatedReputationInputKind::NegativeEvent => {
-            if input.artifact_ref.kind != FederationArtifactKind::PortableNegativeEvent {
+            if expires_at <= generated_at {
                 return Err(FederationContractError::InvalidClearing(
-                    "negative event inputs must reference portable negative events".to_string(),
+                    "reputation clearing inputs cannot be expired at generated_at".to_string(),
                 ));
             }
         }
+        match self.kind {
+            FederatedReputationInputKind::ReputationSummary => {
+                if self.blocking {
+                    return Err(FederationContractError::InvalidClearing(
+                        "reputation summaries cannot be marked blocking".to_string(),
+                    ));
+                }
+                if self.artifact_ref.kind != FederationArtifactKind::PortableReputationSummary {
+                    return Err(FederationContractError::InvalidClearing(
+                        "reputation summary inputs must reference portable reputation summaries"
+                            .to_string(),
+                    ));
+                }
+            }
+            FederatedReputationInputKind::NegativeEvent => {
+                if self.artifact_ref.kind != FederationArtifactKind::PortableNegativeEvent {
+                    return Err(FederationContractError::InvalidClearing(
+                        "negative event inputs must reference portable negative events".to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
-pub(crate) fn validate_reputation_clearing_continuity(
-    continuity: &FederatedReputationClearingContinuity,
-    clearing_id: &str,
-) -> Result<(), FederationContractError> {
-    ensure_non_empty(
-        &continuity.continuity_id,
-        "federated_clearing.continuity.continuity_id",
-    )?;
-    if let Some(previous_clearing_id) = continuity.previous_clearing_id.as_deref() {
-        ensure_non_empty(
-            previous_clearing_id,
-            "federated_clearing.continuity.previous_clearing_id",
-        )?;
-        if previous_clearing_id == clearing_id {
+impl FederatedSybilControl {
+    /// Check the bounds and local weighting requirement of this policy.
+    pub fn validate(&self) -> Result<(), FederationContractError> {
+        if self.minimum_independent_issuers == 0 {
             return Err(FederationContractError::InvalidClearing(
-                "continuity previous_clearing_id must differ from clearing_id".to_string(),
+                "minimum_independent_issuers must be non-zero".to_string(),
             ));
         }
+        if self.maximum_inputs_per_issuer == 0 {
+            return Err(FederationContractError::InvalidClearing(
+                "maximum_inputs_per_issuer must be non-zero".to_string(),
+            ));
+        }
+        if self.oracle_cap_bps == 0 || self.oracle_cap_bps > 10_000 {
+            return Err(FederationContractError::InvalidClearing(
+                "oracle_cap_bps must be between 1 and 10000".to_string(),
+            ));
+        }
+        if !self.local_weighting_required {
+            return Err(FederationContractError::InvalidClearing(
+                "federated reputation clearing must require local weighting".to_string(),
+            ));
+        }
+        Ok(())
     }
-    Ok(())
-}
-
-pub(crate) fn validate_sybil_control(
-    control: &FederatedSybilControl,
-) -> Result<(), FederationContractError> {
-    if control.minimum_independent_issuers == 0 {
-        return Err(FederationContractError::InvalidClearing(
-            "minimum_independent_issuers must be non-zero".to_string(),
-        ));
-    }
-    if control.maximum_inputs_per_issuer == 0 {
-        return Err(FederationContractError::InvalidClearing(
-            "maximum_inputs_per_issuer must be non-zero".to_string(),
-        ));
-    }
-    if control.oracle_cap_bps == 0 || control.oracle_cap_bps > 10_000 {
-        return Err(FederationContractError::InvalidClearing(
-            "oracle_cap_bps must be between 1 and 10000".to_string(),
-        ));
-    }
-    if !control.local_weighting_required {
-        return Err(FederationContractError::InvalidClearing(
-            "federated reputation clearing must require local weighting".to_string(),
-        ));
-    }
-    Ok(())
 }
 
 pub(crate) fn validate_positive_money(

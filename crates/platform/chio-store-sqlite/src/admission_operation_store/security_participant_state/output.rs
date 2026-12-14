@@ -49,8 +49,9 @@ pub(crate) fn projection_reference(
     connection: &Connection,
     authority: &str,
     sequence: u64,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<String, SqliteServingOwnerError> {
-    load(connection, authority, sequence)
+    load(connection, authority, sequence, authorities)
         .map_err(map_integrity)?
         .ok_or_else(|| map_integrity("native output reference is absent"))?
         .digest()

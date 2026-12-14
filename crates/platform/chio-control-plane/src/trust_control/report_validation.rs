@@ -9,6 +9,8 @@ use super::cluster::{
     ClusterAuthorityServingEvidence,
 };
 use super::*;
+use chio_core::crypto::AuthorityRole;
+use chio_keyring::seed_file::SeedBinding;
 
 /// Inspect an admitted authority view on the blocking pool. A term/quorum or
 /// authority-head/live-key-set change before return refuses the result. The
@@ -295,7 +297,7 @@ pub(crate) fn enforce_authority_mutation_fence(
                 "authority replication from the elected leader is unresolved",
             )
         })?;
-        let key = PublicKey::from_hex(public).map_err(|error| {
+        let key = PublicKey::from_text(public).map_err(|error| {
             plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
         })?;
         authority_admission::signing_admission(state, &key)?;
@@ -461,12 +463,13 @@ fn open_authority_for_state(
     state: &TrustServiceState,
     path: &Path,
 ) -> Result<SqliteCapabilityAuthority, CliError> {
-    SqliteCapabilityAuthority::open_with_clock_and_replication_policy(
-        path,
-        state.finding_challenge_clock.clone(),
-        state.config.authority_replication_clock_policy()?,
-    )
-    .map_err(CliError::from)
+    let host = state.config.sqlite_authority_for(path)?;
+    if !Arc::ptr_eq(&state.finding_challenge_clock, &host.clock()) {
+        return Err(CliError::cli_other_error(
+            "SQLite authority clock differs from enrollment",
+        ));
+    }
+    host.open_existing().map_err(CliError::from)
 }
 
 pub(crate) fn load_capability_authority(
@@ -486,62 +489,74 @@ fn load_capability_authority_with_lineage_mode(
     persist_lineage_immediately: bool,
 ) -> Result<Box<dyn CapabilityAuthority>, Response> {
     let config = &state.config;
-    let wrap = |inner: Box<dyn CapabilityAuthority>| match state.receipt_store.as_ref() {
+    let Some(source) = config.capability_issuance.as_ref() else {
+        return Err(plain_http_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Capability issuance requires an independently enrolled signing authority",
+        ));
+    };
+    config
+        .validate_sqlite_authority()
+        .map_err(|_| capability_custody_unavailable())?;
+    let service = state.clone();
+    let source = source.with_admission(move |inner, key, generation, bound| {
+        // A request-local clone shares the original cluster and clock, but
+        // nested reads must use this operation's already-held publication.
+        let mut admitted = service.clone();
+        match (&service.config.sqlite_authority, bound) {
+            (None, None) => {}
+            (Some(configured), Some(active))
+                if configured.same_host(active)
+                    && Arc::ptr_eq(&service.finding_challenge_clock, &active.clock()) =>
+            {
+                admitted.config.sqlite_authority = Some(Arc::clone(active));
+            }
+            _ => return Err(chio_kernel::KernelError::UntrustedIssuer),
+        }
+        authority_admission::admit_capability_authority(&admitted, inner, key, generation).map_err(
+            |_| {
+                chio_kernel::KernelError::CapabilityIssuanceDenied(
+                    "Capability authority is not the admitted live head".to_string(),
+                )
+            },
+        )
+    });
+    // Selection, service admission and signing all run within a single
+    // operation. No unguarded backend is cached by this policy wrapper.
+    Ok(match state.receipt_store.as_ref() {
         Some(receipt_store) => issuance::wrap_capability_authority_with_receipt_store(
-            inner,
+            source,
             config.issuance_policy.clone(),
             config.runtime_assurance_policy.clone(),
             Arc::clone(receipt_store),
+            &config.receipt_trust,
             config.budget_db_path.as_deref(),
             persist_lineage_immediately,
         ),
         None if persist_lineage_immediately => issuance::wrap_capability_authority(
-            inner,
+            source,
             config.issuance_policy.clone(),
             config.runtime_assurance_policy.clone(),
             None,
+            Some(&config.receipt_trust),
             config.budget_db_path.as_deref(),
         ),
         None => issuance::wrap_capability_authority_with_deferred_lineage(
-            inner,
+            source,
             config.issuance_policy.clone(),
             config.runtime_assurance_policy.clone(),
             None,
+            Some(&config.receipt_trust),
             config.budget_db_path.as_deref(),
         ),
-    };
-    if let Some(keyring) = state.authority_keyring.as_ref() {
-        let authority = keyring.capability_authority().map_err(|_| {
-            plain_http_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "witnessed capability authority is unavailable",
-            )
-        })?;
-        return authority_admission::admit_capability_authority(state, wrap(Box::new(authority)));
-    }
-    match (
-        config.authority_seed_path.as_deref(),
-        config.authority_db_path.as_deref(),
-    ) {
-        (Some(_), Some(_)) => Err(plain_http_error(
-            StatusCode::CONFLICT,
-            "trust control service requires either --authority-seed-file or --authority-db, not both",
-        )),
-        (Some(path), None) => {
-            let keypair = crate::load_existing_authority_keypair(path).map_err(|error| {
-                plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
-            })?;
-            authority_admission::admit_capability_authority(state, wrap(Box::new(LocalCapabilityAuthority::new_with_clock(keypair, state.finding_challenge_clock.clone()))))
-        }
-        (None, Some(path)) => {
-            let authority = open_authority_for_state(state, path).map_err(|error| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string()))?;
-            authority_admission::admit_capability_authority(state, wrap(Box::new(authority)))
-        },
-        (None, None) => Err(plain_http_error(
-            StatusCode::CONFLICT,
-            "trust control service requires --authority-seed-file or --authority-db",
-        )),
-    }
+    })
+}
+
+fn capability_custody_unavailable() -> Response {
+    plain_http_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Capability authority custody is unavailable",
+    )
 }
 
 pub(crate) fn load_authority_status_for_state(
@@ -579,15 +594,11 @@ pub(crate) fn load_authority_status_for_state(
                     &state.finding_challenge_clock,
                 )
             }
-            .map_err(|error| {
-                plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
-            })?;
+            .map_err(|_| capability_custody_unavailable())?;
             let now = state
                 .finding_challenge_clock
                 .unix_millis()
-                .map_err(|error| {
-                    plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
-                })?;
+                .map_err(|_| unavailable())?;
             if !verification.is_live_at(now) {
                 return Err(unavailable());
             }
@@ -622,7 +633,7 @@ pub(crate) fn load_authority_status_for_state(
     Ok(TrustAuthorityStatus {
         configured: true,
         backend: Some("enterprise_keyring".to_string()),
-        public_key: Some(status.public_key.to_hex()),
+        public_key: Some(status.public_key.to_text()),
         generation: Some(generation),
         rotated_at: status.activated_at,
         issuer_state: None,
@@ -630,21 +641,35 @@ pub(crate) fn load_authority_status_for_state(
         trusted_public_keys: status
             .witnessed_verification_keys
             .into_iter()
-            .map(|key| key.to_hex())
+            .map(|key| key.to_text())
             .collect(),
+    })
+}
+
+/// Publish verification material from existing Capability custody. Both
+/// fields describe the same key from a single load.
+pub(crate) fn seed_authority_status(path: &Path) -> Result<TrustAuthorityStatus, CliError> {
+    let public_key = crate::load_role_seed(path, SeedBinding::Role(AuthorityRole::Capability))?
+        .public_key()
+        .to_text();
+    Ok(TrustAuthorityStatus {
+        configured: true,
+        backend: Some("seed_file".to_string()),
+        public_key: Some(public_key.clone()),
+        generation: None,
+        rotated_at: None,
+        issuer_state: None,
+        applies_to_future_sessions_only: true,
+        trusted_public_keys: vec![public_key],
     })
 }
 
 pub(crate) fn load_authority_status(
     config: &TrustServiceConfig,
 ) -> Result<TrustAuthorityStatus, Response> {
-    if let Some(path) = config.authority_db_path.as_deref() {
-        let status = SqliteCapabilityAuthority::open(path)
-            .and_then(|authority| authority.status())
-            .map_err(|error| {
-                plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-            })?;
-        return Ok(authority_status_response("sqlite".to_string(), status));
+    if config.authority_db_path.is_some() {
+        return public_authority_status(config, &config.authority_clock())
+            .map_err(|_| capability_custody_unavailable());
     }
 
     let Some(path) = config.authority_seed_path.as_deref() else {
@@ -659,68 +684,35 @@ pub(crate) fn load_authority_status(
             trusted_public_keys: Vec::new(),
         });
     };
-    match authority_public_key_from_seed_file(path) {
-        Ok(Some(public_key)) => Ok(TrustAuthorityStatus {
-            configured: true,
-            backend: Some("seed_file".to_string()),
-            public_key: Some(public_key.to_hex()),
-            generation: None,
-            rotated_at: None,
-            issuer_state: None,
-            applies_to_future_sessions_only: true,
-            trusted_public_keys: vec![public_key.to_hex()],
-        }),
-        Ok(None) => Ok(TrustAuthorityStatus {
-            configured: true,
-            backend: Some("seed_file".to_string()),
-            public_key: None,
-            generation: None,
-            rotated_at: None,
-            issuer_state: None,
-            applies_to_future_sessions_only: true,
-            trusted_public_keys: Vec::new(),
-        }),
-        Err(error) => Err(plain_http_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.to_string(),
-        )),
-    }
+    seed_authority_status(path).map_err(|_| capability_custody_unavailable())
 }
 
 pub(crate) fn rotate_authority(
     config: &TrustServiceConfig,
 ) -> Result<TrustAuthorityStatus, Response> {
     if let Some(path) = config.authority_db_path.as_deref() {
-        let status = SqliteCapabilityAuthority::open(path)
-            .and_then(|authority| authority.rotate())
-            .map_err(|error| {
-                plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-            })?;
+        config
+            .sqlite_authority_for(path)
+            .map_err(|_| capability_custody_unavailable())?;
+        let source = config
+            .capability_issuance
+            .as_ref()
+            .ok_or_else(capability_custody_unavailable)?;
+        let status = source
+            .rotate_sqlite()
+            .map_err(|_| capability_custody_unavailable())?;
         return Ok(authority_status_response("sqlite".to_string(), status));
     }
 
-    let Some(path) = config.authority_seed_path.as_deref() else {
-        return Err(plain_http_error(
-            StatusCode::CONFLICT,
-            "trust control service requires --authority-seed-file or --authority-db",
-        ));
+    Err(seed_rotation_refusal(config.authority_seed_path.as_deref()))
+}
+
+fn seed_rotation_refusal(seed_path: Option<&Path>) -> Response {
+    let message = match seed_path {
+        Some(_) => "seed-file authority rotates through the key log: chio key rotate",
+        None => "trust control service requires --authority-seed-file or --authority-db",
     };
-    match rotate_authority_keypair(path) {
-        Ok(public_key) => Ok(TrustAuthorityStatus {
-            configured: true,
-            backend: Some("seed_file".to_string()),
-            public_key: Some(public_key.to_hex()),
-            generation: None,
-            rotated_at: None,
-            issuer_state: None,
-            applies_to_future_sessions_only: true,
-            trusted_public_keys: vec![public_key.to_hex()],
-        }),
-        Err(error) => Err(plain_http_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.to_string(),
-        )),
-    }
+    plain_http_error(StatusCode::CONFLICT, message)
 }
 
 pub(crate) fn rotate_authority_for_state(
@@ -728,12 +720,13 @@ pub(crate) fn rotate_authority_for_state(
 ) -> Result<TrustAuthorityStatus, Response> {
     let Some(keyring) = state.authority_keyring.as_ref() else {
         if let Some(path) = state.config.authority_db_path.as_deref() {
-            let status = open_authority_for_state(state, path)
-                .and_then(|authority| authority.rotate().map_err(CliError::from))
-                .map_err(|error| {
-                    plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
-                })?;
-            return Ok(authority_status_response("sqlite".to_string(), status));
+            let host = state
+                .config
+                .sqlite_authority_for(path)
+                .map_err(|_| capability_custody_unavailable())?;
+            if !Arc::ptr_eq(&state.finding_challenge_clock, &host.clock()) {
+                return Err(capability_custody_unavailable());
+            }
         }
         return rotate_authority(&state.config);
     };
@@ -764,7 +757,7 @@ pub(crate) fn authority_status_response(
     TrustAuthorityStatus {
         configured: true,
         backend: Some(backend),
-        public_key: Some(status.public_key.to_hex()),
+        public_key: Some(status.public_key.to_text()),
         generation: Some(status.generation),
         rotated_at: Some(status.rotated_at),
         issuer_state: Some(status.issuer_state),
@@ -772,7 +765,11 @@ pub(crate) fn authority_status_response(
         trusted_public_keys: status
             .trusted_public_keys
             .into_iter()
-            .map(|public_key| public_key.to_hex())
+            .map(|public_key| public_key.to_text())
             .collect(),
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "report_validation/seed_status_tests.rs"]
+mod seed_status_tests;

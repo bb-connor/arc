@@ -1,8 +1,9 @@
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use std::collections::HashSet;
 
 use chio_core_types::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, Keypair, PublicKey, SigningAlgorithm};
+use chio_core_types::crypto::{sha256_hex, KeyId, RoleKeyResolver, RoleSigner, Signer};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -36,8 +37,12 @@ pub enum FiscalError {
     InvalidCharterBinding,
     #[error("fiscal schedule lineage is invalid")]
     InvalidLineage,
-    #[error("unsupported fiscal signer algorithm")]
-    UnsupportedSignerAlgorithm,
+    #[error("fiscal signer is not enrolled for this role")]
+    UnresolvedSigner,
+    #[error("fiscal charter is not pinned")]
+    UnpinnedCharter,
+    #[error("fiscal signing key unavailable")]
+    SigningKeyUnavailable,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -53,38 +58,53 @@ pub enum FiscalDomain {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FiscalSigner {
-    pub key_id: String,
-    pub public_key: PublicKey,
+    pub key_id: KeyId,
 }
 
-impl FiscalSigner {
-    pub fn new(public_key: PublicKey) -> Result<Self, FiscalError> {
-        let key_id = fiscal_signer_key_id(&public_key)?;
-        Ok(Self { key_id, public_key })
-    }
+/// Independent local role enrollment and approved charter statements.
+/// Never construct these pins from incoming evidence.
+#[derive(Clone)]
+pub struct FiscalEnrollment {
+    keys: std::sync::Arc<dyn RoleKeyResolver + Send + Sync>,
+    charters: std::collections::BTreeSet<SignedBodyRef>,
+}
 
-    pub fn validate(&self) -> Result<(), FiscalError> {
-        if !is_sha256_hex(&self.key_id) {
-            return Err(FiscalError::InvalidField("signer_set.key_id"));
-        }
-        if self.key_id != fiscal_signer_key_id(&self.public_key)? {
-            return Err(FiscalError::InvalidField("signer_set.key_id_binding"));
-        }
-        Ok(())
+impl std::fmt::Debug for FiscalEnrollment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FiscalEnrollment")
+            .field("charters", &self.charters)
+            .finish_non_exhaustive()
     }
 }
 
-pub fn fiscal_signer_key_id(public_key: &PublicKey) -> Result<String, FiscalError> {
-    let raw = match public_key.algorithm() {
-        SigningAlgorithm::Ed25519 => public_key
-            .ed25519_bytes()
-            .map_err(|_| FiscalError::UnsupportedSignerAlgorithm)?
-            .to_vec(),
-        SigningAlgorithm::P256 => decode_prefixed_key(public_key, "p256:")?,
-        SigningAlgorithm::P384 => decode_prefixed_key(public_key, "p384:")?,
-        SigningAlgorithm::Hybrid => return Err(FiscalError::UnsupportedSignerAlgorithm),
-    };
-    Ok(sha256_hex(&raw))
+impl FiscalEnrollment {
+    pub fn new(
+        keys: std::sync::Arc<dyn RoleKeyResolver + Send + Sync>,
+        charters: impl IntoIterator<Item = SignedBodyRef>,
+    ) -> Self {
+        Self {
+            keys,
+            charters: charters.into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn keys(&self) -> &dyn RoleKeyResolver {
+        self.keys.as_ref()
+    }
+}
+
+pub(crate) fn verification_error(error: chio_core_types::Error) -> FiscalError {
+    match error {
+        chio_core_types::Error::UnresolvedSigner { .. } => FiscalError::UnresolvedSigner,
+        _ => FiscalError::InvalidSignature,
+    }
+}
+
+pub(crate) fn signer_id(signer: &RoleSigner) -> Result<KeyId, FiscalError> {
+    signer
+        .public_key()
+        .map(|key| key.id())
+        .map_err(|_| FiscalError::SigningKeyUnavailable)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -205,9 +225,10 @@ pub struct FiscalCharter {
     pub issued_at: u64,
     pub expires_at: u64,
     pub issued_by: String,
+    pub issuer_key_id: KeyId,
     pub sequence: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub predecessor_charter_digest: Option<String>,
+    pub predecessor_charter_ref: Option<SignedBodyRef>,
 }
 
 #[derive(Serialize)]
@@ -224,9 +245,10 @@ struct FiscalCharterIdPreimage<'a> {
     issued_at: u64,
     expires_at: u64,
     issued_by: &'a str,
+    issuer_key_id: KeyId,
     sequence: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    predecessor_charter_digest: &'a Option<String>,
+    predecessor_charter_ref: &'a Option<SignedBodyRef>,
 }
 
 impl FiscalCharter {
@@ -249,11 +271,10 @@ impl FiscalCharter {
         if self.signer_set.is_empty() {
             return Err(FiscalError::InvalidField("signer_set"));
         }
-        let mut public_keys = HashSet::with_capacity(self.signer_set.len());
+        let mut key_ids = HashSet::with_capacity(self.signer_set.len());
         for signer in &self.signer_set {
-            signer.validate()?;
-            if !public_keys.insert(signer.public_key.to_hex()) {
-                return Err(FiscalError::InvalidField("signer_set.public_key_unique"));
+            if !key_ids.insert(signer.key_id) {
+                return Err(FiscalError::InvalidField("signer_set.key_id_unique"));
             }
         }
         if self
@@ -280,9 +301,8 @@ impl FiscalCharter {
         if self.expires_at <= self.issued_at {
             return Err(FiscalError::InvalidField("expires_at"));
         }
-        match (self.sequence, &self.predecessor_charter_digest) {
-            (1, None) => {}
-            (2.., Some(digest)) if is_sha256_hex(digest) => {}
+        match (self.sequence, &self.predecessor_charter_ref) {
+            (1, None) | (2.., Some(_)) => {}
             _ => return Err(FiscalError::InvalidLineage),
         }
         if !is_sha256_hex(&self.charter_id) || self.charter_id != self.expected_id()? {
@@ -304,8 +324,9 @@ impl FiscalCharter {
             issued_at: self.issued_at,
             expires_at: self.expires_at,
             issued_by: &self.issued_by,
+            issuer_key_id: self.issuer_key_id,
             sequence: self.sequence,
-            predecessor_charter_digest: &self.predecessor_charter_digest,
+            predecessor_charter_ref: &self.predecessor_charter_ref,
         };
         domain_digest(FISCAL_CHARTER_ID_DOMAIN, &preimage)
     }
@@ -317,7 +338,7 @@ pub type SignedFiscalCharter = SignedExportEnvelope<FiscalCharter>;
 pub struct FiscalCharterBuilder {
     pub governing_operator_id: String,
     pub governed_domains: Vec<FiscalDomain>,
-    pub signer_keys: Vec<PublicKey>,
+    pub signer_keys: Vec<KeyId>,
     pub approval_threshold: u32,
     pub timelock_seconds: u64,
     pub proposal_ttl_seconds: u64,
@@ -325,8 +346,9 @@ pub struct FiscalCharterBuilder {
     pub issued_at: u64,
     pub expires_at: u64,
     pub issued_by: String,
+    pub issuer_key_id: KeyId,
     pub sequence: u64,
-    pub predecessor_charter_digest: Option<String>,
+    pub predecessor_charter_ref: Option<SignedBodyRef>,
 }
 
 impl FiscalCharterBuilder {
@@ -336,9 +358,9 @@ impl FiscalCharterBuilder {
         let mut signer_set = self
             .signer_keys
             .into_iter()
-            .map(FiscalSigner::new)
-            .collect::<Result<Vec<_>, _>>()?;
-        signer_set.sort_unstable_by(|left, right| left.key_id.cmp(&right.key_id));
+            .map(|key_id| FiscalSigner { key_id })
+            .collect::<Vec<_>>();
+        signer_set.sort_unstable_by_key(|member| member.key_id);
         if signer_set
             .windows(2)
             .any(|pair| pair[0].key_id == pair[1].key_id)
@@ -358,16 +380,20 @@ impl FiscalCharterBuilder {
             issued_at: self.issued_at,
             expires_at: self.expires_at,
             issued_by: self.issued_by,
+            issuer_key_id: self.issuer_key_id,
             sequence: self.sequence,
-            predecessor_charter_digest: self.predecessor_charter_digest,
+            predecessor_charter_ref: self.predecessor_charter_ref,
         };
         body.charter_id = body.expected_id()?;
         body.validate()?;
         Ok(body)
     }
 
-    pub fn sign(self, keypair: &Keypair) -> Result<SignedFiscalCharter, FiscalError> {
-        SignedFiscalCharter::sign(self.build_body()?, keypair)
+    pub fn sign(self, signer: &RoleSigner) -> Result<SignedFiscalCharter, FiscalError> {
+        if self.issuer_key_id != signer_id(signer)? {
+            return Err(FiscalError::InvalidCharterBinding);
+        }
+        SignedFiscalCharter::sign(self.build_body()?, signer)
             .map_err(|error| FiscalError::Canonicalization(error.to_string()))
     }
 }
@@ -375,21 +401,25 @@ impl FiscalCharterBuilder {
 #[derive(Debug, Clone)]
 pub struct VerifiedFiscalCharter {
     signed: SignedFiscalCharter,
-    digest: String,
+    pub(crate) enrollment: FiscalEnrollment,
+    digest: SignedBodyRef,
 }
 
 impl VerifiedFiscalCharter {
-    /// Verifies the charter under its own signer key. Trust in that key comes
-    /// from the caller: a charter is current only when its digest is pinned by
-    /// the local genesis policy or by a rotation proposal whose digest, which
-    /// covers the successor `signer_key`, reached the current charter quorum.
-    pub fn verify(signed: SignedFiscalCharter) -> Result<Self, FiscalError> {
+    pub fn verify(
+        signed: SignedFiscalCharter,
+        enrollment: &FiscalEnrollment,
+    ) -> Result<Self, FiscalError> {
         signed.body.validate()?;
-        if !signed
-            .verify_signature(&signed.signer_key)
-            .map_err(|error| FiscalError::Canonicalization(error.to_string()))?
-        {
-            return Err(FiscalError::InvalidSignature);
+        let verified = signed
+            .clone()
+            .verify(enrollment.keys())
+            .map_err(verification_error)?;
+        if *verified.signer() != signed.body.issuer_key_id {
+            return Err(FiscalError::InvalidCharterBinding);
+        }
+        if !enrollment.charters.contains(&verified.body_ref()) {
+            return Err(FiscalError::UnpinnedCharter);
         }
         let bytes = canonical_json_bytes(&signed)
             .map_err(|error| FiscalError::Canonicalization(error.to_string()))?;
@@ -397,15 +427,19 @@ impl VerifiedFiscalCharter {
             return Err(FiscalError::InvalidField("signed_charter.size"));
         }
         Ok(Self {
-            digest: sha256_hex(&bytes),
+            digest: verified.body_ref(),
+            enrollment: enrollment.clone(),
             signed,
         })
     }
 
-    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, FiscalError> {
+    pub fn from_canonical_bytes(
+        bytes: &[u8],
+        enrollment: &FiscalEnrollment,
+    ) -> Result<Self, FiscalError> {
         let signed: SignedFiscalCharter =
             crate::input::canonical(bytes, MAX_SIGNED_FISCAL_CHARTER_BYTES)?;
-        Self::verify(signed)
+        Self::verify(signed, enrollment)
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, FiscalError> {
@@ -424,8 +458,8 @@ impl VerifiedFiscalCharter {
     }
 
     #[must_use]
-    pub fn digest(&self) -> &str {
-        &self.digest
+    pub fn body_ref(&self) -> SignedBodyRef {
+        self.digest
     }
 }
 
@@ -435,7 +469,7 @@ pub struct FiscalSchedule {
     pub schema: String,
     pub schedule_id: String,
     pub charter_id: String,
-    pub charter_digest: String,
+    pub charter_ref: SignedBodyRef,
     pub domain: FiscalDomain,
     pub params: FiscalParams,
     pub sequence: u64,
@@ -452,7 +486,7 @@ pub struct FiscalSchedule {
 struct FiscalScheduleIdPreimage<'a> {
     schema: &'a str,
     charter_id: &'a str,
-    charter_digest: &'a str,
+    charter_ref: &'a SignedBodyRef,
     domain: FiscalDomain,
     params: &'a FiscalParams,
     sequence: u64,
@@ -469,7 +503,7 @@ impl FiscalSchedule {
         if self.schema != FISCAL_SCHEDULE_SCHEMA {
             return Err(FiscalError::UnknownSchema(self.schema.clone()));
         }
-        if self.charter_id != charter.body().charter_id || self.charter_digest != charter.digest() {
+        if self.charter_id != charter.body().charter_id || self.charter_ref != charter.body_ref() {
             return Err(FiscalError::InvalidCharterBinding);
         }
         if self.domain != self.params.domain()
@@ -513,7 +547,7 @@ impl FiscalSchedule {
         let preimage = FiscalScheduleIdPreimage {
             schema: &self.schema,
             charter_id: &self.charter_id,
-            charter_digest: &self.charter_digest,
+            charter_ref: &self.charter_ref,
             domain: self.domain,
             params: &self.params,
             sequence: self.sequence,
@@ -588,7 +622,7 @@ impl FiscalScheduleBuilder {
             schema: FISCAL_SCHEDULE_SCHEMA.to_string(),
             schedule_id: String::new(),
             charter_id: charter.body().charter_id.clone(),
-            charter_digest: charter.digest().to_string(),
+            charter_ref: charter.body_ref(),
             domain: self.domain,
             params: self.params,
             sequence,
@@ -607,9 +641,9 @@ impl FiscalScheduleBuilder {
         self,
         charter: &VerifiedFiscalCharter,
         predecessor: Option<&VerifiedFiscalSchedule>,
-        keypair: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<SignedFiscalSchedule, FiscalError> {
-        SignedFiscalSchedule::sign(self.build_body(charter, predecessor)?, keypair)
+        SignedFiscalSchedule::sign(self.build_body(charter, predecessor)?, signer)
             .map_err(|error| FiscalError::Canonicalization(error.to_string()))
     }
 
@@ -617,11 +651,11 @@ impl FiscalScheduleBuilder {
         self,
         successor_charter: &VerifiedFiscalCharter,
         predecessor: &VerifiedFiscalSchedule,
-        keypair: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<SignedFiscalSchedule, FiscalError> {
         SignedFiscalSchedule::sign(
             self.build_rotation_replacement(successor_charter, predecessor)?,
-            keypair,
+            signer,
         )
         .map_err(|error| FiscalError::Canonicalization(error.to_string()))
     }
@@ -630,6 +664,7 @@ impl FiscalScheduleBuilder {
 #[derive(Debug, Clone)]
 pub struct VerifiedFiscalSchedule {
     signed: SignedFiscalSchedule,
+    body_ref: SignedBodyRef,
 }
 
 impl VerifiedFiscalSchedule {
@@ -657,13 +692,13 @@ impl VerifiedFiscalSchedule {
         signed: SignedFiscalSchedule,
         charter: &VerifiedFiscalCharter,
     ) -> Result<Self, FiscalError> {
-        verify_schedule_issuer(&signed, charter)?;
-        let bytes = canonical_json_bytes(&signed)
-            .map_err(|error| FiscalError::Canonicalization(error.to_string()))?;
-        if bytes.len() > MAX_SIGNED_FISCAL_SCHEDULE_BYTES {
-            return Err(FiscalError::InvalidField("signed_schedule.size"));
-        }
-        Ok(Self { signed })
+        let body_ref = verify_schedule_issuer(&signed, charter)?;
+        Ok(Self { signed, body_ref })
+    }
+
+    #[must_use]
+    pub fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 
     pub fn from_canonical_bytes(
@@ -697,21 +732,24 @@ impl VerifiedFiscalSchedule {
 pub(crate) fn verify_schedule_issuer(
     signed: &SignedFiscalSchedule,
     charter: &VerifiedFiscalCharter,
-) -> Result<(), FiscalError> {
+) -> Result<SignedBodyRef, FiscalError> {
     if signed.body.issued_by != charter.body().issued_by {
         return Err(FiscalError::InvalidField("schedule.issued_by"));
     }
-    let issuer_key = &charter.signed().signer_key;
-    if &signed.signer_key != issuer_key {
+    let issuer_key = &charter.body().issuer_key_id;
+    if &signed.signer != issuer_key {
         return Err(FiscalError::InvalidField("schedule.issuer_key"));
     }
-    if !signed
-        .verify_signature(issuer_key)
-        .map_err(|error| FiscalError::Canonicalization(error.to_string()))?
-    {
-        return Err(FiscalError::InvalidSignature);
+    let bytes =
+        canonical_json_bytes(signed).map_err(|e| FiscalError::Canonicalization(e.to_string()))?;
+    if bytes.len() > MAX_SIGNED_FISCAL_SCHEDULE_BYTES {
+        return Err(FiscalError::InvalidField("signed_schedule.size"));
     }
-    Ok(())
+    signed
+        .clone()
+        .verify(charter.enrollment.keys())
+        .map(|verified| verified.body_ref())
+        .map_err(verification_error)
 }
 
 fn verify_schedule_lineage(
@@ -751,10 +789,9 @@ fn schedule_charter_accepts_predecessor(
     charter_rotation: bool,
 ) -> bool {
     (predecessor.body().charter_id == charter.body().charter_id
-        && predecessor.body().charter_digest == charter.digest())
+        && predecessor.body().charter_ref == charter.body_ref())
         || (charter_rotation
-            && charter.body().predecessor_charter_digest.as_deref()
-                == Some(predecessor.body().charter_digest.as_str()))
+            && charter.body().predecessor_charter_ref == Some(predecessor.body().charter_ref))
 }
 
 fn validate_tier_limits(ceilings: &[MonetaryAmount; 4]) -> Result<(), FiscalError> {
@@ -805,16 +842,6 @@ fn domain_digest<T: Serialize>(domain: &str, value: &T) -> Result<String, Fiscal
     canonical_json_bytes(&(domain, value))
         .map(|bytes| sha256_hex(&bytes))
         .map_err(|error| FiscalError::Canonicalization(error.to_string()))
-}
-
-fn decode_prefixed_key(public_key: &PublicKey, prefix: &str) -> Result<Vec<u8>, FiscalError> {
-    public_key
-        .to_hex()
-        .strip_prefix(prefix)
-        .ok_or(FiscalError::UnsupportedSignerAlgorithm)
-        .and_then(|encoded| {
-            hex::decode(encoded).map_err(|error| FiscalError::Canonicalization(error.to_string()))
-        })
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FiscalCharter {

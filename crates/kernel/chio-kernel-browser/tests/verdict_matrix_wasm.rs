@@ -5,8 +5,16 @@ use chio_core_types::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core_types::crypto::Keypair;
-use chio_kernel_browser::{evaluate_pure, BrowserClock, EvaluateRequestJson, ToolCallRequestJson};
+use chio_core_types::{
+    capability::attenuation::scope_hash,
+    crypto::{AuthorityRole, Keypair},
+};
+use chio_kernel_core::Clock;
+#[path = "support/proof.rs"]
+mod proof;
+use chio_kernel_browser::{
+    EvaluateRequestJson, KernelConfigJson, PortableKernelCore, ToolCallRequestJson,
+};
 use serde::Deserialize;
 
 #[cfg(target_arch = "wasm32")]
@@ -16,8 +24,7 @@ use wasm_bindgen_test::wasm_bindgen_test_configure;
 wasm_bindgen_test_configure!(run_in_browser);
 
 const MATRIX_SERVER_ID: &str = "verdict-matrix";
-const ISSUED_AT: u64 = 1_700_000_000;
-const EXPIRES_AT: u64 = 1_700_100_000;
+
 const REASON_NONE: &str = "urn:chio:error:none";
 const REASON_SCOPE_EXCEEDED: &str = "urn:chio:error:capability:scope-exceeded";
 const REASON_KERNEL_INTERNAL: &str = "urn:chio:error:kernel:internal-error";
@@ -317,79 +324,23 @@ fn evaluate_browser_scenario(scenario: &VerdictScenario) -> DriverOutcome {
     }
     if let Some(unsupported) = unsupported_requirement(&scenario.requires) {
         return DriverOutcome::Unsupported(format!(
-            "browser evaluate_pure does not support requirement `{unsupported}`"
+            "browser evaluation does not support requirement `{unsupported}`"
         ));
     }
     if scenario.category != "capability" {
         return DriverOutcome::Unsupported(format!(
-            "browser evaluate_pure has no revocation store, execution nonce store, or guard pipeline for category `{}`",
+            "browser evaluation has no revocation store, execution nonce store, or guard pipeline for category `{}`",
             scenario.category
         ));
     }
 
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = match make_capability(
-        &scenario.id,
-        &scenario.script.capability_scopes,
-        &subject,
-        &issuer,
-    ) {
-        Ok(capability) => capability,
+    let core = match evaluate_request(scenario) {
+        Ok(core) => core,
         Err(reason) => {
             return DriverOutcome::Fail {
                 expected,
                 actual: tuple("error", &reason, scenario.script.capability_scopes.clone()),
-            };
-        }
-    };
-    let arguments = match serde_json::from_str(&scenario.script.input_json) {
-        Ok(arguments) => arguments,
-        Err(error) => {
-            return DriverOutcome::Fail {
-                expected,
-                actual: tuple(
-                    "error",
-                    &format!("{}: {error}", REASON_KERNEL_INTERNAL),
-                    scenario.script.capability_scopes.clone(),
-                ),
-            };
-        }
-    };
-    let input = EvaluateRequestJson {
-        request: ToolCallRequestJson {
-            request_id: scenario.id.clone(),
-            tool_name: scenario.script.tool.clone(),
-            server_id: MATRIX_SERVER_ID.to_string(),
-            agent_id: subject.public_key().to_hex(),
-            arguments,
-            governed_intent: None,
-            approval_token: None,
-            approval_tokens: Vec::new(),
-            threshold_approval_proposal: None,
-            supplemental_authorization: None,
-        },
-        capability,
-        trusted_issuers_hex: vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 1),
-        session_filesystem_roots: None,
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots: Default::default(),
-        parent_budget_snapshots: Vec::new(),
-    };
-    let browser_clock = BrowserClock::new();
-    let core = match evaluate_pure(input, &browser_clock) {
-        Ok(core) => core,
-        Err(error) => {
-            return DriverOutcome::Fail {
-                expected,
-                actual: tuple(
-                    "error",
-                    &format!("{}: {}", REASON_KERNEL_INTERNAL, error.message),
-                    scenario.script.capability_scopes.clone(),
-                ),
-            };
+            }
         }
     };
 
@@ -438,31 +389,84 @@ fn unsupported_requirement(requirements: &[String]) -> Option<&str> {
     None
 }
 
-fn make_capability(
-    scenario_id: &str,
-    labels: &[String],
-    subject: &Keypair,
-    issuer: &Keypair,
-) -> Result<CapabilityToken, String> {
-    let mut grants = Vec::new();
-    for label in labels {
-        grants.push(grant_from_label(label)?);
-    }
+fn evaluate_request(
+    scenario: &VerdictScenario,
+) -> Result<chio_kernel_browser::EvaluationVerdictJson, String> {
+    let subject = Keypair::generate();
+    let issuer = Keypair::generate();
+    let authority = proof::authority(&scenario.id);
+    let config = serde_json::json!({
+        "capability_issuers": [issuer.public_key().to_text()],
+        "proof_replay_authority": authority
+    });
+    let settings =
+        KernelConfigJson::decode(&config.to_string()).map_err(|error| error.to_string())?;
+    let kernel = PortableKernelCore::new(settings).map_err(|error| error.message)?;
+    #[cfg(target_arch = "wasm32")]
+    let clock = chio_kernel_browser::BrowserClock;
+    #[cfg(not(target_arch = "wasm32"))]
+    let clock = chio_security_types::clock::SystemClock;
+    let now = clock
+        .unix_millis()
+        .map_err(|error| error.to_string())?
+        .as_secs();
+    let grants = scenario
+        .script
+        .capability_scopes
+        .iter()
+        .map(|label| grant_from_label(label))
+        .collect::<Result<Vec<_>, _>>()?;
+    let scope = ChioScope {
+        grants,
+        ..ChioScope::default()
+    };
+    let pin = scope_hash(&scope).map_err(|error| error.to_string())?;
     let body = CapabilityTokenBody {
-        id: format!("cap-{scenario_id}"),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
-        scope: ChioScope {
-            grants,
-            resource_grants: vec![],
-            prompt_grants: vec![],
-        },
-        issued_at: ISSUED_AT,
-        expires_at: EXPIRES_AT,
+        id: format!("cap-{}", scenario.id),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
+        scope,
+        issued_at: now,
+        expires_at: now.saturating_add(300),
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, issuer).map_err(|error| error.to_string())
+    let capability = CapabilityToken::sign(body, &proof::role(&issuer, AuthorityRole::Capability))
+        .map_err(|error| error.to_string())?;
+    let request = ToolCallRequestJson {
+        request_id: scenario.id.clone(),
+        tool_name: scenario.script.tool.clone(),
+        server_id: MATRIX_SERVER_ID.into(),
+        arguments: serde_json::from_str(&scenario.script.input_json)
+            .map_err(|error| error.to_string())?,
+        governed_intent: None,
+        approval_token: None,
+        approval_tokens: Vec::new(),
+        threshold_approval_proposal: None,
+        supplemental_authorization: None,
+    };
+    let proof = proof::sign_subject_proof(
+        &subject,
+        authority,
+        &capability.id,
+        &request,
+        "matrix-instance-nonce",
+        now.saturating_add(1),
+    )
+    .map_err(|error| error.to_string())?;
+    kernel
+        .evaluate(EvaluateRequestJson {
+            request,
+            capability,
+            subject_key: Some(subject.public_key().to_text()),
+            caller_proof: Some(proof),
+            session_filesystem_roots: None,
+            peer_capabilities: None,
+            direct_root_capability: None,
+            capability_trust_roots: [(issuer.public_key().id(), pin)].into_iter().collect(),
+            parent_budget_snapshots: Vec::new(),
+        })
+        .map_err(|error| error.message)
 }
 
 fn grant_from_label(label: &str) -> Result<ToolGrant, String> {

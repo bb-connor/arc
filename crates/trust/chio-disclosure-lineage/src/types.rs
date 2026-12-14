@@ -17,12 +17,7 @@ pub enum DisclosureLineageError {
     #[error("invalid disclosure lineage artifact: {0}")]
     DigestMismatch(String),
     #[error("invalid disclosure lineage artifact: {0}")]
-    SignatureInvalid(String),
-    #[error("invalid disclosure lineage artifact: {0}")]
     UnsupportedSchema(String),
-    /// The lineage names a feature this verifier does not support.
-    #[error("invalid disclosure lineage artifact: {0}")]
-    Unsupported(String),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -111,8 +106,6 @@ pub struct DisclosureCryptoContextReport {
     pub verified_claims: Vec<String>,
     pub rejected_checks: Vec<DisclosureContextCheck>,
     pub disclosed_fields: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signature: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -168,7 +161,6 @@ pub struct SignedLineageSubgraph {
     pub edges: Vec<DisclosureSignedLineageEdge>,
     pub redactions: Vec<DisclosureSignedLineageRedaction>,
     pub subgraph_sha256: String,
-    pub signature: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -270,7 +262,6 @@ pub struct DisclosureLineageVerifierReport {
     pub transaction_passport_ref: String,
     pub lineage_subgraph_ref: String,
     pub leakage_ledger_ref: String,
-    pub crypto_verified: bool,
     pub privacy_profile_verified: bool,
     pub disclosed_field_count: usize,
     pub hidden_predicate_count: usize,

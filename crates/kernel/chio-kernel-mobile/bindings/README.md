@@ -56,29 +56,81 @@ The overall qualification gate fails unless at least one target-backed iOS or
 Android lane runs and passes. The host FFI test is required coverage, but it
 does not by itself qualify the mobile target surface.
 
-## Eleven-entry mobile surface
+## PortableKernel
 
-The UDL exports eleven functions. Six are the portable kernel surface:
+Create one instance per replay store. Supply a host-controlled configuration
+to the constructor. This example shows the field layout. Replace the
+placeholders with provisioned values before use.
 
-- `evaluate(request_json)`: evaluate a tool-call request against a
-  capability token.
-- `sign_receipt(body_json, canonical_content_hex, signing_seed_hex)`: the
-  public WYSIWYS receipt signer. Recomputes `content_hash` from the
-  canonical content preimage inside the trust boundary and refuses to
-  sign on a render/sign mismatch.
-- `sign_receipt_relaying_trusted_body(body_json, signing_seed_hex)`:
-  relay-sign a receipt body an upstream trusted producer already
-  minted. Trusts the caller-supplied `content_hash` and does not
-  recompute it; content-bearing callers must use `sign_receipt` instead.
-- `verify_capability(token_json, authority_pub_hex)`: verify a capability
-  token against a single trusted authority key.
-- `verify_capability_with_context(request_json)`: verify a capability
-  token with the full portable JSON context (trust roots, parent-budget
-  snapshots) so delegated tokens can be checked.
-- `verify_passport(envelope_json, issuer_pub_hex, now_secs)`: verify a
-  portable passport envelope offline.
+```json
+{
+  "capability_issuers": ["pk1.<issuer-public-key>"],
+  "proof_replay_authority": {
+    "destination_store_uuid": "<unique-destination-uuid>",
+    "dpop_authority_id": "<authority>",
+    "expectation_id": "<expectation>",
+    "proof_ttl_secs": 300,
+    "max_clock_skew_secs": 30
+  },
+  "proof_nonce_capacity": 4096
+}
+```
 
-The remaining five are mobile-attestation entries:
+An optional `receipt_signers` list has to be disjoint from the issuer set.
+The host must supply the scope roots and parent budget data independently
+of the submitted token. Contextual verification takes the following shape.
+
+```json
+{
+  "token": {},
+  "capability_trust_roots": {"<issuer-key-id>": "<authorized-scope-hash>"}
+}
+```
+
+Replace the empty object with the signed token. Optional context members
+are `peer_capabilities`, `direct_root_capability` and `parent_budget_snapshots`.
+For evaluation use `capability` in place of `token`, include the same trust
+context and add these three top-level fields.
+
+```json
+{
+  "subject_key": "pk1.<subject-public-key>",
+  "caller_proof": "<base64url-proof>",
+  "request": {
+    "request_id": "request-1",
+    "server_id": "srv-a",
+    "tool_name": "echo",
+    "arguments": {"msg": "hello"}
+  }
+}
+```
+
+The subject signs a `chio.dpop_proof.v1` proof covering its key ID, the
+capability ID, tool server and name, canonical argument hash, authority,
+nonce and issuance time. Send the canonical JSON proof as unpadded
+base64url. Issue it after the kernel's start second. Reuse the instance
+for the replay domain and generate a new proof for each call. The kernel
+uses the device clock. A full store fails closed and the host cannot
+override time. A second live handle for the same store fails construction.
+UniFFI converts an unwinding panic to an unexpected error. A poisoned
+instance refuses all further calls with `Internal`.
+
+`verify_capability` checks a token against the instance issuer pins and
+clock. Use `verify_capability_with_context` for full scope and budget checks.
+Neither verification method grants permission to invoke a tool.
+
+## Receipt signing and platform evidence
+
+Pass a nonzero 32-byte seed as Swift `Data` or Kotlin `ByteArray`.
+Regenerate the bindings with the matching UDL. Its input-only `SigningSeed`
+uses the platform bytes type. Rust wipes the incoming UniFFI buffer after
+entry. Wipe host copies on success and failure, including failures during
+serialization before Rust takes ownership. `sign_receipt` recomputes the content hash from
+the supplied hex preimage. Use `sign_receipt_relaying_trusted_body` only
+for bodies authenticated upstream. Both functions refuse a supplied
+receipt subject. The signer ID must match the Receipt-role signing key.
+
+The five mobile attestation and inspection functions stay separate.
 
 - `attest_app_attest(key_id, challenge_hex)`: produce the App Attest
   challenge envelope the native DeviceCheck attestation object must bind
@@ -90,7 +142,8 @@ The remaining five are mobile-attestation entries:
   envelope the platform JWS must bind to.
 - `verify_play_integrity_evidence(token, expected_nonce, expected_package_name, expected_audience, jwks_json)`:
   verify a Play Integrity JWS against the pinned Google JWKS and the
-  expected nonce, package name, and audience claims.
+  expected nonce, package name, and audience claims. Production verification
+  remains blocked on the pinned trust root. Caller-supplied keys are disabled.
 - `inspect_mobile_receipt_envelopes(receipt_json, evidence_json)`: shape-check a
   mobile receipt against App Attest or Play Integrity evidence before it
   is handed to the hosted oracle. Returns an explicit non-authoritative
@@ -126,17 +179,8 @@ static libraries (`libchio_kernel_mobile.a`) from step 1.
 2. Add the framework to your app target's **Frameworks, Libraries,
    and Embedded Content** section.
 3. Import the module in Swift: `import chio_kernel_mobile`.
-4. Call the entry points directly -- `try evaluate(requestJson:)`,
-   `try signReceipt(bodyJson:canonicalContentHex:signingSeedHex:)`,
-   `try signReceiptRelayingTrustedBody(bodyJson:signingSeedHex:)`,
-   `try verifyCapability(tokenJson:authorityPubHex:)`,
-   `try verifyCapabilityWithContext(requestJson:)`, and
-   `try verifyPassport(envelopeJson:issuerPubHex:nowSecs:)`. The mobile-attestation entries add
-   `try attestAppAttest(keyId:challengeHex:)`,
-   `try verifyAppAttestEvidence(keyId:challengeHex:appId:attestationCborHex:previousCounter:)`,
-   `try attestPlayIntegrity(nonceHex:)`,
-   `try verifyPlayIntegrityEvidence(token:expectedNonce:expectedPackageName:expectedAudience:jwksJson:)`, and
-   `try inspectMobileReceiptEnvelopes(receiptJson:evidenceJson:)`.
+4. Construct `try PortableKernel(configJson: configJson)` and reuse it.
+   See the [Swift API](swift/ChioKernel.md) for method and signer examples.
 
 ## Generating the Kotlin bindings
 
@@ -168,43 +212,19 @@ into `src/main/jniLibs/<abi>/` alongside the module's resources.
    (UniFFI-generated Kotlin uses JNA to load the shared library).
 2. Confirm the JNI libs are packaged under `src/main/jniLibs`.
 3. Import the module in Kotlin: `import uniffi.chio_kernel_mobile.*`.
-4. Call the entry points directly -- `evaluate(requestJson)`,
-   `signReceipt(bodyJson, canonicalContentHex, signingSeedHex)`,
-   `signReceiptRelayingTrustedBody(bodyJson, signingSeedHex)`,
-   `verifyCapability(tokenJson, authorityPubHex)`,
-   `verifyCapabilityWithContext(requestJson)`, and
-   `verifyPassport(envelopeJson, issuerPubHex, nowSecs)`. The mobile-attestation entries add
-   `attestAppAttest(keyId, challengeHex)`,
-   `verifyAppAttestEvidence(keyId, challengeHex, appId, attestationCborHex, previousCounter)`,
-   `attestPlayIntegrity(nonceHex)`,
-   `verifyPlayIntegrityEvidence(token, expectedNonce, expectedPackageName, expectedAudience, jwksJson)`, and
-   `inspectMobileReceiptEnvelopes(receiptJson, evidenceJson)`.
+4. Construct `PortableKernel(configJson)` and reuse it.
+   See the [Kotlin API](kotlin/ChioKernel.md) for method and signer examples.
 
 ## Offline receipt sync pattern
 
-The offline-first workflow caches a capability, evaluates tool calls
-locally while disconnected, and syncs the resulting receipts to a
-backend when connectivity returns. The FFI exposes the primitives for
-all three halves:
-
-1. **Cache** a capability token (JSON) to the device keystore
-   (`KeychainService` on iOS, `EncryptedSharedPreferences` on Android).
-2. **Gate** each tool call with `evaluate()` using the cached token
-   and the device wall-clock (`MobileClock` is wired up automatically
-   when `now_secs <= 0`). The offline gate checks signature, issuer
-   trust, time bounds, subject, scope, and the delegated budget split.
-   It denies a grant that needs a mediated kernel (DPoP proof of
-   possession, invocation or spend limits, cumulative approval, or an
-   aggregate invocation budget); route those calls through a connected
-   kernel. Revocation is not visible offline, so a cached token that
-   was revoked keeps evaluating until it expires.
-3. **Sign** a receipt for each gated call with `signReceipt()` and
-   append the returned JSON to a local queue (SQLite or the
-   platform's durable key-value store).
-4. **Sync** on reconnect: drain the queue and POST each receipt to
-   the operator's `chio-siem` ingestion endpoint or Merkle-committed
-   receipt log. The receipt's signature remains verifiable
-   regardless of sync timing.
+1. Provision the issuer policy, scope pins, and fresh replay authority.
+2. Submit a signed proof for each request. Invoke a tool only on an explicit
+   allow verdict. The offline gate denies grants that need mediated usage
+   accounting or a separate DPoP enforcement path.
+3. Bind the receipt to the displayed content before queueing it in durable
+   storage. The host owns revocation, usage accounting and the queue.
+4. On reconnect, upload the queued receipts through the operator's ingestion
+   channel. The receiver verifies signatures with its own Receipt-role pins.
 
 ## Qualification artifacts
 

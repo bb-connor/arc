@@ -16,19 +16,13 @@ use crate::economic_continuity::{
 use crate::error::{Error, Result};
 use crate::oracle::CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA;
 use crate::receipt::{body::CHIO_RECEIPT_SCHEMA, lineage::CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA};
-use crate::session::{CHIO_REQUEST_LINEAGE_RECORD_SCHEMA, CHIO_SESSION_ANCHOR_SCHEMA};
+use crate::session::CHIO_SESSION_ANCHOR_SCHEMA;
 
 /// Anchor-batch signed artifact schema. Defined here so non-anchor verifiers
 /// can reject unknown signed artifacts before loading the `chio-anchor` crate.
 pub const CHIO_ANCHOR_BATCH_V1_SCHEMA: &str = "chio.anchor_batch.v1";
 pub const CHIO_ANCHOR_INCLUSION_PROOF_V1_SCHEMA: &str = "chio.anchor-inclusion-proof.v1";
 pub const CHIO_ANCHOR_PROOF_BUNDLE_V1_SCHEMA: &str = "chio.anchor-proof-bundle.v1";
-pub const CHIO_FROST_AUTHORIZATION_SLOT_CHECKPOINT_V1_SCHEMA: &str =
-    "chio.frost.authorization-slot-checkpoint.v1";
-pub const CHIO_FROST_AUTHORIZATION_V1_SCHEMA: &str = "chio.frost.authorization.v1";
-pub const CHIO_FROST_EPOCH_CHECKPOINT_V1_SCHEMA: &str = "chio.frost.epoch-checkpoint.v1";
-pub const CHIO_FROST_DKG_ROUND2_SEALED_V1_SCHEMA: &str = "chio.frost.dkg-round2-sealed.v1";
-pub const CHIO_FROST_ROSTER_V1_SCHEMA: &str = "chio.frost.roster.v1";
 pub const CHIO_CLEARING_PARTICIPANT_SNAPSHOT_V1_SCHEMA: &str =
     "chio.clearing.participant-snapshot.v1";
 pub const CHIO_CLEARING_PARTICIPANT_SNAPSHOT_ACKNOWLEDGEMENT_V1_SCHEMA: &str =
@@ -266,7 +260,6 @@ pub const CHIO_AGENT_WEB_EXTERNAL_PROJECTION_MANIFEST_V1_SCHEMA: &str =
     "chio.agent-web.external-projection-manifest.v1";
 pub const CHIO_AGENT_WEB_INTEROP_VERIFIER_REPORT_V1_SCHEMA: &str =
     "chio.agent-web.interop-verifier-report.v1";
-pub const CHIO_PROOF_ROOM_BUNDLE_V1_SCHEMA: &str = "chio.proof-room.bundle.v1";
 pub const CHIO_PROOF_ROOM_VERIFIER_REPORT_V1_SCHEMA: &str = "chio.proof-room.verifier-report.v1";
 pub const CHIO_PROOF_ROOM_FIXTURE_CATALOG_V1_SCHEMA: &str = "chio.proof-room.fixture-catalog.v1";
 pub const CHIO_PROOF_ROOM_FIXTURE_ROOT_CATALOG_V1_SCHEMA: &str =
@@ -311,6 +304,11 @@ type SignedArtifactSchemaSpec = (&'static str, Option<(&'static str, &'static st
 mod schema_specs;
 use schema_specs::{SCHEMA_COUNT, SCHEMA_GROUPS};
 
+#[path = "signed_artifact/roles.rs"]
+mod roles;
+pub(crate) use roles::is_any_role_schema;
+pub use roles::{any_role_schemas, registered_wrapper_schema_role, schema_role_rows};
+
 #[allow(
     clippy::indexing_slicing,
     reason = "Each group index is bounded by its slice length; the output length is the sum of all group lengths."
@@ -336,6 +334,63 @@ const KNOWN_SIGNED_ARTIFACT_SCHEMA_LIST: [&str; SCHEMA_COUNT] = known_signed_art
 /// Known signed artifacts accepted by core validation.
 pub const KNOWN_SIGNED_ARTIFACT_SCHEMAS: &[&str] = &KNOWN_SIGNED_ARTIFACT_SCHEMA_LIST;
 
+/// DSSE payload types that are not wrapper schema ids. Each is signed only as
+/// DSSE input by an `ExemptDsse` signer, so it is outside
+/// [`KNOWN_SIGNED_ARTIFACT_SCHEMAS`] and has no schema-to-role row. Its
+/// `spec/schemas/registry.json` row stays: it names the payload's JSON
+/// schema.
+pub const EXEMPT_PAYLOAD_TYPES: &[&str] = &["chio.proof-room.bundle.v1"];
+
+/// Known schema ids whose body survives unsigned (lead rulings B7 and the
+/// unsigned-body reclassification, 2026-12-12). Each stays in
+/// [`KNOWN_SIGNED_ARTIFACT_SCHEMAS`] because live flows read the tag, but no
+/// signing wrapper may sign or verify under it: every signing
+/// and verifying entry point refuses it through [`registered_wrapper_schema`].
+/// Its `spec/schemas/registry.json` row must have kind `unsigned-body`, and it has
+/// no schema-to-role row.
+pub const UNSIGNED_BODY_SCHEMAS: &[&str] = &[
+    "chio.agent-web.external-projection-manifest.v1",
+    "chio.agent-web.interop-verifier-report.v1",
+    "chio.anchor-inclusion-proof.v1",
+    "chio.anchor-proof-bundle.v1",
+    "chio.channel.reservation.v1",
+    "chio.commerce.event-log.v1",
+    "chio.commerce.mandate-allowance-ledger.v1",
+    "chio.commerce.order-context.v1",
+    "chio.commerce.order-passport.v1",
+    "chio.commerce.protocol-payload.v1",
+    "chio.disclosure.capsule.v1",
+    "chio.disclosure.crypto-context-report.v1",
+    "chio.disclosure.leakage-ledger.v1",
+    "chio.disclosure.lineage-verifier-report.v1",
+    "chio.disclosure.verifier-privacy-profile.v1",
+    "chio.enterprise.control-evidence-map.v1",
+    "chio.enterprise.data-governance-report.v1",
+    "chio.enterprise.telemetry-projection.v1",
+    "chio.lineage.signed-subgraph.v1",
+    "chio.oracle-conversion-evidence.v1",
+    "chio.policy.bundle.v1",
+    "chio.proof-room.fixture-catalog.v1",
+    "chio.proof-room.fixture-root-catalog.v1",
+    "chio.proof-room.verifier-report.v1",
+    "chio.proof.docker-quickstart-evidence.v1",
+    "chio.proof.first-run.command-log.v1",
+    "chio.proof.release-truth.v1",
+    "chio.public-settlement-verifier-report.v1",
+    "chio.request.digest.v1",
+    "chio.response.digest.v1",
+    "chio.transaction.claim-set.v1",
+    "chio.transaction.evidence-graph.v1",
+    "chio.transaction.runtime-security-report.v1",
+    "chio.transaction.verifier-policy.v1",
+    "chio.transaction.verifier-report.v1",
+    "chio.transparency.receipt-inclusion-proof.v1",
+    "chio.web3-settlement-dispatch.v1",
+    "chio.web3-settlement-execution-receipt.v1",
+    "chio.workflow.preflight-plan.v1",
+    "chio.workflow.preflight-report.v1",
+];
+
 /// Lightweight registry entry for schema-aware verifiers and reports.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -351,10 +406,12 @@ pub fn is_supported_signed_artifact_schema(schema: &str) -> bool {
     KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema)
 }
 
-/// Whether the signing wrapper may sign or verify under `schema_id`.
+/// Whether the signing wrapper may sign or verify under `schema_id`: a known
+/// id that does not tag an unsigned body.
 #[must_use]
 pub fn registered_wrapper_schema(schema_id: &str) -> bool {
     KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema_id)
+        && !UNSIGNED_BODY_SCHEMAS.contains(&schema_id)
 }
 
 /// Fail closed on unknown signed-artifact schema IDs.

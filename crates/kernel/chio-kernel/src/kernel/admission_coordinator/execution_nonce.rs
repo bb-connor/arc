@@ -9,12 +9,53 @@ use super::*;
 use crate::admission_operation::{
     AdmissionExecutionNonceReservationV1, AdmissionNoncePreflightHoldDisposition,
     AdmissionNoncePreflightIdentityV1, AdmissionNoncePreflightRecoveryV1,
-    AdmissionProjectionCapabilities, RetainedToolAdmissionRequestV1,
+    AdmissionProjectionCapabilities,
+    OriginalThresholdRoute::{CumulativeParked, Direct},
+    RetainedToolAdmissionRequestV1,
 };
 use crate::budget_store::{
     BudgetAuthorizeHoldDecision, BudgetAuthorizeHoldRequest, BudgetReverseHoldRequest,
 };
-use crate::execution_nonce::SignedExecutionNonce;
+use crate::execution_nonce::{ExecutionNonceError, SignedExecutionNonce};
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core::capability::governance::ThresholdApprovalProposal;
+use chio_core_types::crypto::{AuthorityRole, PublicKey};
+
+// For retained operations the caller must supply the authenticated original
+// selection. Neither the wire issuer nor a current resolver can recover it.
+fn nonce_dispatch_key(snapshot: &KernelAuthoritySnapshot) -> Result<&PublicKey, KernelError> {
+    let key = snapshot.dispatch_key();
+    if snapshot.authorities().dispatch().role() != AuthorityRole::Dispatch
+        || snapshot.authorities().key_id(AuthorityRole::Dispatch) != Some(snapshot.dispatch_id())
+        || key.id() != snapshot.dispatch_id()
+    {
+        return Err(KernelError::DurableAdmission(
+            "operation nonce Dispatch selection is inconsistent".into(),
+        ));
+    }
+    Ok(key)
+}
+
+// The typed store result has already passed signature verification. Require
+// its operation-bound profile and original pin before reusing that evidence.
+// This check supplies neither a new verification time nor a new reservation.
+fn require_original_nonce_dispatch(
+    snapshot: &KernelAuthoritySnapshot,
+    issued: &AdmissionExecutionNonceReservationV1,
+) -> Result<(), KernelError> {
+    issued
+        .require_operation_bound_profile()
+        .map_err(durable_store_error)?;
+    if issued.issuer() != nonce_dispatch_key(snapshot)?
+        || issued.issuer().as_bytes() != snapshot.dispatch_key().as_bytes()
+        || issued.issuer().id() != snapshot.dispatch_id()
+    {
+        return Err(KernelError::DurableAdmission(
+            "operation nonce issuer differs from original Dispatch selection".into(),
+        ));
+    }
+    Ok(())
+}
 
 impl DurableToolAdmission {
     pub(crate) fn requires_execution_nonce(&self) -> bool {
@@ -53,10 +94,13 @@ impl DurableToolAdmission {
 }
 
 impl ChioKernel {
-    fn require_durable_nonce_signing_identity(&self) -> Result<(), KernelError> {
-        let identity = self.freeze_receipt_signing_identity()?;
-        let claimant =
-            crate::admission_operation::execution_nonce_coordinator_id(identity.public_key())?;
+    fn require_durable_nonce_signing_identity(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+    ) -> Result<(), KernelError> {
+        let claimant = crate::admission_operation::execution_nonce_coordinator_id(
+            nonce_dispatch_key(snapshot)?,
+        )?;
         if self.durable_runtime()?.claimant_id != claimant {
             return Err(KernelError::AdmissionRecovery(Box::new(
                 crate::admission_operation::AdmissionRecoveryError::Item {
@@ -72,6 +116,7 @@ impl ChioKernel {
     /// proposal binding time. This neither reacquires nor renews authority.
     pub(crate) fn verify_bound_execution_nonce_reservation(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
         bound_at_unix_ms: u64,
@@ -95,6 +140,24 @@ impl ChioKernel {
         {
             return Err(KernelError::DurableAdmission(
                 "bound nonce time differs from its original operation".into(),
+            ));
+        }
+        let presented = request
+            .threshold_approval_proposal
+            .as_ref()
+            .ok_or_else(|| {
+                KernelError::DurableAdmission("bound nonce lost its presented proposal".into())
+            })?;
+        if !matches!(
+            self.verified_original_threshold_route(
+                operation,
+                Some(presented),
+                AdmissionAuthorityUse::Fresh
+            )?,
+            CumulativeParked
+        ) {
+            return Err(KernelError::DurableAdmission(
+                "only a parked approval may bind nonce time".into(),
             ));
         }
         let runtime = self.durable_runtime()?;
@@ -121,7 +184,7 @@ impl ChioKernel {
             issued.canonical_bytes(),
             operation,
             original,
-            &self.receipt_signing_public_key()?,
+            snapshot,
             bound_at_unix_ms,
         )
         .map_err(durable_store_error)?;
@@ -134,6 +197,7 @@ impl ChioKernel {
     /// retain issuance, so both deny before any operation is begun.
     pub(super) fn durable_nonce_participant_required(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         capabilities: &AdmissionProjectionCapabilities,
     ) -> Result<bool, KernelError> {
         let Some(config) = self.execution_nonce_config.as_ref() else {
@@ -149,7 +213,7 @@ impl ChioKernel {
                 "admission store lacks the operation-owned execution nonce participant".to_owned(),
             ));
         }
-        self.require_durable_nonce_signing_identity()?;
+        self.require_durable_nonce_signing_identity(snapshot)?;
         Ok(true)
     }
 
@@ -159,8 +223,10 @@ impl ChioKernel {
     /// still live. Returns the verified issuance for execution requests.
     pub(super) fn route_durable_nonce_admission(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         operation: &AdmissionOperationV1,
         presented: Option<&SignedExecutionNonce>,
+        presented_proposal: Option<&ThresholdApprovalProposal>,
         trusted_now_unix_ms: u64,
     ) -> Result<Option<AdmissionExecutionNonceReservationV1>, KernelError> {
         let Some(presented) = presented else {
@@ -184,15 +250,87 @@ impl ChioKernel {
                 "presented execution nonce does not match its retained issuance".to_owned(),
             ));
         }
-        // The issuance lifetime bounds the window between preflight and the
-        // execution request that binds the nonce. Once the operation has left
-        // `Prepared` the nonce is bound and the operation's own deadlines
-        // govern its wait, such as the approval window of a parked cumulative
-        // approval, so only an unbound operation requires a live nonce.
-        if operation.state() == AdmissionOperationState::Prepared {
-            require_live_nonce(presented, trusted_now_unix_ms)?;
+        require_original_nonce_dispatch(snapshot, &issued)?;
+        // Terminal replay and finalization cannot authorize another dispatch.
+        // Preserve exact issuance checks there without renewing its lifetime.
+        if !matches!(
+            operation.state(),
+            AdmissionOperationState::Completed
+                | AdmissionOperationState::DeniedAfterDelivery
+                | AdmissionOperationState::Finalizing
+        ) {
+            self.require_nonce_resume_window(
+                operation,
+                &issued,
+                presented_proposal,
+                trusted_now_unix_ms,
+            )?;
         }
         Ok(Some(issued))
+    }
+
+    /// A retained proposal alone cannot change the nonce window. Authenticate
+    /// the original route and the presentation before granting an exception.
+    pub(super) fn require_nonce_resume_window(
+        &self,
+        operation: &AdmissionOperationV1,
+        issued: &AdmissionExecutionNonceReservationV1,
+        presented: Option<&ThresholdApprovalProposal>,
+        now: u64,
+    ) -> Result<(), KernelError> {
+        let mismatch = || {
+            KernelError::DurableAdmission(
+                "nonce resumption differs from the original approval route".into(),
+            )
+        };
+        require_issuance_digest(operation.execution_nonce_issuance_digest(), issued)?;
+        let parked = operation.state() == AdmissionOperationState::ApprovalRequired;
+        if matches!(
+            operation.state(),
+            AdmissionOperationState::ReadyToDispatch | AdmissionOperationState::CapturePending
+        ) && operation.execution_nonce_id() != Some(issued.nonce_id())
+        {
+            return Err(mismatch());
+        }
+        let Some(proposal) = operation.threshold_proposal() else {
+            if parked
+                || operation.threshold_approval_requirement().is_some()
+                || (presented.is_some()
+                    && matches!(
+                        operation.state(),
+                        AdmissionOperationState::ApprovalReserved
+                            | AdmissionOperationState::ReadyToDispatch
+                            | AdmissionOperationState::CapturePending
+                    ))
+            {
+                return Err(mismatch());
+            }
+            // A first direct presentation can precede reservation.
+            return require_live_nonce(issued.signed_nonce(), now);
+        };
+        let submitted = presented.ok_or_else(mismatch)?;
+        match self.verified_original_threshold_route(
+            operation,
+            Some(submitted),
+            AdmissionAuthorityUse::Fresh,
+        )? {
+            Direct if parked || operation.approval_set_hash().is_none() => Err(mismatch()),
+            Direct => require_live_nonce(issued.signed_nonce(), now),
+            CumulativeParked => {
+                let bound_at = proposal
+                    .body()
+                    .proposal_created_at
+                    .checked_mul(1_000)
+                    .ok_or_else(mismatch)?;
+                if !operation.binding().participant_requirements().approval
+                    || operation.budget_hold_id().is_none()
+                    || bound_at > now
+                {
+                    return Err(mismatch());
+                }
+                require_live_nonce(issued.signed_nonce(), bound_at)
+            }
+        }
     }
 
     pub(super) fn load_durable_nonce_issuance(
@@ -342,6 +480,8 @@ impl ChioKernel {
                 "nonce preflight recovery names another operation".to_owned(),
             ));
         }
+        let runtime = self.durable_runtime()?;
+        let original = runtime.participant_release_authority(operation, None)?;
         let hold_id = identity.hold_id().as_str().to_owned();
         let snapshot = self
             .with_budget_store(|store| Ok(store.get_budget_hold(&hold_id)?))?
@@ -360,7 +500,8 @@ impl ChioKernel {
         if !snapshot.disposition.is_open() {
             return Ok(());
         }
-        let authority = self.durable_runtime()?.authority();
+        let _reversal = runtime.participant_release_authority(operation, Some(&original))?;
+        let authority = runtime.authority();
         let request = BudgetReverseHoldRequest {
             capability_id: snapshot.capability_id.clone(),
             grant_index: snapshot.grant_index,
@@ -384,10 +525,11 @@ impl ChioKernel {
     /// both inside its transaction.
     pub(crate) fn issue_durable_execution_nonce(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &mut DurableToolAdmission,
         trusted_now_unix_ms: u64,
     ) -> Result<Box<SignedExecutionNonce>, KernelError> {
-        self.require_durable_nonce_signing_identity()?;
+        self.require_durable_nonce_signing_identity(snapshot)?;
         let config = self.execution_nonce_config.as_ref().ok_or_else(|| {
             KernelError::DurableAdmission(
                 "execution nonce configuration disappeared before issuance".to_owned(),
@@ -396,6 +538,31 @@ impl ChioKernel {
         let runtime = self.durable_runtime()?;
         let _mutation_guard = runtime.lock_mutations()?;
         let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
+        // Authenticate a replay before claiming a lease or releasing any
+        // participant. A missing committed issuance cannot be minted again.
+        let retained =
+            self.load_durable_nonce_issuance(&admission.operation, trusted_now_unix_ms)?;
+        if let Some(issued) = &retained {
+            require_original_nonce_dispatch(snapshot, issued)?;
+            require_issuance_digest(
+                admission.operation.execution_nonce_issuance_digest(),
+                issued,
+            )?;
+            require_nonce_window(issued.signed_nonce(), trusted_now_unix_ms, RETAINED_EXPIRED)?;
+        } else if admission
+            .operation
+            .execution_nonce_issuance_digest()
+            .is_some()
+        {
+            return Err(KernelError::DurableAdmission(
+                "retained execution nonce issuance is absent".into(),
+            ));
+        } else if admission.operation.state() != AdmissionOperationState::Prepared {
+            return Err(KernelError::DurableAdmission(format!(
+                "execution nonce issuance requires a Prepared operation, found {:?}",
+                admission.operation.state()
+            )));
+        }
         if admission
             .operation
             .runtime_participant_ledger_digest()
@@ -419,28 +586,15 @@ impl ChioKernel {
             )?;
             self.release_retained_dpop(&admission.operation, &lease, trusted_now_unix_ms)?;
         }
-        if let Some(issued) =
-            self.load_durable_nonce_issuance(&admission.operation, trusted_now_unix_ms)?
-        {
-            require_live_nonce(issued.signed_nonce(), trusted_now_unix_ms).map_err(|_| {
-                KernelError::DurableAdmission(
-                    "retained execution nonce expired; retry with a fresh request".to_owned(),
-                )
-            })?;
+        if let Some(issued) = retained {
             admission.issued_nonce = Some(issued.clone());
             return Ok(Box::new(issued.signed_nonce().clone()));
-        }
-        if admission.operation.state() != AdmissionOperationState::Prepared {
-            return Err(KernelError::DurableAdmission(format!(
-                "execution nonce issuance requires a Prepared operation, found {:?}",
-                admission.operation.state()
-            )));
         }
         let expected = admission.operation.clone();
         let reservation = AdmissionExecutionNonceReservationV1::mint_for_operation(
             &expected,
             admission.retained_request()?,
-            self.receipt_signing_backend()?,
+            snapshot,
             config,
             trusted_now_unix_ms,
         )
@@ -487,6 +641,7 @@ impl ChioKernel {
     /// acknowledgement cannot reserve twice.
     pub(crate) fn reserve_durable_execution_nonce(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &mut DurableToolAdmission,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
@@ -496,9 +651,11 @@ impl ChioKernel {
                     .to_owned(),
             )
         })?;
+        require_original_nonce_dispatch(snapshot, &issued)?;
         let runtime = self.durable_runtime()?;
         let _mutation_guard = runtime.lock_mutations()?;
         let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
+        let _threshold_fence = self.check_threshold_dispatch(admission, trusted_now_unix_ms)?;
         if matches!(
             admission.operation.state(),
             AdmissionOperationState::BudgetAuthorized | AdmissionOperationState::ApprovalReserved
@@ -578,8 +735,10 @@ impl ChioKernel {
 
     /// The physical nonce ID selects the original caller operation. Equality
     /// with its exact signed issuance is required before using retained data.
-    pub(crate) fn caller_reserved_original(
+    pub(in crate::kernel) fn caller_reserved_original(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        tenant: crate::kernel::receipt_identity::ReceiptTenant<'_>,
         nonce: &SignedExecutionNonce,
         trusted_now_unix_ms: u64,
     ) -> Result<
@@ -589,6 +748,7 @@ impl ChioKernel {
         ),
         KernelError,
     > {
+        let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
         let runtime = self.durable_runtime()?;
         let _guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
@@ -600,6 +760,38 @@ impl ChioKernel {
             .ok_or_else(|| {
                 KernelError::DurableAdmission("no original caller operation owns this nonce".into())
             })?;
+        operation.validate()?;
+        let binding = operation.binding();
+        let expected_tenant = match tenant {
+            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(id) => id,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem => {
+                crate::admission_operation::LOCAL_SYSTEM_TENANT_ID
+            }
+        };
+        if binding.request_namespace_digest() != namespace.digest()
+            || binding.to_persisted().authenticated_tenant_id.as_str() != expected_tenant
+        {
+            return Err(KernelError::DurableAdmission(
+                "caller reservation changed authenticated namespace".into(),
+            ));
+        }
+        retained
+            .validate_binding(binding)
+            .map_err(durable_store_error)?;
+        let authority = runtime.original_authority(binding, AdmissionAuthorityUse::Fresh)?;
+        let receipt = retained
+            .frozen_receipt_signing_identity()
+            .original_receipt_key(snapshot.authorities())
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+        if authority.dispatch_key().as_bytes() != snapshot.dispatch_key().as_bytes()
+            || authority.dispatch_key().id() != snapshot.dispatch_id()
+            || authority.receipt_key().id() != receipt.id()
+            || authority.receipt_key().as_bytes() != receipt.as_bytes()
+        {
+            return Err(KernelError::DurableAdmission(
+                "caller reservation changed original role selection".into(),
+            ));
+        }
         let original_nonce = runtime
             .store
             .load_execution_nonce_reservation(
@@ -611,11 +803,9 @@ impl ChioKernel {
             .ok_or_else(|| {
                 KernelError::DurableAdmission("original caller nonce reservation is absent".into())
             })?;
-        original_nonce
-            .require_operation_bound_profile()
-            .map_err(durable_store_error)?;
+        require_original_nonce_dispatch(snapshot, &original_nonce)?;
+        require_issuance_digest(operation.execution_nonce_issuance_digest(), &original_nonce)?;
         if original_nonce.signed_nonce() != nonce
-            || original_nonce.issuer() != &self.receipt_signing_public_key()?
             || operation.execution_nonce_id() != Some(original_nonce.nonce_id())
             || !operation
                 .provider_attempt()
@@ -626,44 +816,20 @@ impl ChioKernel {
             ));
         }
         self.validate_original_authority_profile(&retained)?;
-        retained
-            .validate_binding(operation.binding())
-            .map_err(durable_store_error)?;
         Ok((operation, retained))
-    }
-
-    pub(crate) fn caller_reserved_request(
-        &self,
-        nonce: &SignedExecutionNonce,
-        trusted_now_unix_ms: u64,
-    ) -> Result<ToolCallRequest, KernelError> {
-        let (_, original) = self.caller_reserved_original(nonce, trusted_now_unix_ms)?;
-        Ok(original.request_for_revalidation().clone())
-    }
-
-    pub(crate) fn caller_reserved_tenant_id(
-        &self,
-        nonce: &SignedExecutionNonce,
-        trusted_now_unix_ms: u64,
-    ) -> Result<Option<String>, KernelError> {
-        let (operation, _) = self.caller_reserved_original(nonce, trusted_now_unix_ms)?;
-        let binding = operation.binding().to_persisted();
-        let tenant = binding.authenticated_tenant_id.as_str();
-        Ok(
-            (tenant != crate::admission_operation::LOCAL_SYSTEM_TENANT_ID)
-                .then(|| tenant.to_owned()),
-        )
     }
 
     pub(super) fn mark_durable_nonce_capture_pending(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &mut DurableToolAdmission,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
-        self.reserve_durable_execution_nonce(admission, trusted_now_unix_ms)?;
+        self.reserve_durable_execution_nonce(snapshot, admission, trusted_now_unix_ms)?;
         let runtime = self.durable_runtime()?;
         let _mutation_guard = runtime.lock_mutations()?;
         let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
+        let _threshold_fence = self.check_threshold_dispatch(admission, trusted_now_unix_ms)?;
         if admission.operation.state() == AdmissionOperationState::ReadyToDispatch {
             let expected = admission.operation.clone();
             let lease = self.claim_admission_recovery(&expected, trusted_now_unix_ms)?;
@@ -701,15 +867,53 @@ impl ChioKernel {
     }
 }
 
-pub(crate) fn require_live_nonce(
-    nonce: &SignedExecutionNonce,
-    trusted_now_unix_ms: u64,
+fn require_issuance_digest(
+    expected: Option<&AdmissionDigest>,
+    issued: &AdmissionExecutionNonceReservationV1,
 ) -> Result<(), KernelError> {
-    let now = i64::try_from(trusted_now_unix_ms / 1_000).unwrap_or(i64::MAX);
-    if now >= nonce.expires_at() {
+    let actual = AdmissionDigest::try_new(
+        "execution_nonce_issuance_digest",
+        sha256_hex(issued.canonical_bytes()),
+    )?;
+    if expected != Some(&actual) {
         return Err(KernelError::DurableAdmission(
-            "execution nonce expired".to_owned(),
+            "execution nonce differs from its original issuance digest".into(),
         ));
     }
     Ok(())
 }
+
+const RETAINED_EXPIRED: &str = "retained execution nonce expired; retry with a fresh request";
+
+pub(crate) fn require_live_nonce(
+    nonce: &SignedExecutionNonce,
+    trusted_now_unix_ms: u64,
+) -> Result<(), KernelError> {
+    require_nonce_window(nonce, trusted_now_unix_ms, "execution nonce expired")
+}
+
+fn require_nonce_window(
+    nonce: &SignedExecutionNonce,
+    trusted_now_unix_ms: u64,
+    expired: &'static str,
+) -> Result<(), KernelError> {
+    let now = i64::try_from(trusted_now_unix_ms / 1_000).unwrap_or(i64::MAX);
+    if nonce.nonce.issued_at < 0 || nonce.expires_at() <= nonce.nonce.issued_at {
+        return Err(KernelError::ExecutionNonce(
+            ExecutionNonceError::InvalidWindow,
+        ));
+    }
+    if now < nonce.nonce.issued_at {
+        return Err(KernelError::ExecutionNonce(
+            ExecutionNonceError::NotYetValid,
+        ));
+    }
+    if now >= nonce.expires_at() {
+        return Err(KernelError::DurableAdmission(expired.to_owned()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "execution_nonce/window_tests.rs"]
+mod window_tests;

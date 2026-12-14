@@ -2,6 +2,7 @@
 
 pub mod supplemental;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,14 +13,20 @@ use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{
     CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody,
 };
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
+};
 use chio_core_types::ScopeAttenuation;
 use chio_kernel::admission_operation::{
     AdmissionDigest, AdmissionIdentifier, DurableAdmissionMode,
 };
 use chio_kernel::dpop::authority::{DpopReplayAuthority, DpopReplayAuthorityInput};
 use chio_kernel::dpop::replay_source::{DpopReplaySourceBinding, DpopReplaySourcePort};
-use chio_kernel::{ChioKernel, KernelConfig, ToolServerConnection};
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
+use chio_kernel::{
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    ToolServerConnection,
+};
 use chio_process::{ProcessLimits, ProcessRuntime};
 use chio_store_sqlite::{SqliteAuthorityStore, SqliteReceiptStore};
 
@@ -32,6 +39,30 @@ pub fn issuer() -> Keypair {
 pub fn parent_key() -> Keypair {
     Keypair::from_seed(&[32; 32])
 }
+pub fn receipt_key() -> Keypair {
+    Keypair::from_seed(&[83; 32])
+}
+pub fn dispatch_key() -> Keypair {
+    Keypair::from_seed(&[86; 32])
+}
+pub fn approver_key() -> Keypair {
+    Keypair::from_seed(&[87; 32])
+}
+
+/// This fixed test enrollment survives reopen independently of the journal.
+/// Only the Receipt slot is eligible to authenticate stored receipts.
+pub fn receipt_trust() -> Result<ReceiptTrustSource> {
+    let receipt = receipt_key().public_key();
+    let enrolled = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Receipt, receipt.clone()),
+        (AuthorityRole::Dispatch, dispatch_key().public_key()),
+        (AuthorityRole::Capability, issuer().public_key()),
+        (AuthorityRole::Subject, parent_key().public_key()),
+        (AuthorityRole::Subject, approver_key().public_key()),
+    ])?;
+    let selected = TrustedKernelKeys::new([receipt], &enrolled)?;
+    Ok(ReceiptTrustSource::fixed(selected))
+}
 
 pub fn private_dir(path: &Path) -> Result {
     std::fs::create_dir_all(path)?;
@@ -43,10 +74,23 @@ pub fn private_dir(path: &Path) -> Result {
     Ok(())
 }
 
-pub fn config() -> KernelConfig {
-    KernelConfig {
-        keypair: issuer(),
-        ca_public_keys: Vec::new(),
+pub fn config() -> Result<KernelConfig> {
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt_key())),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(dispatch_key())),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer())),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )?;
+    Ok(KernelConfig {
+        authorities: Arc::new(authorities),
+        verify_only_keys: BTreeMap::new(),
+        capability_issuers: KeySet::from_untrusted_keys([issuer().public_key()])?,
+        capability_trust_roots: BTreeMap::new(),
         max_delegation_depth: 8,
         policy_hash: sha256_hex(b"process-test-policy"),
         allow_sampling: false,
@@ -61,7 +105,7 @@ pub fn config() -> KernelConfig {
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: Default::default(),
-    }
+    })
 }
 
 pub fn kernel(path: &Path, server: Box<dyn ToolServerConnection>) -> Result<Arc<ChioKernel>> {
@@ -126,6 +170,8 @@ fn kernel_with_artifacts_and_clock(
     dpop: bool,
     clock: Arc<dyn chio_kernel::authority::Clock>,
 ) -> Result<Arc<ChioKernel>> {
+    let config = config()?;
+    let receipt_trust = receipt_trust()?;
     private_dir(path)?;
     let locks = path.join("locks");
     private_dir(&locks)?;
@@ -139,12 +185,12 @@ fn kernel_with_artifacts_and_clock(
     let dpop_authority = dpop
         .then(|| fixture_dpop_authority(&authority, clock.clone(), fresh_authority))
         .transpose()?;
-    let mut kernel = ChioKernel::new_with_clock(config(), clock);
+    let mut kernel = ChioKernel::new_with_clock(config, clock)?;
     kernel.set_capability_trust_root(
         issuer().public_key(),
         scope_hash(&scope(&["append", "read"]))?,
-    );
-    let receipts = SqliteReceiptStore::open(path.join("receipts.db"))?;
+    )?;
+    let receipts = SqliteReceiptStore::open(path.join("receipts.db"), receipt_trust)?;
     // Match the production host's startup barrier. A reopened writer verifies
     // its persisted head asynchronously and must stay closed until that ends.
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
@@ -160,8 +206,10 @@ fn kernel_with_artifacts_and_clock(
         kernel.set_operation_owned_dpop_authority(dpop_authority)?;
     }
     kernel.configure_durable_admission(DurableAdmissionMode::All, false)?;
-    kernel
-        .set_governed_approval_policy("process-test-tenant".into(), vec![issuer().public_key()])?;
+    kernel.set_governed_approval_policy(
+        "process-test-tenant".into(),
+        vec![approver_key().public_key()],
+    )?;
     kernel.set_governed_approval_replay_store(Box::new(
         chio_kernel::InMemoryGovernedApprovalReplayStore::new(64)?,
     ));

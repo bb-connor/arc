@@ -1,0 +1,11 @@
+{
+  "contractName": "ChioLmots",
+  "sourceName": "src/lib/ChioLmots.sol",
+  "abi": [],
+  "bytecode": "60566037600b82828239805160001a607314602a57634e487b7160e01b600052600060045260246000fd5b30600052607381538281f3fe73000000000000000000000000000000000000000030146080604052600080fdfea2646970667358221220d79de65a3c66ba2dfda6f12f7c8184f73f0fcf98dcf15de26a664c0bf4e7550564736f6c634300081e0033",
+  "deployedBytecode": "73000000000000000000000000000000000000000030146080604052600080fdfea2646970667358221220d79de65a3c66ba2dfda6f12f7c8184f73f0fcf98dcf15de26a664c0bf4e7550564736f6c634300081e0033",
+  "immutableReferences": {},
+  "creationBytecodeHash": "0x9a6f936f610d9a912e1c81be89ef3cf5d0ae7a0d291cbd97755324de2f1da909",
+  "deployedRuntimeCodehash": "0x482987026b2d7875614d7efeba58fa4c8f13785e03db08aae61b9f0e25d86b97",
+  "metadata": "{\"compiler\":{\"version\":\"0.8.30+commit.73712a01\"},\"language\":\"Solidity\",\"output\":{\"abi\":[],\"devdoc\":{\"details\":\"The caller supplies the trusted key and enforces one-time use.\",\"kind\":\"dev\",\"methods\":{},\"version\":1},\"userdoc\":{\"kind\":\"user\",\"methods\":{},\"notice\":\"RFC 8554 Algorithm 4b for LMOTS_SHA256_N32_W4 only.\",\"version\":1}},\"settings\":{\"compilationTarget\":{\"src/lib/ChioLmots.sol\":\"ChioLmots\"},\"evmVersion\":\"paris\",\"libraries\":{},\"metadata\":{\"bytecodeHash\":\"ipfs\"},\"optimizer\":{\"enabled\":true,\"runs\":200},\"remappings\":[]},\"sources\":{\"src/lib/ChioLmots.sol\":{\"keccak256\":\"0xe9b15e06a963878e2e90cde6b964deced1eff67908db24f2902eb2ae21aae2b2\",\"license\":\"Apache-2.0\",\"urls\":[\"bzz-raw://eb618cae268fd9ae7ebdf0661d3bc9188f1dc1c11e6b9bf1a3ffce50ab3f3964\",\"dweb:/ipfs/QmWqLcfHAzqCicWvBvPkBgS6zuXhJSYqb8PoHPhJNZMsZ4\"]}},\"version\":1}"
+}

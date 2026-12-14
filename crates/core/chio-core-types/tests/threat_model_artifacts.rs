@@ -77,7 +77,6 @@ fn threat_model_register_lists_required_threats_with_mitigations() {
         "passkey_credential_theft".to_string(),
         "pii_phi_exposure".to_string(),
         "play_integrity_token_replay".to_string(),
-        "pq_signature_downgrade".to_string(),
         "resource_exhaustion_dos".to_string(),
         "ssrf_via_http_substrate".to_string(),
         "tee_quote_forgery".to_string(),

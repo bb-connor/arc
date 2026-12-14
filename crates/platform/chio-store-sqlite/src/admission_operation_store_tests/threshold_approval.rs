@@ -1,88 +1,135 @@
 use super::*;
-use chio_core::capability::governance::{
-    ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
-    ThresholdApprovalProposal, ThresholdApprovalProposalBody, THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
-};
+use chio_core::crypto::PublicKey;
 use chio_kernel::ThresholdApprovalReplayReservationV1;
+
+#[path = "threshold_approval/authority.rs"]
+mod authority;
+pub(super) use authority::ThresholdOriginals;
+use authority::{Plan, Window};
 
 #[path = "threshold_approval/qualification.rs"]
 mod qualification;
 
-fn replay_reservation(
+fn approval_plan(
+    originals: &AnchoredOriginals,
+    operation: &AdmissionOperationV1,
     proposal_id: &str,
-    request_id: &str,
     token_ids: [&str; 2],
-    created_at: u64,
-) -> ThresholdApprovalReplayReservationV1 {
-    replay_reservation_with_token_window(
+    window: Window,
+) -> Plan {
+    Plan::new(
+        originals,
+        operation,
+        &Keypair::generate().public_key(),
+        sha256_hex(b"threshold-intent"),
         proposal_id,
-        request_id,
         token_ids,
-        created_at,
-        created_at,
-        created_at + 300,
+        window,
     )
+    .expect("independent threshold policy")
 }
 
-fn replay_reservation_with_token_window(
-    proposal_id: &str,
-    request_id: &str,
-    token_ids: [&str; 2],
-    created_at: u64,
-    token_issued_at: u64,
-    token_expires_at: u64,
+pub(super) fn enroll_nonce_approvals(
+    originals: &AnchoredOriginals,
+    operation: &AdmissionOperationV1,
+    subject: &PublicKey,
+    token_seconds: u64,
+) -> AnchoredTestResult<ThresholdApprovalReplayReservationV1> {
+    let created_at = now_ms() / 1_000;
+    let window = Window {
+        expires_at: created_at
+            .checked_add(token_seconds)
+            .ok_or("approval expiry overflow")?,
+        ..Window::live(created_at)
+    };
+    Plan::new(
+        originals,
+        operation,
+        subject,
+        sha256_hex(b"nonce-approval-test-intent"),
+        "nonce-approval-proposal",
+        ["nonce-approval-token-0", "nonce-approval-token-1"],
+        window,
+    )?
+    .enroll(originals, operation)
+}
+
+#[cfg(unix)]
+pub(super) fn enroll_parked_approvals(
+    originals: &AnchoredOriginals,
+    operation: &AdmissionOperationV1,
+    subject: &PublicKey,
+) -> AnchoredTestResult<ThresholdApprovalReplayReservationV1> {
+    let request_id = operation.binding().request_id().as_str();
+    Plan::new(
+        originals,
+        operation,
+        subject,
+        sha256_hex(b"parked-approval-intent"),
+        operation.binding().operation_id().as_str(),
+        [
+            &format!("{request_id}-token-0"),
+            &format!("{request_id}-token-1"),
+        ],
+        Window::live(now_ms() / 1_000),
+    )?
+    .parked_for(operation)
+    .enroll(originals, operation)
+}
+
+fn reservation_hashes(
+    reservation: &ThresholdApprovalReplayReservationV1,
+) -> Vec<AdmissionAttachment> {
+    let proposal_hash = reservation
+        .proposal()
+        .proposal_hash()
+        .expect("proposal hash");
+    let set_hash = reservation
+        .verified_set()
+        .approval_set_hash()
+        .expect("set hash");
+    vec![
+        AdmissionAttachment::ThresholdProposalHash(
+            AdmissionDigest::try_new("threshold_proposal_hash", proposal_hash)
+                .expect("proposal digest"),
+        ),
+        AdmissionAttachment::ApprovalSetHash(
+            AdmissionDigest::try_new("approval_set_hash", set_hash).expect("set digest"),
+        ),
+    ]
+}
+
+pub(super) fn direct_attachments(
+    reservation: &ThresholdApprovalReplayReservationV1,
+) -> Vec<AdmissionAttachment> {
+    let mut attachments = reservation_hashes(reservation);
+    attachments.push(AdmissionAttachment::ThresholdProposal(Box::new(
+        reservation.proposal().clone(),
+    )));
+    attachments.push(AdmissionAttachment::ThresholdApprovalRequirement(Box::new(
+        reservation.requirement().clone(),
+    )));
+    attachments
+}
+
+fn enroll_and_begin(
+    fixture: &Fixture,
+    originals: &AnchoredOriginals,
+    operation: &AdmissionOperationV1,
+    plan: &Plan,
+    now: u64,
 ) -> ThresholdApprovalReplayReservationV1 {
-    let authority = Keypair::generate();
-    let subject = Keypair::generate();
-    let approvers = [Keypair::generate(), Keypair::generate()];
-    let deadline = created_at + 300;
-    let proposal = ThresholdApprovalProposal::sign(
-        ThresholdApprovalProposalBody {
-            schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.to_string(),
-            proposal_id: proposal_id.to_owned(),
-            request_id: request_id.to_owned(),
-            governed_intent_hash: sha256_hex(b"threshold-intent"),
-            subject: subject.public_key(),
-            authorizing_capability_digest: sha256_hex(b"threshold-capability"),
-            policy_hash: sha256_hex(b"threshold-policy"),
-            threshold: 2,
-            eligible_set_digest: sha256_hex(b"threshold-eligible-set"),
-            proposal_created_at: created_at,
-            proposal_deadline: deadline,
-            policy_authority: authority.public_key(),
-        },
-        &authority,
-    )
-    .expect("proposal");
-    let proposal_hash = proposal.artifact_digest().expect("proposal hash");
-    let tokens = approvers
-        .iter()
-        .zip(token_ids)
-        .map(|(approver, token_id)| {
-            GovernedApprovalToken::sign(
-                GovernedApprovalTokenBody {
-                    id: token_id.to_owned(),
-                    approver: approver.public_key(),
-                    subject: subject.public_key(),
-                    governed_intent_hash: sha256_hex(b"threshold-intent"),
-                    request_id: request_id.to_owned(),
-                    threshold_proposal_hash: Some(proposal_hash.clone()),
-                    issued_at: token_issued_at,
-                    expires_at: token_expires_at,
-                    decision: GovernedApprovalDecision::Approved,
-                },
-                approver,
-            )
-            .expect("token")
-        })
-        .collect::<Vec<_>>();
-    let token_digests = tokens
-        .iter()
-        .map(|token| token.artifact_digest().expect("token digest"))
-        .collect();
-    let verified = ApprovalSetBody::new(token_digests, &proposal).expect("verified set");
-    ThresholdApprovalReplayReservationV1::new(proposal, tokens, verified)
-        .expect("replay reservation")
+    originals
+        .enroll(operation)
+        .expect("enroll prepared operation");
+    let reservation = plan
+        .enroll(originals, operation)
+        .expect("enroll original threshold approval");
+    fixture
+        .store
+        .begin(operation, &fixture.fence, now)
+        .expect("begin");
+    reservation
 }
 
 fn reserve(
@@ -104,28 +151,17 @@ fn reservation_command(
     reservation: &ThresholdApprovalReplayReservationV1,
     now: u64,
 ) -> AdmissionOperationCommand {
-    let proposal_hash = reservation
-        .proposal()
-        .artifact_digest()
-        .expect("proposal hash");
-    let set_hash = reservation
-        .verified_set()
-        .approval_set_hash()
-        .expect("set hash");
+    let attachments = if operation.threshold_proposal().is_some() {
+        reservation_hashes(reservation)
+    } else {
+        direct_attachments(reservation)
+    };
     let lease = claim(fixture, operation, "threshold-worker", now);
     AdmissionOperationCommand::new(
         operation.binding().operation_id().clone(),
         operation.version(),
         lease,
-        vec![
-            AdmissionAttachment::ThresholdProposalHash(
-                AdmissionDigest::try_new("threshold_proposal_hash", proposal_hash)
-                    .expect("proposal digest"),
-            ),
-            AdmissionAttachment::ApprovalSetHash(
-                AdmissionDigest::try_new("approval_set_hash", set_hash).expect("set digest"),
-            ),
-        ],
+        attachments,
         Some(AdmissionOperationState::ApprovalReserved),
         None,
         None,
@@ -159,7 +195,7 @@ fn transition(
 
 #[test]
 fn threshold_replay_reservation_scopes_token_ids_to_each_proposal() {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture().expect("authority fixture");
     let now = now_ms();
     let created_at = now / 1_000;
     let first = prepared_operation(
@@ -168,16 +204,14 @@ fn threshold_replay_reservation_scopes_token_ids_to_each_proposal() {
         "threshold-request-a",
         "threshold-capability-a",
     );
-    fixture
-        .store
-        .begin(&first, &fixture.fence, now)
-        .expect("begin first");
-    let reservation = replay_reservation(
+    let plan = approval_plan(
+        &originals,
+        &first,
         "threshold-proposal-a",
-        "threshold-request-a",
         ["threshold-token-a", "threshold-token-b"],
-        created_at,
+        Window::live(created_at),
     );
+    let reservation = enroll_and_begin(&fixture, &originals, &first, &plan, now);
     let reserved = reserve(&fixture, &first, &reservation, now + 1).expect("reserve first");
     assert_eq!(reserved.state(), AdmissionOperationState::ApprovalReserved);
 
@@ -201,7 +235,7 @@ fn threshold_replay_reservation_scopes_token_ids_to_each_proposal() {
     let token_count: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM threshold_approval_tokens WHERE proposal_id = ?1",
-            [reservation.proposal().body.proposal_id.as_str()],
+            [reservation.proposal().body().proposal_id.as_str()],
             |row| row.get(0),
         )
         .expect("token count");
@@ -214,16 +248,14 @@ fn threshold_replay_reservation_scopes_token_ids_to_each_proposal() {
         "threshold-request-b",
         "threshold-capability-b",
     );
-    fixture
-        .store
-        .begin(&second, &fixture.fence, now + 2)
-        .expect("begin second");
-    let second_reservation = replay_reservation(
+    let plan = approval_plan(
+        &originals,
+        &second,
         "threshold-proposal-b",
-        "threshold-request-b",
         ["threshold-token-a", "threshold-token-b"],
-        created_at,
+        Window::live(created_at),
     );
+    let second_reservation = enroll_and_begin(&fixture, &originals, &second, &plan, now + 2);
     let second_reserved =
         reserve(&fixture, &second, &second_reservation, now + 3).expect("reserve second");
     assert_eq!(
@@ -247,7 +279,7 @@ fn threshold_replay_reservation_scopes_token_ids_to_each_proposal() {
 
 #[test]
 fn threshold_replay_state_commits_when_dispatch_commits() {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture().expect("authority fixture");
     let now = now_ms();
     let operation = prepared_operation(
         &fixture.fence,
@@ -255,16 +287,14 @@ fn threshold_replay_state_commits_when_dispatch_commits() {
         "threshold-request-commit",
         "threshold-capability-commit",
     );
-    fixture
-        .store
-        .begin(&operation, &fixture.fence, now)
-        .expect("begin");
-    let reservation = replay_reservation(
+    let plan = approval_plan(
+        &originals,
+        &operation,
         "threshold-proposal-commit",
-        "threshold-request-commit",
         ["threshold-token-commit-a", "threshold-token-commit-b"],
-        now / 1_000,
+        Window::live(now / 1_000),
     );
+    let reservation = enroll_and_begin(&fixture, &originals, &operation, &plan, now);
     let reserved = reserve(&fixture, &operation, &reservation, now + 1).expect("reserve");
     let ready = transition(
         &fixture,
@@ -329,23 +359,28 @@ fn prepared_approval_and_budget_operation(
     AdmissionOperationV1::prepare(binding, fence.owner_epoch).expect("prepared operation")
 }
 
-#[test]
-fn approval_required_operations_join_recovery_pages_only_after_their_deadline() {
-    let fixture = fixture();
-    let now = now_ms();
-    let created_at = now / 1_000;
+fn park(
+    fixture: &Fixture,
+    originals: &AnchoredOriginals,
+    now: u64,
+) -> (AdmissionOperationV1, ThresholdApprovalReplayReservationV1) {
     let operation = prepared_approval_and_budget_operation(
         &fixture.fence,
         "approval-required-request",
         "approval-required-capability",
         false,
     );
-    fixture
-        .store
-        .begin(&operation, &fixture.fence, now)
-        .expect("begin operation");
+    let plan = approval_plan(
+        originals,
+        &operation,
+        operation.binding().operation_id().as_str(),
+        ["approval-required-token-a", "approval-required-token-b"],
+        Window::live(now / 1_000),
+    )
+    .parked_for(&operation);
+    let reservation = enroll_and_begin(fixture, originals, &operation, &plan, now);
 
-    let lease = claim(&fixture, &operation, "approval-required-worker", now + 1);
+    let lease = claim(fixture, &operation, "threshold-worker", now + 1);
     let registered = fixture
         .store
         .compare_and_swap(
@@ -367,17 +402,11 @@ fn approval_required_operations_join_recovery_pages_only_after_their_deadline() 
         .expect("register broker attempt")
         .into_operation();
 
-    let reservation = replay_reservation(
-        "approval-required-proposal",
-        "approval-required-request",
-        ["approval-required-token-a", "approval-required-token-b"],
-        created_at,
-    );
     let proposal_hash = reservation
         .proposal()
         .artifact_digest()
         .expect("proposal hash");
-    let lease = claim(&fixture, &registered, "approval-required-worker", now + 3);
+    let lease = claim(fixture, &registered, "threshold-worker", now + 3);
     let command = AdmissionOperationCommand::new(
         registered.binding().operation_id().clone(),
         registered.version(),
@@ -387,10 +416,13 @@ fn approval_required_operations_join_recovery_pages_only_after_their_deadline() 
                 AdmissionDigest::try_new("threshold_proposal_hash", proposal_hash)
                     .expect("proposal digest"),
             ),
-            AdmissionAttachment::ThresholdProposal(Box::new(reservation.proposal().clone())),
             AdmissionAttachment::BudgetHoldId(identifier(
                 "budget_hold_id",
                 "approval-required-hold",
+            )),
+            AdmissionAttachment::ThresholdProposal(Box::new(reservation.proposal().clone())),
+            AdmissionAttachment::ThresholdApprovalRequirement(Box::new(
+                reservation.requirement().clone(),
             )),
         ],
         Some(AdmissionOperationState::ApprovalRequired),
@@ -407,12 +439,55 @@ fn approval_required_operations_join_recovery_pages_only_after_their_deadline() 
         .expect("advance to approval_required")
         .into_operation();
     assert_eq!(advanced.state(), AdmissionOperationState::ApprovalRequired);
+    assert_eq!(advanced.threshold_proposal(), Some(reservation.proposal()));
+    assert_eq!(
+        advanced.threshold_approval_requirement(),
+        Some(reservation.requirement())
+    );
+    (advanced, reservation)
+}
+
+#[test]
+fn parked_pair_requires_only_the_two_identity_hashes_for_reservation() -> AnchoredTestResult {
+    let (fixture, originals) = anchored_fixture()?;
+    let now = now_ms();
+    let (parked, reservation) = park(&fixture, &originals, now);
+    let budget = transition(
+        &fixture,
+        &parked,
+        AdmissionOperationState::BudgetAuthorized,
+        now + 5,
+    );
+    let command = reservation_command(&fixture, &budget, &reservation, now + 6);
+    assert_eq!(
+        command.attachments(),
+        reservation_hashes(&reservation).as_slice()
+    );
+    let reserved = fixture
+        .store
+        .reserve_threshold_approval_and_commit_admission(&command, &reservation, now + 6)?
+        .into_operation();
+    assert_eq!(reserved.state(), AdmissionOperationState::ApprovalReserved);
+    assert_eq!(reserved.threshold_proposal(), parked.threshold_proposal());
+    assert_eq!(
+        reserved.threshold_approval_requirement(),
+        parked.threshold_approval_requirement()
+    );
+    Ok(())
+}
+
+#[test]
+fn approval_required_operations_join_recovery_pages_only_after_their_deadline() {
+    let (fixture, originals) = anchored_fixture().expect("authority fixture");
+    let now = now_ms();
+    let created_at = now / 1_000;
+    let (advanced, _) = park(&fixture, &originals, now);
 
     let connection = fixture.store.connection().expect("connection");
     let state: String = connection
         .query_row(
             "SELECT state FROM admission_operations WHERE operation_id = ?1",
-            [operation.binding().operation_id().as_str()],
+            [advanced.binding().operation_id().as_str()],
             |row| row.get(0),
         )
         .expect("persisted state");
@@ -425,6 +500,7 @@ fn approval_required_operations_join_recovery_pages_only_after_their_deadline() 
         "recoverable-after-approval-required",
         "recoverable-after-approval-required-capability",
     );
+    originals.enroll(&later).expect("enroll recovery operation");
     fixture
         .store
         .begin(&later, &fixture.fence, now + 5)

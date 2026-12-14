@@ -345,7 +345,7 @@ fn run_log_replay(
             let signer = if outcome.signer_key_hex.is_empty() {
                 "unknown".to_string()
             } else {
-                format!("ed25519:{}", outcome.signer_key_hex)
+                outcome.signer_key_hex
             };
             let error = outcome.error.unwrap_or_else(|| "unknown error".to_string());
             let divergence = Divergence {

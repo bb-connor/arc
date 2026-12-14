@@ -12,10 +12,10 @@
 //! [`PremiumSource`] (typically computed on the kernel side from
 //! `ComplianceReport` / `BehavioralFeedReport`) and produces a
 //! [`BoundPolicy`]. [`BoundPolicy::file_claim`] takes a
-//! [`ClaimEvidence`] payload plus a [`ReceiptEvidenceSource`] that
-//! re-verifies the referenced receipts against the kernel's signing key,
-//! and a [`ClaimSettlementSink`] which, on approval, receives a
-//! [`ClaimSettlementRequest`] (which embeds the same five required
+//! [`ClaimEvidence`] payload and reads the cited receipts from a
+//! [`ReceiptEvidenceSource`]. It verifies each receipt against the caller's
+//! independent [`RoleKeyResolver`]. On approval a [`ClaimSettlementSink`]
+//! receives a [`ClaimSettlementRequest`] (which embeds the same five required
 //! fields as `chio_settle::SettlementCommitment`).
 //!
 //! **Crate graph note.** chio-settle depends on chio-core which (via
@@ -38,9 +38,12 @@ use serde::{Deserialize, Serialize};
 
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, verify_wrapped_bytes, PublicKey, Signature};
-use chio_core_types::receipt::body::CHIO_RECEIPT_SCHEMA;
-use chio_core_types::CanonicalBytes;
+use chio_core_types::crypto::{
+    ensure_schema_role, sha256_hex, verify_wrapped, AuthorityRole, KeyId, RoleKeyResolver,
+    Signature,
+};
+use chio_core_types::receipt::body::{chio_receipt_id, ChioReceiptBody, CHIO_RECEIPT_SCHEMA};
+use chio_core_types::receipt::signing::ChioReceiptSigningBody;
 use chio_fiscal::FiscalResolver;
 use chio_underwriting::{price_fiscal_premium, LookbackWindow, PremiumInputs, PremiumQuote};
 
@@ -154,17 +157,9 @@ impl PremiumSource for StaticPremiumSource {
     }
 }
 
-/// Trait implemented by callers to resolve claim-referenced receipts back
-/// to the canonical evidence held in the kernel receipt store. The
-/// implementation is responsible for:
-///
-/// * Returning the canonical body digest (SHA-256 of the canonical JSON
-///   of the receipt body), so that [`BoundPolicy::file_claim`] can match
-///   it against the fingerprint embedded in the [`ClaimEvidence`].
-/// * Returning the kernel's current signer key, so that the claim flow
-///   can verify the receipt signature end-to-end.
-/// * Returning the signature recorded for the receipt (so the flow can
-///   verify the referenced receipt actually came from the kernel).
+/// Fetch the stored receipt body, digest, signer ID and signature.
+/// The caller of [`BoundPolicy::file_claim`] independently selects the keys
+/// trusted at query time. The store supplies no verification keys.
 pub trait ReceiptEvidenceSource {
     /// Resolve a receipt id to its cryptographic evidence.
     fn resolve(&self, receipt_id: &str) -> Result<ResolvedReceiptEvidence, InsuranceSeamError>;
@@ -175,13 +170,11 @@ pub trait ReceiptEvidenceSource {
 pub struct ResolvedReceiptEvidence {
     /// SHA-256 of the canonical JSON of the receipt body.
     pub body_sha256: String,
-    /// The kernel signer key that signed the receipt.
-    pub signer_key: PublicKey,
-    /// Signature over the canonical body produced by the signer key.
+    /// The key ID recorded in the receipt. This must match the signed body.
+    pub signer: KeyId,
+    /// The signature over the wrapped [`ChioReceiptSigningBody`].
     pub signature: Signature,
-    /// The canonical JSON bytes of the receipt body. Held so the
-    /// insurance flow can verify the signature against the kernel's
-    /// signing key end-to-end.
+    /// Canonical JSON of the flat [`ChioReceiptBody`], including its ID.
     pub canonical_body: Vec<u8>,
 }
 
@@ -330,21 +323,19 @@ impl BoundPolicy {
     ///   and the receipts that support it.
     /// * `now` -- the wall-clock timestamp used for coverage-window and
     ///   claim-timestamp checks.
-    /// * `receipts` -- resolves receipt ids to signed evidence so the
-    ///   claim flow can verify the signature against the kernel's signing
-    ///   key.
-    /// * `settlement_sink` -- on approval, receives a settlement request
-    ///   in chio-settle's `SettlementCommitment` shape.
+    /// * `receipts` supplies the evidence recorded for each receipt ID.
+    /// * `settlement_sink` receives the settlement request on approval.
+    /// * `keys` supplies the caller's independently trusted Receipt keys at
+    ///   query time. The host chooses this resolver separately from the store.
     ///
-    /// The claim is fail-closed: any evidence that fails to resolve or
-    /// verify produces a denied [`ClaimDecision`] rather than an implicit
-    /// approval.
+    /// Any unresolved or invalid receipt denies the claim before settlement.
     pub fn file_claim(
         &self,
         evidence: &ClaimEvidence,
         now: u64,
         receipts: &dyn ReceiptEvidenceSource,
         settlement_sink: &dyn ClaimSettlementSink,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<ClaimDecision, InsuranceFlowError> {
         evidence.validate()?;
         if evidence.policy_id != self.policy_id {
@@ -385,9 +376,7 @@ impl BoundPolicy {
             });
         }
 
-        // Resolve and verify each referenced receipt against the kernel's
-        // signing key. Fail-closed: a single unresolved or tampered
-        // receipt denies the claim.
+        // Every cited receipt must verify before we can submit a settlement.
         for fingerprint in &evidence.supporting_receipts {
             let resolved = match receipts.resolve(&fingerprint.receipt_id) {
                 Ok(resolved) => resolved,
@@ -416,24 +405,13 @@ impl BoundPolicy {
                     });
                 }
             };
-            if resolved.body_sha256 != fingerprint.body_sha256 {
+            if let Err(reason) = verify_receipt_evidence(fingerprint, &resolved, keys) {
                 return Ok(ClaimDecision::Denied {
                     policy_id: self.policy_id.clone(),
                     claim_id: evidence.claim_id.clone(),
-                    reason: ClaimDenialReason::EvidenceDigestMismatch,
+                    reason,
                     justification: format!(
-                        "receipt `{}` body digest does not match evidence fingerprint",
-                        fingerprint.receipt_id
-                    ),
-                });
-            }
-            if !receipt_signature_verifies(&resolved) {
-                return Ok(ClaimDecision::Denied {
-                    policy_id: self.policy_id.clone(),
-                    claim_id: evidence.claim_id.clone(),
-                    reason: ClaimDenialReason::SignatureInvalid,
-                    justification: format!(
-                        "kernel signature on receipt `{}` failed verification",
+                        "receipt `{}` failed evidence verification ({reason:?})",
                         fingerprint.receipt_id
                     ),
                 });
@@ -478,8 +456,8 @@ impl BoundPolicy {
                 settlement_reference,
             }),
             justification: format!(
-                "{} supporting receipt(s) verified against kernel signing key; \
-                 payout capped at coverage limit",
+                "Verified {} supporting receipt(s) under trusted Receipt keys. \
+                 The coverage limit caps the payout.",
                 evidence.supporting_receipts.len()
             ),
         })
@@ -605,7 +583,7 @@ pub enum ClaimDenialReason {
     EvidenceInvalid,
     /// A referenced receipt's body digest did not match its fingerprint.
     EvidenceDigestMismatch,
-    /// The kernel signature on a referenced receipt failed verification.
+    /// The receipt lacks a trusted Receipt key or a valid signature.
     SignatureInvalid,
 }
 
@@ -794,128 +772,63 @@ fn validate_clean_required(value: &str, field_name: &str) -> Result<(), Insuranc
     Ok(())
 }
 
-/// The kernel signature covers the signing wrapper of the canonical receipt
-/// body under `chio.receipt.v1`; `canonical_body` must already be canonical.
-fn receipt_signature_verifies(resolved: &ResolvedReceiptEvidence) -> bool {
-    let Ok(value) = chio_core_types::canonical::UntrustedJsonText::from_wire(
+/// The fingerprint covers the flat receipt body. The signature binds the
+/// derived ID and its canonical input through the receipt signing wrapper.
+fn verify_receipt_evidence(
+    fingerprint: &ReceiptFingerprint,
+    resolved: &ResolvedReceiptEvidence,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), ClaimDenialReason> {
+    use ClaimDenialReason::{EvidenceDigestMismatch, EvidenceInvalid, SignatureInvalid};
+
+    let input = chio_core_types::canonical::UntrustedJsonText::from_wire(
         &resolved.canonical_body,
         MAX_RECEIPT_EVIDENCE_BODY_BYTES,
     )
-    .and_then(|input| input.decode_canonical::<serde_json::Value>()) else {
-        return false;
-    };
-    let Ok(canonical) = CanonicalBytes::from_value(&value) else {
-        return false;
-    };
-    canonical.as_bytes() == resolved.canonical_body.as_slice()
-        && verify_wrapped_bytes(
-            &resolved.signer_key,
-            CHIO_RECEIPT_SCHEMA,
-            &canonical,
-            &resolved.signature,
-        )
-        .is_ok()
+    .map_err(|_| EvidenceInvalid)?;
+    if resolved.body_sha256 != fingerprint.body_sha256
+        || sha256_hex(&resolved.canonical_body) != fingerprint.body_sha256
+    {
+        return Err(EvidenceDigestMismatch);
+    }
+
+    let body = input
+        .decode_canonical::<ChioReceiptBody>()
+        .map_err(|_| EvidenceInvalid)?;
+    body.validate_signable_semantics()
+        .map_err(|_| EvidenceInvalid)?;
+    if body.id != fingerprint.receipt_id
+        || chio_receipt_id(&body).map_err(|_| EvidenceInvalid)? != body.id
+        || body.signer != resolved.signer
+    {
+        return Err(EvidenceInvalid);
+    }
+
+    ensure_schema_role(CHIO_RECEIPT_SCHEMA, AuthorityRole::Receipt)
+        .map_err(|_| SignatureInvalid)?;
+    let pinned = keys
+        .resolve(AuthorityRole::Receipt, &resolved.signer)
+        .filter(|key| key.id() == resolved.signer)
+        .ok_or(SignatureInvalid)?;
+    verify_wrapped(
+        &pinned,
+        CHIO_RECEIPT_SCHEMA,
+        &ChioReceiptSigningBody::from(&body),
+        &resolved.signature,
+    )
+    .map_err(|_| SignatureInvalid)
 }
+
+#[cfg(test)]
+#[path = "../tests/support/insurance_flow.rs"]
+mod insurance_support;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use super::insurance_support::{make_receipt, receipt_authority, with_fiscal};
     use super::*;
-    use chio_core_types::canonical::canonical_json_bytes;
-    use chio_core_types::crypto::Keypair;
-    use chio_fiscal::{
-        FiscalActivationHistory, FiscalAuthorityState, FiscalBootstrapState, FiscalCharterRegistry,
-        FiscalContinuitySnapshot, FiscalGenesisPolicy, FiscalRuntimeAdapter,
-        FiscalRuntimeAdapterRegistry, SignedFiscalCharter, SignedFiscalContinuityCheckpoint,
-        SignedFiscalRuntimeReadiness, SignedFiscalSchedule, VerifiedFiscalCharter,
-        VerifiedFiscalContinuityCheckpoint, VerifiedFiscalRuntimeReadiness,
-        FISCAL_RUNTIME_ADAPTER_COUNT,
-    };
-
-    struct FiscalTestState {
-        policy: FiscalGenesisPolicy,
-        readiness: VerifiedFiscalRuntimeReadiness,
-        checkpoint: VerifiedFiscalContinuityCheckpoint,
-        activation_history: FiscalActivationHistory,
-        authority: FiscalAuthorityState,
-        charters: FiscalCharterRegistry,
-        schedules: Vec<SignedFiscalSchedule>,
-    }
-
-    impl FiscalTestState {
-        fn new() -> Self {
-            let fixture = |name: &str| {
-                let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-                    "../../../spec/schemas/chio-fiscal/v1/fixtures/{name}.positive.json"
-                ));
-                std::fs::read(path).unwrap()
-            };
-            let policy: FiscalGenesisPolicy =
-                serde_json::from_slice(&fixture("genesis-policy")).unwrap();
-            let charter = VerifiedFiscalCharter::verify(
-                serde_json::from_slice::<SignedFiscalCharter>(&fixture("charter")).unwrap(),
-            )
-            .unwrap();
-            let charters = FiscalCharterRegistry::new(vec![charter.signed().clone()]).unwrap();
-            let registry = FiscalRuntimeAdapterRegistry::new(
-                "build-1".to_owned(),
-                "chio.fiscal.runtime.v1".to_owned(),
-                (0..FISCAL_RUNTIME_ADAPTER_COUNT)
-                    .map(|index| {
-                        FiscalRuntimeAdapter::new(format!("adapter-{index}"), format!("1.{index}"))
-                            .unwrap()
-                    })
-                    .collect(),
-            )
-            .unwrap();
-            let readiness = VerifiedFiscalRuntimeReadiness::verify(
-                serde_json::from_slice::<SignedFiscalRuntimeReadiness>(&fixture(
-                    "consumer-readiness",
-                ))
-                .unwrap(),
-                &policy,
-                registry,
-            )
-            .unwrap();
-            let checkpoint = VerifiedFiscalContinuityCheckpoint::verify(
-                serde_json::from_slice::<SignedFiscalContinuityCheckpoint>(&fixture(
-                    "continuity-checkpoint",
-                ))
-                .unwrap(),
-                &policy,
-                &charters,
-            )
-            .unwrap();
-            let authority = FiscalAuthorityState::from_checkpoint(
-                &policy,
-                &checkpoint,
-                FiscalBootstrapState::CharterPinned,
-            )
-            .unwrap();
-            Self {
-                policy,
-                readiness,
-                checkpoint,
-                activation_history: FiscalActivationHistory::new(Vec::new()).unwrap(),
-                authority,
-                charters,
-                schedules: Vec::new(),
-            }
-        }
-
-        fn resolver(&self) -> FiscalResolver<'_> {
-            FiscalResolver {
-                continuity: FiscalContinuitySnapshot::Verified(&self.checkpoint),
-                policy: &self.policy,
-                readiness: &self.readiness,
-                activation_history: &self.activation_history,
-                authority: &self.authority,
-                charters: &self.charters,
-                schedules: &self.schedules,
-                verify_at: self.checkpoint.body().trusted_clock_high_water,
-            }
-        }
-    }
+    use chio_core_types::crypto::{sign_wrapped, PublicKey, Signer};
 
     fn test_quote_and_bind(
         agent_id: &str,
@@ -925,16 +838,18 @@ mod tests {
         effective_at: u64,
         policy_duration_secs: u64,
     ) -> Result<BoundPolicy, InsuranceFlowError> {
-        let fiscal = FiscalTestState::new();
-        quote_and_bind(
-            agent_id,
-            scope,
-            lookback_window,
-            premium_source,
-            &fiscal.resolver(),
-            effective_at,
-            policy_duration_secs,
-        )
+        with_fiscal(|resolver| {
+            quote_and_bind(
+                agent_id,
+                scope,
+                lookback_window,
+                premium_source,
+                resolver,
+                effective_at,
+                policy_duration_secs,
+            )
+        })
+        .unwrap()
     }
 
     fn window() -> LookbackWindow {
@@ -1013,39 +928,211 @@ mod tests {
         }
     }
 
-    fn sign_fixture_receipt(keypair: &Keypair, canonical: &[u8]) -> Signature {
-        let value: serde_json::Value = serde_json::from_slice(canonical).unwrap();
-        keypair
-            .sign_wrapped(
-                CHIO_RECEIPT_SCHEMA,
-                &CanonicalBytes::from_value(&value).unwrap(),
-            )
-            .unwrap()
+    fn insured_policy() -> BoundPolicy {
+        test_quote_and_bind(
+            "agent-clean",
+            "tool:exec",
+            window(),
+            &static_source(950),
+            1_000_600,
+            60 * 60 * 24 * 30,
+        )
+        .unwrap()
     }
 
-    fn fake_receipt(
-        keypair: &Keypair,
-        receipt_id: &str,
-    ) -> (ReceiptFingerprint, ResolvedReceiptEvidence) {
-        // A canonical body can be any serializable value, so a tuple
-        // stands in for a full receipt fixture.
-        let body = ("chio.receipt.fixture.v1", receipt_id, 1_000_000u64);
-        let canonical = canonical_json_bytes(&body).unwrap();
-        let body_sha256 = sha256_hex(&canonical);
-        let signature = sign_fixture_receipt(keypair, &canonical);
-        let signer_key = keypair.public_key();
-        (
-            ReceiptFingerprint {
-                receipt_id: receipt_id.to_string(),
-                body_sha256: body_sha256.clone(),
+    fn check_receipts(
+        policy: &BoundPolicy,
+        entries: &[(ReceiptFingerprint, ResolvedReceiptEvidence)],
+        keys: &dyn RoleKeyResolver,
+        denial: Option<ClaimDenialReason>,
+    ) {
+        let receipts = InMemoryReceiptSource {
+            entries: entries
+                .iter()
+                .map(|(fingerprint, resolved)| (fingerprint.receipt_id.clone(), resolved.clone()))
+                .collect(),
+        };
+        let evidence = ClaimEvidence {
+            claim_id: "binding-check".into(),
+            policy_id: policy.policy_id.clone(),
+            requested_amount: MonetaryAmount {
+                units: 100,
+                currency: "USD".into(),
             },
-            ResolvedReceiptEvidence {
-                body_sha256,
-                signer_key,
-                signature,
-                canonical_body: canonical,
-            },
+            incident_description: "claim with signed evidence".into(),
+            supporting_receipts: entries
+                .iter()
+                .map(|(fingerprint, _)| fingerprint.clone())
+                .collect(),
+            settlement_chain_id: "ethereum-mainnet".into(),
+        };
+        let sink = CapturingSink::new();
+        let result = policy
+            .file_claim(&evidence, 1_001_000, &receipts, &sink, keys)
+            .unwrap();
+        let actual = match result {
+            ClaimDecision::Denied { reason, .. } => Some(reason),
+            ClaimDecision::Approved { .. } => None,
+        };
+        assert_eq!(actual, denial);
+        if denial.is_some() {
+            assert!(sink.events().is_empty());
+        } else {
+            assert_eq!(sink.events().len(), 1);
+        }
+    }
+
+    #[test]
+    fn file_claim_uses_the_current_receipt_role_for_every_reference() {
+        let policy = insured_policy();
+        let (signer, mut keys) = receipt_authority().unwrap();
+        let first = make_receipt(&signer, "first").unwrap();
+        let second = make_receipt(&signer, "second").unwrap();
+        let (foreign, _) = receipt_authority().unwrap();
+        let other = make_receipt(&foreign, "other").unwrap();
+        let invalid = Some(ClaimDenialReason::SignatureInvalid);
+        check_receipts(&policy, &[first.clone(), second], &keys, None);
+        check_receipts(&policy, &[first.clone(), other], &keys, invalid);
+
+        let key = signer.public_key().unwrap();
+        let same_evidence = std::slice::from_ref(&first);
+        keys.reload([]).unwrap();
+        check_receipts(&policy, same_evidence, &keys, invalid);
+        keys.reload([(AuthorityRole::Capability, key.clone())])
+            .unwrap();
+        check_receipts(&policy, same_evidence, &keys, invalid);
+        keys.reload([(AuthorityRole::Receipt, key)]).unwrap();
+        check_receipts(&policy, same_evidence, &keys, None);
+    }
+
+    #[test]
+    fn file_claim_rejects_a_resolver_returning_another_receipt_key() {
+        struct WrongKey {
+            requested: KeyId,
+            returned: PublicKey,
+        }
+        impl RoleKeyResolver for WrongKey {
+            fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+                assert_eq!(role, AuthorityRole::Receipt);
+                assert_eq!(*id, self.requested);
+                Some(self.returned.clone())
+            }
+        }
+        let policy = insured_policy();
+        let (signer, _) = receipt_authority().unwrap();
+        let (foreign, _) = receipt_authority().unwrap();
+        let keys = WrongKey {
+            requested: signer.public_key().unwrap().id(),
+            returned: foreign.public_key().unwrap(),
+        };
+        let (claim, mut resolved) = make_receipt(&signer, "mismatched-key").unwrap();
+        let body: ChioReceiptBody = serde_json::from_slice(&resolved.canonical_body).unwrap();
+        let message = ChioReceiptSigningBody::from(&body);
+        resolved.signature = sign_wrapped(&foreign, CHIO_RECEIPT_SCHEMA, &message)
+            .unwrap()
+            .0
+            .signature;
+        // The substituted key really verifies this signature. Its ID must also match.
+        verify_wrapped(
+            &keys.returned,
+            CHIO_RECEIPT_SCHEMA,
+            &message,
+            &resolved.signature,
         )
+        .unwrap();
+        check_receipts(
+            &policy,
+            &[(claim, resolved)],
+            &keys,
+            Some(ClaimDenialReason::SignatureInvalid),
+        );
+    }
+
+    #[test]
+    fn file_claim_binds_the_canonical_body_digest_id_and_signer() {
+        let policy = insured_policy();
+        let (signer, keys) = receipt_authority().unwrap();
+        let (claim, resolved) = make_receipt(&signer, "canonical").unwrap();
+        let reject = |fingerprint, stored, reason| {
+            check_receipts(&policy, &[(fingerprint, stored)], &keys, Some(reason));
+        };
+
+        let mut wrong_digest = resolved.clone();
+        wrong_digest.body_sha256 = sha256_hex(b"different body");
+        reject(
+            claim.clone(),
+            wrong_digest.clone(),
+            ClaimDenialReason::EvidenceDigestMismatch,
+        );
+        let mut same_lie = claim.clone();
+        same_lie.body_sha256.clone_from(&wrong_digest.body_sha256);
+        reject(
+            same_lie,
+            wrong_digest,
+            ClaimDenialReason::EvidenceDigestMismatch,
+        );
+
+        let mut wrong_signer = resolved.clone();
+        let (foreign, _) = receipt_authority().unwrap();
+        wrong_signer.signer = foreign.public_key().unwrap().id();
+        reject(
+            claim.clone(),
+            wrong_signer,
+            ClaimDenialReason::EvidenceInvalid,
+        );
+
+        // The body and signature are unchanged. The store answered a different lookup.
+        let mut wrong_lookup = claim.clone();
+        wrong_lookup.receipt_id = sha256_hex(b"another receipt");
+        reject(
+            wrong_lookup.clone(),
+            resolved.clone(),
+            ClaimDenialReason::EvidenceInvalid,
+        );
+
+        // Exercise the verifier independently of ChioReceipt::sign's preflight.
+        let reject_signed = |body: &ChioReceiptBody| {
+            let mut stored = resolved.clone();
+            stored.canonical_body = canonical_json_bytes(body).unwrap();
+            stored.body_sha256 = sha256_hex(&stored.canonical_body);
+            stored.signature = sign_wrapped(
+                &signer,
+                CHIO_RECEIPT_SCHEMA,
+                &ChioReceiptSigningBody::from(body),
+            )
+            .unwrap()
+            .0
+            .signature;
+            let fingerprint = ReceiptFingerprint {
+                receipt_id: body.id.clone(),
+                body_sha256: stored.body_sha256.clone(),
+            };
+            reject(fingerprint, stored, ClaimDenialReason::EvidenceInvalid);
+        };
+        // Even an enrolled signer cannot choose a non-derived receipt ID.
+        let mut body: ChioReceiptBody = serde_json::from_slice(&resolved.canonical_body).unwrap();
+        body.id = wrong_lookup.receipt_id;
+        reject_signed(&body);
+        // A mediated decision with advisory trust is invalid even with a derived ID.
+        body.trust_level = chio_core_types::receipt::kinds::TrustLevel::Advisory;
+        body.id = chio_receipt_id(&body).unwrap();
+        reject_signed(&body);
+
+        // The supplied digests match the input bytes in every malformed case.
+        let mut padded = resolved.canonical_body.clone();
+        padded.push(b' ');
+        for bytes in [
+            padded,
+            b"[]".to_vec(),
+            vec![b' '; MAX_RECEIPT_EVIDENCE_BODY_BYTES + 1],
+        ] {
+            let mut fingerprint = claim.clone();
+            let mut stored = resolved.clone();
+            fingerprint.body_sha256 = sha256_hex(&bytes);
+            stored.body_sha256.clone_from(&fingerprint.body_sha256);
+            stored.canonical_body = bytes;
+            reject(fingerprint, stored, ClaimDenialReason::EvidenceInvalid);
+        }
     }
 
     #[test]
@@ -1103,7 +1190,7 @@ mod tests {
 
     #[test]
     fn file_claim_with_verified_receipt_is_approved_and_submits_settlement() {
-        let keypair = Keypair::generate();
+        let (signer, keys) = receipt_authority().unwrap();
         let policy = test_quote_and_bind(
             "agent-clean",
             "tool:exec",
@@ -1113,7 +1200,7 @@ mod tests {
             60 * 60 * 24 * 30,
         )
         .unwrap();
-        let (fingerprint, resolved) = fake_receipt(&keypair, "rcpt-1");
+        let (fingerprint, resolved) = make_receipt(&signer, "rcpt-1").unwrap();
         let receipts = InMemoryReceiptSource {
             entries: std::collections::BTreeMap::from([(fingerprint.receipt_id.clone(), resolved)]),
         };
@@ -1131,7 +1218,7 @@ mod tests {
         };
 
         let decision = policy
-            .file_claim(&evidence, 1_001_000, &receipts, &sink)
+            .file_claim(&evidence, 1_001_000, &receipts, &sink, &keys)
             .unwrap();
         assert!(decision.is_approved(), "decision={decision:?}");
         let settlement = decision.settlement().unwrap();
@@ -1143,7 +1230,7 @@ mod tests {
             1,
             "one settlement request should be submitted"
         );
-        assert_eq!(events[0].settlement_amount.currency, "USD");
+        assert_eq!(events.first().unwrap().settlement_amount.currency, "USD");
     }
 
     #[test]
@@ -1182,7 +1269,7 @@ mod tests {
 
     #[test]
     fn file_claim_rejects_malformed_evidence_before_settlement_sink() {
-        let keypair = Keypair::generate();
+        let (signer, keys) = receipt_authority().unwrap();
         let policy = test_quote_and_bind(
             "agent-clean",
             "tool:exec",
@@ -1192,7 +1279,7 @@ mod tests {
             60 * 60 * 24 * 30,
         )
         .unwrap();
-        let (fingerprint, resolved) = fake_receipt(&keypair, "rcpt-malformed");
+        let (fingerprint, resolved) = make_receipt(&signer, "rcpt-malformed").unwrap();
         let receipts = InMemoryReceiptSource {
             entries: std::collections::BTreeMap::from([(fingerprint.receipt_id.clone(), resolved)]),
         };
@@ -1249,7 +1336,7 @@ mod tests {
         for (label, evidence) in cases {
             let sink = CapturingSink::new();
             let error = policy
-                .file_claim(&evidence, 1_001_000, &receipts, &sink)
+                .file_claim(&evidence, 1_001_000, &receipts, &sink, &keys)
                 .unwrap_err();
             assert!(
                 matches!(error, InsuranceFlowError::InvalidInput(_)),
@@ -1306,7 +1393,7 @@ mod tests {
     /// cannot tell a retry from a dead end.
     #[test]
     fn file_claim_keeps_the_family_the_receipt_source_reported() {
-        let keypair = Keypair::generate();
+        let (signer, keys) = receipt_authority().unwrap();
         let policy = test_quote_and_bind(
             "agent-clean",
             "tool:exec",
@@ -1316,7 +1403,7 @@ mod tests {
             60 * 60 * 24 * 30,
         )
         .unwrap();
-        let (fingerprint, _resolved) = fake_receipt(&keypair, "rcpt-classified");
+        let (fingerprint, _resolved) = make_receipt(&signer, "rcpt-classified").unwrap();
         let sink = CapturingSink::new();
         let evidence = ClaimEvidence {
             claim_id: "claim-classified".to_string(),
@@ -1349,7 +1436,13 @@ mod tests {
             ),
         ] {
             let decision = policy
-                .file_claim(&evidence, 1_001_000, &FailingReceiptSource(code), &sink)
+                .file_claim(
+                    &evidence,
+                    1_001_000,
+                    &FailingReceiptSource(code),
+                    &sink,
+                    &keys,
+                )
                 .unwrap();
             match decision {
                 ClaimDecision::Denied { reason, .. } => assert_eq!(
@@ -1364,7 +1457,7 @@ mod tests {
 
     #[test]
     fn file_claim_denies_when_receipt_cannot_be_resolved() {
-        let keypair = Keypair::generate();
+        let (signer, keys) = receipt_authority().unwrap();
         let policy = test_quote_and_bind(
             "agent-clean",
             "tool:exec",
@@ -1374,7 +1467,7 @@ mod tests {
             60 * 60 * 24 * 30,
         )
         .unwrap();
-        let (fingerprint, _resolved) = fake_receipt(&keypair, "rcpt-missing");
+        let (fingerprint, _resolved) = make_receipt(&signer, "rcpt-missing").unwrap();
         let receipts = InMemoryReceiptSource {
             entries: std::collections::BTreeMap::new(),
         };
@@ -1391,7 +1484,7 @@ mod tests {
             settlement_chain_id: "ethereum-mainnet".to_string(),
         };
         let decision = policy
-            .file_claim(&evidence, 1_001_000, &receipts, &sink)
+            .file_claim(&evidence, 1_001_000, &receipts, &sink, &keys)
             .unwrap();
         match decision {
             ClaimDecision::Denied { reason, .. } => {
@@ -1404,8 +1497,8 @@ mod tests {
 
     #[test]
     fn file_claim_denies_when_receipt_signature_is_tampered() {
-        let real = Keypair::generate();
-        let imposter = Keypair::generate();
+        let (signer, keys) = receipt_authority().unwrap();
+        let (imposter, _) = receipt_authority().unwrap();
         let policy = test_quote_and_bind(
             "agent-clean",
             "tool:exec",
@@ -1415,10 +1508,17 @@ mod tests {
             60 * 60 * 24 * 30,
         )
         .unwrap();
-        let (fingerprint, mut resolved) = fake_receipt(&real, "rcpt-tampered");
-        // Swap the signature with one produced by the imposter key --
-        // signer key still matches the real one, but signature won't verify.
-        resolved.signature = sign_fixture_receipt(&imposter, &resolved.canonical_body);
+        let (fingerprint, mut resolved) = make_receipt(&signer, "rcpt-tampered").unwrap();
+        // Keep the genuine body, ID and trusted signer but replace the signature.
+        let body: ChioReceiptBody = serde_json::from_slice(&resolved.canonical_body).unwrap();
+        resolved.signature = sign_wrapped(
+            &imposter,
+            CHIO_RECEIPT_SCHEMA,
+            &ChioReceiptSigningBody::from(&body),
+        )
+        .unwrap()
+        .0
+        .signature;
         let receipts = InMemoryReceiptSource {
             entries: std::collections::BTreeMap::from([(fingerprint.receipt_id.clone(), resolved)]),
         };
@@ -1435,7 +1535,7 @@ mod tests {
             settlement_chain_id: "ethereum-mainnet".to_string(),
         };
         let decision = policy
-            .file_claim(&evidence, 1_001_000, &receipts, &sink)
+            .file_claim(&evidence, 1_001_000, &receipts, &sink, &keys)
             .unwrap();
         match decision {
             ClaimDecision::Denied { reason, .. } => {
@@ -1448,7 +1548,7 @@ mod tests {
 
     #[test]
     fn file_claim_caps_payout_at_coverage_limit() {
-        let keypair = Keypair::generate();
+        let (signer, keys) = receipt_authority().unwrap();
         let policy = test_quote_and_bind(
             "agent-clean",
             "tool:exec",
@@ -1458,7 +1558,7 @@ mod tests {
             60 * 60 * 24 * 30,
         )
         .unwrap();
-        let (fingerprint, resolved) = fake_receipt(&keypair, "rcpt-huge");
+        let (fingerprint, resolved) = make_receipt(&signer, "rcpt-huge").unwrap();
         let receipts = InMemoryReceiptSource {
             entries: std::collections::BTreeMap::from([(fingerprint.receipt_id.clone(), resolved)]),
         };
@@ -1476,7 +1576,7 @@ mod tests {
             settlement_chain_id: "ethereum-mainnet".to_string(),
         };
         let decision = policy
-            .file_claim(&evidence, 1_001_000, &receipts, &sink)
+            .file_claim(&evidence, 1_001_000, &receipts, &sink, &keys)
             .unwrap();
         match decision {
             ClaimDecision::Approved { payable_amount, .. } => {
@@ -1490,7 +1590,7 @@ mod tests {
 
     #[test]
     fn file_claim_denies_after_policy_expires() {
-        let keypair = Keypair::generate();
+        let (signer, keys) = receipt_authority().unwrap();
         let policy = test_quote_and_bind(
             "agent-clean",
             "tool:exec",
@@ -1500,7 +1600,7 @@ mod tests {
             60,
         )
         .unwrap();
-        let (fingerprint, resolved) = fake_receipt(&keypair, "rcpt-late");
+        let (fingerprint, resolved) = make_receipt(&signer, "rcpt-late").unwrap();
         let receipts = InMemoryReceiptSource {
             entries: std::collections::BTreeMap::from([(fingerprint.receipt_id.clone(), resolved)]),
         };
@@ -1518,7 +1618,7 @@ mod tests {
         };
         // `now` is well past `expires_at = effective_at + 60`.
         let decision = policy
-            .file_claim(&evidence, 1_000_600 + 3_600, &receipts, &sink)
+            .file_claim(&evidence, 1_000_600 + 3_600, &receipts, &sink, &keys)
             .unwrap();
         match decision {
             ClaimDecision::Denied { reason, .. } => {

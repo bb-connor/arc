@@ -147,22 +147,100 @@ impl From<EconomicContinuityError> for EconomicStateAnchorError {
     }
 }
 
-#[derive(Debug, Clone)]
+/// A snapshot of local policy for one anchor, namespace and key epoch.
+/// Resolve historical epochs from the authority in force at that epoch.
+/// Signed responses and retained descriptors cannot supply this trust.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EconomicStateAnchorPins {
-    pub anchor_id: String,
-    pub namespace: String,
-    pub signer_key_id: String,
-    pub signer_key_epoch: u64,
-    pub signer_public_key: PublicKey,
+    anchor_id: String,
+    namespace: String,
+    signer_key_id: KeyId,
+    signer_key_epoch: u64,
+    signer_public_key: PublicKey,
 }
 
 impl EconomicStateAnchorPins {
+    pub fn new(
+        anchor_id: String,
+        namespace: String,
+        signer_key_id: KeyId,
+        signer_key_epoch: u64,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<Self, EconomicStateAnchorError> {
+        validate_identifier("anchor_id", &anchor_id)?;
+        validate_identifier("namespace", &namespace)?;
+        validate_positive("signer_key_epoch", signer_key_epoch)?;
+        for schema in [
+            CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA,
+            CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
+            CHIO_ECONOMIC_EFFECT_DISPATCH_COMMIT_SCHEMA,
+        ] {
+            ensure_schema_role(schema, AuthorityRole::EconomicAnchor)
+                .map_err(|_| EconomicStateAnchorError::PinMismatch("signer_role"))?;
+        }
+        let signer_public_key = keys
+            .resolve(AuthorityRole::EconomicAnchor, &signer_key_id)
+            .filter(|key| key.id() == signer_key_id)
+            .ok_or(EconomicStateAnchorError::PinMismatch("signer_key_id"))?;
+        Ok(Self {
+            anchor_id,
+            namespace,
+            signer_key_id,
+            signer_key_epoch,
+            signer_public_key,
+        })
+    }
+
+    pub fn anchor_id(&self) -> &str {
+        &self.anchor_id
+    }
+
+    pub fn namespace(&self) -> &str {
+        &self.namespace
+    }
+
+    pub const fn signer_key_id(&self) -> KeyId {
+        self.signer_key_id
+    }
+
+    pub const fn signer_key_epoch(&self) -> u64 {
+        self.signer_key_epoch
+    }
+
     pub fn validate(&self) -> Result<(), EconomicStateAnchorError> {
         validate_identifier("anchor_id", &self.anchor_id)?;
         validate_identifier("namespace", &self.namespace)?;
-        validate_identifier("signer_key_id", &self.signer_key_id)?;
         validate_positive("signer_key_epoch", self.signer_key_epoch)?;
+        if self.signer_public_key.id() != self.signer_key_id {
+            return Err(EconomicStateAnchorError::PinMismatch("signer_key_id"));
+        }
         Ok(())
+    }
+
+    pub(super) fn require_authority(
+        &self,
+        schema: &str,
+        anchor_id: &str,
+        namespace: &str,
+        signer_key_id: KeyId,
+        signer_key_epoch: u64,
+    ) -> Result<&PublicKey, EconomicStateAnchorError> {
+        self.validate()?;
+        ensure_schema_role(schema, AuthorityRole::EconomicAnchor)
+            .map_err(|_| EconomicStateAnchorError::PinMismatch("signer_role"))?;
+        if self.anchor_id != anchor_id {
+            return Err(EconomicStateAnchorError::PinMismatch("anchor_id"));
+        }
+        if self.namespace != namespace {
+            return Err(EconomicStateAnchorError::PinMismatch("namespace"));
+        }
+        if self.signer_key_id != signer_key_id {
+            return Err(EconomicStateAnchorError::PinMismatch("signer_key_id"));
+        }
+        if self.signer_key_epoch != signer_key_epoch {
+            return Err(EconomicStateAnchorError::PinMismatch("signer_key_epoch"));
+        }
+        Ok(&self.signer_public_key)
     }
 }
 
@@ -205,7 +283,7 @@ pub struct EconomicStateAnchorViewV1 {
     pub request_replays: Vec<EconomicRequestReplayV1>,
     pub absent_request_keys: Vec<EconomicRequestKeyV1>,
     pub observed_at: u64,
-    pub signer_key_id: String,
+    pub signer_key_id: KeyId,
     pub signer_key_epoch: u64,
     pub anchor_signature: String,
 }
@@ -225,7 +303,7 @@ struct EconomicStateAnchorViewSigningPreimage<'a> {
     request_replays: &'a [EconomicRequestReplayV1],
     absent_request_keys: &'a [EconomicRequestKeyV1],
     observed_at: u64,
-    signer_key_id: &'a str,
+    signer_key_id: KeyId,
     signer_key_epoch: u64,
 }
 
@@ -246,12 +324,31 @@ struct EconomicViewReplayRootEntry<'a> {
 }
 
 impl EconomicStateAnchorViewV1 {
-    pub fn seal(&mut self, keypair: &Keypair) -> Result<(), EconomicStateAnchorError> {
+    fn pinned_key<'a>(
+        &self,
+        pins: &'a EconomicStateAnchorPins,
+    ) -> Result<&'a PublicKey, EconomicStateAnchorError> {
+        pins.require_authority(
+            CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA,
+            &self.anchor_id,
+            &self.namespace,
+            self.signer_key_id,
+            self.signer_key_epoch,
+        )
+    }
+
+    pub fn seal(
+        &mut self,
+        signer: &RoleSigner,
+        pins: &EconomicStateAnchorPins,
+    ) -> Result<(), EconomicStateAnchorError> {
+        let key = self.pinned_key(pins)?;
         self.validate_body(false)?;
         self.heads_root = view_heads_root(&self.heads)?;
         self.request_replays_root = view_replays_root(&self.request_replays)?;
-        self.anchor_signature = sign_wrapped_hex(
-            keypair,
+        self.anchor_signature = sign_wrapped_text(
+            signer,
+            key,
             CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA,
             &self.signing_preimage(),
         )?;
@@ -260,7 +357,7 @@ impl EconomicStateAnchorViewV1 {
 
     pub fn validate(&self) -> Result<(), EconomicStateAnchorError> {
         self.validate_body(true)?;
-        validate_fixed_hex("anchor_signature", &self.anchor_signature, 128)?;
+        validate_signature_text("anchor_signature", &self.anchor_signature)?;
         if view_heads_root(&self.heads)? != self.heads_root {
             return Err(EconomicStateAnchorError::InvalidView("heads root mismatch"));
         }
@@ -273,30 +370,14 @@ impl EconomicStateAnchorViewV1 {
     }
 
     pub fn verify(&self, pins: &EconomicStateAnchorPins) -> Result<(), EconomicStateAnchorError> {
+        let key = self.pinned_key(pins)?;
         self.validate()?;
-        pins.validate()?;
-        if self.anchor_id != pins.anchor_id {
-            return Err(EconomicStateAnchorError::PinMismatch("anchor_id"));
-        }
-        if self.namespace != pins.namespace {
-            return Err(EconomicStateAnchorError::PinMismatch("namespace"));
-        }
-        if self.signer_key_id != pins.signer_key_id {
-            return Err(EconomicStateAnchorError::PinMismatch("signer_key_id"));
-        }
-        if self.signer_key_epoch != pins.signer_key_epoch {
-            return Err(EconomicStateAnchorError::PinMismatch("signer_key_epoch"));
-        }
-        if verify_wrapped_hex(
-            &pins.signer_public_key,
+        verify_wrapped_text(
+            key,
             CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA,
             &self.signing_preimage(),
             &self.anchor_signature,
-        ) {
-            Ok(())
-        } else {
-            Err(EconomicStateAnchorError::InvalidSignature)
-        }
+        )
     }
 
     pub fn head(&self, key: &EconomicResourceKeyV1) -> Option<&EconomicResourceHeadV1> {
@@ -410,7 +491,6 @@ impl EconomicStateAnchorViewV1 {
             key.validate()?;
         }
         validate_positive("observed_at", self.observed_at)?;
-        validate_identifier("signer_key_id", &self.signer_key_id)?;
         validate_positive("signer_key_epoch", self.signer_key_epoch)?;
         Ok(())
     }
@@ -429,7 +509,7 @@ impl EconomicStateAnchorViewV1 {
             request_replays: &self.request_replays,
             absent_request_keys: &self.absent_request_keys,
             observed_at: self.observed_at,
-            signer_key_id: &self.signer_key_id,
+            signer_key_id: self.signer_key_id,
             signer_key_epoch: self.signer_key_epoch,
         }
     }
@@ -485,7 +565,7 @@ pub fn verify_economic_state_view(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EconomicTransitionAuthorizationV1 {
     Direct,
-    NOfM { frost: EconomicFrostBindingV1 },
+    NOfM { quorum: EconomicQuorumBindingV1 },
 }
 
 pub trait EconomicTransitionProofVerifier: Send + Sync {
@@ -628,9 +708,10 @@ pub fn verify_economic_state_batch_advance(
     pins: &EconomicStateAnchorPins,
     verifier: &dyn EconomicTransitionProofVerifier,
 ) -> Result<VerifiedEconomicStateBatchAdvance, EconomicStateAnchorError> {
+    // Reject mismatched batch metadata before any signature work.
+    batch.pinned_key(pins)?;
     current.view.verify(pins)?;
-    batch.verify_signature(&pins.signer_public_key)?;
-    verify_batch_pins(&batch, pins)?;
+    batch.verify_signature(pins)?;
     let expected_sequence = current.view.checkpoint_sequence.checked_add(1).ok_or(
         EconomicStateAnchorError::InvalidView("checkpoint sequence overflow"),
     )?;
@@ -713,6 +794,7 @@ pub fn verify_economic_state_batch_commit(
     committed: &VerifiedEconomicStateView,
     pins: &EconomicStateAnchorPins,
 ) -> Result<(), EconomicStateAnchorError> {
+    advance.batch.pinned_key(pins)?;
     committed.view.verify(pins)?;
     if committed.view.checkpoint_sequence != advance.batch.checkpoint_sequence
         || committed.view.checkpoint_digest != advance.batch.checkpoint_digest
@@ -767,33 +849,14 @@ pub fn verify_economic_request_replay(
     Ok(EconomicRequestReplayDisposition::New)
 }
 
-fn verify_batch_pins(
-    batch: &EconomicStateBatchV1,
-    pins: &EconomicStateAnchorPins,
-) -> Result<(), EconomicStateAnchorError> {
-    if batch.anchor_id != pins.anchor_id {
-        return Err(EconomicStateAnchorError::PinMismatch("anchor_id"));
-    }
-    if batch.namespace != pins.namespace {
-        return Err(EconomicStateAnchorError::PinMismatch("namespace"));
-    }
-    if batch.signer_key_id != pins.signer_key_id {
-        return Err(EconomicStateAnchorError::PinMismatch("signer_key_id"));
-    }
-    if batch.signer_key_epoch != pins.signer_key_epoch {
-        return Err(EconomicStateAnchorError::PinMismatch("signer_key_epoch"));
-    }
-    Ok(())
-}
-
 fn verify_transition_authorization(
     transition: &EconomicStateTransitionV1,
     authorization: &EconomicTransitionAuthorizationV1,
 ) -> Result<(), EconomicStateAnchorError> {
-    match (authorization, transition.next_head.frost.as_ref()) {
+    match (authorization, transition.next_head.quorum.as_ref()) {
         (EconomicTransitionAuthorizationV1::Direct, None) => Ok(()),
-        (EconomicTransitionAuthorizationV1::NOfM { frost: verified }, Some(frost))
-            if frost == verified =>
+        (EconomicTransitionAuthorizationV1::NOfM { quorum: verified }, Some(quorum))
+            if quorum == verified =>
         {
             verified.validate()?;
             Ok(())
@@ -965,7 +1028,7 @@ pub fn economic_effect_slot_from_head(
         || head.lifecycle_state != expected_lifecycle_state
         || head.operation_id.as_deref() != Some(slot.operation_id.as_str())
         || head.effect_idempotency_key.as_deref() != Some(slot.idempotency_key.as_str())
-        || head.frost.as_ref() != slot.frost.as_ref()
+        || head.quorum.as_ref() != slot.quorum.as_ref()
     {
         return Err(EconomicStateAnchorError::EffectDispatchRejected(
             "effect slot head binding mismatch",
@@ -987,7 +1050,7 @@ pub struct EconomicEffectDispatchCommitV1 {
     pub effect_head_digest: String,
     pub cas_nonce_digest: String,
     pub committed_at: u64,
-    pub signer_key_id: String,
+    pub signer_key_id: KeyId,
     pub signer_key_epoch: u64,
     pub anchor_signature: String,
 }
@@ -1004,7 +1067,7 @@ struct EconomicEffectDispatchCommitIdPreimage<'a> {
     effect_head_digest: &'a str,
     cas_nonce_digest: &'a str,
     committed_at: u64,
-    signer_key_id: &'a str,
+    signer_key_id: KeyId,
     signer_key_epoch: u64,
 }
 
@@ -1022,10 +1085,12 @@ impl EconomicEffectDispatchCommitV1 {
         committed: &VerifiedEconomicStateView,
         cas_nonce_digest: String,
         committed_at: u64,
-        signer_key_id: impl Into<String>,
-        signer_key_epoch: u64,
-        keypair: &Keypair,
+        signer: &RoleSigner,
+        pins: &EconomicStateAnchorPins,
     ) -> Result<Self, EconomicStateAnchorError> {
+        validate_digest("cas_nonce_digest", &cas_nonce_digest)?;
+        validate_positive("committed_at", committed_at)?;
+        verify_dispatch_checkpoint(advance, committed, pins)?;
         let transition = advance.batch().transitions.first().ok_or(
             EconomicStateAnchorError::EffectDispatchRejected("missing retained effect transition"),
         )?;
@@ -1044,13 +1109,15 @@ impl EconomicEffectDispatchCommitV1 {
             effect_head_digest: transition.next_head.digest()?,
             cas_nonce_digest,
             committed_at,
-            signer_key_id: signer_key_id.into(),
-            signer_key_epoch,
+            signer_key_id: pins.signer_key_id(),
+            signer_key_epoch: pins.signer_key_epoch(),
             anchor_signature: String::new(),
         };
         commit.commit_id = commit.recompute_commit_id()?;
-        commit.anchor_signature = sign_wrapped_hex(
-            keypair,
+        let key = commit.pinned_key(pins)?;
+        commit.anchor_signature = sign_wrapped_text(
+            signer,
+            key,
             CHIO_ECONOMIC_EFFECT_DISPATCH_COMMIT_SCHEMA,
             &commit.signing_preimage(),
         )?;
@@ -1080,9 +1147,8 @@ impl EconomicEffectDispatchCommitV1 {
         validate_digest("effect_head_digest", &self.effect_head_digest)?;
         validate_digest("cas_nonce_digest", &self.cas_nonce_digest)?;
         validate_positive("committed_at", self.committed_at)?;
-        validate_identifier("signer_key_id", &self.signer_key_id)?;
         validate_positive("signer_key_epoch", self.signer_key_epoch)?;
-        validate_fixed_hex("anchor_signature", &self.anchor_signature, 128)?;
+        validate_signature_text("anchor_signature", &self.anchor_signature)?;
         if self.recompute_commit_id()? != self.commit_id {
             return Err(EconomicStateAnchorError::EffectDispatchRejected(
                 "dispatch commit id mismatch",
@@ -1092,24 +1158,27 @@ impl EconomicEffectDispatchCommitV1 {
     }
 
     pub fn verify(&self, pins: &EconomicStateAnchorPins) -> Result<(), EconomicStateAnchorError> {
+        let key = self.pinned_key(pins)?;
         self.validate()?;
-        if self.anchor_id != pins.anchor_id
-            || self.namespace != pins.namespace
-            || self.signer_key_id != pins.signer_key_id
-            || self.signer_key_epoch != pins.signer_key_epoch
-        {
-            return Err(EconomicStateAnchorError::PinMismatch("dispatch_commit"));
-        }
-        if verify_wrapped_hex(
-            &pins.signer_public_key,
+        verify_wrapped_text(
+            key,
             CHIO_ECONOMIC_EFFECT_DISPATCH_COMMIT_SCHEMA,
             &self.signing_preimage(),
             &self.anchor_signature,
-        ) {
-            Ok(())
-        } else {
-            Err(EconomicStateAnchorError::InvalidSignature)
-        }
+        )
+    }
+
+    fn pinned_key<'a>(
+        &self,
+        pins: &'a EconomicStateAnchorPins,
+    ) -> Result<&'a PublicKey, EconomicStateAnchorError> {
+        pins.require_authority(
+            CHIO_ECONOMIC_EFFECT_DISPATCH_COMMIT_SCHEMA,
+            &self.anchor_id,
+            &self.namespace,
+            self.signer_key_id,
+            self.signer_key_epoch,
+        )
     }
 
     fn recompute_commit_id(&self) -> Result<String, EconomicStateAnchorError> {
@@ -1127,7 +1196,7 @@ impl EconomicEffectDispatchCommitV1 {
             effect_head_digest: &self.effect_head_digest,
             cas_nonce_digest: &self.cas_nonce_digest,
             committed_at: self.committed_at,
-            signer_key_id: &self.signer_key_id,
+            signer_key_id: self.signer_key_id,
             signer_key_epoch: self.signer_key_epoch,
         }
     }
@@ -1156,39 +1225,44 @@ impl VerifiedEconomicEffectDispatch {
     }
 }
 
+fn verify_dispatch_checkpoint(
+    advance: &VerifiedEconomicEffectDispatchAdvance,
+    committed: &VerifiedEconomicStateView,
+    pins: &EconomicStateAnchorPins,
+) -> Result<(), EconomicStateAnchorError> {
+    verify_economic_state_batch_commit(advance.state_advance(), committed, pins)?;
+    let target_head_digest = committed
+        .view
+        .head(&advance.slot.resource_key)
+        .map(EconomicResourceHeadV1::digest)
+        .transpose()?;
+    if target_head_digest.as_deref() != Some(advance.slot.resource_head_digest.as_str()) {
+        return Err(EconomicStateAnchorError::EffectDispatchRejected(
+            "signed CAS commit does not match the effect advance",
+        ));
+    }
+    Ok(())
+}
+
 pub fn verify_economic_effect_dispatch_commit(
     advance: VerifiedEconomicEffectDispatchAdvance,
     committed: &VerifiedEconomicStateView,
     commit: EconomicEffectDispatchCommitV1,
     pins: &EconomicStateAnchorPins,
 ) -> Result<VerifiedEconomicEffectDispatch, EconomicStateAnchorError> {
-    committed.view.verify(pins)?;
+    commit.pinned_key(pins)?;
+    verify_dispatch_checkpoint(&advance, committed, pins)?;
     commit.verify(pins)?;
     let transition = advance.batch().transitions.first().ok_or(
         EconomicStateAnchorError::EffectDispatchRejected("missing retained effect transition"),
     )?;
     let expected_head_digest = transition.next_head.digest()?;
-    let target_head_digest = committed
-        .view
-        .head(&advance.slot.resource_key)
-        .map(EconomicResourceHeadV1::digest)
-        .transpose()?;
-    if committed.view.checkpoint_sequence != advance.batch().checkpoint_sequence
-        || committed.view.checkpoint_digest != advance.batch().checkpoint_digest
-        || committed
-            .view
-            .head(&transition.resource_key)
-            .map(EconomicResourceHeadV1::digest)
-            .transpose()?
+    if commit.previous_checkpoint_digest
+        != advance
+            .batch()
+            .previous_checkpoint_digest
             .as_deref()
-            != Some(expected_head_digest.as_str())
-        || target_head_digest.as_deref() != Some(advance.slot.resource_head_digest.as_str())
-        || commit.previous_checkpoint_digest
-            != advance
-                .batch()
-                .previous_checkpoint_digest
-                .as_deref()
-                .unwrap_or_default()
+            .unwrap_or_default()
         || commit.committed_checkpoint_digest != advance.batch().checkpoint_digest
         || commit.effect_slot_id != advance.slot.slot_id
         || commit.effect_head_digest != expected_head_digest

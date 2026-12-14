@@ -293,8 +293,8 @@ fn cleanup_state(run: &Run) -> TestResult<serde_json::Value> {
         ),
         (run.request.capability.id.clone(), "<capability>"),
         (run.request.request_id.clone(), "<request>"),
-        (run.request.capability.issuer.to_hex(), "<issuer>"),
-        (run.request.capability.subject.to_hex(), "<subject>"),
+        (run.request.capability.issuer.id().to_hex(), "<issuer>"),
+        (run.request.capability.subject.id().to_hex(), "<subject>"),
     ];
     Ok(replace_roles(state, &roles))
 }

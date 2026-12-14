@@ -67,7 +67,7 @@ impl A2aAdapter {
         let manifest = build_manifest(
             &server_id,
             &config.server_version,
-            &config.public_key,
+            config.signer,
             &agent_card,
             &selected_binding,
         )?;

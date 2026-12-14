@@ -1,0 +1,48 @@
+[package]
+name = "chio-lms"
+description = "Chio LM-OTS (RFC 8554, LMOTS_SHA256_N32_W4) single-use release keys for on-chain escrow and bond settlement"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "chio_lms"
+
+[features]
+default = ["sqlite-store"]
+# The durable one-time state store. Without it only the in-memory store is
+# compiled, which is for tests and single-process tools. `getrandom` is read
+# once, for the store's instance id when it is created.
+sqlite-store = ["dep:getrandom", "dep:rusqlite"]
+
+[dependencies]
+getrandom = { version = "0.4", optional = true }
+hex = { workspace = true }
+hkdf = "0.12"
+rusqlite = { workspace = true, optional = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+# Second, independent LM-OTS implementation: the cross-check oracle of the
+# differential and vector tests. Dev-only. It must never appear in a normal
+# or build dependency graph: deny.toml lets no other crate depend on it, and
+# tests/differential.rs runs `cargo metadata` and fails unless chio-lms's dev
+# edge is the only edge to it in the workspace.
+lms-signature = "=0.1.0-rc.2"
+proptest = { workspace = true }
+# The RNG and signer traits lms-signature's signing API takes; it does not
+# re-export them. Both versions are the ones lms-signature itself uses.
+rand_core = "0.10"
+serde = { workspace = true }
+serde_json = { workspace = true }
+signature = "3"
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

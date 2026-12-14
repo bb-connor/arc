@@ -9,7 +9,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chio_core_types::{Ed25519Backend, PublicKey, SigningBackend};
+use chio_core_types::{AuthorityRole, DisjointRoleKeys, Ed25519Backend, PublicKey, SigningBackend};
 use chio_security_types::ports::RecordId;
 use chio_security_types::{
     EnterpriseMigrationControl, EnterpriseMigrationHead, EnterpriseMigrationKey,
@@ -126,12 +126,14 @@ impl BrokerDaemonMigrationConfig {
                     .to_string(),
             ));
         }
+        // Preserve the full-key byte order of the original fixed-width hex
+        // configuration. Neither KeyId nor pk1. text has this ordering.
         if self.trusted_transition_signers.is_empty()
             || self.trusted_transition_signers.len() > 16
             || self
                 .trusted_transition_signers
                 .array_windows::<2>()
-                .any(|pair| pair[0].to_hex() >= pair[1].to_hex())
+                .any(|[left, right]| left.as_bytes() >= right.as_bytes())
         {
             return Err(BrokerError::InvalidRequest(
                 "daemon enterprise migration signers must be bounded, sorted, and unique"
@@ -249,6 +251,55 @@ impl BrokerDaemonConfig {
     }
 
     pub fn validate(&self) -> Result<()> {
+        self.validate_with_migration_pins().map(|_| ())
+    }
+
+    fn migration_operator_pins(&self) -> Result<DisjointRoleKeys> {
+        let migration_deployment_id =
+            RecordId::new(self.deployment_id.clone()).map_err(|error| {
+                BrokerError::InvalidRequest(format!(
+                    "daemon deployment id is invalid for enterprise migration: {error}"
+                ))
+            })?;
+        self.enterprise_migration
+            .validate_for_deployment(&migration_deployment_id)?;
+        let operators = &self.enterprise_migration.trusted_transition_signers;
+        let other_pins = [
+            &self.trusted_audit_runner,
+            &self.trusted_capability_issuer,
+            &self.trusted_authority,
+            &self.broker_identity,
+            &self.admin.subject,
+        ];
+        if other_pins
+            .into_iter()
+            .chain(&self.admin.trusted_approvers)
+            .any(|other| {
+                operators
+                    .iter()
+                    .any(|pin| pin.id() == other.id() || pin.as_bytes() == other.as_bytes())
+            })
+        {
+            return Err(BrokerError::InvalidRequest(
+                "daemon enterprise migration signers must be independent of other daemon keys"
+                    .to_string(),
+            ));
+        }
+        // Only this ledger's operator pins grant migration authority.
+        DisjointRoleKeys::from_pins(
+            operators
+                .iter()
+                .cloned()
+                .map(|key| (AuthorityRole::OperatorConfig, key)),
+        )
+        .map_err(|_| {
+            BrokerError::InvalidRequest(
+                "daemon enterprise migration signer enrollment failed".to_string(),
+            )
+        })
+    }
+
+    fn validate_with_migration_pins(&self) -> Result<DisjointRoleKeys> {
         if let Some(adapter) = &self.local_adapter {
             adapter.validate()?;
         }
@@ -268,14 +319,7 @@ impl BrokerDaemonConfig {
         ] {
             validate_identifier(value, label, 512)?;
         }
-        let migration_deployment_id =
-            RecordId::new(self.deployment_id.clone()).map_err(|error| {
-                BrokerError::InvalidRequest(format!(
-                    "daemon deployment id is invalid for enterprise migration: {error}"
-                ))
-            })?;
-        self.enterprise_migration
-            .validate_for_deployment(&migration_deployment_id)?;
+        let enrolled = self.migration_operator_pins()?;
         if self.provider_adapter_version == 0
             || self.authority_timeout_ms == 0
             || self.authority_timeout_ms > 30_000
@@ -381,7 +425,7 @@ impl BrokerDaemonConfig {
             maximum_token_lifetime_seconds: self.admin.maximum_token_lifetime_seconds,
         }
         .validate_for_runtime()?;
-        Ok(())
+        Ok(enrolled)
     }
 }
 
@@ -498,7 +542,20 @@ impl BrokerDaemonRuntime {
         signing_key_file: File,
         https_override: Option<Arc<GenericHttpsExecutor>>,
     ) -> Result<Self> {
-        config.validate()?;
+        let enrolled = config.validate_with_migration_pins()?;
+        let migration_policy = SqliteEnterpriseMigrationOpenPolicy::new(
+            config
+                .enterprise_migration
+                .trusted_transition_signers
+                .clone(),
+            config.enterprise_migration.heads.clone(),
+            &enrolled,
+        )
+        .map_err(|error| {
+            BrokerError::InvalidRequest(format!(
+                "daemon enterprise migration open policy failed: {error}"
+            ))
+        })?;
         validate_key_file_identity(&master_key_file, config.trusted_service_uid, "master key")?;
         validate_key_file_identity(&signing_key_file, config.trusted_service_uid, "signing key")?;
         validate_distinct_key_files(&master_key_file, &signing_key_file)?;
@@ -512,18 +569,6 @@ impl BrokerDaemonRuntime {
             config.trusted_service_uid,
             "enterprise migration state database",
         )?;
-        let migration_policy = SqliteEnterpriseMigrationOpenPolicy::new(
-            config
-                .enterprise_migration
-                .trusted_transition_signers
-                .clone(),
-            config.enterprise_migration.heads.clone(),
-        )
-        .map_err(|error| {
-            BrokerError::InvalidRequest(format!(
-                "daemon enterprise migration open policy failed: {error}"
-            ))
-        })?;
         let migration_store = Arc::new(
             SqliteEnterpriseMigrationStateStore::open(
                 &config.enterprise_migration.state_database_path,
@@ -1335,6 +1380,9 @@ fn current_effective_uid() -> Result<u32> {
         "kernel-observed broker service UID requires Unix".to_string(),
     ))
 }
+
+#[cfg(test)]
+mod migration_pins_tests;
 
 #[cfg(all(test, unix))]
 mod tests {

@@ -3,35 +3,13 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    signer::{EpochRootSigner, EpochRootVerifier},
-    EpochRoot, Result, RevocationOracleError, RootSignature,
-};
+use crate::{EpochRoot, EpochRootAuthority, Result, RevocationOracleError, RootSignature};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignedEpochRoot {
     pub root: EpochRoot,
     pub signature: RootSignature,
-}
-
-impl SignedEpochRoot {
-    /// Sign `root` with the oracle's [`EpochRootSigner`], pairing the resulting
-    /// [`RootSignature`] with the root.
-    pub fn sign(root: EpochRoot, signer: &impl EpochRootSigner) -> Result<Self> {
-        let signature = signer.sign_epoch_root(&root)?;
-        Ok(Self { root, signature })
-    }
-
-    /// Verify the carried signature against a pinned [`EpochRootVerifier`].
-    ///
-    /// This is the trust-anchor check a federation receiver runs before merging
-    /// the carried [`EpochRoot`]. The verifier holds only the signer's public
-    /// key, so a successful verification never implies the ability to forge the
-    /// root. Any mismatch or decode failure denies fail-closed.
-    pub fn verify(&self, verifier: &impl EpochRootVerifier) -> Result<()> {
-        verifier.verify_epoch_root(&self.root, &self.signature)
-    }
 }
 
 /// Default oracle epoch tick used by the bilateral push path. Two hundred
@@ -114,15 +92,12 @@ impl EpochBroadcaster for InMemoryEpochBroadcaster {
 /// [`EpochRoot`] and publishes it via every registered broadcaster. The tick
 /// is fail-closed at the broadcaster boundary: if a broadcaster rejects the
 /// root, the tick returns the first error so the kernel can escalate.
-pub fn tick_and_broadcast<S>(
+pub fn tick_and_broadcast(
     root: EpochRoot,
-    signer: &S,
+    signer: &EpochRootAuthority,
     broadcasters: &[&dyn EpochBroadcaster],
-) -> Result<SignedEpochRoot>
-where
-    S: EpochRootSigner,
-{
-    let signed = SignedEpochRoot::sign(root, signer)?;
+) -> Result<SignedEpochRoot> {
+    let signed = signer.sign(&root)?;
     for broadcaster in broadcasters {
         broadcaster.publish(signed.clone())?;
     }
@@ -133,20 +108,18 @@ where
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::{Ed25519RootSigner, EpochRoot};
 
     const SIGNER_SEED: &str = "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
 
-    fn signer(signer_id: &str) -> Ed25519RootSigner {
-        Ed25519RootSigner::from_signing_key(signer_id, SIGNER_SEED)
-            .expect("fixed seed is valid Ed25519 material")
+    fn signer() -> EpochRootAuthority {
+        EpochRootAuthority::from_seed_text(SIGNER_SEED).expect("fixed seed is valid")
     }
 
     fn epoch_root(epoch: u64) -> EpochRoot {
         EpochRoot {
             epoch,
             root_hash: [(epoch as u8); 32],
-            leaf_count: epoch as usize,
+            leaf_count: epoch,
             issued_at_unix_ms: 1_700_000_000_000 + epoch,
         }
     }
@@ -160,10 +133,10 @@ mod tests {
     #[test]
     fn in_memory_broadcaster_drains_in_fifo_order() {
         let broadcaster = InMemoryEpochBroadcaster::new(4).unwrap();
-        let signer = signer("oracle-a");
+        let signer = signer();
         for epoch in 1..=3 {
             broadcaster
-                .publish(SignedEpochRoot::sign(epoch_root(epoch), &signer).unwrap())
+                .publish(signer.sign(&epoch_root(epoch)).unwrap())
                 .unwrap();
         }
         assert_eq!(broadcaster.pending().unwrap(), 3);
@@ -177,10 +150,10 @@ mod tests {
     #[test]
     fn in_memory_broadcaster_drops_oldest_when_full() {
         let broadcaster = InMemoryEpochBroadcaster::new(2).unwrap();
-        let signer = signer("oracle-a");
+        let signer = signer();
         for epoch in 1..=4 {
             broadcaster
-                .publish(SignedEpochRoot::sign(epoch_root(epoch), &signer).unwrap())
+                .publish(signer.sign(&epoch_root(epoch)).unwrap())
                 .unwrap();
         }
         let drained = broadcaster.drain().unwrap();
@@ -194,7 +167,7 @@ mod tests {
     fn tick_and_broadcast_publishes_to_every_subscriber() {
         let broadcaster_a = InMemoryEpochBroadcaster::new(8).unwrap();
         let broadcaster_b = InMemoryEpochBroadcaster::new(8).unwrap();
-        let signer = signer("oracle-a");
+        let signer = signer();
         let signed =
             tick_and_broadcast(epoch_root(7), &signer, &[&broadcaster_a, &broadcaster_b]).unwrap();
         assert_eq!(signed.root.epoch, 7);
@@ -214,7 +187,7 @@ mod tests {
                 Err(RevocationOracleError::SignerRejected)
             }
         }
-        let signer = signer("oracle-a");
+        let signer = signer();
         let result = tick_and_broadcast(epoch_root(1), &signer, &[&AlwaysFail]);
         assert_eq!(result, Err(RevocationOracleError::SignerRejected));
     }

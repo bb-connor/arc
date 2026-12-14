@@ -7,8 +7,8 @@ use chio_security_types::ports::{ProducerId, RecordId};
 use chio_security_types::SecurityEventBody;
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::{verify_wrapped, wrapped_verdict};
-use crate::{CanonicalBytes, Error, PublicKey, Result, Signature, SigningBackend};
+use crate::crypto::{sign_wrapped_bytes, verify_wrapped, wrapped_verdict};
+use crate::{CanonicalBytes, Error, PublicKey, Result, Signature, Signer};
 
 /// Signing-wrapper schema id of detector-signed security event provenance.
 pub const CHIO_SIGNED_SECURITY_EVENT_SCHEMA: &str = "chio.signed-security-event.v1";
@@ -27,13 +27,11 @@ pub struct SignedSecurityEvent {
 }
 
 impl SignedSecurityEvent {
-    pub fn sign_with_backend(
-        body: SecurityEventBody,
-        backend: &dyn SigningBackend,
-    ) -> Result<Self> {
+    pub fn sign(body: SecurityEventBody, signer: &dyn Signer) -> Result<Self> {
         body.validate()
             .map_err(|error| Error::InvalidSignature(error.to_string()))?;
-        let outcome = backend.sign_wrapped(
+        let outcome = sign_wrapped_bytes(
+            signer,
             CHIO_SIGNED_SECURITY_EVENT_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
         )?;

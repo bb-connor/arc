@@ -21,7 +21,7 @@ fn registry_requires_the_callers_exact_scope() -> TestResult {
 }
 
 #[test]
-fn a_valid_operator_signature_cannot_reuse_a_package_publisher_role() -> TestResult {
+fn publisher_root_equal_to_operator_root_is_refused() -> TestResult {
     let f = semantic_fixture(
         InformationLabel::bottom(),
         SemanticOperationKindV1::IssueWrite,
@@ -33,8 +33,11 @@ fn a_valid_operator_signature_cannot_reuse_a_package_publisher_role() -> TestRes
             &deployment,
             &f.scope,
             core::slice::from_ref(&f.package),
-            &f.publisher.public_key(),
-            &[f.publisher.public_key()],
+            chio_semantic_contracts::SemanticRoots {
+                operator: f.publisher.public_key().id(),
+                publishers: &[f.publisher.public_key().id()],
+                keys: &f.keys()?
+            },
             core::slice::from_ref(&f.exposed),
             &mut VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?,
         )
@@ -109,8 +112,11 @@ fn registry_compilation_accepts_sixteen_operations_with_sixteen_fields_and_selec
         &deployment,
         &f.scope,
         &[package],
-        &f.operator.public_key(),
-        &[f.publisher.public_key()],
+        chio_semantic_contracts::SemanticRoots {
+            operator: f.operator.public_key().id(),
+            publishers: &[f.publisher.public_key().id()],
+            keys: &f.keys()?,
+        },
         &exposed,
         &mut VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?,
     )?;
@@ -129,8 +135,11 @@ fn signed_packages_cannot_install_tenant_authority_or_missing_coverage() -> Test
             &f.deployment,
             &f.scope,
             core::slice::from_ref(&f.package),
-            &f.publisher.public_key(),
-            &[f.publisher.public_key()],
+            chio_semantic_contracts::SemanticRoots {
+                operator: f.publisher.public_key().id(),
+                publishers: &[f.publisher.public_key().id()],
+                keys: &f.keys()?
+            },
             core::slice::from_ref(&f.exposed),
             &mut VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?
         ))
@@ -142,8 +151,11 @@ fn signed_packages_cannot_install_tenant_authority_or_missing_coverage() -> Test
             &f.deployment,
             &f.scope,
             core::slice::from_ref(&f.package),
-            &f.operator.public_key(),
-            &[f.publisher.public_key()],
+            chio_semantic_contracts::SemanticRoots {
+                operator: f.operator.public_key().id(),
+                publishers: &[f.publisher.public_key().id()],
+                keys: &f.keys()?
+            },
             &[],
             &mut VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?
         ))
@@ -286,9 +298,200 @@ fn compile_bound_manifest(
         &deployment,
         &fixture.scope,
         core::slice::from_ref(&fixture.package),
-        &fixture.operator.public_key(),
-        &[fixture.publisher.public_key()],
+        chio_semantic_contracts::SemanticRoots {
+            operator: fixture.operator.public_key().id(),
+            publishers: &[fixture.publisher.public_key().id()],
+            keys: &fixture.keys()?,
+        },
         exposed,
         &mut VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?,
     ))
+}
+
+#[test]
+fn semantic_artifact_with_unresolvable_signer_is_refused() -> TestResult {
+    let f = semantic_fixture(
+        InformationLabel::bottom(),
+        SemanticOperationKindV1::IssueWrite,
+    )?;
+    let registry = f.compiled()?;
+    f.verify(&f.invocation, VERIFY_AT)?;
+    for keys in [
+        DisjointRoleKeys::from_pins([])?,
+        DisjointRoleKeys::from_pins([(AuthorityRole::FlowRecovery, f.resolver.public_key())])?,
+    ] {
+        assert_eq!(
+            verify_semantic_invocation(
+                &registry,
+                &keys,
+                &f.invocation,
+                &f.expectation(VERIFY_AT),
+                &mut VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?
+            )
+            .err(),
+            Some(ContractError::BindingMismatch)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn semantic_artifact_signed_by_operator_key_on_a_publisher_route_is_refused() -> TestResult {
+    let f = semantic_fixture(
+        InformationLabel::bottom(),
+        SemanticOperationKindV1::IssueWrite,
+    )?;
+    f.compiled()?;
+    let package = SignedSemanticPackageV1::sign(f.package.body().clone(), &f.operator)?;
+    assert_eq!(
+        compile_semantic_registry(
+            &f.deployment,
+            &f.scope,
+            &[package],
+            SemanticRoots {
+                operator: f.operator.public_key().id(),
+                publishers: &[f.publisher.public_key().id()],
+                keys: &f.keys()?
+            },
+            core::slice::from_ref(&f.exposed),
+            &mut VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?
+        )
+        .err(),
+        Some(ContractError::BindingMismatch)
+    );
+    let mut invocation = f.invocation.clone();
+    invocation.audience =
+        SignedSemanticAudienceV1::sign(invocation.audience.body().clone(), &f.operator)?;
+    assert_eq!(
+        f.verify(&invocation, VERIFY_AT).err(),
+        Some(ContractError::BindingMismatch)
+    );
+    Ok(())
+}
+
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
+use std::cell::RefCell;
+
+struct TracedKeys {
+    pins: DisjointRoleKeys,
+    substitute: Option<(KeyId, KeyId)>,
+    calls: RefCell<Vec<(AuthorityRole, KeyId)>>,
+}
+
+impl RoleKeyResolver for TracedKeys {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        self.calls.borrow_mut().push((role, *id));
+        let selected = match self.substitute {
+            Some((requested, other)) if id == &requested => other,
+            _ => *id,
+        };
+        self.pins.resolve(role, &selected)
+    }
+}
+
+#[test]
+fn registry_resolves_only_the_host_selected_operator_and_publisher() -> TestResult {
+    let f = semantic_fixture(
+        InformationLabel::bottom(),
+        SemanticOperationKindV1::IssueWrite,
+    )?;
+    let role = AuthorityRole::SemanticRootRecovery;
+    let operator = f.operator.public_key().id();
+    let publisher = f.publisher.public_key().id();
+    let expected = [(role, operator), (role, publisher)];
+    // Both keys are independently enrolled. A resolver must still return the
+    // exact requested key, even when the alternate key is valid for the role.
+    for (substitute, calls) in [
+        (None, &expected[..]),
+        (Some((operator, publisher)), &expected[..1]),
+        (Some((publisher, operator)), &expected[..]),
+    ] {
+        let keys = TracedKeys {
+            pins: f.keys()?,
+            substitute,
+            calls: RefCell::default(),
+        };
+        let result = compile_semantic_registry(
+            &f.deployment,
+            &f.scope,
+            core::slice::from_ref(&f.package),
+            SemanticRoots {
+                operator,
+                publishers: &[publisher],
+                keys: &keys,
+            },
+            core::slice::from_ref(&f.exposed),
+            &mut VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?,
+        );
+        assert_eq!(keys.calls.take(), calls);
+        if substitute.is_some() {
+            assert_eq!(result.err(), Some(ContractError::BindingMismatch));
+        } else {
+            result?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn both_verifiers_resolve_the_audience_and_endorser_once_and_independently() -> TestResult {
+    let f = semantic_fixture(
+        InformationLabel::bottom(),
+        SemanticOperationKindV1::IssueWrite,
+    )?;
+    let registry = f.compiled()?;
+    let expected = f.expectation(VERIFY_AT);
+    let role = AuthorityRole::SemanticRootRecovery;
+    let correct = Some(role);
+    let wrong = Some(AuthorityRole::FlowRecovery);
+    let audience = f.resolver.public_key();
+    let endorser = f.endorser.public_key();
+    let calls = [(role, audience.id()), (role, endorser.id())];
+
+    // Keep the other signer valid so a later refusal cannot mask a skipped check.
+    for (audience_role, endorser_role) in [
+        (correct, correct),
+        (None, correct),
+        (wrong, correct),
+        (correct, None),
+        (correct, wrong),
+    ] {
+        let pins = [
+            audience_role.map(|r| (r, audience.clone())),
+            endorser_role.map(|r| (r, endorser.clone())),
+        ];
+        let keys = TracedKeys {
+            pins: DisjointRoleKeys::from_pins(pins.into_iter().flatten())?,
+            calls: RefCell::default(),
+            substitute: None,
+        };
+        let expected_calls = if audience_role == correct {
+            &calls[..]
+        } else {
+            &calls[..1]
+        };
+        let outcome = if audience_role == correct && endorser_role == correct {
+            Ok(())
+        } else {
+            Err(ContractError::BindingMismatch)
+        };
+
+        let mut budget = VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?;
+        let full =
+            verify_semantic_invocation(&registry, &keys, &f.invocation, &expected, &mut budget);
+        assert_eq!(full.map(|_| ()), outcome);
+        assert_eq!(keys.calls.take().as_slice(), expected_calls);
+
+        let mut budget = VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?;
+        let restricted = verify_semantic_input_restrictions(
+            &registry,
+            &keys,
+            &f.invocation,
+            &expected,
+            &mut budget,
+        );
+        assert_eq!(restricted.map(|_| ()), outcome);
+        assert_eq!(keys.calls.take().as_slice(), expected_calls);
+    }
+    Ok(())
 }

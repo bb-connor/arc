@@ -57,8 +57,6 @@ pub mod merkle_steps;
 pub mod message;
 pub mod oracle;
 pub mod plan;
-#[cfg(feature = "pq")]
-pub mod pq;
 pub mod provider_attempt;
 pub mod receipt;
 pub mod recovery;
@@ -89,15 +87,15 @@ pub use canonical::{
     canonical_json_string_from_str, canonicalize, CanonicalBytes, CanonicalJsonWitness,
 };
 pub use crypto::{
-    sha256_hex, sha256_hex_bytes, sign_shared_wrapped, sign_wrapped, sign_wrapped_for_identity,
-    verify_exempt, verify_wrapped, verify_wrapped_bytes, verify_wrapper, Ed25519Backend,
-    ExemptFormat, Keypair, PublicKey, Signature, SigningAlgorithm, SigningBackend, SigningMessage,
-    SigningOutcome, SigningWrapper, SIGNING_WRAPPER_LEN, SIGNING_WRAPPER_PREFIX,
+    ensure_own_custody_statement, ensure_schema_role, sha256_hex, sha256_hex_bytes,
+    sign_shared_wrapped, sign_wrapped, sign_wrapped_bytes, sign_wrapped_for_identity,
+    verify_exempt, verify_seal, verify_sealed, verify_wrapped, verify_wrapped_bytes,
+    verify_wrapper, AuthorityRole, DisjointRoleKeys, ExemptFormat, KeyId, KeyResolver, KeySet,
+    Keypair, PublicKey, RoleKeyResolver, RoleSigner, SealPublicKey, SealSignature, Signature,
+    Signer, SigningMessage, SigningOutcome, SigningWrapper, PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN,
+    SEAL_PUBLIC_KEY_LEN, SEAL_PUBLIC_KEY_TEXT_LEN, SEAL_SIGNATURE_LEN, SEAL_SIGNATURE_TEXT_LEN,
+    SEED_LEN, SIGNATURE_LEN, SIGNATURE_TEXT_LEN, SIGNING_WRAPPER_LEN, SIGNING_WRAPPER_PREFIX,
 };
-#[cfg(feature = "pq")]
-pub use crypto::{HybridBackend, MlDsa65Backend};
-#[cfg(feature = "fips")]
-pub use crypto::{P256Backend, P384Backend};
 pub use declassification::{SignedDeclassificationGrant, CHIO_DECLASSIFICATION_GRANT_SCHEMA};
 pub use delegation_receipt::{DelegationReceipt, ScopeAttenuation};
 pub use economic_continuity::{
@@ -149,8 +147,8 @@ pub use session::{
 };
 pub use signed_artifact::{
     built_in_signed_artifact_registry, is_supported_signed_artifact_schema,
-    registered_wrapper_schema, validate_signed_artifact_schema, SignedArtifactSchemaEntry,
-    CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA, CHIO_ANCHOR_BATCH_V1_SCHEMA,
+    registered_wrapper_schema, registered_wrapper_schema_role, validate_signed_artifact_schema,
+    SignedArtifactSchemaEntry, CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA, CHIO_ANCHOR_BATCH_V1_SCHEMA,
     CHIO_ANCHOR_INCLUSION_PROOF_V1_SCHEMA, CHIO_ANCHOR_PROOF_BUNDLE_V1_SCHEMA,
     CHIO_COMPTROLLER_SURFACE_REPORT_V1_SCHEMA, CHIO_CREDIT_FACILITY_BIND_V1_SCHEMA,
     CHIO_FACTOR_ASSIGNMENT_ACKNOWLEDGEMENT_V1_SCHEMA, CHIO_FACTOR_ASSIGNMENT_AGREEMENT_V1_SCHEMA,
@@ -163,19 +161,17 @@ pub use signed_artifact::{
     CHIO_FINDING_PURCHASE_RESULT_V1_SCHEMA, CHIO_FINDING_SELLER_AUTHORIZATION_V1_SCHEMA,
     CHIO_FINDING_STATUS_EPOCH_V1_SCHEMA, CHIO_FINDING_V1_SCHEMA,
     CHIO_FINDING_VERIFIED_FIX_SUBMISSION_V1_SCHEMA, CHIO_FINDING_VERIFIER_REPORT_V1_SCHEMA,
-    CHIO_FINDING_VOLUNTARY_RETRACTION_V1_SCHEMA,
-    CHIO_FROST_AUTHORIZATION_SLOT_CHECKPOINT_V1_SCHEMA, CHIO_FROST_AUTHORIZATION_V1_SCHEMA,
-    CHIO_FROST_EPOCH_CHECKPOINT_V1_SCHEMA, CHIO_FROST_ROSTER_V1_SCHEMA,
-    CHIO_OUTCOME_CONTRACTUAL_ZERO_V1_SCHEMA, CHIO_OUTCOME_DELIVERY_ACKNOWLEDGEMENT_V1_SCHEMA,
-    CHIO_OUTCOME_DELIVERY_CHECKPOINT_V1_SCHEMA, CHIO_OUTCOME_DELIVERY_NONACCEPTANCE_V1_SCHEMA,
-    CHIO_OUTCOME_ELIGIBILITY_V1_SCHEMA, CHIO_OUTCOME_OUTPUT_PROVENANCE_V1_SCHEMA,
-    CHIO_OUTCOME_PREDICATE_V1_SCHEMA, CHIO_OUTCOME_PRICING_V1_SCHEMA, CHIO_OUTCOME_SLA_V1_SCHEMA,
+    CHIO_FINDING_VOLUNTARY_RETRACTION_V1_SCHEMA, CHIO_OUTCOME_CONTRACTUAL_ZERO_V1_SCHEMA,
+    CHIO_OUTCOME_DELIVERY_ACKNOWLEDGEMENT_V1_SCHEMA, CHIO_OUTCOME_DELIVERY_CHECKPOINT_V1_SCHEMA,
+    CHIO_OUTCOME_DELIVERY_NONACCEPTANCE_V1_SCHEMA, CHIO_OUTCOME_ELIGIBILITY_V1_SCHEMA,
+    CHIO_OUTCOME_OUTPUT_PROVENANCE_V1_SCHEMA, CHIO_OUTCOME_PREDICATE_V1_SCHEMA,
+    CHIO_OUTCOME_PRICING_V1_SCHEMA, CHIO_OUTCOME_SLA_V1_SCHEMA,
     CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA, CHIO_TRANSACTION_CLAIM_SET_V1_SCHEMA,
-    KNOWN_SIGNED_ARTIFACT_SCHEMAS,
+    EXEMPT_PAYLOAD_TYPES, KNOWN_SIGNED_ARTIFACT_SCHEMAS, UNSIGNED_BODY_SCHEMAS,
 };
 pub use store_fence::StoreMutationFence;
 
-/// Opaque agent identifier: hex-encoded Ed25519 public key or SPIFFE URI
+/// Opaque agent identifier: a `pk1.` public key or a SPIFFE URI is
 /// accepted; the core performs no structural validation.
 pub type AgentId = alloc::string::String;
 

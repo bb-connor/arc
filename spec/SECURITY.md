@@ -61,7 +61,6 @@ The required threats for the shipped Chio boundary are:
 | `cumulative_data_exfiltration` | an attacker exfiltrates data through many small requests that individually appear benign | session data flow |
 | `behavioral_sequence_attack` | an attacker chains tool invocations in dangerous sequences (e.g., execute then overwrite, or skip required initialization) | session tool sequence |
 | `wasm_guard_resource_exhaustion` | a malicious or buggy WASM guard module consumes unbounded CPU or memory | WASM guard runtime |
-| `pq_signature_downgrade` | an attacker substitutes a classical-only signature where a post-quantum protected artifact is required | receipt, capability, and compliance-certificate verification |
 | `tee_quote_forgery` | an attacker forges, replays, or misbinds a TEE quote to claim execution in a trusted runtime | hosted or native attestation verification |
 | `passkey_credential_theft` | an attacker steals or abuses a passkey-backed credential path to obtain fresh capabilities | passkey issuer, capability issuance |
 | `audience_confusion` | a capability minted for one audience is presented to another runtime or tool boundary | passkey issuer, kernel admission |
@@ -462,38 +461,7 @@ Residual risk:
 
 ### 2.13 Post-Quantum Signature Downgrade
 
-Attack:
-an attacker replaces or strips post-quantum signature material so a verifier
-accepts a classical-only artifact even when policy requires a post-quantum
-protected receipt, capability, or compliance certificate.
-
-Existing controls:
-
-- capabilities and receipts are already signed artifacts
-- capability, receipt, and compliance-certificate verifier surfaces preserve
-  explicit algorithm identity for classical and hybrid signing paths
-- capability verification, compliance-certificate verification, the core
-  receipt verifier API, and governed parent-receipt validation can enforce
-  `allow_classical`, `allow_hybrid`, or `pq_required`
-
-Required mitigations:
-
-- signed artifacts that opt into the post-quantum profile **MUST** carry
-  policy-visible algorithm metadata
-- receipt, capability, and compliance-certificate verification **MUST** reject
-  classical-only artifacts when the configured cryptographic floor requires
-  post-quantum protection
-- migration tests **SHOULD** cover both classical compatibility and rejection
-  of downgraded artifacts under a post-quantum-required policy
-
-Residual risk:
-
-- verifier paths that do not receive a policy `crypto_floor` still use the
-  explicit `allow_hybrid` compatibility floor, which accepts classical and
-  hybrid receipts but does not require post-quantum protection
-- third-party or compatibility callers that invoke compatibility helpers such as
-  receipt `verify_signature()` directly are not enforcing a post-quantum floor
-  unless they route through the floor-aware verifier API
+This threat row was removed together with the cryptographic floors.
 
 ### 2.14 TEE Quote Forgery or Misbinding
 

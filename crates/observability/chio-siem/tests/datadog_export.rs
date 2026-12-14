@@ -1,6 +1,7 @@
 // Integration tests for DatadogExporter against a wiremock mock server.
 
-use std::collections::BTreeSet;
+#[path = "support/receipts.rs"]
+mod receipts;
 
 use chio_core::crypto::Keypair;
 use chio_core::receipt::{
@@ -15,8 +16,7 @@ use chio_test_support::prelude::*;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn allow_receipt(id: &str) -> ChioReceipt {
-    let keypair = Keypair::generate();
+fn allow_receipt(id: &str, keypair: &Keypair) -> ChioReceipt {
     let action = ToolCallAction::from_parameters(serde_json::json!({"cmd": "ls"}))
         .test_expect("hash receipt parameters");
     ChioReceipt::sign(
@@ -40,10 +40,10 @@ fn allow_receipt(id: &str) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &receipts::signer(keypair),
     )
     .test_expect("sign allow")
 }
@@ -80,10 +80,10 @@ fn deny_receipt(id: &str, guard: &str) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &receipts::signer(&keypair),
     )
     .test_expect("sign deny")
 }
@@ -113,8 +113,9 @@ async fn datadog_posts_log_array_with_api_key_header() {
     let exporter =
         DatadogExporter::new_with_base_url_for_tests(config, &server.uri()).test_expect("builds");
 
-    let allow = allow_receipt("dd-001");
-    let trusted = BTreeSet::from([allow.kernel_key.to_hex()]);
+    let keypair = Keypair::generate();
+    let trusted = receipts::reader([keypair.public_key()]);
+    let allow = allow_receipt("dd-001", &keypair);
     let events = vec![
         SiemEvent::from_receipt_with_trusted_kernel_keys(allow, Some(&trusted)),
         SiemEvent::from_receipt(deny_receipt("dd-002", "ForbiddenPathGuard")),
@@ -184,7 +185,10 @@ async fn datadog_returns_http_error_on_500() {
     let exporter =
         DatadogExporter::new_with_base_url_for_tests(config, &server.uri()).test_expect("builds");
 
-    let events = vec![SiemEvent::from_receipt(allow_receipt("dd-500"))];
+    let events = vec![SiemEvent::from_receipt(allow_receipt(
+        "dd-500",
+        &Keypair::generate(),
+    ))];
     let result = exporter.export_batch(&events).await;
 
     match result.test_unwrap_err() {

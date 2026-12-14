@@ -8,19 +8,28 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 type SealedProjectionRecord = (String, String, String, Vec<u8>);
 type SealedProjection = (Vec<u8>, Vec<u8>, String, i64, Vec<SealedProjectionRecord>);
 
-fn terminal_with_status(
-    label: &str,
-) -> TestResult<(
+type TerminalWithStatus = (
     Fixture,
     AdmissionOperationV1,
     AdmissionTerminalProjection,
     AdmissionRecoveryStatusV1,
     u64,
-)> {
-    let fixture = fixture();
+);
+
+fn terminal_with_status(label: &str) -> TestResult<TerminalWithStatus> {
+    let (terminal, _) = terminal_with_originals(label)?;
+    Ok(terminal)
+}
+
+fn terminal_with_originals(
+    label: &str,
+) -> TestResult<(TerminalWithStatus, Arc<AnchoredOriginals>)> {
+    let (fixture, originals) = anchored_fixture()?;
     let at = now_ms();
-    let operation = finalizing_tool_operation(&fixture, label, "terminal-history-capability", at);
-    let lease = claim(&fixture, &operation, "projection-worker", at + 25);
+    let operation =
+        originals.finalizing_operation(&fixture, label, "terminal-history-capability", at)?;
+    let claimant = execution_nonce_coordinator_id(originals.snapshot.dispatch_key())?;
+    let lease = claim(&fixture, &operation, claimant.as_str(), at + 25);
     let marker = super::deferred_status::deferral(&operation, None, at + 25)?;
     let status = fixture
         .store
@@ -32,13 +41,13 @@ fn terminal_with_status(
             fence: &fixture.fence,
             trusted_now_unix_ms: at + 25,
         })?;
-    let projection = unknown_projection(
+    let projection = originals.unknown_projection(
         &fixture,
         &operation,
         "terminal-history-incident",
         'd',
         at + 30,
-    );
+    )?;
     let first = fixture.store.commit_terminal_projection(&projection)?;
     let terminal = fixture
         .store
@@ -50,7 +59,7 @@ fn terminal_with_status(
     );
     assert_eq!(terminal.version(), operation.version() + 1);
     assert_eq!(terminal.terminal_replay(), Some(&first.replay));
-    Ok((fixture, terminal, projection, status, at + 40))
+    Ok(((fixture, terminal, projection, status, at + 40), originals))
 }
 
 fn clear_later(
@@ -154,7 +163,8 @@ fn native_terminal_later_clear_preserves_sealed_projection_and_fresh_journal_tim
 fn native_terminal_healthy_replay_survives_new_serving_owner_without_status_time_change(
 ) -> TestResult {
     let _clock = chio_test_support::clock::scope_unix_secs(1_800_000_600);
-    let (fixture, terminal, projection, _, _) = terminal_with_status("terminal-healthy-history")?;
+    let ((fixture, terminal, projection, _, _), originals) =
+        terminal_with_originals("terminal-healthy-history")?;
     let before = sealed_projection(&fixture, &terminal)?;
     assert_eq!(
         fixture
@@ -176,7 +186,14 @@ fn native_terminal_healthy_replay_survives_new_serving_owner_without_status_time
     } = fixture;
     drop(store);
     drop(authority);
-    let reopened = crate::test_authority::open_serving(&database, &lock_root)?;
+    // Restart with the retained selection while fresh grants are unavailable.
+    originals.fresh.store(false, Ordering::SeqCst);
+    let reopened = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals,
+    )?;
     let store = reopened.admission_operation_store();
     assert_eq!(
         store.load_by_operation_id(terminal.binding().operation_id())?,
@@ -285,12 +302,19 @@ fn native_terminal_history_rejects_authenticated_duplicate_cas_version() -> Test
     let _clock = chio_test_support::clock::scope_unix_secs(1_800_000_600);
     let (fixture, terminal, _, _, at) = terminal_with_status("terminal-duplicate-cas")?;
     let mut connection = fixture.store.connection()?;
-    super::super::super::schema::verify_admission_operation_invariants(&connection)?;
+    super::super::super::schema::verify_admission_operation_invariants(
+        &connection,
+        fixture.store.original_authorities(),
+    )?;
     let transaction = fixture
         .store
         .begin_write(&mut connection, Some(&fixture.fence))?;
-    let stored = load_by_operation_id_tx(&transaction, terminal.binding().operation_id())?
-        .ok_or("healthy terminal source")?;
+    let stored = load_by_operation_id_tx(
+        &transaction,
+        terminal.binding().operation_id(),
+        fixture.store.original_authorities(),
+    )?
+    .ok_or("healthy terminal source")?;
     // Fault only the logical CAS transition in this test-owned history. The
     // real append primitive seals this entry, allowing the order check to decide.
     transaction.execute(
@@ -313,7 +337,10 @@ fn native_terminal_history_rejects_authenticated_duplicate_cas_version() -> Test
     fixture.store.sync_after_write(&connection)?;
     verify_admission_commit_chain(&connection)?;
     require_invariant(
-        super::super::super::schema::verify_admission_operation_invariants(&connection),
+        super::super::super::schema::verify_admission_operation_invariants(
+            &connection,
+            fixture.store.original_authorities(),
+        ),
         "admission operation commits regress version or trusted time",
     );
     Ok(())
@@ -328,8 +355,12 @@ fn append_healthy_terminal_helper(
     let transaction = fixture
         .store
         .begin_write(&mut connection, Some(&fixture.fence))?;
-    let stored = load_by_operation_id_tx(&transaction, terminal.binding().operation_id())?
-        .ok_or("healthy terminal helper source")?;
+    let stored = load_by_operation_id_tx(
+        &transaction,
+        terminal.binding().operation_id(),
+        fixture.store.original_authorities(),
+    )?
+    .ok_or("healthy terminal helper source")?;
     transaction.execute(
         "UPDATE admission_operations SET updated_at_unix_ms=?1 WHERE operation_id=?2",
         params![
@@ -420,7 +451,7 @@ fn native_terminal_checked_scope_rejects_other_connection_and_requalifies_legiti
     let transaction = fixture
         .store
         .begin_write(&mut connection, Some(&fixture.fence))?;
-    let history = CheckedHistoryScope::new(&transaction);
+    let history = CheckedHistoryScope::new(&transaction, fixture.store.original_authorities());
     history.qualify(&transaction)?;
     let other = Connection::open_with_flags(
         &fixture.database,
@@ -457,7 +488,7 @@ fn native_terminal_checked_scope_rejects_other_connection_and_requalifies_legiti
         history.require_connection(&transaction),
         "checked admission history snapshot changed",
     );
-    let fresh = CheckedHistoryScope::new(&transaction);
+    let fresh = CheckedHistoryScope::new(&transaction, history.original_authorities());
     fresh.qualify(&transaction)?;
     let actual = load_by_operation_id_tx_with_history(
         &transaction,
@@ -547,8 +578,12 @@ fn native_terminal_checked_history_rejects_same_time_authenticated_duplicate_cas
     let transaction = fixture
         .store
         .begin_write(&mut connection, Some(&fixture.fence))?;
-    let stored = load_by_operation_id_tx(&transaction, terminal.binding().operation_id())?
-        .ok_or("healthy same-time duplicate source")?;
+    let stored = load_by_operation_id_tx(
+        &transaction,
+        terminal.binding().operation_id(),
+        fixture.store.original_authorities(),
+    )?
+    .ok_or("healthy same-time duplicate source")?;
     // The real append seals this test-owned logical fault with the exact same
     // terminal body, claim, fence and apply time; a head-only proof cannot decide it.
     append_operation_commit(

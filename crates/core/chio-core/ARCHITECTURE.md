@@ -55,7 +55,6 @@ value; strict raw JSON readers belong at untrusted signing boundaries.
 Dedicated domain crates supply their own artifact and evaluation surfaces.
 Serde and serde_json support local serializable contract representations.
 `url` supports identity endpoint validation; `thiserror` supplies local errors.
-The `pq` feature forwards to the substrate and gates additional re-exports.
 There is no facade feature for disabling `std`.
 
 ## Verification
@@ -67,6 +66,5 @@ capability and signed-manifest boundaries.
 `benches/core_primitives.rs` measures canonicalization, signing, capabilities,
 and Merkle operations through the facade.
 Run `cargo test -p chio-core` for the default implementation.
-Run `cargo test -p chio-core --features pq` for gated PQ coverage.
 These checks validate crate behavior; runtime deployment acceptance requires
 its own evidence.

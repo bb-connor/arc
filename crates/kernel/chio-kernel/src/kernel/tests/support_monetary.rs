@@ -1,4 +1,6 @@
 use super::*;
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+
 pub(super) struct MonetaryCostServer {
     pub(super) id: String,
     pub(super) reported_cost: Option<ToolInvocationCost>,
@@ -269,9 +271,17 @@ pub(super) fn make_monetary_grant(
 }
 
 pub(super) fn make_monetary_config() -> KernelConfig {
+    make_monetary_config_with_authorities(make_config().authorities)
+}
+
+pub(super) fn make_monetary_config_with_authorities(
+    authorities: Arc<crate::kernel::authorities::KernelAuthorities>,
+) -> KernelConfig {
     KernelConfig {
-        keypair: make_keypair(),
-        ca_public_keys: vec![],
+        authorities,
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: "monetary-policy-hash".to_string(),
         allow_sampling: false,
@@ -299,6 +309,15 @@ pub(super) struct SiblingSumMonetaryFixture {
 }
 
 pub(super) fn make_sibling_sum_monetary_fixture(prefix: &str) -> SiblingSumMonetaryFixture {
+    make_sibling_sum_monetary_fixture_with_snapshot(prefix).0
+}
+
+pub(super) fn make_sibling_sum_monetary_fixture_with_snapshot(
+    prefix: &str,
+) -> (
+    SiblingSumMonetaryFixture,
+    Arc<crate::kernel::authorities::KernelAuthoritySnapshot>,
+) {
     let path = unique_receipt_db_path(prefix);
     let seed_store = SqliteReceiptStore::open(&path).unwrap();
     let mut kernel = make_kernel(make_monetary_config());
@@ -313,7 +332,10 @@ pub(super) fn make_sibling_sum_monetary_fixture(prefix: &str) -> SiblingSumMonet
     let child_scope = make_scope(vec![make_monetary_grant(
         "cost-srv", "compute", 100, 1_000, "USD",
     )]);
-    let parent = make_capability(&kernel, &parent_kp, parent_scope.clone(), 300);
+    // Select policy and original slots before issuing the parent or either child.
+    set_capability_trust_root_for_scope(&kernel, &parent_scope);
+    let snapshot = kernel.authority_snapshot();
+    let parent = make_capability(&kernel, &parent_kp, parent_scope, 300);
     seed_store
         .record_capability_snapshot(&parent, None)
         .unwrap();
@@ -324,42 +346,40 @@ pub(super) fn make_sibling_sum_monetary_fixture(prefix: &str) -> SiblingSumMonet
     kernel
         .register_budget_parent(parent.id.clone(), 5_000)
         .unwrap();
-    kernel.set_capability_trust_root(
-        kernel.config.keypair.public_key(),
-        scope_hash(&parent_scope).unwrap(),
-    );
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp));
 
     let child_a_id = format!("cap-{prefix}-child-a");
     let child_a = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_a_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_a_kp.public_key(),
         child_scope: child_scope.clone(),
         id: &child_a_id,
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling A");
     let child_b_id = format!("cap-{prefix}-child-b");
     let child_b = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_b_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_b_kp.public_key(),
         child_scope,
         id: &child_b_id,
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling B");
 
-    SiblingSumMonetaryFixture {
+    let fixture = SiblingSumMonetaryFixture {
         kernel,
         child_a,
         child_b,
         child_a_kp,
         child_b_kp,
         path,
-    }
+    };
+    (fixture, snapshot)
 }
 
 pub(super) struct SiblingSumInvocationFixture {
@@ -409,33 +429,32 @@ pub(super) fn make_sibling_sum_invocation_fixture(prefix: &str) -> SiblingSumInv
     kernel
         .register_budget_parent(parent.id.clone(), 5_000)
         .unwrap();
-    kernel.set_capability_trust_root(
-        kernel.config.keypair.public_key(),
-        scope_hash(&parent_scope).unwrap(),
-    );
+    set_capability_trust_root_for_scope(&kernel, &parent_scope);
+    let snapshot = kernel.authority_snapshot();
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp));
 
     let child_a_id = format!("cap-{prefix}-child-a");
     let child_a = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_a_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_a_kp.public_key(),
         child_scope: child_scope.clone(),
         id: &child_a_id,
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling A");
     let child_b_id = format!("cap-{prefix}-child-b");
     let child_b = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_b_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_b_kp.public_key(),
         child_scope,
         id: &child_b_id,
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling B");
 
     SiblingSumInvocationFixture {
         kernel,
@@ -911,105 +930,6 @@ pub(super) fn make_governed_call_chain_context(
     }
 }
 
-pub(super) fn make_governed_upstream_call_chain_proof(
-    signer: &Keypair,
-    subject: &PublicKey,
-    call_chain: &GovernedCallChainContext,
-) -> GovernedUpstreamCallChainProof {
-    let now = current_unix_timestamp();
-    GovernedUpstreamCallChainProof::sign(
-        GovernedUpstreamCallChainProofBody {
-            signer: signer.public_key(),
-            subject: subject.clone(),
-            chain_id: call_chain.chain_id.clone(),
-            parent_request_id: call_chain.parent_request_id.clone(),
-            parent_receipt_id: call_chain.parent_receipt_id.clone(),
-            origin_subject: call_chain.origin_subject.clone(),
-            delegator_subject: call_chain.delegator_subject.clone(),
-            issued_at: now.saturating_sub(5),
-            expires_at: now + 300,
-        },
-        signer,
-    )
-    .unwrap()
-}
-
-pub(super) fn attach_governed_upstream_call_chain_proof(
-    intent: &mut GovernedTransactionIntent,
-    proof: &GovernedUpstreamCallChainProof,
-) {
-    let mut context = match intent.context.take() {
-        Some(serde_json::Value::Object(map)) => map,
-        _ => serde_json::Map::new(),
-    };
-    context.insert(
-        GOVERNED_CALL_CHAIN_UPSTREAM_PROOF_CONTEXT_KEY.to_string(),
-        serde_json::to_value(proof).unwrap(),
-    );
-    intent.context = Some(serde_json::Value::Object(context));
-}
-
-pub(super) struct GovernedCallChainContinuationTokenFixture<'a> {
-    pub(super) signer: &'a Keypair,
-    pub(super) subject: &'a PublicKey,
-    pub(super) call_chain: &'a GovernedCallChainContext,
-    pub(super) parent_session_anchor: SessionAnchorReference,
-    pub(super) parent_receipt_hash: Option<&'a str>,
-    pub(super) server_id: &'a str,
-    pub(super) tool_name: &'a str,
-    pub(super) governed_intent_hash: Option<&'a str>,
-}
-
-pub(super) fn make_governed_call_chain_continuation_token(
-    fixture: GovernedCallChainContinuationTokenFixture<'_>,
-) -> CallChainContinuationToken {
-    let now = current_unix_timestamp();
-    CallChainContinuationToken::sign(
-        CallChainContinuationTokenBody {
-            schema: chio_core::capability::governance::CHIO_CALL_CHAIN_CONTINUATION_SCHEMA
-                .to_string(),
-            token_id: "continuation-token-1".to_string(),
-            signer: fixture.signer.public_key(),
-            subject: fixture.subject.clone(),
-            chain_id: fixture.call_chain.chain_id.clone(),
-            parent_request_id: fixture.call_chain.parent_request_id.clone(),
-            parent_receipt_id: fixture.call_chain.parent_receipt_id.clone(),
-            parent_receipt_hash: fixture.parent_receipt_hash.map(str::to_string),
-            parent_session_anchor: Some(fixture.parent_session_anchor),
-            current_subject: fixture.subject.to_hex(),
-            delegator_subject: fixture.call_chain.delegator_subject.clone(),
-            origin_subject: fixture.call_chain.origin_subject.clone(),
-            parent_capability_id: None,
-            delegation_link_hash: None,
-            governed_intent_hash: fixture.governed_intent_hash.map(str::to_string),
-            audience: Some(CallChainContinuationAudience {
-                server_id: fixture.server_id.to_string(),
-                tool_name: fixture.tool_name.to_string(),
-            }),
-            nonce: Some("nonce-continuation-1".to_string()),
-            issued_at: now.saturating_sub(5),
-            expires_at: now + 300,
-        },
-        fixture.signer,
-    )
-    .unwrap()
-}
-
-pub(super) fn attach_governed_call_chain_continuation_token(
-    intent: &mut GovernedTransactionIntent,
-    token: &CallChainContinuationToken,
-) {
-    let mut context = match intent.context.take() {
-        Some(serde_json::Value::Object(map)) => map,
-        _ => serde_json::Map::new(),
-    };
-    context.insert(
-        GOVERNED_CALL_CHAIN_CONTINUATION_CONTEXT_KEY.to_string(),
-        serde_json::to_value(token).unwrap(),
-    );
-    intent.context = Some(serde_json::Value::Object(context));
-}
-
 pub(super) fn make_governed_autonomy_context(
     tier: GovernedAutonomyTier,
     bond_id: Option<&str>,
@@ -1021,7 +941,7 @@ pub(super) fn make_governed_autonomy_context(
 }
 
 pub(super) struct CreditBondFixture<'a> {
-    pub(super) signer: &'a Keypair,
+    pub(super) signer: &'a RoleSigner,
     pub(super) cap: &'a CapabilityToken,
     pub(super) server: &'a str,
     pub(super) tool: &'a str,
@@ -1116,8 +1036,8 @@ pub(super) fn make_governed_approval_token(
     GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: format!("approval-{request_id}"),
-            approver: approver.public_key(),
-            subject: subject.clone(),
+            approver: approver.public_key().id(),
+            subject: subject.id(),
             governed_intent_hash: intent.binding_hash().unwrap(),
             request_id: request_id.to_string(),
             threshold_proposal_hash: None,
@@ -1125,7 +1045,7 @@ pub(super) fn make_governed_approval_token(
             expires_at: now + 300,
             decision: GovernedApprovalDecision::Approved,
         },
-        approver,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver.clone())),
     )
     .unwrap()
 }
@@ -1255,9 +1175,35 @@ pub(super) fn make_dpop_kernel_and_cap_with_store(
     CapabilityToken,
     Arc<super::durable_admission::TestAdmissionOperationStore>,
 ) {
+    let (kernel, capability, store, _) =
+        make_dpop_kernel_and_cap_with_enrollment(agent_kp, server, tool);
+    (kernel, capability, store)
+}
+
+/// Pin the agent and policy before issuance. Enroll the completed request once.
+pub(super) fn make_dpop_kernel_and_cap_with_enrollment(
+    agent_kp: &Keypair,
+    server: &str,
+    tool: &str,
+) -> (
+    ChioKernel,
+    CapabilityToken,
+    Arc<super::durable_admission::TestAdmissionOperationStore>,
+    impl FnOnce(&ChioKernel, &ToolCallRequest) -> Result<(), KernelError>,
+) {
+    let authorities = make_config().authorities;
+    let issuer = authorities
+        .key_id(AuthorityRole::Capability)
+        .expect("active Capability slot");
+    let subjects = chio_core_types::crypto::KeySet::from_untrusted_keys([agent_kp.public_key()])
+        .expect("independent DPoP Subject");
+    let policy = make_scope(vec![make_dpop_grant(server, tool)]);
+    let root = scope_hash(&policy).expect("DPoP grant scope");
     let config = KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
+        authorities,
+        verify_only_keys: [(AuthorityRole::Subject, subjects)].into(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: [(issuer, root)].into(),
         max_delegation_depth: 5,
         policy_hash: chio_core::crypto::sha256_hex(b"dpop-test-policy"),
         allow_sampling: false,
@@ -1276,14 +1222,21 @@ pub(super) fn make_dpop_kernel_and_cap_with_store(
     let mut kernel = make_kernel(config);
     kernel.register_tool_server(Box::new(EchoServer::new(server, vec![tool])));
 
-    let store = super::durable_admission::dpop_acquisition::install_fixture_authority(&mut kernel);
-
-    let grant = make_dpop_grant(server, tool);
+    let enrollment = crate::kernel::admission_coordinator::TestAdmissionEnrollment::dpop_fixture(
+        agent_kp.public_key(),
+        super::durable_admission::dpop_acquisition::fixture_authority(),
+    );
+    let store = super::durable_admission::dpop_acquisition::install_enrolled_fixture_authority(
+        &mut kernel,
+        enrollment.clone(),
+    );
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), policy.clone(), 3600)
         .unwrap();
 
-    (kernel, cap, store)
+    (kernel, cap, store, move |kernel, request| {
+        enrollment.enroll(kernel, &policy, request)
+    })
 }
 
 /// Build a valid DPoP proof for a given request context.
@@ -1303,7 +1256,8 @@ pub(super) fn make_dpop_proof(
         .expect("time error")
         .as_secs();
     let body = dpop::DpopProofBody {
-        replay_authority: super::durable_admission::dpop_acquisition::fixture_authority(),
+        replay_authority: super::durable_admission::dpop_acquisition::fixture_authority()
+            .proof_authority(),
         schema: dpop::DPOP_SCHEMA.to_string(),
         capability_id: cap.id.clone(),
         tool_server: server.to_string(),
@@ -1311,9 +1265,10 @@ pub(super) fn make_dpop_proof(
         action_hash,
         nonce: nonce.to_string(),
         issued_at: now_secs,
-        agent_key: agent_kp.public_key(),
+        agent_key_id: cap.subject,
     };
-    dpop::DpopProof::sign(body, agent_kp).expect("DPoP sign failed")
+    let subject = RoleSigner::new(AuthorityRole::Subject, Arc::new(agent_kp.clone()));
+    dpop::sign_dpop_proof(body, &subject).expect("DPoP sign failed")
 }
 
 /// A budget store spy that authorizes holds normally but returns `Err` on every

@@ -267,8 +267,13 @@ fn changed_security_identity_is_rejected_before_dispatch_capture() -> TestResult
     let matching = matching(&request)?;
     let original = context(&request, 1)?;
     let changed = context(&request, 2)?;
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
         .begin_durable_tool_admission_for_transport(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
+                original.as_v1().tenant_id().as_str(),
+            ),
             &request,
             &matching,
             Some(&original),
@@ -279,15 +284,18 @@ fn changed_security_identity_is_rejected_before_dispatch_capture() -> TestResult
         .ok_or("durable admission")?;
     let (_, mut budget) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             &request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
-    kernel.mark_durable_capture_pending(&mut admission, now)?;
+    kernel.mark_durable_capture_pending(&snapshot, &mut admission, now)?;
     let operation = store.operation();
     let result = kernel.freeze_and_commit_durable_dispatch(
         &mut admission,
@@ -298,7 +306,7 @@ fn changed_security_identity_is_rejected_before_dispatch_capture() -> TestResult
             matched_grant_index: 0,
             extra_receipt_metadata: None,
             pre_invocation_guard_output: &crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            governed_admission: None,
             verified_purchase: None,
             verified_recovery: None,
             trusted_now_unix_ms: now,

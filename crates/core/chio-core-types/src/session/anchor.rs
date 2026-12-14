@@ -4,12 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::canonical::CanonicalBytes;
 use crate::crypto::{
-    canonical_json_bytes, sha256_hex, verify_wrapped, wrapped_verdict, Keypair, PublicKey,
-    Signature,
+    canonical_json_bytes, sha256_hex, verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer,
 };
 use crate::error::Result;
 use crate::schema_binding::ensure_schema_matches;
-use crate::signer_binding::ensure_keypair_matches_embedded_key;
+use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 use crate::AgentId;
 
 use super::auth::SessionAuthContext;
@@ -162,18 +161,21 @@ pub struct SessionAnchor {
 }
 
 impl SessionAnchor {
-    pub fn sign(body: SessionAnchorBody, keypair: &Keypair) -> Result<Self> {
+    pub fn sign(body: SessionAnchorBody, signer: &dyn Signer) -> Result<Self> {
         ensure_schema_matches(&body.schema, CHIO_SESSION_ANCHOR_SCHEMA, "session anchor")?;
-        ensure_keypair_matches_embedded_key(
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.kernel_key,
-            keypair,
             "session anchor",
             "kernel_key",
         )?;
-        let signature = keypair.sign_wrapped(
+        let signature = sign_wrapped_for_embedded_key(
+            &body.kernel_key,
+            signer,
             CHIO_SESSION_ANCHOR_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
-        )?;
+        )?
+        .signature;
         Ok(Self {
             schema: body.schema,
             id: body.id,

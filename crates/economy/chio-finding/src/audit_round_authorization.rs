@@ -2,13 +2,13 @@
 //! for one exact audit epoch precommitment.
 //!
 //! The authorization signs every independently chosen epoch field while
-//! clearing the epoch's own content address and the authorization-envelope
-//! digest. The resulting cycle-free digest is inserted into this artifact;
-//! the exact signed authorization envelope digest is then inserted into the
+//! clearing the epoch's own content address and the authorization reference.
+//! This artifact carries the cycle-free digest, and
+//! the signed authorization reference is then inserted into the
 //! final epoch before its content address is computed.
 
 use chio_core_types::canonical_json_bytes;
-use chio_core_types::crypto::{sha256_hex, PublicKey};
+use chio_core_types::crypto::{sha256_hex, KeyId, RoleKeyResolver};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 
@@ -56,9 +56,10 @@ impl FindingAuditRoundAuthorization {
 /// Digest every independently chosen epoch field without creating a hash
 /// cycle through the authorization envelope or the final epoch id.
 pub fn audit_epoch_precommitment_sha256(epoch: &FindingAuditEpoch) -> Result<String, FindingError> {
-    let mut precommitment = epoch.clone();
-    precommitment.audit_epoch_id.clear();
-    precommitment.authorization_digest.clear();
+    let mut precommitment =
+        serde_json::to_value(epoch).map_err(|_| FindingError::Canonicalization)?;
+    precommitment["audit_epoch_id"] = "".into();
+    precommitment["authorization_ref"] = "".into();
     let bytes = canonical_json_bytes(&precommitment).map_err(|_| FindingError::Canonicalization)?;
     Ok(sha256_hex(&bytes))
 }
@@ -66,13 +67,15 @@ pub fn audit_epoch_precommitment_sha256(epoch: &FindingAuditEpoch) -> Result<Str
 /// Verify an authorization against the deployment's pinned governance root.
 pub fn verify_signed_audit_round_authorization(
     signed: &SignedFindingAuditRoundAuthorization,
-    pinned_governance_authority: &PublicKey,
+    pinned_governance_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     crate::envelope::verify_pinned_envelope(
         signed,
         pinned_governance_authority,
         "audit_round_authorization",
+        keys,
     )
 }
 

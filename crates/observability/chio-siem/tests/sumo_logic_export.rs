@@ -1,6 +1,9 @@
 // Integration tests for SumoLogicExporter against a wiremock mock server.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/receipts.rs"]
+mod receipts;
+
 use chio_core::crypto::Keypair;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -8,12 +11,10 @@ use chio_core::receipt::{
 use chio_siem::event::SiemEvent;
 use chio_siem::exporters::sumo_logic::{SumoLogicConfig, SumoLogicExporter, SumoLogicFormat};
 use chio_siem::Exporter;
-use std::collections::BTreeSet;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn sample_receipt(id: &str) -> ChioReceipt {
-    let keypair = Keypair::generate();
+fn sample_receipt(id: &str, keypair: &Keypair) -> ChioReceipt {
     ChioReceipt::sign(
         ChioReceiptBody {
             id: id.to_string(),
@@ -36,17 +37,12 @@ fn sample_receipt(id: &str) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &receipts::signer(keypair),
     )
     .expect("sign")
-}
-
-fn trusted_event(receipt: ChioReceipt) -> SiemEvent {
-    let trusted_kernel_keys = BTreeSet::from([receipt.kernel_key.to_hex()]);
-    SiemEvent::from_receipt_with_trusted_kernel_keys(receipt, Some(&trusted_kernel_keys))
 }
 
 #[tokio::test]
@@ -73,9 +69,9 @@ async fn sumo_json_posts_ndjson_with_sumo_headers() {
     };
     let exporter = SumoLogicExporter::new_plaintext_for_tests(config).expect("builds");
 
-    let first = sample_receipt("sumo-001");
+    let first = sample_receipt("sumo-001", &Keypair::generate());
     let first_id = first.id.clone();
-    let second = sample_receipt("sumo-002");
+    let second = sample_receipt("sumo-002", &Keypair::generate());
     let events = vec![
         SiemEvent::from_receipt(first),
         SiemEvent::from_receipt(second),
@@ -111,9 +107,14 @@ async fn sumo_keyvalue_emits_kv_lines() {
         ..SumoLogicConfig::default()
     };
     let exporter = SumoLogicExporter::new_plaintext_for_tests(config).expect("builds");
-    let receipt = sample_receipt("sumo-kv-1");
+    let keypair = Keypair::generate();
+    let trusted = receipts::reader([keypair.public_key()]);
+    let receipt = sample_receipt("sumo-kv-1", &keypair);
     let receipt_id = receipt.id.clone();
-    let events = vec![trusted_event(receipt)];
+    let events = vec![SiemEvent::from_receipt_with_trusted_kernel_keys(
+        receipt,
+        Some(&trusted),
+    )];
     let _ = exporter.export_batch(&events).await.expect("ok");
 
     let received = server.received_requests().await.unwrap();

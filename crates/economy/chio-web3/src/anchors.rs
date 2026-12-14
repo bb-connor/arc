@@ -1,10 +1,11 @@
-use alloy_primitives::keccak256;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use chio_core_types::oracle::OracleConversionEvidence;
 
-use crate::canonical::{canonical_json_bytes, CanonicalBytes};
-use crate::crypto::{verify_wrapped, Keypair, PublicKey, Signature, SigningAlgorithm};
+use crate::canonical::{canonical_json_bytes, JsonObject};
+use crate::crypto::{
+    ensure_schema_role, verify_wrapped, AuthorityRole, KeyId, RoleKeyResolver, Signature,
+};
 use crate::error::Web3ContractError;
 use crate::hashing::Hash;
 use crate::identity::{
@@ -12,7 +13,7 @@ use crate::identity::{
     Web3KeyBindingPurpose,
 };
 use crate::merkle::{leaf_hash, MerkleProof};
-use crate::receipt::body::ChioReceipt;
+use crate::receipt::body::{ChioReceipt, CHIO_RECEIPT_SCHEMA};
 use crate::validation::{ensure_non_empty, evm_addresses_match};
 
 pub const CHIO_CHECKPOINT_STATEMENT_SCHEMA: &str = "chio.checkpoint_statement.v1";
@@ -43,8 +44,7 @@ pub struct Web3ReceiptInclusion {
     pub proof: MerkleProof,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Web3CheckpointStatement {
     pub schema: String,
     pub checkpoint_seq: u64,
@@ -53,23 +53,52 @@ pub struct Web3CheckpointStatement {
     pub tree_size: u64,
     pub merkle_root: Hash,
     pub issued_at: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_non_null_option"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_checkpoint_sha256: Option<String>,
     /// Checkpoint-chain commitment carried by the signed kernel body; must
     /// round-trip losslessly or the reconstructed body fails signature
     /// verification.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_non_null_option"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub chain_root: Option<Hash>,
-    pub kernel_key: PublicKey,
+    pub signer: KeyId,
     pub signature: Signature,
+}
+
+impl<'de> Deserialize<'de> for Web3CheckpointStatement {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            schema: String,
+            checkpoint_seq: u64,
+            batch_start_seq: u64,
+            batch_end_seq: u64,
+            tree_size: u64,
+            merkle_root: Hash,
+            issued_at: u64,
+            #[serde(default, deserialize_with = "deserialize_non_null_option")]
+            previous_checkpoint_sha256: Option<String>,
+            #[serde(default, deserialize_with = "deserialize_non_null_option")]
+            chain_root: Option<Hash>,
+            signer: KeyId,
+            signature: Signature,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+        Ok(Self {
+            schema: wire.schema,
+            checkpoint_seq: wire.checkpoint_seq,
+            batch_start_seq: wire.batch_start_seq,
+            batch_end_seq: wire.batch_end_seq,
+            tree_size: wire.tree_size,
+            merkle_root: wire.merkle_root,
+            issued_at: wire.issued_at,
+            previous_checkpoint_sha256: wire.previous_checkpoint_sha256,
+            chain_root: wire.chain_root,
+            signer: wire.signer,
+            signature: wire.signature,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,7 +110,7 @@ pub struct Web3ChainAnchorRecord {
     pub tx_hash: String,
     pub block_number: u64,
     pub block_hash: String,
-    pub operator_key_hash: String,
+    pub operator_key_id: KeyId,
     pub operator_epoch: u64,
     pub anchored_merkle_root: Hash,
     pub anchored_checkpoint_seq: u64,
@@ -133,23 +162,52 @@ pub struct AnchorInclusionProof {
     pub key_binding_certificate: SignedWeb3IdentityBinding,
 }
 
-pub(crate) fn expected_operator_key_hash(
-    public_key: &PublicKey,
-) -> Result<Hash, Web3ContractError> {
-    if public_key.algorithm() != SigningAlgorithm::Ed25519 {
-        return Err(Web3ContractError::InvalidBinding(format!(
-            "operator key hash requires an Ed25519 public key, got {:?}",
-            public_key.algorithm()
-        )));
-    }
-    Ok(Hash::from_bytes(
-        *keccak256(public_key.ed25519_bytes().map_err(|_| {
-            Web3ContractError::InvalidBinding("Ed25519 public key required".into())
-        })?)
-        .as_ref(),
-    ))
+/// Trusted role assignments for one operator. Select the complete tuple from
+/// policy before inspecting the proof. A resolver alone can span many operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Web3OperatorPins {
+    pub subject: KeyId,
+    pub receipt: KeyId,
+    pub checkpoint: KeyId,
 }
 
+impl Web3OperatorPins {
+    pub(crate) fn validate(&self) -> Result<(), Web3ContractError> {
+        if self.subject == self.receipt
+            || self.subject == self.checkpoint
+            || self.receipt == self.checkpoint
+        {
+            return Err(Web3ContractError::DuplicateValue(
+                "operator role key IDs must be distinct".to_string(),
+            ));
+        }
+        if [self.subject, self.receipt, self.checkpoint].contains(&KeyId::from_bytes([0; 32])) {
+            return Err(Web3ContractError::InvalidBinding(
+                "operator role key IDs must be non-zero".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Perform every operator comparison before resolving keys or verifying
+    /// signatures, including when called from the enclosing settlement verifier.
+    pub fn check_anchor(&self, proof: &AnchorInclusionProof) -> Result<(), Web3ContractError> {
+        self.validate()?;
+        if proof.key_binding_certificate.certificate.chio_key != self.subject
+            || proof.receipt.signer != self.receipt
+            || proof.checkpoint_statement.signer != self.checkpoint
+            || proof
+                .chain_anchor
+                .as_ref()
+                .is_some_and(|anchor| anchor.operator_key_id != self.subject)
+        {
+            return Err(Web3ContractError::SignerKeyMismatch);
+        }
+        Ok(())
+    }
+}
+
+/// Check the unsigned conversion data and its arithmetic.
 pub fn validate_oracle_conversion_evidence(
     evidence: &OracleConversionEvidence,
 ) -> Result<(), Web3ContractError> {
@@ -214,81 +272,6 @@ pub fn validate_oracle_conversion_evidence(
     Ok(())
 }
 
-pub fn sign_oracle_conversion_evidence(
-    evidence: &mut OracleConversionEvidence,
-    keypair: &Keypair,
-) -> Result<(), Web3ContractError> {
-    evidence.oracle_public_key = Some(keypair.public_key());
-    evidence.signature = None;
-    let body = oracle_conversion_evidence_signature_body(evidence);
-    let signature = CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| {
-            keypair.sign_wrapped(CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA, &canonical)
-        })
-        .map_err(|error| {
-            Web3ContractError::InvalidProof(format!(
-                "oracle conversion evidence signing failed: {error}"
-            ))
-        })?;
-    evidence.signature = Some(signature);
-    Ok(())
-}
-
-pub fn verify_oracle_conversion_evidence_signature(
-    evidence: &OracleConversionEvidence,
-    trusted_oracle_keys: &[PublicKey],
-) -> Result<(), Web3ContractError> {
-    if trusted_oracle_keys.is_empty() {
-        return Err(Web3ContractError::InvalidProof(
-            "trusted public settlement oracle keys missing".to_string(),
-        ));
-    }
-    let oracle_public_key = evidence.oracle_public_key.as_ref().ok_or_else(|| {
-        Web3ContractError::InvalidProof("oracle conversion evidence signer key missing".to_string())
-    })?;
-    if !trusted_oracle_keys
-        .iter()
-        .any(|trusted_key| trusted_key == oracle_public_key)
-    {
-        return Err(Web3ContractError::InvalidProof(
-            "oracle conversion evidence signer key is not trusted".to_string(),
-        ));
-    }
-    let signature = evidence.signature.as_ref().ok_or_else(|| {
-        Web3ContractError::InvalidProof("oracle conversion evidence signature missing".to_string())
-    })?;
-    let body = oracle_conversion_evidence_signature_body(evidence);
-    let signature_valid = match verify_wrapped(
-        oracle_public_key,
-        CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA,
-        &body,
-        signature,
-    ) {
-        Ok(()) => true,
-        Err(chio_core_types::Error::SignatureRejected) => false,
-        Err(error) => {
-            return Err(Web3ContractError::ProofSignatureInvalid(format!(
-                "oracle conversion evidence signature verification failed: {error}"
-            )))
-        }
-    };
-    if signature_valid {
-        Ok(())
-    } else {
-        Err(Web3ContractError::ProofSignatureInvalid(
-            "oracle conversion evidence signature verification failed".to_string(),
-        ))
-    }
-}
-
-fn oracle_conversion_evidence_signature_body(
-    evidence: &OracleConversionEvidence,
-) -> OracleConversionEvidence {
-    let mut body = evidence.clone();
-    body.signature = None;
-    body
-}
-
 fn expected_oracle_converted_cost_units(
     evidence: &OracleConversionEvidence,
 ) -> Result<u64, Web3ContractError> {
@@ -329,6 +312,8 @@ fn oracle_minor_units_per_unit(currency: &str) -> Result<u128, Web3ContractError
         ))),
     }
 }
+
+/// Check proof structure only. Use verify_anchor_inclusion_proof to authenticate it.
 pub fn validate_anchor_inclusion_proof(
     proof: &AnchorInclusionProof,
 ) -> Result<(), Web3ContractError> {
@@ -336,6 +321,16 @@ pub fn validate_anchor_inclusion_proof(
         return Err(Web3ContractError::UnsupportedSchema(proof.schema.clone()));
     }
     validate_web3_identity_binding(&proof.key_binding_certificate)?;
+    if !proof
+        .key_binding_certificate
+        .certificate
+        .purpose
+        .contains(&Web3KeyBindingPurpose::Anchor)
+    {
+        return Err(Web3ContractError::InvalidBinding(
+            "anchor proof requires a binding certificate scoped to anchor".to_string(),
+        ));
+    }
     if proof.receipt.id.trim().is_empty() {
         return Err(Web3ContractError::MissingField(
             "anchor_inclusion.receipt.id",
@@ -395,15 +390,9 @@ pub fn validate_anchor_inclusion_proof(
             &chain_anchor.block_hash,
             "anchor_inclusion.chain_anchor.block_hash",
         )?;
-        let operator_key_hash =
-            Hash::from_hex(&chain_anchor.operator_key_hash).map_err(|error| {
-                Web3ContractError::InvalidBinding(format!(
-                    "chain anchor operator_key_hash must be a 32-byte hex hash: {error}"
-                ))
-            })?;
-        if operator_key_hash == Hash::zero() {
+        if chain_anchor.operator_key_id == KeyId::from_bytes([0; 32]) {
             return Err(Web3ContractError::InvalidBinding(
-                "chain anchor operator_key_hash must not be zero".to_string(),
+                "chain anchor operator_key_id must not be zero".to_string(),
             ));
         }
         if chain_anchor.operator_epoch == 0 {
@@ -411,12 +400,9 @@ pub fn validate_anchor_inclusion_proof(
                 "chain anchor operator_epoch must be non-zero".to_string(),
             ));
         }
-        let expected_operator_key =
-            expected_operator_key_hash(&proof.key_binding_certificate.certificate.chio_public_key)?;
-        if operator_key_hash != expected_operator_key {
+        if chain_anchor.operator_key_id != proof.key_binding_certificate.certificate.chio_key {
             return Err(Web3ContractError::InvalidBinding(
-                "chain anchor operator_key_hash must match binding certificate public key"
-                    .to_string(),
+                "chain anchor operator_key_id must match binding certificate chio_key".to_string(),
             ));
         }
         if chain_anchor.anchored_checkpoint_seq != proof.checkpoint_statement.checkpoint_seq {
@@ -435,16 +421,6 @@ pub fn validate_anchor_inclusion_proof(
         )? {
             return Err(Web3ContractError::InvalidBinding(
                 "chain anchor operator address must match settlement binding".to_string(),
-            ));
-        }
-        if !proof
-            .key_binding_certificate
-            .certificate
-            .purpose
-            .contains(&Web3KeyBindingPurpose::Anchor)
-        {
-            return Err(Web3ContractError::InvalidBinding(
-                "anchor proof requires a binding certificate scoped to anchor".to_string(),
             ));
         }
         if !proof
@@ -502,13 +478,25 @@ pub fn validate_anchor_inclusion_proof(
     Ok(())
 }
 
+/// Authenticate this exact statement under the configured Checkpoint key.
+/// A verified statement alone establishes neither a witnessed Receipt key log
+/// nor a cold seal. Those require separate, independently trusted evidence.
 pub fn verify_checkpoint_statement(
     statement: &Web3CheckpointStatement,
+    expected: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), Web3ContractError> {
+    if statement.signer != *expected {
+        return Err(Web3ContractError::SignerKeyMismatch);
+    }
     validate_checkpoint_statement_shape(statement)?;
+    let role = AuthorityRole::Checkpoint;
+    ensure_schema_role(CHIO_CHECKPOINT_STATEMENT_SCHEMA, role)
+        .map_err(|_| Web3ContractError::RoleRefused { role })?;
+    let checkpoint_key = crate::resolve_role_key(keys, role, expected)?;
     let body = checkpoint_statement_body(statement);
     let verified = match verify_wrapped(
-        &statement.kernel_key,
+        &checkpoint_key,
         CHIO_CHECKPOINT_STATEMENT_SCHEMA,
         &body,
         &statement.signature,
@@ -544,7 +532,10 @@ fn checkpoint_chain_leaf_hash(
     };
     let bytes = canonical_json_bytes(&leaf)
         .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
-    Ok(leaf_hash(&bytes))
+    // Match chio-kernel-core's CHECKPOINT_CHAIN_LEAF_DOMAIN inside the RFC 6962 leaf.
+    let mut preimage = b"chio.checkpoint-chain-leaf.v1\0".to_vec();
+    preimage.extend_from_slice(&bytes);
+    Ok(leaf_hash(&preimage))
 }
 
 pub(crate) fn validate_checkpoint_statement_shape(
@@ -629,34 +620,45 @@ fn is_lowercase_sha256(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+/// Verify the signed receipt, its inclusion, and the operator's two other
+/// signatures against one trusted role assignment. This check supplies no
+/// witnessed key-log, archival seal or on-chain finality evidence.
 pub fn verify_anchor_inclusion_proof(
     proof: &AnchorInclusionProof,
+    expected_operator: &Web3OperatorPins,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), Web3ContractError> {
+    expected_operator.check_anchor(proof)?;
     validate_anchor_inclusion_proof(proof)?;
+    verify_web3_identity_binding(
+        &proof.key_binding_certificate,
+        &expected_operator.subject,
+        keys,
+    )?;
+    verify_checkpoint_statement(
+        &proof.checkpoint_statement,
+        &expected_operator.checkpoint,
+        keys,
+    )?;
+
+    // The receipt's optional subject identifies the effective capability user.
+    // The issuing operator's independent Receipt key authenticates this record.
+    let role = AuthorityRole::Receipt;
+    ensure_schema_role(CHIO_RECEIPT_SCHEMA, role)
+        .map_err(|_| Web3ContractError::RoleRefused { role })?;
+    let receipt_key = crate::resolve_role_key(keys, role, &expected_operator.receipt)?;
     let receipt_verified = proof
         .receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&receipt_key)
         .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
     if !receipt_verified {
         return Err(Web3ContractError::ProofSignatureInvalid(
             "receipt signature verification failed".to_string(),
         ));
     }
-    verify_web3_identity_binding(&proof.key_binding_certificate)?;
-    verify_checkpoint_statement(&proof.checkpoint_statement)?;
-    if proof.key_binding_certificate.certificate.chio_public_key != proof.receipt.kernel_key {
-        return Err(Web3ContractError::InvalidBinding(
-            "binding certificate public key must match receipt kernel_key".to_string(),
-        ));
-    }
-    if proof.checkpoint_statement.kernel_key != proof.receipt.kernel_key {
-        return Err(Web3ContractError::InvalidProof(
-            "checkpoint statement kernel_key must match receipt kernel_key".to_string(),
-        ));
-    }
 
-    let receipt_body = proof.receipt.body();
-    let receipt_bytes = canonical_json_bytes(&receipt_body)
+    // A batch commits to the exact signed receipt, including the signature.
+    let receipt_bytes = canonical_json_bytes(&proof.receipt)
         .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
     let receipt_leaf = leaf_hash(&receipt_bytes);
     if !proof
@@ -680,8 +682,11 @@ pub fn verify_anchor_inclusion_proof(
     }
     Ok(())
 }
+
+/// Canonical signed fields projected from a checkpoint statement.
+/// Projection alone establishes neither signature validity nor signer trust.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Web3CheckpointStatementBody {
+pub struct Web3CheckpointStatementBody {
     schema: String,
     checkpoint_seq: u64,
     batch_start_seq: u64,
@@ -691,15 +696,14 @@ pub(crate) struct Web3CheckpointStatementBody {
     issued_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous_checkpoint_sha256: Option<String>,
-    kernel_key: PublicKey,
-    // Must mirror every signed field of the kernel checkpoint body: this
-    // struct reconstructs the canonical bytes the kernel signed, so an omitted
-    // field makes the signature unverifiable rather than merely unbound.
+    signer: KeyId,
+    // Include every signed field of Web3CheckpointStatement except the signature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chain_root: Option<Hash>,
 }
 
-pub(crate) fn checkpoint_statement_body(
+/// Prepare the exact checkpoint body for independent signature verification.
+pub fn checkpoint_statement_body(
     statement: &Web3CheckpointStatement,
 ) -> Web3CheckpointStatementBody {
     Web3CheckpointStatementBody {
@@ -711,7 +715,87 @@ pub(crate) fn checkpoint_statement_body(
         merkle_root: statement.merkle_root,
         issued_at: statement.issued_at,
         previous_checkpoint_sha256: statement.previous_checkpoint_sha256.clone(),
-        kernel_key: statement.kernel_key.clone(),
+        signer: statement.signer,
         chain_root: statement.chain_root,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{fixture_keys, operator_pins, sample_anchor_inclusion_proof};
+    use chio_test_support::duplicate_keys::assert_repeated_member_refused;
+    use serde_json::json;
+
+    #[test]
+    fn signed_checkpoint_requires_a_closed_object() -> Result<(), Box<dyn std::error::Error>> {
+        let proof = sample_anchor_inclusion_proof();
+        let wire = serde_json::to_string(&proof)?;
+        let decoded: AnchorInclusionProof = serde_json::from_str(&wire)?;
+        assert_eq!(serde_json::to_string(&decoded)?, wire);
+        verify_anchor_inclusion_proof(&decoded, &operator_pins(), &fixture_keys())?;
+
+        let body_leaf = leaf_hash(&canonical_json_bytes(&decoded.receipt.body())?);
+        let inclusion = &decoded.receipt_inclusion;
+        assert!(!inclusion
+            .proof
+            .verify_hash(body_leaf, &inclusion.merkle_root));
+
+        let mut statement = proof.checkpoint_statement;
+        assert_repeated_member_refused::<AnchorInclusionProof>(
+            &wire,
+            &serde_json::to_string(&statement)?,
+        );
+        // Populate both optionals so neither an explicit null nor a missing
+        // element could account for rejection of this positional record.
+        statement.previous_checkpoint_sha256 = Some("a".repeat(64));
+        statement.chain_root = Some(statement.merkle_root);
+        let populated = serde_json::to_string(&statement)?;
+        let round_trip: Web3CheckpointStatement = serde_json::from_str(&populated)?;
+        assert_eq!(serde_json::to_string(&round_trip)?, populated);
+        let positional = json!([
+            statement.schema,
+            statement.checkpoint_seq,
+            statement.batch_start_seq,
+            statement.batch_end_seq,
+            statement.tree_size,
+            statement.merkle_root,
+            statement.issued_at,
+            statement.previous_checkpoint_sha256,
+            statement.chain_root,
+            statement.signer,
+            statement.signature
+        ]);
+        assert!(serde_json::from_value::<Web3CheckpointStatement>(positional).is_err());
+        let mut extra = serde_json::to_value(&statement)?;
+        let Some(fields) = extra.as_object_mut() else {
+            return Err("checkpoint must serialize as an object".into());
+        };
+        fields.insert("extra".to_string(), serde_json::Value::Null);
+        assert!(serde_json::from_value::<Web3CheckpointStatement>(extra).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn first_checkpoint_uses_the_chain_leaf_domain() -> Result<(), Box<dyn std::error::Error>> {
+        let mut statement = sample_anchor_inclusion_proof().checkpoint_statement;
+        statement.checkpoint_seq = 1;
+        let leaf = canonical_json_bytes(&json!({
+            "checkpoint_seq": 1,
+            "batch_start_seq": statement.batch_start_seq,
+            "batch_end_seq": statement.batch_end_seq,
+            "merkle_root": statement.merkle_root,
+        }))?;
+        statement.chain_root = Some(leaf_hash(&leaf));
+        assert!(matches!(
+            validate_checkpoint_statement_shape(&statement),
+            Err(Web3ContractError::InvalidProof(message)) if message.contains("chain leaf")
+        ));
+        let mut preimage = b"chio.checkpoint-chain-leaf.v1".to_vec();
+        preimage.push(0);
+        preimage.extend_from_slice(&leaf);
+        statement.chain_root = Some(leaf_hash(&preimage));
+        validate_checkpoint_statement_shape(&statement)?;
+        Ok(())
     }
 }

@@ -13,10 +13,9 @@
 //!   binds the nonce to the exact `(subject, capability, server, tool,
 //!   request_id, parameter_hash)` tuple. Substituting a nonce between unrelated tool
 //!   calls therefore fails the binding check.
-//! * The kernel signs the full body (nonce id + binding + expires_at)
-//!   with its boot-selected receipt signing backend, so a nonce meets the
-//!   same classical, hybrid or post-quantum floor as the receipts it links
-//!   and downstream tool servers can verify it without a round trip.
+//! * The kernel signs the full body under the request snapshot's Dispatch
+//!   authority. Only the selected Dispatch key may verify this nonce, even
+//!   when the resolver retains older keys for historical verification.
 //! * Replay is prevented by an `ExecutionNonceStore`: the first
 //!   `reserve_until(nonce_id, signed_expiry)` returns true and consumes the nonce; any
 //!   subsequent reservation returns false and the verify path rejects.
@@ -28,10 +27,13 @@
 //! Every installed replay store enforces signed expiry and owned rollback.
 
 use chio_core::canonical::CanonicalBytes;
-use chio_core::crypto::{verify_wrapped_bytes, PublicKey, SigningBackend};
+use chio_core::crypto::{
+    ensure_schema_role, sign_wrapped_for_identity, verify_wrapped_bytes, AuthorityRole, PublicKey,
+};
 use tracing::warn;
 use uuid::Uuid;
 
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::KernelError;
 
 pub use chio_core_types::message::{ExecutionNonce, NonceBinding, SignedExecutionNonce};
@@ -107,23 +109,36 @@ pub use store::InMemoryExecutionNonceStore;
 // Minting
 // ---------------------------------------------------------------------------
 
+// Both paths use the cached slot selected at snapshot construction. A
+// role-wide resolver lookup could also admit retired Dispatch keys.
+fn selected_dispatch(
+    snapshot: &KernelAuthoritySnapshot,
+) -> Result<&PublicKey, ExecutionNonceError> {
+    ensure_schema_role(EXECUTION_NONCE_SCHEMA, AuthorityRole::Dispatch)
+        .map_err(|_| ExecutionNonceError::InvalidSignature)?;
+    let key = snapshot.dispatch_key();
+    if key.id() != snapshot.dispatch_id() {
+        return Err(ExecutionNonceError::InvalidSignature);
+    }
+    Ok(key)
+}
+
 /// Mint a fresh signed execution nonce.
 ///
 /// The kernel calls this on every `Verdict::Allow` so tool servers can
 /// verify that a call was authorized by the kernel at a known, recent
-/// time. The returned nonce is signed by `backend`; downstream verifiers
-/// check the signature with that backend's public key.
+/// time. Pass the immutable authority snapshot held for this request.
 pub fn mint_execution_nonce(
-    backend: &dyn SigningBackend,
+    snapshot: &KernelAuthoritySnapshot,
     binding: NonceBinding,
     config: &ExecutionNonceConfig,
     now: i64,
 ) -> Result<SignedExecutionNonce, KernelError> {
-    mint_execution_nonce_with_reservation(backend, binding, None, None, config, now)
+    mint_execution_nonce_with_reservation(snapshot, binding, None, None, config, now)
 }
 
 pub fn mint_execution_nonce_with_reservation(
-    backend: &dyn SigningBackend,
+    snapshot: &KernelAuthoritySnapshot,
     binding: NonceBinding,
     reserved_hold_id: Option<String>,
     reserving_request_id: Option<String>,
@@ -150,12 +165,16 @@ pub fn mint_execution_nonce_with_reservation(
         reserved_hold_id,
         reserving_request_id,
     };
-    let signature = CanonicalBytes::from_serializable(&nonce)
-        .and_then(|canonical| backend.sign_wrapped(EXECUTION_NONCE_SCHEMA, &canonical))
+    let key = selected_dispatch(snapshot)?;
+    let signer = snapshot.authorities().dispatch();
+    if signer.role() != AuthorityRole::Dispatch {
+        return Err(ExecutionNonceError::InvalidSignature.into());
+    }
+    let (outcome, _) = sign_wrapped_for_identity(signer, key, EXECUTION_NONCE_SCHEMA, &nonce)
         .map_err(|e| {
             KernelError::ReceiptSigningFailed(format!("failed to sign execution nonce: {e}"))
-        })?
-        .signature;
+        })?;
+    let signature = outcome.signature;
     Ok(SignedExecutionNonce { nonce, signature })
 }
 
@@ -182,7 +201,7 @@ pub enum ExecutionNonceError {
     Expired { now: i64, expires_at: i64 },
     /// Binding fields did not match the presented invocation.
     BindingMismatch { field: &'static str },
-    /// Signature did not verify under the kernel's receipt signing key.
+    /// Signature did not verify under the request's selected Dispatch key.
     InvalidSignature,
     /// Nonce was already consumed (single-use).
     Replayed,
@@ -271,27 +290,27 @@ impl From<ExecutionNonceError> for KernelError {
 /// 1. Schema check.
 /// 2. Expiry check -- `now < nonce.expires_at`.
 /// 3. Binding check -- subject, capability, server, tool, parameter_hash.
-/// 4. Signature check -- canonical JSON under the kernel's receipt signing key.
+/// 4. Signature check -- canonical JSON under the request's selected Dispatch key.
 /// 5. Replay check -- `nonce_store.reserve_until(nonce_id, signed_expiry)` must return `true`.
 pub fn verify_execution_nonce(
     presented: &SignedExecutionNonce,
-    kernel_pubkey: &PublicKey,
+    snapshot: &KernelAuthoritySnapshot,
     expected: &NonceBinding,
     now: i64,
     nonce_store: &dyn ExecutionNonceStore,
 ) -> Result<(), ExecutionNonceError> {
-    let validated = validate_execution_nonce(presented, kernel_pubkey, expected, now)?;
+    let validated = validate_execution_nonce(presented, snapshot, expected, now)?;
     reserve_execution_nonce(&validated, nonce_store, now)
 }
 
 pub fn verify_execution_nonce_without_consume(
     presented: &SignedExecutionNonce,
-    kernel_pubkey: &PublicKey,
+    snapshot: &KernelAuthoritySnapshot,
     expected: &NonceBinding,
     now: i64,
     nonce_store: &dyn ExecutionNonceStore,
 ) -> Result<(), ExecutionNonceError> {
-    validate_execution_nonce(presented, kernel_pubkey, expected, now)?;
+    validate_execution_nonce(presented, snapshot, expected, now)?;
     if nonce_store
         .is_consumed(&presented.nonce.nonce_id)
         .map_err(ExecutionNonceError::from_store)?
@@ -337,7 +356,7 @@ impl std::fmt::Debug for ValidatedExecutionNonce<'_> {
 /// Validate a signed execution nonce without consuming it in the replay store.
 pub(crate) fn validate_execution_nonce<'a>(
     presented: &'a SignedExecutionNonce,
-    kernel_pubkey: &PublicKey,
+    snapshot: &KernelAuthoritySnapshot,
     expected: &NonceBinding,
     now: i64,
 ) -> Result<ValidatedExecutionNonce<'a>, ExecutionNonceError> {
@@ -355,7 +374,7 @@ pub(crate) fn validate_execution_nonce<'a>(
     let canonical = CanonicalBytes::from_serializable(&presented.nonce)
         .map_err(|e| ExecutionNonceError::Encoding(e.to_string()))?;
     if verify_wrapped_bytes(
-        kernel_pubkey,
+        selected_dispatch(snapshot)?,
         EXECUTION_NONCE_SCHEMA,
         &canonical,
         &presented.signature,
@@ -474,7 +493,29 @@ pub(crate) fn reserve_execution_nonce(
 )]
 mod tests {
     use super::*;
-    use chio_core::crypto::{Ed25519Backend, Keypair};
+    use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+    use chio_core::crypto::{KeySet, Keypair, RoleSigner};
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    fn authority_snapshot(dispatch: &Keypair) -> KernelAuthoritySnapshot {
+        let spec = KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(
+                AuthorityRole::Receipt,
+                Arc::new(Keypair::from_seed(&[71; 32])),
+            ),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(dispatch.clone())),
+            capability: RoleSigner::new(
+                AuthorityRole::Capability,
+                Arc::new(Keypair::from_seed(&[72; 32])),
+            ),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        };
+        let slots = KernelAuthorities::new(spec, AuthorityProfile::Local).unwrap();
+        KernelAuthoritySnapshot::new(Arc::new(slots), &BTreeMap::new(), &KeySet::default()).unwrap()
+    }
 
     fn sample_binding() -> NonceBinding {
         NonceBinding {
@@ -492,9 +533,10 @@ mod tests {
     fn signed_window_boundaries_are_exact_and_do_not_consume_on_refusal() {
         use chio_security_types::clock::{ClockError, FixedClock};
         let kp = Keypair::from_seed(&[34; 32]);
+        let snapshot = authority_snapshot(&kp);
         let binding = sample_binding();
         let mut signed = mint_execution_nonce(
-            &Ed25519Backend::new(kp.clone()),
+            &snapshot,
             binding.clone(),
             &ExecutionNonceConfig::default(),
             100,
@@ -503,22 +545,22 @@ mod tests {
         let store =
             InMemoryExecutionNonceStore::with_clock(4, std::sync::Arc::new(FixedClock::new(100)));
         assert!(matches!(
-            verify_execution_nonce(&signed, &kp.public_key(), &binding, -1, &store),
+            verify_execution_nonce(&signed, &snapshot, &binding, -1, &store),
             Err(ExecutionNonceError::Clock(ClockError::BeforeEpoch))
         ));
         assert!(matches!(
-            verify_execution_nonce(&signed, &kp.public_key(), &binding, 99, &store),
+            verify_execution_nonce(&signed, &snapshot, &binding, 99, &store),
             Err(ExecutionNonceError::NotYetValid)
         ));
         assert!(matches!(
-            verify_execution_nonce(&signed, &kp.public_key(), &binding, 130, &store),
+            verify_execution_nonce(&signed, &snapshot, &binding, 130, &store),
             Err(ExecutionNonceError::Expired {
                 now: 130,
                 expires_at: 130
             })
         ));
         assert!(!store.is_consumed(signed.nonce_id()).unwrap());
-        verify_execution_nonce(&signed, &kp.public_key(), &binding, 100, &store).unwrap();
+        verify_execution_nonce(&signed, &snapshot, &binding, 100, &store).unwrap();
 
         for (issued_at, expires_at) in [(-1, 130), (100, 100), (101, 100)] {
             signed.nonce.issued_at = issued_at;
@@ -530,7 +572,7 @@ mod tests {
                 )
                 .unwrap();
             assert!(matches!(
-                validate_execution_nonce(&signed, &kp.public_key(), &binding, 100),
+                validate_execution_nonce(&signed, &snapshot, &binding, 100),
                 Err(ExecutionNonceError::InvalidWindow)
             ));
         }
@@ -557,6 +599,7 @@ mod tests {
     #[test]
     fn admission_refuses_unwrapped_and_foreign_id_nonce_signatures() {
         let kp = Keypair::generate();
+        let snapshot = authority_snapshot(&kp);
         let store = InMemoryExecutionNonceStore::with_clock(
             16,
             std::sync::Arc::new(chio_security_types::clock::FixedClock::new(1_000_000)),
@@ -564,7 +607,7 @@ mod tests {
         let binding = sample_binding();
         let now = 1_000_000;
         let mut signed = mint_execution_nonce(
-            &Ed25519Backend::new(kp.clone()),
+            &snapshot,
             binding.clone(),
             &ExecutionNonceConfig::default(),
             now,
@@ -574,7 +617,7 @@ mod tests {
             signed.signature = signature;
             assert!(
                 matches!(
-                    verify_execution_nonce(&signed, &kp.public_key(), &binding, now + 1, &store),
+                    verify_execution_nonce(&signed, &snapshot, &binding, now + 1, &store),
                     Err(ExecutionNonceError::InvalidSignature)
                 ),
                 "{label}"
@@ -584,8 +627,70 @@ mod tests {
     }
 
     #[test]
+    fn receipt_key_and_foreign_inner_schema_are_refused_before_consumption() {
+        let dispatch = Keypair::from_seed(&[73; 32]);
+        let snapshot = authority_snapshot(&dispatch);
+        let binding = sample_binding();
+        let store = InMemoryExecutionNonceStore::with_clock(
+            4,
+            Arc::new(chio_security_types::clock::FixedClock::new(100)),
+        );
+        let valid = mint_execution_nonce(
+            &snapshot,
+            binding.clone(),
+            &ExecutionNonceConfig::default(),
+            100,
+        )
+        .unwrap();
+        let mut signed = valid.clone();
+        // A valid wrapper signature from the Receipt key cannot authorize dispatch.
+        let receipt = Keypair::from_seed(&[71; 32]);
+        let canonical = CanonicalBytes::from_serializable(&signed.nonce).unwrap();
+        signed.signature = receipt
+            .sign_wrapped(EXECUTION_NONCE_SCHEMA, &canonical)
+            .unwrap();
+        verify_wrapped_bytes(
+            &receipt.public_key(),
+            EXECUTION_NONCE_SCHEMA,
+            &canonical,
+            &signed.signature,
+        )
+        .unwrap();
+        assert!(matches!(
+            verify_execution_nonce_without_consume(&signed, &snapshot, &binding, 100, &store),
+            Err(ExecutionNonceError::InvalidSignature)
+        ));
+        assert!(matches!(
+            verify_execution_nonce(&signed, &snapshot, &binding, 100, &store),
+            Err(ExecutionNonceError::InvalidSignature)
+        ));
+
+        // Authenticate the modified body under the right outer wrapper. The
+        // inner schema check must still reject it.
+        signed.nonce.schema = "chio.operation_execution_nonce.v1".to_string();
+        let canonical = CanonicalBytes::from_serializable(&signed.nonce).unwrap();
+        signed.signature = dispatch
+            .sign_wrapped(EXECUTION_NONCE_SCHEMA, &canonical)
+            .unwrap();
+        verify_wrapped_bytes(
+            snapshot.dispatch_key(),
+            EXECUTION_NONCE_SCHEMA,
+            &canonical,
+            &signed.signature,
+        )
+        .unwrap();
+        assert!(matches!(
+            verify_execution_nonce(&signed, &snapshot, &binding, 100, &store),
+            Err(ExecutionNonceError::BadSchema { got }) if got == signed.nonce.schema
+        ));
+        assert!(!store.is_consumed(valid.nonce_id()).unwrap());
+        verify_execution_nonce(&valid, &snapshot, &binding, 100, &store).unwrap();
+    }
+
+    #[test]
     fn mint_then_verify_roundtrip() {
         let kp = Keypair::generate();
+        let snapshot = authority_snapshot(&kp);
         let store = InMemoryExecutionNonceStore::with_clock(
             16,
             std::sync::Arc::new(chio_security_types::clock::FixedClock::new(1_000_000)),
@@ -594,25 +699,24 @@ mod tests {
         let binding = sample_binding();
         let now = 1_000_000;
 
-        let signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
+        let signed = mint_execution_nonce(&snapshot, binding.clone(), &cfg, now).unwrap();
         assert_eq!(signed.nonce.schema, EXECUTION_NONCE_SCHEMA);
         assert_eq!(signed.nonce.expires_at, now + cfg.nonce_ttl_secs as i64);
 
-        verify_execution_nonce(&signed, &kp.public_key(), &binding, now + 1, &store).unwrap();
+        verify_execution_nonce(&signed, &snapshot, &binding, now + 1, &store).unwrap();
     }
 
     #[test]
     fn nonce_mint_refuses_empty_negative_and_overflowing_lifetimes() {
         let key = Keypair::from_seed(&[33; 32]);
+        let snapshot = authority_snapshot(&key);
         for (now, ttl) in [(1, 0), (-1, 1), (1, u64::MAX), (i64::MAX, 1)] {
             let config = ExecutionNonceConfig {
                 nonce_ttl_secs: ttl,
                 ..ExecutionNonceConfig::default()
             };
             assert!(
-                matches!(mint_execution_nonce(&Ed25519Backend::new(key.clone()), sample_binding(), &config, now),
+                matches!(mint_execution_nonce(&snapshot, sample_binding(), &config, now),
                 Err(KernelError::InvalidConstraint(reason)) if reason.starts_with("execution nonce"))
             );
         }
@@ -620,19 +724,15 @@ mod tests {
             nonce_ttl_secs: 1,
             ..ExecutionNonceConfig::default()
         };
-        let signed = mint_execution_nonce(
-            &Ed25519Backend::new(key.clone()),
-            sample_binding(),
-            &config,
-            i64::MAX - 1,
-        )
-        .expect("exact endpoint");
+        let signed = mint_execution_nonce(&snapshot, sample_binding(), &config, i64::MAX - 1)
+            .expect("exact endpoint");
         assert_eq!(signed.nonce.expires_at, i64::MAX);
     }
 
     #[test]
     fn stale_nonce_is_rejected() {
         let kp = Keypair::generate();
+        let snapshot = authority_snapshot(&kp);
         let store = InMemoryExecutionNonceStore::with_clock(
             16,
             std::sync::Arc::new(chio_security_types::clock::FixedClock::new(1_000_000)),
@@ -641,12 +741,10 @@ mod tests {
         let binding = sample_binding();
 
         let now = 1_000_000;
-        let signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
+        let signed = mint_execution_nonce(&snapshot, binding.clone(), &cfg, now).unwrap();
         let err = verify_execution_nonce(
             &signed,
-            &kp.public_key(),
+            &snapshot,
             &binding,
             now + cfg.nonce_ttl_secs as i64 + 1,
             &store,
@@ -658,6 +756,7 @@ mod tests {
     #[test]
     fn nonce_expiry_is_rechecked_when_reserved() {
         let kp = Keypair::generate();
+        let snapshot = authority_snapshot(&kp);
         let store = InMemoryExecutionNonceStore::with_clock(
             16,
             std::sync::Arc::new(chio_security_types::clock::FixedClock::new(1_000_000)),
@@ -665,11 +764,8 @@ mod tests {
         let cfg = ExecutionNonceConfig::default();
         let binding = sample_binding();
         let now = 1_000_000;
-        let signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
-        let validated =
-            validate_execution_nonce(&signed, &kp.public_key(), &binding, now + 1).unwrap();
+        let signed = mint_execution_nonce(&snapshot, binding.clone(), &cfg, now).unwrap();
+        let validated = validate_execution_nonce(&signed, &snapshot, &binding, now + 1).unwrap();
 
         let error =
             reserve_execution_nonce(&validated, &store, signed.nonce.expires_at).unwrap_err();
@@ -681,6 +777,7 @@ mod tests {
     #[test]
     fn replayed_nonce_is_rejected() {
         let kp = Keypair::generate();
+        let snapshot = authority_snapshot(&kp);
         let store = InMemoryExecutionNonceStore::with_clock(
             16,
             std::sync::Arc::new(chio_security_types::clock::FixedClock::new(1_000_000)),
@@ -689,24 +786,21 @@ mod tests {
         let binding = sample_binding();
         let now = 1_000_000;
 
-        let signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
-        verify_execution_nonce(&signed, &kp.public_key(), &binding, now + 1, &store).unwrap();
-        let err = verify_execution_nonce(&signed, &kp.public_key(), &binding, now + 2, &store)
-            .unwrap_err();
+        let signed = mint_execution_nonce(&snapshot, binding.clone(), &cfg, now).unwrap();
+        verify_execution_nonce(&signed, &snapshot, &binding, now + 1, &store).unwrap();
+        let err =
+            verify_execution_nonce(&signed, &snapshot, &binding, now + 2, &store).unwrap_err();
         assert!(matches!(err, ExecutionNonceError::Replayed));
     }
 
     #[test]
     fn nonce_without_request_binding_is_rejected() {
         let kp = Keypair::generate();
+        let snapshot = authority_snapshot(&kp);
         let cfg = ExecutionNonceConfig::default();
         let binding = sample_binding();
         let now = 1_000_000;
-        let signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
+        let signed = mint_execution_nonce(&snapshot, binding.clone(), &cfg, now).unwrap();
         let mut encoded = serde_json::to_value(signed).unwrap();
         encoded["nonce"]["bound_to"]
             .as_object_mut()
@@ -715,8 +809,7 @@ mod tests {
         let decoded: SignedExecutionNonce = serde_json::from_value(encoded).unwrap();
 
         assert!(decoded.nonce.bound_to.request_id.is_empty());
-        let error =
-            validate_execution_nonce(&decoded, &kp.public_key(), &binding, now + 1).unwrap_err();
+        let error = validate_execution_nonce(&decoded, &snapshot, &binding, now + 1).unwrap_err();
 
         assert!(matches!(
             error,
@@ -729,6 +822,7 @@ mod tests {
     #[test]
     fn mismatched_binding_is_rejected() {
         let kp = Keypair::generate();
+        let snapshot = authority_snapshot(&kp);
         let store = InMemoryExecutionNonceStore::with_clock(
             16,
             std::sync::Arc::new(chio_security_types::clock::FixedClock::new(1_000_000)),
@@ -737,18 +831,11 @@ mod tests {
         let minted_binding = sample_binding();
         let now = 1_000_000;
 
-        let signed = mint_execution_nonce(
-            &Ed25519Backend::new(kp.clone()),
-            minted_binding.clone(),
-            &cfg,
-            now,
-        )
-        .unwrap();
+        let signed = mint_execution_nonce(&snapshot, minted_binding.clone(), &cfg, now).unwrap();
         let mut wrong = minted_binding;
         wrong.tool_name = "write_file".to_string();
 
-        let err =
-            verify_execution_nonce(&signed, &kp.public_key(), &wrong, now + 1, &store).unwrap_err();
+        let err = verify_execution_nonce(&signed, &snapshot, &wrong, now + 1, &store).unwrap_err();
         assert!(matches!(
             err,
             ExecutionNonceError::BindingMismatch { field: "tool_name" }
@@ -758,6 +845,7 @@ mod tests {
     #[test]
     fn tampered_signature_is_rejected() {
         let kp = Keypair::generate();
+        let snapshot = authority_snapshot(&kp);
         let store = InMemoryExecutionNonceStore::with_clock(
             16,
             std::sync::Arc::new(chio_security_types::clock::FixedClock::new(1_000_000)),
@@ -766,17 +854,15 @@ mod tests {
         let binding = sample_binding();
         let now = 1_000_000;
 
-        let mut signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
+        let mut signed = mint_execution_nonce(&snapshot, binding.clone(), &cfg, now).unwrap();
         // Mutate a signed field without re-signing: signature must no longer verify.
         signed.nonce.bound_to.tool_name = "write_file".to_string();
         // Revert the binding mismatch check by also mutating the presented binding.
         let mut expected = binding;
         expected.tool_name = "write_file".to_string();
 
-        let err = verify_execution_nonce(&signed, &kp.public_key(), &expected, now + 1, &store)
-            .unwrap_err();
+        let err =
+            verify_execution_nonce(&signed, &snapshot, &expected, now + 1, &store).unwrap_err();
         assert!(matches!(err, ExecutionNonceError::InvalidSignature));
     }
 }

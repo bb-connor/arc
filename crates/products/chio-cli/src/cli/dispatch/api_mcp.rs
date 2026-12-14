@@ -72,6 +72,7 @@ pub(crate) fn dispatch_mcp(
         }
         McpCommands::GovernedSim(args) => cmd_mcp_governed_sim(&args),
         McpCommands::Serve {
+            receipt_keys,
             agent_public_key,
             policy,
             preset,
@@ -100,6 +101,7 @@ pub(crate) fn dispatch_mcp(
             tools_list_changed,
             &command,
             receipt_db.as_deref(),
+            receipt_keys,
             revocation_db.as_deref(),
             authority_seed_file.as_deref(),
             authority_db.as_deref(),
@@ -110,6 +112,7 @@ pub(crate) fn dispatch_mcp(
             control_token.as_deref(),
         ),
         McpCommands::ServeHttp {
+            receipt_keys,
             transport,
             policy,
             approval_config,
@@ -197,6 +200,7 @@ pub(crate) fn dispatch_mcp(
             auth_access_token_ttl_secs,
             &command,
             receipt_db.as_deref(),
+            receipt_keys,
             revocation_db.as_deref(),
             authority_seed_file.as_deref(),
             authority_db.as_deref(),

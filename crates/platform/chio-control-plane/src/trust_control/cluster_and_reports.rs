@@ -83,9 +83,13 @@ mod cluster_and_reports_tests {
             .transpose()
             .test_unwrap()
             .map(Arc::new);
-        let receipt_store =
-            service_runtime::open_service_receipt_store(config.receipt_db_path.as_deref())
-                .test_unwrap();
+        let selected = config.receipt_trust.snapshot().test_unwrap();
+        let receipt_store = service_runtime::open_service_receipt_store(
+            config.receipt_db_path.as_deref(),
+            config.receipt_trust.clone(),
+            &selected,
+        )
+        .test_unwrap();
         // A served test peer is a receiver whose nonce cache predates every
         // request of the scenario, so only the freshness window applies even
         // when its clock is set ahead of the signers'.

@@ -2,10 +2,13 @@
 
 use super::*;
 use crate::admission_operation::RetainedToolAdmissionRequestV1;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::delivery_contract;
+use chio_kernel_core::VerifiedCapability;
 
 #[path = "return_context/caller.rs"]
 mod caller;
+pub use caller::OriginalCallerReconciliation;
 
 #[path = "return_context/participants.rs"]
 mod participants;
@@ -41,10 +44,9 @@ pub(crate) struct DurableToolReturnContext {
         Option<Box<crate::tool_outcome::OriginalSecurityDispatchBindingV1>>,
     // Set only after authenticating a returned caller report. Never frozen as
     // pre-dispatch evidence or serialized into the caller admission snapshot.
-    pub(super) caller_delivery_evidence:
-        Option<Box<crate::caller_delivery::CallerDeliveryEvidenceV1>>,
+    pub(super) caller_delivery_evidence: Option<crate::caller_delivery::VerifiedCallerDelivery>,
     pub(super) federation_context: Option<FrozenFederationContext>,
-    pub(super) receipt_signing_identity: crate::tool_outcome::FrozenReceiptSigningIdentityV1,
+    pub(super) receipt_signing_identity: crate::FrozenSignerIdentityV1,
     participants: Box<FrozenDispatchParticipants>,
     caller_participant_custody: Option<caller::CallerParticipantCustody>,
 }
@@ -54,7 +56,7 @@ pub(crate) struct DurableToolReturnContextInput<'a> {
     pub(crate) matched_grant_index: usize,
     pub(crate) extra_receipt_metadata: Option<serde_json::Value>,
     pub(crate) pre_invocation_guard_output: &'a crate::kernel::PreInvocationGuardOutput,
-    pub(crate) verified_payee_binding: Option<&'a VerifiedGovernedPayeeBinding>,
+    pub(crate) governed_admission: Option<&'a ValidatedGovernedAdmission>,
     pub(crate) verified_purchase: Option<&'a crate::finding_purchase::VerifiedFindingPurchase>,
     pub(crate) verified_recovery: Option<&'a delivery_contract::VerifiedFindingRecoveryAdmission>,
     pub(crate) trusted_now_unix_ms: u64,
@@ -152,8 +154,29 @@ impl DurableToolReturnContext {
 }
 
 impl ChioKernel {
+    pub(super) fn require_fresh_return_authority(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        admitted: &VerifiedCapability,
+        admission: &DurableToolAdmission,
+        request: &ToolCallRequest,
+    ) -> Result<(), KernelError> {
+        self.durable_runtime()?.terminal_authority(
+            snapshot,
+            admitted,
+            admission,
+            request,
+            AdmissionAuthorityUse::Fresh,
+        )?;
+        Ok(())
+    }
+
+    /// Carry the authenticated admission snapshot through both frame creation
+    /// and committed readback, even if the active selection changes.
     pub(crate) fn freeze_and_commit_durable_dispatch(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        admitted: &VerifiedCapability,
         admission: &mut DurableToolAdmission,
         capability: &CapabilityToken,
         budget_mutation: &mut PreExecutionBudgetMutation,
@@ -167,10 +190,10 @@ impl ChioKernel {
         let now = input.trusted_now_unix_ms;
         let request = input.request;
         let context = self
-            .freeze_durable_tool_return_context(admission, input)
+            .freeze_durable_tool_return_context(snapshot, admitted, admission, input)
             .map_err(DurableDispatchCommitError::RejectedBeforeCommit)?;
         let caller_context = self
-            .frame_caller_return_context(admission, request, &context, now)
+            .frame_caller_return_context(snapshot, admission, request, &context, now)
             .map_err(DurableDispatchCommitError::RejectedBeforeCommit)?;
         if caller_context.is_some() && budget_mutation.durable_hold_result().is_none() {
             return Err(DurableDispatchCommitError::RejectedBeforeCommit(
@@ -179,6 +202,9 @@ impl ChioKernel {
                 ),
             ));
         }
+        // Frame construction may call participants. Recheck before mutation.
+        self.require_fresh_return_authority(snapshot, admitted, admission, request)
+            .map_err(DurableDispatchCommitError::RejectedBeforeCommit)?;
         if budget_mutation.durable_hold_result().is_some() {
             self.capture_and_commit_durable_dispatch(
                 admission,
@@ -196,7 +222,7 @@ impl ChioKernel {
             .validate_binding(admission, request)
             .map_err(DurableDispatchCommitError::CommitUnconfirmed)?;
         if let Some(expected) = caller_context.as_ref() {
-            self.restore_caller_return_context(admission, expected, now)
+            self.restore_caller_return_context(snapshot, admission, expected, now)
                 .map_err(DurableDispatchCommitError::CommitUnconfirmed)
         } else {
             Ok(context)
@@ -205,6 +231,8 @@ impl ChioKernel {
 
     pub(crate) fn freeze_durable_tool_return_context(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        admitted: &VerifiedCapability,
         admission: &DurableToolAdmission,
         input: DurableToolReturnContextInput<'_>,
     ) -> Result<DurableToolReturnContext, KernelError> {
@@ -224,11 +252,27 @@ impl ChioKernel {
             ));
         }
         self.validate_return_context_admission(
+            snapshot,
             admission,
             input.request,
             input.matched_grant_index,
             input.security_invocation_context,
         )?;
+        // The retained identity is evidence only after the operation-bound
+        // provider and the original request selection agree on both roles.
+        self.require_fresh_return_authority(snapshot, admitted, admission, input.request)?;
+        let original = admission
+            .original_retained_request()
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+        let mut approval = super::refusal::durable_approval_evidence(
+            self,
+            super::refusal::ApprovalPurpose::Return,
+            admission.operation(),
+            original,
+            input.request,
+            input.governed_admission,
+        )?;
+        let receipt_signing_identity = *original.frozen_receipt_signing_identity();
         if input.security_release_required {
             self.durable_runtime()?
                 .outcome_store
@@ -240,23 +284,48 @@ impl ChioKernel {
             matched_grant_index,
             extra_receipt_metadata,
             pre_invocation_guard_output,
-            verified_payee_binding,
+            governed_admission,
             verified_purchase,
             verified_recovery,
             trusted_now_unix_ms,
             security_invocation_context,
             security_release_required,
         } = input;
-        let purchase_replay_metadata =
-            self.capture_purchase_replay_metadata(request, matched_grant_index, verified_purchase)?;
-        let recovery_replay_metadata =
-            self.capture_recovery_replay_metadata(request, matched_grant_index, verified_recovery)?;
+        let grant = admitted
+            .scope()
+            .grants
+            .get(matched_grant_index)
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+        let caller = self
+            .bind_finding_caller(
+                (snapshot, admitted),
+                Some(admission),
+                request,
+                grant,
+                crate::finding_purchase::PurchaseSubjectUse::Historical,
+            )
+            .map_err(KernelError::FindingDenied)?;
+        let binding = caller.as_ref().map(|caller| caller.binding());
+        let purchase_replay_metadata = self.capture_purchase_replay_metadata(
+            request,
+            matched_grant_index,
+            verified_purchase,
+            binding.as_ref(),
+        )?;
+        let recovery_replay_metadata = self.capture_recovery_replay_metadata(
+            request,
+            matched_grant_index,
+            verified_recovery,
+            binding.as_ref(),
+        )?;
+        approval.renew(self, admission.operation())?;
         let request_metadata = request_receipt_metadata_with_payee_binding(
             request,
             self.attestation_trust_policy.as_ref(),
             trusted_now_unix_ms / 1_000,
             extra_receipt_metadata.as_ref(),
-            verified_payee_binding,
+            governed_admission.and_then(|value| value.verified_payee_binding.as_ref()),
+            crate::receipt_support::ReceiptApprovalEvidence::Authenticated(approval.as_ref()),
         )?;
         let admitted_metadata = merge_metadata_objects(
             merge_metadata_objects(request_metadata, extra_receipt_metadata),
@@ -294,11 +363,12 @@ impl ChioKernel {
             original_security_dispatch_binding,
             caller_delivery_evidence: None,
             federation_context: self.freeze_federation_return_context(
+                snapshot,
                 admission,
                 request,
                 trusted_now_unix_ms,
             )?,
-            receipt_signing_identity: self.freeze_receipt_signing_identity()?,
+            receipt_signing_identity,
             participants: Box::new(FrozenDispatchParticipants::from_operation(
                 &admission.operation,
             )?),
@@ -317,17 +387,24 @@ impl ChioKernel {
             },
         };
         context.validate_binding(admission, request)?;
+        approval.renew(self, admission.operation())?;
         Ok(context)
     }
 
     fn validate_return_context_admission(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
         matched_grant_index: usize,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<(), KernelError> {
-        self.validate_security_invocation_context_binding(request, security_context, None)?;
+        self.validate_security_invocation_context_binding(
+            request,
+            security_context,
+            None,
+            snapshot,
+        )?;
         let security_binding = self.admission_security_binding(security_context)?;
         if let Some(original) = admission.retained_request.as_ref() {
             self.validate_original_authority_profile(original)?;

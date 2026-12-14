@@ -30,7 +30,7 @@ The trait requires concurrent safety and ordered batching; it supplies no queue.
 | `payments` and `payments_approval` | x402 approval binding and Circle/paymaster checks. |
 | `finding_enforcement/{verify,plan,publish,reconcile,observation_source,remote_http}` | Pinned authority and collateral verification, impairment intent preparation, remote adapters, and post-dispatch recovery. |
 | `channel` | Asset/funding/open artifacts, signatures, reservations, state, lifecycle projections, replay, terminal outcomes, disputes, close, and release authorization. |
-| `solana`, `ccip`, `automation`, `ops` | Instruction preparation, coordination messages, watchdog evidence, and operator controls/reports. |
+| `ccip`, `automation`, `ops` | Coordination messages, watchdog evidence, and operator controls/reports. |
 | `input` | Bounded original-byte canonical JSON decoding for ingress. |
 
 ## Data and control flow
@@ -108,16 +108,6 @@ metadata before signature verification. Channel byte decoders enforce canonical
 input and size limits; replay descriptors allow 4 MiB and authority pins 256 KiB.
 Verified wrappers represent the checks performed by their named constructors.
 Applications still own anchored mutation storage and external publication.
-
-`verify_solana_binding_and_receipt` verifies carried binding and receipt
-signatures and requires the receipt kernel key to match the binding. The shared
-verifiers accept Ed25519, P-256, P-384, and hybrid signatures; this helper adds
-no algorithm restriction. `prepare_solana_settlement` prepares canonical
-instruction bytes and copies the carried signature/key into
-`PreparedSolanaSettlement::ed25519_signature` and `chio_public_key`, alongside
-the Ed25519 program id. Callers must enforce Ed25519 compatibility for the
-native lane; successful preparation alone does not establish it. The helpers
-provide no broadcast.
 
 CCIP reconciliation uses a caller-owned `HashSet` for duplicate tracking.
 Watchdog helpers assess supplied execution records; they run no scheduler.

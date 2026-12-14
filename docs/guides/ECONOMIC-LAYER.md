@@ -23,7 +23,7 @@ The layer exists to answer five developer-facing questions:
 
 1. **What did this agent spend?** `chio-metering` + receipt cost metadata.
 2. **Can I prove it happened?** `chio-anchor` + checkpoints + chain proofs.
-3. **Did the money move?** `chio-settle` over EVM, Solana, or CCIP.
+3. **Did the money move?** `chio-settle` over EVM or CCIP.
 4. **Can I trust this agent across organizations?** `chio-reputation` +
    `chio-credentials` passports.
 5. **What is this agent's current trust tier?** An evaluated passport against
@@ -53,7 +53,7 @@ Source-of-truth locations:
 | Receipt | `chio-core` | `ChioReceipt` with `FinancialReceiptMetadata` and `CostMetadata` |
 | Checkpoint | `chio-kernel` | `KernelCheckpoint` (Merkle-committed batch) |
 | Anchor | `chio-anchor` | `Web3ChainAnchorRecord`, `AnchorProofBundle` |
-| Settlement call | `chio-settle` | `PreparedEvmCall`, `PreparedSolanaSettlement` |
+| Settlement call | `chio-settle` | `PreparedEvmCall` |
 | Reputation score | `chio-reputation` | `LocalReputationScorecard` |
 | Reputation credential | `chio-credentials` | Signed Verifiable Credential |
 | Agent passport | `chio-credentials` | `AgentPassport` bundle |
@@ -229,18 +229,7 @@ Each `prepare_*` function returns a `PreparedEvmCall` with gas estimation
 and static validation completed. The workflow is always: prepare, validate,
 submit, confirm, project.
 
-### 5.3 Solana path
-
-Ed25519-native surface (`crates/economy/chio-settle/src/solana.rs`):
-
-- `prepare_solana_settlement` -- builds a settlement transaction using the
-  Ed25519 program for signature verification.
-- `verify_solana_binding_and_receipt` -- checks that a given Solana
-  settlement matches the Chio receipt it claims to settle.
-- `compare_commitments` -- produces a `CommitmentConsistencyReport`
-  comparing Chio-side and Solana-side commitment state.
-
-### 5.4 Cross-chain and HTTP rails
+### 5.3 Cross-chain and HTTP rails
 
 - CCIP cross-chain messaging: `crates/economy/chio-settle/src/ccip.rs`
   (`prepare_ccip_settlement_message`, `reconcile_ccip_delivery`).
@@ -249,7 +238,7 @@ Ed25519-native surface (`crates/economy/chio-settle/src/solana.rs`):
 - Circle nanopayments: `evaluate_circle_nanopayment`.
 - ERC-4337 paymaster compatibility: `prepare_paymaster_compatibility`.
 
-### 5.5 Settlement receipts
+### 5.4 Settlement receipts
 
 After confirmation, project the on-chain result back into the receipt
 family:
@@ -272,7 +261,7 @@ The `automation` module (`build_settlement_watchdog_job`,
 `build_bond_watchdog_job`) schedules recurring checks for expiry,
 state drift, and recovery opportunities.
 
-### 5.6 Recipe: query settlement status
+### 5.5 Recipe: query settlement status
 
 1. Pull the receipt(s) you care about with `chio receipt list`.
 2. Read `financial.settlement_status` and `financial.payment_reference`.
@@ -539,7 +528,7 @@ and friends in any Rust or SDK caller.
 
 ### 9.4 Query settlement status
 
-See section 5.6.
+See section 5.5.
 
 ### 9.5 Compute and share a reputation score
 
@@ -638,7 +627,6 @@ first-class `chio` subcommands. The relevant entry points:
 - `chio-anchor::verify_proof_bundle` -- `crates/economy/chio-anchor/src/bundle.rs`
 - `chio-settle::prepare_web3_escrow_dispatch` and bond functions --
   `crates/economy/chio-settle/src/evm`
-- `chio-settle::prepare_solana_settlement` -- `crates/economy/chio-settle/src/solana.rs`
 - `chio-settle::prepare_ccip_settlement_message` -- `crates/economy/chio-settle/src/ccip.rs`
 - `chio-settle::build_x402_payment_requirements` -- `crates/economy/chio-settle/src/payments.rs`
 

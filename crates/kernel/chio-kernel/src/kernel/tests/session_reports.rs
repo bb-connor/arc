@@ -1,11 +1,67 @@
 //! Failure reports preserve receipt authority without inventing execution authority.
 
 use super::*;
+use crate::kernel::authorities::{
+    AuthorityProfile, KernelAuthorities, KernelAuthoritiesError, KernelAuthoritiesSpec,
+};
 use chio_core::receipt::kinds::{
     BoundaryClass, ObservationOutcome, ReceiptKind, ToolOrigin, TrustLevel,
 };
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+pub(super) fn observation_kernel() -> TestResult<(ChioKernel, PublicKey)> {
+    let config = make_config();
+    let pin = config
+        .authorities
+        .slot_keys()
+        .find(|(role, _)| *role == chio_core_types::crypto::AuthorityRole::Receipt)
+        .map(|(_, key)| key.clone())
+        .ok_or("missing configured Receipt role")?;
+    Ok((make_kernel(config), pin))
+}
+
+pub(super) fn observation_snapshot(
+    kernel: &ChioKernel,
+    context: &OperationContext,
+) -> TestResult<crate::session::SessionAnchorSnapshot> {
+    Ok(kernel
+        .session(&context.session_id)
+        .ok_or("session missing")?
+        .session_anchor_snapshot())
+}
+
+pub(super) fn assert_observation(
+    receipt: &ChioReceipt,
+    pin: &PublicKey,
+    snapshot: &crate::session::SessionAnchorSnapshot,
+    tenant: Option<&str>,
+    event_name: &str,
+) -> TestResult {
+    assert_eq!(receipt.signer, pin.id());
+    assert!(receipt.verify_signature(pin)?);
+    assert!(receipt.subject.is_none());
+    assert_eq!(receipt.receipt_kind, ReceiptKind::TraceObservation);
+    assert_eq!(receipt.boundary_class, BoundaryClass::DetectOnly);
+    assert_eq!(
+        receipt.observation_outcome,
+        Some(ObservationOutcome::Observed)
+    );
+    assert!(receipt.decision.is_none());
+    assert!(!receipt.is_allowed());
+    assert!(receipt.financial_budget_authority_metadata().is_none());
+    assert_eq!(receipt.tenant_id.as_deref(), tenant);
+    let event = &receipt.metadata.as_ref().ok_or("missing observation")?[event_name];
+    assert_eq!(
+        event["session_id"],
+        serde_json::to_value(&snapshot.session_id)?
+    );
+    assert_eq!(event["agent_id"], serde_json::to_value(&snapshot.agent_id)?);
+    assert_eq!(event["session_anchor_id"], snapshot.session_anchor.id());
+    assert_eq!(event["auth_epoch"], snapshot.session_anchor.auth_epoch());
+    Ok(())
+}
 
 pub(super) fn report_operation(
     kernel: &ChioKernel,
@@ -17,13 +73,13 @@ pub(super) fn report_operation(
         make_scope(vec![make_grant("srv-a", "read_file")]),
         300,
     );
-    let session = kernel.open_session(agent.public_key().to_hex(), vec![cap.clone()])?;
+    let session = kernel.open_session(agent.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session)?;
     Ok((
         make_operation_context(
             &session,
             "session-report-request",
-            &agent.public_key().to_hex(),
+            &agent.public_key().id().to_hex(),
         ),
         ToolCallOperation {
             dpop_proof: None,
@@ -45,7 +101,7 @@ pub(super) fn report_operation(
 
 #[test]
 fn report_binds_original_operation_and_exact_content_without_caller_authority() -> TestResult {
-    let kernel = make_kernel(make_config());
+    let (kernel, pin) = observation_kernel()?;
     let (context, mut operation) = report_operation(&kernel)?;
     operation.execution_nonce = Some(serde_json::json!({"invalid": "original nonce"}));
     operation.extra_metadata = Some(serde_json::json!({
@@ -53,10 +109,10 @@ fn report_binds_original_operation_and_exact_content_without_caller_authority() 
         "tenant_id": "forged",
         "session_report": {"execution_outcome": "completed"}, "secret": "do not copy",
     }));
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let receipt = kernel.record_session_tool_failure(&context, &operation)?;
-    assert_eq!(receipt.kernel_key, kernel.receipt_signing_public_key()?);
+    assert_observation(&receipt, &pin, &snapshot, None, "session_report")?;
     assert_eq!(receipt.policy_hash, kernel.config.policy_hash);
-    assert!(receipt.verify_integrity_embedded_key()?);
     assert!(receipt.action.verify_hash()?);
     assert_eq!(receipt.action.parameters, operation.arguments);
     assert_eq!(receipt.receipt_kind, ReceiptKind::TraceObservation);
@@ -109,29 +165,31 @@ fn report_binds_original_operation_and_exact_content_without_caller_authority() 
 
 #[test]
 fn report_tenant_is_explicit_session_snapshot_not_ambient_or_caller_metadata() -> TestResult {
-    let kernel = make_kernel(make_config());
+    let (kernel, pin) = observation_kernel()?;
     let (context, operation) = report_operation(&kernel)?;
     let _request_scope = kernel.scope_receipt_tenant_id_for_request(
         context.request_id.as_str(),
         Some("ambient-request".into()),
     );
     let _thread_scope = scope_receipt_tenant_id(Some("ambient-thread".into()));
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let anonymous = kernel.record_session_tool_failure(&context, &operation)?;
+    assert_observation(&anonymous, &pin, &snapshot, None, "session_report")?;
     assert!(anonymous.tenant_id.is_none());
     kernel.set_session_auth_context(
         &context.session_id,
         oauth_auth_with_enterprise_tenant("tenant-A"),
     )?;
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let receipt = kernel.record_session_tool_failure(&context, &operation)?;
+    assert_observation(
+        &receipt,
+        &pin,
+        &snapshot,
+        Some("tenant-A"),
+        "session_report",
+    )?;
     assert_eq!(receipt.tenant_id.as_deref(), Some("tenant-A"));
-    let snapshot = kernel
-        .session(&context.session_id)
-        .ok_or("session missing")?
-        .session_anchor_snapshot();
-    let event = &receipt.metadata.as_ref().ok_or("metadata missing")?["session_report"];
-    assert_eq!(event["session_anchor_id"], snapshot.session_anchor.id());
-    assert_eq!(event["auth_epoch"], snapshot.session_anchor.auth_epoch());
-    assert!(receipt.verify_integrity_embedded_key()?);
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     kernel.set_session_auth_context(
         &context.session_id,
@@ -170,10 +228,13 @@ fn unknown_or_mismatched_session_cannot_mint_a_report() -> TestResult {
 
 #[test]
 fn repeated_failure_reports_have_distinct_signed_ids() -> TestResult {
-    let kernel = make_kernel(make_config());
+    let (kernel, pin) = observation_kernel()?;
     let (context, operation) = report_operation(&kernel)?;
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let first = kernel.record_session_tool_failure(&context, &operation)?;
+    assert_observation(&first, &pin, &snapshot, None, "session_report")?;
     let second = kernel.record_session_tool_failure(&context, &operation)?;
+    assert_observation(&second, &pin, &snapshot, None, "session_report")?;
     assert_ne!(first.id, second.id);
     assert_eq!(first.content_hash, second.content_hash);
     assert_eq!(kernel.receipt_log().receipts().len(), 2);
@@ -222,82 +283,165 @@ fn append_failure_cannot_return_or_locally_mirror_a_report() -> TestResult {
     Ok(())
 }
 
-struct UnavailableSigner(PublicKey);
+#[derive(Clone, Copy)]
+enum ReportFailure {
+    Signing,
+    Selector,
+}
 
-impl chio_core::SigningBackend for UnavailableSigner {
-    fn public_key(&self) -> chio_core::error::Result<PublicKey> {
-        Ok(self.0.clone())
+// Install a live Receipt slot before opening the session. Arm the fault
+// at the same point where the caller would submit the failure report.
+struct ReportBackend {
+    key: Keypair,
+    failure: ReportFailure,
+    armed: AtomicBool,
+    attempts: AtomicUsize,
+    refused_selectors: AtomicUsize,
+}
+
+impl ReportBackend {
+    fn new(failure: ReportFailure) -> Arc<Self> {
+        Arc::new(Self {
+            key: make_keypair(),
+            failure,
+            armed: AtomicBool::new(false),
+            attempts: AtomicUsize::new(0),
+            refused_selectors: AtomicUsize::new(0),
+        })
     }
-    fn sign_bytes(
+}
+
+impl chio_core_types::crypto::Signer for ReportBackend {
+    fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+        if self.armed.load(Ordering::SeqCst) && matches!(self.failure, ReportFailure::Selector) {
+            self.refused_selectors.fetch_add(1, Ordering::SeqCst);
+            return Err(chio_core_types::Error::InvalidPublicKey(
+                "selector unavailable".into(),
+            ));
+        }
+        Ok(self.key.public_key())
+    }
+
+    fn sign(
         &self,
-        _: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<chio_core::Signature, chio_core::Error> {
-        Err(chio_core::Error::InvalidSignature(
-            "test signer unavailable".into(),
-        ))
+        message: chio_core_types::crypto::SigningMessage<'_>,
+    ) -> chio_core_types::Result<chio_core_types::crypto::SigningOutcome> {
+        if self.armed.load(Ordering::SeqCst) {
+            self.attempts.fetch_add(1, Ordering::SeqCst);
+            if matches!(self.failure, ReportFailure::Signing) {
+                return Err(chio_core_types::Error::InvalidSignature(
+                    "test signer unavailable".into(),
+                ));
+            }
+        }
+        chio_core_types::crypto::Signer::sign(&self.key, message)
     }
+}
+
+fn report_slots(
+    receipt: RoleSigner,
+    capability: RoleSigner,
+) -> Result<KernelAuthorities, KernelAuthoritiesError> {
+    KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt,
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(make_keypair())),
+            capability,
+            checkpoint: Some(RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(make_keypair()),
+            )),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+}
+
+fn report_kernel(backend: &Arc<ReportBackend>) -> TestResult<(ChioKernel, PublicKey)> {
+    let issuer = make_keypair();
+    let pin = issuer.public_key();
+    let mut config = make_config();
+    config.authorities = Arc::new(report_slots(
+        RoleSigner::new(AuthorityRole::Receipt, backend.clone()),
+        RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
+    )?);
+    Ok((make_kernel(config), pin))
 }
 
 #[test]
 fn failed_signer_cannot_fall_back_to_an_independent_key() -> TestResult {
-    let mut kernel = make_kernel(make_config());
+    let backend = ReportBackend::new(ReportFailure::Signing);
+    let (kernel, _) = report_kernel(&backend)?;
     let (context, operation) = report_operation(&kernel)?;
-    kernel.signing_authority.backend = Arc::new(UnavailableSigner(kernel.public_key()));
+    backend.armed.store(true, Ordering::SeqCst);
     assert!(matches!(
         kernel.record_session_tool_failure(&context, &operation),
         Err(KernelError::ReceiptSigningFailed(reason)) if reason.contains("test signer unavailable")
     ));
+    assert_eq!(backend.attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(backend.refused_selectors.load(Ordering::SeqCst), 0);
     assert!(kernel.receipt_log().receipts().is_empty());
     Ok(())
 }
 
 #[test]
 fn receipt_signing_public_key_fails_closed_on_unreadable_identity() -> TestResult {
-    let mut kernel = make_kernel(make_config());
+    let backend = ReportBackend::new(ReportFailure::Selector);
+    let receipt_pin = backend.key.public_key();
+    let (kernel, capability_pin) = report_kernel(&backend)?;
     let (context, operation) = report_operation(&kernel)?;
-    kernel.signing_authority.backend =
-        Arc::new(crate::authority::tests::UnreadableSelectorBackend(
-            chio_core::crypto::Ed25519Backend::new(chio_core::Keypair::from_seed(&[63; 32])),
-        ));
-    assert!(matches!(
-        kernel.receipt_signing_public_key(),
-        Err(KernelError::ReceiptSigningFailed(reason))
-            if reason == "invalid public key: selector unavailable"
-    ));
+    let selection = kernel.authority_snapshot();
+    backend.armed.store(true, Ordering::SeqCst);
+
+    // Historical verification retains the selected ID. Signing still has
+    // to obtain a matching backend identity for this particular signature.
+    assert_eq!(
+        selection.authorities().key_id(AuthorityRole::Receipt),
+        Some(receipt_pin.id())
+    );
     assert!(matches!(
         kernel.record_session_tool_failure(&context, &operation),
         Err(KernelError::ReceiptSigningFailed(reason))
-            if reason == "invalid public key: selector unavailable"
+            if reason.contains("invalid signature: signer returned an artifact from a different identity")
     ));
-    assert!(matches!(
-        kernel.trusted_threshold_proposal_authorities(),
-        Err(KernelError::GovernedTransactionDenied(reason))
-            if reason == "invalid public key: selector unavailable"
-    ));
-    assert!(matches!(
-        kernel.threshold_proposal_signing_key(),
-        Err(KernelError::GovernedTransactionDenied(reason))
-            if reason == "invalid public key: selector unavailable"
-    ));
-    assert!(matches!(
-        kernel.ensure_threshold_proposal_signer_ready(),
-        Err(KernelError::GovernedTransactionDenied(reason))
-            if reason == "invalid public key: selector unavailable"
-    ));
+    assert_eq!(backend.refused_selectors.load(Ordering::SeqCst), 1);
+    assert_eq!(backend.attempts.load(Ordering::SeqCst), 1);
     assert!(kernel.receipt_log().receipts().is_empty());
+
+    // Proposals have a separately installed Capability authority.
+    assert!(selection
+        .current_capability_issuer(&receipt_pin.id())
+        .is_none());
+    assert_eq!(
+        selection.current_capability_issuer(&capability_pin.id()),
+        Some(capability_pin.clone())
+    );
+    assert_eq!(
+        kernel.threshold_proposal_signing_key(&selection)?,
+        capability_pin
+    );
+    kernel.ensure_threshold_proposal_signer_ready(&selection)?;
     Ok(())
 }
 
-#[cfg(feature = "pq")]
 #[test]
-fn report_refuses_classical_signer_below_boot_floor() -> TestResult {
-    let mut kernel = make_kernel(make_config());
-    let (context, operation) = report_operation(&kernel)?;
-    kernel.signing_authority.floor = KernelCryptoFloor::PqRequired;
-    assert!(
-        matches!(kernel.record_session_tool_failure(&context, &operation),
-        Err(KernelError::ReceiptSigningFailed(reason)) if reason.contains("boot signing floor"))
-    );
-    assert!(kernel.receipt_log().receipts().is_empty());
-    Ok(())
+fn unreadable_receipt_or_proposal_selector_prevents_installation() {
+    for role in [AuthorityRole::Receipt, AuthorityRole::Capability] {
+        let backend = ReportBackend::new(ReportFailure::Selector);
+        backend.armed.store(true, Ordering::SeqCst);
+        let slot = |assigned| {
+            if assigned == role {
+                RoleSigner::new(assigned, backend.clone())
+            } else {
+                RoleSigner::new(assigned, Arc::new(make_keypair()))
+            }
+        };
+        assert!(matches!(
+            report_slots(slot(AuthorityRole::Receipt), slot(AuthorityRole::Capability)),
+            Err(KernelAuthoritiesError::SignerUnavailable { role: rejected }) if rejected == role
+        ));
+        assert_eq!(backend.attempts.load(Ordering::SeqCst), 0);
+        assert_eq!(backend.refused_selectors.load(Ordering::SeqCst), 1);
+    }
 }

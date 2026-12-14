@@ -13,9 +13,12 @@ use chio_core::economic_continuity::{
 use chio_core::{sha256_hex, StoreMutationFence};
 use chio_credit::clearing::CLEARING_LIFECYCLE_REPLAY_DESCRIPTOR_KIND;
 use chio_kernel::admission_operation::{
-    verify_economic_cancellation_terminal_advance, AdmissionOperationState, AdmissionOperationV1,
-    AdmissionProjectionRecordKind, AdmissionRecoveryLease, PersistedAdmissionOperationV1,
-    SignedAdmissionTerminalProjectionV1, VerifiedAdmissionTerminalProjectionV1,
+    execution_nonce_coordinator_id, verify_economic_cancellation_terminal_advance,
+    AdmissionAuthorityUse, AdmissionIdentifier, AdmissionOperationId, AdmissionOperationState,
+    AdmissionOperationStoreError, AdmissionOperationV1, AdmissionProjectionRecordKind,
+    AdmissionRecoveryLease, OriginalAdmissionAuthorities, OriginalAdmissionAuthority,
+    PersistedAdmissionOperationV1, SignedAdmissionTerminalProjectionV1,
+    VerifiedAdmissionTerminalProjectionV1,
 };
 use chio_kernel::ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND;
 use chio_settle::channel::{
@@ -433,14 +436,63 @@ impl EconomicStateStageRecord {
     }
 }
 
+/// Compute a commitment to authenticated evidence. Staging and applying that
+/// evidence each require a separate fresh authorization in the transaction.
 pub fn admission_terminal_projection_effect_result(
     envelope: &SignedAdmissionTerminalProjectionV1,
+    authority: &OriginalAdmissionAuthority,
 ) -> Result<EconomicEffectTerminalV1, EconomicStateCacheError> {
     let verified = envelope
-        .verify_integrity_embedded_key()
+        .verify(authority, AdmissionAuthorityUse::Historical)
         .map_err(|_| EconomicStateCacheError::Conflict)?;
     let descriptor = admission_terminal_projection_descriptor(envelope, &verified)?;
     terminal_projection_effect_result(&descriptor, &verified)
+}
+
+fn map_terminal_authority_error(error: AdmissionOperationStoreError) -> EconomicStateCacheError {
+    match error {
+        AdmissionOperationStoreError::Unavailable(_) => EconomicStateCacheError::Unavailable(
+            "original admission authority is unavailable".into(),
+        ),
+        AdmissionOperationStoreError::Fenced => EconomicStateCacheError::Fenced,
+        AdmissionOperationStoreError::NotFound => EconomicStateCacheError::NotFound,
+        _ => EconomicStateCacheError::Conflict,
+    }
+}
+
+/// The caller has already qualified the operation against the database in this
+/// transaction. Neither the envelope nor a cached descriptor selects its keys.
+fn verify_terminal_projection(
+    operation: &AdmissionOperationV1,
+    envelope: &SignedAdmissionTerminalProjectionV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
+    usage: AdmissionAuthorityUse,
+) -> Result<(VerifiedAdmissionTerminalProjectionV1, AdmissionIdentifier), EconomicStateCacheError> {
+    let binding = operation.binding();
+    let authority = authorities
+        .resolve(binding, usage)
+        .map_err(map_terminal_authority_error)?;
+    authority
+        .require_binding(binding, usage)
+        .map_err(map_terminal_authority_error)?;
+    let verified = envelope
+        .verify(&authority, usage)
+        .map_err(|_| EconomicStateCacheError::Conflict)?;
+    let expected = if operation.state().is_terminal() {
+        verified.terminal_operation()
+    } else {
+        verified.source_operation()
+    };
+    if operation != expected
+        || verified.source_operation().binding() != binding
+        || verified.terminal_operation().binding() != binding
+        || verified.signer_key() != authority.receipt_key()
+    {
+        return Err(EconomicStateCacheError::Conflict);
+    }
+    let claimant = execution_nonce_coordinator_id(authority.dispatch_key())
+        .map_err(|_| EconomicStateCacheError::Conflict)?;
+    Ok((verified, claimant))
 }
 
 fn admission_terminal_projection_descriptor(
@@ -1002,25 +1054,38 @@ impl SqliteEconomicStateCache {
         )
     }
 
-    pub fn stage_admission_terminal_projection(
+    pub(crate) fn stage_admission_terminal_projection(
         &self,
         advance: &VerifiedEconomicStateBatchAdvance,
         operation: EconomicOperationStageContext<'_>,
         envelope: &SignedAdmissionTerminalProjectionV1,
         active_fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<EconomicStateStageRecord, EconomicStateCacheError> {
         validate_trusted_time(trusted_now_unix_ms)?;
-        let verified = envelope
-            .verify_integrity_embedded_key()
-            .map_err(|_| EconomicStateCacheError::Conflict)?;
+        let mut connection = self.connection()?;
+        let transaction = self.begin_write(&mut connection, active_fence)?;
+        let lease = operation.recovery_lease;
+        crate::admission_operation_store::verify_participant_recovery_lease_tx(
+            &transaction,
+            &self.serving_owner,
+            operation.operation,
+            lease,
+            trusted_now_unix_ms,
+        )
+        .map_err(map_terminal_authority_error)?;
+        let replay = load_stage_tx(&transaction, &advance.batch().batch_id)?.is_some();
+        let usage = if replay {
+            AdmissionAuthorityUse::Historical
+        } else {
+            AdmissionAuthorityUse::Fresh
+        };
+        let (verified, expected_claimant) =
+            verify_terminal_projection(operation.operation, envelope, authorities, usage)?;
         let descriptor = admission_terminal_projection_descriptor(envelope, &verified)?;
         let context = verified.context();
         let source = verified.source_operation();
-        let lease = operation.recovery_lease;
-        let expected_claimant =
-            chio_kernel::admission_operation::execution_nonce_coordinator_id(verified.signer_key())
-                .map_err(|_| EconomicStateCacheError::Conflict)?;
         if operation.operation != source
             || context.operation_id != *source.binding().operation_id()
             || context.request_id != source.replay_key().request_id
@@ -1035,17 +1100,28 @@ impl SqliteEconomicStateCache {
             return Err(EconomicStateCacheError::Conflict);
         }
         qualify_terminal_projection_advance(advance, &descriptor, &verified)?;
-        self.stage_batch_inner(
+        let options = EconomicStageOptions {
+            operation: Some(operation),
+            descriptor: Some(descriptor),
+            admission_checkpoint: None,
+            consumer_descriptor_kind: Some(ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND),
+        };
+        validate_stage_options(advance.batch(), &options)?;
+        let record = stage_batch_in_transaction(
+            &transaction,
             advance,
-            EconomicStageOptions {
-                operation: Some(operation),
-                descriptor: Some(descriptor),
-                admission_checkpoint: None,
-                consumer_descriptor_kind: Some(ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND),
-            },
+            options,
             active_fence,
             trusted_now_unix_ms,
-        )
+            &self.serving_owner,
+        )?;
+        if replay {
+            transaction.commit().map_err(sqlite_error)?;
+        } else {
+            self.commit_write(transaction)?;
+            self.sync_after_write(&connection)?;
+        }
+        Ok(record)
     }
 
     pub(crate) fn stage_clearing_lifecycle_batch(
@@ -1103,38 +1179,6 @@ impl SqliteEconomicStateCache {
     ) -> Result<EconomicStateStageRecord, EconomicStateCacheError> {
         validate_trusted_time(trusted_now_unix_ms)?;
         verify_economic_state_batch_commit(advance, committed, pins)?;
-        if let Some(descriptor) = self
-            .load_stage(&advance.batch().batch_id)?
-            .and_then(|stage| stage.descriptor().cloned())
-            .filter(|descriptor| descriptor.kind() == ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND)
-        {
-            let envelope = descriptor.decode::<SignedAdmissionTerminalProjectionV1>()?;
-            let verified = envelope
-                .verify_integrity_embedded_key()
-                .map_err(|_| EconomicStateCacheError::Conflict)?;
-            let terminal_slot =
-                qualify_terminal_projection_advance(advance, &descriptor, &verified)?;
-            if !committed_view_matches_batch(committed.view(), advance.batch()) {
-                return Err(EconomicStateCacheError::Conflict);
-            }
-            if terminal_slot.state == EconomicEffectStateV1::Completed {
-                verify_economic_completed_effect(committed, &terminal_slot)?;
-            }
-        }
-        if self
-            .load_stage(&advance.batch().batch_id)?
-            .is_some_and(|stage| {
-                stage
-                    .descriptor()
-                    .is_some_and(|descriptor| descriptor.kind() == CHANNEL_TRANSITION_REPLAY_FORMAT)
-                    || (batch_contains_channel_content(stage.batch())
-                        && stage.descriptor().is_none_or(|descriptor| {
-                            descriptor.kind() != ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND
-                        }))
-            })
-        {
-            return Err(EconomicStateCacheError::Conflict);
-        }
         let committed_bytes =
             canonical_bounded(committed.view(), MAX_VIEW_BYTES, "committed view")?;
         let mut connection = self.connection()?;
@@ -1142,6 +1186,28 @@ impl SqliteEconomicStateCache {
         let mut record = load_stage_tx(&transaction, &advance.batch().batch_id)?
             .ok_or(EconomicStateCacheError::NotFound)?;
         if record.base_view != *advance.current().view() || record.batch != *advance.batch() {
+            return Err(EconomicStateCacheError::Conflict);
+        }
+        if let Some(descriptor) = record
+            .descriptor()
+            .filter(|descriptor| descriptor.kind() == ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND)
+        {
+            let (verified, _) = verify_terminal_stage(
+                &transaction,
+                &record,
+                active_fence,
+                record.status == EconomicStateStageStatus::DbStaged,
+                self.serving_owner.original_authorities(),
+            )?;
+            let terminal_slot =
+                qualify_terminal_projection_advance(advance, descriptor, &verified)?;
+            if !committed_view_matches_batch(committed.view(), advance.batch()) {
+                return Err(EconomicStateCacheError::Conflict);
+            }
+            if terminal_slot.state == EconomicEffectStateV1::Completed {
+                verify_economic_completed_effect(committed, &terminal_slot)?;
+            }
+        } else if is_protected_channel_stage(&record) {
             return Err(EconomicStateCacheError::Conflict);
         }
         if matches!(
@@ -1292,6 +1358,28 @@ impl SqliteEconomicStateCache {
         Ok(record)
     }
 
+    fn load_stage_evidence(
+        &self,
+        transaction: &Transaction<'_>,
+        batch_id: &str,
+    ) -> Result<Option<EconomicStateStageRecord>, EconomicStateCacheError> {
+        let Some(record) = load_stage_tx(transaction, batch_id)? else {
+            return Ok(None);
+        };
+        if record.descriptor().is_some_and(|descriptor| {
+            descriptor.kind() == ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND
+        }) {
+            verify_terminal_stage(
+                transaction,
+                &record,
+                &self.serving_owner.fence,
+                false,
+                self.serving_owner.original_authorities(),
+            )?;
+        }
+        Ok(Some(record))
+    }
+
     pub fn load_stage(
         &self,
         batch_id: &str,
@@ -1299,7 +1387,7 @@ impl SqliteEconomicStateCache {
         validate_digest(batch_id, "batch_id")?;
         let mut connection = self.connection()?;
         let transaction = self.begin_read(&mut connection)?;
-        let record = load_stage_tx(&transaction, batch_id)?;
+        let record = self.load_stage_evidence(&transaction, batch_id)?;
         transaction.commit().map_err(sqlite_error)?;
         Ok(record)
     }
@@ -1326,7 +1414,7 @@ impl SqliteEconomicStateCache {
             .map_err(sqlite_error)?;
         let record = batch_id
             .as_deref()
-            .map(|batch_id| load_stage_tx(&transaction, batch_id))
+            .map(|batch_id| self.load_stage_evidence(&transaction, batch_id))
             .transpose()?
             .flatten();
         transaction.commit().map_err(sqlite_error)?;
@@ -1363,7 +1451,7 @@ impl SqliteEconomicStateCache {
         let records = batch_ids
             .iter()
             .map(|batch_id| {
-                load_stage_tx(&transaction, batch_id)?
+                self.load_stage_evidence(&transaction, batch_id)?
                     .ok_or_else(|| invariant("pending economic stage disappeared"))
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -1385,7 +1473,7 @@ impl SqliteEconomicStateCache {
                 r#"
                 SELECT current.resource_key_json, current.head_digest,
                        current.head_json, current.source_batch_id,
-                       staged.head_digest, staged.head_json
+                       staged.head_digest, staged.head_json, stage.descriptor_kind
                 FROM economic_state_heads AS current
                 JOIN economic_state_stage_heads AS staged
                   ON staged.batch_id = current.source_batch_id
@@ -1404,6 +1492,7 @@ impl SqliteEconomicStateCache {
                         row.get::<_, String>(3)?,
                         row.get::<_, String>(4)?,
                         row.get::<_, Vec<u8>>(5)?,
+                        row.get::<_, Option<String>>(6)?,
                     ))
                 },
             )
@@ -1411,7 +1500,15 @@ impl SqliteEconomicStateCache {
             .map_err(sqlite_error)?;
         let result = stored
             .map(
-                |(stored_key, current_digest, current_head, _batch, staged_digest, staged_head)| {
+                |(
+                    stored_key,
+                    current_digest,
+                    current_head,
+                    batch_id,
+                    staged_digest,
+                    staged_head,
+                    kind,
+                )| {
                     if stored_key != key_bytes
                         || current_digest != staged_digest
                         || current_head != staged_head
@@ -1424,6 +1521,19 @@ impl SqliteEconomicStateCache {
                         decode_exact(&current_head, "resource head")?;
                     if head.resource_key != *key || head.digest()? != current_digest {
                         return Err(invariant("cached economic resource head is corrupt"));
+                    }
+                    if kind.as_deref() == Some(ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND) {
+                        let stage = self
+                            .load_stage_evidence(&transaction, &batch_id)?
+                            .ok_or(EconomicStateCacheError::NotFound)?;
+                        if stage
+                            .committed_view
+                            .as_ref()
+                            .and_then(|view| view.head(key))
+                            != Some(&head)
+                        {
+                            return Err(EconomicStateCacheError::Conflict);
+                        }
                     }
                     Ok(head)
                 },
@@ -1439,6 +1549,7 @@ pub(crate) fn load_anchored_terminal_projection_in_transaction(
     batch_id: &str,
     active_fence: &StoreMutationFence,
     require_anchored: bool,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<
     (
         VerifiedAdmissionTerminalProjectionV1,
@@ -1461,21 +1572,63 @@ pub(crate) fn load_anchored_terminal_projection_in_transaction(
     {
         return Err(EconomicStateCacheError::Conflict);
     }
+    verify_terminal_stage(
+        transaction,
+        &record,
+        active_fence,
+        require_anchored,
+        authorities,
+    )
+}
+
+fn verify_terminal_stage(
+    transaction: &Transaction<'_>,
+    record: &EconomicStateStageRecord,
+    active_fence: &StoreMutationFence,
+    applying: bool,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<
+    (
+        VerifiedAdmissionTerminalProjectionV1,
+        EconomicOperationStageBinding,
+    ),
+    EconomicStateCacheError,
+> {
     let descriptor = record
-        .descriptor
-        .as_ref()
+        .descriptor()
         .ok_or(EconomicStateCacheError::Conflict)?;
-    let envelope = descriptor.decode::<SignedAdmissionTerminalProjectionV1>()?;
-    let verified = envelope
-        .verify_integrity_embedded_key()
+    let binding = record
+        .operation_binding()
+        .ok_or(EconomicStateCacheError::Conflict)?;
+    if descriptor.kind != ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND
+        || descriptor.key != binding.operation_id
+        || record.batch.operation_id.as_deref() != Some(binding.operation_id())
+    {
+        return Err(EconomicStateCacheError::Conflict);
+    }
+    let operation_id = AdmissionOperationId::from_persisted(binding.operation_id.clone())
         .map_err(|_| EconomicStateCacheError::Conflict)?;
+    let stored = crate::admission_operation_store::load_operation_for_participant_tx(
+        transaction,
+        &operation_id,
+        authorities,
+    )
+    .map_err(map_terminal_authority_error)?
+    .ok_or(EconomicStateCacheError::NotFound)?;
+    // Either projection can finish first. Completing the other projection
+    // still requires fresh authority, even if the first one is already final.
+    let usage = if applying
+        && (record.status != EconomicStateStageStatus::DbFinalized || !stored.state().is_terminal())
+    {
+        AdmissionAuthorityUse::Fresh
+    } else {
+        AdmissionAuthorityUse::Historical
+    };
+    let envelope = descriptor.decode::<SignedAdmissionTerminalProjectionV1>()?;
+    let (verified, expected_claimant) =
+        verify_terminal_projection(&stored, &envelope, authorities, usage)?;
     let context = verified.context();
     let source = verified.source_operation();
-    let operation_id = source.binding().operation_id().as_str();
-    let binding = record
-        .operation_binding
-        .as_ref()
-        .ok_or(EconomicStateCacheError::Conflict)?;
     qualify_retained_terminal_projection_advance(
         &record.base_view,
         &record.batch,
@@ -1486,13 +1639,11 @@ pub(crate) fn load_anchored_terminal_projection_in_transaction(
         Some(committed) => committed_view_matches_batch(committed, &record.batch),
         None => record.status == EconomicStateStageStatus::DbStaged,
     };
-    let expected_claimant =
-        chio_kernel::admission_operation::execution_nonce_coordinator_id(verified.signer_key())
-            .map_err(|_| EconomicStateCacheError::Conflict)?;
-    if descriptor.kind != ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND
-        || descriptor.key != operation_id
-        || record.batch.operation_id.as_deref() != Some(operation_id)
-        || binding.operation_id != operation_id
+    if source.binding().operation_id() != &operation_id
+        || context.operation_id != operation_id
+        || context.request_id != source.replay_key().request_id
+        || context.expected_operation_version != source.version()
+        || context.coordinator_lease_epoch != source.coordinator_lease_epoch()
         || binding.operation_state != source.state()
         || binding.operation_version != source.version()
         || binding.coordinator_lease_epoch != source.coordinator_lease_epoch()
@@ -1547,6 +1698,17 @@ pub(crate) fn finalize_stage_in_transaction(
     verify_cache_sql_invariants(transaction)?;
     let mut record =
         load_stage_tx(transaction, batch_id)?.ok_or(EconomicStateCacheError::NotFound)?;
+    if record.descriptor().is_some_and(|descriptor| {
+        descriptor.kind() == ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND
+    }) {
+        verify_terminal_stage(
+            transaction,
+            &record,
+            &serving_owner.fence,
+            record.status != EconomicStateStageStatus::DbFinalized,
+            serving_owner.original_authorities(),
+        )?;
+    }
     if record.status == EconomicStateStageStatus::DbFinalized {
         return Ok(record);
     }

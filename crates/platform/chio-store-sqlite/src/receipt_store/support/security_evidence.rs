@@ -67,19 +67,21 @@ pub(crate) fn validate_indexed_security_receipt(
     Ok(())
 }
 
-pub(crate) fn same_unsigned_receipt_and_bbs_binding(
+/// Both receipts have already verified under the same Receipt key snapshot.
+/// A retry can carry a different valid signature over the identical body.
+/// Return the stored envelope on a match.
+pub(crate) fn same_verified_receipt_body(
     left: &ChioReceipt,
     right: &ChioReceipt,
 ) -> Result<bool, ReceiptStoreError> {
+    if left.id != right.id || left.signer != right.signer {
+        return Ok(false);
+    }
     let left_body = canonical_json_bytes(&left.body())
         .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?;
     let right_body = canonical_json_bytes(&right.body())
         .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?;
-    let left_bbs = canonical_json_bytes(&left.bbs_signature)
-        .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?;
-    let right_bbs = canonical_json_bytes(&right.bbs_signature)
-        .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?;
-    Ok(left_body == right_body && left_bbs == right_bbs)
+    Ok(left_body == right_body)
 }
 
 // Logical identities are permanent, just like retention tombstones. Receipt

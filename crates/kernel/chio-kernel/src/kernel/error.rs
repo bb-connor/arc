@@ -325,7 +325,7 @@ pub enum KernelError {
     ReceiptSigningFailed(String),
 
     #[error("receipt verification failed")]
-    ReceiptVerificationFailed(#[source] chio_core::receipt::crypto_floor::ReceiptFloorVerifyError),
+    ReceiptVerificationFailed(#[source] chio_core::Error),
 
     #[error("receipt persistence failed: {0}")]
     ReceiptPersistence(#[from] ReceiptStoreError),
@@ -430,6 +430,10 @@ pub enum KernelError {
 
     #[error("internal error: {0}")]
     Internal(String),
+
+    /// The original or active local ExemptDsse signing slot is absent.
+    #[error("original bilateral signing authority is unavailable")]
+    FederationCosignUnavailable,
 
     #[error("{0}")]
     ApprovalReplay(#[from] crate::governed_approval_replay::ApprovalReplayError),
@@ -911,6 +915,8 @@ impl KernelError {
                 "urn:chio:error:kernel:financial-budget-exceeded", serde_json::json!({"total": total, "committed": committed}),
                 "Reconcile the grant accounting invariant before signing financial evidence.",
             ),
+            // Keep the existing registered diagnostic and context on the wire.
+            Self::FederationCosignUnavailable => Self::Internal(self.to_string()).report(),
             Self::Internal(reason) => self.report_with_context(
                 "CHIO-KERNEL-INTERNAL",
                 serde_json::json!({ "reason": reason }),
@@ -1056,6 +1062,14 @@ mod overload_tests {
         reason = "Test and proof fixtures deliberately fail on violated setup invariants."
     )]
     use super::*;
+
+    #[test]
+    fn missing_federation_signer_preserves_the_registered_diagnostic() {
+        let error = KernelError::FederationCosignUnavailable;
+        let report = error.report();
+        assert_eq!(report.code, "CHIO-KERNEL-INTERNAL");
+        assert_eq!(report.context["reason"], error.to_string());
+    }
 
     #[test]
     fn overloaded_reports_resource_and_fail_closed_code() {

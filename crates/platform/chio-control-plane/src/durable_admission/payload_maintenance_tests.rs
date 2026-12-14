@@ -1,7 +1,3 @@
-#[cfg(feature = "pq")]
-#[path = "payload_maintenance_tests/signing.rs"]
-mod signing;
-
 use super::*;
 
 #[path = "payload_maintenance_tests/schema_refusal.rs"]
@@ -18,12 +14,12 @@ use chio_core::capability::governance::{
     GovernedTransactionIntent, GovernedTransactionIntentBody,
 };
 use chio_core::capability::scope::{ChioScope, Constraint, Operation, ToolGrant};
-use chio_core::crypto::sha256_hex;
+use chio_core::crypto::{sha256_hex, AuthorityRole, RoleSigner};
 use chio_kernel::admission_operation::{
     AdmissionOperationState, AdmissionOperationStore, AdmissionReceiptMetadataV1,
     ADMISSION_RECEIPT_METADATA_KEY,
 };
-use chio_kernel::dpop::{DpopProof, DpopProofBody, DPOP_SCHEMA};
+use chio_kernel::dpop::{sign_dpop_proof, DpopProofBody, DPOP_SCHEMA};
 use chio_kernel::tool_outcome::ToolOutcomeStore;
 use chio_kernel::{
     KernelConfig, KernelError, NestedFlowBridge, ReceiptStore, ToolCallRequest,
@@ -183,16 +179,18 @@ fn request_with_constraints(
             parameters_hash: chio_core::sha256(&canonical_json_bytes(&arguments)?),
         },
     };
+    let agent_key_id = agent.public_key().id();
+    let subject_signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(agent.clone()));
     let mut request = ToolCallRequest {
         request_id: request_id.into(),
-        agent_id: agent.public_key().to_hex(),
-        dpop_proof: Some(DpopProof::sign(
+        agent_id: agent_key_id.to_hex(),
+        dpop_proof: Some(sign_dpop_proof(
             DpopProofBody {
                 schema: DPOP_SCHEMA.into(),
                 replay_authority: kernel
                     .operation_owned_dpop_authority()
                     .ok_or("missing fixture DPoP authority")?
-                    .clone(),
+                    .proof_authority(),
                 capability_id: capability.id.clone(),
                 tool_server: "maintenance-server".into(),
                 tool_name: "mutate".into(),
@@ -201,9 +199,9 @@ fn request_with_constraints(
                 )?),
                 nonce: format!("DURABLE_TRANSIENT_PROOF_CANARY-{request_id}"),
                 issued_at: now,
-                agent_key: agent.public_key(),
+                agent_key_id,
             },
-            &agent,
+            &subject_signer,
         )?),
         approval_token: None,
         capability,

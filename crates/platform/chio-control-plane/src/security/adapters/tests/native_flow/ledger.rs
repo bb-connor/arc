@@ -7,24 +7,26 @@ pub(super) struct CaptureRefusalProbe {
     budget: chio_store_sqlite::SqliteBudgetStore,
     fence: chio_kernel::admission_operation::StoreMutationFence,
     database: std::path::PathBuf,
+    dispatch_key: chio_core::PublicKey,
 }
 
 impl CaptureRefusalProbe {
     pub(super) fn new(
         authority: &chio_store_sqlite::SqliteAuthorityStore,
         database: std::path::PathBuf,
+        dispatch_key: chio_core::PublicKey,
     ) -> Self {
         Self {
             store: authority.admission_operation_store(),
             budget: authority.budget_store(),
             fence: authority.mutation_fence(),
             database,
+            dispatch_key,
         }
     }
 
     pub(super) fn verify(
         &self,
-        kernel: &chio_kernel::ChioKernel,
         operation: &chio_kernel::admission_operation::AdmissionOperationV1,
         ledger: Option<&chio_kernel::admission_operation::NativeSecurityDispatchLedgerRecordV1>,
     ) -> TestResult {
@@ -36,11 +38,9 @@ impl CaptureRefusalProbe {
         use chio_kernel::BudgetStore;
         let claimant = AdmissionIdentifier::try_new(
             "claimant",
-            chio_kernel::admission_operation::execution_nonce_coordinator_id(
-                &kernel.receipt_signing_public_key()?,
-            )?
-            .as_str()
-            .to_owned(),
+            chio_kernel::admission_operation::execution_nonce_coordinator_id(&self.dispatch_key)?
+                .as_str()
+                .to_owned(),
         )?;
         for route in ["combined", "split", "generic"] {
             let now = now_ms()?;
@@ -151,7 +151,7 @@ impl CaptureRefusalProbe {
             &AdmissionIdentifier::try_new(
                 "claimant",
                 chio_kernel::admission_operation::execution_nonce_coordinator_id(
-                    &kernel.receipt_signing_public_key()?,
+                    &self.dispatch_key,
                 )?
                 .as_str()
                 .to_owned(),

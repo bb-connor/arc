@@ -28,7 +28,7 @@ fn swarm_authority_stage0_rejects_an_oversized_graph_before_walking_it(
         .collect();
     bundle.task_graph.joins.clear();
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("oversized swarm task graph verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };

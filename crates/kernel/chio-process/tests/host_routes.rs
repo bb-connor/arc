@@ -1,6 +1,8 @@
 #![cfg(all(feature = "worker-server", unix))]
 
 mod support;
+#[path = "support/launch.rs"]
+mod worker_launch;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -11,12 +13,10 @@ use chio_kernel::{
     RuntimeAdmissionHook, ToolServerConnection, Verdict,
 };
 use chio_process::worker::{WorkerService, PROTOCOL};
-use chio_process::{
-    LaunchRef, ProcessError, ProcessLaunchReceipt, ProcessRoute, ProcessRuntime, WorkerProfile,
-    WorkerProfileKind,
-};
+use chio_process::{ProcessError, ProcessLaunchReceipt, ProcessRoute, ProcessRuntime};
 use serde_json::{json, Value};
 use support::Result;
+use worker_launch::WorkerLaunch;
 
 struct Tool(Arc<AtomicUsize>);
 
@@ -122,7 +122,7 @@ async fn authenticated_worker_context_cannot_replace_host_route_or_process_attri
             .as_str()
             .ok_or("missing receipt")?,
     )?;
-    assert!(receipt.verify_integrity_embedded_key()?);
+    worker_launch::assert_receipt_integrity(&receipt)?;
     let metadata = receipt.metadata.ok_or("missing signed attribution")?;
     assert_eq!(metadata["route"], expected_route());
     assert_eq!(metadata["chio_process"]["process_id"], "root");
@@ -223,7 +223,7 @@ async fn route_absence_denies_before_effect_and_unrouted_binding_cannot_gain_a_r
     let request = runtime.tool_request("root", "effect", "tools", "append", json!({}))?;
     let denied = runtime.invoke("root", "effect", &request).await?;
     assert_eq!(denied.verdict, Verdict::Deny);
-    assert!(denied.receipt.verify_integrity_embedded_key()?);
+    worker_launch::assert_receipt_integrity(&denied.receipt)?;
     assert_eq!(effects.load(Ordering::SeqCst), 0);
     let routed = runtime.with_routes(routes()?)?;
     assert!(matches!(
@@ -301,7 +301,7 @@ async fn host_bound_worker_profile_is_attributed_and_cannot_be_supplied_by_the_w
                     .as_str()
                     .ok_or("missing receipt")?,
             )?;
-            assert!(receipt.verify_integrity_embedded_key()?);
+            worker_launch::assert_receipt_integrity(&receipt)?;
             let metadata = receipt.metadata.ok_or("missing signed attribution")?;
             Result::<Option<Value>>::Ok(metadata["chio_process"].get("worker_profile").cloned())
         }
@@ -309,21 +309,19 @@ async fn host_bound_worker_profile_is_attributed_and_cannot_be_supplied_by_the_w
 
     assert_eq!(attributed(call("unprofiled")).await?, None);
 
-    let profile = WorkerProfile {
-        kind: WorkerProfileKind::Container,
-        launch_ref: LaunchRef {
-            record_id: "a".repeat(64),
-            record_sha256: "b".repeat(64),
-        },
-        launch_attempt: 2,
-    };
-    runtime.bind_worker_profile("root", profile.clone())?;
+    let launch = WorkerLaunch::new(2, 'a')?;
+    launch.bind(&runtime)?;
+    assert!(matches!(
+        runtime.clear_worker_profile("root", 1),
+        Err(ProcessError::Conflict)
+    ));
     assert_eq!(
         attributed(call("profiled")).await?,
-        Some(serde_json::to_value(&profile)?)
+        Some(launch.expected_profile()?)
     );
 
-    runtime.clear_worker_profile("root")?;
+    runtime.clear_worker_profile("root", 2)?;
+    assert!(matches!(launch.bind(&runtime), Err(ProcessError::Conflict)));
     assert_eq!(attributed(call("cleared")).await?, None);
     assert_eq!(effects.load(Ordering::SeqCst), 3);
     Ok(())

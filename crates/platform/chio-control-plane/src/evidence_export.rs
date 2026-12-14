@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 use chio_bundle_verify::federation::merge_read_boundary;
 use chio_bundle_verify::package::{write_package, PackageContents, PolicyAttachment};
 use chio_bundle_verify::verify::{
-    verify_package, verify_transparency, EmbeddedHttpError, EmbeddedHttpReceiptVerifier,
-    VerifiedPackage,
+    verify_package, EmbeddedHttpError, EmbeddedHttpReceiptVerifier, VerifiedPackage,
 };
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::checkpoint::CheckpointTransparencySummary;
@@ -26,6 +25,10 @@ use chio_store_sqlite::SqliteReceiptStore;
 
 use crate::policy::load_policy;
 use crate::{load_or_create_authority_keypair, CliError};
+
+mod authorities;
+pub use authorities::EvidenceExportAuthorities;
+use authorities::ExportSelection;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -500,7 +503,7 @@ pub fn cmd_evidence_export(
     receipt_db: Option<&Path>,
     control_url: Option<&str>,
     control_token: Option<&str>,
-    signing_key: &chio_core::Keypair,
+    authorities: EvidenceExportAuthorities<'_>,
 ) -> Result<(), CliError> {
     if admin_all && tenant.is_some() {
         return Err(CliError::attest_error(
@@ -527,6 +530,7 @@ pub fn cmd_evidence_export(
             .transpose()?,
     )?;
 
+    let selected;
     let response = match (receipt_db, control_url) {
         (Some(_), Some(_)) => {
             return Err(CliError::attest_error(
@@ -535,9 +539,12 @@ pub fn cmd_evidence_export(
             ));
         }
         (Some(receipt_db), None) => {
-            let store = SqliteReceiptStore::open(receipt_db)?;
+            selected = authorities.select()?;
+            let store = SqliteReceiptStore::open(receipt_db, selected.receipt_trust().clone())?;
+            store.require_current_receipt_trust(selected.receipts())?;
             let (bundle, transparency) =
                 store.build_evidence_export_bundle_with_transparency(&prepared.query)?;
+            store.require_current_receipt_trust(selected.receipts())?;
             validate_evidence_bundle_requirements(&bundle, prepared.require_proofs)?;
             RemoteEvidenceExportResponse {
                 bundle,
@@ -547,6 +554,7 @@ pub fn cmd_evidence_export(
         }
         (None, Some(control_url)) => {
             let token = super::require_control_token(control_token)?;
+            selected = authorities.select()?;
             let client =
                 crate::trust_control::service_runtime::client::build_client(control_url, token)?;
             client.export_evidence(&RemoteEvidenceExportRequest {
@@ -569,7 +577,7 @@ pub fn cmd_evidence_export(
         response.transparency,
         policy_file,
         response.federation_policy.as_ref(),
-        signing_key,
+        &selected,
         unix_now()?,
     )
 }
@@ -871,15 +879,10 @@ fn write_evidence_package(
     transparency: Option<CheckpointTransparencySummary>,
     policy_file: Option<&Path>,
     federation_policy: Option<&FederationPolicyDocument>,
-    signing_key: &chio_core::Keypair,
+    selected: &ExportSelection,
     exported_at: u64,
 ) -> Result<(), CliError> {
-    ensure_clean_output_dir(output)?;
-    let transparency = verify_transparency(
-        &bundle.checkpoints,
-        transparency.as_ref(),
-        &[signing_key.public_key()],
-    )?;
+    let transparency = selected.verify_evidence(&bundle, transparency.as_ref())?;
     let claim_boundary = build_evidence_transparency_claims(&bundle, &transparency, None);
     let disclosure_notice = EvidenceDisclosureNotice::for_query(&bundle.query);
     let readme = render_readme(
@@ -903,6 +906,10 @@ fn write_evidence_package(
         }
         _ => None,
     };
+    let signer = selected.commitment_signer();
+    selected.require_current()?;
+    ensure_clean_output_dir(output)?;
+    selected.require_current()?;
     write_package(
         output,
         PackageContents {
@@ -914,8 +921,9 @@ fn write_evidence_package(
             federation_policy,
             exported_at,
         },
-        signing_key,
+        &signer,
     )?;
+    selected.require_current()?;
     Ok(())
 }
 

@@ -298,6 +298,7 @@ impl Exporter for DatadogExporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::test_receipts as receipts;
     use chio_core::crypto::Keypair;
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -361,6 +362,8 @@ mod tests {
         assert_eq!(payload[0]["receipt_kind"], "trace_observation");
         assert_eq!(payload[0]["boundary_class"], "detect_only");
         assert_eq!(payload[0]["authorized"], false);
+        assert_eq!(payload[0]["event"]["authoritative"], false);
+        assert_eq!(payload[0]["event"]["signature_valid"], false);
         assert_eq!(payload[0]["event"]["authorized"], false);
     }
 
@@ -400,10 +403,10 @@ mod tests {
                 metadata: None,
                 trust_level: semantics.trust_level,
                 tenant_id: None,
-                kernel_key: kp.public_key(),
-                bbs_projection_version: None,
+                signer: kp.public_key().id(),
+                subject: None,
             },
-            &kp,
+            &receipts::signer(&kp),
         )
         .test_expect("sign test receipt")
     }

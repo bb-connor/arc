@@ -1,42 +1,29 @@
 use crate::generic::{
+    verify_activation, verify_listing, verify_signed_case, verify_signed_charter,
     GenericGovernanceCaseArtifact, GenericGovernanceCaseEvaluation,
     GenericGovernanceCaseEvaluationRequest, GenericGovernanceCaseKind, GenericGovernanceCaseState,
     GenericGovernanceEffectiveState, GenericGovernanceFinding, GenericGovernanceFindingCode,
 };
 use crate::listing::normalize_namespace;
+use chio_core_types::crypto::RoleKeyResolver;
 
 pub fn evaluate_generic_governance_case(
     request: &GenericGovernanceCaseEvaluationRequest,
+    keys: &dyn RoleKeyResolver,
     now: u64,
 ) -> Result<GenericGovernanceCaseEvaluation, String> {
     request.validate()?;
     let evaluated_at = request.evaluated_at.unwrap_or(now);
 
-    if !request
-        .listing
-        .verify_signature(&request.listing.signer_key)
-        .map_err(|error| error.to_string())?
-    {
+    if let Err(error) = verify_listing(&request.listing, keys) {
         return Ok(governance_failure(
             request,
             evaluated_at,
             GenericGovernanceFindingCode::ListingUnverifiable,
-            "listing signature is invalid",
+            &error,
         ));
     }
-    if !request
-        .charter
-        .verify_signature(&request.charter.signer_key)
-        .map_err(|error| error.to_string())?
-    {
-        return Ok(governance_failure(
-            request,
-            evaluated_at,
-            GenericGovernanceFindingCode::CharterUnverifiable,
-            "governance charter signature is invalid",
-        ));
-    }
-    if let Err(error) = request.charter.body.validate() {
+    if let Err(error) = verify_signed_charter(&request.charter, keys) {
         return Ok(governance_failure(
             request,
             evaluated_at,
@@ -44,19 +31,7 @@ pub fn evaluate_generic_governance_case(
             &error,
         ));
     }
-    if !request
-        .case
-        .verify_signature(&request.case.signer_key)
-        .map_err(|error| error.to_string())?
-    {
-        return Ok(governance_failure(
-            request,
-            evaluated_at,
-            GenericGovernanceFindingCode::CaseUnverifiable,
-            "governance case signature is invalid",
-        ));
-    }
-    if let Err(error) = request.case.body.validate() {
+    if let Err(error) = verify_signed_case(&request.case, keys) {
         return Ok(governance_failure(
             request,
             evaluated_at,
@@ -65,18 +40,7 @@ pub fn evaluate_generic_governance_case(
         ));
     }
     if let Some(activation) = request.activation.as_ref() {
-        if !activation
-            .verify_signature(&activation.signer_key)
-            .map_err(|error| error.to_string())?
-        {
-            return Ok(governance_failure(
-                request,
-                evaluated_at,
-                GenericGovernanceFindingCode::ActivationUnverifiable,
-                "trust activation signature is invalid",
-            ));
-        }
-        if let Err(error) = activation.body.validate() {
+        if let Err(error) = verify_activation(activation, keys) {
             return Ok(governance_failure(
                 request,
                 evaluated_at,
@@ -86,18 +50,7 @@ pub fn evaluate_generic_governance_case(
         }
     }
     if let Some(prior_case) = request.prior_case.as_ref() {
-        if !prior_case
-            .verify_signature(&prior_case.signer_key)
-            .map_err(|error| error.to_string())?
-        {
-            return Ok(governance_failure(
-                request,
-                evaluated_at,
-                GenericGovernanceFindingCode::PriorCaseUnverifiable,
-                "prior governance case signature is invalid",
-            ));
-        }
-        if let Err(error) = prior_case.body.validate() {
+        if let Err(error) = verify_signed_case(prior_case, keys) {
             return Ok(governance_failure(
                 request,
                 evaluated_at,

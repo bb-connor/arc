@@ -56,7 +56,15 @@ const HUNG_TOOL_LATENCY_MS: u64 = 4_000;
 const GUARD_SLEEP: Duration = Duration::from_secs(2);
 
 fn iterations() -> u64 {
-    chaos_iterations(DEFAULT_ITERATIONS).test_expect("CHIO_CHAOS_ITERATIONS must be a u64")
+    let rounds =
+        chaos_iterations(DEFAULT_ITERATIONS).test_expect("CHIO_CHAOS_ITERATIONS must be a u64");
+    // Each scenario boots one harness and submits one attempt per round.
+    assert!(
+        rounds <= StackHarness::MAX_REQUESTS,
+        "CHIO_CHAOS_ITERATIONS={rounds} exceeds the per-harness limit of {}",
+        StackHarness::MAX_REQUESTS
+    );
+    rounds
 }
 
 /// A durable Sqlite-backed config; `tool_latency` starts at zero because the

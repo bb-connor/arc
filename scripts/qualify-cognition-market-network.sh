@@ -44,7 +44,7 @@ checksums_path="${output_root}/SHA256SUMS"
 secret_root="$(mktemp -d "${TMPDIR:-/tmp}/chio-network-qualification.XXXXXX")"
 signing_seed="${secret_root}/qualification.seed"
 cleanup() {
-  rm -f "${signing_seed}"
+  rm -f "${signing_seed}" "${secret_root}/signer.pk1"
   rmdir "${secret_root}" || true
 }
 trap cleanup EXIT
@@ -151,13 +151,15 @@ cargo run --locked -p chio-release-evidence \
   --bin chio-release-qualification-manifest -- \
   --repo-root . \
   --artifact-root "${output_root}" \
+  --signer-output "${output_root}/signer.pk1" \
   --signing-seed "${signing_seed}" \
   --output "${manifest_path}" \
   --checksums "${checksums_path}" \
-  --expected-candidate "${candidate_sha}"
+  --expected-candidate "${candidate_sha}" > "${secret_root}/signer.pk1"
 cargo run --locked -p chio-release-evidence \
   --bin chio-release-qualification-manifest -- \
   --verify \
+  --expected-signer "${secret_root}/signer.pk1" \
   --repo-root . \
   --artifact-root "${output_root}" \
   --output "${manifest_path}" \

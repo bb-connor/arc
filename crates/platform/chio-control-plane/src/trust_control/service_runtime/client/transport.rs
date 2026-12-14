@@ -3,15 +3,15 @@ use super::should_retry_status;
 use crate::ControlPlaneError;
 
 impl TrustControlClient {
-    pub(super) fn get_internal_json<T: for<'de> Deserialize<'de>>(
+    pub(super) fn peer_internal_json<T: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
         term: Option<u64>,
     ) -> Result<T, CliError> {
-        self.request_internal_get_json(path, term)
+        self.request_internal_peer_json(path, term)
     }
 
-    pub(super) fn get_internal_json_with_query<Q: Serialize, T: for<'de> Deserialize<'de>>(
+    pub(super) fn peer_internal_json_with_query<Q: Serialize, T: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
         query: &Q,
@@ -25,7 +25,7 @@ impl TrustControlClient {
         } else {
             format!("{path}?{encoded_query}")
         };
-        self.request_internal_get_json(&url, term)
+        self.request_internal_peer_json(&url, term)
     }
 
     pub(super) fn get_json<T: for<'de> Deserialize<'de>>(&self, path: &str) -> Result<T, CliError> {
@@ -233,7 +233,7 @@ impl TrustControlClient {
         )
     }
 
-    fn request_internal_get_json<T>(
+    fn request_internal_peer_json<T>(
         &self,
         request_path: &str,
         term: Option<u64>,
@@ -253,8 +253,9 @@ impl TrustControlClient {
                     ))?,
                 request_path
             );
-            let request = self.build_internal_get_request(&self.http, &url, request_path, term)?;
-            match request.call() {
+            let (request, envelope) =
+                self.build_internal_peer_request(&self.http, &url, request_path, b"", term)?;
+            match request.send_bytes(&envelope) {
                 Ok(response) => {
                     self.mark_preferred(index);
                     return read_capped_json(response.into_reader(), MAX_PEER_RESPONSE_BYTES);

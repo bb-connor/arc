@@ -5,7 +5,7 @@ pub use chio_core::capability::governance::{
 pub use chio_core::capability::threshold_approval::{
     ThresholdApprovalRequest, ThresholdApprovalRequirement,
 };
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, PublicKey, RoleKeyResolver};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -204,7 +204,8 @@ pub trait ThresholdApprovalCollectorStore: Send + Sync {
 pub struct ThresholdApprovalCollector {
     store: Arc<dyn ThresholdApprovalCollectorStore>,
     active_policy_hash: String,
-    trusted_policy_authorities: Vec<PublicKey>,
+    expected_policy_authority: KeyId,
+    keys: Arc<dyn RoleKeyResolver + Send + Sync>,
     context_resolver: Arc<dyn ThresholdApprovalContextResolver>,
 }
 
@@ -212,26 +213,27 @@ impl std::fmt::Debug for ThresholdApprovalCollector {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ThresholdApprovalCollector")
             .field("active_policy_hash", &self.active_policy_hash)
-            .field(
-                "trusted_policy_authority_count",
-                &self.trusted_policy_authorities.len(),
-            )
+            .field("expected_policy_authority", &self.expected_policy_authority)
             .finish_non_exhaustive()
     }
 }
 
 impl ThresholdApprovalCollector {
+    /// Supply the exact signer selected by the active policy and the matching
+    /// role snapshot. Replace the collector when that selection changes.
     #[must_use]
     pub fn new(
         store: Arc<dyn ThresholdApprovalCollectorStore>,
         active_policy_hash: String,
-        trusted_policy_authorities: Vec<PublicKey>,
+        expected_policy_authority: KeyId,
+        keys: Arc<dyn RoleKeyResolver + Send + Sync>,
         context_resolver: Arc<dyn ThresholdApprovalContextResolver>,
     ) -> Self {
         Self {
             store,
             active_policy_hash,
-            trusted_policy_authorities,
+            expected_policy_authority,
+            keys,
             context_resolver,
         }
     }
@@ -248,7 +250,8 @@ impl ThresholdApprovalCollector {
         ThresholdApprovalProposalRegistration::new(
             proposal.clone(),
             &context,
-            &self.trusted_policy_authorities,
+            &self.expected_policy_authority,
+            self.keys.as_ref(),
             now,
         )
         .map_err(collector_validation::context_error)?;
@@ -266,21 +269,27 @@ impl ThresholdApprovalCollector {
         record.validate_restored(
             &record.proposal.body.proposal_id,
             &self.active_policy_hash,
-            &self.trusted_policy_authorities,
+            &self.expected_policy_authority,
+            self.keys.as_ref(),
         )?;
         let persisted = self.store.create(&record)?;
+        persisted.validate_restored(
+            &record.proposal.body.proposal_id,
+            &self.active_policy_hash,
+            &self.expected_policy_authority,
+            self.keys.as_ref(),
+        )?;
         if !persisted.registration_matches(&record)? {
             return Err(ThresholdApprovalCollectorStoreError::Serialization(
                 "threshold proposal store returned different registration material".into(),
             ));
         }
-        persisted.validate_restored(
-            &record.proposal.body.proposal_id,
-            &self.active_policy_hash,
-            &self.trusted_policy_authorities,
-        )?;
         persisted.validate_update_time(now)?;
-        persisted.validate_current_context(&context, &self.trusted_policy_authorities)?;
+        persisted.validate_current_context(
+            &context,
+            &self.expected_policy_authority,
+            self.keys.as_ref(),
+        )?;
         Ok(persisted)
     }
 
@@ -297,11 +306,16 @@ impl ThresholdApprovalCollector {
             record.validate_restored(
                 proposal_id,
                 &self.active_policy_hash,
-                &self.trusted_policy_authorities,
+                &self.expected_policy_authority,
+                self.keys.as_ref(),
             )?;
             record.validate_update_time(now)?;
             let context = self.resolve_context(&record.proposal, now)?;
-            record.validate_current_context(&context, &self.trusted_policy_authorities)?;
+            record.validate_current_context(
+                &context,
+                &self.expected_policy_authority,
+                self.keys.as_ref(),
+            )?;
         }
         Ok(record)
     }
@@ -339,20 +353,40 @@ impl ThresholdApprovalCollector {
         record.validate_restored(
             proposal_id,
             &self.active_policy_hash,
-            &self.trusted_policy_authorities,
+            &self.expected_policy_authority,
+            self.keys.as_ref(),
         )?;
         record.validate_update_time(now)?;
         let context = self.resolve_context(&record.proposal, now)?;
         if record.request_route.is_some() {
-            record.validate_current_context(&context, &self.trusted_policy_authorities)?;
+            record.validate_current_context(
+                &context,
+                &self.expected_policy_authority,
+                self.keys.as_ref(),
+            )?;
             return Ok(record);
         }
         record.request_route = Some(context.matched_request().clone());
-        record.validate_current_context(&context, &self.trusted_policy_authorities)?;
+        record.validate_current_context(
+            &context,
+            &self.expected_policy_authority,
+            self.keys.as_ref(),
+        )?;
         let persisted = self.store.bind_request_route(
             proposal_id,
             record.version,
             context.matched_request(),
+        )?;
+        persisted.validate_restored(
+            proposal_id,
+            &self.active_policy_hash,
+            &self.expected_policy_authority,
+            self.keys.as_ref(),
+        )?;
+        persisted.validate_current_context(
+            &context,
+            &self.expected_policy_authority,
+            self.keys.as_ref(),
         )?;
         if !persisted.registration_matches(&record)?
             || persisted.updated_at != record.updated_at
@@ -388,6 +422,8 @@ impl ThresholdApprovalCollector {
                 ThresholdApprovalCollectorStoreError::Serialization(error.to_string())
             })?;
             if existing_digest == digest {
+                // A body digest cannot authenticate a fresh signature.
+                record.validate_retained_token(&token)?;
                 // An acknowledgement retry returns the original stored state
                 // without adding a vote or extending token validity.
                 return Ok(record);
@@ -499,6 +535,16 @@ impl ThresholdApprovalCollector {
                 "threshold approval quorum is no longer satisfied".to_string(),
             ));
         }
+        // get_proposal authenticated the stored requirement against the
+        // current context. Require a verified quorum before delivery.
+        chio_core::capability::governance::verify_approvals(
+            &valid_tokens,
+            &record.proposal,
+            &record.requirement,
+            &self.expected_policy_authority,
+            self.keys.as_ref(),
+        )
+        .map_err(|error| ThresholdApprovalCollectorStoreError::Conflict(error.to_string()))?;
         if record.state == ThresholdApprovalCollectorState::Delivered {
             return Ok(CollectedThresholdApprovalSet {
                 proposal: record.proposal,
@@ -511,8 +557,17 @@ impl ThresholdApprovalCollector {
             ThresholdApprovalCollectorState::Delivered,
             now,
         )?;
+        if delivered.proposal != record.proposal
+            || delivered.tokens != record.tokens
+            || delivered.state != ThresholdApprovalCollectorState::Delivered
+            || delivered.updated_at != now
+        {
+            return Err(ThresholdApprovalCollectorStoreError::Serialization(
+                "threshold delivery changed verified evidence".into(),
+            ));
+        }
         Ok(CollectedThresholdApprovalSet {
-            proposal: delivered.proposal,
+            proposal: record.proposal,
             tokens: valid_tokens,
         })
     }
@@ -700,7 +755,7 @@ mod tests {
         GovernedApprovalTokenBody, ThresholdApprovalProposalBody,
     };
     use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
-    use chio_core::crypto::{sha256_hex, Keypair};
+    use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 
     struct Fixture {
         collector: ThresholdApprovalCollector,
@@ -758,7 +813,11 @@ mod tests {
         let collector = ThresholdApprovalCollector::new(
             Arc::new(InMemoryThresholdApprovalCollectorStore::new()),
             policy_hash,
-            vec![authority.public_key()],
+            authority.public_key().id(),
+            Arc::new(
+                DisjointRoleKeys::from_pins([(AuthorityRole::Capability, authority.public_key())])
+                    .unwrap(),
+            ),
             Arc::new(move |_: &str, _: u64| Ok(context.clone())),
         );
         Fixture {
@@ -780,16 +839,19 @@ mod tests {
                 proposal_id: proposal_id.to_string(),
                 request_id: "request-1".to_string(),
                 governed_intent_hash: sha256_hex(b"intent"),
-                subject: fixture.subject.public_key(),
+                subject: fixture.subject.public_key().id(),
                 authorizing_capability_digest: sha256_hex(b"capability"),
                 policy_hash: fixture.requirement.policy_hash.clone(),
                 threshold: fixture.requirement.threshold,
                 eligible_set_digest: fixture.requirement.eligible_set_digest.clone(),
                 proposal_created_at: 100,
                 proposal_deadline: 200,
-                policy_authority: fixture.authority.public_key(),
+                policy_authority: fixture.authority.public_key().id(),
             },
-            &fixture.authority,
+            &RoleSigner::new(
+                AuthorityRole::Capability,
+                Arc::new(fixture.authority.clone()),
+            ),
         )
         .unwrap()
     }
@@ -811,8 +873,8 @@ mod tests {
         GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: token_id.to_string(),
-                approver: approver.public_key(),
-                subject: proposal.body.subject.clone(),
+                approver: approver.public_key().id(),
+                subject: proposal.body.subject,
                 governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                 request_id: proposal.body.request_id.clone(),
                 threshold_proposal_hash: Some(proposal.artifact_digest().unwrap()),
@@ -820,9 +882,109 @@ mod tests {
                 expires_at,
                 decision: GovernedApprovalDecision::Approved,
             },
-            approver,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver.clone())),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn execution_requires_exact_capability_policy_and_live_subject_votes() {
+        let fixture = fixture();
+        let proposal = proposal(&fixture, "execution");
+        let votes = [
+            token(&proposal, &fixture.alice, "alice"),
+            token(&proposal, &fixture.bob, "bob"),
+        ];
+        let authority = fixture.authority.public_key();
+        let policy_id = authority.id();
+        let subject = fixture.subject.public_key().id();
+        let other = Keypair::generate().public_key();
+        let other_id = other.id();
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, authority.clone()),
+            (AuthorityRole::Capability, other),
+        ])
+        .unwrap();
+        let wrong_role =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Subject, authority)]).unwrap();
+        let intent = sha256_hex(b"intent");
+        let capability = sha256_hex(b"capability");
+        let mut input = ThresholdApprovalVerificationInput {
+            request_id: "request-1",
+            server_id: "server",
+            tool_name: "tool",
+            governed_intent_hash: &intent,
+            subject: &subject,
+            authorization_capability_hash: &capability,
+            authorizing_capability_expires_at: 200,
+            governed_operation_expires_at: 200,
+            policy_hash: &fixture.requirement.policy_hash,
+            proposal: &proposal,
+            approval_tokens: &votes,
+            expected_policy_authority: &policy_id,
+            keys: &keys,
+            now: 101,
+        };
+        let verify = |input: &ThresholdApprovalVerificationInput<'_>| {
+            verify_threshold_approval_set_with_requirement(input, &fixture.requirement)
+        };
+        let verified = verify(&input).unwrap();
+        assert_eq!(verified.members().len(), 2);
+        assert_eq!(verified.body().subject(), &subject);
+        input.expected_policy_authority = &other_id;
+        assert!(verify(&input).is_err());
+        input.expected_policy_authority = &policy_id;
+        input.keys = &wrong_role;
+        assert!(verify(&input).is_err());
+        input.keys = &keys;
+        input.subject = &other_id;
+        assert!(verify(&input).is_err());
+        input.subject = &subject;
+        input.now = 199;
+        assert!(verify(&input).is_err());
+        input.now = 198;
+        assert_eq!(verify(&input).unwrap(), verified);
+        let mut substituted = proposal.clone();
+        substituted.signature = votes[0].signature.clone();
+        assert_eq!(
+            substituted.proposal_hash().unwrap(),
+            proposal.proposal_hash().unwrap()
+        );
+        input.proposal = &substituted;
+        assert!(verify(&input).is_err());
+    }
+
+    #[test]
+    fn retry_requires_a_valid_signature_even_when_the_vote_digest_matches() {
+        let fixture = fixture();
+        let proposal = proposal(&fixture, "retry");
+        fixture
+            .collector
+            .create_proposal(proposal.clone(), 100)
+            .unwrap();
+        let original = token(&proposal, &fixture.alice, "alice");
+        let stored = fixture
+            .collector
+            .submit_token("retry", original.clone(), 110)
+            .unwrap();
+        let mut retry = token(&proposal, &fixture.alice, "alice");
+        assert_eq!(
+            fixture
+                .collector
+                .submit_token("retry", retry.clone(), 111)
+                .unwrap(),
+            stored
+        );
+        retry.signature = token(&proposal, &fixture.bob, "bob").signature;
+        assert_eq!(
+            retry.artifact_digest().unwrap(),
+            original.artifact_digest().unwrap()
+        );
+        assert!(fixture.collector.submit_token("retry", retry, 112).is_err());
+        assert_eq!(
+            fixture.collector.get_proposal("retry", 113).unwrap(),
+            Some(stored)
+        );
     }
 
     #[test]
@@ -904,8 +1066,14 @@ mod tests {
         let fixture = fixture();
         let mut stale_body = proposal(&fixture, "stale").body;
         stale_body.policy_hash = sha256_hex(b"stale-policy");
-        let stale_proposal =
-            ThresholdApprovalProposal::sign(stale_body, &fixture.authority).unwrap();
+        let stale_proposal = ThresholdApprovalProposal::sign(
+            stale_body,
+            &RoleSigner::new(
+                AuthorityRole::Capability,
+                Arc::new(fixture.authority.clone()),
+            ),
+        )
+        .unwrap();
         assert!(fixture
             .collector
             .create_proposal(stale_proposal, 100)

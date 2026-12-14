@@ -24,7 +24,7 @@ fn mediated_allow_receipt_records_bound_execution_nonce_id() {
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({ "invoice": "inv-1" }),
         dpop_proof: None,
         execution_nonce: None,
@@ -60,7 +60,10 @@ fn mediated_allow_receipt_records_bound_execution_nonce_id() {
 
 #[test]
 fn reserving_authorization_keeps_hold_open_and_blocks_oversubscription() {
-    use chio_core_types::receipt::authoritative_spend::is_authoritative_spend_receipt;
+    use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
+    use chio_core_types::receipt::authoritative_spend::{
+        is_authoritative_spend_receipt, PresentedNonceView,
+    };
 
     let mut kernel = make_kernel(make_monetary_config());
     let agent_kp = Keypair::generate();
@@ -86,7 +89,7 @@ fn reserving_authorization_keeps_hold_open_and_blocks_oversubscription() {
         capability: cap.clone(),
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({ "invoice": "inv-1" }),
         dpop_proof: None,
         execution_nonce: None,
@@ -102,9 +105,8 @@ fn reserving_authorization_keeps_hold_open_and_blocks_oversubscription() {
 
     // The reserving authorization returns an allow verdict, an incomplete
     // terminal (no dispatch), and a freshly minted execution nonce.
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let snapshot = kernel.authority_snapshot();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(authorized.verdict, Verdict::Allow);
     assert!(matches!(
         &authorized.terminal_state,
@@ -134,9 +136,24 @@ fn reserving_authorization_keeps_hold_open_and_blocks_oversubscription() {
         metadata["budget_authority"].get("terminal").is_none(),
         "a reserved (not reconciled) hold must carry no terminal disposition"
     );
-    let admitted = [kernel.config.keypair.public_key()];
+    // Establish valid signatures before checking the missing reconciliation.
+    let receipt_id = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Receipt)
+        .expect("Receipt slot");
+    let receipt_pin = snapshot
+        .resolve(AuthorityRole::Receipt, &receipt_id)
+        .expect("Receipt pin");
+    assert!(authorized.receipt.verify_signature(&receipt_pin).unwrap());
+    assert!(nonce.verify_signed_by(snapshot.dispatch_key()));
     assert!(
-        is_authoritative_spend_receipt(&authorized.receipt, &admitted, nonce.as_ref()).is_err(),
+        is_authoritative_spend_receipt(
+            &authorized.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            nonce.as_ref()
+        )
+        .is_err(),
         "a reserved authorization receipt must not be an authoritative spend"
     );
 
@@ -145,9 +162,7 @@ fn reserving_authorization_keeps_hold_open_and_blocks_oversubscription() {
     // over-subscription past max_total_cost.
     let mut second = first.clone();
     second.request_id = "req-reserve-2".to_string();
-    let denied = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let denied = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         denied.verdict,
         Verdict::Deny,
@@ -182,7 +197,7 @@ fn strict_retry_mediated_spend_receipt_names_presented_nonce() {
         capability: cap.clone(),
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({ "invoice": "inv-1" }),
         dpop_proof: None,
         execution_nonce: None,
@@ -196,10 +211,9 @@ fn strict_retry_mediated_spend_receipt_names_presented_nonce() {
         declassification_grant: None,
     };
 
-    // The strict retry presents a nonce from a prior allow (the nonce binds the
-    // capability/server/tool/parameter-hash, not the request id), so no nonce is
-    // preminted during this completion.
-    let nonce = mint_nonce_for_request(&kernel, &cap, &request, &cfg);
+    // Present a nonce bound to this exact request. Completion must reuse it.
+    let snapshot = kernel.authority_snapshot();
+    let nonce = mint_nonce_for_request(&snapshot, &cap, &request, &cfg);
     request.execution_nonce = Some(nonce.clone());
     let executed = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(executed.verdict, Verdict::Allow);
@@ -227,9 +241,13 @@ fn strict_retry_mediated_spend_receipt_names_presented_nonce() {
 
     // The reconciled receipt is an authoritative mediated-spend receipt bound to
     // the presented nonce: no NonceLinkMissing.
-    let admitted = [kernel.config.keypair.public_key()];
     assert_eq!(
-        is_authoritative_spend_receipt(&executed.receipt, &admitted, &nonce),
+        is_authoritative_spend_receipt(
+            &executed.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            &nonce
+        ),
         Ok(())
     );
 }
@@ -242,9 +260,8 @@ fn reconcile_by_nonce_settles_reserved_hold_and_frees_difference() {
     let first = reserve_request("req-recon-1", &cap, &agent_kp);
 
     // Reserving authorization: hold H stays open, a nonce bound to H is minted.
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let snapshot = kernel.authority_snapshot();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(authorized.verdict, Verdict::Allow);
     let nonce = *authorized
         .execution_nonce
@@ -258,9 +275,7 @@ fn reconcile_by_nonce_settles_reserved_hold_and_frees_difference() {
 
     // A second authorization is blocked while the slack is reserved.
     let second = reserve_request("req-recon-2", &cap, &agent_kp);
-    let blocked = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let blocked = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         blocked.verdict,
         Verdict::Deny,
@@ -280,9 +295,13 @@ fn reconcile_by_nonce_settles_reserved_hold_and_frees_difference() {
     assert_eq!(reconciled.verdict, Verdict::Allow);
 
     // The receipt is an authoritative mediated spend bound to the presented nonce.
-    let admitted = [kernel.config.keypair.public_key()];
     assert_eq!(
-        is_authoritative_spend_receipt(&reconciled.receipt, &admitted, &nonce),
+        is_authoritative_spend_receipt(
+            &reconciled.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            &nonce
+        ),
         Ok(())
     );
     let meta = reconciled.receipt.metadata.as_ref().unwrap();
@@ -304,9 +323,7 @@ fn reconcile_by_nonce_settles_reserved_hold_and_frees_difference() {
 
     // The freed difference admits a subsequent authorization that was blocked.
     let third = reserve_request("req-recon-3", &cap, &agent_kp);
-    let now_allowed = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&third, None)
-        .unwrap();
+    let now_allowed = kernel.reserve_local_mediated_call(&third).unwrap();
     assert_eq!(
         now_allowed.verdict,
         Verdict::Allow,
@@ -323,9 +340,8 @@ fn reconcile_by_nonce_receipt_binds_reserved_hold_into_authoritative_predicate()
 
     let (kernel, agent_kp, cap, _cfg) = reconcile_kernel_and_cap();
     let first = reserve_request("req-recon-bind", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let snapshot = kernel.authority_snapshot();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     let nonce = *authorized.execution_nonce.clone().unwrap();
     let realized = ToolInvocationCost {
         units: 30,
@@ -345,9 +361,13 @@ fn reconcile_by_nonce_receipt_binds_reserved_hold_into_authoritative_predicate()
         Some(budget.hold_id.as_str()),
         "the reconciled hold must equal the hold the nonce reserved"
     );
-    let admitted = [kernel.config.keypair.public_key()];
     assert_eq!(
-        is_authoritative_spend_receipt(&reconciled.receipt, &admitted, &nonce),
+        is_authoritative_spend_receipt(
+            &reconciled.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            &nonce
+        ),
         Ok(())
     );
 }
@@ -356,9 +376,7 @@ fn reconcile_by_nonce_receipt_binds_reserved_hold_into_authoritative_predicate()
 fn reconcile_by_nonce_second_time_is_rejected_as_replay() {
     let (kernel, agent_kp, cap, _cfg) = reconcile_kernel_and_cap();
     let first = reserve_request("req-recon-replay", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     let nonce = *authorized.execution_nonce.clone().unwrap();
     let realized = ToolInvocationCost {
         units: 30,
@@ -382,9 +400,7 @@ fn reconcile_by_nonce_second_time_is_rejected_as_replay() {
 fn reconcile_by_nonce_rejects_forged_nonce() {
     let (kernel, agent_kp, cap, _cfg) = reconcile_kernel_and_cap();
     let first = reserve_request("req-recon-forge", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     let nonce = *authorized.execution_nonce.clone().unwrap();
 
     // Repoint the signed hold id at an attacker-chosen hold without re-signing.
@@ -432,9 +448,8 @@ fn reconcile_by_nonce_clamps_realized_above_reserved() {
         .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
         .unwrap();
     let first = reserve_request("req-recon-clamp", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let snapshot = kernel.authority_snapshot();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     let nonce = *authorized.execution_nonce.clone().unwrap();
 
     // Realized cost 250 exceeds the reserved worst-case 100: clamp to 100.
@@ -451,9 +466,13 @@ fn reconcile_by_nonce_clamps_realized_above_reserved() {
         meta["budget_authority"]["terminal"]["realized_spend_units"], 100,
         "realized cost above the reserved worst-case must clamp to the reserved amount"
     );
-    let admitted = [kernel.config.keypair.public_key()];
     assert_eq!(
-        is_authoritative_spend_receipt(&reconciled.receipt, &admitted, &nonce),
+        is_authoritative_spend_receipt(
+            &reconciled.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            &nonce
+        ),
         Ok(())
     );
 }
@@ -479,9 +498,7 @@ fn reserved_hold_ttl_reaper_settles_expired_authorization_at_worst_case() {
         .unwrap();
 
     let first = reserve_request("req-reap-1", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(authorized.verdict, Verdict::Allow);
     let nonce = *authorized
         .execution_nonce
@@ -496,10 +513,7 @@ fn reserved_hold_ttl_reaper_settles_expired_authorization_at_worst_case() {
     let now = i64::try_from(current_unix_timestamp()).unwrap_or(i64::MAX);
     assert_eq!(kernel.reap_expired_reserved_budget_holds(now).unwrap(), 0);
     let blocked = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(
-            &reserve_request("req-reap-2", &cap, &agent_kp),
-            None,
-        )
+        .reserve_local_mediated_call(&reserve_request("req-reap-2", &cap, &agent_kp))
         .unwrap();
     assert_eq!(
         blocked.verdict,
@@ -541,10 +555,7 @@ fn reserved_hold_ttl_reaper_settles_expired_authorization_at_worst_case() {
     // The forfeited worst-case stays consumed: a new authorization is DENIED, not
     // admitted by the freed difference the old release behavior used to give back.
     let forfeited = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(
-            &reserve_request("req-reap-3", &cap, &agent_kp),
-            None,
-        )
+        .reserve_local_mediated_call(&reserve_request("req-reap-3", &cap, &agent_kp))
         .unwrap();
     assert_eq!(
         forfeited.verdict,
@@ -562,9 +573,7 @@ fn reserved_hold_ttl_matches_minted_nonce_expiry() {
     // can always reconcile-before-reaper while the nonce is still valid.
     let (kernel, agent_kp, cap, _cfg) = reconcile_kernel_and_cap();
     let request = reserve_request("req-ttl-match", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&request).unwrap();
     let nonce = authorized
         .execution_nonce
         .as_ref()
@@ -592,9 +601,7 @@ fn reconcile_by_nonce_rejects_mismatched_realized_currency() {
     // receipt unchecked.
     let (kernel, agent_kp, cap, _cfg) = reconcile_kernel_and_cap();
     let first = reserve_request("req-recon-currency", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     let nonce = *authorized.execution_nonce.clone().unwrap();
 
     // Reconcile with a currency the grant was NOT authorized in (grant is USD).
@@ -614,9 +621,7 @@ fn reconcile_by_nonce_rejects_mismatched_realized_currency() {
     // Fail-closed: no settle occurred, so the reserved worst-case still blocks a
     // second authorization (the whole slack is still reserved, not consumed).
     let second = reserve_request("req-recon-currency-2", &cap, &agent_kp);
-    let blocked = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let blocked = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         blocked.verdict,
         Verdict::Deny,
@@ -659,9 +664,7 @@ fn reconcile_by_nonce_normalizes_currency_for_zero_exposure_invocation() {
         .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
         .unwrap();
     let request = reserve_request("req-recon-invocation-currency", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&request).unwrap();
     assert_eq!(authorized.verdict, Verdict::Allow);
     let nonce = *authorized.execution_nonce.clone().unwrap();
 
@@ -719,7 +722,7 @@ fn reserving_authorization_succeeds_for_unregistered_tool_server() {
         capability: cap.clone(),
         tool_name: "compute".to_string(),
         server_id: "unreg-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({ "invoice": "inv-1" }),
         dpop_proof: None,
         execution_nonce: None,
@@ -733,9 +736,7 @@ fn reserving_authorization_succeeds_for_unregistered_tool_server() {
         declassification_grant: None,
     };
 
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&request).unwrap();
     assert_eq!(
         authorized.verdict,
         Verdict::Allow,
@@ -768,7 +769,7 @@ fn dispatch_for_unregistered_tool_server_still_denies() {
         capability: cap.clone(),
         tool_name: "compute".to_string(),
         server_id: "unreg-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({ "invoice": "inv-1" }),
         dpop_proof: None,
         execution_nonce: None,
@@ -814,9 +815,7 @@ fn reserving_authorization_terminal_state_matches_receipt_decision_reason() {
         .unwrap();
     let request = reserve_request("req-reserve-reason", &cap, &agent_kp);
 
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&request).unwrap();
     assert_eq!(authorized.verdict, Verdict::Allow);
 
     let terminal_reason = match &authorized.terminal_state {
@@ -902,19 +901,16 @@ fn reserving_authorization_rejects_presented_execution_nonce() {
 
     // No presented nonce: the mint-only reserve entry point authorizes.
     let clean = reserve_request("req-reserve-clean", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&clean, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&clean).unwrap();
     assert_eq!(authorized.verdict, Verdict::Allow);
 
     // A presented nonce is a settlement artifact. The mint-only reserve entry
     // point must fail closed rather than silently skip the reserve path and fall
     // through to dispatch (the documented MUST-NOT invariant).
     let mut presented = reserve_request("req-reserve-presented", &cap, &agent_kp);
-    presented.execution_nonce = Some(mint_nonce_for_request(&kernel, &cap, &presented, &cfg));
-    let err = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&presented, None)
-        .unwrap_err();
+    let snapshot = kernel.authority_snapshot();
+    presented.execution_nonce = Some(mint_nonce_for_request(&snapshot, &cap, &presented, &cfg));
+    let err = kernel.reserve_local_mediated_call(&presented).unwrap_err();
     assert!(
         err.to_string().contains("execution nonce"),
         "presenting a nonce at the reserve entry point must fail closed, got: {err}"

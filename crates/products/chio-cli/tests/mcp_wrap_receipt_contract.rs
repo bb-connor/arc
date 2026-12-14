@@ -3,6 +3,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+#[path = "support/wrap_authorities.rs"]
+mod wrap_authorities;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn assert_receipt_db_refused(output: &Output, database: &Path) {
@@ -35,13 +38,23 @@ fn reject_fixture_receipt_db(strict: bool) -> TestResult {
     command
         .arg("--receipt-db")
         .arg(&database)
-        .args(["mcp", "wrap"]);
+        .args(["mcp", "wrap", "--e2e-fixture"])
+        .arg(fixture);
+    let custody;
     if strict {
         command.arg("--strict-execution-nonce");
+        // The global persistence refusal also takes priority over absent strict inputs.
+        assert_receipt_db_refused(&command.output()?, &database);
+        custody = chio_test_support::private_tempdir()?;
+        #[cfg(unix)]
+        wrap_authorities::install_local(custody.path(), None)?;
+        command
+            .arg("--kernel-seed-dir")
+            .arg(custody.path())
+            .arg("--fixture-manifest-key")
+            .arg(wrap_authorities::manifest_pin());
     }
     let mut child = command
-        .arg("--e2e-fixture")
-        .arg(fixture)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

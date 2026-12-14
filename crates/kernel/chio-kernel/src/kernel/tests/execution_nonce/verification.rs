@@ -1,4 +1,16 @@
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+
+fn standalone_nonce_snapshot() -> KernelAuthoritySnapshot {
+    let config = make_config();
+    KernelAuthoritySnapshot::new_with_roots(
+        config.authorities,
+        &config.verify_only_keys,
+        &config.capability_issuers,
+        &config.capability_trust_roots,
+    )
+    .expect("validated test authorities for standalone nonce verification")
+}
 
 #[test]
 fn allow_verdict_carries_signed_execution_nonce_and_verifies() {
@@ -6,6 +18,7 @@ fn allow_verdict_carries_signed_execution_nonce_and_verifies() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-nonce-1", &cap, "read_file", "srv-a");
 
+    let snapshot = kernel.authority_snapshot();
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(response.verdict, Verdict::Allow);
     let signed = response
@@ -14,7 +27,7 @@ fn allow_verdict_carries_signed_execution_nonce_and_verifies() {
 
     let expected = binding_for_request(&cap, &request);
     kernel
-        .verify_presented_execution_nonce(&signed, &expected)
+        .verify_presented_execution_nonce_with_snapshot(&snapshot, &signed, &expected)
         .unwrap();
 }
 
@@ -26,7 +39,7 @@ fn stale_nonce_is_rejected_after_ttl() {
         require_nonce: false,
     };
     let store = InMemoryExecutionNonceStore::from_config(&cfg);
-    let kp = Keypair::generate();
+    let snapshot = standalone_nonce_snapshot();
     let binding = NonceBinding {
         subject_id: "s".into(),
         request_id: "request-stale".into(),
@@ -36,17 +49,11 @@ fn stale_nonce_is_rejected_after_ttl() {
         parameter_hash: "h".into(),
     };
     let now = 1_000_000;
-    let signed = mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        binding.clone(),
-        &cfg,
-        now,
-    )
-    .unwrap();
+    let signed = mint_execution_nonce(&snapshot, binding.clone(), &cfg, now).unwrap();
 
     let err = verify_execution_nonce(
         &signed,
-        &kp.public_key(),
+        &snapshot,
         &binding,
         now + cfg.nonce_ttl_secs as i64 + 1,
         &store,
@@ -63,6 +70,7 @@ fn replayed_nonce_is_rejected_by_store() {
     let (kernel, agent_kp, scope, _cfg) = kernel_with_nonce();
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-nonce-replay", &cap, "read_file", "srv-a");
+    let snapshot = kernel.authority_snapshot();
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     let signed = response
         .execution_nonce
@@ -71,11 +79,11 @@ fn replayed_nonce_is_rejected_by_store() {
 
     // First verification consumes the nonce.
     kernel
-        .verify_presented_execution_nonce(&signed, &expected)
+        .verify_presented_execution_nonce_with_snapshot(&snapshot, &signed, &expected)
         .unwrap();
     // Second verification with the same nonce must be rejected as replay.
     let err = kernel
-        .verify_presented_execution_nonce(&signed, &expected)
+        .verify_presented_execution_nonce_with_snapshot(&snapshot, &signed, &expected)
         .unwrap_err();
     assert!(
         matches!(err, ExecutionNonceError::Replayed),
@@ -88,6 +96,7 @@ fn mismatched_binding_is_rejected() {
     let (kernel, agent_kp, scope, _cfg) = kernel_with_nonce();
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-nonce-bind", &cap, "read_file", "srv-a");
+    let snapshot = kernel.authority_snapshot();
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     let signed = response
         .execution_nonce
@@ -98,7 +107,7 @@ fn mismatched_binding_is_rejected() {
     let mut expected = binding_for_request(&cap, &request);
     expected.tool_name = "write_file".to_string();
     let err = kernel
-        .verify_presented_execution_nonce(&signed, &expected)
+        .verify_presented_execution_nonce_with_snapshot(&snapshot, &signed, &expected)
         .unwrap_err();
     assert!(
         matches!(err, ExecutionNonceError::BindingMismatch { .. }),
@@ -114,7 +123,7 @@ fn tampered_signature_is_rejected() {
         require_nonce: false,
     };
     let store = InMemoryExecutionNonceStore::from_config(&cfg);
-    let kp = Keypair::generate();
+    let snapshot = standalone_nonce_snapshot();
     let binding = NonceBinding {
         subject_id: "s".into(),
         request_id: "request-tampered".into(),
@@ -124,13 +133,7 @@ fn tampered_signature_is_rejected() {
         parameter_hash: "h".into(),
     };
     let now = 1_000_000;
-    let mut signed = mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        binding.clone(),
-        &cfg,
-        now,
-    )
-    .unwrap();
+    let mut signed = mint_execution_nonce(&snapshot, binding.clone(), &cfg, now).unwrap();
     // Mutate a signed field after signing. Caller also mutates the
     // expected binding so the code path reaches signature verify.
     signed.nonce.bound_to.tool_name = "write_file".to_string();
@@ -138,8 +141,7 @@ fn tampered_signature_is_rejected() {
         tool_name: "write_file".to_string(),
         ..binding
     };
-    let err =
-        verify_execution_nonce(&signed, &kp.public_key(), &expected, now + 1, &store).unwrap_err();
+    let err = verify_execution_nonce(&signed, &snapshot, &expected, now + 1, &store).unwrap_err();
     assert!(
         matches!(err, ExecutionNonceError::InvalidSignature),
         "expected InvalidSignature, got {err:?}"
@@ -217,7 +219,8 @@ fn strict_nonce_mode_dispatches_once_with_presented_nonce() {
 
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let mut request = make_request("req-nonce-dispatch-once", &cap, "read_file", "srv-a");
-    request.execution_nonce = Some(mint_nonce_for_request(&kernel, &cap, &request, &cfg));
+    let snapshot = kernel.authority_snapshot();
+    request.execution_nonce = Some(mint_nonce_for_request(&snapshot, &cap, &request, &cfg));
 
     let (output, cost) =
         block_on_async_tool_dispatch(kernel.dispatch_tool_call_with_cost(&request, false)).unwrap();
@@ -248,10 +251,15 @@ fn strict_nonce_mode_nested_flow_operation_forwards_presented_nonce(
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request_id = "req-nonce-nested-operation";
     let request = make_request(request_id, &cap, "read_file", "srv-a");
-    let nonce = mint_nonce_for_request(&kernel, &cap, &request, &cfg);
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let snapshot = kernel.authority_snapshot();
+    let nonce = mint_nonce_for_request(&snapshot, &cap, &request, &cfg);
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
-    let context = make_operation_context(&session_id, request_id, &agent_kp.public_key().to_hex());
+    let context = make_operation_context(
+        &session_id,
+        request_id,
+        &agent_kp.public_key().id().to_hex(),
+    );
     let operation = ToolCallOperation {
         dpop_proof: None,
         capability: cap,
@@ -414,7 +422,7 @@ fn strict_nonce_mode_payment_denial_does_not_consume_nonce() {
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -503,7 +511,7 @@ fn strict_nonce_mode_request_id_mismatch_precedes_monetary_side_effects(
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -553,9 +561,10 @@ fn strict_nonce_mode_denies_dispatch_with_stale_nonce() {
     let mut request = make_request("req-nonce-stale-dispatch", &cap, "read_file", "srv-a");
     let stale_issued_at =
         i64::try_from(current_unix_timestamp()).unwrap_or(i64::MAX) - cfg.nonce_ttl_secs as i64 - 1;
+    let snapshot = kernel.authority_snapshot();
     request.execution_nonce = Some(
         mint_execution_nonce(
-            kernel.signing_authority.backend.as_ref(),
+            &snapshot,
             binding_for_request(&cap, &request),
             &cfg,
             stale_issued_at,
@@ -585,15 +594,9 @@ fn strict_nonce_mode_denies_dispatch_with_mismatched_binding() {
     let mut wrong_binding = binding_for_request(&cap, &request);
     wrong_binding.tool_name = "write_file".to_string();
     let now = i64::try_from(current_unix_timestamp()).unwrap_or(i64::MAX);
-    request.execution_nonce = Some(
-        mint_execution_nonce(
-            kernel.signing_authority.backend.as_ref(),
-            wrong_binding,
-            &cfg,
-            now,
-        )
-        .unwrap(),
-    );
+    let snapshot = kernel.authority_snapshot();
+    request.execution_nonce =
+        Some(mint_execution_nonce(&snapshot, wrong_binding, &cfg, now).unwrap());
 
     let err = block_on_async_tool_dispatch(kernel.dispatch_tool_call_with_cost(&request, false))
         .unwrap_err();
@@ -652,7 +655,13 @@ fn require_presented_nonce_passes_when_valid() {
 
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let mut request = make_request("req-strict-ok", &cap, "read_file", "srv-a");
-    request.execution_nonce = Some(mint_nonce_for_request(&kernel, &cap, &request, &strict_cfg));
+    let snapshot = kernel.authority_snapshot();
+    request.execution_nonce = Some(mint_nonce_for_request(
+        &snapshot,
+        &cap,
+        &request,
+        &strict_cfg,
+    ));
 
     kernel
         .require_presented_execution_nonce(&request, &cap)
@@ -667,7 +676,7 @@ fn kernel_ttl_enforces_30s_default() {
     let cfg = ExecutionNonceConfig::default();
     assert_eq!(cfg.nonce_ttl_secs, 30);
     let store = InMemoryExecutionNonceStore::from_config(&cfg);
-    let kp = Keypair::generate();
+    let snapshot = standalone_nonce_snapshot();
     let binding = NonceBinding {
         subject_id: "s".into(),
         request_id: "request-expiry".into(),
@@ -677,16 +686,9 @@ fn kernel_ttl_enforces_30s_default() {
         parameter_hash: "h".into(),
     };
     let now = 1_000_000;
-    let signed = mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        binding.clone(),
-        &cfg,
-        now,
-    )
-    .unwrap();
+    let signed = mint_execution_nonce(&snapshot, binding.clone(), &cfg, now).unwrap();
     // exactly on the boundary -> rejected (strict < check).
-    let err =
-        verify_execution_nonce(&signed, &kp.public_key(), &binding, now + 30, &store).unwrap_err();
+    let err = verify_execution_nonce(&signed, &snapshot, &binding, now + 30, &store).unwrap_err();
     assert!(matches!(err, ExecutionNonceError::Expired { .. }));
 }
 

@@ -29,7 +29,7 @@
 //! use chio_siem::alerting::{AlertingConfig, AlertingExporter, PagerDutyBackend};
 //! use chio_siem::manager::{ExporterManager, SiemConfig};
 //!
-//! # fn build(trusted_kernel_keys: Vec<chio_core::crypto::PublicKey>) -> Result<(), Box<dyn std::error::Error>> {
+//! # fn build(trusted_kernel_keys: chio_kernel::receipt_store::ReceiptTrustSource) -> Result<(), Box<dyn std::error::Error>> {
 //! let mut manager = ExporterManager::new(SiemConfig::default())?;
 //! let pagerduty = PagerDutyBackend::new("rk_live_xxx".into())?;
 //! let alerting = AlertingExporter::builder(AlertingConfig::default())
@@ -47,16 +47,16 @@ use std::time::Duration;
 
 use zeroize::Zeroizing;
 
-use crate::event::SiemEvent;
+use crate::event::{SiemEvent, SourceVerification};
 use crate::exporter::{ExportError, ExportFuture, Exporter};
 use crate::redaction::redact_for_operator_log;
-use chio_core::crypto::PublicKey;
-use chio_core::receipt::body::chio_receipt_id;
+use chio_core::receipt::kinds::{BoundaryClass, ReceiptKind};
 use chio_core::receipt::{body::ChioReceipt, decision::Decision, metadata::GuardEvidence};
 use chio_egress_contract::{
     client_builder_with_contract, send_with_contract, ContractClient, HttpEgressContract,
     PrivateNetworkAllowance,
 };
+use chio_kernel::receipt_store::ReceiptTrustSource;
 
 // -- Severity -----------------------------------------------------------------
 
@@ -128,45 +128,29 @@ impl AlertSeverity {
 /// | Allow    | non-authorizing semantics      | Low      |
 /// | Allow    | authorized, failed evidence    | Low      |
 /// | Allow    | authorized, clean              | Info     |
-pub fn derive_severity(receipt: &ChioReceipt) -> AlertSeverity {
-    let receipt_id_valid = chio_receipt_id(&receipt.body())
-        .map(|id| id == receipt.id)
-        .unwrap_or(false);
-    let authoritative = receipt_id_valid
-        && receipt.verify_integrity_embedded_key().unwrap_or(false)
-        && receipt.action.verify_hash().unwrap_or(false);
-    let authorized = authoritative
-        && receipt
-            .semantic_fields()
-            .is_authorized(receipt.decision.as_ref());
-    match &receipt.decision {
-        Some(Decision::Allow) => {
-            if !authorized || receipt.evidence.iter().any(|g| !g.verdict) {
-                AlertSeverity::Low
-            } else {
-                AlertSeverity::Info
-            }
-        }
-        Some(Decision::Cancelled { .. }) | Some(Decision::Incomplete { .. }) | None => {
-            AlertSeverity::Low
-        }
-        Some(Decision::Deny { guard, .. }) => severity_for_guard(guard, &receipt.evidence),
-    }
+pub fn derive_severity(
+    receipt: &ChioReceipt,
+    reader: Option<&ReceiptTrustSource>,
+) -> AlertSeverity {
+    descriptive_severity(&SourceVerification::read(receipt, reader))
 }
 
-/// Derive a descriptive severity from SIEM event data. This is not an
-/// authenticity boundary; alert dispatch independently verifies the receipt.
+/// This describes the original audit event, including untrusted denials.
+/// Paging additionally requires independent verification in the exporter.
 pub fn derive_event_severity(event: &SiemEvent) -> AlertSeverity {
-    match &event.receipt.decision {
-        Some(Decision::Deny { guard, .. }) => severity_for_guard(guard, &event.receipt.evidence),
-        Some(Decision::Allow) => {
-            if !event.authorized || event.receipt.evidence.iter().any(|g| !g.verdict) {
-                AlertSeverity::Low
-            } else {
-                AlertSeverity::Info
-            }
+    descriptive_severity(&event.verification())
+}
+
+pub(crate) fn descriptive_severity(verified: &SourceVerification<'_>) -> AlertSeverity {
+    let receipt = verified.receipt();
+    match &receipt.decision {
+        Some(Decision::Allow)
+            if verified.authorized && receipt.evidence.iter().all(|e| e.verdict) =>
+        {
+            AlertSeverity::Info
         }
-        _ => derive_severity(&event.receipt),
+        Some(Decision::Deny { guard, .. }) => severity_for_guard(guard, &receipt.evidence),
+        _ => AlertSeverity::Low,
     }
 }
 
@@ -643,7 +627,7 @@ impl Default for AlertingConfig {
 /// Builder for [`AlertingExporter`].
 pub struct AlertingExporterBuilder {
     config: AlertingConfig,
-    trusted_kernel_keys: Vec<PublicKey>,
+    trusted_kernel_keys: Option<ReceiptTrustSource>,
     backends: Vec<Arc<dyn AlertBackend>>,
     metrics: std::sync::Arc<dyn crate::metrics_sink::SiemMetricsSink>,
 }
@@ -654,8 +638,8 @@ impl AlertingExporterBuilder {
     /// With no pins, the exporter never pages. Obtain these keys from trusted
     /// kernel configuration, never from an event or its mutable annotations.
     #[must_use]
-    pub fn with_trusted_kernel_keys(mut self, keys: Vec<PublicKey>) -> Self {
-        self.trusted_kernel_keys = keys;
+    pub fn with_trusted_kernel_keys(mut self, keys: ReceiptTrustSource) -> Self {
+        self.trusted_kernel_keys = Some(keys);
         self
     }
 
@@ -702,7 +686,7 @@ impl AlertingExporterBuilder {
 /// [`AlertBackend`].
 pub struct AlertingExporter {
     config: AlertingConfig,
-    trusted_kernel_keys: Vec<PublicKey>,
+    trusted_kernel_keys: Option<ReceiptTrustSource>,
     backends: Vec<Arc<dyn AlertBackend>>,
     // Consumed by `export_batch` to emit alert-dispatch outcome/latency metrics
     // on every real dispatch. The SIEM serve-mode host installs a registry-backed
@@ -716,7 +700,7 @@ impl AlertingExporter {
     pub fn builder(config: AlertingConfig) -> AlertingExporterBuilder {
         AlertingExporterBuilder {
             config,
-            trusted_kernel_keys: Vec::new(),
+            trusted_kernel_keys: None,
             backends: Vec::new(),
             metrics: crate::metrics_sink::noop_metrics_sink(),
         }
@@ -727,35 +711,33 @@ impl AlertingExporter {
         self.backends.len()
     }
 
-    fn should_alert(&self, event: &SiemEvent) -> bool {
+    /// Select from the exporter's own reader on every attempt. A serialized
+    /// event or a trusted event from another manager cannot authorize a page.
+    fn selected_denial<'a>(&self, event: &'a SiemEvent) -> Option<SourceVerification<'a>> {
         let receipt = &event.receipt;
-        // Public SiemEvent annotations can be stale or caller-controlled.
-        // Verify the original immutable receipt at the dispatch boundary.
-        let guard = match &receipt.decision {
-            Some(Decision::Deny { guard, .. }) => guard,
-            _ => return false,
+        let Some(Decision::Deny { guard, .. }) = &receipt.decision else {
+            return None;
         };
-        if !self.trusted_kernel_keys.contains(&receipt.kernel_key)
-            || !chio_receipt_id(&receipt.body())
-                .map(|expected| expected == receipt.id)
-                .unwrap_or(false)
-            || !receipt.verify_integrity_embedded_key().unwrap_or(false)
-            || !receipt.action.verify_hash().unwrap_or(false)
+        if receipt.receipt_kind != ReceiptKind::MediatedDecision
+            || receipt.boundary_class != BoundaryClass::Prevent
         {
-            return false;
+            return None;
         }
-        if severity_for_guard(guard, &receipt.evidence) < self.config.min_severity {
-            return false;
-        }
-        if self.config.exclude_guards.iter().any(|g| g == guard) {
-            return false;
-        }
-        if !self.config.include_guards.is_empty()
-            && !self.config.include_guards.iter().any(|g| g == guard)
+        let verified = SourceVerification::read(receipt, self.trusted_kernel_keys.as_ref());
+        if !verified.is_current()
+            || severity_for_guard(guard, &receipt.evidence) < self.config.min_severity
+            || self.config.exclude_guards.iter().any(|g| g == guard)
+            || (!self.config.include_guards.is_empty()
+                && !self.config.include_guards.iter().any(|g| g == guard))
         {
-            return false;
+            return None;
         }
-        true
+        Some(verified)
+    }
+
+    #[cfg(test)]
+    fn should_alert(&self, event: &SiemEvent) -> bool {
+        self.selected_denial(event).is_some()
     }
 }
 
@@ -788,24 +770,29 @@ impl Exporter for AlertingExporter {
             let mut first_err: Option<String> = None;
 
             for event in events {
-                if !self.should_alert(event) {
+                let Some(verified) = self.selected_denial(event) else {
                     // Counts toward the processed total returned on success
                     // (consistent with the alerting-disabled path returning
                     // events.len()); only threshold-meeting events are alerted.
                     dispatched += 1;
                     continue;
-                }
+                };
 
-                let trusted_pin = self
-                    .trusted_kernel_keys
-                    .iter()
-                    .find(|key| *key == &event.receipt.kernel_key);
-                let alert = projection::build_alert(event, trusted_pin);
+                let alert = projection::build_alert(&verified);
                 let mut any_failure = false;
 
                 for backend in &self.backends {
                     let route = backend.name().to_string();
                     let started = std::time::Instant::now();
+                    // A previous backend can yield while the operator replaces
+                    // or withdraws trust. Never continue under a stale selection.
+                    if !verified.is_current() {
+                        any_failure = true;
+                        first_err.get_or_insert_with(|| {
+                            "receipt trust changed during alert dispatch".to_string()
+                        });
+                        break;
+                    }
                     let dispatch_result = backend.dispatch(&alert).await;
                     let outcome = if dispatch_result.is_ok() {
                         "success"
@@ -866,6 +853,7 @@ impl Exporter for AlertingExporter {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::event::test_receipts as receipts;
     use chio_core::crypto::Keypair;
     use chio_core::receipt::{
         body::ChioReceiptBody, decision::ToolCallAction, metadata::GuardEvidence,
@@ -953,6 +941,10 @@ mod tests {
         );
     }
 
+    fn decision_reader() -> chio_kernel::receipt_store::ReceiptTrustSource {
+        receipts::reader([Keypair::from_seed(&[41; 32]).public_key()])
+    }
+
     fn deny_receipt(guard: &str) -> ChioReceipt {
         let keypair = Keypair::from_seed(&[41; 32]);
         let action = ToolCallAction::from_parameters(serde_json::json!({}))
@@ -985,10 +977,10 @@ mod tests {
                 metadata: None,
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            &keypair,
+            &receipts::signer(&keypair),
         )
         .expect("sign")
     }
@@ -1018,16 +1010,17 @@ mod tests {
                 metadata: None,
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            &keypair,
+            &receipts::signer(&keypair),
         )
         .expect("sign")
     }
 
     fn trace_allow_receipt() -> ChioReceipt {
-        let keypair = Keypair::from_seed(&[41; 32]);
+        // Trace observations have a dedicated signer outside decision trust.
+        let keypair = Keypair::from_seed(&[42; 32]);
         let action = ToolCallAction::from_parameters(serde_json::json!({}))
             .expect("hash receipt parameters");
         let semantics = ReceiptSemanticFields::trace_detect_only();
@@ -1052,30 +1045,36 @@ mod tests {
                 metadata: None,
                 trust_level: chio_core::receipt::kinds::TrustLevel::Verified,
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            &keypair,
+            &receipts::signer(&keypair),
         )
         .expect("sign")
     }
 
     #[test]
     fn severity_allow_clean_is_info() {
-        assert_eq!(derive_severity(&allow_receipt()), AlertSeverity::Info);
+        assert_eq!(
+            derive_severity(&allow_receipt(), Some(&decision_reader())),
+            AlertSeverity::Info
+        );
     }
 
     #[test]
     fn severity_trace_allow_is_not_authorization_info() {
         let receipt = trace_allow_receipt();
         assert!(!receipt.is_allowed());
-        assert_eq!(derive_severity(&receipt), AlertSeverity::Low);
+        assert_eq!(
+            derive_severity(&receipt, Some(&decision_reader())),
+            AlertSeverity::Low
+        );
     }
 
     #[test]
     fn severity_deny_secret_is_critical() {
         assert_eq!(
-            derive_severity(&deny_receipt("SecretLeakGuard")),
+            derive_severity(&deny_receipt("SecretLeakGuard"), Some(&decision_reader())),
             AlertSeverity::Critical
         );
     }
@@ -1083,7 +1082,7 @@ mod tests {
     #[test]
     fn severity_deny_egress_is_critical() {
         assert_eq!(
-            derive_severity(&deny_receipt("EgressGuard")),
+            derive_severity(&deny_receipt("EgressGuard"), Some(&decision_reader())),
             AlertSeverity::Critical
         );
     }
@@ -1091,7 +1090,10 @@ mod tests {
     #[test]
     fn severity_deny_path_is_high() {
         assert_eq!(
-            derive_severity(&deny_receipt("ForbiddenPathGuard")),
+            derive_severity(
+                &deny_receipt("ForbiddenPathGuard"),
+                Some(&decision_reader())
+            ),
             AlertSeverity::High
         );
     }
@@ -1099,35 +1101,45 @@ mod tests {
     #[test]
     fn severity_deny_generic_is_medium() {
         assert_eq!(
-            derive_severity(&deny_receipt("CustomGuard")),
+            derive_severity(&deny_receipt("CustomGuard"), Some(&decision_reader())),
             AlertSeverity::Medium
         );
     }
 
     #[test]
     fn allow_never_alerts() {
+        let trusted = decision_reader();
         let exporter = AlertingExporter::builder(AlertingConfig::default())
-            .with_trusted_kernel_keys(vec![Keypair::from_seed(&[41; 32]).public_key()])
+            .with_trusted_kernel_keys(trusted.clone())
             .build();
-        let event = SiemEvent::from_receipt(allow_receipt());
+        let event =
+            SiemEvent::from_receipt_with_trusted_kernel_keys(allow_receipt(), Some(&trusted));
         assert!(!exporter.should_alert(&event));
     }
 
     #[test]
     fn medium_deny_does_not_alert_by_default() {
+        let trusted = decision_reader();
         let exporter = AlertingExporter::builder(AlertingConfig::default())
-            .with_trusted_kernel_keys(vec![Keypair::from_seed(&[41; 32]).public_key()])
+            .with_trusted_kernel_keys(trusted.clone())
             .build();
-        let event = SiemEvent::from_receipt(deny_receipt("CustomGuard"));
+        let event = SiemEvent::from_receipt_with_trusted_kernel_keys(
+            deny_receipt("CustomGuard"),
+            Some(&trusted),
+        );
         assert!(!exporter.should_alert(&event));
     }
 
     #[test]
     fn pinned_high_deny_alerts_at_default_threshold() {
+        let trusted = decision_reader();
         let exporter = AlertingExporter::builder(AlertingConfig::default())
-            .with_trusted_kernel_keys(vec![Keypair::from_seed(&[41; 32]).public_key()])
+            .with_trusted_kernel_keys(trusted.clone())
             .build();
-        let event = SiemEvent::from_receipt(deny_receipt("ForbiddenPathGuard"));
+        let event = SiemEvent::from_receipt_with_trusted_kernel_keys(
+            deny_receipt("ForbiddenPathGuard"),
+            Some(&trusted),
+        );
         assert!(exporter.should_alert(&event));
     }
 
@@ -1138,10 +1150,14 @@ mod tests {
             exclude_guards: vec!["NoisyGuard".to_string()],
             include_guards: Vec::new(),
         };
+        let trusted = decision_reader();
         let exporter = AlertingExporter::builder(cfg)
-            .with_trusted_kernel_keys(vec![Keypair::from_seed(&[41; 32]).public_key()])
+            .with_trusted_kernel_keys(trusted.clone())
             .build();
-        let event = SiemEvent::from_receipt(deny_receipt("NoisyGuard"));
+        let event = SiemEvent::from_receipt_with_trusted_kernel_keys(
+            deny_receipt("NoisyGuard"),
+            Some(&trusted),
+        );
         assert!(!exporter.should_alert(&event));
     }
 
@@ -1152,13 +1168,96 @@ mod tests {
             exclude_guards: Vec::new(),
             include_guards: vec!["ForbiddenPathGuard".to_string()],
         };
+        let trusted = decision_reader();
         let exporter = AlertingExporter::builder(cfg)
-            .with_trusted_kernel_keys(vec![Keypair::from_seed(&[41; 32]).public_key()])
+            .with_trusted_kernel_keys(trusted.clone())
             .build();
-        let match_event = SiemEvent::from_receipt(deny_receipt("ForbiddenPathGuard"));
-        let miss_event = SiemEvent::from_receipt(deny_receipt("OtherGuard"));
+        let match_event = SiemEvent::from_receipt_with_trusted_kernel_keys(
+            deny_receipt("ForbiddenPathGuard"),
+            Some(&trusted),
+        );
+        let miss_event = SiemEvent::from_receipt_with_trusted_kernel_keys(
+            deny_receipt("OtherGuard"),
+            Some(&trusted),
+        );
         assert!(exporter.should_alert(&match_event));
         assert!(!exporter.should_alert(&miss_event));
+    }
+
+    #[test]
+    fn rotation_during_dispatch_stops_remaining_routes_and_retry() {
+        use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+        use chio_kernel::receipt_store::{ReceiptTrustController, TrustedKernelKeys};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::task::{Context, Poll, Waker};
+
+        struct Route {
+            calls: Arc<AtomicUsize>,
+            withdraw: Option<ReceiptTrustController>,
+        }
+
+        impl AlertBackend for Route {
+            fn name(&self) -> &str {
+                "local route"
+            }
+
+            fn dispatch<'a>(
+                &'a self,
+                _: &'a Alert,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<(), ExportError>> + Send + 'a>,
+            > {
+                Box::pin(async move {
+                    self.calls.fetch_add(1, Ordering::SeqCst);
+                    if let Some(controller) = &self.withdraw {
+                        controller.withdraw().unwrap();
+                    }
+                    Ok(())
+                })
+            }
+        }
+
+        let pin = Keypair::from_seed(&[41; 32]).public_key();
+        let enrolled =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, pin.clone())]).unwrap();
+        let (controller, source) =
+            ReceiptTrustController::new(TrustedKernelKeys::new([pin], &enrolled).unwrap());
+        let first = Arc::new(AtomicUsize::new(0));
+        let second = Arc::new(AtomicUsize::new(0));
+        let exporter = AlertingExporter::builder(AlertingConfig::default())
+            .with_trusted_kernel_keys(source.clone())
+            .with_backend(Box::new(Route {
+                calls: first.clone(),
+                withdraw: Some(controller),
+            }))
+            .with_backend(Box::new(Route {
+                calls: second.clone(),
+                withdraw: None,
+            }))
+            .build();
+        let event = SiemEvent::from_receipt_with_trusted_kernel_keys(
+            deny_receipt("SecretLeakGuard"),
+            Some(&source),
+        );
+        let events = [event];
+        assert!(events[0].authoritative);
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(matches!(
+            exporter.export_batch(&events).as_mut().poll(&mut cx),
+            Poll::Ready(Err(ExportError::HttpError(_)))
+        ));
+        assert_eq!(first.load(Ordering::SeqCst), 1);
+        assert_eq!(second.load(Ordering::SeqCst), 0);
+        // An old event still carries positive annotations. Neither those
+        // flags nor the cached selection can page again after withdrawal.
+        assert!(events[0].authoritative);
+        assert!(!events[0].verification().authoritative);
+        assert!(matches!(
+            exporter.export_batch(&events).as_mut().poll(&mut cx),
+            Poll::Ready(Ok(1))
+        ));
+        assert_eq!(first.load(Ordering::SeqCst), 1);
+        assert_eq!(second.load(Ordering::SeqCst), 0);
     }
 
     #[test]

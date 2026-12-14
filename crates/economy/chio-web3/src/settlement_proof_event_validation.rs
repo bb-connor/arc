@@ -72,7 +72,7 @@ pub(super) fn validate_identity_registry_operator_snapshot(
             "public settlement identity registry operator snapshot address mismatch".to_string(),
         ));
     }
-    if !hashes_match(&snapshot.operator_key_hash, &chain_anchor.operator_key_hash)? {
+    if !operator_key_matches(&snapshot.operator_key_hash, &chain_anchor.operator_key_id) {
         return Err(Web3ContractError::InvalidSettlement(
             "public settlement identity registry operator snapshot key mismatch".to_string(),
         ));

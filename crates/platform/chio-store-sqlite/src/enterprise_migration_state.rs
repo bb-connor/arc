@@ -1,8 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::path::{Component, Path, PathBuf};
 
-use chio_core::{canonical_json_bytes, sha256, Keypair, PublicKey, Signature};
 use chio_security_types::ports::{Digest32, PortError, PortResult, RecordId};
 use chio_security_types::{
     EnterpriseMigrationControl, EnterpriseMigrationHead, EnterpriseMigrationKey,
@@ -17,6 +16,12 @@ use rusqlite::{
 use thiserror::Error;
 
 use crate::store_connection::{StoreConnection, StoreGuard};
+
+mod operator;
+pub use operator::{
+    enterprise_migration_transition_digest, sign_enterprise_migration_transition,
+    SqliteEnterpriseMigrationOpenPolicy,
+};
 
 const TABLE_NAME: &str = "enterprise_migration_transitions";
 const NO_UPDATE_TRIGGER_NAME: &str = "enterprise_migration_transitions_no_update";
@@ -102,39 +107,6 @@ pub enum SqliteEnterpriseMigrationStateStoreError {
     Database(#[from] rusqlite::Error),
 }
 
-/// Trust and anti-rollback inputs kept outside the database being opened.
-#[derive(Clone)]
-pub struct SqliteEnterpriseMigrationOpenPolicy {
-    trusted_signers: BTreeMap<String, PublicKey>,
-    heads: BTreeMap<EnterpriseMigrationKey, EnterpriseMigrationHead>,
-}
-
-impl SqliteEnterpriseMigrationOpenPolicy {
-    pub fn new(
-        trusted_signers: Vec<PublicKey>,
-        heads: Vec<EnterpriseMigrationHead>,
-    ) -> Result<Self, SqliteEnterpriseMigrationStateStoreError> {
-        let mut trusted = BTreeMap::new();
-        for signer in trusted_signers {
-            trusted.insert(signer.to_hex(), signer);
-        }
-        if trusted.is_empty() {
-            return Err(SqliteEnterpriseMigrationStateStoreError::MissingTrustedSigner);
-        }
-        let mut anchors = BTreeMap::new();
-        for head in heads {
-            if !head.is_valid() || anchors.contains_key(&head.key) {
-                return Err(SqliteEnterpriseMigrationStateStoreError::InvalidOpenPolicy);
-            }
-            anchors.insert(head.key.clone(), head);
-        }
-        Ok(Self {
-            trusted_signers: trusted,
-            heads: anchors,
-        })
-    }
-}
-
 #[cfg(unix)]
 #[derive(Clone, Copy)]
 struct DatabaseFileIdentity {
@@ -153,8 +125,7 @@ pub struct SqliteEnterpriseMigrationStateStore {
     path: PathBuf,
     identity_file: File,
     identity: DatabaseFileIdentity,
-    trusted_signers: BTreeMap<String, PublicKey>,
-    heads: BTreeMap<EnterpriseMigrationKey, EnterpriseMigrationHead>,
+    policy: SqliteEnterpriseMigrationOpenPolicy,
 }
 
 impl SqliteEnterpriseMigrationStateStore {
@@ -211,8 +182,7 @@ impl SqliteEnterpriseMigrationStateStore {
             path,
             identity_file,
             identity,
-            trusted_signers: policy.trusted_signers,
-            heads: policy.heads,
+            policy,
         };
         store.verify_file_identity()?;
         {
@@ -221,7 +191,7 @@ impl SqliteEnterpriseMigrationStateStore {
                 .lock()
                 .map_err(|_| SqliteEnterpriseMigrationStateStoreError::Integrity)?;
             verify_schema(&connection)?;
-            verify_all_registrations(&connection, &store.trusted_signers, &store.heads)
+            verify_all_registrations(&connection, &store.policy)
                 .map_err(|_| SqliteEnterpriseMigrationStateStoreError::Integrity)?;
         }
         store.verify_file_identity()?;
@@ -247,105 +217,49 @@ impl SqliteEnterpriseMigrationStateStore {
 
     #[must_use]
     pub fn head(&self, key: &EnterpriseMigrationKey) -> Option<&EnterpriseMigrationHead> {
-        self.heads.get(key)
+        self.policy.heads.get(key)
     }
 }
 
 /// Signing-wrapper schema id of an enterprise migration transition.
 pub const ENTERPRISE_MIGRATION_TRANSITION_SCHEMA: &str = "chio.enterprise-migration-transition.v1";
 
-/// Sign a typed transition body with its declared signer.
-pub fn sign_enterprise_migration_transition(
-    body: EnterpriseMigrationTransitionBody,
-    signer: &Keypair,
-) -> Result<EnterpriseMigrationTransition, SqliteEnterpriseMigrationStateStoreError> {
-    body.validate_shape()
-        .map_err(|_| SqliteEnterpriseMigrationStateStoreError::Cryptography)?;
-    if body.signer_public_key != signer.public_key().to_hex() {
-        return Err(SqliteEnterpriseMigrationStateStoreError::Cryptography);
-    }
-    let signature = chio_core::CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| {
-            signer.sign_wrapped(ENTERPRISE_MIGRATION_TRANSITION_SCHEMA, &canonical)
-        })
-        .map_err(|_| SqliteEnterpriseMigrationStateStoreError::Cryptography)?;
-    let transition = EnterpriseMigrationTransition {
-        body,
-        signature: signature.to_hex(),
-    };
-    transition
-        .validate_shape()
-        .map_err(|_| SqliteEnterpriseMigrationStateStoreError::Cryptography)?;
-    Ok(transition)
-}
-
-pub fn enterprise_migration_transition_digest(
-    transition: &EnterpriseMigrationTransition,
-) -> Result<Digest32, SqliteEnterpriseMigrationStateStoreError> {
-    transition
-        .validate_shape()
-        .map_err(|_| SqliteEnterpriseMigrationStateStoreError::Cryptography)?;
-    let public_key = PublicKey::from_hex(&transition.body.signer_public_key)
-        .map_err(|_| SqliteEnterpriseMigrationStateStoreError::Cryptography)?;
-    let signature = Signature::from_hex(&transition.signature)
-        .map_err(|_| SqliteEnterpriseMigrationStateStoreError::Cryptography)?;
-    if public_key.to_hex() != transition.body.signer_public_key
-        || signature.to_hex() != transition.signature
-    {
-        return Err(SqliteEnterpriseMigrationStateStoreError::Cryptography);
-    }
-    if chio_core::crypto::verify_wrapped(
-        &public_key,
-        ENTERPRISE_MIGRATION_TRANSITION_SCHEMA,
-        &transition.body,
-        &signature,
-    )
-    .is_err()
-    {
-        return Err(SqliteEnterpriseMigrationStateStoreError::Cryptography);
-    }
-    let canonical = canonical_json_bytes(transition)
-        .map_err(|_| SqliteEnterpriseMigrationStateStoreError::Cryptography)?;
-    Ok(Digest32::new(*sha256(&canonical).as_bytes()))
-}
-
 impl EnterpriseMigrationStateStore for SqliteEnterpriseMigrationStateStore {
     fn register(
         &self,
         transition: &EnterpriseMigrationTransition,
     ) -> PortResult<EnterpriseMigrationRegisterOutcome> {
-        let validated = validate_transition(transition, &self.trusted_signers)?;
+        let digest = enterprise_migration_transition_digest(transition, &self.policy)
+            .map_err(|_| PortError::invalid_data())?;
         let mut connection = self.connection()?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| PortError::unavailable())?;
         verify_schema(&transaction).map_err(|_| PortError::integrity_failure())?;
-        let existing = load_verified_state(
-            &transaction,
-            &transition.body.key,
-            &self.trusted_signers,
-            self.heads.get(&transition.body.key),
-        )?;
-        if let Some(existing) = existing {
+        if let Some(existing) =
+            load_verified_transition(&transaction, &transition.body.key, &self.policy)?
+        {
             transaction.commit().map_err(|_| PortError::unavailable())?;
             self.verify_file_identity()
                 .map_err(|_| PortError::integrity_failure())?;
-            if existing.transition_digest == validated.digest {
+            let existing = existing.into_state();
+            if existing.transition_digest == digest {
                 return Ok(EnterpriseMigrationRegisterOutcome::Existing(existing));
             }
             return Ok(EnterpriseMigrationRegisterOutcome::Conflict(existing));
         }
-        insert_transition(&transaction, transition, validated.digest)?;
-        let registered = load_verified_state(
-            &transaction,
-            &transition.body.key,
-            &self.trusted_signers,
-            self.heads.get(&transition.body.key),
-        )?
-        .ok_or_else(PortError::integrity_failure)?;
+        insert_transition(&transaction, transition, digest)?;
+        let stored = load_verified_transition(&transaction, &transition.body.key, &self.policy)?
+            .ok_or_else(PortError::integrity_failure)?;
+        // A retry may have a different signature. A new insert must preserve
+        // the exact submitted record, including its signature, before commit.
+        stored.require_exact_insert(transition, digest)?;
+        self.verify_file_identity()
+            .map_err(|_| PortError::integrity_failure())?;
         transaction.commit().map_err(|_| PortError::unavailable())?;
         self.verify_file_identity()
             .map_err(|_| PortError::integrity_failure())?;
+        let registered = stored.into_state();
         Ok(EnterpriseMigrationRegisterOutcome::Registered(registered))
     }
 
@@ -354,29 +268,13 @@ impl EnterpriseMigrationStateStore for SqliteEnterpriseMigrationStateStore {
             return Err(PortError::invalid_data());
         }
         let connection = self.connection()?;
-        let state =
-            load_verified_state(&connection, key, &self.trusted_signers, self.heads.get(key))?;
+        let state = load_verified_transition(&connection, key, &self.policy)?
+            .map(VerifiedTransition::into_state);
         drop(connection);
         self.verify_file_identity()
             .map_err(|_| PortError::integrity_failure())?;
         Ok(state)
     }
-}
-
-struct ValidatedTransition {
-    digest: Digest32,
-}
-
-fn validate_transition(
-    transition: &EnterpriseMigrationTransition,
-    trusted_signers: &BTreeMap<String, PublicKey>,
-) -> PortResult<ValidatedTransition> {
-    if !trusted_signers.contains_key(&transition.body.signer_public_key) {
-        return Err(PortError::invalid_data());
-    }
-    let digest = enterprise_migration_transition_digest(transition)
-        .map_err(|_| PortError::invalid_data())?;
-    Ok(ValidatedTransition { digest })
 }
 
 fn insert_transition(
@@ -432,12 +330,12 @@ fn insert_transition(
     Ok(())
 }
 
-fn load_verified_state(
+fn load_verified_transition(
     connection: &Connection,
     key: &EnterpriseMigrationKey,
-    trusted_signers: &BTreeMap<String, PublicKey>,
-    head: Option<&EnterpriseMigrationHead>,
-) -> PortResult<Option<EnterpriseMigrationState>> {
+    policy: &SqliteEnterpriseMigrationOpenPolicy,
+) -> PortResult<Option<VerifiedTransition>> {
+    let head = policy.heads.get(key);
     let Some(row) = load_registration_row(connection, key)? else {
         if head.is_some() {
             return Err(PortError::integrity_failure());
@@ -446,31 +344,47 @@ fn load_verified_state(
     };
     let stored_digest = row.transition_digest;
     let transition = row.transition(key.clone())?;
-    let validated = validate_transition(&transition, trusted_signers)
+    let digest = enterprise_migration_transition_digest(&transition, policy)
         .map_err(|_| PortError::integrity_failure())?;
-    if validated.digest != stored_digest {
+    if digest != stored_digest || head.is_some_and(|head| head.transition_digest != digest) {
         return Err(PortError::integrity_failure());
     }
-    if head.is_some_and(|head| head.transition_digest != validated.digest) {
-        return Err(PortError::integrity_failure());
-    }
-    Ok(Some(state_from_transition(&transition, validated.digest)))
+    Ok(Some(VerifiedTransition { transition, digest }))
 }
 
-fn state_from_transition(
-    transition: &EnterpriseMigrationTransition,
-    transition_digest: Digest32,
-) -> EnterpriseMigrationState {
-    EnterpriseMigrationState {
-        schema_version: transition.body.schema_version,
-        key: transition.body.key.clone(),
-        transition_digest,
-        posture_digest: transition.body.posture_digest,
-        evidence_digest: transition.body.evidence_digest,
-        authorization_digest: transition.body.authorization_digest,
-        intent_digest: transition.body.intent_digest,
-        registered_at_unix_ms: transition.body.trusted_at_unix_ms,
-        signer_public_key: transition.body.signer_public_key.clone(),
+struct VerifiedTransition {
+    transition: EnterpriseMigrationTransition,
+    digest: Digest32,
+}
+
+impl VerifiedTransition {
+    fn require_exact_insert(
+        &self,
+        submitted: &EnterpriseMigrationTransition,
+        digest: Digest32,
+    ) -> PortResult<()> {
+        if self.digest != digest
+            || self.transition.body != submitted.body
+            || self.transition.signature != submitted.signature
+        {
+            return Err(PortError::integrity_failure());
+        }
+        Ok(())
+    }
+
+    fn into_state(self) -> EnterpriseMigrationState {
+        let body = self.transition.body;
+        EnterpriseMigrationState {
+            schema_version: body.schema_version,
+            key: body.key,
+            transition_digest: self.digest,
+            posture_digest: body.posture_digest,
+            evidence_digest: body.evidence_digest,
+            authorization_digest: body.authorization_digest,
+            intent_digest: body.intent_digest,
+            registered_at_unix_ms: body.trusted_at_unix_ms,
+            signer_public_key: body.signer_public_key,
+        }
     }
 }
 
@@ -584,8 +498,7 @@ fn load_registration_row(
 
 fn verify_all_registrations(
     connection: &Connection,
-    trusted_signers: &BTreeMap<String, PublicKey>,
-    heads: &BTreeMap<EnterpriseMigrationKey, EnterpriseMigrationHead>,
+    policy: &SqliteEnterpriseMigrationOpenPolicy,
 ) -> PortResult<()> {
     let mut statement = connection
         .prepare(
@@ -620,11 +533,11 @@ fn verify_all_registrations(
         keys.insert(key);
     }
     drop(statement);
-    for key in heads.keys() {
+    for key in policy.heads.keys() {
         keys.insert(key.clone());
     }
     for key in keys {
-        load_verified_state(connection, &key, trusted_signers, heads.get(&key))?;
+        load_verified_transition(connection, &key, policy)?;
     }
     Ok(())
 }

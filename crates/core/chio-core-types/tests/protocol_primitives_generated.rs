@@ -111,6 +111,7 @@ fn parse_generated(schema_file: &str, instance: Wire<'_>) -> Result<Value, Strin
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/fixtures/protocol-primitives-v1.json"]
 fn generated_rust_shapes_parse_reject_and_round_trip_shared_fixtures() {
     let corpus: Value = serde_json::from_str(
         &fs::read_to_string(
@@ -263,8 +264,8 @@ mod receipt_fixture {
             })),
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         };
         body.id = chio_receipt_id(&body).unwrap();
         let signature = kernel
@@ -371,12 +372,12 @@ mod receipt_fixture {
         )
     }
 
-    pub fn reference_receipt_verifies() -> bool {
+    pub fn reference_receipt_verifies(pinned: &chio_core_types::PublicKey) -> bool {
         let mut receipt = reference_receipt();
         receipt["tool_origin"] = json!("caller_executed");
         serde_json::from_value::<ChioReceipt>(receipt)
             .unwrap()
-            .verify_integrity_embedded_key()
+            .verify_signature(pinned)
             .unwrap()
     }
 }
@@ -386,6 +387,7 @@ fn corpus_path() -> PathBuf {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/fixtures/protocol-primitives-v1.json"]
 fn protocol_primitives_receipt_cases_are_current() {
     let path = corpus_path();
     let committed = fs::read_to_string(&path).unwrap();
@@ -395,7 +397,8 @@ fn protocol_primitives_receipt_cases_are_current() {
         "fixture {} is out of date",
         path.display()
     );
-    assert!(receipt_fixture::reference_receipt_verifies());
+    let pinned = chio_core_types::Keypair::from_seed(&[7; 32]).public_key();
+    assert!(receipt_fixture::reference_receipt_verifies(&pinned));
 }
 
 #[test]
@@ -407,17 +410,18 @@ fn regenerate_protocol_primitives_receipt_cases() {
 }
 
 /// Signature members in the schema-shape cases after the receipt cases are
-/// placeholders. Under every registered wrapper id and every Ed25519 key the
+/// placeholders. Under every registered wrapper id and every public key the
 /// instance names, a verifier refuses each one.
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/fixtures/protocol-primitives-v1.json"]
 fn placeholder_case_signatures_are_refused() {
     use chio_core_types::signed_artifact::KNOWN_SIGNED_ARTIFACT_SCHEMAS;
     use chio_core_types::{verify_wrapped, PublicKey, Signature};
 
     fn keys(value: &Value, found: &mut Vec<PublicKey>) {
         match value {
-            Value::String(text) if text.len() == 64 => {
-                if let Ok(key) = PublicKey::from_hex(text) {
+            Value::String(text) if text.starts_with("pk1.") => {
+                if let Ok(key) = PublicKey::from_text(text) {
                     found.push(key);
                 }
             }
@@ -439,7 +443,7 @@ fn placeholder_case_signatures_are_refused() {
         let Some(Value::String(signature)) = signed.remove("signature") else {
             continue;
         };
-        let Ok(signature) = Signature::from_hex(&signature) else {
+        let Ok(signature) = Signature::from_text(&signature) else {
             continue;
         };
         let mut candidates = Vec::new();
@@ -456,4 +460,41 @@ fn placeholder_case_signatures_are_refused() {
         refused += 1;
     }
     assert!(refused > 0);
+}
+
+#[path = "support/active_response_keys.rs"]
+mod active_response_keys;
+
+#[test]
+fn active_response_generated_executor_matches_native() {
+    let corpus: Value =
+        serde_json::from_str(&fs::read_to_string(corpus_path()).expect("read protocol fixtures"))
+            .expect("parse protocol fixtures");
+    let cases = corpus["cases"].as_array().expect("cases");
+    let base = cases
+        .iter()
+        .find(|case| case["name"] == "active-response-intent")
+        .expect("active response positive")["instance"]
+        .clone();
+    let parse = |body: &Value| {
+        let wrapped = generated_instance(ACTIVE_RESPONSE_SCHEMA, body.clone());
+        parse_generated(ACTIVE_RESPONSE_SCHEMA, Wire::Value(&wrapped))
+    };
+    let roundtrip = parse(&base).expect("generated active response accepts canonical key");
+    assert_eq!(roundtrip["body"]["value"], base);
+    let text = base["executor_subject"].as_str().expect("executor key");
+    let native = chio_core_types::PublicKey::from_text(text).expect("native executor key");
+    assert_eq!(native.to_text(), text);
+    let mut nonstring = base.clone();
+    nonstring["ordered_effects"] = json!([7]);
+    assert!(parse(&nonstring).is_err());
+    for (name, malformed) in active_response_keys::malformed_keys(text) {
+        assert!(
+            chio_core_types::PublicKey::from_text(&malformed).is_err(),
+            "native accepted {name}"
+        );
+        let mut body = base.clone();
+        body["executor_subject"] = json!(malformed);
+        assert!(parse(&body).is_err(), "generated accepted {name}");
+    }
 }

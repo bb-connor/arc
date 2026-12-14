@@ -1,13 +1,189 @@
 //! Governed-admission validators for `ChioKernel`.
 //!
 //! Keeps approval tokens, runtime-attestation requirements, metered billing,
-//! call-chain proof validation, autonomy bond validation, and governed
+//! call-chain context validation, autonomy bond validation, and governed
 //! transaction receipt evidence out of the capability and budget validation
 //! module.
 
 use chio_appraisal::VerifiedRuntimeAttestationRecord;
 
 use super::*;
+use crate::kernel::key_resolver::KernelKeyResolver;
+use crate::runtime::ApprovalArtifactEvidence;
+use chio_core::canonical::CanonicalBytes;
+use chio_core_types::crypto::{ensure_schema_role, AuthorityRole, KeyId, RoleKeyResolver};
+use chio_credit::{CREDIT_BOND_ARTIFACT_SCHEMA, CREDIT_BOND_REPORT_SCHEMA};
+
+type VerifiedDispatchApproval = (String, KeyId, KernelKeyResolver);
+
+// Retain only the selected verification key and its role. Neither a signer
+// nor the rest of the snapshot is needed to authenticate this evidence.
+#[derive(Debug, Clone)]
+pub(super) struct VerifiedApprovalAuthority {
+    pin: KeyId,
+    keys: KernelKeyResolver,
+}
+
+#[derive(Clone)]
+pub(super) struct AdmittedApprovalProof {
+    authority: VerifiedApprovalAuthority,
+    // The threshold variant retains its signed evidence in the reservation.
+    singular: Option<Arc<GovernedApprovalToken>>,
+    original_call: Arc<CanonicalBytes>,
+}
+
+impl std::fmt::Debug for AdmittedApprovalProof {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AdmittedApprovalProof")
+            .field("pin", &self.authority.pin)
+            .finish_non_exhaustive()
+    }
+}
+
+fn has_approval_artifacts(request: &ToolCallRequest) -> bool {
+    request.approval_token.is_some()
+        || !request.approval_tokens.is_empty()
+        || request.threshold_approval_proposal.is_some()
+}
+
+fn approval_mismatch() -> KernelError {
+    KernelError::GovernedTransactionDenied(
+        "approval evidence does not match the admitted tool request".into(),
+    )
+}
+
+// An equality guard within this admission. Preserve the existing separation
+// between the call and its per-attempt credentials without adding a wire ID.
+fn original_call(request: &ToolCallRequest) -> Result<CanonicalBytes, KernelError> {
+    CanonicalBytes::from_serializable(&request.attempt_identity())
+        .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))
+}
+
+impl VerifiedApprovalReservation {
+    /// The durable row is not a signing authority. Authenticate its physical
+    /// proposal with the pin from the same admission before comparing bodies.
+    pub(super) fn require_parked_approval(
+        &self,
+        stored: &chio_core::capability::governance::ThresholdApprovalProposal,
+        requirement: &chio_core::capability::threshold_approval::ThresholdApprovalRequirement,
+    ) -> Result<(), KernelError> {
+        let replay = self
+            .threshold_replay
+            .as_ref()
+            .ok_or_else(approval_mismatch)?;
+        let VerifiedApprovalAuthority { pin, keys } = &self.proof.authority;
+        if self.proof.singular.is_some()
+            || !stored
+                .verify_signature(pin, keys)
+                .map_err(|_| approval_mismatch())?
+            || stored.body() != replay.proposal().body()
+            || requirement != replay.requirement()
+        {
+            return Err(approval_mismatch());
+        }
+        Ok(())
+    }
+}
+
+impl ValidatedGovernedAdmission {
+    /// Every governed call must carry its original validation through receipt
+    /// creation. Only an ungoverned request can lack that validation entirely.
+    pub(crate) fn receipt_approval_evidence<'a>(
+        validated: Option<&'a Self>,
+        request: &'a ToolCallRequest,
+    ) -> Result<Option<ApprovalArtifactEvidence<'a>>, KernelError> {
+        match validated {
+            Some(original) if request.governed_intent.is_some() => {
+                original.approval_evidence(request)
+            }
+            None if request.governed_intent.is_none() && !has_approval_artifacts(request) => {
+                Ok(None)
+            }
+            _ => Err(approval_mismatch()),
+        }
+    }
+
+    /// Borrow verification material only for the call that earned it. This
+    /// checks identity without renewing approval or authorizing another use.
+    pub(crate) fn approval_evidence<'a>(
+        &'a self,
+        request: &'a ToolCallRequest,
+    ) -> Result<Option<ApprovalArtifactEvidence<'a>>, KernelError> {
+        let Some(reservation) = &self.approval_reservation else {
+            if self.verified_payee_binding.is_some() || has_approval_artifacts(request) {
+                return Err(approval_mismatch());
+            }
+            return Ok(None);
+        };
+        let proof = &reservation.proof;
+        if proof.original_call.as_ref() != &original_call(request)? {
+            return Err(approval_mismatch());
+        }
+        let VerifiedApprovalAuthority { pin, keys } = &proof.authority;
+        let evidence = match (&proof.singular, &reservation.threshold_replay) {
+            (Some(_), None) => ApprovalArtifactEvidence::Singular {
+                expected_approver: pin,
+                keys,
+            },
+            (None, Some(retained)) => ApprovalArtifactEvidence::Threshold {
+                retained,
+                expected_policy_authority: pin,
+                keys,
+            },
+            _ => return Err(approval_mismatch()),
+        };
+        let digest = request
+            .approval_artifact_digest(Some(&evidence))
+            .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?
+            .ok_or_else(approval_mismatch)?;
+        if digest != reservation.approval_set_hash {
+            return Err(approval_mismatch());
+        }
+        // The retained token was authenticated at admission. Compare its body
+        // only after checking the submitted signature under that exact pin.
+        if let Some(original) = &proof.singular {
+            let submitted = request
+                .approval_token
+                .as_ref()
+                .ok_or_else(approval_mismatch)?;
+            if original.body() != submitted.body() || digest != reservation.threshold_proposal_hash
+            {
+                return Err(approval_mismatch());
+            }
+        } else if let Some(replay) = &reservation.threshold_replay {
+            if replay.verified_set().threshold_proposal_hash()
+                != reservation.threshold_proposal_hash
+            {
+                return Err(approval_mismatch());
+            }
+        }
+        if let Some(payee) = &self.verified_payee_binding {
+            let intent = request
+                .governed_intent
+                .as_ref()
+                .ok_or_else(approval_mismatch)?;
+            let commerce = intent.commerce.as_ref().ok_or_else(approval_mismatch)?;
+            if payee.pre_action_authority_digest() != digest
+                || payee.beneficiary_id() != commerce.seller
+                || Some(payee.settlement_destination_ref())
+                    != commerce.settlement_destination_ref.as_deref()
+                || payee.economic_intent_digest()
+                    != intent.binding_hash().map_err(|error| {
+                        KernelError::GovernedTransactionDenied(error.to_string())
+                    })?
+            {
+                return Err(approval_mismatch());
+            }
+        }
+        Ok(Some(evidence))
+    }
+}
+
+pub(super) enum ThresholdRequirementSource<'a> {
+    Live,
+    Pending(&'a crate::admission_operation::AdmissionOperationV1),
+}
 
 #[path = "governed_validation/tool_approval.rs"]
 mod tool_approval;
@@ -15,6 +191,26 @@ mod tool_approval;
 mod verified_outcome;
 
 use verified_outcome::validate_verified_outcome_request;
+
+// Check presence before any optional intent or call-chain handling. A null or
+// malformed value still presents a retired proof and must never mean absence.
+fn reject_retired_call_chain_proofs(request: &ToolCallRequest) -> Result<(), KernelError> {
+    if request
+        .governed_intent
+        .as_ref()
+        .and_then(|intent| intent.context.as_ref())
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|context| {
+            context.contains_key("callChainContinuation")
+                || context.contains_key("callChainUpstreamProof")
+        })
+    {
+        return Err(KernelError::GovernedTransactionDenied(
+            "retired governed call_chain proof is not accepted".to_string(),
+        ));
+    }
+    Ok(())
+}
 
 impl ChioKernel {
     fn validate_bound_tool_invocation(
@@ -138,7 +334,7 @@ impl ChioKernel {
             || plan.operator_capability_id != cap.id
             || plan.operator_capability_hash != capability_hash
             || plan.operator_capability_expires_at != cap.expires_at
-            || plan.executor_subject != cap.subject
+            || plan.executor_subject.id() != cap.subject
             || now >= plan.expires_at
         {
             return Err(KernelError::GovernedTransactionDenied(
@@ -277,95 +473,35 @@ impl ChioKernel {
 
     fn verify_governed_approval_signature(
         &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
         approval_token: &GovernedApprovalToken,
-    ) -> Result<(), String> {
-        // The approver is pinned by membership in governed_approvers before the integrity check.
-        for pk in &self.governed_approvers {
-            if *pk == approval_token.approver {
-                return match approval_token.verify_integrity_embedded_key() {
-                    Ok(true) => Ok(()),
-                    Ok(false) => Err("signature did not verify".to_string()),
-                    Err(error) => Err(error.to_string()),
-                };
-            }
+    ) -> Result<(KeyId, KernelKeyResolver), String> {
+        // Only the operator's tenant roster authorizes an ordinary vote.
+        // The request snapshot can veto a conflicting pin, never add one.
+        let key = self
+            .governed_approvers
+            .iter()
+            .find(|key| key.id() == approval_token.approver)
+            .ok_or_else(|| "approval signer is not in configured roster".to_owned())?;
+        let pin = key.id();
+        if AuthorityRole::ALL.into_iter().any(|role| {
+            snapshot.resolve(role, &pin).is_some_and(|existing| {
+                role != AuthorityRole::Subject
+                    || existing.id() != pin
+                    || existing.as_bytes() != key.as_bytes()
+            })
+        }) {
+            return Err("approval signer conflicts with the original role selection".to_owned());
         }
-
-        Err("approval signer is not in configured roster".to_string())
-    }
-
-    /// Verify a continuation token's parent anchor against the session anchor
-    /// block signed into the persisted parent receipt. The caller has already
-    /// verified the receipt signature and, when present, its artifact hash.
-    /// Only this kernel's receipt-signing key is trusted to sign the parent;
-    /// capability-authority keys and the receipt's embedded key are not.
-    fn verify_persisted_parent_session_anchor(
-        &self,
-        parent: Option<&LocalReceiptArtifact>,
-        parent_receipt_hash: Option<&str>,
-        token_anchor: &chio_core::session::SessionAnchorReference,
-    ) -> Result<(), KernelError> {
-        let denied = |reason: &str| {
-            KernelError::GovernedTransactionDenied(format!(
-                "governed call_chain continuation {reason}"
-            ))
-        };
-        if parent_receipt_hash.is_none() {
-            return Err(denied(
-                "token parent_receipt_hash is required for a persisted parent",
-            ));
-        }
-        let Some(LocalReceiptArtifact::Tool(parent)) = parent else {
-            return Err(denied("parent receipt carries no session anchor"));
-        };
-        if parent.kernel_key != self.receipt_signing_public_key()? {
-            return Err(denied("parent receipt signer is not trusted"));
-        }
-        if parent.decision != Some(Decision::Allow)
-            || parent.receipt_kind != chio_core::receipt::kinds::ReceiptKind::MediatedDecision
-            || parent.boundary_class != chio_core::receipt::kinds::BoundaryClass::Prevent
+        let keys = KernelKeyResolver::pinned([(AuthorityRole::Subject, key.clone())])
+            .map_err(|error| error.to_string())?;
+        if !approval_token
+            .verify_signature(&pin, &keys)
+            .map_err(|error| error.to_string())?
         {
-            return Err(denied("parent receipt is not an allowed decision"));
+            return Err("signature did not verify".to_owned());
         }
-        let block = chio_core::receipt::metadata::ReceiptSessionAnchorV1::from_receipt_metadata(
-            parent.metadata.as_ref(),
-        )
-        .map_err(|_| denied("parent session anchor block is malformed"))?
-        .ok_or_else(|| denied("parent receipt carries no session anchor"))?;
-        let binds = block
-            .binds(token_anchor)
-            .map_err(|_| denied("token session anchor does not match the parent receipt"))?;
-        if !binds {
-            return Err(denied(
-                "token session anchor does not match the parent receipt",
-            ));
-        }
-        Ok(())
-    }
-
-    fn trusted_governance_authorities(&self) -> Vec<chio_core::PublicKey> {
-        let kernel_pk = self.config.keypair.public_key();
-        let mut trusted = self.config.ca_public_keys.clone();
-        for authority_pk in self.capability_authority.trusted_public_keys() {
-            if !trusted.contains(&authority_pk) {
-                trusted.push(authority_pk);
-            }
-        }
-        if !trusted.contains(&kernel_pk) {
-            trusted.push(kernel_pk);
-        }
-        trusted
-    }
-
-    /// An unreadable proposal signer is an error.
-    pub(super) fn trusted_threshold_proposal_authorities(
-        &self,
-    ) -> Result<Vec<chio_core::PublicKey>, KernelError> {
-        let mut trusted = self.trusted_governance_authorities();
-        let signing_key = self.threshold_proposal_signing_key()?;
-        if !trusted.contains(&signing_key) {
-            trusted.push(signing_key);
-        }
-        Ok(trusted)
+        Ok((pin, keys))
     }
 
     fn verify_governed_runtime_attestation(
@@ -429,12 +565,13 @@ impl ChioKernel {
 
     fn validate_governed_approval_token_pure(
         &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         intent_hash: &str,
         approval_token: &GovernedApprovalToken,
         now: u64,
-    ) -> Result<(), KernelError> {
+    ) -> Result<(KeyId, KernelKeyResolver), KernelError> {
         Self::validate_bound_tool_invocation(request, cap)?;
         self.validate_tool_approval_context(request, cap)?;
         let token_lifetime = approval_token
@@ -473,7 +610,8 @@ impl ChioKernel {
             ));
         }
 
-        self.verify_governed_approval_signature(approval_token)
+        let pin = self
+            .verify_governed_approval_signature(snapshot, approval_token)
             .map_err(|reason| {
                 KernelError::GovernedTransactionDenied(format!(
                     "approval token verification failed: {reason}"
@@ -488,15 +626,17 @@ impl ChioKernel {
             return Err(KernelError::GovernedApprovalLifetimeExceeded);
         }
 
-        Ok(())
+        Ok(pin)
     }
 
     pub(crate) fn validate_governed_approval_for_dispatch_non_consuming(
         &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         now: u64,
-    ) -> Result<Option<String>, KernelError> {
+    ) -> Result<Option<VerifiedDispatchApproval>, KernelError> {
+        reject_retired_call_chain_proofs(request)?;
         let Some(approval_token) = request.approval_token.as_ref() else {
             return Ok(None);
         };
@@ -510,14 +650,15 @@ impl ChioKernel {
                 "failed to hash governed transaction intent: {error}"
             ))
         })?;
-        self.validate_governed_approval_token_pure(
+        let (pin, keys) = self.validate_governed_approval_token_pure(
+            snapshot,
             request,
             cap,
             &intent_hash,
             approval_token,
             now,
         )?;
-        Ok(Some(intent_hash))
+        Ok(Some((intent_hash, pin, keys)))
     }
 
     #[cfg(test)]
@@ -525,8 +666,10 @@ impl ChioKernel {
         &self,
         request: &ToolCallRequest,
     ) -> Result<(), KernelError> {
-        let intent_hash = self
+        let snapshot = self.authority_snapshot();
+        let (intent_hash, _, _) = self
             .validate_governed_approval_for_dispatch_non_consuming(
+                &snapshot,
                 request,
                 &request.capability,
                 current_unix_timestamp(),
@@ -569,16 +712,37 @@ impl ChioKernel {
 
     pub(crate) fn validate_threshold_approval_set(
         &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         intent_hash: &str,
         now: u64,
+    ) -> Result<VerifiedThresholdApprovalSet, KernelError> {
+        self.validate_governed_threshold_set(
+            snapshot,
+            request,
+            cap,
+            intent_hash,
+            now,
+            ThresholdRequirementSource::Live,
+        )
+    }
+
+    pub(super) fn validate_governed_threshold_set(
+        &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
+        request: &ToolCallRequest,
+        cap: &CapabilityToken,
+        intent_hash: &str,
+        now: u64,
+        source: ThresholdRequirementSource<'_>,
     ) -> Result<VerifiedThresholdApprovalSet, KernelError> {
         use crate::threshold_approval::{
             authorization_capability_hash, verify_threshold_approval_set_with_requirement,
             ThresholdApprovalVerificationInput,
         };
 
+        reject_retired_call_chain_proofs(request)?;
         if !matches!(
             request.governed_intent.as_ref().map(|intent| &intent.body),
             Some(chio_core::capability::governance::GovernedTransactionIntentBody::ActiveResponsePlan(_))
@@ -595,7 +759,16 @@ impl ChioKernel {
         }
         // This resolves negotiated, policy-owned authority exactly once. The
         // shared verifier must consume that resolution, not query it again.
-        let requirement = self.threshold_approval_requirement(request, now)?;
+        let live;
+        let requirement = match source {
+            ThresholdRequirementSource::Live => {
+                live = self.threshold_approval_requirement(request, now)?;
+                &live
+            }
+            ThresholdRequirementSource::Pending(operation) => {
+                self.revalidated_threshold_requirement(request, operation, now)?
+            }
+        };
         let proposal = request
             .threshold_approval_proposal
             .as_ref()
@@ -605,6 +778,11 @@ impl ChioKernel {
                 )
             })?;
         let capability_digest = authorization_capability_hash(cap)
+            .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
+        let selected = self.threshold_proposal_signing_key(snapshot)?;
+        check_threshold_roster_roles(snapshot, requirement)?;
+        let expected_policy_authority = selected.id();
+        let keys = KernelKeyResolver::pinned([(AuthorityRole::Capability, selected)])
             .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
         let verified = verify_threshold_approval_set_with_requirement(
             &ThresholdApprovalVerificationInput {
@@ -623,13 +801,11 @@ impl ChioKernel {
                 policy_hash: &self.config.policy_hash,
                 proposal,
                 approval_tokens: &request.approval_tokens,
-                trusted_policy_authorities: &self.trusted_threshold_proposal_authorities()?,
-                allowed_signing_algorithms: self
-                    .capability_crypto_floor
-                    .allowed_signing_algorithms(),
+                expected_policy_authority: &expected_policy_authority,
+                keys: &keys,
                 now,
             },
-            &requirement,
+            requirement,
         )
         .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
         let body = verified.body().clone();
@@ -637,9 +813,19 @@ impl ChioKernel {
             proposal.clone(),
             request.approval_tokens.clone(),
             body.clone(),
+            requirement,
+            &expected_policy_authority,
+            &keys,
         )
         .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
-        Ok(VerifiedThresholdApprovalSet { body, replay })
+        Ok(VerifiedThresholdApprovalSet {
+            body,
+            replay,
+            authority: VerifiedApprovalAuthority {
+                pin: expected_policy_authority,
+                keys,
+            },
+        })
     }
 
     fn validate_metered_billing_context(
@@ -738,11 +924,10 @@ impl ChioKernel {
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         intent: &chio_core::capability::governance::GovernedTransactionIntent,
-        parent_context: Option<&OperationContext>,
-        now: u64,
-    ) -> Result<Option<ValidatedGovernedCallChainProof>, KernelError> {
+        context: &GovernedValidationContext<'_>,
+    ) -> Result<(), KernelError> {
         let Some(call_chain) = intent.call_chain.as_ref() else {
-            return Ok(None);
+            return Ok(());
         };
 
         if call_chain.chain_id.trim().is_empty() {
@@ -761,7 +946,7 @@ impl ChioKernel {
                     .to_string(),
             ));
         }
-        if let Some(parent_context) = parent_context {
+        if let Some(parent_context) = context.parent_context {
             let local_parent_request_id = parent_context.request_id.to_string();
             if call_chain.parent_request_id != local_parent_request_id {
                 return Err(KernelError::GovernedTransactionDenied(
@@ -812,319 +997,7 @@ impl ChioKernel {
             }
         }
 
-        self.validate_governed_call_chain_upstream_proof(
-            request,
-            cap,
-            intent,
-            call_chain,
-            parent_context,
-            now,
-        )
-    }
-
-    fn validate_governed_call_chain_upstream_proof(
-        &self,
-        request: &ToolCallRequest,
-        cap: &CapabilityToken,
-        intent: &chio_core::capability::governance::GovernedTransactionIntent,
-        call_chain: &chio_core::capability::governance::GovernedCallChainContext,
-        parent_context: Option<&OperationContext>,
-        now: u64,
-    ) -> Result<Option<ValidatedGovernedCallChainProof>, KernelError> {
-        if let Some(continuation_token) = intent.explicit_continuation_token().map_err(|error| {
-            KernelError::GovernedTransactionDenied(format!(
-                "governed call_chain continuation token is malformed: {error}"
-            ))
-        })? {
-            let signer_matches_capability_lineage = cap
-                .delegation_chain
-                .last()
-                .is_some_and(|link| link.delegator == continuation_token.signer);
-            if !self.is_trusted_governed_continuation_signer(&continuation_token.signer)
-                && !signer_matches_capability_lineage
-            {
-                return Err(KernelError::GovernedTransactionDenied(
-                    "governed call_chain continuation token signer is not trusted".to_string(),
-                ));
-            }
-            let signature_valid =
-                continuation_token
-                    .verify_integrity_embedded_key()
-                    .map_err(|error| {
-                        KernelError::GovernedTransactionDenied(format!(
-                    "governed call_chain continuation token failed signature verification: {error}"
-                ))
-                    })?;
-            if !signature_valid {
-                return Err(KernelError::GovernedTransactionDenied(
-                    "governed call_chain continuation token failed signature verification"
-                        .to_string(),
-                ));
-            }
-            continuation_token.validate_time(now).map_err(|error| {
-                KernelError::GovernedTransactionDenied(format!(
-                    "governed call_chain continuation token rejected by time bounds: {error}"
-                ))
-            })?;
-            if continuation_token.subject != cap.subject {
-                return Err(KernelError::GovernedTransactionDenied(
-                    "governed call_chain continuation token subject does not match the capability subject"
-                        .to_string(),
-                ));
-            }
-            if continuation_token.current_subject != cap.subject.to_hex() {
-                return Err(KernelError::GovernedTransactionDenied(
-                    "governed call_chain continuation token current_subject does not match the capability subject"
-                        .to_string(),
-                ));
-            }
-
-            if continuation_token.chain_id != call_chain.chain_id {
-                return Err(KernelError::GovernedTransactionDenied(
-                    "governed call_chain continuation token chain_id does not match the asserted call_chain".to_string(),
-                ));
-            }
-            if continuation_token.parent_request_id != call_chain.parent_request_id {
-                return Err(KernelError::GovernedTransactionDenied(
-                    "governed call_chain continuation token parent_request_id does not match the asserted call_chain".to_string(),
-                ));
-            }
-            if continuation_token.parent_receipt_id != call_chain.parent_receipt_id {
-                return Err(KernelError::GovernedTransactionDenied(
-                    "governed call_chain continuation token parent_receipt_id does not match the asserted call_chain".to_string(),
-                ));
-            }
-            if continuation_token.origin_subject != call_chain.origin_subject {
-                return Err(KernelError::GovernedTransactionDenied(
-                    "governed call_chain continuation token origin_subject does not match the asserted call_chain".to_string(),
-                ));
-            }
-            if continuation_token.delegator_subject != call_chain.delegator_subject {
-                return Err(KernelError::GovernedTransactionDenied(
-                    "governed call_chain continuation token delegator_subject does not match the asserted call_chain".to_string(),
-                ));
-            }
-            if continuation_token.audience.is_some()
-                && !continuation_token.matches_target(&request.server_id, &request.tool_name)
-            {
-                return Err(KernelError::GovernedTransactionDenied(
-                    "governed call_chain continuation token target does not match the tool call"
-                        .to_string(),
-                ));
-            }
-            if let Some(expected_intent_hash) = continuation_token.governed_intent_hash.as_deref() {
-                let intent_hash = intent.binding_hash().map_err(|error| {
-                    KernelError::GovernedTransactionDenied(format!(
-                        "failed to hash governed transaction intent for continuation validation: {error}"
-                    ))
-                })?;
-                if expected_intent_hash != intent_hash {
-                    return Err(KernelError::GovernedTransactionDenied(
-                        "governed call_chain continuation token intent_hash does not match the governed intent".to_string(),
-                    ));
-                }
-            }
-            if let Some(parent_capability_id) = continuation_token.parent_capability_id.as_deref() {
-                let Some(expected_parent_capability_id) = cap
-                    .delegation_chain
-                    .last()
-                    .map(|link| link.capability_id.as_str())
-                else {
-                    return Err(KernelError::GovernedTransactionDenied(
-                        "governed call_chain continuation token parent_capability_id requires a delegated capability lineage".to_string(),
-                    ));
-                };
-                if parent_capability_id != expected_parent_capability_id {
-                    return Err(KernelError::GovernedTransactionDenied(
-                        "governed call_chain continuation token parent_capability_id does not match the capability lineage".to_string(),
-                    ));
-                }
-            }
-            if let Some(expected_link_hash) = continuation_token.delegation_link_hash.as_deref() {
-                let Some(last_link) = cap.delegation_chain.last() else {
-                    return Err(KernelError::GovernedTransactionDenied(
-                        "governed call_chain continuation token delegation_link_hash requires a delegated capability lineage".to_string(),
-                    ));
-                };
-                let actual_link_hash =
-                    canonical_json_bytes(&last_link.body()).map_err(|error| {
-                        KernelError::GovernedTransactionDenied(format!(
-                            "failed to hash capability delegation lineage for continuation validation: {error}"
-                        ))
-                    })?;
-                if sha256_hex(&actual_link_hash) != expected_link_hash {
-                    return Err(KernelError::GovernedTransactionDenied(
-                        "governed call_chain continuation token delegation_link_hash does not match the capability lineage".to_string(),
-                    ));
-                }
-            }
-
-            let local_parent_receipt = if let Some(parent_receipt_id) =
-                continuation_token.parent_receipt_id.as_deref()
-            {
-                match self.local_receipt_artifact(parent_receipt_id)? {
-                    Some(parent_receipt) => {
-                        let mut trusted = self.trusted_issuer_keys();
-                        trusted.push(self.receipt_signing_public_key()?);
-                        let signature_valid = parent_receipt.verify_signature_with_floor(
-                            &trusted,
-                            receipt_crypto_floor(self.capability_crypto_floor),
-                        )?;
-                        if !signature_valid {
-                            return Err(KernelError::GovernedTransactionDenied(
-                                "governed call_chain parent receipt failed signature verification"
-                                    .to_string(),
-                            ));
-                        }
-                        Some(parent_receipt)
-                    }
-                    None => {
-                        if continuation_token.parent_receipt_hash.is_some()
-                            || continuation_token.parent_session_anchor.is_some()
-                        {
-                            return Err(KernelError::GovernedTransactionDenied(
-                                "governed call_chain continuation token parent_receipt_id does not resolve to a locally persisted receipt".to_string(),
-                            ));
-                        }
-                        None
-                    }
-                }
-            } else {
-                if continuation_token.parent_receipt_hash.is_some() {
-                    return Err(KernelError::GovernedTransactionDenied(
-                        "governed call_chain continuation token parent_receipt_hash requires parent_receipt_id".to_string(),
-                    ));
-                }
-                None
-            };
-
-            if let Some(expected_parent_receipt_hash) =
-                continuation_token.parent_receipt_hash.as_deref()
-            {
-                let Some(parent_receipt) = local_parent_receipt.as_ref() else {
-                    return Err(KernelError::GovernedTransactionDenied(
-                        "governed call_chain continuation token parent_receipt_hash requires a locally persisted parent receipt".to_string(),
-                    ));
-                };
-                if parent_receipt.artifact_hash()? != expected_parent_receipt_hash {
-                    return Err(KernelError::GovernedTransactionDenied(
-                        "governed call_chain continuation token parent_receipt_hash does not match the authoritative parent receipt".to_string(),
-                    ));
-                }
-            }
-
-            let validated_session_anchor_id = if let Some(parent_session_anchor) =
-                continuation_token.parent_session_anchor.as_ref()
-            {
-                let Some(parent_context) = parent_context else {
-                    self.verify_persisted_parent_session_anchor(
-                        local_parent_receipt.as_ref(),
-                        continuation_token.parent_receipt_hash.as_deref(),
-                        parent_session_anchor,
-                    )?;
-                    return Ok(Some(ValidatedGovernedCallChainProof {
-                        upstream_proof: None,
-                        continuation_token_id: Some(continuation_token.token_id.clone()),
-                        session_anchor_id: Some(parent_session_anchor.session_anchor_id.clone()),
-                    }));
-                };
-                let authoritative_parent_anchor =
-                    self.with_session(&parent_context.session_id, |session| {
-                        session.validate_context(parent_context)?;
-                        Ok(session.session_anchor().reference())
-                    })?;
-                if authoritative_parent_anchor != *parent_session_anchor {
-                    return Err(KernelError::GovernedTransactionDenied(
-                        "governed call_chain continuation token session anchor does not match the authoritative parent lineage".to_string(),
-                    ));
-                }
-                Some(parent_session_anchor.session_anchor_id.clone())
-            } else {
-                None
-            };
-
-            return Ok(Some(ValidatedGovernedCallChainProof {
-                upstream_proof: None,
-                continuation_token_id: Some(continuation_token.token_id.clone()),
-                session_anchor_id: validated_session_anchor_id,
-            }));
-        }
-
-        let Some(upstream_proof) = intent.upstream_call_chain_proof().map_err(|error| {
-            KernelError::GovernedTransactionDenied(format!(
-                "governed call_chain upstream proof is malformed: {error}"
-            ))
-        })?
-        else {
-            return Ok(None);
-        };
-
-        let Some(expected_signer) = cap.delegation_chain.last().map(|link| &link.delegator) else {
-            return Err(KernelError::GovernedTransactionDenied(
-                "governed call_chain upstream proof requires a delegated capability lineage"
-                    .to_string(),
-            ));
-        };
-        if upstream_proof.signer != *expected_signer {
-            return Err(KernelError::GovernedTransactionDenied(
-                "governed call_chain upstream proof signer does not match the validated capability delegation source".to_string(),
-            ));
-        }
-        let signature_valid = upstream_proof
-            .verify_integrity_embedded_key()
-            .map_err(|error| {
-                KernelError::GovernedTransactionDenied(format!(
-                    "governed call_chain upstream proof failed signature verification: {error}"
-                ))
-            })?;
-        if !signature_valid {
-            return Err(KernelError::GovernedTransactionDenied(
-                "governed call_chain upstream proof failed signature verification".to_string(),
-            ));
-        }
-        upstream_proof.validate_time(now).map_err(|error| {
-            KernelError::GovernedTransactionDenied(format!(
-                "governed call_chain upstream proof rejected by time bounds: {error}"
-            ))
-        })?;
-        if upstream_proof.subject != cap.subject {
-            return Err(KernelError::GovernedTransactionDenied(
-                "governed call_chain upstream proof subject does not match the capability subject"
-                    .to_string(),
-            ));
-        }
-
-        if upstream_proof.chain_id != call_chain.chain_id {
-            return Err(KernelError::GovernedTransactionDenied(
-                "governed call_chain upstream proof chain_id does not match the asserted call_chain".to_string(),
-            ));
-        }
-        if upstream_proof.parent_request_id != call_chain.parent_request_id {
-            return Err(KernelError::GovernedTransactionDenied(
-                "governed call_chain upstream proof parent_request_id does not match the asserted call_chain".to_string(),
-            ));
-        }
-        if upstream_proof.parent_receipt_id != call_chain.parent_receipt_id {
-            return Err(KernelError::GovernedTransactionDenied(
-                "governed call_chain upstream proof parent_receipt_id does not match the asserted call_chain".to_string(),
-            ));
-        }
-        if upstream_proof.origin_subject != call_chain.origin_subject {
-            return Err(KernelError::GovernedTransactionDenied(
-                "governed call_chain upstream proof origin_subject does not match the asserted call_chain".to_string(),
-            ));
-        }
-        if upstream_proof.delegator_subject != call_chain.delegator_subject {
-            return Err(KernelError::GovernedTransactionDenied(
-                "governed call_chain upstream proof delegator_subject does not match the asserted call_chain".to_string(),
-            ));
-        }
-
-        Ok(Some(ValidatedGovernedCallChainProof {
-            upstream_proof: Some(upstream_proof),
-            continuation_token_id: None,
-            session_anchor_id: None,
-        }))
+        Ok(())
     }
 
     fn validate_governed_autonomy_bond(
@@ -1132,7 +1005,7 @@ impl ChioKernel {
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         bond_id: &str,
-        now: u64,
+        context: &GovernedValidationContext<'_>,
     ) -> Result<(), KernelError> {
         let Some(bond_row) = self.with_receipt_store(|store| {
             store.resolve_credit_bond(bond_id).map_err(|error| {
@@ -1153,38 +1026,54 @@ impl ChioKernel {
             ))
         })?;
 
-        let signed_bond = &bond_row.bond;
-        let trusted = self.trusted_issuer_keys();
-        let Some(credit_authority) = trusted.iter().find(|key| **key == signed_bond.signer_key)
-        else {
+        // The store supplies evidence. Only the request's original role pins
+        // can authorize its signer, even if the kernel rotated during lookup.
+        let verified = ensure_schema_role(
+            CREDIT_BOND_ARTIFACT_SCHEMA,
+            AuthorityRole::TrustServiceAttestation,
+        )
+        .and_then(|()| bond_row.bond.verify(context.snapshot))
+        .map_err(|error| {
+            KernelError::GovernedTransactionDenied(match error {
+                chio_core_types::Error::UnresolvedSigner { .. }
+                | chio_core_types::Error::SignerKeyMismatch => format!(
+                    "delegation bond `{bond_id}` signer is not the trusted credit authority"
+                ),
+                _ => format!("delegation bond `{bond_id}` failed signature verification: {error}"),
+            })
+        })?;
+        let bond = verified.body();
+        if bond.bond_id != bond_id {
             return Err(KernelError::GovernedTransactionDenied(format!(
-                "delegation bond `{bond_id}` signer is not the trusted credit authority"
-            )));
-        };
-        let signature_valid = signed_bond
-            .verify_signature(credit_authority)
-            .map_err(|error| {
-                KernelError::GovernedTransactionDenied(format!(
-                    "delegation bond `{bond_id}` failed signature verification: {error}"
-                ))
-            })?;
-        if !signature_valid {
-            return Err(KernelError::GovernedTransactionDenied(format!(
-                "delegation bond `{bond_id}` failed signature verification"
+                "delegation bond `{bond_id}` does not match the signed bond ID"
             )));
         }
-        if bond_row.lifecycle_state != CreditBondLifecycleState::Active {
+        if bond.schema != CREDIT_BOND_ARTIFACT_SCHEMA
+            || bond.report.schema != CREDIT_BOND_REPORT_SCHEMA
+        {
+            return Err(KernelError::GovernedTransactionDenied(format!(
+                "delegation bond `{bond_id}` has an unsupported bond or report schema"
+            )));
+        }
+        if bond_row.lifecycle_state != CreditBondLifecycleState::Active
+            || bond.lifecycle_state != CreditBondLifecycleState::Active
+        {
             return Err(KernelError::GovernedTransactionDenied(format!(
                 "delegation bond `{bond_id}` is not active"
             )));
         }
-        if signed_bond.body.expires_at <= now {
+        if bond.expires_at <= context.now {
             return Err(KernelError::GovernedTransactionDenied(format!(
                 "delegation bond `{bond_id}` is expired"
             )));
         }
+        if bond.issued_at > context.now {
+            return Err(KernelError::GovernedTransactionDenied(format!(
+                "delegation bond `{bond_id}` is not yet valid"
+            )));
+        }
 
-        let report = &signed_bond.body.report;
+        let report = &bond.report;
         if !report.support_boundary.autonomy_gating_supported {
             return Err(KernelError::GovernedTransactionDenied(format!(
                 "delegation bond `{bond_id}` does not advertise runtime autonomy gating support"
@@ -1220,6 +1109,7 @@ impl ChioKernel {
         }
 
         let subject_key = cap.subject.to_hex();
+
         let mut bound_to_subject_or_capability = false;
         if let Some(bound_subject) = report.filters.agent_subject.as_deref() {
             if bound_subject != subject_key {
@@ -1271,7 +1161,7 @@ impl ChioKernel {
         intent: &chio_core::capability::governance::GovernedTransactionIntent,
         minimum_autonomy_tier: Option<GovernedAutonomyTier>,
         verified_runtime_attestation: Option<&VerifiedRuntimeAttestationRecord>,
-        now: u64,
+        context: &GovernedValidationContext<'_>,
     ) -> Result<(), KernelError> {
         let autonomy = match (intent.autonomy.as_ref(), minimum_autonomy_tier) {
             (None, None) => return Ok(()),
@@ -1328,7 +1218,7 @@ impl ChioKernel {
                 autonomy.tier
             ))
         })?;
-        self.validate_governed_autonomy_bond(request, cap, bond_id, now)
+        self.validate_governed_autonomy_bond(request, cap, bond_id, context)
     }
 
     pub(crate) fn validate_governed_transaction_pure(
@@ -1338,16 +1228,15 @@ impl ChioKernel {
         grant: &ToolGrant,
         context: GovernedValidationContext<'_>,
     ) -> Result<Option<ValidatedGovernedAdmission>, KernelError> {
+        reject_retired_call_chain_proofs(request)?;
         if matches!(
             request.governed_intent.as_ref().map(|intent| &intent.body),
             Some(chio_core::capability::governance::GovernedTransactionIntentBody::BoundToolInvocation { .. })
         ) {
             Self::validate_bound_tool_invocation(request, cap)?;
         }
-        let GovernedValidationContext {
-            parent_context,
-            now,
-        } = context;
+        let snapshot = context.snapshot;
+        let now = context.now;
         let (
             intent_required,
             approval_threshold_units,
@@ -1355,10 +1244,8 @@ impl ChioKernel {
             minimum_runtime_assurance,
             minimum_autonomy_tier,
         ) = Self::governed_requirements(grant);
-        let governed_request_present = request.governed_intent.is_some()
-            || request.approval_token.is_some()
-            || !request.approval_tokens.is_empty()
-            || request.threshold_approval_proposal.is_some();
+        let governed_request_present =
+            request.governed_intent.is_some() || has_approval_artifacts(request);
 
         if !intent_required
             && approval_threshold_units.is_none()
@@ -1375,6 +1262,14 @@ impl ChioKernel {
                 "governed transaction intent required by grant or request".to_string(),
             )
         })?;
+
+        // An unwind observation must name the original intent. Reject an
+        // unreportable request before taking any budget or approval hold.
+        if intent.id.is_empty() {
+            return Err(KernelError::GovernedTransactionDenied(
+                "governed transaction intent ID must not be empty".to_owned(),
+            ));
+        }
 
         if intent.server_id != request.server_id || intent.tool_name != request.tool_name {
             return Err(KernelError::GovernedTransactionDenied(
@@ -1395,8 +1290,7 @@ impl ChioKernel {
         let verified_runtime_attestation =
             self.verify_governed_request_runtime_attestation(request, now)?;
 
-        let validated_upstream_call_chain_proof =
-            self.validate_governed_call_chain_context(request, cap, intent, parent_context, now)?;
+        self.validate_governed_call_chain_context(request, cap, intent, &context)?;
 
         let intent_hash = intent.binding_hash().map_err(|error| {
             KernelError::GovernedTransactionDenied(format!(
@@ -1464,7 +1358,7 @@ impl ChioKernel {
             intent,
             minimum_autonomy_tier,
             verified_runtime_attestation.as_ref(),
-            now,
+            &context,
         )?;
 
         let projected_cost = grant
@@ -1573,7 +1467,8 @@ impl ChioKernel {
         let (approval_artifact_digest, approval_reservation) = if let Some(approval_token) =
             request.approval_token.as_ref()
         {
-            self.validate_governed_approval_token_pure(
+            let (pin, keys) = self.validate_governed_approval_token_pure(
+                snapshot,
                 request,
                 cap,
                 &intent_hash,
@@ -1589,10 +1484,16 @@ impl ChioKernel {
                     threshold_proposal_hash: digest.clone(),
                     approval_set_hash: digest,
                     threshold_replay: None,
+                    proof: AdmittedApprovalProof {
+                        authority: VerifiedApprovalAuthority { pin, keys },
+                        singular: Some(Arc::new(approval_token.clone())),
+                        original_call: Arc::new(original_call(request)?),
+                    },
                 }),
             )
         } else if !request.approval_tokens.is_empty() {
-            let verified = self.validate_threshold_approval_set(request, cap, &intent_hash, now)?;
+            let verified =
+                self.validate_threshold_approval_set(snapshot, request, cap, &intent_hash, now)?;
             let digest = verified
                 .body
                 .approval_set_hash()
@@ -1600,9 +1501,14 @@ impl ChioKernel {
             (
                 Some(digest.clone()),
                 Some(VerifiedApprovalReservation {
-                    threshold_proposal_hash: verified.body.threshold_proposal_hash.clone(),
+                    threshold_proposal_hash: verified.body.threshold_proposal_hash().to_owned(),
                     approval_set_hash: digest,
                     threshold_replay: Some(verified.replay),
+                    proof: AdmittedApprovalProof {
+                        authority: verified.authority,
+                        singular: None,
+                        original_call: Arc::new(original_call(request)?),
+                    },
                 }),
             )
         } else {
@@ -1644,7 +1550,6 @@ impl ChioKernel {
         };
 
         Ok(Some(ValidatedGovernedAdmission {
-            call_chain_proof: validated_upstream_call_chain_proof,
             verified_runtime_attestation,
             verified_payee_binding,
             approval_reservation,
@@ -1658,9 +1563,6 @@ impl ChioKernel {
         durable_admission: Option<&mut DurableToolAdmission>,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
-        let Some(validated) = validated else {
-            return Ok(());
-        };
         // A strict nonce preflight authorizes without dispatching. The approval
         // set is reserved by the execution request that presents the nonce,
         // after its executable budget hold, so the Prepared operation keeps
@@ -1672,18 +1574,37 @@ impl ChioKernel {
         {
             return Ok(());
         }
-        let Some(reservation) = validated.approval_reservation.as_ref() else {
+        let Some(validated) = validated else {
+            if has_approval_artifacts(request) {
+                return Err(approval_mismatch());
+            }
             return Ok(());
         };
-        if reservation.threshold_replay.is_none() {
+        // Recheck the call before the coordinator's idempotent return as
+        // well as before a new reservation. Singular approvals have their
+        // own dispatch replay path.
+        let Some(ApprovalArtifactEvidence::Threshold { .. }) =
+            validated.approval_evidence(request)?
+        else {
             return Ok(());
-        }
+        };
+        let reservation = validated
+            .approval_reservation
+            .as_ref()
+            .ok_or_else(approval_mismatch)?;
         let admission = durable_admission.ok_or_else(|| {
             KernelError::GovernedTransactionDenied(
                 "threshold approval requires a durable admission operation".to_string(),
             )
         })?;
-        self.reserve_durable_approval_set(admission, reservation, trusted_now_unix_ms)?;
+        self.reserve_durable_approval_set(
+            admission,
+            reservation,
+            #[cfg(test)]
+            validated,
+            request,
+            trusted_now_unix_ms,
+        )?;
         Ok(())
     }
 
@@ -1692,8 +1613,8 @@ impl ChioKernel {
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         parent_context: Option<&OperationContext>,
-        validated_proof: Option<ValidatedGovernedCallChainProof>,
     ) -> Result<Option<GovernedCallChainReceiptEvidence>, KernelError> {
+        reject_retired_call_chain_proofs(request)?;
         let Some(call_chain) = request
             .governed_intent
             .as_ref()
@@ -1701,13 +1622,6 @@ impl ChioKernel {
         else {
             return Ok(None);
         };
-        let continuation_token_id = validated_proof
-            .as_ref()
-            .and_then(|proof| proof.continuation_token_id.clone());
-        let session_anchor_id = validated_proof
-            .as_ref()
-            .and_then(|proof| proof.session_anchor_id.clone());
-        let upstream_proof = validated_proof.and_then(|proof| proof.upstream_proof);
         let local_parent_request_id = parent_context
             .map(|context| context.request_id.to_string())
             .filter(|_| {
@@ -1735,9 +1649,6 @@ impl ChioKernel {
             && local_parent_receipt_id.is_none()
             && capability_delegator_subject.is_none()
             && capability_origin_subject.is_none()
-            && continuation_token_id.is_none()
-            && session_anchor_id.is_none()
-            && upstream_proof.is_none()
         {
             return Ok(None);
         }
@@ -1747,9 +1658,133 @@ impl ChioKernel {
             local_parent_receipt_id,
             capability_delegator_subject,
             capability_origin_subject,
-            upstream_proof,
-            continuation_token_id,
-            session_anchor_id,
         }))
+    }
+}
+
+// The policy owns the eligible set. Before narrowing to the proposal signer,
+// veto role collisions even for members who did not submit a vote.
+pub(super) fn check_threshold_roster_roles(
+    snapshot: &authorities::KernelAuthoritySnapshot,
+    requirement: &chio_core::capability::threshold_approval::ThresholdApprovalRequirement,
+) -> Result<(), KernelError> {
+    for eligible in &requirement.eligible_approvers {
+        let key = &eligible.public_key;
+        let pin = key.id();
+        if AuthorityRole::ALL.into_iter().any(|role| {
+            snapshot.resolve(role, &pin).is_some_and(|existing| {
+                role != AuthorityRole::Subject
+                    || existing.id() != pin
+                    || existing.as_bytes() != key.as_bytes()
+            })
+        }) {
+            return Err(KernelError::GovernedTransactionDenied(
+                "threshold approver conflicts with the original role selection".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod roster_tests {
+    use super::{check_threshold_roster_roles, KernelError};
+    use crate::kernel::authorities::{KernelAuthorities, KernelAuthoritySnapshot, LocalRootSeed};
+    use chio_core::capability::threshold_approval::{
+        ThresholdApprovalRequirement, ThresholdApproverIdentity,
+    };
+    use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, PublicKey, Signer};
+    use std::{collections::BTreeMap, sync::Arc};
+
+    fn roster(first: PublicKey, second: PublicKey) -> Result<ThresholdApprovalRequirement, String> {
+        ThresholdApprovalRequirement::new(
+            "a".repeat(64),
+            1,
+            vec![
+                ThresholdApproverIdentity {
+                    identifier: "alice".into(),
+                    public_key: first,
+                },
+                ThresholdApproverIdentity {
+                    identifier: "bob".into(),
+                    public_key: second,
+                },
+            ],
+            "directory-v1".into(),
+            60,
+        )
+    }
+
+    #[test]
+    fn threshold_roster_allows_exact_subject_and_unrelated_policy_key(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let subject = Keypair::generate().public_key();
+        let unrelated = Keypair::generate().public_key();
+        let snapshot = KernelAuthoritySnapshot::new(
+            Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+                [93; 32],
+            ))?),
+            &BTreeMap::from([(
+                AuthorityRole::Subject,
+                KeySet::from_untrusted_keys([subject.clone()])?,
+            )]),
+            &KeySet::default(),
+        )?;
+        check_threshold_roster_roles(&snapshot, &roster(subject, unrelated)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn threshold_roster_rejects_active_and_retired_roles_beyond_quorum(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let original = KernelAuthoritySnapshot::new(
+            Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+                [94; 32],
+            ))?),
+            &BTreeMap::new(),
+            &KeySet::default(),
+        )?;
+        let retired_dispatch = original.dispatch_key().clone();
+        let retired_issuer = original.authorities().capability().public_key()?;
+        let snapshot = original.next(
+            Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+                [95; 32],
+            ))?),
+            &BTreeMap::from([
+                (
+                    AuthorityRole::Dispatch,
+                    KeySet::from_untrusted_keys([retired_dispatch.clone()])?,
+                ),
+                (
+                    AuthorityRole::Capability,
+                    KeySet::from_untrusted_keys([retired_issuer.clone()])?,
+                ),
+            ]),
+            &KeySet::default(),
+        )?;
+        assert_ne!(snapshot.dispatch_id(), retired_dispatch.id());
+        assert!(snapshot
+            .current_capability_issuer(&retired_issuer.id())
+            .is_none());
+        let unrelated = Keypair::generate().public_key();
+        for conflict in [
+            snapshot
+                .authorities()
+                .receipt()?
+                .public_key()
+                .map_err(|error| format!("fixture Receipt key: {error:?}"))?,
+            snapshot.dispatch_key().clone(),
+            snapshot.authorities().capability().public_key()?,
+            retired_dispatch,
+            retired_issuer,
+        ] {
+            let requirement = roster(unrelated.clone(), conflict)?;
+            assert!(matches!(
+                check_threshold_roster_roles(&snapshot, &requirement),
+                Err(KernelError::GovernedTransactionDenied(reason))
+                    if reason == "threshold approver conflicts with the original role selection"
+            ));
+        }
+        Ok(())
     }
 }

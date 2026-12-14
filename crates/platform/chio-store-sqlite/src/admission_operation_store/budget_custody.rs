@@ -111,8 +111,9 @@ impl SqliteAdmissionOperationStore {
                 ))
             }
         };
-        let stored = load_by_operation_id_tx(&transaction, &operation_id)?
-            .ok_or_else(|| invariant("supplemental original operation disappeared"))?;
+        let stored =
+            load_by_operation_id_tx(&transaction, &operation_id, self.original_authorities())?
+                .ok_or_else(|| invariant("supplemental original operation disappeared"))?;
         stored.verify_decision_time(trusted_now_unix_ms)?;
         let request = retained_request::load_retained_request_tx(&transaction, &stored.operation)?
             .ok_or_else(|| invariant("supplemental original request disappeared"))?;
@@ -183,7 +184,9 @@ impl SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(active_fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let Some(stored) = load_by_operation_id_tx(&transaction, operation_id)? else {
+        let Some(stored) =
+            load_by_operation_id_tx(&transaction, operation_id, self.original_authorities())?
+        else {
             return Ok(None);
         };
         stored.verify_decision_time(trusted_now_unix_ms)?;
@@ -215,7 +218,9 @@ impl SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(active_fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let Some(stored) = load_by_operation_id_tx(&transaction, operation_id)? else {
+        let Some(stored) =
+            load_by_operation_id_tx(&transaction, operation_id, self.original_authorities())?
+        else {
             return Ok(None);
         };
         stored.verify_decision_time(trusted_now_unix_ms)?;

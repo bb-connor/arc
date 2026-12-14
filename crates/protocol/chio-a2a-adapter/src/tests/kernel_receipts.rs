@@ -34,7 +34,7 @@ async fn kernel_e2e_a2a_invocation_produces_allow_receipt() {
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover adapter");
@@ -136,7 +136,7 @@ async fn kernel_e2e_a2a_runtime_admission_denies_before_send_message() {
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover adapter");
@@ -212,7 +212,7 @@ async fn kernel_e2e_a2a_query_api_key_invocation_produces_allow_receipt() {
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_api_key_query_param("a2a_key", "secret-key")
             .with_timeout(Duration::from_secs(2)),
     )
@@ -286,7 +286,7 @@ async fn kernel_e2e_a2a_basic_auth_invocation_produces_allow_receipt() {
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_http_basic_auth("a2a-user", "secret-pass")
             .with_timeout(Duration::from_secs(2)),
     )
@@ -364,7 +364,7 @@ async fn kernel_e2e_a2a_mtls_invocation_produces_allow_receipt() {
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_tls_root_ca_pem(server.root_ca_pem())
             .with_mtls_client_auth_pem(
                 server.client_cert_chain_pem(),
@@ -444,7 +444,7 @@ async fn kernel_e2e_a2a_get_task_follow_up_produces_allow_receipt() {
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -585,7 +585,7 @@ async fn kernel_e2e_a2a_deferred_get_task_runtime_admission_denies_before_remote
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -710,7 +710,7 @@ async fn kernel_e2e_a2a_cancel_task_produces_allow_receipt() {
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -787,7 +787,7 @@ async fn kernel_e2e_a2a_streaming_invocation_produces_allow_receipt() {
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover adapter");
@@ -859,7 +859,7 @@ async fn kernel_e2e_a2a_incomplete_streaming_invocation_produces_incomplete_rece
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover adapter");
@@ -934,7 +934,7 @@ async fn kernel_e2e_a2a_subscribe_task_produces_allow_receipt() {
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -1008,7 +1008,7 @@ async fn kernel_e2e_a2a_incomplete_subscribe_task_produces_incomplete_receipt() 
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -1089,7 +1089,7 @@ async fn kernel_e2e_missing_required_bearer_security_denies_request() {
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(test_adapter_config(
         server.base_url(),
-        manifest_key.public_key().to_hex(),
+        manifest_key.public_key().id(),
     ))
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
@@ -1158,7 +1158,7 @@ async fn kernel_e2e_oauth_client_credentials_allows_request() {
     let issuer = Keypair::generate();
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_oauth_client_credentials("client-id", "client-secret")
             .with_timeout(Duration::from_secs(2)),
     )

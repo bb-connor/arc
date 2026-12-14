@@ -6,9 +6,10 @@ use chio_core::capability::governance::{
 };
 use chio_core::capability::scope::Operation;
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::verify_wrapped_bytes;
+use chio_core::crypto::{sign_wrapped_bytes, verify_wrapped_bytes, KeyId, Signer};
 use chio_core::receipt::security::{ActiveDefenseReceiptBody, CorrelatedFindingReceiptBody};
-use chio_core::{canonical_json_bytes, CanonicalBytes, Hash, PublicKey, Signature, SigningBackend};
+use chio_core::{canonical_json_bytes, CanonicalBytes, Hash, PublicKey, Signature};
+use chio_kernel_core::VerifiedCapability;
 use chio_security_types::ports::{
     ActionId, Digest32, OpaqueReceiptRef, RecordId, RESPONSE_AFFECTED_SET_DOMAIN,
 };
@@ -17,7 +18,8 @@ use chio_security_types::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{ChioKernel, KernelCryptoFloor, KernelError};
+use super::authorities::KernelAuthoritySnapshot;
+use super::{ChioKernel, KernelError};
 
 pub const ACTIVE_RESPONSE_SUBMISSION_SCHEMA: &str = "chio.active-response-submission.v1";
 
@@ -89,22 +91,16 @@ pub struct ActiveResponseSubmissionProof {
 }
 
 impl ActiveResponseSubmissionProof {
-    pub fn sign_with_backend(
+    pub fn sign(
         body: ActiveResponseSubmissionProofBody,
-        backend: &dyn SigningBackend,
+        signer: &dyn Signer,
     ) -> Result<Self, ActiveResponseSubmissionProofError> {
         body.validate()?;
         let expected_submitter = body.submitter.clone();
         let signing_body = active_response_submission_signing_body(&body)?;
-        let outcome = backend
-            .sign_wrapped_for_identity(
-                &expected_submitter,
-                ACTIVE_RESPONSE_SUBMISSION_SCHEMA,
-                &signing_body,
-            )
+        let outcome = sign_wrapped_bytes(signer, ACTIVE_RESPONSE_SUBMISSION_SCHEMA, &signing_body)
             .map_err(|error| ActiveResponseSubmissionProofError::Signing(error.to_string()))?;
         if outcome.public_key != expected_submitter
-            || outcome.algorithm != expected_submitter.algorithm()
             || verify_wrapped_bytes(
                 &expected_submitter,
                 ACTIVE_RESPONSE_SUBMISSION_SCHEMA,
@@ -114,7 +110,7 @@ impl ActiveResponseSubmissionProof {
             .is_err()
         {
             return Err(ActiveResponseSubmissionProofError::Signing(
-                "backend returned an invalid submitter identity or signature".to_string(),
+                "signer returned an invalid submitter identity or signature".to_string(),
             ));
         }
         Ok(Self {
@@ -468,19 +464,35 @@ impl ChioKernel {
         &self,
         request: &ActiveResponseAuthorizationRequest,
     ) -> Result<VerifiedActiveResponseBindings, KernelError> {
+        let snapshot = self.authority_snapshot();
         let now_unix_ms = self.read_authority_time()?.get();
-        self.verify_active_response_authorization_at(request, now_unix_ms)
+        self.verify_active_response_authorization_at(&snapshot, request, now_unix_ms)
     }
 
+    /// Use the selection held since the start of this admission.
     pub(super) fn verify_active_response_authorization_at(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &ActiveResponseAuthorizationRequest,
         now_unix_ms: u64,
     ) -> Result<VerifiedActiveResponseBindings, KernelError> {
+        self.verify_live_active_response_operator_at(snapshot, request, now_unix_ms)
+            .map(|(bindings, _)| bindings)
+    }
+
+    /// Only the live path returns the operator verification. History can
+    /// authenticate a prior plan, but never supply this admission result.
+    pub(super) fn verify_live_active_response_operator_at(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        request: &ActiveResponseAuthorizationRequest,
+        now_unix_ms: u64,
+    ) -> Result<(VerifiedActiveResponseBindings, VerifiedCapability), KernelError> {
         let now = now_unix_ms / 1_000;
         let capability = request.operator_capability();
 
-        self.verify_capability_full_pre_admit(capability, None, now)
+        let verified = self
+            .verify_capability_full_pre_admit(snapshot, capability, None, now)
             .map_err(|reason| {
                 denied(&format!(
                     "operator capability verification failed: {reason}"
@@ -493,28 +505,39 @@ impl ChioKernel {
             ));
         }
         self.validate_delegation_admission(capability)?;
-        self.verify_active_response_plan_bindings_at(request, now_unix_ms)
+        let bindings =
+            self.verify_active_response_plan_bindings_at(request, &verified, now_unix_ms)?;
+        if !verified.matches_verified_token_body(capability) {
+            return Err(denied("missing full operator capability verification"));
+        }
+        Ok((bindings, verified))
     }
 
     /// Authenticate immutable evidence at a recorded authorization time.
     /// Current revocation remains mandatory in the live admission wrapper.
+    /// The caller must retain the original selection from preparation.
     pub(super) fn verify_active_response_immutable_authorization_at(
         &self,
+        original: &KernelAuthoritySnapshot,
         request: &ActiveResponseAuthorizationRequest,
         now_unix_ms: u64,
     ) -> Result<VerifiedActiveResponseBindings, KernelError> {
-        self.verify_active_response_immutable_capability_pre_admit(
+        let verified = self.verify_active_response_immutable_capability_pre_admit(
+            original,
             request.operator_capability(),
             now_unix_ms / 1_000,
         )?;
-        self.verify_active_response_plan_bindings_at(request, now_unix_ms)
+        self.verify_active_response_plan_bindings_at(request, &verified, now_unix_ms)
     }
 
     fn verify_active_response_plan_bindings_at(
         &self,
         request: &ActiveResponseAuthorizationRequest,
+        verified: &VerifiedCapability,
         now_unix_ms: u64,
     ) -> Result<VerifiedActiveResponseBindings, KernelError> {
+        // The same signed token supplies the exact artifact digest and
+        // unsupported feature checks. Authorization uses its verified projection.
         let capability = request.operator_capability();
         if !capability.delegation_chain.is_empty() {
             return Err(denied(
@@ -555,7 +578,8 @@ impl ChioKernel {
 
         let capability_hash = crate::threshold_approval::authorization_capability_hash(capability)
             .map_err(|error| denied(&error.to_string()))?;
-        validate_capability_bindings(plan, governed, capability, &capability_hash, now_unix_ms)?;
+        let executor_subject =
+            validate_capability_bindings(plan, governed, verified, &capability_hash, now_unix_ms)?;
 
         let canonical_plan_value = serde_json::to_value(plan).map_err(|error| {
             denied(&format!(
@@ -601,7 +625,7 @@ impl ChioKernel {
                 "governed ordered effects do not equal the first-occurrence containment projection",
             ));
         }
-        validate_exact_effect_grants(capability, &ordered_effects)?;
+        validate_exact_effect_grants(verified, &ordered_effects)?;
 
         let governed_intent_hash = request.governed_intent().binding_hash().map_err(|error| {
             denied(&format!(
@@ -614,22 +638,21 @@ impl ChioKernel {
             &plan_body_hash,
             &governed_intent_hash,
             now_unix_ms,
-            self.capability_crypto_floor,
         )?;
 
         Ok(VerifiedActiveResponseBindings {
             plan_body: plan.clone(),
             request_id: plan.action_id.as_str().to_string(),
-            authorization_capability_id: capability.id.clone(),
+            authorization_capability_id: verified.id().to_owned(),
             authorization_capability_hash: capability_hash,
             governed_intent_hash,
             plan_body_hash,
             declared_approval_requirement: plan.approval_requirement.clone(),
-            executor_subject: capability.subject.clone(),
+            executor_subject,
             authenticated_submitter: request.authenticated_submitter().clone(),
             ordered_effects,
             trigger_finding_occurred_at_unix_ms,
-            operator_capability_expires_at: capability.expires_at,
+            operator_capability_expires_at: verified.expires_at(),
             governed_operation_expires_at: governed.expires_at(),
         })
     }
@@ -688,15 +711,15 @@ fn validate_active_response_submission(
     plan_body_hash: &str,
     governed_intent_hash: &str,
     now_unix_ms: u64,
-    crypto_floor: KernelCryptoFloor,
 ) -> Result<(), KernelError> {
     let body = &proof.body;
-    let plan_submitter = parse_canonical_public_key(plan.submitter.as_str(), "submitter")?;
+    let plan_submitter = KeyId::from_hex(plan.submitter.as_str())
+        .map_err(|error| denied(&format!("invalid submitter key ID: {error}")))?;
     if body.action_id != plan.action_id
         || body.tenant_id != plan.tenant_id
         || body.plan_body_hash != plan_body_hash
         || body.governed_intent_hash != governed_intent_hash
-        || body.submitter != plan_submitter
+        || body.submitter.id() != plan_submitter
     {
         return Err(denied(
             "signed submission proof does not exactly match the active-response plan and governed intent",
@@ -709,14 +732,6 @@ fn validate_active_response_submission(
     {
         return Err(denied(
             "signed submission proof is outside the plan or current validity window",
-        ));
-    }
-    if !crypto_floor
-        .allowed_signing_algorithms()
-        .contains(&proof.signature.algorithm())
-    {
-        return Err(denied(
-            "signed submission proof algorithm is below the kernel crypto floor",
         ));
     }
     if !proof
@@ -825,16 +840,16 @@ fn validate_plan_shape(
 fn validate_capability_bindings(
     plan: &ResponsePlanAuthorizationBody,
     governed: &GovernedResponsePlanIntentBody,
-    capability: &CapabilityToken,
+    capability: &VerifiedCapability,
     capability_hash: &str,
     now_unix_ms: u64,
-) -> Result<(), KernelError> {
+) -> Result<PublicKey, KernelError> {
     let capability_issued_at_ms = capability
-        .issued_at
+        .issued_at()
         .checked_mul(1_000)
         .ok_or_else(|| denied("operator capability issuance time overflows milliseconds"))?;
     let capability_expires_at_ms = capability
-        .expires_at
+        .expires_at()
         .checked_mul(1_000)
         .ok_or_else(|| denied("operator capability expiry overflows milliseconds"))?;
     if plan.created_at_unix_ms < capability_issued_at_ms {
@@ -845,8 +860,8 @@ fn validate_capability_bindings(
     if now_unix_ms >= capability_expires_at_ms {
         return Err(denied("operator capability is expired"));
     }
-    if plan.operator_capability.capability_id.as_str() != capability.id
-        || governed.operator_capability_id() != capability.id
+    if plan.operator_capability.capability_id.as_str() != capability.id()
+        || governed.operator_capability_id() != capability.id()
     {
         return Err(denied(
             "operator capability ID binding does not match the verified capability",
@@ -862,7 +877,7 @@ fn validate_capability_bindings(
         ));
     }
     if plan.operator_capability.expires_at_unix_ms != capability_expires_at_ms
-        || governed.operator_capability_expires_at() != capability.expires_at
+        || governed.operator_capability_expires_at() != capability.expires_at()
     {
         return Err(denied(
             "operator capability expiry binding does not match the verified capability",
@@ -882,11 +897,24 @@ fn validate_capability_bindings(
         ));
     }
 
-    let executor = parse_canonical_public_key(
+    validate_executor_subject(
         plan.operator_capability.executor_subject.as_str(),
-        "executor subject",
+        governed.executor_subject(),
+        capability.subject(),
     )?;
-    if executor != capability.subject || governed.executor_subject() != &capability.subject {
+    // The verified subject identifies the key. Only return the governed
+    // public key after matching both representations to that identity.
+    Ok(governed.executor_subject().clone())
+}
+
+fn validate_executor_subject(
+    encoded: &str,
+    governed: &PublicKey,
+    subject: KeyId,
+) -> Result<(), KernelError> {
+    let executor = KeyId::from_hex(encoded)
+        .map_err(|error| denied(&format!("invalid executor subject key ID: {error}")))?;
+    if executor != subject || governed.id() != subject {
         return Err(denied(
             "executor subject does not match the verified operator capability subject",
         ));
@@ -965,11 +993,11 @@ fn validate_declared_automatic_effects(
 }
 
 fn validate_exact_effect_grants(
-    capability: &CapabilityToken,
+    capability: &VerifiedCapability,
     ordered_effects: &[GovernedResponseEffect],
 ) -> Result<(), KernelError> {
     for effect in ordered_effects {
-        let covered = capability.scope.grants.iter().any(|grant| {
+        let covered = capability.scope().grants.iter().any(|grant| {
             grant.server_id == ACTIVE_RESPONSE_SERVER_ID
                 && grant.tool_name == effect.tool_name()
                 && grant.operations.contains(&Operation::Invoke)
@@ -1010,15 +1038,6 @@ fn affected_set_hash(plan: &ResponsePlanAuthorizationBody) -> Result<Digest32, K
     preimage.extend_from_slice(RESPONSE_AFFECTED_SET_DOMAIN);
     preimage.extend_from_slice(&canonical);
     Ok(Digest32::new(*chio_core::sha256(&preimage).as_bytes()))
-}
-
-fn parse_canonical_public_key(value: &str, label: &str) -> Result<PublicKey, KernelError> {
-    let key = PublicKey::from_hex(value)
-        .map_err(|error| denied(&format!("{label} is not a valid public key: {error}")))?;
-    if key.to_hex() != value {
-        return Err(denied(&format!("{label} is not canonically encoded")));
-    }
-    Ok(key)
 }
 
 fn map_active_response_finding_authority_error(

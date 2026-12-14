@@ -17,12 +17,11 @@ fn chio_runtime_admission_hook_denies_before_tool_dispatch_and_records_metadata(
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let scope = make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
+    let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request_with_arguments(
         "req-chio-runtime-deny",
         &cap,
@@ -31,7 +30,10 @@ fn chio_runtime_admission_hook_denies_before_tool_dispatch_and_records_metadata(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel, &snapshot, &request, tenant,
+    )?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -399,12 +401,12 @@ fn session_tool_call_preserves_chio_swarm_runtime_context() -> Result<(), Box<dy
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-chio-swarm-session-no-hook",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         dpop_proof: None,
@@ -481,12 +483,11 @@ fn chio_runtime_admission_hook_allows_dispatch_and_records_metadata(
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let scope = make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
+    let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request_with_arguments(
         "req-chio-runtime-allow",
         &cap,
@@ -495,7 +496,10 @@ fn chio_runtime_admission_hook_allows_dispatch_and_records_metadata(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel, &snapshot, &request, tenant,
+    )?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
 
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(admission_calls.load(Ordering::SeqCst), 1);
@@ -532,12 +536,11 @@ fn chio_runtime_admission_hook_receives_route_metadata_before_dispatch(
     ));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let scope = make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
+    let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request_with_arguments(
         "req-chio-runtime-route-metadata",
         &cap,
@@ -552,7 +555,11 @@ fn chio_runtime_admission_hook_receives_route_metadata_before_dispatch(
         }
     });
 
-    let response = kernel.evaluate_tool_call_blocking_with_metadata(&request, Some(metadata))?;
+    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel, &snapshot, &request, tenant,
+    )?;
+    let response =
+        kernel.evaluate_tool_call_blocking_with_metadata(original, &request, Some(metadata))?;
 
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(admission_calls.load(Ordering::SeqCst), 1);
@@ -585,12 +592,12 @@ fn chio_runtime_admission_hook_receives_nested_flow_route_metadata_before_dispat
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-chio-runtime-nested-route-metadata",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,

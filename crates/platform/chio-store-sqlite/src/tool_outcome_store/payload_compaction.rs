@@ -230,8 +230,10 @@ impl SqliteToolOutcomeStore {
             sql_steps: 0,
         };
         let mut last_inspected = after_digest.cloned();
-        let owner_reader =
-            crate::admission_operation_store::ToolOutcomeReplayOwnerReader::new(&transaction);
+        let owner_reader = crate::admission_operation_store::ToolOutcomeReplayOwnerReader::new(
+            &transaction,
+            self.serving_owner.original_authorities(),
+        );
         for (digest, size, recorded_at, present) in rows {
             page.inspected = page.inspected.saturating_add(1);
             let digest = AdmissionDigest::try_new("compaction_digest", digest)
@@ -290,13 +292,13 @@ impl SqliteToolOutcomeStore {
                     }
                     page.inspected_payload_bytes =
                         page.inspected_payload_bytes.saturating_add(size);
-                    let raw = RawInvocationOutcomeV1::from_canonical_bytes(&bytes)
-                        .map_err(|error| invariant(error.to_string()))?;
-                    if !raw.supports_compacted_value_replay() {
+                    let Some(raw) = RawInvocationOutcomeV1::decode_compaction_candidate(&bytes)
+                        .map_err(|error| invariant(error.to_string()))?
+                    else {
                         page.retained_unsupported = page.retained_unsupported.saturating_add(1);
                         last_inspected = Some(digest);
                         continue;
-                    }
+                    };
                     match qualified_replay_owners(
                         &transaction,
                         &owner_reader,

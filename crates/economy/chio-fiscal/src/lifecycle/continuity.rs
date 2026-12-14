@@ -1,13 +1,13 @@
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use std::collections::BTreeSet;
 
-use chio_core_types::crypto::{canonical_json_bytes, Keypair};
+use chio_core_types::crypto::{canonical_json_bytes, KeyId, RoleSigner};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
-    fiscal_signer_key_id, FiscalDomain, FiscalError, SignedFiscalCharter, SignedFiscalSchedule,
-    VerifiedFiscalCharter, VerifiedFiscalSchedule,
+    FiscalDomain, FiscalError, SignedFiscalSchedule, VerifiedFiscalCharter, VerifiedFiscalSchedule,
 };
 
 use super::activation::{
@@ -18,8 +18,8 @@ use super::readiness::{
     FiscalRuntimeAdapterRegistry, SignedFiscalRuntimeReadiness, VerifiedFiscalRuntimeReadiness,
 };
 use super::support::{
-    all_fiscal_domains, is_digest, lifecycle_digest, require_digest, require_positive,
-    require_text, signed_envelope_digest, verify_envelope, MAX_SIGNED_LIFECYCLE_BYTES,
+    all_fiscal_domains, lifecycle_digest, require_digest, require_positive, require_text,
+    verify_envelope, MAX_SIGNED_LIFECYCLE_BYTES,
 };
 
 pub const FISCAL_CONTINUITY_CHECKPOINT_SCHEMA: &str = "chio.fiscal.continuity-checkpoint.v1";
@@ -108,17 +108,17 @@ pub struct FiscalAuthorityState {
     pub genesis_policy_id: String,
     pub genesis_policy_digest: String,
     pub current_charter_id: String,
-    pub current_charter_digest: String,
+    pub current_charter_ref: SignedBodyRef,
     pub current_charter_sequence: u64,
     pub bootstrap_state: FiscalBootstrapState,
     pub domains: Vec<FiscalDomainState>,
-    pub finalized_checkpoint_digest: String,
+    pub finalized_checkpoint_ref: SignedBodyRef,
 }
 
 impl FiscalAuthorityState {
     pub fn genesis(
         policy: &FiscalGenesisPolicy,
-        checkpoint_digest: String,
+        checkpoint_ref: SignedBodyRef,
         bootstrap_state: FiscalBootstrapState,
     ) -> Result<Self, FiscalError> {
         let state = Self {
@@ -126,14 +126,14 @@ impl FiscalAuthorityState {
             genesis_policy_id: policy.policy_id.clone(),
             genesis_policy_digest: policy.digest()?,
             current_charter_id: policy.genesis_charter_id.clone(),
-            current_charter_digest: policy.genesis_charter_digest.clone(),
+            current_charter_ref: policy.genesis_charter_ref,
             current_charter_sequence: 1,
             bootstrap_state,
             domains: all_fiscal_domains()
                 .into_iter()
                 .map(FiscalDomainState::never_activated)
                 .collect(),
-            finalized_checkpoint_digest: checkpoint_digest,
+            finalized_checkpoint_ref: checkpoint_ref,
         };
         state.validate()?;
         Ok(state)
@@ -150,17 +150,9 @@ impl FiscalAuthorityState {
             "authority.genesis_policy_digest",
         )?;
         require_digest(&self.current_charter_id, "authority.current_charter_id")?;
-        require_digest(
-            &self.current_charter_digest,
-            "authority.current_charter_digest",
-        )?;
         require_positive(
             self.current_charter_sequence,
             "authority.current_charter_sequence",
-        )?;
-        require_digest(
-            &self.finalized_checkpoint_digest,
-            "authority.finalized_checkpoint_digest",
         )?;
         validate_domain_states(&self.domains)
     }
@@ -175,11 +167,11 @@ impl FiscalAuthorityState {
             genesis_policy_id: checkpoint.body().genesis_policy_id.clone(),
             genesis_policy_digest: checkpoint.body().genesis_policy_digest.clone(),
             current_charter_id: checkpoint.body().pinned_charter_id.clone(),
-            current_charter_digest: checkpoint.body().pinned_charter_digest.clone(),
+            current_charter_ref: checkpoint.body().pinned_charter_ref,
             current_charter_sequence: checkpoint.body().pinned_charter_sequence,
             bootstrap_state,
             domains: checkpoint.body().domains.clone(),
-            finalized_checkpoint_digest: checkpoint.digest().to_owned(),
+            finalized_checkpoint_ref: checkpoint.body_ref(),
         };
         if state.genesis_policy_id != policy.policy_id
             || state.genesis_policy_digest != policy.digest()?
@@ -201,23 +193,22 @@ impl FiscalAuthorityState {
 
 #[derive(Debug, Clone, Default)]
 pub struct FiscalCharterRegistry {
-    charters: Vec<SignedFiscalCharter>,
+    charters: Vec<VerifiedFiscalCharter>,
 }
 
 impl FiscalCharterRegistry {
-    pub fn new(mut charters: Vec<SignedFiscalCharter>) -> Result<Self, FiscalError> {
+    pub fn new(mut charters: Vec<VerifiedFiscalCharter>) -> Result<Self, FiscalError> {
         let mut ids = BTreeSet::new();
         for charter in &charters {
-            let verified = VerifiedFiscalCharter::verify(charter.clone())?;
-            if !ids.insert(verified.body().charter_id.clone()) {
+            if !ids.insert(charter.body().charter_id.clone()) {
                 return Err(FiscalError::InvalidField("charter_registry.duplicate"));
             }
         }
         charters.sort_by(|left, right| {
-            left.body
+            left.body()
                 .sequence
-                .cmp(&right.body.sequence)
-                .then_with(|| left.body.charter_id.cmp(&right.body.charter_id))
+                .cmp(&right.body().sequence)
+                .then_with(|| left.body().charter_id.cmp(&right.body().charter_id))
         });
         Ok(Self { charters })
     }
@@ -225,27 +216,28 @@ impl FiscalCharterRegistry {
     pub fn resolve(
         &self,
         charter_id: &str,
-        charter_digest: &str,
+        charter_ref: &SignedBodyRef,
     ) -> Result<VerifiedFiscalCharter, FiscalError> {
         let signed = self
             .charters
             .iter()
-            .find(|charter| charter.body.charter_id == charter_id)
+            .find(|charter| charter.body().charter_id == charter_id)
             .ok_or(FiscalError::InvalidField("charter_registry.missing"))?;
-        let verified = VerifiedFiscalCharter::verify(signed.clone())?;
-        if verified.digest() != charter_digest {
+        let verified = VerifiedFiscalCharter::verify(signed.signed().clone(), &signed.enrollment)?;
+        if verified.body_ref() != *charter_ref {
             return Err(FiscalError::InvalidCharterBinding);
         }
         Ok(verified)
     }
 
-    pub fn resolve_digest(
+    pub fn resolve_ref(
         &self,
-        charter_digest: &str,
+        charter_ref: &SignedBodyRef,
     ) -> Result<VerifiedFiscalCharter, FiscalError> {
         for signed in &self.charters {
-            let verified = VerifiedFiscalCharter::verify(signed.clone())?;
-            if verified.digest() == charter_digest {
+            let verified =
+                VerifiedFiscalCharter::verify(signed.signed().clone(), &signed.enrollment)?;
+            if verified.body_ref() == *charter_ref {
                 return Ok(verified);
             }
         }
@@ -255,32 +247,32 @@ impl FiscalCharterRegistry {
     pub fn resolve_lineage(
         &self,
         charter_id: &str,
-        charter_digest: &str,
+        charter_ref: &SignedBodyRef,
         genesis_charter_id: &str,
-        genesis_charter_digest: &str,
+        genesis_charter_ref: &SignedBodyRef,
     ) -> Result<VerifiedFiscalCharter, FiscalError> {
-        let target = self.resolve(charter_id, charter_digest)?;
+        let target = self.resolve(charter_id, charter_ref)?;
         let operator = target.body().governing_operator_id.clone();
         let mut current = target.clone();
         let mut visited = BTreeSet::new();
         loop {
-            if !visited.insert(current.digest().to_owned()) {
+            if !visited.insert(current.body_ref()) {
                 return Err(FiscalError::InvalidLineage);
             }
             if current.body().sequence == 1 {
                 if current.body().charter_id != genesis_charter_id
-                    || current.digest() != genesis_charter_digest
+                    || current.body_ref() != *genesis_charter_ref
                 {
                     return Err(FiscalError::InvalidLineage);
                 }
                 return Ok(target);
             }
-            let predecessor_digest = current
+            let predecessor_ref = current
                 .body()
-                .predecessor_charter_digest
-                .as_deref()
+                .predecessor_charter_ref
+                .as_ref()
                 .ok_or(FiscalError::InvalidLineage)?;
-            let predecessor = self.resolve_digest(predecessor_digest)?;
+            let predecessor = self.resolve_ref(predecessor_ref)?;
             let expected_sequence = predecessor
                 .body()
                 .sequence
@@ -301,16 +293,15 @@ impl FiscalCharterRegistry {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FiscalStagedTransition {
     pub transition_id: String,
-    pub transition_digest: String,
+    pub transition_ref: SignedBodyRef,
 }
 
 impl FiscalStagedTransition {
-    pub fn new(transition_id: String, transition_digest: String) -> Result<Self, FiscalError> {
+    pub fn new(transition_id: String, transition_ref: SignedBodyRef) -> Result<Self, FiscalError> {
         require_digest(&transition_id, "staged_transition.transition_id")?;
-        require_digest(&transition_digest, "staged_transition.transition_digest")?;
         Ok(Self {
             transition_id,
-            transition_digest,
+            transition_ref,
         })
     }
 }
@@ -325,18 +316,18 @@ pub struct FiscalContinuityCheckpoint {
     pub governing_operator_id: String,
     pub continuity_sequence: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous_checkpoint_digest: Option<String>,
+    pub previous_checkpoint_ref: Option<SignedBodyRef>,
     pub genesis_policy_id: String,
     pub genesis_policy_digest: String,
     pub pinned_charter_id: String,
-    pub pinned_charter_digest: String,
+    pub pinned_charter_ref: SignedBodyRef,
     pub pinned_charter_sequence: u64,
-    pub runtime_readiness_digest: String,
+    pub runtime_readiness_ref: SignedBodyRef,
     pub domains: Vec<FiscalDomainState>,
     pub trusted_clock_high_water: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staged_transition: Option<FiscalStagedTransition>,
-    pub signer_key_id: String,
+    pub signer_key_id: KeyId,
     pub signer_key_epoch: u64,
 }
 
@@ -349,18 +340,18 @@ struct FiscalContinuityCheckpointIdPreimage<'a> {
     governing_operator_id: &'a str,
     continuity_sequence: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    previous_checkpoint_digest: &'a Option<String>,
+    previous_checkpoint_ref: &'a Option<SignedBodyRef>,
     genesis_policy_id: &'a str,
     genesis_policy_digest: &'a str,
     pinned_charter_id: &'a str,
-    pinned_charter_digest: &'a str,
+    pinned_charter_ref: &'a SignedBodyRef,
     pinned_charter_sequence: u64,
-    runtime_readiness_digest: &'a str,
+    runtime_readiness_ref: &'a SignedBodyRef,
     domains: &'a [FiscalDomainState],
     trusted_clock_high_water: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     staged_transition: &'a Option<FiscalStagedTransition>,
-    signer_key_id: &'a str,
+    signer_key_id: &'a KeyId,
     signer_key_epoch: u64,
 }
 
@@ -374,13 +365,13 @@ impl FiscalContinuityCheckpoint {
                 anchor_namespace: &self.anchor_namespace,
                 governing_operator_id: &self.governing_operator_id,
                 continuity_sequence: self.continuity_sequence,
-                previous_checkpoint_digest: &self.previous_checkpoint_digest,
+                previous_checkpoint_ref: &self.previous_checkpoint_ref,
                 genesis_policy_id: &self.genesis_policy_id,
                 genesis_policy_digest: &self.genesis_policy_digest,
                 pinned_charter_id: &self.pinned_charter_id,
-                pinned_charter_digest: &self.pinned_charter_digest,
+                pinned_charter_ref: &self.pinned_charter_ref,
                 pinned_charter_sequence: self.pinned_charter_sequence,
-                runtime_readiness_digest: &self.runtime_readiness_digest,
+                runtime_readiness_ref: &self.runtime_readiness_ref,
                 domains: &self.domains,
                 trusted_clock_high_water: self.trusted_clock_high_water,
                 staged_transition: &self.staged_transition,
@@ -396,11 +387,11 @@ pub type SignedFiscalContinuityCheckpoint = SignedExportEnvelope<FiscalContinuit
 #[derive(Debug, Clone)]
 pub struct FiscalContinuityCheckpointBuilder {
     pub continuity_sequence: u64,
-    pub previous_checkpoint_digest: Option<String>,
+    pub previous_checkpoint_ref: Option<SignedBodyRef>,
     pub pinned_charter_id: String,
-    pub pinned_charter_digest: String,
+    pub pinned_charter_ref: SignedBodyRef,
     pub pinned_charter_sequence: u64,
-    pub runtime_readiness_digest: String,
+    pub runtime_readiness_ref: SignedBodyRef,
     pub domains: Vec<FiscalDomainState>,
     pub trusted_clock_high_water: u64,
     pub staged_transition: Option<FiscalStagedTransition>,
@@ -410,7 +401,7 @@ impl FiscalContinuityCheckpointBuilder {
     pub fn sign(
         self,
         policy: &FiscalGenesisPolicy,
-        keypair: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<SignedFiscalContinuityCheckpoint, FiscalError> {
         let mut body = FiscalContinuityCheckpoint {
             schema: FISCAL_CONTINUITY_CHECKPOINT_SCHEMA.to_owned(),
@@ -419,21 +410,21 @@ impl FiscalContinuityCheckpointBuilder {
             anchor_namespace: policy.anchor_namespace.clone(),
             governing_operator_id: policy.governing_operator_id.clone(),
             continuity_sequence: self.continuity_sequence,
-            previous_checkpoint_digest: self.previous_checkpoint_digest,
+            previous_checkpoint_ref: self.previous_checkpoint_ref,
             genesis_policy_id: policy.policy_id.clone(),
             genesis_policy_digest: policy.digest()?,
             pinned_charter_id: self.pinned_charter_id,
-            pinned_charter_digest: self.pinned_charter_digest,
+            pinned_charter_ref: self.pinned_charter_ref,
             pinned_charter_sequence: self.pinned_charter_sequence,
-            runtime_readiness_digest: self.runtime_readiness_digest,
+            runtime_readiness_ref: self.runtime_readiness_ref,
             domains: self.domains,
             trusted_clock_high_water: self.trusted_clock_high_water,
             staged_transition: self.staged_transition,
-            signer_key_id: fiscal_signer_key_id(&keypair.public_key())?,
+            signer_key_id: crate::fiscal::signer_id(signer)?,
             signer_key_epoch: policy.anchor_signer_key_epoch,
         };
         body.checkpoint_id = body.expected_id()?;
-        SignedFiscalContinuityCheckpoint::sign(body, keypair)
+        SignedFiscalContinuityCheckpoint::sign(body, signer)
             .map_err(|error| FiscalError::Canonicalization(error.to_string()))
     }
 }
@@ -441,7 +432,7 @@ impl FiscalContinuityCheckpointBuilder {
 #[derive(Debug, Clone)]
 pub struct VerifiedFiscalContinuityCheckpoint {
     signed: SignedFiscalContinuityCheckpoint,
-    digest: String,
+    digest: SignedBodyRef,
 }
 
 impl VerifiedFiscalContinuityCheckpoint {
@@ -454,14 +445,13 @@ impl VerifiedFiscalContinuityCheckpoint {
         if body.schema != FISCAL_CONTINUITY_CHECKPOINT_SCHEMA {
             return Err(FiscalError::UnknownSchema(body.schema.clone()));
         }
-        let genesis =
-            charters.resolve(&policy.genesis_charter_id, &policy.genesis_charter_digest)?;
+        let genesis = charters.resolve(&policy.genesis_charter_id, &policy.genesis_charter_ref)?;
         policy.validate(&genesis)?;
         let pinned = charters.resolve_lineage(
             &body.pinned_charter_id,
-            &body.pinned_charter_digest,
+            &body.pinned_charter_ref,
             &policy.genesis_charter_id,
-            &policy.genesis_charter_digest,
+            &policy.genesis_charter_ref,
         )?;
         if body.checkpoint_id != body.expected_id()?
             || body.anchor_id != policy.anchor_id
@@ -471,40 +461,30 @@ impl VerifiedFiscalContinuityCheckpoint {
             || body.genesis_policy_digest != policy.digest()?
             || body.pinned_charter_sequence != pinned.body().sequence
             || pinned.body().governing_operator_id != policy.governing_operator_id
-            || body.signer_key_id != policy.anchor_signer_key_id
+            || body.signer_key_id != policy.anchor_authority_key
             || body.signer_key_epoch != policy.anchor_signer_key_epoch
-            || signed.signer_key != policy.anchor_authority_key
+            || signed.signer != policy.anchor_authority_key
         {
             return Err(FiscalError::InvalidField("continuity.binding"));
         }
-        match (body.continuity_sequence, &body.previous_checkpoint_digest) {
-            (0, None) => {}
-            (1.., Some(digest)) if is_digest(digest) => {}
+        match (body.continuity_sequence, &body.previous_checkpoint_ref) {
+            (0, None) | (1.., Some(_)) => {}
             _ => return Err(FiscalError::InvalidLineage),
         }
         if body.continuity_sequence == 0
             && (body.pinned_charter_id != policy.genesis_charter_id
-                || body.pinned_charter_digest != policy.genesis_charter_digest
+                || body.pinned_charter_ref != policy.genesis_charter_ref
                 || body.pinned_charter_sequence != 1
                 || body.staged_transition.is_some()
                 || body.domains.iter().any(|state| state.ever_activated))
         {
             return Err(FiscalError::InvalidLineage);
         }
-        require_digest(
-            &body.runtime_readiness_digest,
-            "continuity.runtime_readiness_digest",
-        )?;
         validate_domain_states(&body.domains)?;
         if let Some(staged) = &body.staged_transition {
             require_digest(&staged.transition_id, "continuity.staged_transition_id")?;
-            require_digest(
-                &staged.transition_digest,
-                "continuity.staged_transition_digest",
-            )?;
         }
-        verify_envelope(&signed)?;
-        let digest = signed_envelope_digest(&signed)?;
+        let digest = verify_envelope(&signed, genesis.enrollment.keys())?;
         Ok(Self { signed, digest })
     }
 
@@ -534,8 +514,8 @@ impl VerifiedFiscalContinuityCheckpoint {
     }
 
     #[must_use]
-    pub fn digest(&self) -> &str {
-        &self.digest
+    pub fn body_ref(&self) -> SignedBodyRef {
+        self.digest
     }
 }
 
@@ -626,7 +606,7 @@ impl VerifiedFiscalContinuityAdvance {
             || next_body.anchor_namespace != current_body.anchor_namespace
             || next_body.governing_operator_id != current_body.governing_operator_id
             || next_body.continuity_sequence != expected_sequence
-            || next_body.previous_checkpoint_digest.as_deref() != Some(current.digest())
+            || next_body.previous_checkpoint_ref != Some(current.body_ref())
             || next_body.genesis_policy_id != current_body.genesis_policy_id
             || next_body.genesis_policy_digest != current_body.genesis_policy_digest
             || next_body.trusted_clock_high_water < current_body.trusted_clock_high_water
@@ -641,9 +621,9 @@ impl VerifiedFiscalContinuityAdvance {
         match change {
             FiscalContinuityChange::ClockOnly => {
                 if next_body.pinned_charter_id != current_body.pinned_charter_id
-                    || next_body.pinned_charter_digest != current_body.pinned_charter_digest
+                    || next_body.pinned_charter_ref != current_body.pinned_charter_ref
                     || next_body.pinned_charter_sequence != current_body.pinned_charter_sequence
-                    || next_body.runtime_readiness_digest != current_body.runtime_readiness_digest
+                    || next_body.runtime_readiness_ref != current_body.runtime_readiness_ref
                     || next_body.domains != current_body.domains
                     || next_body.staged_transition != current_body.staged_transition
                 {
@@ -656,8 +636,8 @@ impl VerifiedFiscalContinuityAdvance {
                     .readiness_sequence
                     .checked_add(1)
                     .ok_or(FiscalError::InvalidLineage)?;
-                if current.digest() != current_body.runtime_readiness_digest
-                    || next.digest() != next_body.runtime_readiness_digest
+                if current.body_ref() != current_body.runtime_readiness_ref
+                    || next.body_ref() != next_body.runtime_readiness_ref
                     || current.body().governing_operator_id != current_body.governing_operator_id
                     || next.body().governing_operator_id != current_body.governing_operator_id
                     || current.body().genesis_policy_id != current_body.genesis_policy_id
@@ -669,7 +649,7 @@ impl VerifiedFiscalContinuityAdvance {
                     || next.body().attested_at < current_body.trusted_clock_high_water
                     || next.body().attested_at > next_body.trusted_clock_high_water
                     || next_body.pinned_charter_id != current_body.pinned_charter_id
-                    || next_body.pinned_charter_digest != current_body.pinned_charter_digest
+                    || next_body.pinned_charter_ref != current_body.pinned_charter_ref
                     || next_body.pinned_charter_sequence != current_body.pinned_charter_sequence
                     || next_body.domains != current_body.domains
                     || next_body.staged_transition != current_body.staged_transition
@@ -691,7 +671,7 @@ impl VerifiedFiscalContinuityAdvance {
                     .as_ref()
                     .ok_or(FiscalError::InvalidLineage)?;
                 let FiscalActivationTarget::Schedule { schedule_id, .. } =
-                    &activation.body().target
+                    &activation.signed().target
                 else {
                     return Err(FiscalError::InvalidLineage);
                 };
@@ -702,14 +682,14 @@ impl VerifiedFiscalContinuityAdvance {
                     .ok_or(FiscalError::InvalidLineage)?;
                 let transition = FiscalStagedTransition::new(
                     activation.body().activation_id.clone(),
-                    activation.digest().to_owned(),
+                    activation.body_ref(),
                 )?;
                 if next_body.pinned_charter_id != current_body.pinned_charter_id
-                    || next_body.pinned_charter_digest != current_body.pinned_charter_digest
+                    || next_body.pinned_charter_ref != current_body.pinned_charter_ref
                     || next_body.pinned_charter_sequence != current_body.pinned_charter_sequence
-                    || next_body.runtime_readiness_digest != current_body.runtime_readiness_digest
+                    || next_body.runtime_readiness_ref != current_body.runtime_readiness_ref
                     || activation.body().charter_id != current_body.pinned_charter_id
-                    || activation.body().charter_digest != current_body.pinned_charter_digest
+                    || activation.body().charter_ref != current_body.pinned_charter_ref
                     || !activation.admission_consumed
                     || schedule_head.schedule_id.as_str() != schedule_id.as_str()
                     || schedule_transition.domain != *domain
@@ -748,22 +728,22 @@ impl VerifiedFiscalContinuityAdvance {
             } => {
                 verify_activation_readiness(readiness, activation, current_body)?;
                 let FiscalActivationTarget::CharterRotation {
-                    successor_charter_digest,
-                    predecessor_charter_digest,
+                    successor_charter_ref,
+                    predecessor_charter_ref,
                     successor_schedules,
-                } = &activation.body().target
+                } = &activation.signed().target
                 else {
                     return Err(FiscalError::InvalidLineage);
                 };
                 let current_charter = charters.resolve(
                     &current_body.pinned_charter_id,
-                    &current_body.pinned_charter_digest,
+                    &current_body.pinned_charter_ref,
                 )?;
                 let successor = charters.resolve_lineage(
                     &next_body.pinned_charter_id,
-                    successor_charter_digest,
+                    successor_charter_ref,
                     &policy.genesis_charter_id,
-                    &policy.genesis_charter_digest,
+                    &policy.genesis_charter_ref,
                 )?;
                 let expected_charter_sequence = current_charter
                     .body()
@@ -786,16 +766,15 @@ impl VerifiedFiscalContinuityAdvance {
                     })
                     .collect::<Result<Vec<_>, FiscalError>>()?;
                 if successor.body().sequence != expected_charter_sequence
-                    || predecessor_charter_digest != current_charter.digest()
-                    || successor.body().predecessor_charter_digest.as_deref()
-                        != Some(current_charter.digest())
+                    || *predecessor_charter_ref != current_charter.body_ref()
+                    || successor.body().predecessor_charter_ref != Some(current_charter.body_ref())
                     || next_body.pinned_charter_id != successor.body().charter_id
-                    || next_body.pinned_charter_digest.as_str() != successor_charter_digest.as_str()
+                    || next_body.pinned_charter_ref != *successor_charter_ref
                     || next_body.pinned_charter_sequence != expected_charter_sequence
-                    || next_body.runtime_readiness_digest != current_body.runtime_readiness_digest
+                    || next_body.runtime_readiness_ref != current_body.runtime_readiness_ref
                     || next_body.domains != *replacement_domains
                     || activation.body().charter_id != current_body.pinned_charter_id
-                    || activation.body().charter_digest != current_body.pinned_charter_digest
+                    || activation.body().charter_ref != current_body.pinned_charter_ref
                     || !activation.admission_consumed
                     || successor_schedules.len() != activated_domain_count
                     || activation.rotation_predecessors.len() != activated_domain_count
@@ -819,7 +798,7 @@ impl VerifiedFiscalContinuityAdvance {
                 }
                 let transition = FiscalStagedTransition::new(
                     activation.body().activation_id.clone(),
-                    activation.digest().to_owned(),
+                    activation.body_ref(),
                 )?;
                 if next_body.staged_transition.as_ref() != Some(&transition) {
                     return Err(FiscalError::InvalidLineage);
@@ -956,7 +935,7 @@ fn verify_activation_readiness(
     activation: &VerifiedFiscalActivation,
     current: &FiscalContinuityCheckpoint,
 ) -> Result<(), FiscalError> {
-    if readiness.digest() != current.runtime_readiness_digest
+    if readiness.body_ref() != current.runtime_readiness_ref
         || readiness.body().governing_operator_id != current.governing_operator_id
         || readiness.body().genesis_policy_id != current.genesis_policy_id
         || readiness.body().genesis_policy_digest != current.genesis_policy_digest
@@ -970,13 +949,13 @@ fn verify_activation_readiness(
 #[derive(Debug)]
 pub struct VerifiedFiscalActivationAuthority {
     pub(super) activation: VerifiedFiscalActivation,
-    pub(super) checkpoint_digest: String,
+    pub(super) checkpoint_ref: SignedBodyRef,
 }
 
 impl VerifiedFiscalActivationAuthority {
     #[must_use]
-    pub fn checkpoint_digest(&self) -> &str {
-        &self.checkpoint_digest
+    pub fn checkpoint_ref(&self) -> SignedBodyRef {
+        self.checkpoint_ref
     }
 
     pub(super) fn into_activation(self) -> VerifiedFiscalActivation {
@@ -1022,7 +1001,7 @@ pub trait FiscalStateAnchor: Send + Sync {
 
     fn compare_and_swap(
         &self,
-        expected_checkpoint_digest: &str,
+        expected_checkpoint_ref: SignedBodyRef,
         advance: &VerifiedFiscalContinuityAdvance,
     ) -> Result<SignedFiscalContinuityCheckpoint, FiscalStateAnchorError>;
 }
@@ -1036,7 +1015,7 @@ pub fn commit_fiscal_continuity_advance(
     advance
         .reverify(policy, charters)
         .map_err(|_| FiscalStateAnchorError::Divergence)?;
-    let acknowledged = anchor.compare_and_swap(advance.current().digest(), &advance)?;
+    let acknowledged = anchor.compare_and_swap(advance.current().body_ref(), &advance)?;
     verify_fiscal_continuity_acknowledgement(acknowledged, advance, policy, charters)
 }
 
@@ -1061,17 +1040,17 @@ fn verify_fiscal_continuity_acknowledgement(
 ) -> Result<VerifiedFiscalContinuityCommit, FiscalStateAnchorError> {
     let checkpoint = VerifiedFiscalContinuityCheckpoint::verify(acknowledged, policy, charters)
         .map_err(|_| FiscalStateAnchorError::Divergence)?;
-    if checkpoint.signed() != advance.next().signed() {
+    if checkpoint.body_ref() != advance.next().body_ref() {
         return Err(FiscalStateAnchorError::Divergence);
     }
-    let checkpoint_digest = checkpoint.digest().to_owned();
+    let checkpoint_ref = checkpoint.body_ref();
     let activation_authority =
         advance
             .activation()
             .cloned()
             .map(|activation| VerifiedFiscalActivationAuthority {
                 activation,
-                checkpoint_digest,
+                checkpoint_ref,
             });
     Ok(VerifiedFiscalContinuityCommit {
         checkpoint,

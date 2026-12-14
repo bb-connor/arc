@@ -1,57 +1,41 @@
 # chio-disclosure-lineage
 
-`chio-disclosure-lineage` verifies disclosure capsules against supplied lineage,
-privacy profiles, leakage ledgers, and signed crypto-context reports. It exports
+`chio-disclosure-lineage` checks disclosure capsules against supplied lineage,
+privacy profiles, leakage ledgers, and crypto-context reports. It exports
 artifact types and a verifier report consumed by selective-disclosure workflows.
+None of these artifacts is signed, and the verifier makes no cryptographic
+claim.
 
 ## Usage
 
-Sign a local crypto-context report and verify its signature with a pinned key.
-This helper authenticates report bytes; bundle verification adds policy and
-reference checks. The report producer is responsible for its proof verdict.
-
 ```rust
-use chio_core_types::Keypair;
-use chio_disclosure_lineage::{
-    DisclosureCryptoContextReport, DisclosureContextVerdict,
-    DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1, sign_crypto_context_report,
-    verify_crypto_context_report_signature_with_trust,
-};
+use chio_disclosure_lineage::{verify_disclosure_lineage_bundle, DisclosureLineageBundle};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let signer = Keypair::from_seed(&[7; 32]);
-    let mut report = DisclosureCryptoContextReport {
-        schema: DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1.into(),
-        id: "report-1".into(), context_id: "context-1".into(),
-        artifact_ref: "artifact-1".into(), projection_manifest_ref: "projection-1".into(),
-        verdict: DisclosureContextVerdict::Rejected,
-        evidence_class: "verifier_context".into(), cryptographic_proof_verified: false,
-        verified_claims: vec![], rejected_checks: vec![], disclosed_fields: vec![],
-        signature: None,
-    };
-    report.signature = Some(sign_crypto_context_report(&report, &signer)?);
-    verify_crypto_context_report_signature_with_trust(&report, &[signer.public_key()])?;
+fn check(bundle: &DisclosureLineageBundle) -> Result<(), Box<dyn std::error::Error>> {
+    let report = verify_disclosure_lineage_bundle(bundle)?;
+    assert!(report.privacy_profile_verified);
     Ok(())
 }
 ```
 
 ## Guarantees
 
-- `verify_disclosure_lineage_bundle_with_trust` checks schemas, graph structure,
-  reference bindings, reveal allowlists, leakage counts, and ledger coverage.
-- Lineage and crypto-context signatures require explicitly trusted signer keys.
-  Convenience verification with empty trust rejects signed artifacts.
+- `verify_disclosure_lineage_bundle` checks schemas, graph structure, reference
+  bindings, reveal allowlists, leakage counts, and ledger coverage.
 - Graph closure checks declared parents and increasing depths. Node and edge
   digest checks hash supplied identifiers and statement strings.
-- The verifier requires a signed verified crypto-context report. It does not
+- The verifier requires a crypto-context report whose verdict and claims are
+  well formed and bound to the capsule. It does not authenticate the report,
   execute BBS verification, prove an amount bound, or fetch source receipts.
+- The verifier report lists only the lineage and leakage claims it checked
+  itself. It never copies a claim from the supplied crypto-context report.
 
 ## Status
 
-Bundle and signature checks are implemented without storage or networking.
-Privacy coverage is limited to the supplied reveal set and ledger. Callers must
-establish report producer authority, source completeness, signer freshness, and
-any real checkpoint inclusion or hidden-predicate proof.
+Bundle checks are structural and run without storage or networking. Privacy
+coverage is limited to the supplied reveal set and ledger. Callers must
+establish report producer authority, source completeness, and any real
+checkpoint inclusion or hidden-predicate proof.
 
 ## Related
 

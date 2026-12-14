@@ -3,87 +3,52 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>chio-kernel-browser demo</title>
+    <title>Chio portable kernel</title>
     <style>
-      :root {
-        color-scheme: light dark;
-        font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-      }
-      body {
-        margin: 0;
-        padding: 2rem;
-        max-width: 72ch;
-      }
-      h1 {
-        font-size: 1.1rem;
-        margin: 0 0 1rem 0;
-      }
-      section {
-        border: 1px solid currentColor;
-        padding: 1rem;
-        margin-bottom: 1rem;
-        border-radius: 4px;
-      }
-      button {
-        font: inherit;
-        padding: 0.4rem 0.8rem;
-        cursor: pointer;
-      }
-      pre {
-        white-space: pre-wrap;
-        word-break: break-word;
-        font-size: 0.8rem;
-      }
-      .status-allow {
-        color: #3a9b3a;
-      }
-      .status-deny {
-        color: #c94444;
-      }
-      .metric {
-        font-variant-numeric: tabular-nums;
-      }
+      :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+      body { margin: 2rem auto; padding: 0 1rem; max-width: 48rem; }
+      section { border-top: 1px solid; margin-top: 2rem; }
+      h2 { font-size: 1.15rem; }
+      textarea, pre { font: 0.85rem/1.45 ui-monospace, monospace; }
+      textarea { box-sizing: border-box; width: 100%; min-height: 9rem; padding: 0.75rem; }
+      button { font: inherit; margin-top: 0.5rem; padding: 0.4rem 0.8rem; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     </style>
   </head>
   <body>
-    <h1>chio-kernel-browser: portable kernel demo</h1>
-
+    <h1>Chio portable kernel</h1>
+    <p>Use public test data only. This page runs locally and never executes a tool.</p>
     <section>
-      <h2>1. Load the wasm module</h2>
-      <p>
-        Built with
-        <code>wasm-pack build --target web --release crates/chio-kernel-browser</code>.
-        Serve this page plus the <code>pkg/</code> directory through any static
-        file server and open the console to inspect verdict timings. The
-        automated repo verification script is
-        <code>./scripts/qualify-portable-browser.sh</code>.
-      </p>
-      <button id="load">Load WASM</button>
-      <pre id="load-output">(not loaded)</pre>
+      <h2>1. Start a kernel</h2>
+      <p>Use a trusted configuration with public issuer pins, an optional set of
+        receipt signers and one proof replay authority. Keep this instance
+        open for every request in that replay domain.</p>
+      <label for="config">Configuration JSON</label>
+      <textarea id="config" spellcheck="false"></textarea>
+      <button id="start" disabled>Start kernel</button>
+      <button id="release" disabled>Release store</button>
+      <pre id="status" role="status">Loading WebAssembly…</pre>
     </section>
-
     <section>
-      <h2>2. Evaluate a tool call</h2>
-      <p>
-        Decodes a pre-signed fixture capability token and an invocation request
-        through the wasm <code>evaluate()</code> entry point. Round-trip
-        target is &lt; 5 ms on a warm cache.
-      </p>
-      <button id="evaluate" disabled>Run evaluate()</button>
-      <pre id="evaluate-output">(waiting for load)</pre>
+      <h2>2. Evaluate an invocation</h2>
+      <p>Supply the original request JSON with a fresh signed proof and
+        independently trusted scope roots. A host with a Subject key can
+        also call <code>signAndEvaluate</code> in <code>demo.js</code>.
+        Submit the same accepted proof twice to see replay refusal.</p>
+      <label for="request">Evaluation request JSON</label>
+      <textarea id="request" spellcheck="false"></textarea>
+      <button id="evaluate" disabled>Evaluate</button>
+      <pre id="verdict" role="status"></pre>
     </section>
-
     <section>
-      <h2>3. Sign a receipt with Web Crypto entropy</h2>
-      <p>
-        Calls <code>mint_signing_seed_hex()</code>, which reads 32 bytes from
-        <code>window.crypto.getRandomValues</code>, then feeds that seed plus a
-        fixture receipt body into <code>sign_receipt()</code>.
-      </p>
-      <button id="sign" disabled>Run sign_receipt()</button>
-      <pre id="sign-output">(waiting for load)</pre>
+      <h2>3. Verify a receipt</h2>
+      <p>The signer must be pinned in the configuration. Paste the original
+        signed envelope, preserving its exact JSON text.</p>
+      <label for="receipt">Receipt JSON</label>
+      <textarea id="receipt" spellcheck="false"></textarea>
+      <button id="verify" disabled>Verify signature</button>
+      <pre id="result" role="status"></pre>
     </section>
-
     <script type="module" src="./demo.js"></script>
   </body>
 </html>

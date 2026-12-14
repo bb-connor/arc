@@ -171,13 +171,10 @@ integration-test targets:
   build-breakage guarantee above to test code. Note this lane does not pass
   `--all-features`/`--features`, so it only exercises default-feature code:
   Cargo skips any `[[test]]` target whose `required-features` are not selected.
-  For example `crates/kernel/chio-kernel` gates the `hybrid_receipt_sign`,
-  `compliance_certificate_hybrid`, and `canonical_bytes_hybrid` integration
-  targets behind the `pq` feature, and no PR lane selects `pq`, so those targets
-  are not compiled or run by any gate. (The one feature-gated integration target
-  that *is* covered is `tokio_console_smoke`: the separate "Tokio console smoke"
-  step in `ci.yml` runs `cargo test -p chio-kernel --features tokio-console-smoke
-  --test tokio_console_smoke`.) `chio-wasm-guards` is excluded here because its
+  For example the feature-gated `tokio_console_smoke` target is covered only by
+  the separate "Tokio console smoke" step, where `ci.yml` runs
+  `cargo test -p chio-kernel --features tokio-console-smoke --test tokio_console_smoke`.
+  `chio-wasm-guards` is excluded here because its
   `tests/` integration suite needs a wasm-capable harness and cannot run in this
   plain `cargo test` lane.
 - "Wasm guards library tests" then runs `cargo test -p chio-wasm-guards --lib`.

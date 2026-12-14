@@ -2,16 +2,15 @@
 //! finding listing.
 //!
 //! Terms bind the canonical backing REQUIREMENT and policy, never the
-//! later backing-envelope digest: backing may bind terms, so the reverse
+//! later backing reference: backing may bind terms, so the reverse
 //! edge would be a hash cycle. The envelope signer must equal the embedded
 //! seller key.
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::types::FindingGuaranteeClass;
 use crate::validate::{
     require_bounded_id, require_currency, require_hex64, require_i_json_u64, require_max_items,
@@ -128,12 +127,11 @@ pub struct FindingMarketTerms {
     /// cleared.
     pub terms_id: String,
     pub finding_id: String,
-    /// Digest of the exact canonical signed Finding artifact (the finding
-    /// family signs inline, so artifact bytes are the identity).
-    pub finding_artifact_sha256: String,
+    /// Verified inline finding reference, with only the signature cleared.
+    pub finding_artifact_ref: SignedBodyRef,
     pub listing_id: String,
     /// Seller (or delegate) that must sign the enclosing envelope.
-    pub seller: PublicKey,
+    pub seller: KeyId,
     pub backing_requirement: FindingBackingRequirement,
     pub filing_window_secs: u64,
     pub claim_window_secs: u64,
@@ -143,8 +141,8 @@ pub struct FindingMarketTerms {
     pub audit_epoch_length_secs: u64,
     pub audit_eligible: bool,
     pub decision_rule_refs: Vec<String>,
-    /// Envelope digest of the ALREADY admitted reusable verifier profile.
-    pub verifier_profile_envelope_sha256: String,
+    /// Signed body reference of the ALREADY admitted reusable verifier profile.
+    pub verifier_profile_ref: SignedBodyRef,
     pub challenge_bond_limits: Vec<FindingChallengeBondLimit>,
     /// Deterministic payout policy vocabulary; the only defined value
     /// today is `pro_rata_capped_v1`.
@@ -163,9 +161,8 @@ impl FindingMarketTerms {
         }
         require_hex64(&self.terms_id, "terms_id")?;
         require_hex64(&self.finding_id, "finding_id")?;
-        require_hex64(&self.finding_artifact_sha256, "finding_artifact_sha256")?;
+
         require_bounded_id(&self.listing_id, "listing_id")?;
-        require_ed25519(&self.seller, "seller")?;
         self.backing_requirement.validate()?;
         require_nonzero(self.filing_window_secs, "filing_window_secs")?;
         require_nonzero(self.claim_window_secs, "claim_window_secs")?;
@@ -186,10 +183,7 @@ impl FindingMarketTerms {
                 return Err(FindingError::DuplicateEntry("decision_rule_refs[]"));
             }
         }
-        require_hex64(
-            &self.verifier_profile_envelope_sha256,
-            "verifier_profile_envelope_sha256",
-        )?;
+
         if self.challenge_bond_limits.is_empty() {
             return Err(FindingError::MissingEntry("challenge_bond_limits"));
         }
@@ -230,9 +224,16 @@ pub fn compute_terms_id(terms: &FindingMarketTerms) -> Result<String, FindingErr
 
 /// Verify a signed terms envelope: the signer must equal the embedded
 /// seller and verify strictly.
-pub fn verify_signed_market_terms(signed: &SignedFindingMarketTerms) -> Result<(), FindingError> {
+pub fn verify_signed_market_terms(
+    signed: &SignedFindingMarketTerms,
+    pinned_seller: &KeyId,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), FindingError> {
     signed.body.validate()?;
-    crate::envelope::verify_pinned_envelope(signed, &signed.body.seller, "market_terms")
+    if signed.body.seller != *pinned_seller {
+        return Err(FindingError::AuthorityMismatch("market_terms"));
+    }
+    crate::envelope::verify_pinned_envelope(signed, pinned_seller, "market_terms", keys)
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingMarketTerms {

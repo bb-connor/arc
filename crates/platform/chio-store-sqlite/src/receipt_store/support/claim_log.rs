@@ -19,11 +19,11 @@ pub(crate) use self::authorization::{
 };
 pub(crate) use self::metadata::{
     analyze_metered_billing_reconciliation, authorization_details_from_governed_metadata,
-    authorization_transaction_context_from_governed_metadata,
-    extract_economic_authorization_metadata, extract_financial_metadata,
+    authorization_transaction_context_from_governed_metadata, extract_financial_metadata,
     extract_governed_transaction_metadata, extract_receipt_attribution,
     metered_billing_evidence_record_from_columns, parse_settlement_status,
     settlement_reconciliation_action_required, LeafAggregate, RootAggregate,
+    StoredGovernedTransaction,
 };
 pub(crate) use self::query_matching::{
     credit_bond_matches_query, credit_facility_matches_query,

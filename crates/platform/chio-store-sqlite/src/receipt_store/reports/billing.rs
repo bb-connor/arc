@@ -2,10 +2,26 @@
 
 use super::*;
 
+pub(super) fn empty_metered_summary() -> BehavioralFeedMeteredBillingSummary {
+    BehavioralFeedMeteredBillingSummary {
+        metered_receipts: 0,
+        evidence_attached_receipts: 0,
+        missing_evidence_receipts: 0,
+        over_quoted_units_receipts: 0,
+        over_max_billed_units_receipts: 0,
+        over_quoted_cost_receipts: 0,
+        financial_mismatch_receipts: 0,
+        actionable_receipts: 0,
+        reconciled_receipts: 0,
+    }
+}
+
 impl SqliteReceiptStore {
-    pub(crate) fn query_metered_billing_summary(
-        &self,
+    /// The caller owns the read transaction through page construction.
+    pub(super) fn query_metered_billing_summary_on_connection(
+        connection: &Connection,
         query: &OperatorReportQuery,
+        trusted: &TrustedKernelKeys,
     ) -> Result<BehavioralFeedMeteredBillingSummary, ReceiptStoreError> {
         require_admin_receipt_read_context(query.read_context.as_ref(), "metered billing summary")?;
         let capability_id = query.capability_id.as_deref();
@@ -21,147 +37,100 @@ impl SqliteReceiptStore {
             .transpose()?;
         let agent_subject = query.agent_subject.as_deref();
 
-        let summary_sql = r#"
-            SELECT
-                COUNT(*) AS matching_receipts,
-                COALESCE(SUM(CASE WHEN mbr.receipt_id IS NOT NULL THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN mbr.receipt_id IS NULL THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(
-                    CASE
-                        WHEN mbr.receipt_id IS NOT NULL
-                         AND mbr.observed_units > CAST(json_extract(r.raw_json, '$.metadata.governed_transaction.metered_billing.quote.quotedUnits') AS INTEGER)
-                        THEN 1
-                        ELSE 0
-                    END
-                ), 0),
-                COALESCE(SUM(
-                    CASE
-                        WHEN mbr.receipt_id IS NOT NULL
-                         AND json_extract(r.raw_json, '$.metadata.governed_transaction.metered_billing.maxBilledUnits') IS NOT NULL
-                         AND mbr.observed_units > CAST(json_extract(r.raw_json, '$.metadata.governed_transaction.metered_billing.maxBilledUnits') AS INTEGER)
-                        THEN 1
-                        ELSE 0
-                    END
-                ), 0),
-                COALESCE(SUM(
-                    CASE
-                        WHEN mbr.receipt_id IS NOT NULL
-                         AND (
-                            mbr.billed_cost_currency != json_extract(r.raw_json, '$.metadata.governed_transaction.metered_billing.quote.quotedCost.currency')
-                            OR mbr.billed_cost_units > CAST(json_extract(r.raw_json, '$.metadata.governed_transaction.metered_billing.quote.quotedCost.units') AS INTEGER)
-                         )
-                        THEN 1
-                        ELSE 0
-                    END
-                ), 0),
-                COALESCE(SUM(
-                    CASE
-                        WHEN mbr.receipt_id IS NOT NULL
-                         AND json_type(r.raw_json, '$.metadata.financial') = 'object'
-                         AND (
-                            mbr.billed_cost_currency != json_extract(r.raw_json, '$.metadata.financial.currency')
-                            OR mbr.billed_cost_units != CAST(json_extract(r.raw_json, '$.metadata.financial.cost_charged') AS INTEGER)
-                         )
-                        THEN 1
-                        ELSE 0
-                    END
-                ), 0),
-                COALESCE(SUM(
-                    CASE
-                        WHEN COALESCE(mbr.reconciliation_state, 'open') = 'reconciled' THEN 1
-                        ELSE 0
-                    END
-                ), 0),
-                COALESCE(SUM(
-                    CASE
-                        WHEN COALESCE(mbr.reconciliation_state, 'open') NOT IN ('reconciled', 'ignored')
-                         AND (
-                            mbr.receipt_id IS NULL
-                            OR mbr.observed_units > CAST(json_extract(r.raw_json, '$.metadata.governed_transaction.metered_billing.quote.quotedUnits') AS INTEGER)
-                            OR (
-                                json_extract(r.raw_json, '$.metadata.governed_transaction.metered_billing.maxBilledUnits') IS NOT NULL
-                                AND mbr.observed_units > CAST(json_extract(r.raw_json, '$.metadata.governed_transaction.metered_billing.maxBilledUnits') AS INTEGER)
-                            )
-                            OR mbr.billed_cost_currency != json_extract(r.raw_json, '$.metadata.governed_transaction.metered_billing.quote.quotedCost.currency')
-                            OR mbr.billed_cost_units > CAST(json_extract(r.raw_json, '$.metadata.governed_transaction.metered_billing.quote.quotedCost.units') AS INTEGER)
-                            OR (
-                                json_type(r.raw_json, '$.metadata.financial') = 'object'
-                                AND (
-                                    mbr.billed_cost_currency != json_extract(r.raw_json, '$.metadata.financial.currency')
-                                    OR mbr.billed_cost_units != CAST(json_extract(r.raw_json, '$.metadata.financial.cost_charged') AS INTEGER)
-                                )
-                            )
-                         )
-                        THEN 1
-                        ELSE 0
-                    END
-                ), 0)
+        // Selecting only metered objects would hide bad shapes and orphaned
+        // diagnostics. Decode first and count only actual metered transactions.
+        let mut stmt = connection.prepare(&format!(
+            r#"
+            SELECT r.seq, r.raw_json, COALESCE(mbr.reconciliation_state, 'open'),
+                {REPORT_COLUMNS}
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             LEFT JOIN metered_billing_reconciliations mbr ON r.receipt_id = mbr.receipt_id
-            WHERE json_type(r.raw_json, '$.metadata.governed_transaction.metered_billing') = 'object'
+            WHERE r.kernel_key_id IN (SELECT value FROM json_each(?7))
+              AND (json_type(r.raw_json, '$.metadata.governed_transaction') IS NOT NULL
+                OR json_type(r.raw_json, '$.metadata.governed_transaction_diagnostics') IS NOT NULL)
               AND (?1 IS NULL OR r.capability_id = ?1)
               AND (?2 IS NULL OR r.tool_server = ?2)
               AND (?3 IS NULL OR r.tool_name = ?3)
               AND (?4 IS NULL OR r.timestamp >= ?4)
               AND (?5 IS NULL OR r.timestamp <= ?5)
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
-        "#;
+        "#
+        ))?;
+        let mut rows = stmt.query(params![
+            capability_id,
+            tool_server,
+            tool_name,
+            since,
+            until,
+            agent_subject,
+            trusted.id_json_array(),
+        ])?;
+        let mut summary = empty_metered_summary();
+        while let Some(row) = rows.next()? {
+            let (receipt, projection) = report_receipt(row, trusted)?;
+            let Some(metered) = projection
+                .as_ref()
+                .and_then(|p| p.strong.metered_billing.as_ref())
+            else {
+                continue;
+            };
+            Self::observe_metered_receipt(
+                connection,
+                &mut summary,
+                &receipt,
+                metered,
+                parse_metered_billing_reconciliation_state(&row.get::<_, String>(2)?)?,
+            )?;
+        }
+        Ok(summary)
+    }
 
-        let (
-            metered_receipts,
-            evidence_attached_receipts,
-            missing_evidence_receipts,
-            over_quoted_units_receipts,
-            over_max_billed_units_receipts,
-            over_quoted_cost_receipts,
-            financial_mismatch_receipts,
-            reconciled_receipts,
-            actionable_receipts,
-        ) = self.connection()?.query_row(
-            summary_sql,
-            params![
-                capability_id,
-                tool_server,
-                tool_name,
-                since,
-                until,
-                agent_subject
-            ],
-            |row| {
-                Ok((
-                    u64::try_from(row.get::<_, i64>(0)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(1)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(2)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(3)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(4)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(5)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(6)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(7)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(8)?.max(0)).unwrap_or_default(),
-                ))
-            },
-        )?;
-
-        Ok(BehavioralFeedMeteredBillingSummary {
-            metered_receipts,
-            evidence_attached_receipts,
-            missing_evidence_receipts,
-            over_quoted_units_receipts,
-            over_max_billed_units_receipts,
-            over_quoted_cost_receipts,
-            financial_mismatch_receipts,
-            actionable_receipts,
-            reconciled_receipts,
+    /// Use the same comparison (including full-width units) for every total
+    /// and the row that the behavioral feed may retain for its page.
+    pub(super) fn observe_metered_receipt(
+        connection: &Connection,
+        summary: &mut BehavioralFeedMeteredBillingSummary,
+        receipt: &ChioReceipt,
+        metered: &chio_core::receipt::governance::MeteredBillingReceiptMetadata,
+        reconciliation_state: MeteredBillingReconciliationState,
+    ) -> Result<BehavioralFeedMeteredBillingRow, ReceiptStoreError> {
+        let evidence =
+            Self::load_metered_billing_evidence_record_on_connection(connection, &receipt.id)?;
+        let analysis = analyze_metered_billing_reconciliation(
+            metered,
+            extract_financial_metadata(receipt).as_ref(),
+            evidence.as_ref(),
+            reconciliation_state,
+        );
+        summary.metered_receipts += 1;
+        summary.evidence_attached_receipts += u64::from(evidence.is_some());
+        summary.missing_evidence_receipts += u64::from(analysis.evidence_missing);
+        summary.over_quoted_units_receipts += u64::from(analysis.exceeds_quoted_units);
+        summary.over_max_billed_units_receipts += u64::from(analysis.exceeds_max_billed_units);
+        summary.over_quoted_cost_receipts += u64::from(analysis.exceeds_quoted_cost);
+        summary.financial_mismatch_receipts += u64::from(analysis.financial_mismatch);
+        summary.actionable_receipts += u64::from(analysis.action_required);
+        summary.reconciled_receipts +=
+            u64::from(reconciliation_state == MeteredBillingReconciliationState::Reconciled);
+        Ok(BehavioralFeedMeteredBillingRow {
+            reconciliation_state,
+            action_required: analysis.action_required,
+            evidence_missing: analysis.evidence_missing,
+            exceeds_quoted_units: analysis.exceeds_quoted_units,
+            exceeds_max_billed_units: analysis.exceeds_max_billed_units,
+            exceeds_quoted_cost: analysis.exceeds_quoted_cost,
+            financial_mismatch: analysis.financial_mismatch,
+            evidence,
         })
     }
 
-    pub(crate) fn load_metered_billing_evidence_record(
-        &self,
+    fn load_metered_billing_evidence_record_on_connection(
+        connection: &Connection,
         receipt_id: &str,
     ) -> Result<Option<MeteredBillingEvidenceRecord>, ReceiptStoreError> {
-        self.connection()?
-            .query_row(
+        connection
+            .prepare_cached(
                 r#"
                 SELECT
                     adapter_kind,
@@ -174,19 +143,18 @@ impl SqliteReceiptStore {
                 FROM metered_billing_reconciliations
                 WHERE receipt_id = ?1
                 "#,
-                params![receipt_id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, Option<String>>(5)?,
-                        row.get::<_, i64>(6)?,
-                    ))
-                },
-            )
+            )?
+            .query_row(params![receipt_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, i64>(6)?,
+                ))
+            })
             .optional()?
             .map(
                 |(

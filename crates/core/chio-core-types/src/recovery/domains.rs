@@ -29,7 +29,7 @@ const STORE_EVENT_DOMAIN: &str = "chio.recovery.store-event.v1";
 const PROTECTED_RECORD_DOMAIN: &str = "chio.recovery.protected-record.v1";
 const SEMANTIC_POLICY_DOMAIN: &str = "chio.recovery.semantic-policy.v1";
 const AUTHORITY_SCOPE_DOMAIN: &str = "chio.recovery.authority-scope.v1";
-const AUTHORITY_COVERAGE_DOMAIN: &str = "chio.recovery.authority-coverage.v1";
+const AUTHORITY_COVERAGE_DOMAIN: &str = "chio.recovery.authority-coverage.v2";
 const ORIGIN_CLAIM_DOMAIN: &str = "chio.recovery.origin-claim.v1";
 const PLANNING_OWNER_DOMAIN: &str = "chio.recovery.planning-owner.v1";
 const ACTIVE_WORKFLOW_OWNER_DOMAIN: &str = "chio.recovery.active-owner.v1";
@@ -122,7 +122,7 @@ registered_domains! {
     ProtectedRecord = PROTECTED_RECORD_DOMAIN => "chio.recovery.protected-record.v1",
     SemanticPolicy = SEMANTIC_POLICY_DOMAIN => "chio.recovery.semantic-policy.v1",
     AuthorityScope = AUTHORITY_SCOPE_DOMAIN => "chio.recovery.authority-scope.v1",
-    AuthorityCoverage = AUTHORITY_COVERAGE_DOMAIN => "chio.recovery.authority-coverage.v1",
+    AuthorityCoverage = AUTHORITY_COVERAGE_DOMAIN => "chio.recovery.authority-coverage.v2",
     OriginClaim = ORIGIN_CLAIM_DOMAIN => "chio.recovery.origin-claim.v1",
     PlanningOwner = PLANNING_OWNER_DOMAIN => "chio.recovery.planning-owner.v1",
     ActiveWorkflowOwner = ACTIVE_WORKFLOW_OWNER_DOMAIN => "chio.recovery.active-owner.v1",

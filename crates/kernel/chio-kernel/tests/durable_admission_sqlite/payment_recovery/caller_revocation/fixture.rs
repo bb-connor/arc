@@ -1,8 +1,16 @@
 use super::*;
-use chio_core::capability::attenuation::{delegate, scope_hash};
+use chio_core::capability::attenuation::{
+    compute_attenuation_witness, delegate, scope_hash, AttenuationProof, DelegationParent,
+};
+use chio_core::capability::token::CapabilityTokenAttenuationBody;
 use chio_core::capability::token::CapabilityTokenBody;
+use chio_core_types::crypto::{AuthorityRole, KeySet, PublicKey, RoleSigner};
+use chio_kernel::caller_delivery::CallerInvocationBindingV1;
 use chio_kernel::revocation_store::RevocationStoreError;
 use chio_kernel::RevocationStore;
+use chio_kernel::{
+    AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+};
 use chio_store_sqlite::caller_execution_ledger::SqliteCallerExecutionLedger;
 use chio_store_sqlite::{SqliteAdmissionOperationStore, SqliteReceiptStore};
 
@@ -100,6 +108,7 @@ impl SharedClock {
 struct PreparedCaller {
     request: ToolCallRequest,
     authorization: SignedCallerDispatchAuthorizationV1,
+    invocation: CallerInvocationBindingV1,
     revocation_id: Option<String>,
     effects: Arc<AtomicU64>,
 }
@@ -107,6 +116,7 @@ struct PreparedCaller {
 pub(super) struct RecordedCaller {
     pub(super) request: ToolCallRequest,
     pub(super) authorization: SignedCallerDispatchAuthorizationV1,
+    pub(super) invocation: CallerInvocationBindingV1,
     pub(super) report: SignedCallerDeliveryReportV1,
     pub(super) revocation_id: Option<String>,
     pub(super) original_operation: AdmissionOperationV1,
@@ -129,8 +139,7 @@ pub(super) struct PendingCallers {
     pub(super) clock: Arc<SharedClock>,
     pub(super) remote_invocations: Arc<AtomicU64>,
     ledger: SqliteCallerExecutionLedger,
-    executor: CallerExecutorIdentityV1,
-    executor_key: Keypair,
+    pub(super) roles: CallerRoles,
     _directory: tempfile::TempDir,
 }
 
@@ -145,15 +154,114 @@ pub(super) struct Snapshot {
     pub(super) effects: u64,
 }
 
+// The fixture owns a fixed installation across both kernels. No signed
+// message or reopened kernel selects the keys used for retained reports.
+pub(super) struct CallerRoles {
+    pub(super) snapshot: KernelAuthoritySnapshot,
+    pub(super) receipt: PublicKey,
+    pub(super) executor: CallerExecutorIdentityV1,
+    executor_signer: RoleSigner,
+    root_scope: ChioScope,
+}
+
+fn delegation_scope() -> TestResult<ChioScope> {
+    let mut parent = scope();
+    parent
+        .grants
+        .first_mut()
+        .ok_or("original parent grant")?
+        .operations
+        .push(Operation::Delegate);
+    Ok(parent)
+}
+
+impl CallerRoles {
+    fn narrowed_body(
+        &self,
+        body: CapabilityTokenBody,
+    ) -> TestResult<CapabilityTokenAttenuationBody> {
+        let proof = AttenuationProof {
+            parent_scope_hash: self
+                .snapshot
+                .trusted_scope_hash(&body.issuer)
+                .ok_or("original delegation root")?,
+            child_scope_hash: scope_hash(&body.scope)?,
+            normalized_subset_proof: compute_attenuation_witness(&self.root_scope, &body.scope)?,
+        };
+        Ok(CapabilityTokenAttenuationBody {
+            body,
+            caveats: vec![],
+            scope_attenuations: vec![],
+            attenuation_proof: proof,
+            budget_share_bps: None,
+        })
+    }
+}
+
+fn caller_configs(mode: RevocationMode) -> TestResult<(CallerRoles, KernelConfig, KernelConfig)> {
+    let receipt = Keypair::generate();
+    let receipt_pin = receipt.public_key();
+    let capability = Keypair::generate();
+    let issuer = capability.public_key();
+    let authorities = Arc::new(KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt)),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(capability)),
+            checkpoint: Some(RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(Keypair::generate()),
+            )),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )?);
+    let mut config = crate::caller_kernel_config(authorities.clone());
+    let root_scope = if matches!(mode, RevocationMode::Ancestor) {
+        delegation_scope()?
+    } else {
+        scope()
+    };
+    config
+        .capability_trust_roots
+        .insert(issuer.id(), scope_hash(&root_scope)?);
+    let mut reopened = crate::caller_kernel_config(authorities);
+    reopened
+        .capability_trust_roots
+        .clone_from(&config.capability_trust_roots);
+    let snapshot = KernelAuthoritySnapshot::new_with_roots(
+        config.authorities.clone(),
+        &config.verify_only_keys,
+        &config.capability_issuers,
+        &config.capability_trust_roots,
+    )?;
+    let executor_key = Keypair::generate();
+    let executor = CallerExecutorIdentityV1 {
+        executor_id: AdmissionIdentifier::try_new("executor_id", "caller-recovery-executor")?,
+        public_key: executor_key.public_key(),
+        key_epoch: 1,
+    };
+    assert_ne!(executor.public_key.id(), snapshot.dispatch_id());
+    let roles = CallerRoles {
+        snapshot,
+        root_scope,
+        receipt: receipt_pin,
+        executor,
+        executor_signer: RoleSigner::new(AuthorityRole::Subject, Arc::new(executor_key)),
+    };
+    Ok((roles, config, reopened))
+}
+
 fn configure(
     authority: &SqliteAuthorityStore,
     clock: &Arc<SharedClock>,
-    signer: &Keypair,
+    config: KernelConfig,
     receipt_path: &std::path::Path,
     executor: &CallerExecutorIdentityV1,
     remote_invocations: &Arc<AtomicU64>,
 ) -> TestResult<ChioKernel> {
-    let mut kernel = ChioKernel::new_with_clock(kernel_config(signer.clone()), clock.port(true));
+    let mut kernel = ChioKernel::new_with_clock(config, clock.port(true))?;
     kernel.set_receipt_store_handle(Arc::new(SqliteReceiptStore::open_with_clock(
         receipt_path,
         clock.port(false),
@@ -185,48 +293,53 @@ fn configure(
 
 fn prepare_caller(
     kernel: &ChioKernel,
-    signer: &Keypair,
+    roles: &CallerRoles,
+    authority: &SqliteAuthorityStore,
     mode: RevocationMode,
     label: &str,
     now: u64,
 ) -> TestResult<PreparedCaller> {
     let subject = Keypair::generate();
     let (capability, revocation_id) = if matches!(mode, RevocationMode::Ancestor) {
-        let parent_subject = Keypair::generate();
-        let mut parent_scope = scope();
-        let grant = parent_scope
-            .grants
-            .first_mut()
-            .ok_or("original parent grant")?;
-        grant.operations.push(Operation::Delegate);
+        let parent_subject = Arc::new(Keypair::generate());
+        let signer = roles.snapshot.authorities().capability();
+        let issuer = signer.public_key()?;
+        let root = roles
+            .snapshot
+            .trusted_scope_hash(&issuer.id())
+            .ok_or("original delegation root")?;
         let parent =
-            kernel.issue_capability(&parent_subject.public_key(), parent_scope.clone(), 300)?;
-        let _ = kernel.set_capability_trust_root(signer.public_key(), scope_hash(&parent_scope)?);
+            kernel.issue_capability(&parent_subject.public_key(), roles.root_scope.clone(), 300)?;
         kernel.register_delegation_parent(&parent)?;
         let child_scope = scope();
         let link = delegate(
-            &parent,
+            DelegationParent {
+                token: &parent,
+                issuer_key: &issuer,
+                trusted_scope_hash: &root,
+            },
             &child_scope,
-            &parent_subject,
+            &RoleSigner::new(AuthorityRole::Subject, parent_subject.clone()),
             &subject.public_key(),
             chio_core_types::ScopeAttenuation::empty(),
             now / 1_000,
             [21; 16],
         )?;
-        let capability = CapabilityToken::sign(
-            CapabilityTokenBody {
+        let capability = CapabilityToken::sign_attenuated_with_keys(
+            roles.narrowed_body(CapabilityTokenBody {
                 id: format!("caller-recovery-child-{label}"),
-                issuer: signer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.id(),
+                subject: subject.public_key().id(),
                 scope: child_scope,
                 issued_at: now / 1_000,
                 expires_at: parent.expires_at,
                 delegation_chain: link.complete_chain(),
                 aggregate_invocation_budget: None,
-            },
+            })?,
+            KeySet::from_untrusted_keys([parent_subject.public_key()])?,
             signer,
         )?;
-        assert!(capability.verify_integrity_embedded_key()?);
+        assert!(capability.verify_signature(&issuer)?);
         assert_eq!(capability.delegation_chain.len(), 1);
         assert_eq!(
             capability
@@ -246,24 +359,21 @@ fn prepare_caller(
     original.request_id = format!("caller-recovery-{label}");
     let reserved = kernel.reserve_caller_execution_blocking(&original)?;
     assert_eq!(reserved.verdict, Verdict::Allow);
-    assert!(reserved.receipt.verify_integrity_embedded_key()?);
+    assert!(reserved.receipt.verify_signature(&roles.receipt)?);
     let nonce = reserved
         .execution_nonce
         .ok_or("original kernel reservation nonce")?;
+    let invocation = crate::reserved_caller_invocation(authority, &original, &nonce, now)?;
     let authorization = match kernel.start_caller_execution_blocking(&nonce, &original.arguments)? {
         CallerStartResponse::Authorized(authorization) => *authorization,
         CallerStartResponse::Denied(_) => {
             return Err("original supported caller start denied".into())
         }
     };
-    authorization.verify_for_claim(
-        &signer.public_key(),
-        &authorization.authorization.executor,
-        &authorization.authorization.invocation,
-        now,
-    )?;
+    authorization.verify_for_claim(&roles.snapshot, &roles.executor, &invocation, now)?;
     Ok(PreparedCaller {
         request: original,
+        invocation,
         authorization,
         revocation_id,
         effects: Arc::new(AtomicU64::new(0)),
@@ -274,7 +384,7 @@ fn record_caller(
     kernel: &mut ChioKernel,
     authority: &SqliteAuthorityStore,
     clock: &Arc<SharedClock>,
-    executor_key: &Keypair,
+    roles: &CallerRoles,
     ledger: &SqliteCallerExecutionLedger,
     prepared: PreparedCaller,
     revoke: bool,
@@ -282,9 +392,9 @@ fn record_caller(
     let effects = prepared.effects.clone();
     let report = ledger.execute_once(
         &prepared.authorization,
-        &kernel.public_key(),
-        &prepared.authorization.authorization.invocation,
-        executor_key,
+        &roles.snapshot,
+        &prepared.invocation,
+        &roles.executor_signer,
         || {
             effects.fetch_add(1, Ordering::SeqCst);
             Ok(CallerExecutionReport {
@@ -355,6 +465,7 @@ fn record_caller(
         .canonical_blob()?;
     Ok(RecordedCaller {
         request: prepared.request,
+        invocation: prepared.invocation,
         authorization: prepared.authorization,
         report,
         revocation_id: observed_id,
@@ -379,16 +490,10 @@ impl PendingCallers {
             kernel_fault: AtomicU8::new(0),
             triggered: AtomicU8::new(0),
         });
-        let signer = Keypair::generate();
-        let executor_key = Keypair::generate();
-        let executor = CallerExecutorIdentityV1 {
-            executor_id: AdmissionIdentifier::try_new("executor_id", "caller-recovery-executor")?,
-            public_key: executor_key.public_key(),
-            key_epoch: 1,
-        };
+        let (roles, config, reopened) = caller_configs(mode)?;
         let ledger = SqliteCallerExecutionLedger::provision_with_clock(
             &directory.path().join("executor.db"),
-            executor.clone(),
+            roles.executor.clone(),
             4,
             clock.port(false),
         )?;
@@ -402,13 +507,13 @@ impl PendingCallers {
             let mut kernel = configure(
                 &authority,
                 &clock,
-                &signer,
+                config,
                 &receipts,
-                &executor,
+                &roles.executor,
                 &remote_invocations,
             )?;
-            let first = prepare_caller(&kernel, &signer, mode, "a", clock.now())?;
-            let second = prepare_caller(&kernel, &signer, mode, "b", clock.now())?;
+            let first = prepare_caller(&kernel, &roles, &authority, mode, "a", clock.now())?;
+            let second = prepare_caller(&kernel, &roles, &authority, mode, "b", clock.now())?;
             let (first, second) = if first.authorization.authorization.invocation.operation_id
                 < second.authorization.authorization.invocation.operation_id
             {
@@ -420,7 +525,7 @@ impl PendingCallers {
                 &mut kernel,
                 &authority,
                 &clock,
-                &executor_key,
+                &roles,
                 &ledger,
                 first,
                 true,
@@ -429,7 +534,7 @@ impl PendingCallers {
                 &mut kernel,
                 &authority,
                 &clock,
-                &executor_key,
+                &roles,
                 &ledger,
                 second,
                 false,
@@ -445,9 +550,9 @@ impl PendingCallers {
         let kernel = configure(
             &authority,
             &clock,
-            &signer,
+            reopened,
             &receipts,
-            &executor,
+            &roles.executor,
             &remote_invocations,
         )?;
         let pending = Self {
@@ -459,8 +564,7 @@ impl PendingCallers {
             clock,
             remote_invocations,
             ledger,
-            executor,
-            executor_key,
+            roles,
             _directory: directory,
         };
         pending.require_originals()?;
@@ -514,9 +618,9 @@ impl PendingCallers {
             assert_eq!(evidence.report, caller.report);
             evidence.report.verify(
                 &caller.authorization,
-                &self.kernel.public_key(),
-                &self.executor,
-                &caller.authorization.authorization.invocation,
+                &self.roles.snapshot,
+                &self.roles.executor,
+                &caller.invocation,
             )?;
             let digest = sha256_hex(&caller.report.canonical_bytes()?);
             assert_eq!(
@@ -612,16 +716,41 @@ impl PendingCallers {
 
     pub(super) fn finish_fresh_caller(&self) -> TestResult {
         let subject = Keypair::generate();
-        let cap = self
-            .kernel
-            .issue_capability(&subject.public_key(), scope(), 300)?;
+        let child_scope = scope();
+        let cap = if self.roles.root_scope.authorizes_delegation() {
+            // The ancestor fixture pins Invoke + Delegate. This independent
+            // direct token proves its reduction to Invoke without a new root.
+            let signer = self.roles.snapshot.authorities().capability();
+            let issued_at = self.clock.now() / 1_000;
+            CapabilityToken::sign_attenuated(
+                self.roles.narrowed_body(CapabilityTokenBody {
+                    id: "fresh-direct-caller-after-ancestor-recovery".to_owned(),
+                    issuer: signer.public_key()?.id(),
+                    subject: subject.public_key().id(),
+                    scope: child_scope,
+                    issued_at,
+                    expires_at: issued_at
+                        .checked_add(300)
+                        .ok_or("fresh caller validity overflow")?,
+                    delegation_chain: Vec::new(),
+                    aggregate_invocation_budget: None,
+                })?,
+                signer,
+            )?
+        } else {
+            self.kernel
+                .issue_capability(&subject.public_key(), child_scope, 300)?
+        };
         let mut request = request(&cap);
         request.request_id = "unrelated-fresh-cap-after-retained-caller".into();
         let reserved = self.kernel.reserve_caller_execution_blocking(&request)?;
         assert_eq!(reserved.verdict, Verdict::Allow);
+        assert!(reserved.receipt.verify_signature(&self.roles.receipt)?);
         let nonce = reserved
             .execution_nonce
             .ok_or("fresh original caller nonce")?;
+        let invocation =
+            crate::reserved_caller_invocation(&self.authority, &request, &nonce, self.clock.now())?;
         let authorization = match self
             .kernel
             .start_caller_execution_blocking(&nonce, &request.arguments)?
@@ -629,12 +758,18 @@ impl PendingCallers {
             CallerStartResponse::Authorized(value) => *value,
             CallerStartResponse::Denied(_) => return Err("fresh unrelated caller denied".into()),
         };
+        authorization.verify_for_claim(
+            &self.roles.snapshot,
+            &self.roles.executor,
+            &invocation,
+            self.clock.now(),
+        )?;
         let count = AtomicU64::new(0);
         let report = self.ledger.execute_once(
             &authorization,
-            &self.kernel.public_key(),
-            &authorization.authorization.invocation,
-            &self.executor_key,
+            &self.roles.snapshot,
+            &invocation,
+            &self.roles.executor_signer,
             || {
                 count.fetch_add(1, Ordering::SeqCst);
                 Ok(CallerExecutionReport {
@@ -651,11 +786,8 @@ impl PendingCallers {
             response.output,
             Some(chio_kernel::ToolCallOutput::Value(report.report.output))
         );
-        assert!(response.receipt.verify_integrity_embedded_key()?);
-        assert_eq!(
-            response.receipt.kernel_key,
-            self.kernel.receipt_signing_public_key()?
-        );
+        assert!(response.receipt.verify_signature(&self.roles.receipt)?);
+        assert_eq!(response.receipt.signer, self.roles.receipt.id());
         assert_eq!(response.receipt.capability_id, request.capability.id);
         assert_eq!(count.load(Ordering::SeqCst), 1);
         Ok(())

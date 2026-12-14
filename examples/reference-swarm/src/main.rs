@@ -20,7 +20,9 @@ use std::process::ExitCode;
 use clap::Parser;
 use serde_json::json;
 
-use authority::{build_plan, now_unix_ms, WorkerGrant};
+use authority::{
+    build_plan_from_file, now_unix_ms, read_receipt_pin, reader_is_revoked, WorkerGrant,
+};
 use edge::EdgeTarget;
 use scenarios::{BudgetLedger, Context};
 use trust::TrustClient;
@@ -32,6 +34,15 @@ type Fallible<T> = Result<T, Box<dyn Error>>;
 struct Args {
     #[arg(long, value_name = "URL")]
     control_url: String,
+    /// Hex seed file for the orchestrator only.
+    #[arg(long, env = "CHIO_SWARM_SEED_FILE", hide_env_values = true)]
+    swarm_seed_file: PathBuf,
+    /// Independently provisioned reader kernel public key (pk1. text).
+    #[arg(long, env = "CHIO_READER_RECEIPT_PIN_FILE")]
+    reader_receipt_pin_file: PathBuf,
+    /// Independently provisioned writer kernel public key (pk1. text).
+    #[arg(long, env = "CHIO_WRITER_RECEIPT_PIN_FILE")]
+    writer_receipt_pin_file: PathBuf,
     /// Trust-control service bearer, for receipt queries.
     #[arg(long, env = "CHIO_SERVICE_TOKEN", hide_env_values = true)]
     service_token: String,
@@ -104,6 +115,7 @@ fn run(args: Args) -> Fallible<bool> {
     let workers = [
         WorkerGrant {
             task_id: "task-reader".to_string(),
+            receipt_pin: read_receipt_pin(&args.reader_receipt_pin_file)?,
             server_id: reader.server_id.clone(),
             tools: ["list_directory", "read_file", "stat"]
                 .map(str::to_string)
@@ -112,6 +124,7 @@ fn run(args: Args) -> Fallible<bool> {
         },
         WorkerGrant {
             task_id: "task-writer".to_string(),
+            receipt_pin: read_receipt_pin(&args.writer_receipt_pin_file)?,
             server_id: writer.server_id.clone(),
             tools: ["write_file", "read_file", "stat"]
                 .map(str::to_string)
@@ -119,7 +132,7 @@ fn run(args: Args) -> Fallible<bool> {
             route_target: writer.base_url.clone(),
         },
     ];
-    let mut plan = build_plan(&run_id, &workers)?;
+    let mut plan = build_plan_from_file(&run_id, &workers, &args.swarm_seed_file)?;
     let admission = plan.verify()?;
     println!(
         "swarm {run_id}: {} ({} tasks, {} continuations, {} joins, {} routes)",
@@ -163,9 +176,13 @@ fn run(args: Args) -> Fallible<bool> {
                 verdict.verdict
             ),
         ),
-        Err(error) => (
+        Err(error) if reader_is_revoked(&error) => (
             true,
-            format!("bundle refused after the run, as the reader's task is revoked: {error}"),
+            format!("reader revocation confirmed after the run: {error}"),
+        ),
+        Err(error) => (
+            false,
+            format!("unexpected closing verification error: {error}"),
         ),
     };
     println!("{closing}");

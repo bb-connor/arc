@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/receipts.rs"]
+pub mod receipts;
+
 use chio_core::crypto::Keypair;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -43,10 +46,10 @@ fn deny_receipt() -> ChioReceipt {
         })),
         trust_level: TrustLevel::Mediated,
         tenant_id: Some("healthcare-pilot".to_string()),
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
-    ChioReceipt::sign(body, &keypair).unwrap()
+    ChioReceipt::sign(body, &receipts::signer(&keypair)).unwrap()
 }
 
 #[test]

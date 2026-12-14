@@ -3,34 +3,31 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::canonical::CanonicalBytes;
+use crate::canonical::{canonical_json_bytes, JsonObject};
 use crate::crypto::{
-    verify_wrapped, wrapped_verdict, Keypair, PublicKey, Signature, SigningAlgorithm,
-    SigningBackend,
+    ensure_schema_role, sign_wrapped_for_identity, verify_wrapped, wrapped_verdict, AuthorityRole,
+    KeyId, KeySet, PublicKey, RoleSigner, Signature, Signer,
 };
 use crate::error::{Error, Result};
 use crate::schema_binding::ensure_schema_matches;
-use crate::signer_binding::{
-    ensure_backend_matches_embedded_key, ensure_keypair_matches_embedded_key,
-    sign_wrapped_for_embedded_key,
-};
 
 use super::aggregate_invocation::{
-    build_family_root_binding, build_family_root_binding_with_backend,
-    validate_aggregate_budget_shape, validate_direct_family_binding, AggregateInvocationBudget,
-    AggregateInvocationScope,
+    build_family_root_binding, validate_aggregate_budget_shape, validate_direct_family_binding,
+    verify_aggregate_binding, AggregateInvocationBudget, AggregateInvocationScope,
 };
 use super::attenuation::{
-    scope_hash, validate_attenuation_proof, verify_attenuation_witness, Attenuation,
-    AttenuationProof, AttenuationWitness, DelegationLink, ScopeHash,
+    scope_hash, validate_attenuation_proof, validate_delegable_attenuation,
+    validate_delegation_chain, validate_delegation_keys, validate_first_hop_declarations,
+    validate_linked_scope, validate_steps_reflected_in_child, verified_witness_parent, Attenuation,
+    AttenuationProof, AttenuationWitness, DelegationLink, DelegationParent, ScopeHash,
 };
 use super::caveat::{CapabilitySecurityBinding, Caveat, CaveatKind};
-use super::crypto_floor::{CapabilityCryptoFloor, CapabilityFloorVerifyError};
 use super::cumulative_approval::{
-    bind_family_roots, bind_family_roots_with_backend, cumulative_approval_delegation_marker,
-    validate_cumulative_approval_body, validate_cumulative_approval_token,
+    bind_family_roots, cumulative_approval_delegation_marker, validate_cumulative_approval_body,
+    validate_cumulative_approval_token, validate_first_hop_issuance,
+    verify_cumulative_approval_bindings,
 };
 use super::features::{self, CapabilityNegotiation};
 use super::scope::ChioScope;
@@ -111,18 +108,18 @@ fn validate_cumulative_approval_projections(
 ///
 /// The `signature` covers the signing wrapper over the canonical
 /// [`CapabilityTokenSigningBody`] under `chio.capability.v1`. Verification
-/// checks it against `issuer`, whose encoding alone selects the algorithm.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// requires an independently resolved Capability issuer key. The unsigned
+/// delegator table supplies no issuer authority.
+#[derive(Debug, Clone, Serialize)]
 pub struct CapabilityToken {
     /// Versioned signed-artifact schema. Must equal `chio.capability.v1`.
     pub schema: String,
     /// Unique token ID (UUIDv7 recommended, used for revocation).
     pub id: String,
     /// Capability Authority (or delegating agent) that issued this token.
-    pub issuer: PublicKey,
+    pub issuer: KeyId,
     /// Agent this capability is bound to (DPoP sender constraint).
-    pub subject: PublicKey,
+    pub subject: KeyId,
     /// What this token authorizes.
     pub scope: ChioScope,
     /// Unix timestamp (seconds) when the token was issued.
@@ -148,23 +145,23 @@ pub struct CapabilityToken {
     /// 10000 are rejected by validation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_share_bps: Option<u16>,
-    /// Signature over canonical JSON of all fields above.
+    /// Signature over the wrapped signing body.
     pub signature: Signature,
+    /// Unsigned key material for the distinct delegators, absent on direct tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keys: Option<KeySet>,
 }
 
 /// The issuer-authored core of a capability token. It is not a signing input
 /// on its own: [`CapabilityTokenSigningBody`] wraps it with the schema and the
 /// attenuation members.
 ///
-/// The declared signing algorithm is not included: the `signature` is
-/// self-describing (Ed25519 / P-256 / P-384) via its encoding, and the
-/// `issuer` key encodes its own algorithm.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// No signing algorithm is included: Chio has one signature suite.
+#[derive(Debug, Clone, Serialize)]
 pub struct CapabilityTokenBody {
     pub id: String,
-    pub issuer: PublicKey,
-    pub subject: PublicKey,
+    pub issuer: KeyId,
+    pub subject: KeyId,
     pub scope: ChioScope,
     pub issued_at: u64,
     pub expires_at: u64,
@@ -172,6 +169,105 @@ pub struct CapabilityTokenBody {
     pub delegation_chain: Vec<DelegationLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aggregate_invocation_budget: Option<AggregateInvocationBudget>,
+}
+
+// Omission is the only spelling of an absent optional field. Deserialize
+// present members directly so explicit null cannot turn into absence.
+fn present<'de, D, T>(deserializer: D) -> core::result::Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+impl<'de> Deserialize<'de> for CapabilityToken {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
+        // No flattening or intermediate JSON value: duplicate members must
+        // reach the record and KeySet visitors intact.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            schema: String,
+            id: String,
+            issuer: KeyId,
+            subject: KeyId,
+            scope: JsonObject<ChioScope>,
+            issued_at: u64,
+            expires_at: u64,
+            #[serde(default)]
+            delegation_chain: Vec<DelegationLink>,
+            #[serde(default, deserialize_with = "present")]
+            aggregate_invocation_budget: Option<JsonObject<AggregateInvocationBudget>>,
+            #[serde(default)]
+            caveats: Vec<JsonObject<Caveat>>,
+            #[serde(default, deserialize_with = "present")]
+            scope_attenuations: Option<Vec<JsonObject<Attenuation>>>,
+            #[serde(default, deserialize_with = "present")]
+            attenuation_proof: Option<JsonObject<AttenuationProof>>,
+            #[serde(default, deserialize_with = "present")]
+            budget_share_bps: Option<u16>,
+            signature: Signature,
+            #[serde(default, deserialize_with = "present")]
+            keys: Option<KeySet>,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+        ensure_schema_matches(&wire.schema, CHIO_CAPABILITY_SCHEMA, "capability token")
+            .map_err(serde::de::Error::custom)?;
+        validate_delegation_keys(&wire.delegation_chain, &wire.issuer, wire.keys.as_ref())
+            .map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            schema: wire.schema,
+            id: wire.id,
+            issuer: wire.issuer,
+            subject: wire.subject,
+            scope: wire.scope.0,
+            issued_at: wire.issued_at,
+            expires_at: wire.expires_at,
+            delegation_chain: wire.delegation_chain,
+            aggregate_invocation_budget: wire.aggregate_invocation_budget.map(|value| value.0),
+            caveats: wire.caveats.into_iter().map(|value| value.0).collect(),
+            scope_attenuations: wire
+                .scope_attenuations
+                .map(|items| items.into_iter().map(|value| value.0).collect()),
+            attenuation_proof: wire.attenuation_proof.map(|value| value.0),
+            budget_share_bps: wire.budget_share_bps,
+            signature: wire.signature,
+            keys: wire.keys,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for CapabilityTokenBody {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            id: String,
+            issuer: KeyId,
+            subject: KeyId,
+            scope: JsonObject<ChioScope>,
+            issued_at: u64,
+            expires_at: u64,
+            #[serde(default)]
+            delegation_chain: Vec<DelegationLink>,
+            #[serde(default, deserialize_with = "present")]
+            aggregate_invocation_budget: Option<JsonObject<AggregateInvocationBudget>>,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+        Ok(Self {
+            id: wire.id,
+            issuer: wire.issuer,
+            subject: wire.subject,
+            scope: wire.scope.0,
+            issued_at: wire.issued_at,
+            expires_at: wire.expires_at,
+            delegation_chain: wire.delegation_chain,
+            aggregate_invocation_budget: wire.aggregate_invocation_budget.map(|value| value.0),
+        })
+    }
 }
 
 /// The capability-token signing input.
@@ -204,14 +300,263 @@ pub struct CapabilityTokenAttenuationBody {
     pub budget_share_bps: Option<u16>,
 }
 
+// Only the cumulative first-hop constructor supplies a parent. Ordinary
+// issuance cannot opt out of its proof or pass-through checks.
+#[derive(Clone, Copy)]
+enum Issuance<'a> {
+    Ordinary,
+    CumulativeDescendant(DelegationParent<'a>),
+}
+
+impl CapabilityTokenSigningBody {
+    // Use the same structural checks before signing and after decoding.
+    fn validate_schema(&self, keys: Option<&KeySet>) -> Result<()> {
+        self.validate_schema_and_proof(keys).map(|_| ())
+    }
+
+    fn validate_schema_and_proof(
+        &self,
+        keys: Option<&KeySet>,
+    ) -> Result<Option<(&AttenuationProof, ChioScope)>> {
+        ensure_schema_matches(&self.schema, CHIO_CAPABILITY_SCHEMA, "capability token")?;
+        validate_delegation_keys(&self.body.delegation_chain, &self.body.issuer, keys)?;
+        validate_aggregate_budget_shape(
+            &self.body.scope,
+            self.body.aggregate_invocation_budget.as_ref(),
+        )?;
+        validate_cumulative_approval_token(&self.body)?;
+        validate_cumulative_approval_projections(
+            &self.body.scope,
+            &self.body.delegation_chain,
+            self.attenuation_proof
+                .as_ref()
+                .map(|proof| &proof.normalized_subset_proof),
+        )?;
+        if let Some(budget) = self.body.aggregate_invocation_budget.as_ref() {
+            if budget.scope == AggregateInvocationScope::Capability
+                && (self
+                    .body
+                    .delegation_chain
+                    .iter()
+                    .any(|link| link.aggregate_budget.is_some())
+                    || self.attenuation_proof.as_ref().is_some_and(|proof| {
+                        proof.normalized_subset_proof.aggregate_budget.is_some()
+                    }))
+            {
+                return Err(Error::AttenuationViolation {
+                    reason: "capability-scoped aggregate budget carries delegation-family evidence"
+                        .to_string(),
+                });
+            }
+            if let Some(binding) = budget.root_binding.as_ref() {
+                if binding.body.max_invocations != budget.max_invocations {
+                    return Err(Error::AttenuationViolation {
+                        reason: "aggregate budget maximum does not match its root binding"
+                            .to_string(),
+                    });
+                }
+                let marker = binding.delegation_marker()?;
+                if self
+                    .body
+                    .delegation_chain
+                    .iter()
+                    .any(|link| link.aggregate_budget.as_ref() != Some(&marker))
+                {
+                    return Err(Error::AttenuationViolation {
+                        reason: "delegation chain changed or omitted the aggregate budget marker"
+                            .to_string(),
+                    });
+                }
+                if let Some(proof) = self.attenuation_proof.as_ref() {
+                    if proof.normalized_subset_proof.aggregate_budget.as_ref() != Some(&marker) {
+                        return Err(Error::AttenuationViolation {
+                            reason:
+                                "attenuation witness changed or omitted the aggregate budget marker"
+                                    .to_string(),
+                        });
+                    }
+                }
+            }
+        } else if self
+            .body
+            .delegation_chain
+            .iter()
+            .any(|link| link.aggregate_budget.is_some())
+            || self
+                .attenuation_proof
+                .as_ref()
+                .is_some_and(|proof| proof.normalized_subset_proof.aggregate_budget.is_some())
+        {
+            return Err(Error::AttenuationViolation {
+                reason: "capability without a family budget carries aggregate delegation evidence"
+                    .to_string(),
+            });
+        }
+        validate_direct_family_binding(&self.body)?;
+        let security_binding_count = self
+            .caveats
+            .iter()
+            .filter(|caveat| caveat.kind == CaveatKind::BindSecurityContext)
+            .count();
+        if self
+            .caveats
+            .iter()
+            .any(|caveat| caveat.kind != CaveatKind::BindSecurityContext)
+            || security_binding_count > 1
+        {
+            return Err(Error::AttenuationViolation {
+                reason: "only one enforced security-context capability caveat is accepted"
+                    .to_string(),
+            });
+        }
+        for caveat in &self.caveats {
+            caveat.security_binding()?;
+        }
+        if self.attenuation_proof.is_none()
+            && (!is_none_or_empty(&self.scope_attenuations) || self.budget_share_bps.is_some())
+        {
+            return Err(Error::AttenuationViolation {
+                reason: "attenuated capability token must carry attenuation_proof".to_string(),
+            });
+        }
+        if let Some(share) = self.budget_share_bps {
+            validate_budget_share_bps(share)?;
+        }
+        if let Some(proof) = self.attenuation_proof.as_ref() {
+            let child_hash = scope_hash(&self.body.scope)?;
+            if proof.child_scope_hash != child_hash {
+                return Err(Error::AttenuationViolation {
+                    reason: "attenuation_proof child_scope_hash does not match token scope"
+                        .to_string(),
+                });
+            }
+            let parent = verified_witness_parent(
+                &proof.parent_scope_hash,
+                &proof.child_scope_hash,
+                &proof.normalized_subset_proof,
+            )?;
+            return Ok(Some((proof, parent)));
+        }
+        Ok(None)
+    }
+
+    // These are local issuance checks. A signed hop does not establish the
+    // authority of the upstream root or replace independent admission.
+    fn validate_issuance(&self, keys: Option<&KeySet>, issuance: Issuance<'_>) -> Result<()> {
+        let checked_proof = self.validate_schema_and_proof(keys)?;
+        // Token declarations also apply to direct attenuated issuance.
+        if let Some(steps) = &self.scope_attenuations {
+            validate_steps_reflected_in_child(&self.body.scope, self.body.expires_at, steps)?;
+        }
+        let chain = &self.body.delegation_chain;
+        if matches!(issuance, Issuance::CumulativeDescendant(_)) && chain.len() != 1 {
+            return Err(Error::DelegationChainBroken {
+                reason: "cumulative descendant issuance requires exactly one delegation link"
+                    .into(),
+            });
+        }
+        let Some(last) = chain.last() else {
+            return Ok(());
+        };
+        validate_delegation_chain(chain, None, &self.body.issuer, keys)?;
+        if last.delegatee != self.body.subject {
+            return Err(Error::DelegationChainBroken {
+                reason: "final delegatee does not match token subject".into(),
+            });
+        }
+        if self.body.issued_at < last.timestamp {
+            return Err(Error::DelegationChainBroken {
+                reason: "token issuance precedes final delegation link".into(),
+            });
+        }
+        if chain.len() > 1
+            && (self.attenuation_proof.is_some()
+                || chain.iter().any(|link| !link.attenuations.is_empty()))
+        {
+            return Err(Error::DelegationChainBroken {
+                reason:
+                    "multi-hop attenuated delegation chains require per-hop child-scope witnesses"
+                        .into(),
+            });
+        }
+        if let Issuance::CumulativeDescendant(parent) = issuance {
+            validate_first_hop_issuance(&self.body, parent)?;
+        }
+        if let Some((proof, parent)) = checked_proof {
+            validate_predecessor(proof, last)?;
+            // The delegator and issuer can declare different reductions.
+            // The child must honor both sets, including expiry bounds.
+            validate_steps_reflected_in_child(
+                &self.body.scope,
+                self.body.expires_at,
+                &last.attenuations,
+            )?;
+            validate_linked_scope(
+                &parent,
+                &self.body.scope,
+                &last.attenuations,
+                self.scope_attenuations.as_deref().unwrap_or_default(),
+            )?;
+        } else if matches!(issuance, Issuance::Ordinary) {
+            // Without a witness or authenticated parent, every hop must be a plain pass-through. This
+            // establishes local consistency only, never a trusted root.
+            let leaf_hash = scope_hash(&self.body.scope)?;
+            for (index, link) in chain.iter().enumerate() {
+                if link.scope_hash != leaf_hash {
+                    return Err(Error::DelegationChainBroken {
+                        reason: format!(
+                            "plain delegation link {index} does not match token scope hash"
+                        ),
+                    });
+                }
+                if !link.attenuations.is_empty() {
+                    return Err(Error::DelegationChainBroken {
+                        reason: format!("plain delegation link {index} declares attenuation steps"),
+                    });
+                }
+            }
+            // Every signed predecessor commits to this same scope. Check
+            // coverage once, after preserving all hop-specific refusals.
+            validate_delegable_attenuation(&self.body.scope, &self.body.scope)?;
+        }
+        Ok(())
+    }
+}
+
+fn validate_id_and_window(id: &str, issued_at: u64, expires_at: u64) -> Result<()> {
+    if id.is_empty() {
+        return Err(Error::AttenuationViolation {
+            reason: "capability id must not be empty".into(),
+        });
+    }
+    if issued_at >= expires_at {
+        return Err(Error::AttenuationViolation {
+            reason: "capability issuance must precede expiry".into(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_predecessor(proof: &AttenuationProof, last: &DelegationLink) -> Result<()> {
+    if proof.parent_scope_hash != last.scope_hash {
+        return Err(Error::AttenuationViolation {
+            reason: format!(
+                "chain-binding violation: attenuation_proof.parent_scope_hash {} does not match last delegation link scope_hash {}",
+                proof.parent_scope_hash, last.scope_hash
+            ),
+        });
+    }
+    Ok(())
+}
+
 impl CapabilityToken {
-    /// Extract the body (everything except the signature) for re-verification.
+    /// Extract the issuer-authored core without envelope or attenuation fields.
     #[must_use]
     pub fn body(&self) -> CapabilityTokenBody {
         CapabilityTokenBody {
             id: self.id.clone(),
-            issuer: self.issuer.clone(),
-            subject: self.subject.clone(),
+            issuer: self.issuer,
+            subject: self.subject,
             scope: self.scope.clone(),
             issued_at: self.issued_at,
             expires_at: self.expires_at,
@@ -233,120 +578,63 @@ impl CapabilityToken {
         }
     }
 
-    /// Reject unknown schema IDs and budget amplification.
+    /// Check schema, delegation key coverage, budgets and witness structure.
+    /// Signature checks require the external pin passed to [Self::verify_signature].
     pub fn validate_schema(&self) -> Result<()> {
-        ensure_schema_matches(&self.schema, CHIO_CAPABILITY_SCHEMA, "capability token")?;
-        validate_aggregate_budget_shape(&self.scope, self.aggregate_invocation_budget.as_ref())?;
-        validate_cumulative_approval_token(self)?;
-        validate_cumulative_approval_projections(
-            &self.scope,
-            &self.delegation_chain,
-            self.attenuation_proof
-                .as_ref()
-                .map(|proof| &proof.normalized_subset_proof),
-        )?;
-        if let Some(budget) = self.aggregate_invocation_budget.as_ref() {
-            if budget.scope == AggregateInvocationScope::Capability
-                && (self
-                    .delegation_chain
-                    .iter()
-                    .any(|link| link.aggregate_budget.is_some())
-                    || self.attenuation_proof.as_ref().is_some_and(|proof| {
-                        proof.normalized_subset_proof.aggregate_budget.is_some()
-                    }))
-            {
-                return Err(Error::AttenuationViolation {
-                    reason: "capability-scoped aggregate budget carries delegation-family evidence"
-                        .to_string(),
-                });
-            }
-            if let Some(binding) = budget.root_binding.as_ref() {
-                if binding.body.max_invocations != budget.max_invocations {
-                    return Err(Error::AttenuationViolation {
-                        reason: "aggregate budget maximum does not match its root binding"
-                            .to_string(),
+        self.signing_body().validate_schema(self.keys.as_ref())
+    }
+
+    /// Enforce the local checks for an ordinary token, including each signed
+    /// link and its grant coverage. Caller verifies the issuer separately.
+    /// This does not establish an independent trust root for attenuation.
+    pub fn validate_ordinary_delegation(&self) -> Result<()> {
+        validate_id_and_window(&self.id, self.issued_at, self.expires_at)?;
+        self.signing_body()
+            .validate_issuance(self.keys.as_ref(), Issuance::Ordinary)
+    }
+
+    /// Check an ordinary token against an independently pinned issuer scope.
+    ///
+    /// Call after verifying the issuer signature. Replay the same link,
+    /// declaration and grant checks as ordinary issuance, even for tokens
+    /// signed outside the issuance API. Plain chains must preserve the exact
+    /// pinned scope at every hop. Recursive narrowing and cumulative family
+    /// transitions require separately authenticated parent evidence.
+    pub fn validate_ordinary_scope(&self, trusted_scope_hash: &ScopeHash) -> Result<()> {
+        self.validate_ordinary_delegation()?;
+        if self.requires_chain_binding() {
+            if let Some(first) = self.delegation_chain.first() {
+                if &first.scope_hash != trusted_scope_hash {
+                    return Err(Error::DelegationChainBroken {
+                        reason: "delegation chain link 0 scope_hash does not match trust root scope hash".into(),
                     });
                 }
-                if !binding.verify_integrity_embedded_key()? {
-                    return Err(Error::SignatureVerificationFailed);
-                }
-                let marker = binding.delegation_marker()?;
-                if self
-                    .delegation_chain
-                    .iter()
-                    .any(|link| link.aggregate_budget.as_ref() != Some(&marker))
-                {
-                    return Err(Error::AttenuationViolation {
-                        reason: "delegation chain changed or omitted the aggregate budget marker"
-                            .to_string(),
-                    });
-                }
-                if let Some(proof) = self.attenuation_proof.as_ref() {
-                    if proof.normalized_subset_proof.aggregate_budget.as_ref() != Some(&marker) {
-                        return Err(Error::AttenuationViolation {
-                            reason:
-                                "attenuation witness changed or omitted the aggregate budget marker"
-                                    .to_string(),
-                        });
-                    }
-                }
             }
-        } else if self
+            self.validate_chain_binding(trusted_scope_hash)
+        } else if &scope_hash(&self.scope)? != trusted_scope_hash {
+            Err(Error::AttenuationViolation {
+                reason: "plain capability scope differs from the pinned issuer scope".into(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Check the reductions declared by both signers on one authenticated hop.
+    ///
+    /// The verifier must independently authenticate the two tokens and link,
+    /// bind their identities and scopes, and check grant coverage and time.
+    /// Apply this at each transition when a complete signed lineage is available.
+    pub fn validate_hop_declarations(&self, parent: &CapabilityToken) -> Result<()> {
+        let link = self
             .delegation_chain
-            .iter()
-            .any(|link| link.aggregate_budget.is_some())
-            || self
-                .attenuation_proof
-                .as_ref()
-                .is_some_and(|proof| proof.normalized_subset_proof.aggregate_budget.is_some())
-        {
-            return Err(Error::AttenuationViolation {
-                reason: "capability without a family budget carries aggregate delegation evidence"
-                    .to_string(),
-            });
-        }
-        validate_direct_family_binding(self)?;
-        let security_binding_count = self
-            .caveats
-            .iter()
-            .filter(|caveat| caveat.kind == CaveatKind::BindSecurityContext)
-            .count();
-        if self
-            .caveats
-            .iter()
-            .any(|caveat| caveat.kind != CaveatKind::BindSecurityContext)
-            || security_binding_count > 1
-        {
-            return Err(Error::AttenuationViolation {
-                reason: "only one enforced security-context capability caveat is accepted"
-                    .to_string(),
-            });
-        }
-        for caveat in &self.caveats {
-            caveat.security_binding()?;
-        }
-        let needs_attenuation_proof = self.requires_chain_binding();
-        if needs_attenuation_proof && self.attenuation_proof.is_none() {
-            return Err(Error::AttenuationViolation {
-                reason: "attenuated capability token must carry attenuation_proof".to_string(),
-            });
-        }
-        if let Some(share) = self.budget_share_bps {
-            validate_budget_share_bps(share)?;
-        }
-        if let Some(proof) = self.attenuation_proof.as_ref() {
-            let child_hash = scope_hash(&self.scope)?;
-            if proof.child_scope_hash != child_hash {
-                return Err(Error::AttenuationViolation {
-                    reason: "attenuation_proof child_scope_hash does not match token scope"
-                        .to_string(),
-                });
-            }
-            verify_attenuation_witness(
-                &proof.parent_scope_hash,
-                &proof.child_scope_hash,
-                &proof.normalized_subset_proof,
-            )?;
+            .last()
+            .ok_or_else(|| Error::DelegationChainBroken {
+                reason: "a signed transition requires a delegation link".into(),
+            })?;
+        validate_first_hop_declarations(parent, &self.scope, self.expires_at, &link.attenuations)?;
+        if let Some(steps) = &self.scope_attenuations {
+            validate_first_hop_declarations(parent, &self.scope, self.expires_at, steps)?;
         }
         Ok(())
     }
@@ -402,21 +690,7 @@ impl CapabilityToken {
                 .ok_or_else(|| Error::AttenuationViolation {
                     reason: "delegation chain unexpectedly empty after non-empty check".to_string(),
                 })?;
-            let Some(last_hash) = last.scope_hash.as_ref() else {
-                return Err(Error::AttenuationViolation {
-                    reason:
-                        "chain-binding violation: last delegation link omits scope_hash; every hop must bind its authorized scope"
-                            .to_string(),
-                });
-            };
-            if &proof.parent_scope_hash != last_hash {
-                return Err(Error::AttenuationViolation {
-                    reason: format!(
-                        "chain-binding violation: attenuation_proof.parent_scope_hash {} does not match last delegation link scope_hash {}",
-                        proof.parent_scope_hash, last_hash
-                    ),
-                });
-            }
+            validate_predecessor(proof, last)?;
         }
         Ok(())
     }
@@ -470,87 +744,6 @@ impl CapabilityToken {
         self.validate_chain_binding(trust_root_scope_hash)
     }
 
-    /// Sign a capability token body with the given Ed25519 keypair.
-    ///
-    pub fn sign(body: CapabilityTokenBody, keypair: &Keypair) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(&body.issuer, keypair, "capability token", "issuer")?;
-        validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
-        validate_cumulative_approval_body(&body)?;
-        let signing_body = CapabilityTokenSigningBody {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            body: body.clone(),
-            caveats: Vec::new(),
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-        };
-        let signature = keypair.sign_wrapped(
-            CHIO_CAPABILITY_SCHEMA,
-            &CanonicalBytes::from_serializable(&signing_body)?,
-        )?;
-        let token = Self {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            id: body.id,
-            issuer: body.issuer,
-            subject: body.subject,
-            scope: body.scope,
-            issued_at: body.issued_at,
-            expires_at: body.expires_at,
-            delegation_chain: body.delegation_chain,
-            aggregate_invocation_budget: body.aggregate_invocation_budget,
-            caveats: Vec::new(),
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-            signature,
-        };
-        token.validate_schema()?;
-        Ok(token)
-    }
-
-    /// Sign a directly issued capability with one enforced workload/session
-    /// security binding.
-    pub fn sign_with_security_binding(
-        body: CapabilityTokenBody,
-        binding: CapabilitySecurityBinding,
-        keypair: &Keypair,
-    ) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(&body.issuer, keypair, "capability token", "issuer")?;
-        validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
-        validate_cumulative_approval_body(&body)?;
-        let caveats = vec![Caveat::bind_security_context(&binding)?];
-        let signing_body = CapabilityTokenSigningBody {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            body: body.clone(),
-            caveats: caveats.clone(),
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-        };
-        let signature = keypair.sign_wrapped(
-            CHIO_CAPABILITY_SCHEMA,
-            &CanonicalBytes::from_serializable(&signing_body)?,
-        )?;
-        let token = Self {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            id: body.id,
-            issuer: body.issuer,
-            subject: body.subject,
-            scope: body.scope,
-            issued_at: body.issued_at,
-            expires_at: body.expires_at,
-            delegation_chain: body.delegation_chain,
-            aggregate_invocation_budget: body.aggregate_invocation_budget,
-            caveats,
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-            signature,
-        };
-        token.validate_schema()?;
-        Ok(token)
-    }
-
     /// Return the single validated security binding carried by this token.
     pub fn security_binding(&self) -> Result<Option<CapabilitySecurityBinding>> {
         let mut binding = None;
@@ -566,57 +759,84 @@ impl CapabilityToken {
         Ok(binding)
     }
 
-    /// Issue a direct delegation-family aggregate root with a CA-authenticated binding.
-    pub fn sign_aggregate_family_root(
-        mut body: CapabilityTokenBody,
-        max_invocations: u32,
-        keypair: &Keypair,
-    ) -> Result<Self> {
-        if !body.delegation_chain.is_empty() || body.aggregate_invocation_budget.is_some() {
-            return Err(Error::AttenuationViolation {
-                reason: "aggregate family-root issuance requires an unbound direct token body"
-                    .to_string(),
-            });
+    // Validate the unsigned table and bind the expected identity before
+    // issuing either the token or any family root signatures.
+    fn issuance_key(
+        body: &CapabilityTokenBody,
+        keys: Option<&KeySet>,
+        signer: &RoleSigner,
+    ) -> Result<PublicKey> {
+        ensure_schema_role(CHIO_CAPABILITY_SCHEMA, signer.role())?;
+        validate_delegation_keys(&body.delegation_chain, &body.issuer, keys)?;
+        validate_id_and_window(&body.id, body.issued_at, body.expires_at)?;
+        let key = signer.public_key()?;
+        if key.id() != body.issuer {
+            return Err(Error::SignerKeyMismatch);
         }
-        ensure_keypair_matches_embedded_key(&body.issuer, keypair, "capability token", "issuer")?;
-        let root_binding = build_family_root_binding(&body, max_invocations, keypair)?;
-        body.aggregate_invocation_budget = Some(AggregateInvocationBudget {
-            scope: AggregateInvocationScope::DelegationFamily,
-            max_invocations,
-            root_binding: Some(root_binding),
-        });
-        Self::sign(body, keypair)
+        Ok(key)
     }
 
-    /// Issue a direct cumulative-approval family root with CA-authenticated bindings.
-    pub fn sign_cumulative_approval_family_root(
-        body: CapabilityTokenBody,
-        keypair: &Keypair,
+    fn issue(
+        signing_body: CapabilityTokenSigningBody,
+        keys: Option<KeySet>,
+        signer: &RoleSigner,
+        expected: &PublicKey,
+        issuance: Issuance<'_>,
     ) -> Result<Self> {
-        Self::sign_cumulative_approval_family_root_at_epoch(body, 0, keypair)
-    }
-
-    /// Issue a direct cumulative-approval family root at a named signer key epoch.
-    pub fn sign_cumulative_approval_family_root_at_epoch(
-        mut body: CapabilityTokenBody,
-        signer_key_epoch: u64,
-        keypair: &Keypair,
-    ) -> Result<Self> {
-        bind_family_roots(&mut body, signer_key_epoch, keypair)?;
-        Self::sign(body, keypair)
-    }
-
-    /// Sign an attenuated capability token with caveats and an attenuation proof.
-    pub fn sign_attenuated(
-        mut body: CapabilityTokenAttenuationBody,
-        keypair: &Keypair,
-    ) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(
-            &body.body.issuer,
-            keypair,
-            "capability token",
-            "issuer",
+        if let Issuance::CumulativeDescendant(parent) = issuance {
+            crate::crypto::ensure_pinned_signer(expected, parent.issuer_key)?;
+        }
+        verify_aggregate_binding(
+            signing_body.body.aggregate_invocation_budget.as_ref(),
+            expected,
         )?;
+        verify_cumulative_approval_bindings(&signing_body.body.scope, expected)?;
+        signing_body.validate_issuance(keys.as_ref(), issuance)?;
+        let (outcome, _) =
+            sign_wrapped_for_identity(signer, expected, CHIO_CAPABILITY_SCHEMA, &signing_body)?;
+        let body = signing_body.body;
+        Ok(Self {
+            schema: signing_body.schema,
+            id: body.id,
+            issuer: body.issuer,
+            subject: body.subject,
+            scope: body.scope,
+            issued_at: body.issued_at,
+            expires_at: body.expires_at,
+            delegation_chain: body.delegation_chain,
+            aggregate_invocation_budget: body.aggregate_invocation_budget,
+            caveats: signing_body.caveats,
+            scope_attenuations: signing_body.scope_attenuations,
+            attenuation_proof: signing_body.attenuation_proof,
+            budget_share_bps: signing_body.budget_share_bps,
+            signature: outcome.signature,
+            keys,
+        })
+    }
+
+    /// Sign a direct token with an attenuation proof.
+    pub fn sign_attenuated(
+        body: CapabilityTokenAttenuationBody,
+        signer: &RoleSigner,
+    ) -> Result<Self> {
+        Self::issue_attenuated(body, None, signer)
+    }
+
+    /// Sign a delegated token with an attenuation proof and its exact unsigned delegator table.
+    pub fn sign_attenuated_with_keys(
+        body: CapabilityTokenAttenuationBody,
+        keys: KeySet,
+        signer: &RoleSigner,
+    ) -> Result<Self> {
+        Self::issue_attenuated(body, Some(keys), signer)
+    }
+
+    fn issue_attenuated(
+        mut body: CapabilityTokenAttenuationBody,
+        keys: Option<KeySet>,
+        signer: &RoleSigner,
+    ) -> Result<Self> {
+        let expected = Self::issuance_key(&body.body, keys.as_ref(), signer)?;
         if !body.caveats.is_empty() {
             return Err(Error::AttenuationViolation {
                 reason:
@@ -688,141 +908,88 @@ impl CapabilityToken {
         }
         let signing_body = CapabilityTokenSigningBody {
             schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            body: body.body.clone(),
-            caveats: body.caveats.clone(),
-            scope_attenuations: Some(body.scope_attenuations.clone()),
-            attenuation_proof: Some(body.attenuation_proof.clone()),
-            budget_share_bps: body.budget_share_bps,
-        };
-        let signature = keypair.sign_wrapped(
-            CHIO_CAPABILITY_SCHEMA,
-            &CanonicalBytes::from_serializable(&signing_body)?,
-        )?;
-        let token = Self {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            id: body.body.id,
-            issuer: body.body.issuer,
-            subject: body.body.subject,
-            scope: body.body.scope,
-            issued_at: body.body.issued_at,
-            expires_at: body.body.expires_at,
-            delegation_chain: body.body.delegation_chain,
-            aggregate_invocation_budget: body.body.aggregate_invocation_budget,
+            body: body.body,
             caveats: body.caveats,
             scope_attenuations: Some(body.scope_attenuations),
             attenuation_proof: Some(body.attenuation_proof),
             budget_share_bps: body.budget_share_bps,
-            signature,
         };
-        token.validate_schema()?;
-        Ok(token)
+        Self::issue(signing_body, keys, signer, &expected, Issuance::Ordinary)
     }
 
-    /// Sign a capability token body with an arbitrary [`SigningBackend`].
-    ///
-    /// Use this entry point to produce FIPS-algorithm (P-256 / P-384) tokens
-    /// when operating under the `fips` feature. The `body.issuer` field must
-    /// equal the backend's atomic signing identity. Rotation away from that
-    /// identity refuses issuance before a token can be returned.
-    pub fn sign_with_backend(
+    /// Sign a directly issued capability.
+    pub fn sign(body: CapabilityTokenBody, signer: &RoleSigner) -> Result<Self> {
+        Self::issue_plain(body, None, None, signer, Issuance::Ordinary)
+    }
+
+    /// Sign a delegated token with the exact unsigned key set of its delegators.
+    pub fn sign_with_keys(
         body: CapabilityTokenBody,
-        backend: &dyn SigningBackend,
+        keys: KeySet,
+        signer: &RoleSigner,
     ) -> Result<Self> {
-        ensure_backend_matches_embedded_key(&body.issuer, backend, "capability token", "issuer")?;
-        validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
-        validate_cumulative_approval_body(&body)?;
-        let signing_body = CapabilityTokenSigningBody {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            body: body.clone(),
-            caveats: Vec::new(),
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-        };
-        let signature = sign_wrapped_for_embedded_key(
-            &body.issuer,
-            backend,
-            CHIO_CAPABILITY_SCHEMA,
-            &CanonicalBytes::from_serializable(&signing_body)?,
-        )?
-        .signature;
-        let token = Self {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            id: body.id,
-            issuer: body.issuer,
-            subject: body.subject,
-            scope: body.scope,
-            issued_at: body.issued_at,
-            expires_at: body.expires_at,
-            delegation_chain: body.delegation_chain,
-            aggregate_invocation_budget: body.aggregate_invocation_budget,
-            caveats: Vec::new(),
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-            signature,
-        };
-        token.validate_schema()?;
-        Ok(token)
+        Self::issue_plain(body, Some(keys), None, signer, Issuance::Ordinary)
     }
 
-    /// Sign a directly issued security-bound capability with a governed
-    /// signing backend and atomically validate its signing identity.
-    pub fn sign_with_security_binding_backend(
+    /// Sign a first-hop cumulative approval descendant after authenticating
+    /// its direct parent. The parent issuer key and authorized scope hash
+    /// must come from independent Capability policy. The parent evidence is
+    /// used only at issuance and must be checked separately at admission.
+    pub fn sign_cumulative_descendant(
+        body: CapabilityTokenBody,
+        keys: KeySet,
+        parent: DelegationParent<'_>,
+        signer: &RoleSigner,
+    ) -> Result<Self> {
+        Self::issue_plain(
+            body,
+            Some(keys),
+            None,
+            signer,
+            Issuance::CumulativeDescendant(parent),
+        )
+    }
+
+    /// Sign a directly issued capability with one enforced workload/session
+    /// security binding, and atomically validate its signing identity.
+    pub fn sign_with_security_binding(
         body: CapabilityTokenBody,
         binding: CapabilitySecurityBinding,
-        backend: &dyn SigningBackend,
+        signer: &RoleSigner,
     ) -> Result<Self> {
-        let expected_issuer = body.issuer.clone();
-        ensure_backend_matches_embedded_key(
-            &expected_issuer,
-            backend,
-            "capability token",
-            "issuer",
-        )?;
+        Self::issue_plain(body, None, Some(binding), signer, Issuance::Ordinary)
+    }
+
+    fn issue_plain(
+        body: CapabilityTokenBody,
+        keys: Option<KeySet>,
+        binding: Option<CapabilitySecurityBinding>,
+        signer: &RoleSigner,
+        issuance: Issuance<'_>,
+    ) -> Result<Self> {
+        let expected = Self::issuance_key(&body, keys.as_ref(), signer)?;
         validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
         validate_cumulative_approval_body(&body)?;
-        let caveats = vec![Caveat::bind_security_context(&binding)?];
+        let caveats = match binding {
+            Some(binding) => vec![Caveat::bind_security_context(&binding)?],
+            None => Vec::new(),
+        };
         let signing_body = CapabilityTokenSigningBody {
             schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            body: body.clone(),
-            caveats: caveats.clone(),
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-        };
-        let signature = sign_wrapped_for_embedded_key(
-            &expected_issuer,
-            backend,
-            CHIO_CAPABILITY_SCHEMA,
-            &CanonicalBytes::from_serializable(&signing_body)?,
-        )?
-        .signature;
-        let token = Self {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            id: body.id,
-            issuer: body.issuer,
-            subject: body.subject,
-            scope: body.scope,
-            issued_at: body.issued_at,
-            expires_at: body.expires_at,
-            delegation_chain: body.delegation_chain,
-            aggregate_invocation_budget: body.aggregate_invocation_budget,
+            body,
             caveats,
             scope_attenuations: None,
             attenuation_proof: None,
             budget_share_bps: None,
-            signature,
         };
-        token.validate_schema()?;
-        Ok(token)
+        Self::issue(signing_body, keys, signer, &expected, issuance)
     }
 
-    /// Backend-agnostic direct delegation-family aggregate-root issuance.
-    pub fn sign_aggregate_family_root_with_backend(
+    /// Issue a direct delegation-family aggregate root with a CA-authenticated binding.
+    pub fn sign_aggregate_family_root(
         mut body: CapabilityTokenBody,
         max_invocations: u32,
-        backend: &dyn SigningBackend,
+        signer: &RoleSigner,
     ) -> Result<Self> {
         if !body.delegation_chain.is_empty() || body.aggregate_invocation_budget.is_some() {
             return Err(Error::AttenuationViolation {
@@ -830,145 +997,70 @@ impl CapabilityToken {
                     .to_string(),
             });
         }
-        ensure_backend_matches_embedded_key(&body.issuer, backend, "capability token", "issuer")?;
-        let root_binding = build_family_root_binding_with_backend(&body, max_invocations, backend)?;
+        Self::issuance_key(&body, None, signer)?;
+        canonical_json_bytes(&body)?;
+        let root_binding = build_family_root_binding(&body, max_invocations, signer)?;
         body.aggregate_invocation_budget = Some(AggregateInvocationBudget {
             scope: AggregateInvocationScope::DelegationFamily,
             max_invocations,
             root_binding: Some(root_binding),
         });
-        Self::sign_with_backend(body, backend)
+        Self::sign(body, signer)
     }
 
-    /// Backend-agnostic cumulative-approval family-root issuance.
-    pub fn sign_cumulative_approval_family_root_with_backend(
+    /// Issue a direct cumulative-approval family root with CA-authenticated bindings.
+    pub fn sign_cumulative_approval_family_root(
         body: CapabilityTokenBody,
-        backend: &dyn SigningBackend,
+        signer: &RoleSigner,
     ) -> Result<Self> {
-        Self::sign_cumulative_approval_family_root_with_backend_at_epoch(body, 0, backend)
+        Self::sign_cumulative_approval_family_root_at_epoch(body, 0, signer)
     }
 
-    /// Backend-agnostic cumulative-approval family-root issuance at a key epoch.
-    pub fn sign_cumulative_approval_family_root_with_backend_at_epoch(
+    /// Issue a direct cumulative-approval family root at a named signer key epoch.
+    pub fn sign_cumulative_approval_family_root_at_epoch(
         mut body: CapabilityTokenBody,
         signer_key_epoch: u64,
-        backend: &dyn SigningBackend,
+        signer: &RoleSigner,
     ) -> Result<Self> {
-        bind_family_roots_with_backend(&mut body, signer_key_epoch, backend)?;
-        Self::sign_with_backend(body, backend)
+        Self::issuance_key(&body, None, signer)?;
+        validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
+        canonical_json_bytes(&body)?;
+        bind_family_roots(&mut body, signer_key_epoch, signer)?;
+        Self::sign(body, signer)
     }
 
-    /// Verify the token's signature against its issuer key.
-    ///
-    /// The issuer key alone selects the algorithm. For FIPS algorithms, the
-    /// `fips` feature must be enabled at the crate level or verification
-    /// returns `Ok(false)`.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool> {
-        self.verify_signature(&self.issuer)
-    }
-
-    /// Verify the token's signature under `pinned`, an issuer key the caller
-    /// trusts. A carried issuer that differs from `pinned` is refused before
-    /// the signature check.
+    /// Verify the token and family root signatures with an independently
+    /// resolved Capability issuer key. The delegator table is checked for
+    /// exact coverage only. Link signatures and lineage require separate
+    /// delegation verification.
     pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
-        crate::crypto::ensure_pinned_signer(&self.issuer, pinned)?;
-        self.validate_schema()?;
-        wrapped_verdict(verify_wrapped(
+        ensure_schema_role(CHIO_CAPABILITY_SCHEMA, AuthorityRole::Capability)?;
+        if self.issuer != pinned.id() {
+            return Err(Error::SignerKeyMismatch);
+        }
+        let signing_body = self.signing_body();
+        signing_body.validate_schema(self.keys.as_ref())?;
+        verify_aggregate_binding(self.aggregate_invocation_budget.as_ref(), pinned)?;
+        verify_cumulative_approval_bindings(&self.scope, pinned)?;
+        let valid = wrapped_verdict(verify_wrapped(
             pinned,
             CHIO_CAPABILITY_SCHEMA,
-            &self.signing_body(),
+            &signing_body,
             &self.signature,
-        ))
-    }
-
-    /// Verify the token's signature and enforce the kernel-side
-    /// `crypto_floor` posture in one pass.
-    ///
-    /// The floor reads the issuer key's algorithm:
-    ///
-    /// - [`SigningAlgorithm::Hybrid`] tokens are accepted under
-    ///   [`CapabilityCryptoFloor::AllowHybrid`] and
-    ///   [`CapabilityCryptoFloor::PqRequired`] and rejected under
-    ///   [`CapabilityCryptoFloor::AllowClassical`].
-    /// - Classical tokens (Ed25519 / P-256 / P-384) are accepted under
-    ///   [`CapabilityCryptoFloor::AllowClassical`] and
-    ///   [`CapabilityCryptoFloor::AllowHybrid`] and rejected under
-    ///   [`CapabilityCryptoFloor::PqRequired`].
-    ///
-    /// The floor check fires BEFORE the cryptographic verification step
-    /// so a forged classical signature on a hybrid-only deployment cannot
-    /// burn CPU cycles on a doomed verify call.
-    ///
-    /// # Errors
-    ///
-    /// Returns
-    /// [`CapabilityFloorVerifyError::RejectedByCryptoFloor`] when the
-    /// signature algorithm violates the floor.
-    /// [`CapabilityFloorVerifyError::Crypto`] when canonical
-    /// re-serialization fails or the signature algorithm differs from the
-    /// issuer key's.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key_with_floor(
-        &self,
-        floor: CapabilityCryptoFloor,
-    ) -> core::result::Result<bool, CapabilityFloorVerifyError> {
-        self.verify_signature_with_floor(&self.issuer, floor)
-    }
-
-    /// Verify the token's signature under `pinned` and enforce the
-    /// `crypto_floor` posture over the pinned key's algorithm. A carried
-    /// issuer that differs from `pinned` is refused first.
-    pub fn verify_signature_with_floor(
-        &self,
-        pinned: &PublicKey,
-        floor: CapabilityCryptoFloor,
-    ) -> core::result::Result<bool, CapabilityFloorVerifyError> {
-        crate::crypto::ensure_pinned_signer(&self.issuer, pinned)
-            .map_err(CapabilityFloorVerifyError::Crypto)?;
-        let signature_algorithm = pinned.algorithm();
-
-        // Floor enforcement. Reject any combination that the
-        // configured floor disallows BEFORE doing the cryptographic
-        // check. Threat model row `pq_signature_downgrade` is the
-        // surface this guards.
-        let is_hybrid = matches!(signature_algorithm, SigningAlgorithm::Hybrid);
-        let allowed = if is_hybrid {
-            floor.allows_hybrid()
-        } else {
-            floor.allows_classical_only()
-        };
-        if !allowed {
-            return Err(CapabilityFloorVerifyError::RejectedByCryptoFloor {
-                floor,
-                signature_algorithm,
-            });
+        ))?;
+        // Never let a skew allowance turn an empty signed interval into a
+        // usable one. Report malformed fields only after authentication.
+        if valid {
+            validate_id_and_window(&self.id, self.issued_at, self.expires_at)?;
         }
-
-        // Schema and cryptographic verification.
-        self.validate_schema()
-            .map_err(CapabilityFloorVerifyError::Crypto)?;
-        match verify_wrapped(
-            pinned,
-            CHIO_CAPABILITY_SCHEMA,
-            &self.signing_body(),
-            &self.signature,
-        ) {
-            Ok(()) => Ok(true),
-            Err(Error::SignatureRejected) => Ok(false),
-            Err(error) => Err(CapabilityFloorVerifyError::Crypto(error)),
-        }
+        Ok(valid)
     }
 
     /// Verify the signature AND enforce the validity window in one pass.
     ///
     /// This is the sanctioned entry point when a verifier also needs
     /// freshness: it fails closed on expiry / not-yet-valid tokens, which
-    /// the bare [`CapabilityToken::verify_integrity_embedded_key`] does not check. A clock
+    /// the bare [`CapabilityToken::verify_signature`] does not check. A clock
     /// is threaded explicitly via `now` (unix seconds) so there is no hidden
     /// wall-clock read in this pure check.
     ///
@@ -982,62 +1074,11 @@ impl CapabilityToken {
     /// not verify. Returns [`Error::CapabilityNotYetValid`] /
     /// [`Error::CapabilityExpired`] when the signature is valid but the token
     /// is outside its validity window.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key_at(&self, now: u64) -> Result<bool> {
-        self.verify_signature_at(&self.issuer, now)
-    }
-
-    /// Verify the signature under `pinned` and enforce the validity window.
     pub fn verify_signature_at(&self, pinned: &PublicKey, now: u64) -> Result<bool> {
         if !self.verify_signature(pinned)? {
             return Ok(false);
         }
         self.validate_time(now)?;
-        Ok(true)
-    }
-
-    /// Verify the signature, enforce the `crypto_floor` posture, AND enforce
-    /// the validity window in one pass.
-    ///
-    /// Equivalent to [`CapabilityToken::verify_integrity_embedded_key_with_floor`] followed
-    /// by [`CapabilityToken::validate_time`], with the same fail-closed
-    /// ordering: floor + signature are checked before the time window, so a
-    /// floor violation or invalid signature is reported ahead of expiry. A
-    /// clock is threaded explicitly via `now` (unix seconds).
-    ///
-    /// # Errors
-    ///
-    /// Propagates every error of
-    /// [`CapabilityToken::verify_integrity_embedded_key_with_floor`]. When the signature
-    /// and floor pass but the token is outside its validity window, the time
-    /// error is surfaced as [`CapabilityFloorVerifyError::Crypto`] wrapping
-    /// [`Error::CapabilityNotYetValid`] / [`Error::CapabilityExpired`].
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key_with_floor_at(
-        &self,
-        floor: CapabilityCryptoFloor,
-        now: u64,
-    ) -> core::result::Result<bool, CapabilityFloorVerifyError> {
-        self.verify_signature_with_floor_at(&self.issuer, floor, now)
-    }
-
-    /// Verify the signature under `pinned`, enforce the `crypto_floor`
-    /// posture, and enforce the validity window.
-    pub fn verify_signature_with_floor_at(
-        &self,
-        pinned: &PublicKey,
-        floor: CapabilityCryptoFloor,
-        now: u64,
-    ) -> core::result::Result<bool, CapabilityFloorVerifyError> {
-        if !self.verify_signature_with_floor(pinned, floor)? {
-            return Ok(false);
-        }
-        self.validate_time(now)
-            .map_err(CapabilityFloorVerifyError::Crypto)?;
         Ok(true)
     }
 

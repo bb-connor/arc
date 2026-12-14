@@ -36,12 +36,13 @@
 //! caller must explicitly issue a new handshake.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use chio_core_types::canonical::CanonicalBytes;
 use chio_core_types::capability::features::CapabilityNegotiation;
 use chio_core_types::crypto::{
-    verify_wrapped_bytes, Ed25519Backend, Keypair, PublicKey, Signature, SigningBackend,
+    ensure_schema_role, sign_wrapped_bytes, verify_wrapped_bytes, AuthorityRole, Keypair,
+    PublicKey, RoleSigner, Signature, Signer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -310,6 +311,10 @@ pub struct PeerHandshakeEnvelope {
     pub signature: Signature,
 }
 
+fn federation_signer(keypair: Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::FederationIdentity, Arc::new(keypair))
+}
+
 impl PeerHandshakeEnvelope {
     /// Build a signed handshake envelope from `local` addressed to `remote`.
     pub fn sign(
@@ -319,7 +324,7 @@ impl PeerHandshakeEnvelope {
         timestamp: u64,
         local_keypair: &Keypair,
     ) -> Result<Self, PeerHandshakeError> {
-        let backend = Ed25519Backend::new(local_keypair.clone());
+        let backend = federation_signer(local_keypair.clone());
         Self::sign_with_backend(
             local_kernel_id,
             remote_kernel_id,
@@ -331,14 +336,14 @@ impl PeerHandshakeEnvelope {
     }
 
     /// Build a signed handshake envelope from `local` addressed to `remote`
-    /// using any Chio signing backend.
+    /// using a signer bound to the federation identity role.
     pub fn sign_with_backend(
         local_kernel_id: &str,
         remote_kernel_id: &str,
         nonce: &str,
         timestamp: u64,
         conformance_tier: ConformanceTier,
-        local_backend: &dyn SigningBackend,
+        local_backend: &RoleSigner,
     ) -> Result<Self, PeerHandshakeError> {
         Self::sign_with_backend_and_capabilities(
             local_kernel_id,
@@ -359,7 +364,7 @@ impl PeerHandshakeEnvelope {
         nonce: &str,
         timestamp: u64,
         conformance_tier: ConformanceTier,
-        local_backend: &dyn SigningBackend,
+        local_backend: &RoleSigner,
         capabilities: CapabilityNegotiation,
     ) -> Result<Self, PeerHandshakeError> {
         Self::sign_with_backend_capabilities_and_ladder_ref(
@@ -381,7 +386,7 @@ impl PeerHandshakeEnvelope {
         nonce: &str,
         timestamp: u64,
         conformance_tier: ConformanceTier,
-        local_backend: &dyn SigningBackend,
+        local_backend: &RoleSigner,
         capabilities: CapabilityNegotiation,
         ladder_manifest_ref: Option<LadderManifestRef>,
     ) -> Result<Self, PeerHandshakeError> {
@@ -399,16 +404,23 @@ impl PeerHandshakeEnvelope {
         if let Some(ladder_manifest_ref) = ladder_manifest_ref {
             challenge = challenge.with_ladder_manifest_ref(ladder_manifest_ref);
         }
-        let signature = local_backend
-            .sign_wrapped(FEDERATION_HANDSHAKE_SCHEMA, &challenge.signing_body()?)
-            .map_err(|e| PeerHandshakeError::SigningFailed(e.to_string()))?
-            .signature;
+        let body = challenge.signing_body()?;
+        let signing_error =
+            |error: chio_core_types::Error| PeerHandshakeError::SigningFailed(error.to_string());
+        ensure_schema_role(FEDERATION_HANDSHAKE_SCHEMA, local_backend.role())
+            .map_err(signing_error)?;
+        // Bind the envelope to the identity observed before signing, even if
+        // the backend rotates to a different valid key during the call.
+        let expected_key = local_backend.public_key().map_err(signing_error)?;
+        let outcome = sign_wrapped_bytes(local_backend, FEDERATION_HANDSHAKE_SCHEMA, &body)
+            .map_err(signing_error)?;
+        if outcome.public_key != expected_key {
+            return Err(signing_error(chio_core_types::Error::SignerKeyMismatch));
+        }
         Ok(Self {
             challenge,
-            declared_public_key: local_backend
-                .public_key()
-                .map_err(|e| PeerHandshakeError::SigningFailed(e.to_string()))?,
-            signature,
+            declared_public_key: outcome.public_key,
+            signature: outcome.signature,
         })
     }
 
@@ -421,7 +433,7 @@ impl PeerHandshakeEnvelope {
         local_keypair: &Keypair,
         capabilities: CapabilityNegotiation,
     ) -> Result<Self, PeerHandshakeError> {
-        let backend = Ed25519Backend::new(local_keypair.clone());
+        let backend = federation_signer(local_keypair.clone());
         Self::sign_with_backend_and_capabilities(
             local_kernel_id,
             remote_kernel_id,
@@ -451,6 +463,8 @@ impl PeerHandshakeEnvelope {
             .capabilities
             .validate()
             .map_err(|e| PeerHandshakeError::CapabilityNegotiation(e.to_string()))?;
+        ensure_schema_role(&self.challenge.schema, AuthorityRole::FederationIdentity)
+            .map_err(|_| PeerHandshakeError::InvalidSignature)?;
         if verify_wrapped_bytes(
             &self.declared_public_key,
             FEDERATION_HANDSHAKE_SCHEMA,
@@ -612,7 +626,7 @@ impl Default for KernelTrustExchangeConfig {
 /// and pin the remote peer.
 pub struct KernelTrustExchange {
     local_kernel_id: String,
-    local_signing_backend: Box<dyn SigningBackend>,
+    local_signing_backend: Box<RoleSigner>,
     local_conformance_tier: ConformanceTier,
     config: KernelTrustExchangeConfig,
     store: Box<dyn FederationPeerStore>,
@@ -632,15 +646,12 @@ impl core::fmt::Debug for KernelTrustExchange {
 
 impl KernelTrustExchange {
     pub fn new(local_kernel_id: impl Into<String>, local_keypair: Keypair) -> Self {
-        Self::new_with_backend(
-            local_kernel_id,
-            Box::new(Ed25519Backend::new(local_keypair)),
-        )
+        Self::new_with_backend(local_kernel_id, Box::new(federation_signer(local_keypair)))
     }
 
     pub fn new_with_backend(
         local_kernel_id: impl Into<String>,
-        local_signing_backend: Box<dyn SigningBackend>,
+        local_signing_backend: Box<RoleSigner>,
     ) -> Self {
         Self {
             local_kernel_id: local_kernel_id.into(),
@@ -812,8 +823,8 @@ impl KernelTrustExchange {
         if envelope.declared_public_key != expected_public_key {
             return Err(PeerHandshakeError::UnexpectedPeerKey {
                 kernel_id: expected_remote_kernel_id.to_string(),
-                expected: expected_public_key.to_hex(),
-                actual: envelope.declared_public_key.to_hex(),
+                expected: expected_public_key.to_text(),
+                actual: envelope.declared_public_key.to_text(),
             });
         }
 

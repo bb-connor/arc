@@ -1,9 +1,9 @@
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
-    audit_epoch_precommitment_sha256, compute_snapshot_id, signed_envelope_sha256,
-    verify_signed_authority_status, FindingAuditRoundAuthorization, FindingAuthorityStatus,
+    audit_epoch_precommitment_sha256, compute_snapshot_id, verify_signed_authority_status,
+    verify_signed_finalized_bond_snapshot, FindingAuditRoundAuthorization, FindingAuthorityStatus,
     FindingChallengeVerdict, FindingError, FindingObservedFinality, FindingPenaltyCalculation,
-    FindingRecipePhaseKind, FindingReplayPredicateResult,
+    FindingRecipePhaseKind, FindingReplayPredicateResult, SignedFindingFinalizedBondSnapshot,
     FINDING_AUDIT_ROUND_AUTHORIZATION_SCHEMA_V1, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
 };
 use serde_json::Value;
@@ -97,22 +97,25 @@ fn every_challenge_family_round_trips_its_registered_schema() -> TestResult {
         snapshot.observed_finality = finality;
         snapshot.snapshot_id = compute_snapshot_id(&snapshot)?;
         (snapshot.validate())?;
-        documents.push((
-            "finalized-bond-snapshot",
-            canonical_document(&SignedExportEnvelope::sign(snapshot, &observer)?)?,
-        ));
+        let signed = SignedFindingFinalizedBondSnapshot::sign(snapshot, &observer)?;
+        let document = canonical_document(&signed)?;
+        let decoded: SignedFindingFinalizedBondSnapshot = serde_json::from_value(document.clone())?;
+        assert_eq!(decoded, signed);
+        assert_eq!(decoded.body.operator_key_id, keypair(51).id());
+        verify_signed_finalized_bond_snapshot(&decoded, &observer.id(), &*crate::support::KEYS)?;
+        documents.push(("finalized-bond-snapshot", document));
     }
 
     let epoch = audit_epoch_body()?;
     (epoch.validate())?;
-    let signed_epoch = SignedExportEnvelope::sign(epoch, &audit_authority)?;
+    let signed_epoch = signed_audit_epoch(epoch, &audit_authority)?;
     documents.push(("audit-epoch", canonical_document(&signed_epoch)?));
 
     let authorization = FindingAuditRoundAuthorization {
         schema: FINDING_AUDIT_ROUND_AUTHORIZATION_SCHEMA_V1.to_string(),
-        epoch_precommitment_sha256: audit_epoch_precommitment_sha256(&signed_epoch.body)?,
-        authorized_at: signed_epoch.body.committed_at - 100,
-        expires_at: signed_epoch.body.committed_at + 100,
+        epoch_precommitment_sha256: audit_epoch_precommitment_sha256(&signed_epoch.statement.body)?,
+        authorized_at: signed_epoch.statement.body.committed_at - 100,
+        expires_at: signed_epoch.statement.body.committed_at + 100,
     };
     (authorization.validate())?;
     documents.push((
@@ -123,7 +126,7 @@ fn every_challenge_family_round_trips_its_registered_schema() -> TestResult {
         )?)?,
     ));
 
-    let report = audit_report_body(&signed_envelope_sha256(&signed_epoch)?)?;
+    let report = audit_report_body(&signed_epoch.statement.body_ref()?.to_hex())?;
     (report.validate())?;
     documents.push((
         "audit-report",
@@ -154,7 +157,7 @@ fn every_challenge_family_round_trips_its_registered_schema() -> TestResult {
 #[test]
 fn authority_status_round_trips_registered_schema_and_external_pin() -> TestResult {
     let status_authority = keypair(51);
-    let role_key = keypair(52).public_key();
+    let role_key = keypair(52).id();
     let signed = SignedExportEnvelope::sign(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
@@ -168,12 +171,21 @@ fn authority_status_round_trips_registered_schema_and_external_pin() -> TestResu
         &status_authority,
     )?;
 
-    verify_signed_authority_status(&signed, &status_authority.public_key())?;
+    verify_signed_authority_status(&signed, &status_authority.id(), &*crate::support::KEYS)?;
+    assert!(matches!(
+        verify_signed_authority_status(
+            &signed,
+            &status_authority.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     validate_family_schema("authority-status", &canonical_document(&signed)?)?;
     assert_eq!(
         refusal(verify_signed_authority_status(
             &signed,
-            &keypair(53).public_key()
+            &keypair(53).id(),
+            &*crate::support::KEYS
         )),
         FindingError::AuthorityMismatch("authority_status")
     );
@@ -247,5 +259,140 @@ fn penalty_calculation_bounds_match_the_registered_schema() -> TestResult {
             "penalty_calculation.live_allocated_collateral_units"
         ))
     );
+    Ok(())
+}
+
+#[test]
+fn bond_snapshot_reader_requires_closed_records_and_canonical_ids() -> TestResult {
+    let seller = keypair(45);
+    let observer = keypair(46);
+    let signed = SignedFindingFinalizedBondSnapshot::sign(bond_snapshot_body(&seller)?, &observer)?;
+    let wire = canonical_document(&signed)?;
+    let decoded: SignedFindingFinalizedBondSnapshot = serde_json::from_value(wire.clone())?;
+    assert_eq!(decoded, signed);
+    let reject = |invalid: Value| {
+        assert!(serde_json::from_value::<SignedFindingFinalizedBondSnapshot>(invalid).is_err());
+    };
+
+    for (legacy, value) in [
+        (
+            "identity_registry_record",
+            Value::String("registry/operators/venue-42".to_owned()),
+        ),
+        ("operator_key_hash", Value::String(HEX64_ALT.to_owned())),
+        ("operator_key_epoch", Value::from(3_u64)),
+    ] {
+        for old_value in [value, Value::Null] {
+            let mut invalid = wire.clone();
+            invalid
+                .pointer_mut("/body")
+                .and_then(Value::as_object_mut)
+                .ok_or("snapshot body")?
+                .insert(legacy.to_owned(), old_value);
+            reject(invalid);
+        }
+    }
+    let mut old = wire.clone();
+    old.as_object_mut().ok_or("envelope")?.insert(
+        "signerKey".to_owned(),
+        Value::String(observer.id().to_hex()),
+    );
+    reject(old.clone());
+    old.as_object_mut()
+        .ok_or("envelope")?
+        .remove("signer")
+        .ok_or("signer")?;
+    reject(old);
+    let mut old_signature = wire.clone();
+    *old_signature.get_mut("signature").ok_or("signature")? = Value::String("ab".repeat(64));
+    reject(old_signature);
+
+    for path in ["/body/operator_key_id", "/body/seller", "/signer"] {
+        let actual = wire
+            .pointer(path)
+            .and_then(Value::as_str)
+            .ok_or("canonical identity")?;
+        assert_ne!(actual.to_ascii_uppercase(), actual);
+        for id in [
+            actual.to_ascii_uppercase(),
+            format!("0x{actual}"),
+            "ab".repeat(31),
+        ] {
+            let mut invalid = wire.clone();
+            *invalid.pointer_mut(path).ok_or("identity")? = Value::String(id);
+            reject(invalid);
+        }
+    }
+    for field in ["operator_key_id", "held_amount", "observed_at"] {
+        let mut invalid = wire.clone();
+        invalid
+            .pointer_mut("/body")
+            .and_then(Value::as_object_mut)
+            .ok_or("snapshot body")?
+            .remove(field)
+            .ok_or("required field")?;
+        reject(invalid);
+    }
+    let mut missing = wire.clone();
+    missing
+        .as_object_mut()
+        .ok_or("envelope")?
+        .remove("signer")
+        .ok_or("signer")?;
+    reject(missing);
+
+    let encoded = serde_json::to_string(&wire)?;
+    for (member, pointer) in [
+        ("signer", "/signer"),
+        ("operator_key_id", "/body/operator_key_id"),
+    ] {
+        let value = wire.pointer(pointer).ok_or("identity")?;
+        let field = format!(r#""{member}":{value}"#);
+        let duplicate = encoded.replacen(&field, &format!("{field},{field}"), 1);
+        assert_ne!(duplicate, encoded);
+        assert!(serde_json::from_str::<SignedFindingFinalizedBondSnapshot>(&duplicate).is_err());
+    }
+    // Keep every field and signature unchanged. A derived struct decoder
+    // would otherwise accept the same values in positional order.
+    let ordered = |record: &Value, names: &[&str]| {
+        names
+            .iter()
+            .map(|name| record.get(*name).cloned().ok_or("missing ordered field"))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Value::Array)
+    };
+    reject(ordered(&wire, &["body", "signer", "signature"])?);
+    let mut positional = wire.clone();
+    *positional.pointer_mut("/body").ok_or("snapshot body")? = ordered(
+        wire.get("body").ok_or("snapshot body")?,
+        &[
+            "schema",
+            "snapshot_id",
+            "chain_id",
+            "vault_contract",
+            "vault_id",
+            "seller",
+            "allocation_id",
+            "locked_amount",
+            "held_amount",
+            "slashed_amount",
+            "currency",
+            "block_number",
+            "block_hash",
+            "finality_policy",
+            "observed_finality",
+            "operator_key_id",
+            "observed_at",
+        ],
+    )?;
+    reject(positional);
+    let vault = signed.body.vault();
+    let record = serde_json::to_value(&vault)?;
+    assert_eq!(
+        serde_json::from_value::<chio_finding::FindingVaultReference>(record.clone())?,
+        vault
+    );
+    let values = ordered(&record, &["chain_id", "vault_contract", "vault_id"])?;
+    assert!(serde_json::from_value::<chio_finding::FindingVaultReference>(values).is_err());
     Ok(())
 }

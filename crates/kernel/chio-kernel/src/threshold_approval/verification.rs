@@ -9,11 +9,10 @@ use super::{
 use crate::approval::{ApprovalReservationMember, ApprovalSetReservationInput, ApprovalStoreError};
 use chio_core::canonical_json_bytes;
 use chio_core::capability::governance::{
-    ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken,
+    verify_approvals, ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken,
 };
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{sha256_hex, PublicKey, SigningAlgorithm};
-use std::collections::BTreeSet;
+use chio_core::crypto::{sha256_hex, KeyId, RoleKeyResolver};
 
 /// Pure threshold verification inputs assembled after ordinary capability admission.
 pub struct ThresholdApprovalVerificationInput<'a> {
@@ -21,17 +20,18 @@ pub struct ThresholdApprovalVerificationInput<'a> {
     pub server_id: &'a str,
     pub tool_name: &'a str,
     pub governed_intent_hash: &'a str,
-    pub subject: &'a PublicKey,
+    /// Subject ID from the authenticated capability admission.
+    pub subject: &'a KeyId,
     pub authorization_capability_hash: &'a str,
     pub authorizing_capability_expires_at: u64,
     pub governed_operation_expires_at: u64,
     pub policy_hash: &'a str,
     pub proposal: &'a ThresholdApprovalProposal,
     pub approval_tokens: &'a [GovernedApprovalToken],
-    pub trusted_policy_authorities: &'a [PublicKey],
-    /// Policy-owned algorithm allowlist for both the proposal and every vote.
-    /// Algorithm metadata must also match the actual key and signature.
-    pub allowed_signing_algorithms: &'a [SigningAlgorithm],
+    /// Exact Capability signer authorized independently by the active policy.
+    pub expected_policy_authority: &'a KeyId,
+    /// Role resolution captured with that policy selection.
+    pub keys: &'a dyn RoleKeyResolver,
     pub now: u64,
 }
 
@@ -40,14 +40,17 @@ pub struct ThresholdApprovalVerificationInput<'a> {
 pub(crate) struct ThresholdApprovalProposalVerificationInput<'a> {
     pub request_id: &'a str,
     pub governed_intent_hash: &'a str,
-    pub subject: &'a PublicKey,
+    /// Subject ID from the authenticated capability admission.
+    pub subject: &'a KeyId,
     pub authorization_capability_hash: &'a str,
     pub authorizing_capability_expires_at: u64,
     pub governed_operation_expires_at: u64,
     pub policy_hash: &'a str,
     pub proposal: &'a ThresholdApprovalProposal,
-    pub trusted_policy_authorities: &'a [PublicKey],
-    pub allowed_signing_algorithms: &'a [SigningAlgorithm],
+    /// Exact Capability signer authorized independently by the active policy.
+    pub expected_policy_authority: &'a KeyId,
+    /// Role resolution captured with that policy selection.
+    pub keys: &'a dyn RoleKeyResolver,
     pub now: u64,
 }
 
@@ -62,8 +65,8 @@ impl ThresholdApprovalVerificationInput<'_> {
             governed_operation_expires_at: self.governed_operation_expires_at,
             policy_hash: self.policy_hash,
             proposal: self.proposal,
-            trusted_policy_authorities: self.trusted_policy_authorities,
-            allowed_signing_algorithms: self.allowed_signing_algorithms,
+            expected_policy_authority: self.expected_policy_authority,
+            keys: self.keys,
             now: self.now,
         }
     }
@@ -106,7 +109,7 @@ impl VerifiedThresholdApprovalSet {
                 .approval_set_hash()
                 .map_err(|error| ApprovalStoreError::Invalid(error.to_string()))?,
             self.members.clone(),
-            self.body.proposal_deadline,
+            self.body.proposal_deadline(),
         )
     }
 }
@@ -172,18 +175,13 @@ pub(crate) fn verify_threshold_approval_set_with_requirement(
         ));
     }
 
-    let proposal_hash = verify_threshold_approval_proposal(&input.proposal_input(), requirement)?;
+    // The core quorum verifier authenticates this proposal before validating
+    // votes. Do not look up the policy signer twice in the execution path.
+    let proposal_hash = check_proposal_context(&input.proposal_input(), requirement)?;
     let proposal = input.proposal;
-    let body = &proposal.body;
-    let eligible = requirement
-        .eligible_approvers
-        .iter()
-        .map(|approver| approver.public_key.to_hex())
-        .collect::<BTreeSet<_>>();
-    let mut token_ids = BTreeSet::new();
-    let mut token_digests = BTreeSet::new();
-    let mut signers = BTreeSet::new();
-    let mut members = Vec::with_capacity(token_count);
+    let body = proposal.body();
+    // Bind every vote to the independently supplied request and current time.
+    // The shared verifier also runs on historical sets and has no live clock.
     for token in input.approval_tokens {
         if token.threshold_proposal_hash.as_deref() != Some(proposal_hash.as_str())
             || token.request_id != input.request_id
@@ -203,39 +201,76 @@ pub(crate) fn verify_threshold_approval_set_with_requirement(
                 "approval token binding or validity is invalid",
             ));
         }
-        if !input
-            .allowed_signing_algorithms
-            .contains(&token.approver.algorithm())
-            || !eligible.contains(&token.approver.to_hex())
-            || !token.verify_integrity_embedded_key().map_err(|error| {
-                threshold_denied(&format!("approval token signature failed: {error}"))
-            })?
-        {
-            return Err(threshold_denied("approval token signer is not valid"));
-        }
-        let digest = token
-            .artifact_digest()
-            .map_err(|error| threshold_denied(&format!("approval token digest failed: {error}")))?;
-        if !token_ids.insert(token.id.clone())
-            || !token_digests.insert(digest.clone())
-            || !signers.insert(token.approver.to_hex())
-        {
-            return Err(threshold_denied("approval token set contains a duplicate"));
-        }
-        members.push(
-            ApprovalReservationMember::new(token.id.clone(), digest).map_err(|error| {
-                threshold_denied(&format!("approval replay member is invalid: {error}"))
-            })?,
-        );
     }
-    members.sort_unstable_by(|left, right| {
-        left.token_digest()
-            .cmp(right.token_digest())
-            .then_with(|| left.token_id().cmp(right.token_id()))
-    });
-    let body = ApprovalSetBody::new(token_digests.into_iter().collect(), proposal)
+
+    // The same resolved policy supplies every eligible signing key. Only
+    // core verification can establish quorum or contribute replay members.
+    let verified = verify_approvals(
+        input.approval_tokens,
+        proposal,
+        requirement,
+        input.expected_policy_authority,
+        input.keys,
+    )
+    .map_err(approval_verification_error)?;
+    let body = ApprovalSetBody::new(&verified, proposal)
         .map_err(|error| threshold_denied(&format!("verified approval set failed: {error}")))?;
+    // Core orders the verified votes by body digest. Retain the independent
+    // replay constraint that no two members may share a digest.
+    if body
+        .token_digests()
+        .array_windows::<2>()
+        .any(|pair| pair[0] == pair[1])
+    {
+        return Err(threshold_denied("approval token set contains a duplicate"));
+    }
+    let members = verified
+        .approvals()
+        .iter()
+        .map(|approval| {
+            ApprovalReservationMember::new(
+                approval.token().id.clone(),
+                approval.token_digest().to_owned(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            threshold_denied(&format!("approval replay member is invalid: {error}"))
+        })?;
     Ok(VerifiedThresholdApprovalSet { body, members })
+}
+
+// Preserve the kernel's denial vocabulary while core checks each signature
+// once under its eligible key.
+fn approval_verification_error(error: chio_core::Error) -> ThresholdApprovalVerificationError {
+    use chio_core::capability::threshold_approval::ThresholdApprovalRefusal as Refusal;
+    use chio_core::Error;
+
+    match error {
+        Error::ThresholdApprovalRefused(reason) => threshold_denied(match reason {
+            Refusal::RequirementInvalid | Refusal::RequirementMismatch => {
+                "threshold proposal does not match the request, capability, or active policy"
+            }
+            Refusal::ProposalMismatch
+            | Refusal::NotApproved
+            | Refusal::InvalidTokenId
+            | Refusal::OutsideProposalWindow => "approval token binding or validity is invalid",
+            Refusal::IneligibleApprover | Refusal::SignatureInvalid => {
+                "approval token signer is not valid"
+            }
+            Refusal::DuplicateApprover | Refusal::DuplicateTokenId => {
+                "approval token set contains a duplicate"
+            }
+            Refusal::EmptySet | Refusal::BelowThreshold => {
+                "approval token set does not satisfy policy quorum"
+            }
+            Refusal::TooManyApprovals => "approval token set exceeds the protocol ceiling",
+        }),
+        Error::CanonicalJson(_) | Error::Json(_) => {
+            threshold_denied(&format!("approval token digest failed: {error}"))
+        }
+        _ => threshold_denied(&format!("approval token signature failed: {error}")),
+    }
 }
 
 fn threshold_denied(reason: &str) -> ThresholdApprovalVerificationError {
@@ -248,6 +283,25 @@ pub(crate) fn verify_threshold_approval_proposal(
     input: &ThresholdApprovalProposalVerificationInput<'_>,
     requirement: &ThresholdApprovalRequirement,
 ) -> Result<String, ThresholdApprovalVerificationError> {
+    let hash = check_proposal_context(input, requirement)?;
+    if !input
+        .proposal
+        .verify_signature(input.expected_policy_authority, input.keys)
+        .map_err(|error| {
+            threshold_denied(&format!("threshold proposal signature failed: {error}"))
+        })?
+    {
+        return Err(threshold_denied("threshold proposal signer is not trusted"));
+    }
+    Ok(hash)
+}
+
+// Structural and live policy checks only. Both callers must still authenticate
+// the signed proposal before returning an identity or replay members.
+fn check_proposal_context(
+    input: &ThresholdApprovalProposalVerificationInput<'_>,
+    requirement: &ThresholdApprovalRequirement,
+) -> Result<String, ThresholdApprovalVerificationError> {
     requirement
         .validate()
         .map_err(|error| threshold_denied(&error))?;
@@ -255,21 +309,12 @@ pub(crate) fn verify_threshold_approval_proposal(
         return Err(threshold_denied("threshold proposal requirement is stale"));
     }
     let proposal = input.proposal;
-    let body = &proposal.body;
-    if !input
-        .allowed_signing_algorithms
-        .contains(&body.policy_authority.algorithm())
-    {
-        return Err(threshold_denied(
-            "threshold proposal algorithm is not permitted or consistent",
-        ));
-    }
-    if !input
-        .trusted_policy_authorities
-        .contains(&body.policy_authority)
-        || !proposal.verify_integrity_embedded_key().map_err(|error| {
-            threshold_denied(&format!("threshold proposal signature failed: {error}"))
-        })?
+    let body = proposal.body();
+    if proposal.policy_authority() != input.expected_policy_authority
+        || requirement
+            .eligible_approvers
+            .iter()
+            .any(|eligible| eligible.public_key.id() == *input.expected_policy_authority)
     {
         return Err(threshold_denied("threshold proposal signer is not trusted"));
     }
@@ -301,6 +346,6 @@ pub(crate) fn verify_threshold_approval_proposal(
     }
 
     proposal
-        .artifact_digest()
+        .proposal_hash()
         .map_err(|error| threshold_denied(&format!("threshold proposal hash failed: {error}")))
 }

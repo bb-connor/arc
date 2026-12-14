@@ -244,21 +244,23 @@ pub struct NativeChioServiceBuilder {
     server_name: String,
     server_version: String,
     server_description: Option<String>,
-    public_key: String,
+    signer: chio_core::KeyId,
     tools: Vec<NativeToolRegistration>,
     resources: Vec<NativeResourceRegistration>,
     prompts: Vec<NativePromptRegistration>,
 }
 
 impl NativeChioServiceBuilder {
-    pub fn new(server_id: impl Into<String>, public_key: impl Into<String>) -> Self {
+    /// Use the Manifest-role key ID provisioned for this server.
+    /// The caller must still sign the manifest and register it against the operator's pin.
+    pub fn new(server_id: impl Into<String>, signer: chio_core::KeyId) -> Self {
         let server_id = server_id.into();
         Self {
             server_name: server_id.clone(),
             server_id,
             server_version: "0.1.0".to_string(),
             server_description: None,
-            public_key: public_key.into(),
+            signer,
             tools: vec![],
             resources: vec![],
             prompts: vec![],
@@ -349,7 +351,7 @@ impl NativeChioServiceBuilder {
                 .collect(),
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: self.public_key,
+            signer: self.signer,
         };
         validate_manifest(&manifest)?;
 
@@ -489,11 +491,64 @@ mod tests {
 
     use chio_test_support::prelude::*;
 
+    #[test]
+    fn native_manifest_requires_the_configured_server_and_signer() {
+        use chio_core::{AuthorityRole, Keypair, RoleSigner};
+        use chio_manifest::{
+            sign_manifest, RuntimeToolTopology, VerifiedManifestAdmissionError,
+            VerifiedManifestRegistry,
+        };
+
+        let server_id = "srv-native";
+        let key = Keypair::from_seed(&[46; 32]);
+        let pin = key.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
+        let service = NativeChioServiceBuilder::new(server_id, pin.id())
+            .tool(
+                NativeTool::new("read", "Read", serde_json::json!({"type": "object"})).read_only(),
+                Ok,
+            )
+            .build()
+            .test_unwrap();
+        let manifest = service.manifest();
+        assert_eq!(manifest.server_id, server_id);
+        assert_eq!(manifest.signer, pin.id());
+        let signed = sign_manifest(manifest, &signer).test_unwrap();
+        let mut registry = VerifiedManifestRegistry::default();
+        assert!(matches!(
+            registry.register_public_only(
+                signed.clone(),
+                "other-server",
+                &pin,
+                RuntimeToolTopology::local(),
+            ),
+            Err(VerifiedManifestAdmissionError::ServerIdMismatch { .. })
+        ));
+        let other = Keypair::from_seed(&[47; 32]).public_key();
+        assert!(matches!(
+            registry.register_public_only(
+                signed.clone(),
+                server_id,
+                &other,
+                RuntimeToolTopology::local(),
+            ),
+            Err(VerifiedManifestAdmissionError::Manifest(
+                ManifestError::VerificationFailed
+            ))
+        ));
+        assert_eq!(registry.verified_manifests().len(), 0);
+        registry
+            .register_public_only(signed, server_id, &pin, RuntimeToolTopology::local())
+            .test_unwrap();
+        let admitted = registry.verified_manifest(server_id).test_unwrap();
+        assert_eq!(admitted.manifest.signer, pin.id());
+    }
+
     #[tokio::test]
     async fn native_service_builder_registers_tools_resources_and_prompts() {
         let service = NativeChioServiceBuilder::new(
             "srv-native",
-            "7b0f6f631f6e66207140ead0b6b2e9418916d2c4b3c7448ba5f7ed27f5c8d038",
+            chio_core::Keypair::from_seed(&[46; 32]).public_key().id(),
         )
         .server_name("Native Service")
         .server_version("0.2.0")

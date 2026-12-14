@@ -3,8 +3,8 @@
 ## Responsibility and boundary
 
 This crate owns portable computation for capability admission, scope matching,
-synchronous guard evaluation, receipt signing, and portable passport verification.
-`EvaluateInput` borrows requests, tokens, trusted keys, a clock, and guards.
+synchronous guard evaluation, receipt signing, and checkpoint verification.
+`EvaluateInput` borrows requests, tokens, a role key resolver, a clock, and guards.
 `EvaluationVerdict` contains the verdict, optional reason, matched grant index,
 and optional verified capability snapshot. A snapshot can survive a later denial;
 callers must inspect the verdict before exercising authority.
@@ -19,8 +19,10 @@ to the native shell.
 - `capability_verify` and its `lineage` module verify tokens and chain bindings.
 - `evaluate` sequences admission, subject binding, scope, and guards.
 - `scope`, `guard`, and `normalized` define matching, requests, and projections.
-- `receipts` implements content-bound and upstream-trusted relay signing.
-- `passport_verify` verifies the portable passport envelope.
+- `receipts` implements content-bound and upstream-trusted relay signing through
+  a `Receipt`-role `ReceiptSigner`.
+- `evidence_verify` builds and verifies checkpoint statements and their
+  transparency records under `Checkpoint`-role keys.
 - `budget_split` and `budget_split/registry` check delegated budget shares.
 - `accounting` exposes checked counters and monetary balances.
 - `clock` reexports typed, fallible clock interfaces; `rng` defines entropy input.
@@ -29,9 +31,18 @@ to the native shell.
 
 ## Data and control flow
 
-`evaluate` selects an allow-classical crypto floor and a no-op budget registry.
-Configured entry points accept stronger floors, negotiation evidence, a root
-capability or trust-root resolver, and a registry. Verification precedes request
+Every verifier resolves the signer's key by a role fixed inside the verifier
+(`Capability` for capability tokens and their family-root bindings,
+`Checkpoint` for checkpoint statements) through a `RoleKeyResolver`, checks the
+schema-to-role table with `ensure_schema_role`, and verifies under the resolved
+key, never under a key the artifact carries. Family-root checks receive only
+the key that verified the token. Post-verification steps read the values the
+verifier copied into `VerifiedCapability`, not the token. Subject binding
+parses `agent_id` as a strict key id; the host must have proven possession of
+the subject key before it calls `evaluate`.
+
+`evaluate` uses a no-op budget registry. Configured entry points accept
+negotiation evidence, a root capability or trust-root resolver, and a registry. Verification precedes request
 subject matching; matching precedes ordered guards. Guard errors deny access.
 The registry-aware path can reject delegated sibling-share oversubscription.
 The host must retain authoritative registry state when coordinating calls.
@@ -49,8 +60,11 @@ portable evaluation path refuses aggregate invocation and cumulative approval
 requirements. Offline capability verification is a distinct inspection surface;
 its success cannot substitute for stateful host admission.
 
-Passport verification decodes signed JSON with duplicate-aware parsing and
-checks schema, subject, issuer trust, signature, and a fallible clock reading.
+Checkpoint verification has three result types that never convert into each
+other: `SignatureVerifiedCheckpoint` (role-resolved key), `IntegrityOnlyCheckpoint`
+(an untrusted key table), and `SealedCheckpoint` (archive evidence). Until the
+seal-delegation statement is registered, `verify_checkpoint_seal` refuses every
+seal, so nothing in this crate is archive-verified.
 `ExposureUnits` and `InvocationCount` use checked arithmetic; storage adapters
 must additionally enforce their representable ranges. `RevocationView` supplies
 snapshot installation/read helpers, while callers own signature authentication
@@ -67,6 +81,8 @@ correctness, or operating-system enforcement.
 supply allocation-compatible wire handling. Optional arc-swap enables atomic
 revocation snapshots; arbitrary and dudect-bencher support fuzzing and timing
 experiments. Default features enable hosted support despite the `no_std` source.
+Signing and verification are ML-DSA-87 over the `chio-core-types` signing
+wrapper; this crate holds no secret key material and no MAC.
 
 ## Verification
 

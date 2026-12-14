@@ -126,39 +126,41 @@ pub fn sign_netting_round(
     request: &ClearingRoundRequestV1,
     output: &ClearingRoundOutputV1,
     trust: &ClearingAuthorityTrustV1,
-    signer: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<SignedClearingRoundOutputV1, ClearingError> {
     trust.validate()?;
     verify_netting_round(request, trust, output)?;
-    if signer.public_key() != trust.clearing_authority_key
-        || output.core.clearing_authority_id != trust.clearing_authority_id
+    if output.core.clearing_authority_id != trust.clearing_authority_id
         || output.core.clearing_authority_key_epoch != trust.clearing_authority_key_epoch
     {
         return Err(ClearingError::AuthorityVerification);
     }
     Ok(SignedClearingRoundOutputV1 {
-        core: SignedNettingRoundCoreV1::sign(output.core.clone(), signer)?,
+        core: sign_subject(output.core.clone(), signer, &trust.clearing_authority_key)?,
         participant_statements: output
             .participant_statements
             .iter()
             .cloned()
-            .map(|statement| SignedClearingParticipantStatementV1::sign(statement, signer))
+            .map(|statement| sign_subject(statement, signer, &trust.clearing_authority_key))
             .collect::<Result<Vec<_>, _>>()?,
         intents: output
             .intents
             .iter()
             .cloned()
-            .map(|intent| SignedClearingSettlementIntentV1::sign(intent, signer))
+            .map(|intent| sign_subject(intent, signer, &trust.clearing_authority_key))
             .collect::<Result<Vec<_>, _>>()?,
         transformations: output
             .transformations
             .iter()
             .cloned()
-            .map(|transformation| SignedClearingAtomTransformationV1::sign(transformation, signer))
+            .map(|transformation| {
+                sign_subject(transformation, signer, &trust.clearing_authority_key)
+            })
             .collect::<Result<Vec<_>, _>>()?,
-        output_manifest: SignedClearingOutputManifestV1::sign(
+        output_manifest: sign_subject(
             output.output_manifest.clone(),
             signer,
+            &trust.clearing_authority_key,
         )?,
     })
 }
@@ -197,21 +199,19 @@ fn verified_body<T>(
     expected_key: &PublicKey,
 ) -> Result<T, ClearingError>
 where
-    T: ClearingPayload + Clone,
+    T: SignedExportPayload + Clone,
 {
-    if &envelope.signer_key != expected_key || !envelope.verify_integrity_embedded_key()? {
-        return Err(ClearingError::AuthorityVerification);
-    }
-    Ok(envelope.body.clone())
+    Ok(verified_subject(envelope, expected_key)?.into_body())
 }
 
 fn validate_request(
     request: &ClearingRoundRequestV1,
     trust: &ClearingAuthorityTrustV1,
 ) -> Result<(), ClearingError> {
-    validate_text("round_id", &request.round_id)?;
+    validate_clearing_identifier("round_id", &request.round_id)?;
     validate_positive("epoch", request.epoch)?;
-    validate_text("governance_scope_id", &request.governance_scope_id)?;
+    validate_clearing_identifier("governance_scope_id", &request.governance_scope_id)?;
+    trust.require_scope(&request.governance_scope_id)?;
     validate_currency(&request.currency)?;
     if request.algorithm_version != CLEARING_ALGORITHM_V1 {
         return Err(ClearingError::InvalidField("algorithm_version"));
@@ -221,11 +221,13 @@ fn validate_request(
         request.dispute_window_ends_at_unix_ms,
     )?;
     validate_positive("generated_at_unix_ms", request.generated_at_unix_ms)?;
-    if request.generated_at_unix_ms > trust.trusted_time_unix_ms
+    if request.generated_at_unix_ms > trust.admission_time_unix_ms
         || request.dispute_window_ends_at_unix_ms <= request.generated_at_unix_ms
     {
         return Err(ClearingError::InvalidField("round_time"));
     }
+    // Later phases reconstruct these inputs at the original admission.
+    // They must already exist then and still be live at this verification.
     validate_participant_snapshot(&request.participant_snapshot, trust)?;
     validate_participant_acknowledgements(request, trust)?;
     validate_input_manifest(&request.input_manifest, trust)?;
@@ -253,20 +255,14 @@ fn validate_participant_snapshot(
         || body.authority_id != trust.participant_authority_id
         || body.key_epoch != trust.participant_key_epoch
         || body.algorithm_version != CLEARING_ALGORITHM_V1
-        || snapshot.signer_key != trust.participant_authority_key
     {
         return Err(ClearingError::AuthorityVerification);
     }
-    if !snapshot
-        .verify_integrity_embedded_key()
-        .map_err(|_| ClearingError::AuthorityVerification)?
-    {
-        return Err(ClearingError::AuthorityVerification);
-    }
+    verified_subject(snapshot, &trust.participant_authority_key)?;
     validate_positive("participant_key_epoch", body.key_epoch)?;
     validate_positive("snapshot_valid_from_unix_ms", body.valid_from_unix_ms)?;
     validate_positive("snapshot_expires_at_unix_ms", body.expires_at_unix_ms)?;
-    if body.valid_from_unix_ms > trust.trusted_time_unix_ms
+    if body.valid_from_unix_ms > trust.admission_time_unix_ms
         || trust.trusted_time_unix_ms >= body.expires_at_unix_ms
         || body.participants.is_empty()
         || body.participants.len() > MAX_CLEARING_PARTICIPANTS
@@ -277,7 +273,16 @@ fn validate_participant_snapshot(
         return Err(ClearingError::InvalidField("participant_snapshot"));
     }
     let mut identities = BTreeSet::new();
+    let mut participants = BTreeSet::new();
     for participant in &body.participants {
+        if !participants.insert(participant.acknowledgement_key)
+            || trust
+                .participant_keys
+                .get(&participant.acknowledgement_key)
+                .is_none()
+        {
+            return Err(ClearingError::AuthorityVerification);
+        }
         validate_text("participant_id", &participant.participant_id)?;
         validate_text(
             "participant_settlement_destination",
@@ -327,8 +332,7 @@ fn validate_participant_acknowledgements(
             || body.participant_id != participant.participant_id
             || body.algorithm_version != request.algorithm_version
             || body.key_epoch != participant.acknowledgement_key_epoch
-            || acknowledgement.signer_key != participant.acknowledgement_key
-            || body.accepted_at_unix_ms > trust.trusted_time_unix_ms
+            || body.accepted_at_unix_ms > trust.admission_time_unix_ms
             || trust.trusted_time_unix_ms >= body.expires_at_unix_ms
             || body.expires_at_unix_ms > snapshot.expires_at_unix_ms
         {
@@ -339,12 +343,7 @@ fn validate_participant_acknowledgements(
             "participant_acknowledgement_expires_at",
             body.expires_at_unix_ms,
         )?;
-        if !acknowledgement
-            .verify_integrity_embedded_key()
-            .map_err(|_| ClearingError::AuthorityVerification)?
-        {
-            return Err(ClearingError::AuthorityVerification);
-        }
+        verified_participant(acknowledgement, participant, &trust.participant_keys)?;
     }
     Ok(())
 }
@@ -357,16 +356,10 @@ fn validate_input_manifest(
     if body.schema != CLEARING_INPUT_MANIFEST_SCHEMA
         || body.authority_id != trust.obligation_authority_id
         || body.key_epoch != trust.obligation_key_epoch
-        || manifest.signer_key != trust.obligation_authority_key
     {
         return Err(ClearingError::AuthorityVerification);
     }
-    if !manifest
-        .verify_integrity_embedded_key()
-        .map_err(|_| ClearingError::AuthorityVerification)?
-    {
-        return Err(ClearingError::AuthorityVerification);
-    }
+    verified_subject(manifest, &trust.obligation_authority_key)?;
     validate_text("input_source_id", &body.source_id)?;
     validate_positive("input_epoch", body.epoch)?;
     validate_positive("range_start_sequence", body.range_start_sequence)?;
@@ -376,7 +369,7 @@ fn validate_input_manifest(
     validate_positive("input_key_epoch", body.key_epoch)?;
     validate_positive("input_issued_at_unix_ms", body.issued_at_unix_ms)?;
     validate_positive("input_expires_at_unix_ms", body.expires_at_unix_ms)?;
-    if body.issued_at_unix_ms > trust.trusted_time_unix_ms
+    if body.issued_at_unix_ms > trust.admission_time_unix_ms
         || trust.trusted_time_unix_ms >= body.expires_at_unix_ms
         || body.issued_at_unix_ms >= body.expires_at_unix_ms
         || body.entries.is_empty()
@@ -408,7 +401,7 @@ fn validate_input_manifest(
         validate_digest("manifest_disposition_digest", &entry.disposition_digest)?;
         validate_positive("manifest_disposition_version", entry.disposition_version)?;
         validate_positive("manifest_lifecycle_fence", entry.lifecycle_fence)?;
-        validate_text("manifest_round_id", &entry.round_id)?;
+        validate_clearing_identifier("manifest_round_id", &entry.round_id)?;
     }
     Ok(())
 }

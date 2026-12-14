@@ -278,7 +278,7 @@ fn restored_mcp_authorization_profile_is_exact_and_profileless_sessions_do_not_u
 
 #[test]
 fn inbound_authority_mcp_proof_reaches_session_dispatch() {
-    use chio_kernel::dpop::{DpopProof, DpopProofBody, DPOP_SCHEMA};
+    use chio_kernel::dpop::{sign_dpop_proof, DpopProofBody, DPOP_SCHEMA};
     let (mut kernel, _) = protocol_boundaries::make_kernel_with_clock_and_policy_hash(
         chio_test_support::clock::clock(),
         chio_core::sha256_hex(b"mcp-dpop-policy"),
@@ -293,31 +293,34 @@ fn inbound_authority_mcp_proof_reaches_session_dispatch() {
         .issue_capability(&agent.public_key(), scope, 300)
         .unwrap();
     let arguments = json!({"path": "/tmp/readme"});
-    let proof = DpopProof::sign(
+    let proof = sign_dpop_proof(
         DpopProofBody {
             schema: DPOP_SCHEMA.into(),
-            replay_authority: authority.domain.clone(),
+            replay_authority: authority.domain.proof_authority(),
             capability_id: capability.id.clone(),
             tool_server: "srv".into(),
             tool_name: "read_file".into(),
             action_hash: chio_core::sha256_hex(
                 &chio_core::canonical::canonical_json_bytes(&arguments).unwrap(),
             ),
-            nonce: "mcp-proof-once".into(),
+            nonce: "mcp-proof-once-01".into(),
             issued_at: kernel
                 .authority_clock_reading()
                 .unwrap()
                 .unix_millis()
                 .as_secs(),
-            agent_key: agent.public_key(),
+            agent_key_id: agent.public_key().id(),
         },
-        &agent,
+        &chio_core::RoleSigner::new(
+            chio_core::AuthorityRole::Subject,
+            std::sync::Arc::new(agent.clone()),
+        ),
     )
     .unwrap();
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         vec![capability],
         vec![sample_manifest()],
     )

@@ -9,8 +9,9 @@ use chio_kernel_core::evidence_verify::CheckpointChainFrontier;
 use super::db::{ChildCursor, OwnedCheckpoint, ProjectedToolRow, SnapshotBatch, SnapshotDb};
 use super::walk::{
     authenticate, authenticate_checkpoints, check_sources, checked_prefix, commit_in_holds,
-    copy_checkpoints, copy_claims, owned_checkpoint, pending_leaves, verify_source_bijection,
-    within_target, AuthenticatedEntry, OwnedSink, WalkContext, WalkError, WalkLimits,
+    copy_checkpoints, copy_claims, copy_live_tail, owned_checkpoint, pending_leaves,
+    verify_source_bijection, within_target, AuthenticatedEntry, OwnedSink, WalkContext, WalkError,
+    WalkLimits,
 };
 
 /// Rows counted per hold while verifying the source bijection.
@@ -259,7 +260,7 @@ impl Pass {
             self.phase = Phase::Final;
             return Ok(PassProgress::Continue);
         }
-        let rows = copy_claims(ctx, next, self.target.head)?;
+        let rows = copy_live_tail(ctx, next, self.target.head)?;
         let entries = authenticate(ctx, rows, None)?;
         let (mut tools, mut children) = check_sources(ctx, &entries)?;
         let entries = checked_prefix(&entries, tools.len() + children.len());
@@ -348,17 +349,28 @@ impl Pass {
         owned: &mut S,
     ) -> Result<PassProgress, WalkError> {
         let head = self.target.head;
-        let mut owned_counts = |watermark: i64| -> Result<(u64, u64), WalkError> {
-            let mut totals = (0_u64, 0_u64);
-            let mut low = watermark;
-            while low < head {
-                let high = low.saturating_add(COUNT_CHUNK).min(head);
-                let (tools, children) = owned.read(|db| db.owned_counts_between(low, high))?;
-                totals = (totals.0 + tools, totals.1 + children);
-                low = high;
-            }
-            Ok(totals)
-        };
+        let checkpoint_bound = self.target.checkpoint;
+        let mut owned_counts =
+            |boundary: super::boundary::Boundary| -> Result<(u64, u64), WalkError> {
+                if boundary
+                    .checkpoint
+                    .is_some_and(|seq| seq > checkpoint_bound)
+                {
+                    return Err(WalkError::Unavailable(
+                        "retention advanced past the checkpoint target".into(),
+                    ));
+                }
+                boundary.require_owned(ctx, |seq| owned.read(|db| db.load_checkpoint(seq)))?;
+                let mut totals = (0_u64, 0_u64);
+                let mut low = boundary.end;
+                while low < head {
+                    let high = low.saturating_add(COUNT_CHUNK).min(head);
+                    let (tools, children) = owned.read(|db| db.owned_counts_between(low, high))?;
+                    totals = (totals.0 + tools, totals.1 + children);
+                    low = high;
+                }
+                Ok(totals)
+            };
         verify_source_bijection(
             ctx,
             self.target.max_source_seqs,

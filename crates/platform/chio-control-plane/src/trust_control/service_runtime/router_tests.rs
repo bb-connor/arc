@@ -47,6 +47,9 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
         transport: Default::default(),
         listen: "127.0.0.1:0".parse().test_unwrap(),
         access: crate::trust_control::caller_credentials::tests::test_access(service_token),
+        receipt_trust: TrustServiceConfig::test_receipt_trust(),
+        capability_issuance: None,
+        sqlite_authority: None,
         receipt_db_path: None,
         receipt_query_snapshot_quota_bytes: 2_147_483_648,
         revocation_db_path: None,
@@ -1107,17 +1110,17 @@ fn clustered_state_with_peer_nonces() -> TrustServiceState {
     state
 }
 
-fn status_request_headers(issued_at: i64) -> HeaderMap {
+fn status_request(issued_at: i64) -> crate::trust_control::caller_credentials::tests::SealedPeer {
     use crate::trust_control::caller_credentials::tests::{
-        signed_peer_headers_for, test_node_keypair,
+        sealed_peer_request_for, test_node_keypair,
     };
     use crate::trust_control::caller_credentials::PeerRequestTarget;
-    signed_peer_headers_for(
+    sealed_peer_request_for(
         &test_node_keypair("http://127.0.0.1:3300"),
         "http://127.0.0.1:3300",
         "http://127.0.0.1:3200",
         &PeerRequestTarget {
-            method: "GET",
+            method: "POST",
             path: INTERNAL_CLUSTER_STATUS_PATH,
             query: "",
             body: b"",
@@ -1129,16 +1132,21 @@ fn status_request_headers(issued_at: i64) -> HeaderMap {
 
 fn authorize_status(
     authorizer: &crate::trust_control::route_authorization::RouteAuthorizer,
-    headers: &HeaderMap,
+    sealed: &crate::trust_control::caller_credentials::tests::SealedPeer,
 ) -> Result<(), StatusCode> {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        CLUSTER_NODE_ID_HEADER,
+        axum::http::HeaderValue::from_str(&sealed.node_id).test_unwrap(),
+    );
     authorizer
         .authorize(
-            &axum::http::Method::GET,
+            &axum::http::Method::POST,
             Some(INTERNAL_CLUSTER_STATUS_PATH),
             INTERNAL_CLUSTER_STATUS_PATH,
             "",
-            headers,
-            b"",
+            &headers,
+            Some((&sealed.envelope, &sealed.inner)),
         )
         .map(|_| ())
         .map_err(|response| response.status())
@@ -1153,7 +1161,7 @@ fn every_listener_authorizer_shares_the_peer_nonce_cache() {
         .unix_millis()
         .test_unwrap()
         .as_secs();
-    let headers = status_request_headers(i64::try_from(now).test_unwrap());
+    let headers = status_request(i64::try_from(now).test_unwrap());
     let public = super::route_authorizer(&state, Listener::Public);
     let internal = super::route_authorizer(&state, Listener::Internal);
     assert_eq!(

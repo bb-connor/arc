@@ -29,7 +29,7 @@ admission witnesses, and finding-specific bid and accept entry points.
 `finding_audit.rs` implements reproducible target selection and report
 verification. `finding_penalty` and `finding_slash_amount` implement challenge
 penalty binding and checked award allocation. `finding_bid_policy` computes
-buyer-local bid ceilings; `finding_pheromone` validates carried trust evidence.
+buyer-local bid ceilings.
 The Kani harness module compiles only with `cfg(kani)`.
 
 ## Data and control flow
@@ -98,7 +98,8 @@ checked discount arithmetic establishes a local bidding limit.
 `chio-listing` provides discovery and activation artifacts; `chio-governance`
 provides charters and cases. `chio-fiscal` provides fee contracts and governed
 authorization. `chio-finding` supplies finding identities and pinned family
-verification. `chio-pheromone` supplies trust evidence. `chio-core-types`
+verification. `chio-kernel-core` supplies verified capability evidence.
+`chio-core-types`
 provides canonical signatures, export envelopes, and capability types.
 `base64`, `serde`, `serde_json`, and `thiserror` implement carriers and errors.
 

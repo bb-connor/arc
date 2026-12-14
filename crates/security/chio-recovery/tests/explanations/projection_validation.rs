@@ -1,6 +1,4 @@
 use super::common::*;
-use chio_core_types::canonical_json_bytes;
-use chio_core_types::recovery::SignedRecoveryExplanationViewV1;
 use chio_recovery::{evaluate_explanation, explanation_view_payload, project_explanation};
 use chio_security_types::ports::DestinationId;
 use chio_security_types::recovery::{
@@ -93,10 +91,8 @@ fn view(f: &Fixture) -> Result<RecoveryExplanationViewV1> {
     )?)
 }
 
-fn signed_view(f: &Fixture) -> Result<Vec<u8>> {
-    Ok(canonical_json_bytes(
-        &SignedRecoveryExplanationViewV1::sign(view(f)?, &f.key)?,
-    )?)
+fn signed_view(f: &Fixture) -> Result<(Vec<u8>, usize)> {
+    f.verified_public_view(view(f)?)
 }
 
 #[test]

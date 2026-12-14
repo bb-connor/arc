@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_cli::receipt_trust::ReportReceiptTrust;
 
 pub(crate) struct LiabilityMarketListArgs<'a> {
     pub(crate) quote_request_id: Option<&'a str>,
@@ -20,18 +21,16 @@ pub(crate) struct LiabilityClaimsListArgs<'a> {
 }
 
 pub(crate) fn cmd_trust_liability_provider_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
     supersedes_provider_record_id: Option<&str>,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let report = load_liability_provider_report(input_file)?;
-    let provider = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let provider = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         let request = trust_control::LiabilityProviderIssueRequest {
             report,
             supersedes_provider_record_id: supersedes_provider_record_id.map(ToOwned::to_owned),
@@ -39,14 +38,16 @@ pub(crate) fn cmd_trust_liability_provider_issue(
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_provider(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability provider issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
         report.validate().map_err(CliError::cli_other_error)?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -60,7 +61,7 @@ pub(crate) fn cmd_trust_liability_provider_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&provider)?);
     } else {
         println!("provider_record_id: {}", provider.body.provider_record_id);
@@ -73,16 +74,14 @@ pub(crate) fn cmd_trust_liability_provider_issue(
 }
 
 pub(crate) fn cmd_trust_liability_provider_list(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     provider_id: Option<&str>,
     jurisdiction: Option<&str>,
     coverage_class: Option<&str>,
     currency: Option<&str>,
     lifecycle_state: Option<&str>,
     limit: usize,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let query = chio_kernel::LiabilityProviderListQuery {
         provider_id: provider_id.map(ToOwned::to_owned),
@@ -97,22 +96,24 @@ pub(crate) fn cmd_trust_liability_provider_list(
         limit: Some(limit),
     };
 
-    let report = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let report = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .list_liability_providers(&query)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability provider list requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::list_liability_providers(&receipt_store, &query)?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!("providers: {}", report.summary.returned_providers);
@@ -130,14 +131,12 @@ pub(crate) fn cmd_trust_liability_provider_list(
 }
 
 pub(crate) fn cmd_trust_liability_provider_resolve(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     provider_id: &str,
     jurisdiction: &str,
     coverage_class: &str,
     currency: &str,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let query = chio_kernel::LiabilityProviderResolutionQuery {
         provider_id: provider_id.to_string(),
@@ -146,22 +145,24 @@ pub(crate) fn cmd_trust_liability_provider_resolve(
         currency: currency.to_string(),
     };
 
-    let report = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let report = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .resolve_liability_provider(&query)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability provider resolution requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::resolve_liability_provider(&receipt_store, &query)?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
@@ -187,27 +188,27 @@ pub(crate) fn cmd_trust_liability_provider_resolve(
 }
 
 pub(crate) fn cmd_trust_liability_quote_request_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_quote_request_issue_request(input_file)?;
-    let quote_request = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let quote_request = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_quote_request(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability quote request issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -220,7 +221,7 @@ pub(crate) fn cmd_trust_liability_quote_request_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&quote_request)?);
     } else {
         println!(
@@ -245,27 +246,27 @@ pub(crate) fn cmd_trust_liability_quote_request_issue(
 }
 
 pub(crate) fn cmd_trust_liability_quote_response_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_quote_response_issue_request(input_file)?;
-    let quote_response = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let quote_response = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_quote_response(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability quote response issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -278,7 +279,7 @@ pub(crate) fn cmd_trust_liability_quote_response_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&quote_response)?);
     } else {
         println!(
@@ -299,27 +300,27 @@ pub(crate) fn cmd_trust_liability_quote_response_issue(
 }
 
 pub(crate) fn cmd_trust_liability_pricing_authority_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_pricing_authority_issue_request(input_file)?;
-    let authority = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let authority = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_pricing_authority(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability pricing authority issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -332,7 +333,7 @@ pub(crate) fn cmd_trust_liability_pricing_authority_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&authority)?);
     } else {
         println!("authority_id:          {}", authority.body.authority_id);
@@ -351,27 +352,27 @@ pub(crate) fn cmd_trust_liability_pricing_authority_issue(
 }
 
 pub(crate) fn cmd_trust_liability_placement_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_placement_issue_request(input_file)?;
-    let placement = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let placement = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_placement(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability placement issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -384,7 +385,7 @@ pub(crate) fn cmd_trust_liability_placement_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&placement)?);
     } else {
         println!("placement_id:          {}", placement.body.placement_id);
@@ -400,27 +401,27 @@ pub(crate) fn cmd_trust_liability_placement_issue(
 }
 
 pub(crate) fn cmd_trust_liability_bound_coverage_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_bound_coverage_issue_request(input_file)?;
-    let bound = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let bound = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_bound_coverage(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability bound coverage issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -433,7 +434,7 @@ pub(crate) fn cmd_trust_liability_bound_coverage_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&bound)?);
     } else {
         println!("bound_coverage_id:     {}", bound.body.bound_coverage_id);
@@ -448,27 +449,27 @@ pub(crate) fn cmd_trust_liability_bound_coverage_issue(
 }
 
 pub(crate) fn cmd_trust_liability_auto_bind_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_auto_bind_issue_request(input_file)?;
-    let decision = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let decision = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_auto_bind(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability auto-bind issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -481,7 +482,7 @@ pub(crate) fn cmd_trust_liability_auto_bind_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&decision)?);
     } else {
         println!("decision_id:           {}", decision.body.decision_id);
@@ -514,27 +515,27 @@ pub(crate) fn cmd_trust_liability_auto_bind_issue(
 }
 
 pub(crate) fn cmd_trust_liability_claim_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_claim_issue_request(input_file)?;
-    let claim = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let claim = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_claim_package(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability claim issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -547,7 +548,7 @@ pub(crate) fn cmd_trust_liability_claim_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&claim)?);
     } else {
         println!("claim_id:              {}", claim.body.claim_id);
@@ -562,27 +563,27 @@ pub(crate) fn cmd_trust_liability_claim_issue(
 }
 
 pub(crate) fn cmd_trust_liability_claim_response_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_claim_response_issue_request(input_file)?;
-    let response = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let response = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_claim_response(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability claim response issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -595,7 +596,7 @@ pub(crate) fn cmd_trust_liability_claim_response_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&response)?);
     } else {
         println!("claim_response_id:     {}", response.body.claim_response_id);
@@ -610,27 +611,27 @@ pub(crate) fn cmd_trust_liability_claim_response_issue(
 }
 
 pub(crate) fn cmd_trust_liability_claim_dispute_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_claim_dispute_issue_request(input_file)?;
-    let dispute = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let dispute = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_claim_dispute(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability claim dispute issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -643,7 +644,7 @@ pub(crate) fn cmd_trust_liability_claim_dispute_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&dispute)?);
     } else {
         println!("dispute_id:            {}", dispute.body.dispute_id);
@@ -658,22 +659,20 @@ pub(crate) fn cmd_trust_liability_claim_dispute_issue(
 }
 
 pub(crate) fn cmd_trust_liability_claim_adjudication_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     roster_policy_file: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_claim_adjudication_issue_request(input_file)?;
-    let adjudication = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let adjudication = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_claim_adjudication(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability claim adjudication issuance requires --receipt-db <path> when \
                  --control-url is not set"
@@ -689,7 +688,9 @@ pub(crate) fn cmd_trust_liability_claim_adjudication_issue(
                 )
             })
             .and_then(load_roster_policy)?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -703,7 +704,7 @@ pub(crate) fn cmd_trust_liability_claim_adjudication_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&adjudication)?);
     } else {
         println!(
@@ -721,22 +722,20 @@ pub(crate) fn cmd_trust_liability_claim_adjudication_issue(
 }
 
 pub(crate) fn cmd_trust_liability_claim_payout_instruction_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     roster_policy_file: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_claim_payout_instruction_issue_request(input_file)?;
-    let payout_instruction = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let payout_instruction = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_claim_payout_instruction(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability claim payout instruction issuance requires --receipt-db <path> when \
                  --control-url is not set"
@@ -752,7 +751,9 @@ pub(crate) fn cmd_trust_liability_claim_payout_instruction_issue(
                 )
             })
             .and_then(load_roster_policy)?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -766,7 +767,7 @@ pub(crate) fn cmd_trust_liability_claim_payout_instruction_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&payout_instruction)?);
     } else {
         println!(
@@ -791,27 +792,27 @@ pub(crate) fn cmd_trust_liability_claim_payout_instruction_issue(
 }
 
 pub(crate) fn cmd_trust_liability_claim_payout_receipt_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_claim_payout_receipt_issue_request(input_file)?;
-    let payout_receipt = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let payout_receipt = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_claim_payout_receipt(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability claim payout receipt issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -824,7 +825,7 @@ pub(crate) fn cmd_trust_liability_claim_payout_receipt_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&payout_receipt)?);
     } else {
         println!(
@@ -849,23 +850,21 @@ pub(crate) fn cmd_trust_liability_claim_payout_receipt_issue(
 }
 
 pub(crate) fn cmd_trust_liability_claim_settlement_instruction_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     roster_policy_file: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
     capital_authority_keys: &[String],
 ) -> Result<(), CliError> {
     let request = load_liability_claim_settlement_instruction_issue_request(input_file)?;
-    let settlement_instruction = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let settlement_instruction = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_claim_settlement_instruction(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability claim settlement instruction issuance requires --receipt-db <path> \
                  when --control-url is not set"
@@ -882,7 +881,9 @@ pub(crate) fn cmd_trust_liability_claim_settlement_instruction_issue(
             })
             .and_then(load_roster_policy)?;
         let capital_authority = require_local_capital_authority(capital_authority_keys)?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -897,7 +898,7 @@ pub(crate) fn cmd_trust_liability_claim_settlement_instruction_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&settlement_instruction)?);
     } else {
         println!(
@@ -922,27 +923,27 @@ pub(crate) fn cmd_trust_liability_claim_settlement_instruction_issue(
 }
 
 pub(crate) fn cmd_trust_liability_claim_settlement_receipt_issue(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
     input_file: &Path,
-    json_output: bool,
-    receipt_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let request = load_liability_claim_settlement_receipt_issue_request(input_file)?;
-    let settlement_receipt = if let Some(url) = control_url {
-        let token = require_control_token(control_token)?;
+    let settlement_receipt = if let Some(url) = backend.control_url {
+        let token = require_control_token(backend.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_liability_claim_settlement_receipt(&request)?
     } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
+        let receipt_db_path = backend.receipt_db_path.ok_or_else(|| {
             CliError::cli_other_error(
                 "liability claim settlement receipt issuance requires --receipt-db <path> when --control-url is not set"
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -955,7 +956,7 @@ pub(crate) fn cmd_trust_liability_claim_settlement_receipt_issue(
         )?
     };
 
-    if json_output {
+    if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&settlement_receipt)?);
     } else {
         println!(
@@ -980,8 +981,9 @@ pub(crate) fn cmd_trust_liability_claim_settlement_receipt_issue(
 }
 
 pub(crate) fn cmd_trust_liability_market_list(
-    args: LiabilityMarketListArgs<'_>,
+    report_trust: ReportReceiptTrust,
     backend: QueryBackend<'_>,
+    args: LiabilityMarketListArgs<'_>,
 ) -> Result<(), CliError> {
     let query = chio_kernel::LiabilityMarketWorkflowQuery {
         quote_request_id: args.quote_request_id.map(ToOwned::to_owned),
@@ -1007,7 +1009,9 @@ pub(crate) fn cmd_trust_liability_market_list(
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::list_liability_market_workflows(&receipt_store, &query)?
     };
 
@@ -1075,8 +1079,9 @@ pub(crate) fn cmd_trust_liability_market_list(
 }
 
 pub(crate) fn cmd_trust_liability_claims_list(
-    args: LiabilityClaimsListArgs<'_>,
+    report_trust: ReportReceiptTrust,
     backend: QueryBackend<'_>,
+    args: LiabilityClaimsListArgs<'_>,
 ) -> Result<(), CliError> {
     let query = chio_kernel::LiabilityClaimWorkflowQuery {
         claim_id: args.claim_id.map(ToOwned::to_owned),
@@ -1098,7 +1103,9 @@ pub(crate) fn cmd_trust_liability_claims_list(
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::list_liability_claim_workflows(&receipt_store, &query)?
     };
 

@@ -1,4 +1,45 @@
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
+use chio_core_types::receipt::authoritative_spend::PresentedNonceView;
+
+fn selected_receipt_key(snapshot: &KernelAuthoritySnapshot) -> PublicKey {
+    let id = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Receipt)
+        .expect("installed Receipt slot");
+    let key = snapshot
+        .resolve(AuthorityRole::Receipt, &id)
+        .expect("selected Receipt key");
+    assert_eq!(key.id(), id);
+    assert_ne!(id, snapshot.dispatch_id());
+    key
+}
+
+fn assert_receipt_authority(
+    receipt: &ChioReceipt,
+    snapshot: &KernelAuthoritySnapshot,
+) -> chio_core_types::Result<()> {
+    let key = selected_receipt_key(snapshot);
+    assert_eq!(receipt.signer, key.id());
+    assert!(receipt.verify_signature(&key)?);
+    assert!(matches!(
+        receipt.verify_signature(snapshot.dispatch_key()),
+        Err(chio_core_types::Error::SignerKeyMismatch)
+    ));
+    Ok(())
+}
+
+pub(super) fn assert_nonce_authority(
+    nonce: &crate::execution_nonce::SignedExecutionNonce,
+    snapshot: &KernelAuthoritySnapshot,
+) {
+    let dispatch = snapshot.dispatch_key();
+    assert_eq!(dispatch.id(), snapshot.dispatch_id());
+    assert!(nonce.verify_signed_by(dispatch));
+    assert!(!nonce.verify_signed_by(&selected_receipt_key(snapshot)));
+}
+
 struct RevocationWindowServer {
     id: String,
     tools: Vec<String>,
@@ -137,6 +178,8 @@ impl ToolServerConnection for CountingDispatchServer {
 }
 
 pub(super) struct PostDispatchApprovalCommitFixture {
+    pub(super) approver: Keypair,
+    snapshot: Arc<KernelAuthoritySnapshot>,
     pub(super) kernel: ChioKernel,
     agent: Keypair,
     capability: CapabilityToken,
@@ -167,7 +210,7 @@ pub(super) fn post_dispatch_approval_commit_fixture(
         make_scope(vec![make_grant(server, tool)]),
         300,
     );
-    let mut intent = make_governed_intent(
+    let intent = make_governed_intent(
         &format!("intent-{request_id}"),
         server,
         tool,
@@ -176,21 +219,20 @@ pub(super) fn post_dispatch_approval_commit_fixture(
         "USD",
     );
     let mut request = make_request(request_id, &capability, tool, server);
-    bind_test_tool_approval(
-        &mut kernel,
-        &request.capability,
-        &request.arguments,
-        &request.request_id,
-        &mut intent,
-    );
-    request.approval_token = Some(make_governed_approval_token(
-        &kernel.config.keypair,
+    let approver = install_dispatch_test_approver(&mut kernel)
+        .expect("install independent dispatch test approver");
+    approve_dispatch_request(
+        &kernel,
+        &approver,
         &agent.public_key(),
-        &intent,
-        request_id,
-    ));
-    request.governed_intent = Some(intent);
+        &mut request,
+        intent,
+    )
+    .expect("bind dispatch test approval");
+    let snapshot = kernel.authority_snapshot();
     PostDispatchApprovalCommitFixture {
+        approver,
+        snapshot,
         kernel,
         agent,
         capability,
@@ -223,6 +265,7 @@ impl ExecutionNonceStore for RecordingExecutionNonceStore {
 
 struct PanickingDispatchCredentialFixture {
     kernel: ChioKernel,
+    snapshot: Arc<KernelAuthoritySnapshot>,
     capability: CapabilityToken,
     request: ToolCallRequest,
     reserve_calls: std::sync::Arc<AtomicU64>,
@@ -360,7 +403,7 @@ pub(super) fn request_with_replayed_approval(
     let arguments = serde_json::json!({"operation": "settle"});
     let mut request =
         make_request_with_arguments(request_id, &capability, tool, server, arguments.clone());
-    let mut intent = make_governed_intent(
+    let intent = make_governed_intent(
         "dispatch-credentials-intent",
         server,
         tool,
@@ -368,20 +411,14 @@ pub(super) fn request_with_replayed_approval(
         1,
         "USD",
     );
-    bind_test_tool_approval(
-        &mut kernel,
-        &request.capability,
-        &request.arguments,
-        &request.request_id,
-        &mut intent,
-    );
-    request.approval_token = Some(make_governed_approval_token(
-        &kernel.config.keypair,
-        &capability.subject,
-        &intent,
-        request_id,
-    ));
-    request.governed_intent = Some(intent);
+    let approver = install_dispatch_test_approver(&mut kernel)?;
+    approve_dispatch_request(
+        &kernel,
+        &approver,
+        &agent.public_key(),
+        &mut request,
+        intent,
+    )?;
     request.dpop_proof = Some(make_dpop_proof(
         &agent,
         &capability,
@@ -445,18 +482,22 @@ fn request_with_panicking_execution_nonce_store(
     );
 
     let arguments = serde_json::json!({"operation": "settle"});
+    let snapshot = kernel.authority_snapshot();
     let mut request =
         make_request_with_arguments(request_id, &capability, tool, server, arguments.clone());
-    let binding = binding_for_request(&capability, &request);
-    request.execution_nonce = Some(mint_execution_nonce(
-        kernel.signing_authority.backend.as_ref(),
-        binding,
+    let nonce = mint_execution_nonce(
+        &snapshot,
+        binding_for_request(&capability, &request),
         &nonce_config,
-        i64::try_from(current_unix_timestamp()).unwrap_or(i64::MAX),
-    )?);
+        i64::try_from(current_unix_timestamp())
+            .map_err(|_| chio_security_types::clock::ClockError::Overflow)?,
+    )?;
+    assert_nonce_authority(&nonce, &snapshot);
+    request.execution_nonce = Some(nonce);
 
     Ok(PanickingDispatchCredentialFixture {
         kernel,
+        snapshot,
         capability,
         request,
         reserve_calls,
@@ -475,6 +516,30 @@ pub(super) fn request_with_recording_execution_nonce_store(
     ),
     KernelError,
 > {
+    // These callers start a new evaluation. Direct reservations below keep
+    // the exact Dispatch selection that minted the presented nonce.
+    let fixture = recording_dispatch_fixture(request_id)?;
+    Ok((
+        fixture.kernel,
+        fixture.capability,
+        fixture.request,
+        fixture.reserve_calls,
+    ))
+}
+
+struct RecordingDispatchFixture {
+    kernel: ChioKernel,
+    snapshot: Arc<KernelAuthoritySnapshot>,
+    capability: CapabilityToken,
+    request: ToolCallRequest,
+    reserve_calls: Arc<AtomicU64>,
+}
+
+// This setup has no nonce yet. Approval tests bind their original intent
+// before the one and only issuance under this captured Dispatch selection.
+fn recording_dispatch_inputs(
+    request_id: &str,
+) -> (RecordingDispatchFixture, PublicKey, ExecutionNonceConfig) {
     let server = "owned-execution-nonce-server";
     let tool = "execute";
     let mut kernel = make_kernel(make_config());
@@ -500,30 +565,72 @@ pub(super) fn request_with_recording_execution_nonce_store(
         }),
     );
 
-    let mut request = make_request_with_arguments(
+    let snapshot = kernel.authority_snapshot();
+    let request = make_request_with_arguments(
         request_id,
         &capability,
         tool,
         server,
         serde_json::json!({"operation": "owned"}),
     );
-    let binding = binding_for_request(&capability, &request);
-    request.execution_nonce = Some(mint_execution_nonce(
-        kernel.signing_authority.backend.as_ref(),
-        binding,
-        &nonce_config,
-        i64::try_from(current_unix_timestamp()).unwrap_or(i64::MAX),
-    )?);
+    (
+        RecordingDispatchFixture {
+            kernel,
+            snapshot,
+            capability,
+            request,
+            reserve_calls,
+        },
+        agent.public_key(),
+        nonce_config,
+    )
+}
 
-    Ok((kernel, capability, request, reserve_calls))
+pub(super) struct UnissuedApprovalDispatch {
+    pub(super) kernel: ChioKernel,
+    pub(super) snapshot: Arc<KernelAuthoritySnapshot>,
+    pub(super) subject: PublicKey,
+    pub(super) request: ToolCallRequest,
+    pub(super) reserve_calls: Arc<AtomicU64>,
+}
+
+pub(super) fn unissued_approval_dispatch(request_id: &str) -> UnissuedApprovalDispatch {
+    let (fixture, subject, _) = recording_dispatch_inputs(request_id);
+    UnissuedApprovalDispatch {
+        kernel: fixture.kernel,
+        snapshot: fixture.snapshot,
+        subject,
+        request: fixture.request,
+        reserve_calls: fixture.reserve_calls,
+    }
+}
+
+fn recording_dispatch_fixture(request_id: &str) -> Result<RecordingDispatchFixture, KernelError> {
+    let (mut fixture, _, nonce_config) = recording_dispatch_inputs(request_id);
+    let nonce = mint_execution_nonce(
+        &fixture.snapshot,
+        binding_for_request(&fixture.capability, &fixture.request),
+        &nonce_config,
+        i64::try_from(current_unix_timestamp())
+            .map_err(|_| chio_security_types::clock::ClockError::Overflow)?,
+    )?;
+    assert_nonce_authority(&nonce, &fixture.snapshot);
+    fixture.request.execution_nonce = Some(nonce);
+    Ok(fixture)
 }
 
 #[test]
 fn execution_nonce_is_owned_before_dispatch_and_retained_after_commit(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (kernel, cap, request, calls) =
-        request_with_recording_execution_nonce_store("owned-nonce")?;
+    let RecordingDispatchFixture {
+        kernel,
+        snapshot,
+        capability: cap,
+        request,
+        reserve_calls: calls,
+    } = recording_dispatch_fixture("owned-nonce")?;
     let reservation = kernel.reserve_dispatch_credentials(
+        &snapshot,
         &request,
         &cap,
         false,
@@ -533,6 +640,7 @@ fn execution_nonce_is_owned_before_dispatch_and_retained_after_commit(
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     reservation.rollback_before_dispatch()?;
     let mut reservation = kernel.reserve_dispatch_credentials(
+        &snapshot,
         &request,
         &cap,
         false,
@@ -554,7 +662,14 @@ fn execution_nonce_is_owned_before_dispatch_and_retained_after_commit(
         .ok_or("nonce store")?
         .is_consumed(request.execution_nonce.as_ref().ok_or("nonce")?.nonce_id())?);
     assert!(matches!(
-        kernel.reserve_dispatch_credentials(&request, &cap, false, current_unix_timestamp(), false),
+        kernel.reserve_dispatch_credentials(
+            &snapshot,
+            &request,
+            &cap,
+            false,
+            current_unix_timestamp(),
+            false
+        ),
         Err(KernelError::ExecutionNonce(ExecutionNonceError::Replayed))
     ));
     Ok(())
@@ -584,6 +699,7 @@ fn dispatch_credential_reserve_panic_is_contained_and_rolled_back(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let PanickingDispatchCredentialFixture {
         kernel,
+        snapshot,
         capability,
         request,
         reserve_calls,
@@ -592,6 +708,7 @@ fn dispatch_credential_reserve_panic_is_contained_and_rolled_back(
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         kernel.reserve_dispatch_credentials(
+            &snapshot,
             &request,
             &capability,
             false,
@@ -620,12 +737,14 @@ fn dispatch_credential_rollback_panic_is_contained_and_aggregated(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let PanickingDispatchCredentialFixture {
         kernel,
+        snapshot,
         capability,
         request,
         reserve_calls,
         rollback_calls,
     } = request_with_panicking_execution_nonce_store("credential-rollback-panic", false, true)?;
     let reservation = kernel.reserve_dispatch_credentials(
+        &snapshot,
         &request,
         &capability,
         false,
@@ -657,12 +776,14 @@ fn dispatch_credential_drop_contains_rollback_panic_during_unwind(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let PanickingDispatchCredentialFixture {
         kernel,
+        snapshot,
         capability,
         request,
         reserve_calls,
         rollback_calls,
     } = request_with_panicking_execution_nonce_store("credential-drop-panic", false, true)?;
     let reservation = kernel.reserve_dispatch_credentials(
+        &snapshot,
         &request,
         &capability,
         false,
@@ -695,11 +816,12 @@ fn dispatch_credential_drop_contains_rollback_panic_during_unwind(
 fn committed_operation_owned_dpop_survives_reservation_drop(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let agent = make_keypair();
-    let (kernel, capability, store) = super::support_monetary::make_dpop_kernel_and_cap_with_store(
-        &agent,
-        "durable-credential-server",
-        "execute",
-    );
+    let (kernel, capability, store, enroll) =
+        super::support_monetary::make_dpop_kernel_and_cap_with_enrollment(
+            &agent,
+            "durable-credential-server",
+            "execute",
+        );
     let mut request = make_request(
         "committed-dpop",
         &capability,
@@ -714,8 +836,11 @@ fn committed_operation_owned_dpop_survives_reservation_drop(
         &request.arguments,
         "committed-dpop-nonce",
     ));
+    enroll(&kernel, &request)?;
+    let snapshot = kernel.authority_snapshot();
     let admission = super::durable_admission::dpop_acquisition::claim(&kernel, &request);
     let mut reservation = kernel.reserve_admitted_dispatch_credentials(
+        &snapshot,
         &request,
         true,
         current_unix_timestamp(),
@@ -736,6 +861,41 @@ fn committed_operation_owned_dpop_survives_reservation_drop(
     Ok(())
 }
 
+const DISPATCH_TEST_TENANT: &str = "dispatch-fixture-tenant";
+
+fn install_dispatch_test_approver(kernel: &mut ChioKernel) -> Result<Keypair, KernelError> {
+    let approver = make_keypair();
+    kernel
+        .set_governed_approval_policy(DISPATCH_TEST_TENANT.into(), vec![approver.public_key()])?;
+    Ok(approver)
+}
+
+fn approve_dispatch_request(
+    kernel: &ChioKernel,
+    approver: &Keypair,
+    subject: &PublicKey,
+    request: &mut ToolCallRequest,
+    mut intent: GovernedTransactionIntent,
+) -> Result<(), KernelError> {
+    assert_eq!(request.capability.subject, subject.id());
+    crate::approval::ToolApprovalContext::bind(
+        &mut intent,
+        &request.capability,
+        &request.arguments,
+        &request.request_id,
+        kernel.policy_hash(),
+        DISPATCH_TEST_TENANT,
+    )?;
+    request.approval_token = Some(make_governed_approval_token(
+        approver,
+        subject,
+        &intent,
+        &request.request_id,
+    ));
+    request.governed_intent = Some(intent);
+    Ok(())
+}
+
 #[test]
 fn committed_approval_retains_signed_horizon_under_capacity_pressure(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -747,7 +907,8 @@ fn committed_approval_retains_signed_horizon_under_capacity_pressure(
         InMemoryGovernedApprovalReplayStore::new(1).expect("positive replay store test capacities"),
     ));
 
-    let mut intent = make_governed_intent(
+    let approver = install_dispatch_test_approver(&mut kernel)?;
+    let intent = make_governed_intent(
         "committed-approval-horizon-intent",
         server,
         tool,
@@ -755,6 +916,7 @@ fn committed_approval_retains_signed_horizon_under_capacity_pressure(
         1,
         "USD",
     );
+    let snapshot = kernel.authority_snapshot();
     let mut committed_request = make_request_with_arguments(
         "committed-approval-horizon-first",
         &capability,
@@ -762,22 +924,16 @@ fn committed_approval_retains_signed_horizon_under_capacity_pressure(
         server,
         serde_json::json!({"operation": "settle"}),
     );
-    bind_test_tool_approval(
-        &mut kernel,
-        &committed_request.capability,
-        &committed_request.arguments,
-        &committed_request.request_id,
-        &mut intent,
-    );
-    committed_request.approval_token = Some(make_governed_approval_token(
-        &kernel.config.keypair,
-        &capability.subject,
-        &intent,
-        &committed_request.request_id,
-    ));
-    committed_request.governed_intent = Some(intent.clone());
+    approve_dispatch_request(
+        &kernel,
+        &approver,
+        &agent.public_key(),
+        &mut committed_request,
+        intent.clone(),
+    )?;
 
     let mut reservation = kernel.reserve_dispatch_credentials(
+        &snapshot,
         &committed_request,
         &capability,
         false,
@@ -788,6 +944,7 @@ fn committed_approval_retains_signed_horizon_under_capacity_pressure(
     drop(reservation);
 
     let replay_error = match kernel.reserve_dispatch_credentials(
+        &snapshot,
         &committed_request,
         &capability,
         false,
@@ -801,6 +958,7 @@ fn committed_approval_retains_signed_horizon_under_capacity_pressure(
         .to_string()
         .contains("approval token has already been consumed"));
 
+    let pressure_snapshot = kernel.authority_snapshot();
     let mut pressure_request = make_request_with_arguments(
         "committed-approval-horizon-second",
         &capability,
@@ -808,21 +966,15 @@ fn committed_approval_retains_signed_horizon_under_capacity_pressure(
         server,
         serde_json::json!({"operation": "settle"}),
     );
-    bind_test_tool_approval(
-        &mut kernel,
-        &pressure_request.capability,
-        &pressure_request.arguments,
-        &pressure_request.request_id,
-        &mut intent,
-    );
-    pressure_request.approval_token = Some(make_governed_approval_token(
-        &kernel.config.keypair,
-        &capability.subject,
-        &intent,
-        &pressure_request.request_id,
-    ));
-    pressure_request.governed_intent = Some(intent);
+    approve_dispatch_request(
+        &kernel,
+        &approver,
+        &agent.public_key(),
+        &mut pressure_request,
+        intent,
+    )?;
     let capacity_error = match kernel.reserve_dispatch_credentials(
+        &pressure_snapshot,
         &pressure_request,
         &capability,
         false,
@@ -846,7 +998,7 @@ fn default_governed_approval_replay_store_accepts_once_and_denies_replay(
     let server = "default-approval-replay-server";
     let tool = "compute";
     let mut kernel =
-        ChioKernel::new_with_clock(make_monetary_config(), chio_test_support::clock::clock());
+        ChioKernel::new_with_clock(make_monetary_config(), chio_test_support::clock::clock())?;
     kernel.register_tool_server(Box::new(MonetaryCostServer::new(server, 1, "USD")));
     let agent = make_keypair();
     let capability = kernel.issue_capability(
@@ -857,7 +1009,8 @@ fn default_governed_approval_replay_store_accepts_once_and_denies_replay(
         300,
     )?;
     let request_id = "default-approval-replay-request";
-    let mut intent = make_governed_intent(
+    let approver = install_dispatch_test_approver(&mut kernel)?;
+    let intent = make_governed_intent(
         "default-approval-replay-intent",
         server,
         tool,
@@ -865,40 +1018,24 @@ fn default_governed_approval_replay_store_accepts_once_and_denies_replay(
         10,
         "USD",
     );
-    bind_test_tool_approval(
-        &mut kernel,
+    let snapshot = kernel.authority_snapshot();
+    let mut request = make_request_with_arguments(
+        request_id,
         &capability,
-        &serde_json::json!({"operation": "settle"}),
-        request_id,
-        &mut intent,
+        tool,
+        server,
+        serde_json::json!({"operation": "settle"}),
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &capability.subject,
-        &intent,
-        request_id,
-    );
-
-    let request = ToolCallRequest {
-        request_id: request_id.to_string(),
-        capability: capability.clone(),
-        tool_name: tool.to_string(),
-        server_id: server.to_string(),
-        agent_id: agent.public_key().to_hex(),
-        arguments: serde_json::json!({"operation": "settle"}),
-        dpop_proof: None,
-        execution_nonce: None,
-        governed_intent: Some(intent),
-        approval_token: Some(approval_token),
-        approval_tokens: Vec::new(),
-        threshold_approval_proposal: None,
-        supplemental_authorization: None,
-        model_metadata: None,
-        federated_origin_kernel_id: None,
-        declassification_grant: None,
-    };
+    approve_dispatch_request(
+        &kernel,
+        &approver,
+        &agent.public_key(),
+        &mut request,
+        intent,
+    )?;
 
     let mut reservation = kernel.reserve_dispatch_credentials(
+        &snapshot,
         &request,
         &capability,
         false,
@@ -907,6 +1044,7 @@ fn default_governed_approval_replay_store_accepts_once_and_denies_replay(
     )?;
     reservation.commit()?;
     let replay_error = match kernel.reserve_dispatch_credentials(
+        &snapshot,
         &request,
         &capability,
         false,
@@ -1063,7 +1201,7 @@ fn hosted_url_elicitation_does_not_attempt_credential_rollback_after_dispatch(
     assert_eq!(fixture.rollback_calls.load(Ordering::SeqCst), 0);
     let receipt_log = fixture.kernel.receipt_log();
     assert_eq!(receipt_log.len(), 1);
-    assert!(receipt_log.receipts()[0].verify_integrity_embedded_key()?);
+    assert_receipt_authority(&receipt_log.receipts()[0], &fixture.snapshot)?;
     Ok(())
 }
 
@@ -1113,7 +1251,7 @@ fn nested_url_elicitation_does_not_attempt_credential_rollback_after_dispatch(
     assert_eq!(fixture.rollback_calls.load(Ordering::SeqCst), 0);
     let receipt_log = fixture.kernel.receipt_log();
     assert_eq!(receipt_log.len(), 1);
-    assert!(receipt_log.receipts()[0].verify_integrity_embedded_key()?);
+    assert_receipt_authority(&receipt_log.receipts()[0], &fixture.snapshot)?;
     fixture
         .kernel
         .complete_session_request(&session_id, &context.request_id)?;
@@ -1126,6 +1264,7 @@ fn terminal_allow_persistence_rechecks_revocation_at_append_boundary(
     let server = "revocation-append-boundary";
     let tool = "write";
     let kernel = make_kernel(make_config());
+    let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
     let capability = make_capability(
         &kernel,
@@ -1137,7 +1276,9 @@ fn terminal_allow_persistence_rechecks_revocation_at_append_boundary(
     let output = ToolCallOutput::Value(serde_json::json!({"status": "completed"}));
     let receipt_content = receipt_content_for_output(Some(&output), None)?;
     let action = ToolCallAction::from_parameters(request.arguments.clone())?;
-    let receipt = kernel.build_and_sign_receipt(ReceiptParams {
+    // This storage test has no authenticated admission.
+    let params = ReceiptParams {
+        subject: None,
         request_id: Some(&request.request_id),
         capability_id: &capability.id,
         tool_name: &request.tool_name,
@@ -1150,10 +1291,13 @@ fn terminal_allow_persistence_rechecks_revocation_at_append_boundary(
         timestamp: current_unix_timestamp(),
         trust_level: chio_core::receipt::kinds::TrustLevel::default(),
         tenant_id: None,
-    })?;
+    };
+    let receipt = kernel.build_and_sign_receipt(&receipt_snapshot, None, params)?;
+    assert!(receipt.subject.is_none());
+    assert_receipt_authority(&receipt, &receipt_snapshot)?;
 
     kernel.revoke_capability(&capability.id)?;
-    let result = kernel.record_chio_receipt_with_federation(&request, &receipt);
+    let result = kernel.record_chio_receipt_with_federation(&receipt_snapshot, &request, &receipt);
 
     assert!(matches!(
         result,
@@ -1168,6 +1312,7 @@ fn terminal_allow_persistence_rechecks_revocation_at_append_boundary(
 fn allow_receipt_append_linearizes_with_concurrent_revocation(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut kernel = make_kernel(make_config());
+    let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
     let capability = make_capability(
         &kernel,
@@ -1183,7 +1328,9 @@ fn allow_receipt_append_linearizes_with_concurrent_revocation(
     );
     let output = ToolCallOutput::Value(serde_json::json!({"status": "completed"}));
     let receipt_content = receipt_content_for_output(Some(&output), None)?;
-    let receipt = kernel.build_and_sign_receipt(ReceiptParams {
+    // This storage test has no authenticated admission.
+    let params = ReceiptParams {
+        subject: None,
         request_id: Some(&request.request_id),
         capability_id: &capability.id,
         tool_name: &request.tool_name,
@@ -1196,7 +1343,10 @@ fn allow_receipt_append_linearizes_with_concurrent_revocation(
         timestamp: current_unix_timestamp(),
         trust_level: chio_core::receipt::kinds::TrustLevel::default(),
         tenant_id: None,
-    })?;
+    };
+    let receipt = kernel.build_and_sign_receipt(&receipt_snapshot, None, params)?;
+    assert!(receipt.subject.is_none());
+    assert_receipt_authority(&receipt, &receipt_snapshot)?;
 
     let (read_observed_sender, read_observed_receiver) = mpsc::sync_channel(1);
     let (release_read_sender, release_read_receiver) = mpsc::sync_channel(1);
@@ -1213,7 +1363,11 @@ fn allow_receipt_append_linearizes_with_concurrent_revocation(
     let record_request = request.clone();
     let record_receipt = receipt.clone();
     let record = thread::spawn(move || {
-        record_kernel.record_chio_receipt_with_federation(&record_request, &record_receipt)
+        record_kernel.record_chio_receipt_with_federation(
+            &receipt_snapshot,
+            &record_request,
+            &record_receipt,
+        )
     });
     read_observed_receiver.recv_timeout(Duration::from_secs(1))?;
 
@@ -1254,6 +1408,7 @@ fn allow_receipt_append_linearizes_with_concurrent_revocation(
 fn installing_runtime_trace_observer_starts_sequence_at_one(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut kernel = make_kernel(make_config());
+    let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
     let capability = make_capability(
         &kernel,
@@ -1269,10 +1424,8 @@ fn installing_runtime_trace_observer_starts_sequence_at_one(
     );
 
     kernel.check_tool_call_revocation_admission(&request)?;
-    kernel.record_chio_receipt(&make_signed_receipt(
-        &kernel.config.keypair,
-        "late-observer-receipt",
-    ))?;
+    let receipt = make_signed_receipt(&receipt_snapshot, "late-observer-receipt");
+    kernel.record_chio_receipt(&receipt_snapshot, &receipt)?;
     kernel.revoke_capability(&capability.id)?;
 
     assert_eq!(kernel.runtime_trace_sequence.load(Ordering::SeqCst), 0);
@@ -1316,7 +1469,8 @@ fn nested_late_approval_replay_rolls_back_credentials_and_dispatch_claim(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (kernel, agent, capability, request, store) =
         request_with_replayed_approval("nested-credential-rollback")?;
-    let session_id = kernel.open_session(agent.public_key().to_hex(), vec![capability.clone()])?;
+    let session_id =
+        kernel.open_session(agent.public_key().id().to_hex(), vec![capability.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(&session_id, &request.request_id, &request.agent_id);
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
@@ -1367,7 +1521,8 @@ async fn hosted_post_dispatch_approval_commit_failure_records_terminal_receipt(
         Decision::Cancelled { reason }
             if reason == "dispatch credential commit failed after tool execution"
     )));
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert_receipt_authority(receipt, &fixture.snapshot)?;
+    assert_ne!(receipt.signer, fixture.approver.public_key().id());
     Ok(())
 }
 
@@ -1379,7 +1534,7 @@ async fn nested_post_dispatch_approval_commit_failure_records_terminal_receipt(
         PostDispatchApprovalCommitFailure::StoreError,
     );
     let session_id = fixture.kernel.open_session(
-        fixture.agent.public_key().to_hex(),
+        fixture.agent.public_key().id().to_hex(),
         vec![fixture.capability.clone()],
     )?;
     fixture.kernel.activate_session(&session_id)?;
@@ -1419,7 +1574,8 @@ async fn nested_post_dispatch_approval_commit_failure_records_terminal_receipt(
         Decision::Cancelled { reason }
             if reason == "dispatch credential commit failed after tool execution"
     )));
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert_receipt_authority(receipt, &fixture.snapshot)?;
+    assert_ne!(receipt.signer, fixture.approver.public_key().id());
     Ok(())
 }
 
@@ -1476,7 +1632,8 @@ async fn nested_revocation_during_dispatch_prevents_allow_finalization(
         300,
     );
     let request = make_request("nested-revocation-window", &capability, tool, server);
-    let session_id = kernel.open_session(agent.public_key().to_hex(), vec![capability.clone()])?;
+    let session_id =
+        kernel.open_session(agent.public_key().id().to_hex(), vec![capability.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(&session_id, &request.request_id, &request.agent_id);
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;

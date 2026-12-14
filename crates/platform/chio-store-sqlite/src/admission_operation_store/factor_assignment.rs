@@ -27,7 +27,7 @@ use chio_credit::obligation::{
 };
 use chio_kernel::admission_operation::{
     verified_factor_assignment_applied_projection,
-    verified_factor_assignment_not_applied_projection,
+    verified_factor_assignment_not_applied_projection, OriginalAdmissionAuthorities,
 };
 
 use super::*;
@@ -658,6 +658,7 @@ impl SqliteFactorAssignmentStore {
             &transaction,
             commit.operation.binding().operation_id(),
             &self.authorities,
+            self.store.original_authorities(),
         )? {
             verify_exact_replay(&loaded, &commit)?;
             return Ok(loaded.stored.into_result());
@@ -758,9 +759,12 @@ impl SqliteFactorAssignmentStore {
             &participant_digest,
             commit.trusted_now_unix_ms,
         )?;
-        let terminal_source =
-            load_by_operation_id_tx(&transaction, commit.operation.binding().operation_id())?
-                .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let terminal_source = load_by_operation_id_tx(
+            &transaction,
+            commit.operation.binding().operation_id(),
+            self.store.original_authorities(),
+        )?
+        .ok_or(AdmissionOperationStoreError::NotFound)?;
         let participant_commit_sequence = load_participant_commit_sequence(
             &transaction,
             commit.operation.binding().operation_id(),
@@ -831,8 +835,13 @@ impl SqliteFactorAssignmentStore {
     ) -> Result<Option<StoredFactorAssignmentResultV1>, AdmissionOperationStoreError> {
         let mut connection = self.store.connection()?;
         let transaction = self.store.begin_read(&mut connection)?;
-        load_factor_assignment_result_tx(&transaction, operation_id, &self.authorities)
-            .map(|loaded| loaded.map(|loaded| loaded.stored))
+        load_factor_assignment_result_tx(
+            &transaction,
+            operation_id,
+            &self.authorities,
+            self.store.original_authorities(),
+        )
+        .map(|loaded| loaded.map(|loaded| loaded.stored))
     }
 }
 
@@ -864,8 +873,9 @@ fn verify_terminal_result(
     transaction: &Transaction<'_>,
     operation_id: &AdmissionOperationId,
     result: &DurableFactorAssignmentResultV1,
+    original_authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
-    let stored = load_by_operation_id_tx(transaction, operation_id)?
+    let stored = load_by_operation_id_tx(transaction, operation_id, original_authorities)?
         .ok_or(AdmissionOperationStoreError::NotFound)?;
     let (expected_state, expected_id, expected_digest) = match result {
         DurableFactorAssignmentResultV1::Applied(result) => (
@@ -951,6 +961,7 @@ fn load_factor_assignment_result_tx(
     transaction: &Transaction<'_>,
     operation_id: &AdmissionOperationId,
     authorities: &FactorAssignmentAuthorityRegistryV1,
+    original_authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<LoadedFactorAssignmentResultV1>, AdmissionOperationStoreError> {
     let row = transaction
         .query_row(
@@ -1337,7 +1348,7 @@ fn load_factor_assignment_result_tx(
             "factor assignment result differs from its canonical artifacts",
         ));
     }
-    verify_terminal_result(transaction, operation_id, &result)?;
+    verify_terminal_result(transaction, operation_id, &result, original_authorities)?;
     Ok(Some(LoadedFactorAssignmentResultV1 {
         stored: StoredFactorAssignmentResultV1 {
             result,

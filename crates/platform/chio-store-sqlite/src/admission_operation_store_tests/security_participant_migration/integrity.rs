@@ -22,7 +22,7 @@ fn byte_corruption_and_missing_global_references_fail_without_external_write_det
             let connection = fixture.store.connection()?;
             let ddl: String = connection.query_row("SELECT sql FROM sqlite_schema WHERE name = ?1", [trigger], |row| row.get(0))?;
             connection.execute_batch(&format!("DROP TRIGGER {trigger}; {mutation}; {ddl};"))?;
-            assert!(verify_security_participant_migration_coverage(&connection).is_err(), "{mutation}");
+            assert!(verify_security_participant_migration_coverage(&connection, fixture.store.original_authorities()).is_err(), "{mutation}");
         }
         assert!(load(&fixture).is_err(), "{mutation}");
         assert!(import(&fixture, &source, &expected).is_err(), "{mutation}");
@@ -59,7 +59,10 @@ fn immutable_history_rejects_replace_ignore_and_late_row_insertion() -> Anchored
             }
         }
         assert!(connection.execute_batch("INSERT INTO security_participant_migration_rows VALUES ('security-authority', 'future', 0, X'5b5d')").is_err());
-        verify_security_participant_migration_coverage(&connection)?;
+        verify_security_participant_migration_coverage(
+            &connection,
+            fixture.store.original_authorities(),
+        )?;
     }
     assert_eq!(load(&fixture)?, Some(imported));
     Ok(())

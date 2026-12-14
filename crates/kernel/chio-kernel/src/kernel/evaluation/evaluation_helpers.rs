@@ -2,8 +2,10 @@ use super::*;
 use crate::admission_operation::AdmissionOperationV1;
 use crate::budget_store::BudgetReverseHoldDecision;
 use crate::kernel::admission_coordinator::DurableRefusalResponse;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::dispatch::PreDispatchMonetaryUnwindFailure;
-use crate::kernel::responses::{PreflightNonceSource, ReservedHoldStamp};
+use crate::kernel::responses::{PreflightNonceSource, ReservedHoldStamp, ResponseAuthority};
+use chio_kernel_core::VerifiedCapability;
 
 pub(in crate::kernel) fn require_durable_finding_recovery(
     recovery: Option<&crate::finding_recovery::VerifiedFindingRecovery>,
@@ -19,13 +21,14 @@ pub(in crate::kernel) fn require_durable_finding_recovery(
 impl ChioKernel {
     pub(in crate::kernel) fn prepare_changed_ordinary_recovery_status(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         matched_grant_index: usize,
         metadata: &Option<serde_json::Value>,
-        evidence: &crate::kernel::PreInvocationGuardOutput,
-        payee: Option<&VerifiedGovernedPayeeBinding>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         denial: &crate::finding_denial::FindingDenial,
     ) -> Result<crate::kernel::responses::PreparedResponse, KernelError> {
+        authority.require_verified(request)?;
         let refusal = Denial::new(
             ClientDenialCode::GuardDenied,
             format!(
@@ -33,19 +36,19 @@ impl ChioKernel {
             ),
         );
         tracing::warn!(request_id = %request.request_id, reason = %chio_log_redact::redacted!(refusal.detail()), "finding recovery output withheld");
-        self.with_pre_invocation_guard_output(evidence, || {
-            self.prepare_deny_response_with_metadata_and_payee_binding(
-                request,
-                &refusal,
-                self.read_authority_time()?.get() / 1_000,
-                Some(matched_grant_index),
-                RefusalReceiptMetadata::new(
-                    crate::finding_denial::denied_metadata(metadata, denial),
-                    IdentityDisposition::Terminal,
-                ),
-                payee,
-            )
-        })
+        // The ordinary finalizer already scopes this call to its original guard output.
+        self.prepare_deny_response_with_metadata_and_payee_binding(
+            authority,
+            request,
+            &refusal,
+            self.read_authority_time()?.get() / 1_000,
+            Some(matched_grant_index),
+            RefusalReceiptMetadata::new(
+                crate::finding_denial::denied_metadata(metadata, denial),
+                IdentityDisposition::Terminal,
+            ),
+            validated_governed_admission,
+        )
     }
 
     /// Recheck finding recovery status after an ordinary call ran. Only a
@@ -83,6 +86,7 @@ impl ChioKernel {
         admission: Option<&DurableToolAdmission>,
         now: u64,
         metadata: Option<&serde_json::Value>,
+        original_signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
     ) -> Result<Option<ToolCallResponse>, KernelError> {
         if disposition != PreflightHoldDisposition::ReserveForCaller
             || !admission.is_some_and(DurableToolAdmission::requires_execution_nonce)
@@ -100,16 +104,20 @@ impl ChioKernel {
             None,
             None,
             DurableRefusalResponse {
+                original_signing,
+                original_request: request,
                 denial: &denial,
                 cancelled: false,
                 matched_grant_index: None,
                 metadata: metadata.cloned(),
-                verified_payee_binding: None,
+                governed_admission: None,
             },
         )? {
             return Ok(Some(response));
         }
+        let authority = ResponseAuthority::authenticated(original_signing.0, original_signing.1);
         self.build_deny_response_with_metadata(
+            authority,
             request,
             &denial,
             now,
@@ -135,7 +143,8 @@ pub(super) struct PreDispatchCleanupDeny<'a> {
     pub(super) payment_authorization: Option<&'a PaymentAuthorization>,
     pub(super) durable_operation: Option<&'a AdmissionOperationV1>,
     pub(super) runtime_admission_metadata: Option<serde_json::Value>,
-    pub(super) verified_payee_binding: Option<&'a VerifiedGovernedPayeeBinding>,
+    pub(super) validated_governed_admission: Option<&'a ValidatedGovernedAdmission>,
+    pub(super) original_signing: (&'a KernelAuthoritySnapshot, &'a VerifiedCapability),
     /// Whether THIS evaluation acquired a sibling-sum child-budget holder lease
     /// (the `admit_capability_budget` return). Only then may cleanup release
     /// one: the reference-counted release frees the shared edge only when the
@@ -145,6 +154,7 @@ pub(super) struct PreDispatchCleanupDeny<'a> {
 }
 
 pub(super) struct ExecutionNonceReservingResponse<'a> {
+    pub(super) original_signing: (&'a KernelAuthoritySnapshot, &'a VerifiedCapability),
     pub(super) durable_admission: Option<&'a DurableToolAdmission>,
     pub(super) request: &'a ToolCallRequest,
     pub(super) timestamp: u64,
@@ -154,6 +164,7 @@ pub(super) struct ExecutionNonceReservingResponse<'a> {
     pub(super) reserved_payment_reference: Option<String>,
     pub(super) budget_lease_acquired: bool,
     pub(super) nonce: PreflightNonceSource,
+    pub(super) validated_governed_admission: Option<&'a ValidatedGovernedAdmission>,
 }
 
 struct CleanupReleaseOutcome {
@@ -342,6 +353,18 @@ impl ChioKernel {
         )
     }
 
+    // Keep original threshold custody through cleanup. This check neither
+    // grants dispatch nor requires the votes to remain live for a refusal.
+    fn require_cleanup_threshold(
+        &self,
+        operation: Option<&AdmissionOperationV1>,
+    ) -> Result<Option<crate::admission_operation::OriginalThresholdAuthority>, KernelError> {
+        match operation {
+            Some(operation) => self.require_refusal_threshold(operation),
+            None => Ok(None),
+        }
+    }
+
     fn release_budget_lease_with_evidence(
         &self,
         cap: &CapabilityToken,
@@ -388,6 +411,7 @@ impl ChioKernel {
     )]
     pub(super) fn build_capture_replay_deny_response(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -396,8 +420,9 @@ impl ChioKernel {
         budget_mutation: &PreExecutionBudgetMutation,
         runtime_admission_metadata: Option<serde_json::Value>,
         budget_lease_acquired: bool,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
+        authority.require_verified(request)?;
         let (runtime_metadata, _) = self
             .release_runtime_admission_reservations_for_pre_dispatch_denial(
                 None,
@@ -414,12 +439,13 @@ impl ChioKernel {
             None => runtime_metadata,
         };
         self.build_deny_response_with_metadata_and_payee_binding(
+            authority,
             request,
             denial,
             timestamp,
             Some(matched_grant_index),
             RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-            verified_payee_binding,
+            validated_governed_admission,
         )
     }
 
@@ -437,8 +463,11 @@ impl ChioKernel {
         durable_operation: Option<&AdmissionOperationV1>,
         runtime_admission_metadata: Option<serde_json::Value>,
         budget_lease_acquired: bool,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
+        original_signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = ResponseAuthority::authenticated(original_signing.0, original_signing.1);
+        let _threshold = self.require_cleanup_threshold(durable_operation)?;
         let (runtime_metadata, runtime_release_confirmed) = self
             .release_runtime_admission_reservations_for_pre_dispatch_denial(
                 durable_operation,
@@ -465,6 +494,7 @@ impl ChioKernel {
                     "captured budget cancellation could not be confirmed"
                 );
                 return self.build_deny_response_with_metadata_and_payee_binding(
+                    authority,
                     request,
                     &Denial::new(
                         denial.code(),
@@ -476,7 +506,7 @@ impl ChioKernel {
                         self.ambiguous_cancellation_receipt_metadata(charge, runtime_metadata),
                         IdentityDisposition::Retained,
                     ),
-                    verified_payee_binding,
+                    validated_governed_admission,
                 );
             }
         };
@@ -500,6 +530,8 @@ impl ChioKernel {
                 None,
                 None,
                 DurableRefusalResponse {
+                    original_signing,
+                    original_request: request,
                     denial,
                     cancelled: false,
                     matched_grant_index: Some(charge.grant_index),
@@ -511,13 +543,14 @@ impl ChioKernel {
                         )?,
                         metadata.clone(),
                     ),
-                    verified_payee_binding,
+                    governed_admission: validated_governed_admission,
                 },
             )? {
                 return Ok(response);
             }
         }
         self.build_pre_execution_monetary_deny_response_with_metadata_and_payee_binding(
+            authority,
             request,
             denial,
             timestamp,
@@ -525,7 +558,7 @@ impl ChioKernel {
             cancellation.committed_cost_units_after,
             cap,
             RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-            verified_payee_binding,
+            validated_governed_admission,
         )
     }
 
@@ -579,10 +612,15 @@ impl ChioKernel {
         credential_disposition: PaymentCredentialDisposition,
         outcome: PreDispatchCleanupOutcome,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = ResponseAuthority::authenticated(
+            cleanup.original_signing.0,
+            cleanup.original_signing.1,
+        );
         let runtime_admission_metadata = self.merge_dispatch_credential_disposition_metadata(
             cleanup.runtime_admission_metadata,
             credential_disposition,
         );
+        let _threshold = self.require_cleanup_threshold(cleanup.durable_operation)?;
         let (runtime_admission_metadata, runtime_release_confirmed) = self
             .release_runtime_admission_reservations_for_pre_dispatch_denial(
                 cleanup.durable_operation,
@@ -715,6 +753,7 @@ impl ChioKernel {
                     },
                 };
                 return self.build_pre_dispatch_outcome_response(
+                    authority,
                     outcome,
                     cleanup.request,
                     &Denial::new(
@@ -728,7 +767,7 @@ impl ChioKernel {
                     cleanup.timestamp,
                     Some(cleanup.matched_grant_index),
                     RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                    cleanup.verified_payee_binding,
+                    cleanup.validated_governed_admission,
                 );
             }
         };
@@ -790,11 +829,13 @@ impl ChioKernel {
                 cleanup.payment_authorization,
                 unwind_evidence.as_ref(),
                 DurableRefusalResponse {
+                    original_signing: cleanup.original_signing,
+                    original_request: cleanup.request,
                     denial: cleanup.denial,
                     cancelled: matches!(outcome, PreDispatchCleanupOutcome::Cancelled),
                     matched_grant_index: Some(matched_grant_index),
                     metadata: metadata.clone(),
-                    verified_payee_binding: cleanup.verified_payee_binding,
+                    governed_admission: cleanup.validated_governed_admission,
                 },
             )? {
                 return Ok(response);
@@ -806,6 +847,7 @@ impl ChioKernel {
             {
                 return self
                     .build_pre_execution_monetary_deny_response_with_metadata_and_payee_binding(
+                        authority,
                         cleanup.request,
                         cleanup.denial,
                         cleanup.timestamp,
@@ -813,18 +855,19 @@ impl ChioKernel {
                         reverse.committed_cost_units_after,
                         cleanup.cap,
                         RefusalReceiptMetadata::new(metadata, identity_disposition),
-                        cleanup.verified_payee_binding,
+                        cleanup.validated_governed_admission,
                     );
             }
         }
         self.build_pre_dispatch_outcome_response(
+            authority,
             outcome,
             cleanup.request,
             cleanup.denial,
             cleanup.timestamp,
             Some(matched_grant_index),
             RefusalReceiptMetadata::new(metadata, identity_disposition),
-            cleanup.verified_payee_binding,
+            cleanup.validated_governed_admission,
         )
     }
 
@@ -834,32 +877,35 @@ impl ChioKernel {
     )]
     fn build_pre_dispatch_outcome_response(
         &self,
+        authority: ResponseAuthority<'_>,
         outcome: PreDispatchCleanupOutcome,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
         matched_grant_index: Option<usize>,
         metadata: RefusalReceiptMetadata,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         match outcome {
             PreDispatchCleanupOutcome::Denied => self
                 .build_deny_response_with_metadata_and_payee_binding(
+                    authority,
                     request,
                     denial,
                     timestamp,
                     matched_grant_index,
                     metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                 ),
             PreDispatchCleanupOutcome::Cancelled => self
                 .build_cancelled_response_with_metadata_and_payee_binding(
+                    authority,
                     request,
                     denial,
                     timestamp,
                     matched_grant_index,
                     metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                 ),
         }
     }
@@ -878,12 +924,17 @@ impl ChioKernel {
         durable_admission: Option<&mut DurableToolAdmission>,
         runtime_admission_metadata: Option<serde_json::Value>,
         budget_lease_acquired: bool,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
+        original_signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = ResponseAuthority::authenticated(original_signing.0, original_signing.1);
+        let operation = durable_admission
+            .as_deref()
+            .map(DurableToolAdmission::operation);
+        let _threshold = self.require_cleanup_threshold(operation)?;
         let (runtime_admission_metadata, runtime_release_confirmed) = self
             .release_runtime_admission_reservations_for_pre_dispatch_denial(
-                durable_admission
-                    .as_deref()
-                    .map(DurableToolAdmission::operation),
+                operation,
                 runtime_admission_metadata,
             );
         // Release this evaluation's sibling-sum child-budget lease only when it
@@ -937,7 +988,8 @@ impl ChioKernel {
                         }
                     })),
                 );
-                return self.build_deny_response_with_metadata(
+                return self.build_deny_response_with_metadata_and_payee_binding(
+                    authority,
                     request,
                     &Denial::new(
                         ClientDenialCode::KernelUnavailable,
@@ -946,6 +998,7 @@ impl ChioKernel {
                     timestamp,
                     Some(matched_grant_index),
                     RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
+                    validated_governed_admission,
                 );
             }
         };
@@ -974,7 +1027,8 @@ impl ChioKernel {
                     "execution nonce preflight cleanup could not be confirmed".into(),
                 ));
             }
-            return self.build_deny_response_with_metadata(
+            return self.build_deny_response_with_metadata_and_payee_binding(
+                authority,
                 request,
                 &Denial::new(
                     ClientDenialCode::KernelUnavailable,
@@ -983,6 +1037,7 @@ impl ChioKernel {
                 timestamp,
                 Some(matched_grant_index),
                 RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
+                validated_governed_admission,
             );
         }
 
@@ -991,9 +1046,11 @@ impl ChioKernel {
         // must present. Every other durable operation is compensated here.
         let nonce = match durable_admission {
             Some(admission) if admission.requires_execution_nonce() => {
-                match self
-                    .issue_durable_execution_nonce(admission, self.read_authority_time()?.get())
-                {
+                match self.issue_durable_execution_nonce(
+                    original_signing.0,
+                    admission,
+                    self.read_authority_time()?.get(),
+                ) {
                     Ok(signed) => PreflightNonceSource::Durable(signed),
                     Err(error) => {
                         if !error.durable_commit_outcome_is_unknown() {
@@ -1006,12 +1063,14 @@ impl ChioKernel {
                             reason = %redacted!(denial.detail()),
                             "durable execution nonce issuance denied"
                         );
-                        return self.build_deny_response_with_metadata(
+                        return self.build_deny_response_with_metadata_and_payee_binding(
+                            authority,
                             request,
                             &denial,
                             timestamp,
                             Some(matched_grant_index),
                             RefusalReceiptMetadata::new(metadata, IdentityDisposition::Retained),
+                            validated_governed_admission,
                         );
                     }
                 }
@@ -1024,6 +1083,8 @@ impl ChioKernel {
                         None,
                         None,
                         DurableRefusalResponse {
+                            original_signing,
+                            original_request: request,
                             denial: &Denial::new(
                                 ClientDenialCode::Denied,
                                 EXECUTION_NONCE_PREFLIGHT_RETRY_REASON,
@@ -1031,7 +1092,7 @@ impl ChioKernel {
                             cancelled: false,
                             matched_grant_index: Some(matched_grant_index),
                             metadata: metadata.clone(),
-                            verified_payee_binding: None,
+                            governed_admission: validated_governed_admission,
                         },
                     )?
                 {
@@ -1042,6 +1103,7 @@ impl ChioKernel {
         };
 
         self.build_execution_nonce_preflight_allow_response_with_metadata(
+            original_signing,
             request,
             timestamp,
             Some(matched_grant_index),
@@ -1049,6 +1111,7 @@ impl ChioKernel {
             EXECUTION_NONCE_PREFLIGHT_RETRY_REASON,
             None,
             nonce,
+            validated_governed_admission,
         )
     }
 
@@ -1057,6 +1120,7 @@ impl ChioKernel {
         reserving: ExecutionNonceReservingResponse<'_>,
     ) -> Result<ToolCallResponse, KernelError> {
         let ExecutionNonceReservingResponse {
+            original_signing,
             durable_admission,
             request,
             timestamp,
@@ -1066,7 +1130,9 @@ impl ChioKernel {
             reserved_payment_reference,
             budget_lease_acquired,
             nonce,
+            validated_governed_admission,
         } = reserving;
+        let authority = ResponseAuthority::authenticated(original_signing.0, original_signing.1);
         let (runtime_admission_metadata, runtime_release_confirmed) = if let Some(admission) =
             durable_admission
         {
@@ -1094,7 +1160,8 @@ impl ChioKernel {
             )
         };
         if !runtime_release_confirmed {
-            return self.build_deny_response_with_metadata(
+            return self.build_deny_response_with_metadata_and_payee_binding(
+                authority,
                 request,
                 &Denial::new(
                     ClientDenialCode::KernelUnavailable,
@@ -1106,10 +1173,14 @@ impl ChioKernel {
                     runtime_admission_metadata,
                     IdentityDisposition::Terminal,
                 ),
+                validated_governed_admission,
             );
         }
 
         if matches!(budget_mutation, PreExecutionBudgetMutation::None) && budget_lease_acquired {
+            let _threshold = self.require_cleanup_threshold(
+                durable_admission.map(DurableToolAdmission::operation),
+            )?;
             self.release_admitted_capability_budget(&request.capability)
                 .map_err(KernelError::DelegationInvalid)?;
         }
@@ -1158,6 +1229,7 @@ impl ChioKernel {
         };
 
         self.build_execution_nonce_preflight_allow_response_with_metadata(
+            original_signing,
             request,
             timestamp,
             Some(matched_grant_index),
@@ -1165,6 +1237,7 @@ impl ChioKernel {
             EXECUTION_NONCE_AUTHORIZATION_RESERVED_REASON,
             reserved_hold,
             nonce,
+            validated_governed_admission,
         )
     }
 }

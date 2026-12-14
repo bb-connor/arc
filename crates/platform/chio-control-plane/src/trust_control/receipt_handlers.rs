@@ -117,6 +117,17 @@ pub(crate) async fn handle_list_tool_receipts(
     .await
 }
 
+fn receipt_trust_refusal() -> Response {
+    plain_http_error(StatusCode::FORBIDDEN, "receipt verification failed")
+}
+
+fn receipt_append_error(error: ReceiptStoreError) -> Response {
+    match error {
+        ReceiptStoreError::ReceiptTrust(_) => receipt_trust_refusal(),
+        other => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &other.to_string()),
+    }
+}
+
 pub(crate) async fn handle_append_tool_receipt(
     State(state): State<TrustServiceState>,
     headers: HeaderMap,
@@ -124,6 +135,15 @@ pub(crate) async fn handle_append_tool_receipt(
 ) -> Response {
     if let Err(response) = validate_caller(&headers, &state.config, Scope::ReceiptsAppend) {
         return response;
+    }
+    let enrollment = &state.config.receipt_trust;
+    let Ok(trusted) = enrollment.snapshot() else {
+        return receipt_trust_refusal();
+    };
+    if trusted.verify_tool_receipt(&receipt).is_err()
+        || enrollment.require_current(&trusted).is_err()
+    {
+        return receipt_trust_refusal();
     }
     match forward_post_to_leader(&state, &headers, TOOL_RECEIPTS_PATH, &receipt).await {
         Ok(Some(response)) => return response,
@@ -134,7 +154,7 @@ pub(crate) async fn handle_append_tool_receipt(
         Ok(store) => store,
         Err(response) => return response,
     };
-    match store.append_chio_receipt(&receipt) {
+    match store.append_enrolled_chio_receipt(&receipt, &trusted) {
         Ok(()) => respond_after_leader_visible_write(
             &state,
             "tool receipt was not visible on the leader after write",
@@ -149,9 +169,10 @@ pub(crate) async fn handle_append_tool_receipt(
                         Some(&receipt.tool_name),
                         Some(receipt_decision_kind(&receipt)),
                     )
-                    .map_err(|error| {
-                        plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-                    })?;
+                    .map_err(receipt_append_error)?;
+                if enrollment.require_current(&trusted).is_err() {
+                    return Err(receipt_trust_refusal());
+                }
                 if receipts
                     .into_iter()
                     .any(|candidate| candidate.id == receipt.id)
@@ -165,7 +186,7 @@ pub(crate) async fn handle_append_tool_receipt(
                 }
             },
         ),
-        Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => receipt_append_error(error),
     }
 }
 
@@ -594,6 +615,7 @@ pub(crate) async fn handle_behavioral_feed_report(
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
         &query,
+        &state.config.receipt_trust,
     ) {
         Ok(feed) => Json::<SignedBehavioralFeed>(feed).into_response(),
         Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1008,6 +1030,15 @@ pub(crate) async fn handle_append_child_receipt(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::ReceiptsAppend) {
         return response;
     }
+    let enrollment = &state.config.receipt_trust;
+    let Ok(trusted) = enrollment.snapshot() else {
+        return receipt_trust_refusal();
+    };
+    if trusted.verify_child_receipt(&receipt).is_err()
+        || enrollment.require_current(&trusted).is_err()
+    {
+        return receipt_trust_refusal();
+    }
     match forward_post_to_leader(&state, &headers, CHILD_RECEIPTS_PATH, &receipt).await {
         Ok(Some(response)) => return response,
         Ok(None) => {}
@@ -1017,7 +1048,7 @@ pub(crate) async fn handle_append_child_receipt(
         Ok(store) => store,
         Err(response) => return response,
     };
-    match store.append_child_receipt(&receipt) {
+    match store.append_enrolled_child_receipt(&receipt, &trusted) {
         Ok(()) => respond_after_leader_visible_write(
             &state,
             "child receipt was not visible on the leader after write",
@@ -1033,9 +1064,10 @@ pub(crate) async fn handle_append_child_receipt(
                         Some(receipt.operation_kind.as_str()),
                         Some(terminal_state_kind(&receipt.terminal_state)),
                     )
-                    .map_err(|error| {
-                        plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-                    })?;
+                    .map_err(receipt_append_error)?;
+                if enrollment.require_current(&trusted).is_err() {
+                    return Err(receipt_trust_refusal());
+                }
                 if receipts
                     .into_iter()
                     .any(|candidate| candidate.id == receipt.id)
@@ -1049,6 +1081,6 @@ pub(crate) async fn handle_append_child_receipt(
                 }
             },
         ),
-        Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => receipt_append_error(error),
     }
 }

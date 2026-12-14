@@ -4,9 +4,13 @@ use crate::admission_operation::{
     dpop_claim::DpopReplayClaimReferenceV1,
     governed_approval_claim::GovernedApprovalClaimReferenceV1,
     runtime_participant::{RuntimeDispatchValidity, RuntimeParticipantClaimHistoryV1},
-    AdmissionDigest, AdmissionExecutionNonceReservationV1, AdmissionOperationState,
-    AdmissionOperationStoreError, AdmissionOperationV1, RetainedToolAdmissionRequestV1,
+    AdmissionAuthorityUse, AdmissionDigest, AdmissionExecutionNonceReservationV1,
+    AdmissionOperationState, AdmissionOperationStoreError, AdmissionOperationV1,
+    OriginalThresholdRoute::{CumulativeParked, Direct},
+    RetainedToolAdmissionRequestV1,
 };
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_kernel_core::VerifiedCapability;
 
 /// A non-serializable borrow of the original kernel reservation and immutable
 /// live request. Stores must still validate the exact physical claims, current
@@ -15,6 +19,7 @@ use crate::admission_operation::{
 pub struct VerifiedNativeDispatchCredentials<'a> {
     reservation: &'a DispatchCredentialReservation<'a>,
     request: &'a ToolCallRequest,
+    verified: VerifiedCapability,
     operation: &'a AdmissionOperationV1,
     original: &'a RetainedToolAdmissionRequestV1,
     grant_index: usize,
@@ -40,6 +45,9 @@ impl VerifiedNativeDispatchCredentials<'_> {
         if operation != self.operation
             || original.canonical_bytes() != self.original.canonical_bytes()
             || !std::ptr::eq(request, self.request)
+            || self.verified.id() != operation.binding().capability_id().as_str()
+            || self.verified.subject() != request.capability.subject
+            || self.verified.issuer() != request.capability.issuer
             || grant_index != self.grant_index
         {
             return Err(AdmissionOperationStoreError::Invariant(
@@ -103,6 +111,7 @@ impl VerifiedBoundExecutionNonceTime {
 impl ChioKernel {
     pub(crate) fn verified_bound_execution_nonce_time(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
         now: u64,
@@ -112,15 +121,23 @@ impl ChioKernel {
         }
         let operation = admission.operation();
         let Some(proposal) = operation.threshold_proposal() else {
+            if operation.threshold_approval_requirement().is_some()
+                || request.threshold_approval_proposal.is_some()
+                || !request.approval_tokens.is_empty()
+            {
+                return Err(invalid("native nonce lost its original threshold proposal"));
+            }
             return Ok(None);
         };
+        let presented = request
+            .threshold_approval_proposal
+            .as_ref()
+            .ok_or_else(|| invalid("native nonce requires its signed threshold proposal"))?;
         let issued = admission
             .issued_execution_nonce()
             .ok_or_else(|| invalid("bound nonce lost original issuance"))?;
         if operation.state() != AdmissionOperationState::CapturePending
             || !operation.binding().participant_requirements().approval
-            || proposal.body.proposal_id != operation.binding().operation_id().as_str()
-            || request.threshold_approval_proposal.as_ref() != Some(proposal)
             || request.execution_nonce.as_ref() != Some(issued.signed_nonce())
             || operation.execution_nonce_id() != Some(issued.nonce_id())
             || operation
@@ -137,10 +154,29 @@ impl ChioKernel {
                 "bound nonce differs from its original approval operation",
             ));
         }
+        match self.verified_original_threshold_route(
+            operation,
+            Some(presented),
+            AdmissionAuthorityUse::Fresh,
+        )? {
+            Direct => {
+                if operation.approval_set_hash().is_none() {
+                    return Err(invalid("direct threshold approval lost its reserved set"));
+                }
+                // A directly reserved proposal cannot extend the nonce window.
+                crate::kernel::admission_coordinator::require_live_nonce(
+                    issued.signed_nonce(),
+                    now,
+                )?;
+                return Ok(None);
+            }
+            CumulativeParked => {}
+        }
         self.validate_cumulative_threshold_proposal(
+            snapshot,
             request,
             proposal,
-            &self.threshold_approval_requirement(request, now / 1000)?,
+            self.revalidated_threshold_requirement(request, operation, now / 1000)?,
             now / 1000,
         )?;
         let bound_at = proposal
@@ -148,7 +184,7 @@ impl ChioKernel {
             .proposal_created_at
             .checked_mul(1000)
             .ok_or_else(|| invalid("nonce binding time overflows"))?;
-        self.verify_bound_execution_nonce_reservation(admission, request, bound_at, now)?;
+        self.verify_bound_execution_nonce_reservation(snapshot, admission, request, bound_at, now)?;
         let until = proposal
             .body
             .proposal_deadline
@@ -166,8 +202,12 @@ impl ChioKernel {
 }
 
 impl DispatchCredentialReservation<'_> {
+    /// The snapshot and full admission proof belong to the original live
+    /// invocation. Neither can be reconstructed from the retained operation.
     pub(crate) fn verify_native_dispatch<'a>(
         &'a self,
+        snapshot: &KernelAuthoritySnapshot,
+        admitted: &VerifiedCapability,
         admission: &'a DurableToolAdmission,
         request: &'a ToolCallRequest,
         grant_index: usize,
@@ -192,11 +232,13 @@ impl DispatchCredentialReservation<'_> {
             ));
         }
         let nonce_binding = self.kernel.verified_bound_execution_nonce_time(
+            snapshot,
             admission,
             request,
             self.kernel.read_authority_time()?.get(),
         )?;
         let execution_nonce = self.verify_native_execution_nonce(
+            snapshot,
             admission,
             request,
             original,
@@ -206,13 +248,20 @@ impl DispatchCredentialReservation<'_> {
         if self.kernel.is_emergency_stopped() {
             return Err(invalid("native capture denied by emergency stop"));
         }
-        self.kernel
+        let verified = self
+            .kernel
             .verify_capability_full_pre_admit(
+                snapshot,
                 &request.capability,
                 request.federated_origin_kernel_id.as_deref(),
                 self.kernel.read_authority_time()?.as_secs(),
             )
             .map_err(|error| invalid(&error))?;
+        if !admitted.same_verified_body(&verified) {
+            return Err(invalid(
+                "native capture capability differs from full admission",
+            ));
+        }
         self.kernel.check_revocation(&request.capability)?;
         self.kernel
             .validate_delegation_admission(&request.capability)?;
@@ -226,6 +275,7 @@ impl DispatchCredentialReservation<'_> {
         let prepared = self
             .kernel
             .prepare_dispatch_credentials(
+                snapshot,
                 request,
                 &request.capability,
                 dpop_required,
@@ -277,6 +327,7 @@ impl DispatchCredentialReservation<'_> {
         Ok(VerifiedNativeDispatchCredentials {
             reservation: self,
             request,
+            verified,
             operation: admission.operation(),
             original,
             grant_index,
@@ -289,6 +340,7 @@ impl DispatchCredentialReservation<'_> {
 
     fn verify_native_execution_nonce<'a>(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &'a DurableToolAdmission,
         request: &ToolCallRequest,
         original: &RetainedToolAdmissionRequestV1,
@@ -327,7 +379,7 @@ impl DispatchCredentialReservation<'_> {
             issued.canonical_bytes(),
             admission.operation(),
             original,
-            &self.kernel.receipt_signing_public_key()?,
+            snapshot,
             match binding {
                 Some(binding) => binding.bound_at_unix_ms,
                 None => self.kernel.read_authority_time()?.get(),

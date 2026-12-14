@@ -1,89 +1,28 @@
 use chio_test_support::prelude::*;
 
 use chio_core_types::{
-    Ed25519Backend, Hash, Keypair, PublicKey, Signature, SigningAlgorithm, SigningBackend,
+    sign_wrapped, verify_wrapped_bytes, AuthorityRole, Hash, KeyId, Keypair, RoleSigner,
 };
 use chio_keyring::{
-    derive_key_id, AuthorityId, BootstrapAuthorization, EventId, EventReason, KeyLogAuthorizations,
-    KeyLogEventBody, KeyLogOperation, LogId, NewKeyProofOfPossession, OldKeyAuthorization,
-    RecoveryAuthorization, RecoveryAuthorizerId, SignedKeyLogEvent, WitnessRosterId,
-    KEY_LOG_EVENT_SCHEMA, MAX_CANONICAL_RECORD_BYTES, MAX_RECOVERY_AUTHORIZATIONS,
+    ActiveKeyAuthorization, AuthorityId, BootstrapAuthorization, EventId, EventReason,
+    KeyAuthorizationSlot, KeyAuthorizationStatement, KeyLogAuthorizations, KeyLogEventBody,
+    KeyLogOperation, KeyringError, LogId, NewKeyProofOfPossession, OldKeyAuthorization,
+    RecoveryAuthorization, RecoveryAuthorizerId, RecoveryPolicyId, SignedKeyLogEvent,
+    WitnessRosterId, KEY_AUTHORIZATION_SCHEMA, KEY_LOG_EVENT_SCHEMA, MAX_CANONICAL_RECORD_BYTES,
+    MAX_RECOVERY_AUTHORIZATIONS,
 };
 
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
-}
+#[path = "support/keys.rs"]
+mod support;
 
-fn identity_key_and_universal_signature() -> (PublicKey, Signature) {
-    let mut public_key = [0_u8; 32];
-    public_key[0] = 1;
-    // R is the compressed Ed25519 base point and s = 1. For A = identity,
-    // [s]B = R + [k]A holds for every message without a private key.
-    let mut signature = [0x66_u8; 64];
-    signature[0] = 0x58;
-    signature[32..].fill(0);
-    signature[32] = 1;
-    (
-        PublicKey::from_bytes(&public_key).test_unwrap(),
-        Signature::from_bytes(&signature),
-    )
-}
-
-#[test]
-fn review_rotation_rejects_identity_key_and_universal_proof() {
-    let bootstrap = backend(1);
-    let old = backend(2);
-    let previous = genesis(&bootstrap, &old);
-    let mut event = rotation(&previous, &old, &backend(3));
-    let (key, signature) = identity_key_and_universal_signature();
-    event.body.key_id = derive_key_id(key.algorithm(), &key).test_unwrap();
-    event.body.public_key = key.clone();
-    event.authorizations.old_key = Some(OldKeyAuthorization::sign(&event.body, &old).test_unwrap());
-    event.authorizations.new_key = Some(NewKeyProofOfPossession {
-        key_id: event.body.key_id,
-        signature: signature.clone(),
-    });
-    let common = event.validate_common(
-        1,
-        Some(&previous.envelope_hash().test_unwrap()),
-        &previous.body.log_id,
-        &previous.body.authority_id,
-        Some(1_000),
-    );
-    let possession = event.verify_rotation(&old.public_key().test_unwrap());
-    assert!(
-        matches!(common, Err(chio_keyring::KeyringError::WeakKey)),
-        "weak lifecycle key passed common validation"
-    );
-    assert!(
-        matches!(
-            possession,
-            Err(chio_keyring::KeyringError::InvalidSignature)
-        ),
-        "universal proof was accepted"
-    );
-}
-
-#[test]
-fn review_genesis_rejects_universal_bootstrap_authorization() {
-    let mut event = genesis(&backend(1), &backend(2));
-    let (key, signature) = identity_key_and_universal_signature();
-    event.authorizations.bootstrap = Some(BootstrapAuthorization {
-        key_id: derive_key_id(key.algorithm(), &key).test_unwrap(),
-        signature,
-    });
-    assert!(matches!(
-        event.verify_genesis(&key),
-        Err(chio_keyring::KeyringError::InvalidSignature)
-    ));
-}
+use support::{keypair, role_signer};
 
 #[test]
 fn canonical_key_event_reader_rejects_alternate_encodings_of_a_signed_envelope() {
-    let event = genesis(&backend(1), &backend(2));
+    let event = genesis(&keypair(1), &keypair(2));
     let canonical = event.canonical_envelope_bytes().test_unwrap();
     let text = String::from_utf8(canonical.clone()).test_unwrap();
-    let escaped = text.replacen("event.genesis", r"event.\u0067enesis", 1);
+    let escaped = text.replacen("event.genesis", r"event\u002egenesis", 1);
     let reordered = serde_json::to_string(&event).test_unwrap();
     assert_ne!(escaped, text);
     assert_ne!(reordered, text);
@@ -98,12 +37,12 @@ fn canonical_key_event_reader_rejects_alternate_encodings_of_a_signed_envelope()
         let decoded: SignedKeyLogEvent = serde_json::from_str(&alternate).test_unwrap();
         assert_eq!(decoded, event);
         assert_eq!(
-            decoded.envelope_hash().test_unwrap(),
-            event.envelope_hash().test_unwrap()
+            decoded.event_hash().test_unwrap(),
+            event.event_hash().test_unwrap()
         );
         assert!(matches!(
             SignedKeyLogEvent::from_canonical_envelope_bytes(alternate.as_bytes()),
-            Err(chio_keyring::KeyringError::UntrustedInput(
+            Err(KeyringError::UntrustedInput(
                 chio_core_types::canonical::UntrustedJsonError::NonCanonical
             ))
         ));
@@ -116,12 +55,12 @@ fn canonical_key_event_reader_rejects_alternate_encodings_of_a_signed_envelope()
 
 #[test]
 fn canonical_key_event_reader_preserves_signed_full_width_timestamps() {
-    let signer = backend(1);
+    let signer = keypair(1);
     for issued_at in [(1_u64 << 53) - 1, 1_u64 << 53, (1_u64 << 53) + 1, u64::MAX] {
-        let mut event = genesis(&signer, &backend(2));
+        let mut event = genesis(&signer, &keypair(2));
         event.body.issued_at = issued_at;
         event.authorizations = KeyLogAuthorizations::bootstrap(
-            BootstrapAuthorization::sign(&event.body, &signer).test_unwrap(),
+            BootstrapAuthorization::sign(&event.body, &*signer).test_unwrap(),
         );
         let canonical = event.canonical_envelope_bytes().test_unwrap();
         let decoded = SignedKeyLogEvent::from_canonical_envelope_bytes(&canonical).test_unwrap();
@@ -133,8 +72,8 @@ fn canonical_key_event_reader_preserves_signed_full_width_timestamps() {
 
 #[test]
 fn recovery_authorizations_are_sorted_and_bounded_before_vector_growth() {
-    let signer = backend(50);
-    let body = genesis(&backend(1), &backend(2)).body;
+    let signer = role_signer(AuthorityRole::KeyLogRecovery, 50);
+    let body = genesis(&keypair(1), &keypair(2)).body;
     let authorization = |id: &str| {
         RecoveryAuthorization::sign(&body, RecoveryAuthorizerId::new(id).test_unwrap(), &signer)
             .test_unwrap()
@@ -165,7 +104,7 @@ fn recovery_authorizations_are_sorted_and_bounded_before_vector_growth() {
     assert!(SignedKeyLogEvent::from_canonical_envelope_bytes(&bytes).is_err());
 }
 
-fn genesis(bootstrap: &Ed25519Backend, authority: &Ed25519Backend) -> SignedKeyLogEvent {
+fn genesis(bootstrap: &Keypair, authority: &Keypair) -> SignedKeyLogEvent {
     let body = KeyLogEventBody {
         schema: KEY_LOG_EVENT_SCHEMA.to_string(),
         log_id: LogId::new("log.enterprise.test").test_unwrap(),
@@ -173,13 +112,8 @@ fn genesis(bootstrap: &Ed25519Backend, authority: &Ed25519Backend) -> SignedKeyL
         event_id: EventId::new("event.genesis").test_unwrap(),
         previous_event_hash: None,
         authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
-        key_id: derive_key_id(
-            authority.public_key().test_unwrap().algorithm(),
-            &authority.public_key().test_unwrap(),
-        )
-        .test_unwrap(),
-        algorithm: authority.public_key().test_unwrap().algorithm(),
-        public_key: authority.public_key().test_unwrap(),
+        key_id: authority.public_key().id(),
+        public_key: authority.public_key(),
         operation: KeyLogOperation::Genesis,
         effective_at: 1_000,
         verify_until: None,
@@ -193,25 +127,16 @@ fn genesis(bootstrap: &Ed25519Backend, authority: &Ed25519Backend) -> SignedKeyL
     }
 }
 
-fn rotation(
-    previous: &SignedKeyLogEvent,
-    old: &Ed25519Backend,
-    new: &Ed25519Backend,
-) -> SignedKeyLogEvent {
-    let body = KeyLogEventBody {
+fn rotation_body(previous: &SignedKeyLogEvent, new: &Keypair) -> KeyLogEventBody {
+    KeyLogEventBody {
         schema: KEY_LOG_EVENT_SCHEMA.to_string(),
         log_id: previous.body.log_id.clone(),
         sequence: 1,
         event_id: EventId::new("event.rotation.1").test_unwrap(),
-        previous_event_hash: Some(previous.envelope_hash().test_unwrap()),
+        previous_event_hash: Some(previous.event_hash().test_unwrap()),
         authority_id: previous.body.authority_id.clone(),
-        key_id: derive_key_id(
-            new.public_key().test_unwrap().algorithm(),
-            &new.public_key().test_unwrap(),
-        )
-        .test_unwrap(),
-        algorithm: new.public_key().test_unwrap().algorithm(),
-        public_key: new.public_key().test_unwrap(),
+        key_id: new.public_key().id(),
+        public_key: new.public_key(),
         operation: KeyLogOperation::Rotate {
             previous_key_id: previous.body.key_id,
             witness_roster_id: WitnessRosterId::new("roster.enterprise.v1").test_unwrap(),
@@ -221,7 +146,11 @@ fn rotation(
         verify_until: Some(9_000),
         reason: Some(EventReason::new("scheduled rotation").test_unwrap()),
         issued_at: 2_000,
-    };
+    }
+}
+
+fn rotation(previous: &SignedKeyLogEvent, old: &Keypair, new: &Keypair) -> SignedKeyLogEvent {
+    let body = rotation_body(previous, new);
     SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::rotation(
             OldKeyAuthorization::sign(&body, old).test_unwrap(),
@@ -231,11 +160,60 @@ fn rotation(
     }
 }
 
+/// A `Suspend` of the genesis key, signed by the two recovery members.
+fn suspend(
+    previous: &SignedKeyLogEvent,
+    recovery_a: &RoleSigner,
+    recovery_b: &RoleSigner,
+) -> SignedKeyLogEvent {
+    let body = KeyLogEventBody {
+        schema: KEY_LOG_EVENT_SCHEMA.to_string(),
+        log_id: previous.body.log_id.clone(),
+        sequence: previous.body.sequence + 1,
+        event_id: EventId::new("event.suspend.1").test_unwrap(),
+        previous_event_hash: Some(previous.event_hash().test_unwrap()),
+        authority_id: previous.body.authority_id.clone(),
+        key_id: previous.body.key_id,
+        public_key: previous.body.public_key.clone(),
+        operation: KeyLogOperation::Suspend {
+            recovery_policy_id: RecoveryPolicyId::new("recovery.enterprise.v1").test_unwrap(),
+            recovery_policy_binding: Hash::zero(),
+        },
+        effective_at: 1_500,
+        verify_until: None,
+        reason: Some(EventReason::new("key in doubt").test_unwrap()),
+        issued_at: 1_500,
+    };
+    sign_by_quorum(body, recovery_a, recovery_b)
+}
+
+fn sign_by_quorum(
+    body: KeyLogEventBody,
+    recovery_a: &RoleSigner,
+    recovery_b: &RoleSigner,
+) -> SignedKeyLogEvent {
+    SignedKeyLogEvent {
+        authorizations: KeyLogAuthorizations::recovery(vec![
+            RecoveryAuthorization::sign(
+                &body,
+                RecoveryAuthorizerId::new("recovery.a").test_unwrap(),
+                recovery_a,
+            )
+            .test_unwrap(),
+            RecoveryAuthorization::sign(
+                &body,
+                RecoveryAuthorizerId::new("recovery.b").test_unwrap(),
+                recovery_b,
+            )
+            .test_unwrap(),
+        ]),
+        body,
+    }
+}
+
 #[test]
 fn canonical_body_and_complete_envelope_are_stable_and_non_self_referential() {
-    let bootstrap = backend(1);
-    let authority = backend(2);
-    let event = genesis(&bootstrap, &authority);
+    let event = genesis(&keypair(1), &keypair(2));
 
     let body_bytes = event.body.signing_body().test_unwrap().into_vec();
     let envelope_bytes = event.canonical_envelope_bytes().test_unwrap();
@@ -250,116 +228,494 @@ fn canonical_body_and_complete_envelope_are_stable_and_non_self_referential() {
         restored.canonical_envelope_bytes().test_unwrap(),
         envelope_bytes
     );
+    let signature_text = event
+        .authorizations
+        .bootstrap
+        .as_ref()
+        .test_unwrap()
+        .signature
+        .to_text();
     assert!(!body_bytes
-        .windows(
-            event
-                .authorizations
-                .bootstrap
-                .as_ref()
-                .test_unwrap()
-                .signature
-                .to_hex()
-                .len()
-        )
-        .any(|window| window
-            == event
-                .authorizations
-                .bootstrap
-                .as_ref()
-                .test_unwrap()
-                .signature
-                .to_hex()
-                .as_bytes()));
+        .windows(signature_text.len())
+        .any(|window| window == signature_text.as_bytes()));
 }
 
 #[test]
-fn complete_envelope_hash_and_merkle_leaf_cover_every_signature_byte() {
-    let bootstrap = backend(1);
-    let authority = backend(2);
-    let event = genesis(&bootstrap, &authority);
-    let original_envelope_hash = event.envelope_hash().test_unwrap();
+fn event_identity_and_merkle_leaf_bind_the_body_and_no_signature_byte() {
+    let event = genesis(&keypair(1), &keypair(2));
+    let original_event_hash = event.event_hash().test_unwrap();
     let original_leaf_hash = event.merkle_leaf_hash().test_unwrap();
 
-    let mut tampered = event.clone();
-    tampered.authorizations.bootstrap =
-        Some(BootstrapAuthorization::sign(&tampered.body, &backend(9)).test_unwrap());
-
+    // Another bootstrap signature over the same body: same identity, same
+    // leaf, so a re-signed event cannot fork the log.
+    let mut resigned = event.clone();
+    resigned.authorizations.bootstrap =
+        Some(BootstrapAuthorization::sign(&resigned.body, &*keypair(9)).test_unwrap());
     assert_ne!(
-        tampered.envelope_hash().test_unwrap(),
-        original_envelope_hash
+        resigned.canonical_envelope_bytes().test_unwrap(),
+        event.canonical_envelope_bytes().test_unwrap()
     );
-    assert_ne!(
-        tampered.merkle_leaf_hash().test_unwrap(),
+    assert_eq!(resigned.event_hash().test_unwrap(), original_event_hash);
+    assert_eq!(
+        resigned.merkle_leaf_hash().test_unwrap(),
         original_leaf_hash
     );
-    assert_eq!(
-        tampered.body.signing_body().test_unwrap(),
-        event.body.signing_body().test_unwrap()
-    );
+
+    // Any body change moves both.
+    let mut changed = event;
+    changed.body.effective_at += 1;
+    assert_ne!(changed.event_hash().test_unwrap(), original_event_hash);
+    assert_ne!(changed.merkle_leaf_hash().test_unwrap(), original_leaf_hash);
 }
 
 #[test]
-fn key_id_binds_algorithm_and_complete_self_describing_public_key() {
-    let authority = backend(2);
-    let key = authority.public_key().test_unwrap();
-    let ed25519 = derive_key_id(SigningAlgorithm::Ed25519, &key).test_unwrap();
+fn key_id_is_the_core_key_id() {
+    let authority = keypair(2);
+    let event = genesis(&keypair(1), &authority);
+    let key_id: KeyId = event.body.key_id;
+    assert_eq!(key_id, authority.public_key().id());
+    assert_ne!(key_id, keypair(3).public_key().id());
+    assert_eq!(KeyId::from_hex(&key_id.to_hex()).test_unwrap(), key_id);
 
-    assert!(derive_key_id(SigningAlgorithm::P256, &key).is_err());
-    assert_eq!(ed25519, derive_key_id(key.algorithm(), &key).test_unwrap());
-    assert_ne!(
-        ed25519,
-        derive_key_id(
-            backend(3).public_key().test_unwrap().algorithm(),
-            &backend(3).public_key().test_unwrap()
-        )
+    let mut mismatched = event;
+    mismatched.body.key_id = keypair(3).public_key().id();
+    assert!(matches!(
+        mismatched.validate_common(
+            0,
+            None,
+            &mismatched.body.log_id,
+            &mismatched.body.authority_id,
+            None,
+        ),
+        Err(KeyringError::KeyIdMismatch)
+    ));
+}
+
+#[test]
+fn event_with_an_algorithm_member_is_refused() {
+    let event = genesis(&keypair(1), &keypair(2));
+    let mut envelope = serde_json::to_value(&event).test_unwrap();
+    envelope
+        .get_mut("body")
+        .and_then(serde_json::Value::as_object_mut)
         .test_unwrap()
-    );
+        .insert("algorithm".to_string(), serde_json::json!("ml-dsa-87"));
+    let canonical = chio_core_types::canonical_json_bytes(&envelope).test_unwrap();
+    assert!(SignedKeyLogEvent::from_canonical_envelope_bytes(&canonical).is_err());
+
+    let mut body = serde_json::to_value(&event.body).test_unwrap();
+    body.as_object_mut()
+        .test_unwrap()
+        .insert("algorithm".to_string(), serde_json::json!("ml-dsa-87"));
+    assert!(serde_json::from_value::<KeyLogEventBody>(body).is_err());
 }
 
 #[test]
 fn genesis_and_rotation_require_exact_authorization_sets() {
-    let bootstrap = backend(1);
-    let old = backend(2);
-    let new = backend(3);
+    let bootstrap = keypair(1);
+    let old = keypair(2);
+    let new = keypair(3);
     let genesis = genesis(&bootstrap, &old);
     genesis
-        .verify_genesis(&bootstrap.public_key().test_unwrap())
+        .verify_genesis(&bootstrap.public_key())
         .test_unwrap();
 
     let rotation = rotation(&genesis, &old, &new);
-    rotation
-        .verify_rotation(&old.public_key().test_unwrap())
-        .test_unwrap();
+    rotation.verify_rotation(&old.public_key()).test_unwrap();
 
     let mut bad_old = rotation.clone();
     bad_old.authorizations.old_key =
-        Some(OldKeyAuthorization::sign(&bad_old.body, &backend(8)).test_unwrap());
+        Some(OldKeyAuthorization::sign(&bad_old.body, &*keypair(8)).test_unwrap());
     assert!(matches!(
-        bad_old.verify_rotation(&old.public_key().test_unwrap()),
-        Err(chio_keyring::KeyringError::InvalidSignature)
+        bad_old.verify_rotation(&old.public_key()),
+        Err(KeyringError::InvalidSignature)
     ));
 
     let mut bad_new = rotation.clone();
     bad_new.authorizations.new_key =
-        Some(NewKeyProofOfPossession::sign(&bad_new.body, &backend(8)).test_unwrap());
+        Some(NewKeyProofOfPossession::sign(&bad_new.body, &*keypair(8)).test_unwrap());
     assert!(matches!(
-        bad_new.verify_rotation(&old.public_key().test_unwrap()),
-        Err(chio_keyring::KeyringError::InvalidSignature)
+        bad_new.verify_rotation(&old.public_key()),
+        Err(KeyringError::InvalidSignature)
     ));
 
     let mut missing = rotation;
     missing.authorizations.new_key = None;
     assert!(matches!(
-        missing.verify_rotation(&old.public_key().test_unwrap()),
-        Err(chio_keyring::KeyringError::InvalidAuthorizationSet)
+        missing.verify_rotation(&old.public_key()),
+        Err(KeyringError::InvalidAuthorizationSet)
     ));
 }
 
 #[test]
+fn direct_genesis_verification_rejects_invalid_bodies_even_when_freshly_signed() {
+    let bootstrap = keypair(1);
+    let key = bootstrap.public_key();
+    let mut event = genesis(&bootstrap, &keypair(2));
+    event.verify_genesis(&key).test_unwrap();
+    let verify_signed = |body: KeyLogEventBody| {
+        let authorization = BootstrapAuthorization::sign(&body, &*bootstrap).test_unwrap();
+        SignedKeyLogEvent {
+            body,
+            authorizations: KeyLogAuthorizations::bootstrap(authorization),
+        }
+        .verify_genesis(&key)
+    };
+
+    let body = event.body.clone();
+    event.body.sequence = 1;
+    assert!(matches!(
+        event.verify_genesis(&key),
+        Err(KeyringError::InvalidSignature)
+    ));
+    assert!(matches!(
+        verify_signed(event.body),
+        Err(KeyringError::SequenceMismatch {
+            expected: 0,
+            actual: 1
+        })
+    ));
+    assert!(matches!(
+        verify_signed(KeyLogEventBody {
+            previous_event_hash: Some(Hash::zero()),
+            ..body.clone()
+        }),
+        Err(KeyringError::PredecessorMismatch)
+    ));
+    assert!(matches!(
+        verify_signed(KeyLogEventBody {
+            key_id: keypair(3).public_key().id(),
+            ..body.clone()
+        }),
+        Err(KeyringError::KeyIdMismatch)
+    ));
+    assert!(matches!(
+        verify_signed(KeyLogEventBody {
+            issued_at: 1_001,
+            ..body.clone()
+        }),
+        Err(KeyringError::InvalidTimeOrdering)
+    ));
+    assert!(matches!(
+        verify_signed(KeyLogEventBody {
+            verify_until: Some(body.effective_at),
+            ..body.clone()
+        }),
+        Err(KeyringError::InvalidTimeOrdering)
+    ));
+    assert!(matches!(
+        verify_signed(KeyLogEventBody {
+            schema: KEY_AUTHORIZATION_SCHEMA.to_string(),
+            ..body
+        }),
+        Err(KeyringError::UnsupportedSchema(schema)) if schema == KEY_AUTHORIZATION_SCHEMA
+    ));
+}
+
+#[test]
+fn direct_genesis_verification_requires_distinct_bootstrap_and_leaf_keys() {
+    let bootstrap = keypair(1);
+    let key = bootstrap.public_key();
+    genesis(&bootstrap, &keypair(2))
+        .verify_genesis(&key)
+        .test_unwrap();
+    assert!(matches!(
+        genesis(&bootstrap, &bootstrap).verify_genesis(&key),
+        Err(KeyringError::DuplicateIdentifier)
+    ));
+}
+
+#[test]
+fn direct_rotation_verification_requires_distinct_old_and_new_keys() {
+    let old = keypair(2);
+    let new = keypair(3);
+    let genesis = genesis(&keypair(1), &old);
+    let active = old.public_key();
+    rotation(&genesis, &old, &new)
+        .verify_rotation(&active)
+        .test_unwrap();
+
+    let mut reused = rotation(&genesis, &old, &old);
+    assert!(matches!(
+        reused.verify_rotation(&active),
+        Err(KeyringError::DuplicateIdentifier)
+    ));
+
+    // A bad second authorization must still fail before the reuse check.
+    reused.authorizations.new_key =
+        Some(NewKeyProofOfPossession::sign(&reused.body, &*new).test_unwrap());
+    assert!(matches!(
+        reused.verify_rotation(&active),
+        Err(KeyringError::InvalidSignature)
+    ));
+}
+
+#[test]
+fn direct_rotation_verification_rejects_a_freshly_signed_mismatched_key_id() {
+    let old = keypair(2);
+    let new = keypair(3);
+    let genesis = genesis(&keypair(1), &old);
+    let active = old.public_key();
+    let mut event = rotation(&genesis, &old, &new);
+    event.verify_rotation(&active).test_unwrap();
+
+    // Replay checks the derived id before deciding whether an id was reused.
+    for claimed_id in [active.id(), keypair(4).public_key().id()] {
+        event.body.key_id = claimed_id;
+        assert!(matches!(
+            event.verify_rotation(&active),
+            Err(KeyringError::InvalidSignature)
+        ));
+        event.authorizations = KeyLogAuthorizations::rotation(
+            OldKeyAuthorization::sign(&event.body, &*old).test_unwrap(),
+            NewKeyProofOfPossession::sign(&event.body, &*new).test_unwrap(),
+        );
+        assert!(matches!(
+            event.verify_rotation(&active),
+            Err(KeyringError::KeyIdMismatch)
+        ));
+    }
+}
+
+#[test]
+fn key_authorization_for_another_event_is_refused() {
+    let bootstrap = keypair(1);
+    let old = keypair(2);
+    let new = keypair(3);
+    let genesis = genesis(&bootstrap, &old);
+    let rotation = rotation(&genesis, &old, &new);
+
+    // Both authorizations were made for an earlier body of this event.
+    let mut moved = rotation.clone();
+    moved.body.effective_at = 2_001;
+    assert!(matches!(
+        moved.verify_rotation(&old.public_key()),
+        Err(KeyringError::InvalidSignature)
+    ));
+
+    // A bootstrap authorization made for another log's genesis.
+    let mut foreign = genesis.clone();
+    foreign.body.log_id = LogId::new("log.foreign.test").test_unwrap();
+    let foreign_authorization =
+        BootstrapAuthorization::sign(&foreign.body, &*bootstrap).test_unwrap();
+    let mut replayed = genesis;
+    replayed.authorizations = KeyLogAuthorizations::bootstrap(foreign_authorization);
+    assert!(matches!(
+        replayed.verify_genesis(&bootstrap.public_key()),
+        Err(KeyringError::InvalidSignature)
+    ));
+}
+
+#[test]
+fn key_authorization_in_the_wrong_slot_is_refused() {
+    let old = keypair(2);
+    let new = keypair(3);
+    let genesis = genesis(&keypair(1), &old);
+    let body = rotation_body(&genesis, &new);
+
+    // The old key's statement for the active-key slot, placed in the
+    // old-key slot.
+    let active = ActiveKeyAuthorization::sign(&body, &*old).test_unwrap();
+    let wrong_old = SignedKeyLogEvent {
+        authorizations: KeyLogAuthorizations::rotation(
+            OldKeyAuthorization {
+                key_id: active.key_id,
+                signature: active.signature,
+            },
+            NewKeyProofOfPossession::sign(&body, &*new).test_unwrap(),
+        ),
+        body: body.clone(),
+    };
+    assert!(matches!(
+        wrong_old.verify_rotation(&old.public_key()),
+        Err(KeyringError::InvalidSignature)
+    ));
+
+    // The new key's statement for the old-key slot, placed in the new-key
+    // slot.
+    let swapped = OldKeyAuthorization::sign(&body, &*new).test_unwrap();
+    let wrong_new = SignedKeyLogEvent {
+        authorizations: KeyLogAuthorizations::rotation(
+            OldKeyAuthorization::sign(&body, &*old).test_unwrap(),
+            NewKeyProofOfPossession {
+                key_id: swapped.key_id,
+                signature: swapped.signature,
+            },
+        ),
+        body,
+    };
+    assert!(matches!(
+        wrong_new.verify_rotation(&old.public_key()),
+        Err(KeyringError::InvalidSignature)
+    ));
+}
+
+#[test]
+fn key_authorization_by_a_key_other_than_the_slot_key_is_refused() {
+    let old = keypair(2);
+    let new = keypair(3);
+    let other = keypair(8);
+    let genesis = genesis(&keypair(1), &old);
+    let body = rotation_body(&genesis, &new);
+
+    // Another key signs the old-key statement naming its own id.
+    let honest_other = SignedKeyLogEvent {
+        authorizations: KeyLogAuthorizations::rotation(
+            OldKeyAuthorization::sign(&body, &*other).test_unwrap(),
+            NewKeyProofOfPossession::sign(&body, &*new).test_unwrap(),
+        ),
+        body: body.clone(),
+    };
+    assert!(matches!(
+        honest_other.verify_rotation(&old.public_key()),
+        Err(KeyringError::InvalidSignature)
+    ));
+
+    // Another key signs a statement that names the old key as authorizer.
+    let statement = KeyAuthorizationStatement {
+        schema: KEY_AUTHORIZATION_SCHEMA.to_string(),
+        log_id: body.log_id.clone(),
+        event_body_hash: body.body_digest().test_unwrap(),
+        authorizer_key_id: old.public_key().id(),
+        slot: KeyAuthorizationSlot::OldKey,
+    };
+    let (outcome, _) = sign_wrapped(&*other, KEY_AUTHORIZATION_SCHEMA, &statement).test_unwrap();
+    let impostor = SignedKeyLogEvent {
+        authorizations: KeyLogAuthorizations::rotation(
+            OldKeyAuthorization {
+                key_id: old.public_key().id(),
+                signature: outcome.signature,
+            },
+            NewKeyProofOfPossession::sign(&body, &*new).test_unwrap(),
+        ),
+        body,
+    };
+    assert!(matches!(
+        impostor.verify_rotation(&old.public_key()),
+        Err(KeyringError::InvalidSignature)
+    ));
+}
+
+#[test]
+fn two_signings_of_one_authorization_have_one_identity() {
+    let old = keypair(2);
+    let new = keypair(3);
+    let genesis = genesis(&keypair(1), &old);
+    let first = rotation(&genesis, &old, &new);
+    let second = rotation(&genesis, &old, &new);
+
+    // ML-DSA signing is hedged: the two signings differ.
+    assert_ne!(
+        first
+            .authorizations
+            .old_key
+            .as_ref()
+            .test_unwrap()
+            .signature,
+        second
+            .authorizations
+            .old_key
+            .as_ref()
+            .test_unwrap()
+            .signature
+    );
+    assert_ne!(
+        first.canonical_envelope_bytes().test_unwrap(),
+        second.canonical_envelope_bytes().test_unwrap()
+    );
+    // Both verify, and both name one event.
+    first.verify_rotation(&old.public_key()).test_unwrap();
+    second.verify_rotation(&old.public_key()).test_unwrap();
+    assert_eq!(
+        first.event_hash().test_unwrap(),
+        second.event_hash().test_unwrap()
+    );
+    assert_eq!(
+        first.merkle_leaf_hash().test_unwrap(),
+        second.merkle_leaf_hash().test_unwrap()
+    );
+}
+
+#[test]
+fn suspend_from_another_log_or_sequence_is_refused() {
+    let recovery_a = role_signer(AuthorityRole::KeyLogRecovery, 30);
+    let recovery_b = role_signer(AuthorityRole::KeyLogRecovery, 31);
+    let genesis = genesis(&keypair(1), &keypair(2));
+    let suspend = suspend(&genesis, &recovery_a, &recovery_b);
+    let previous = genesis.event_hash().test_unwrap();
+    let validate = |event: &SignedKeyLogEvent| {
+        event.validate_common(
+            1,
+            Some(&previous),
+            &genesis.body.log_id,
+            &genesis.body.authority_id,
+            Some(genesis.body.issued_at),
+        )
+    };
+    validate(&suspend).test_unwrap();
+
+    // The same suspend re-issued in another log, at another sequence, or
+    // after another head, signed afresh by the quorum.
+    let mut other_log = suspend.body.clone();
+    other_log.log_id = LogId::new("log.foreign.test").test_unwrap();
+    assert!(matches!(
+        validate(&sign_by_quorum(other_log, &recovery_a, &recovery_b)),
+        Err(KeyringError::IdentityMismatch)
+    ));
+    let mut later = suspend.body.clone();
+    later.sequence = 2;
+    assert!(matches!(
+        validate(&sign_by_quorum(later, &recovery_a, &recovery_b)),
+        Err(KeyringError::SequenceMismatch {
+            expected: 1,
+            actual: 2
+        })
+    ));
+    let mut other_head = suspend.body.clone();
+    other_head.previous_event_hash = Some(Hash::zero());
+    assert!(matches!(
+        validate(&sign_by_quorum(other_head, &recovery_a, &recovery_b)),
+        Err(KeyringError::PredecessorMismatch)
+    ));
+
+    // The quorum's signatures bind the log id, sequence and predecessor: a
+    // signature made for this suspend verifies for no altered body.
+    let signature = &suspend.authorizations.recovery[0].signature;
+    let recovery_key = chio_core_types::Signer::public_key(&recovery_a).test_unwrap();
+    verify_wrapped_bytes(
+        &recovery_key,
+        KEY_LOG_EVENT_SCHEMA,
+        &suspend.body.signing_body().test_unwrap(),
+        signature,
+    )
+    .test_unwrap();
+    for altered in [
+        KeyLogEventBody {
+            log_id: LogId::new("log.foreign.test").test_unwrap(),
+            ..suspend.body.clone()
+        },
+        KeyLogEventBody {
+            sequence: 2,
+            ..suspend.body.clone()
+        },
+        KeyLogEventBody {
+            previous_event_hash: Some(Hash::zero()),
+            ..suspend.body.clone()
+        },
+    ] {
+        assert!(verify_wrapped_bytes(
+            &recovery_key,
+            KEY_LOG_EVENT_SCHEMA,
+            &altered.signing_body().test_unwrap(),
+            signature,
+        )
+        .is_err());
+    }
+}
+
+#[test]
 fn common_validation_rejects_schema_sequence_predecessor_and_time_errors() {
-    let bootstrap = backend(1);
-    let authority = backend(2);
-    let event = genesis(&bootstrap, &authority);
+    let event = genesis(&keypair(1), &keypair(2));
 
     event
         .validate_common(0, None, &event.body.log_id, &event.body.authority_id, None)
@@ -396,55 +752,4 @@ fn common_validation_rejects_schema_sequence_predecessor_and_time_errors() {
             None,
         )
         .is_err());
-}
-
-const IDENTITY_POINT_HEX: &str = "0100000000000000000000000000000000000000000000000000000000000000";
-
-fn identity_point_rotation(genesis: &SignedKeyLogEvent, old: &Ed25519Backend) -> SignedKeyLogEvent {
-    let identity = PublicKey::from_hex(IDENTITY_POINT_HEX).test_unwrap();
-    let mut body = rotation(genesis, old, &backend(3)).body;
-    body.key_id = derive_key_id(SigningAlgorithm::Ed25519, &identity).test_unwrap();
-    body.public_key = identity;
-    // R = identity point, s = 0 verifies for every message under the identity key
-    // unless the verifier rejects small-order points.
-    let universal =
-        Signature::from_hex(&format!("{IDENTITY_POINT_HEX}{}", "0".repeat(64))).test_unwrap();
-    SignedKeyLogEvent {
-        authorizations: KeyLogAuthorizations::rotation(
-            OldKeyAuthorization::sign(&body, old).test_unwrap(),
-            NewKeyProofOfPossession {
-                key_id: body.key_id,
-                signature: universal,
-            },
-        ),
-        body,
-    }
-}
-
-#[test]
-fn rotation_to_the_identity_point_fails_proof_of_possession() {
-    let old = backend(2);
-    let genesis = genesis(&backend(1), &old);
-    let rotation = identity_point_rotation(&genesis, &old);
-    assert!(matches!(
-        rotation.verify_rotation(&old.public_key().test_unwrap()),
-        Err(chio_keyring::KeyringError::InvalidSignature)
-    ));
-}
-
-#[test]
-fn common_validation_rejects_a_small_order_event_key() {
-    let old = backend(2);
-    let genesis = genesis(&backend(1), &old);
-    let rotation = identity_point_rotation(&genesis, &old);
-    assert!(matches!(
-        rotation.validate_common(
-            1,
-            Some(&genesis.envelope_hash().test_unwrap()),
-            &genesis.body.log_id,
-            &genesis.body.authority_id,
-            Some(genesis.body.issued_at),
-        ),
-        Err(chio_keyring::KeyringError::WeakKey)
-    ));
 }

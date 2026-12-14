@@ -1,4 +1,5 @@
 use super::*;
+use chio_kernel::admission_operation::UnavailableOriginalAdmissionAuthorities;
 
 fn projection_fixture() -> Result<Connection, rusqlite::Error> {
     let connection = Connection::open_in_memory()?;
@@ -150,15 +151,25 @@ fn authority_snapshot_includes_payment_projection() -> Result<(), Box<dyn std::e
 #[test]
 fn factor_assignment_authority_reference_is_exact() -> Result<(), Box<dyn std::error::Error>> {
     let connection = factor_projection_fixture()?;
-    let reference =
-        projection_reference_digest(&connection, "factor_assignment_authority_set", "active", 1)?;
+    let reference = projection_reference_digest(
+        &connection,
+        "factor_assignment_authority_set",
+        "active",
+        1,
+        &UnavailableOriginalAdmissionAuthorities,
+    )?;
     assert_eq!(
         reference,
         "65555c1ac79c44d41687384af06f00a441f0a1fd738d1415e74bdf136651f429"
     );
     let commit = factor_commit(reference);
 
-    assert!(verify_projection_reference(&connection, &commit).is_ok());
+    assert!(verify_projection_reference(
+        &connection,
+        &commit,
+        &UnavailableOriginalAdmissionAuthorities
+    )
+    .is_ok());
 
     connection.execute(
         r#"
@@ -170,7 +181,12 @@ fn factor_assignment_authority_reference_is_exact() -> Result<(), Box<dyn std::e
         [],
     )?;
 
-    assert!(verify_projection_reference(&connection, &commit).is_err());
+    assert!(verify_projection_reference(
+        &connection,
+        &commit,
+        &UnavailableOriginalAdmissionAuthorities
+    )
+    .is_err());
     Ok(())
 }
 
@@ -178,7 +194,11 @@ fn factor_assignment_authority_reference_is_exact() -> Result<(), Box<dyn std::e
 fn factor_assignment_authority_coverage_is_exact_and_closed(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let connection = factor_projection_fixture()?;
-    assert!(verify_global_projection_coverage(&connection).is_err());
+    assert!(verify_global_projection_coverage(
+        &connection,
+        &UnavailableOriginalAdmissionAuthorities
+    )
+    .is_err());
 
     for (key, generation, exact) in [
         ("active", 1, true),
@@ -188,7 +208,11 @@ fn factor_assignment_authority_coverage_is_exact_and_closed(
         let connection = factor_projection_fixture()?;
         insert_factor_global_commit(&connection, key, generation)?;
         assert_eq!(
-            verify_global_projection_coverage(&connection).is_ok(),
+            verify_global_projection_coverage(
+                &connection,
+                &UnavailableOriginalAdmissionAuthorities
+            )
+            .is_ok(),
             exact
         );
     }
@@ -226,6 +250,7 @@ fn channel_release_projection_references_are_exact_and_unknown_kinds_stay_closed
         "channel_release_publication",
         "channel-1",
         1,
+        &UnavailableOriginalAdmissionAuthorities,
     )
     .is_ok());
     assert!(projection_reference_digest(
@@ -233,9 +258,17 @@ fn channel_release_projection_references_are_exact_and_unknown_kinds_stay_closed
         "channel_release_publication",
         "channel-1",
         2,
+        &UnavailableOriginalAdmissionAuthorities,
     )
     .is_err());
-    assert!(projection_reference_digest(&connection, "unknown", "channel-1", 1).is_err());
+    assert!(projection_reference_digest(
+        &connection,
+        "unknown",
+        "channel-1",
+        1,
+        &UnavailableOriginalAdmissionAuthorities
+    )
+    .is_err());
     assert!(verify_channel_release_projection_coverage(&connection).is_ok());
 
     connection.execute_batch(

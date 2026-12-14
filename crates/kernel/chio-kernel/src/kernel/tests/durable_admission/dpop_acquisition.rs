@@ -3,6 +3,7 @@ use super::*;
 use crate::admission_operation::dpop_claim::*;
 use crate::admission_operation::{AdmissionDigest, AdmissionRecoveryLease};
 use crate::dpop::authority::DpopReplayAuthority;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use std::sync::{Arc, Mutex};
 
 #[path = "dpop_acquisition/callbacks.rs"]
@@ -11,8 +12,11 @@ mod callbacks;
 mod fixture;
 use callbacks::Mode;
 pub(super) use callbacks::TestDpop;
+pub(super) use fixture::read_only_profile_fixture;
 use fixture::*;
-pub(in crate::kernel::tests) use fixture::{fixture_authority, install_fixture_authority};
+pub(in crate::kernel::tests) use fixture::{
+    fixture_authority, install_enrolled_fixture_authority, install_fixture_authority,
+};
 
 pub(super) fn selected_profile_fixture() -> (
     ChioKernel,
@@ -38,9 +42,11 @@ pub(in crate::kernel::tests) fn claim(
     kernel: &ChioKernel,
     request: &ToolCallRequest,
 ) -> DurableToolAdmission {
-    let mut admission = begin(kernel, request);
+    let snapshot = kernel.authority_snapshot();
+    let mut admission = begin(kernel, &snapshot, request);
     let prepared = kernel
         .prepare_dispatch_credentials(
+            &snapshot,
             request,
             &request.capability,
             true,
@@ -67,8 +73,10 @@ fn dpop_configuration_and_reservation_cannot_bypass_durable_custody() {
         no_runtime.verify_required_dpop_preview(&request, &request.capability),
         Err(KernelError::Dpop(crate::dpop::DpopError::MissingAuthority))
     ));
+    let snapshot = kernel.authority_snapshot();
     let prepared = kernel
         .prepare_dispatch_credentials(
+            &snapshot,
             &request,
             &request.capability,
             true,
@@ -78,7 +86,14 @@ fn dpop_configuration_and_reservation_cannot_bypass_durable_custody() {
         .expect("proof preparation is not a reservation");
     assert!(prepared.reserve().is_err());
     assert!(kernel
-        .reserve_admitted_dispatch_credentials(&request, true, current_unix_timestamp(), None, 0,)
+        .reserve_admitted_dispatch_credentials(
+            &snapshot,
+            &request,
+            true,
+            current_unix_timestamp(),
+            None,
+            0,
+        )
         .is_err());
     assert!(store
         .dpop_recovery
@@ -94,8 +109,10 @@ fn dispatch_deadline_keeps_the_original_dpop_window() {
     let (kernel, request, _, _) = fixture(Mode::Normal);
     let proof = request.dpop_proof.as_ref().expect("original proof");
     let deadline = (proof.body.issued_at + 300 + 1) * 1000;
+    let snapshot = kernel.authority_snapshot();
     let prepared = kernel
         .prepare_dispatch_credentials(
+            &snapshot,
             &request,
             &request.capability,
             true,
@@ -121,9 +138,11 @@ fn dispatch_deadline_keeps_the_original_dpop_window() {
 #[test]
 fn lost_claim_and_history_acknowledgements_require_fresh_recovery() {
     let (kernel, request, store, calls) = fixture(Mode::LostAckAndHistoryPanic);
-    let mut admission = begin(&kernel, &request);
+    let snapshot = kernel.authority_snapshot();
+    let mut admission = begin(&kernel, &snapshot, &request);
     let original = admission.operation().clone();
     let decision = kernel.run_pre_budget_admission(
+        &snapshot,
         &request,
         None,
         None,
@@ -157,10 +176,17 @@ fn lost_claim_and_history_acknowledgements_require_fresh_recovery() {
 
 #[test]
 fn foreign_prepared_kernel_cannot_claim_another_kernels_dpop_operation() {
-    let (kernel, request, store, _) = fixture(Mode::Normal);
-    let (other, _, _, _) = fixture(Mode::Normal);
+    let agent = make_keypair();
+    let (kernel, request, store, _) = fixture_with_agent(Mode::Normal, &agent);
+    let (other, other_request, other_store, _) = fixture_with_agent(Mode::Normal, &agent);
+    assert_eq!(request.capability.subject, agent.public_key().id());
+    assert_eq!(other_request.capability.subject, request.capability.subject);
+    assert_ne!(other_request.capability.issuer, request.capability.issuer);
+    assert!(!Arc::ptr_eq(&store, &other_store));
+    let other_snapshot = other.authority_snapshot();
     let prepared = other
         .prepare_dispatch_credentials(
+            &other_snapshot,
             &request,
             &request.capability,
             true,
@@ -168,11 +194,14 @@ fn foreign_prepared_kernel_cannot_claim_another_kernels_dpop_operation() {
             false,
         )
         .expect("same independently configured domain verifies the proof");
-    let mut admission = begin(&kernel, &request);
+    let snapshot = kernel.authority_snapshot();
+    let mut admission = begin(&kernel, &snapshot, &request);
     let original = admission.operation().clone();
-    assert!(kernel
-        .claim_prepared_dpop(&prepared, &mut admission, 0, current_unix_timestamp_ms(),)
-        .is_err());
+    assert!(matches!(
+        kernel.claim_prepared_dpop(&prepared, &mut admission, 0, current_unix_timestamp_ms()),
+        Err(KernelError::DurableAdmission(reason)) if reason == "prepared credentials belong to a different kernel"
+    ));
+    assert!(other_store.dpop_history().is_empty());
     assert_eq!(admission.operation(), &original);
     assert!(store
         .dpop_recovery
@@ -182,10 +211,17 @@ fn foreign_prepared_kernel_cannot_claim_another_kernels_dpop_operation() {
         .history
         .is_empty());
 }
-pub(in crate::kernel::tests) fn begin(
+
+fn begin(
     kernel: &ChioKernel,
+    snapshot: &KernelAuthoritySnapshot,
     request: &ToolCallRequest,
 ) -> DurableToolAdmission {
+    let now = kernel.read_authority_time().expect("authority time");
+    let verified = kernel
+        .verify_capability_full_pre_admit(snapshot, &request.capability, None, now.as_secs())
+        .expect("verified original capability");
+    assert!(verified.matches_verified_token_body(&request.capability));
     let matching = resolve_required_matching_grants(
         &request.capability,
         &request.tool_name,
@@ -195,7 +231,14 @@ pub(in crate::kernel::tests) fn begin(
     )
     .expect("grants");
     kernel
-        .begin_durable_tool_admission(request, &matching, current_unix_timestamp_ms())
+        .begin_durable_tool_admission(
+            snapshot,
+            &verified,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            request,
+            &matching,
+            now.get(),
+        )
         .expect("begin")
         .expect("durable")
 }
@@ -212,9 +255,11 @@ fn dpop_claim_failures_preserve_the_confirmed_operation_for_cleanup() {
         Mode::HistoryPanic,
     ] {
         let (kernel, request, store, calls) = fixture(mode);
-        let mut admission = begin(&kernel, &request);
+        let snapshot = kernel.authority_snapshot();
+        let mut admission = begin(&kernel, &snapshot, &request);
         let original = admission.operation().clone();
         let decision = kernel.run_pre_budget_admission(
+            &snapshot,
             &request,
             None,
             None,
@@ -250,10 +295,12 @@ fn dpop_claim_failures_preserve_the_confirmed_operation_for_cleanup() {
 #[test]
 fn dpop_reservation_requires_the_original_prepared_request_and_grant() {
     let (kernel, request, store, _) = fixture(Mode::Normal);
-    let mut admission = begin(&kernel, &request);
+    let snapshot = kernel.authority_snapshot();
+    let mut admission = begin(&kernel, &snapshot, &request);
     assert!(
         kernel
             .run_pre_budget_admission(
+                &snapshot,
                 &request,
                 None,
                 None,
@@ -271,6 +318,7 @@ fn dpop_reservation_requires_the_original_prepared_request_and_grant() {
             changed.arguments = serde_json::json!({"replacement": true});
         }
         let result = kernel.reserve_admitted_dispatch_credentials(
+            &snapshot,
             &changed,
             true,
             current_unix_timestamp(),
@@ -285,6 +333,7 @@ fn dpop_reservation_requires_the_original_prepared_request_and_grant() {
     }
     let reservation = kernel
         .reserve_admitted_dispatch_credentials(
+            &snapshot,
             &request,
             true,
             current_unix_timestamp(),
@@ -302,10 +351,12 @@ fn dpop_reservation_requires_the_original_prepared_request_and_grant() {
 #[test]
 fn dpop_cleanup_requires_a_confirmed_exact_release() {
     let (kernel, request, store, _) = fixture(Mode::Normal);
-    let mut admission = begin(&kernel, &request);
+    let snapshot = kernel.authority_snapshot();
+    let mut admission = begin(&kernel, &snapshot, &request);
     assert!(
         kernel
             .run_pre_budget_admission(
+                &snapshot,
                 &request,
                 None,
                 None,
@@ -334,10 +385,12 @@ fn dpop_cleanup_requires_a_confirmed_exact_release() {
 #[test]
 fn dropping_an_old_reservation_cannot_release_its_successor_episode() {
     let (kernel, request, store, _) = fixture(Mode::Normal);
-    let mut admission = begin(&kernel, &request);
+    let snapshot = kernel.authority_snapshot();
+    let mut admission = begin(&kernel, &snapshot, &request);
     assert!(
         kernel
             .run_pre_budget_admission(
+                &snapshot,
                 &request,
                 None,
                 None,
@@ -351,6 +404,7 @@ fn dropping_an_old_reservation_cannot_release_its_successor_episode() {
     );
     let first = kernel
         .reserve_admitted_dispatch_credentials(
+            &snapshot,
             &request,
             true,
             current_unix_timestamp(),
@@ -364,6 +418,7 @@ fn dropping_an_old_reservation_cannot_release_its_successor_episode() {
     assert!(
         kernel
             .run_pre_budget_admission(
+                &snapshot,
                 &request,
                 None,
                 None,

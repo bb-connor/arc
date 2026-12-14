@@ -55,6 +55,7 @@ impl Fixture {
             "market",
             1,
             &self.authority.mutation_fence(),
+            self.authority.owner.original_authorities(),
         )?;
         transaction.commit()?;
         Ok(())

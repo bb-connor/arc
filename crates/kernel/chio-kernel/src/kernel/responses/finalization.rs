@@ -4,7 +4,6 @@ pub(in crate::kernel) struct PrepareToolOutputCostContext<'a> {
     pub charge_result: Option<&'a BudgetChargeResult>,
     pub reported_cost: Option<&'a ToolInvocationCost>,
     pub payment_authorization: Option<&'a PaymentAuthorization>,
-    pub cap: &'a CapabilityToken,
     pub fault_progress:
         Option<&'a mut crate::kernel::effect_obligation::recovery::PreparedFaultReceipt>,
 }
@@ -23,15 +22,17 @@ impl ChioKernel {
     )]
     pub(in crate::kernel) fn prepare_tool_output_with_metadata_and_payee_binding(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         output: ToolServerOutput,
         elapsed: Duration,
         timestamp: u64,
         matched_grant_index: usize,
         extra_metadata: Option<serde_json::Value>,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<PreparedResponse, KernelError> {
+        authority.require_verified(request)?;
         let output = self.apply_stream_limits(output, elapsed)?;
         let post_invocation = self.apply_post_invocation_pipeline(
             request,
@@ -44,6 +45,7 @@ impl ChioKernel {
             scope_post_invocation_guard_evidence(post_invocation.evidence);
         if let Some(reason) = post_invocation.blocked_reason.as_deref() {
             return self.prepare_deny_response_with_metadata_and_payee_binding(
+                authority,
                 request,
                 &Denial::new(ClientDenialCode::GuardDenied, reason),
                 timestamp,
@@ -60,7 +62,7 @@ impl ChioKernel {
                     ),
                     IdentityDisposition::Terminal,
                 ),
-                verified_payee_binding,
+                validated_governed_admission,
             );
         }
         if let Err(error) = self.validate_guarded_output(
@@ -70,6 +72,7 @@ impl ChioKernel {
             true,
         ) {
             return self.prepare_deny_response_with_metadata_and_payee_binding(
+                authority,
                 request,
                 &Denial::from_error(&error),
                 timestamp,
@@ -80,33 +83,36 @@ impl ChioKernel {
                     ),
                     IdentityDisposition::Terminal,
                 ),
-                verified_payee_binding,
+                validated_governed_admission,
             );
         }
 
         match post_invocation.output {
             ToolServerOutput::Value(value) => self
                 .prepare_allow_response_with_metadata_and_payee_binding(
+                    authority,
                     request,
                     ToolCallOutput::Value(value),
                     timestamp,
                     Some(matched_grant_index),
                     post_invocation.extra_metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                     AllowResponseNonce::MintForAllow,
                 ),
             ToolServerOutput::Stream(ToolServerStreamResult::Complete(stream)) => self
                 .prepare_allow_response_with_metadata_and_payee_binding(
+                    authority,
                     request,
                     ToolCallOutput::Stream(stream),
                     timestamp,
                     Some(matched_grant_index),
                     post_invocation.extra_metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                     AllowResponseNonce::MintForAllow,
                 ),
             ToolServerOutput::Stream(ToolServerStreamResult::Incomplete { stream, reason }) => self
                 .prepare_incomplete_response_with_output_metadata_and_payee_binding(
+                    authority,
                     request,
                     Some(ToolCallOutput::Stream(stream)),
                     &reason,
@@ -118,7 +124,7 @@ impl ChioKernel {
                         ),
                         IdentityDisposition::Terminal,
                     ),
-                    verified_payee_binding,
+                    validated_governed_admission,
                 ),
         }
     }

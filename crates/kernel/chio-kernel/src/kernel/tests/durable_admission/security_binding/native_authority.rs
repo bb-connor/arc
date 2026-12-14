@@ -60,8 +60,13 @@ fn historical_native_response(
     use crate::kernel::admission_coordinator::DispatchTransport;
     let now = current_unix_timestamp_ms();
     let matching = matching(request)?;
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
         .begin_durable_tool_admission_for_transport(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
+                security_context.as_v1().tenant_id().as_str(),
+            ),
             request,
             &matching,
             Some(security_context),
@@ -79,15 +84,18 @@ fn historical_native_response(
     )?;
     let (_, mut budget) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
-    kernel.mark_durable_capture_pending(&mut admission, now)?;
+    kernel.mark_durable_capture_pending(&snapshot, &mut admission, now)?;
     assert_eq!(
         kernel
             .run_security_pre_dispatch_hook(request, Some(security_context), Some(&admission))
@@ -108,7 +116,7 @@ fn historical_native_response(
                 matched_grant_index: 0,
                 extra_receipt_metadata: None,
                 pre_invocation_guard_output: &crate::kernel::PreInvocationGuardOutput::default(),
-                verified_payee_binding: None,
+                governed_admission: None,
                 verified_purchase: None,
                 verified_recovery: None,
                 trusted_now_unix_ms: now,
@@ -343,7 +351,12 @@ fn native_selection_requires_retained_admission_outside_mode_coverage() -> TestR
         )))));
         kernel.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);
         let original = context(&request, 1)?;
+        let snapshot = kernel.authority_snapshot();
         let admission = kernel.begin_durable_tool_admission_for_transport(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
+                original.as_v1().tenant_id().as_str(),
+            ),
             &request,
             &matching(&request)?,
             Some(&original),
@@ -391,7 +404,12 @@ fn native_selection_cannot_fall_back_without_a_durable_store() -> TestResult {
         )))));
         kernel.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);
         let original = context(&request, 1)?;
+        let snapshot = kernel.authority_snapshot();
         let result = kernel.begin_durable_tool_admission_for_transport(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
+                original.as_v1().tenant_id().as_str(),
+            ),
             &request,
             &matching(&request)?,
             Some(&original),
@@ -423,8 +441,13 @@ fn native_selection_change_is_rejected_before_dispatch_capture() -> TestResult {
     let now = current_unix_timestamp_ms();
     let matching = matching(&request)?;
     let original = context(&request, 1)?;
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
         .begin_durable_tool_admission_for_transport(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
+                original.as_v1().tenant_id().as_str(),
+            ),
             &request,
             &matching,
             Some(&original),
@@ -435,15 +458,18 @@ fn native_selection_change_is_rejected_before_dispatch_capture() -> TestResult {
         .ok_or("durable admission")?;
     let (_, mut budget) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             &request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
-    kernel.mark_durable_capture_pending(&mut admission, now)?;
+    kernel.mark_durable_capture_pending(&snapshot, &mut admission, now)?;
     let operation = store.operation();
     hook.select(Some(binding("native-store", "other", b"initialization")?));
     let result = kernel.freeze_and_commit_durable_dispatch(
@@ -455,7 +481,7 @@ fn native_selection_change_is_rejected_before_dispatch_capture() -> TestResult {
             matched_grant_index: 0,
             extra_receipt_metadata: None,
             pre_invocation_guard_output: &crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            governed_admission: None,
             verified_purchase: None,
             verified_recovery: None,
             trusted_now_unix_ms: now,

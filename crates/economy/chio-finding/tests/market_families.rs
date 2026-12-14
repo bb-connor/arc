@@ -4,24 +4,26 @@
 //! liveness, store exclusivity, and cross-artifact digest resolution are
 //! covered at their owning surfaces).
 
+#[path = "support/reference.rs"]
+mod refs;
+mod support;
+use crate::support::Subject;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::Keypair;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
     compute_admission_id, compute_allocation_id, compute_authorization_id, compute_profile_id,
-    compute_report_id, compute_terms_id, finding_checkpoint_log_id, signed_envelope_sha256,
-    verify_signed_admission, verify_signed_bond_backing, verify_signed_market_terms,
-    verify_signed_seller_authorization, verify_signed_verifier_report, FindingAdmission,
-    FindingAuthorityKeyPolicy, FindingBackingRequirement, FindingBbsIssuerPolicy,
-    FindingBondBacking, FindingBondClass, FindingChallengeBondLimit,
-    FindingChallengeVerifierProfile, FindingCheckpointLogPolicy, FindingClaimedVerdict,
-    FindingCollateralVault, FindingError, FindingFacetKind, FindingFacetOutcome,
-    FindingFacetResult, FindingFeeEvent, FindingFeeTerminalBinding, FindingGuaranteeClass,
-    FindingMarketTerms, FindingOutcomeClass, FindingPayee, FindingPoolBinding,
-    FindingPreRunTemplate, FindingPredicate, FindingReceiptRole, FindingReceiptSignerRole,
-    FindingRecipeEnvironment, FindingRecipePhase, FindingRecipePhaseKind, FindingReplayRecipeInput,
-    FindingResourceCaps, FindingSellerAuthorization, FindingVerifierReport,
-    FINDING_ADMISSION_SCHEMA_V1, FINDING_BOND_BACKING_SCHEMA_V1,
+    compute_report_id, compute_terms_id, finding_checkpoint_log_id, verify_signed_admission,
+    verify_signed_bond_backing, verify_signed_market_terms, verify_signed_seller_authorization,
+    verify_signed_verifier_report, FindingAdmission, FindingAuthorityKeyPolicy,
+    FindingBackingRequirement, FindingBbsIssuerPolicy, FindingBondBacking, FindingBondClass,
+    FindingChallengeBondLimit, FindingChallengeVerifierProfile, FindingCheckpointLogPolicy,
+    FindingClaimedVerdict, FindingCollateralVault, FindingError, FindingFacetKind,
+    FindingFacetOutcome, FindingFacetResult, FindingFeeEvent, FindingFeeTerminalBinding,
+    FindingGuaranteeClass, FindingMarketTerms, FindingOutcomeClass, FindingPayee,
+    FindingPoolBinding, FindingPreRunTemplate, FindingPredicate, FindingReceiptRole,
+    FindingReceiptSignerRole, FindingRecipeEnvironment, FindingRecipePhase, FindingRecipePhaseKind,
+    FindingReplayRecipeInput, FindingResourceCaps, FindingSellerAuthorization,
+    FindingVerifierReport, FINDING_ADMISSION_SCHEMA_V1, FINDING_BOND_BACKING_SCHEMA_V1,
     FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, FINDING_MARKET_TERMS_SCHEMA_V1,
     FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SELLER_AUTHORIZATION_SCHEMA_V1,
     FINDING_VERIFIER_REPORT_SCHEMA_V1, MAX_FINDING_ARTIFACT_ITEMS, MAX_FINDING_IDENTIFIER_BYTES,
@@ -32,14 +34,14 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const HEX64: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-fn keypair(seed: u8) -> Keypair {
-    Keypair::from_seed(&[seed; 32])
+fn keypair(seed: u8) -> Subject {
+    Subject::new(seed)
 }
 
 fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: keypair(seed).public_key(),
+        key: keypair(seed).id(),
         key_epoch: 1,
         valid_from: 1_700_000_000,
         valid_until: 1_900_000_000,
@@ -57,15 +59,11 @@ fn resource_caps() -> FindingResourceCaps {
     }
 }
 
-#[allow(
-    clippy::expect_used,
-    reason = "The fixed Ed25519 fixture must construct a valid checkpoint signer."
-)]
 fn profile_body() -> Result<FindingChallengeVerifierProfile, FindingError> {
     let mut profile = FindingChallengeVerifierProfile {
         schema: FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1.to_string(),
         profile_id: String::new(),
-        governance_authority: keypair(1).public_key(),
+        governance_authority: keypair(1).id(),
         operator: "venue-operator".to_string(),
         receipt_signers: vec![
             FindingReceiptSignerRole {
@@ -82,8 +80,7 @@ fn profile_body() -> Result<FindingChallengeVerifierProfile, FindingError> {
             },
         ],
         checkpoint_logs: vec![FindingCheckpointLogPolicy {
-            log_id: finding_checkpoint_log_id(&keypair(14).public_key())
-                .expect("Ed25519 checkpoint fixture"),
+            log_id: finding_checkpoint_log_id(&keypair(14).id()),
             signer: key_policy(14, "checkpoint"),
         }],
         bbs_projection_issuer: FindingBbsIssuerPolicy {
@@ -110,6 +107,7 @@ fn profile_body() -> Result<FindingChallengeVerifierProfile, FindingError> {
             FindingFacetKind::GuaranteeConsistency,
         ],
         verifier_report_signer: key_policy(15, "verifier-report"),
+        reservation_authority: key_policy(18, "reservation"),
         purchase_authority: key_policy(16, "purchase"),
         failed_delivery_authority: key_policy(17, "failed-delivery"),
         issued_at: 1_700_000_000,
@@ -119,14 +117,14 @@ fn profile_body() -> Result<FindingChallengeVerifierProfile, FindingError> {
     Ok(profile)
 }
 
-fn terms_body(seller: &Keypair) -> Result<FindingMarketTerms, FindingError> {
+fn terms_body(seller: &Subject) -> Result<FindingMarketTerms, FindingError> {
     let mut terms = FindingMarketTerms {
         schema: FINDING_MARKET_TERMS_SCHEMA_V1.to_string(),
         terms_id: String::new(),
         finding_id: HEX64.to_string(),
-        finding_artifact_sha256: HEX64.to_string(),
+        finding_artifact_ref: crate::refs::reference(HEX64),
         listing_id: "finding-listing-01".to_string(),
-        seller: seller.public_key(),
+        seller: seller.id(),
         backing_requirement: FindingBackingRequirement {
             base_finding_stake: MonetaryAmount {
                 units: 50,
@@ -144,7 +142,7 @@ fn terms_body(seller: &Keypair) -> Result<FindingMarketTerms, FindingError> {
         audit_epoch_length_secs: 2_592_000,
         audit_eligible: true,
         decision_rule_refs: vec!["decision/replay-v1".to_string()],
-        verifier_profile_envelope_sha256: HEX64.to_string(),
+        verifier_profile_ref: crate::refs::reference(HEX64),
         challenge_bond_limits: vec![FindingChallengeBondLimit {
             guarantee_class: FindingGuaranteeClass::DeterministicReplay,
             min_bond: MonetaryAmount {
@@ -165,17 +163,17 @@ fn terms_body(seller: &Keypair) -> Result<FindingMarketTerms, FindingError> {
 }
 
 fn authorization_body(
-    issuer: &Keypair,
-    seller: &Keypair,
+    issuer: &Subject,
+    seller: &Subject,
 ) -> Result<FindingSellerAuthorization, FindingError> {
     let mut authorization = FindingSellerAuthorization {
         schema: FINDING_SELLER_AUTHORIZATION_SCHEMA_V1.to_string(),
         authorization_id: String::new(),
         finding_id: HEX64.to_string(),
-        finding_artifact_sha256: HEX64.to_string(),
+        finding_artifact_ref: crate::refs::reference(HEX64),
         listing_id: "finding-listing-01".to_string(),
-        issuer: issuer.public_key(),
-        seller: seller.public_key(),
+        issuer: issuer.id(),
+        seller: seller.id(),
         provider_server_id: "finding-server".to_string(),
         provider_tool: "finding.reveal".to_string(),
         payee: FindingPayee::Beneficiary {
@@ -189,19 +187,19 @@ fn authorization_body(
     authorization.authorization_id = (compute_authorization_id(&authorization))?;
     Ok(authorization)
 }
-fn backing_body(authority: &Keypair, seller: &Keypair) -> Result<FindingBondBacking, FindingError> {
+fn backing_body(authority: &Subject, seller: &Subject) -> Result<FindingBondBacking, FindingError> {
     let mut backing = FindingBondBacking {
         schema: FINDING_BOND_BACKING_SCHEMA_V1.to_string(),
         allocation_id: String::new(),
-        collateral_authority: authority.public_key(),
-        seller: seller.public_key(),
-        authorization_envelope_sha256: HEX64.to_string(),
+        collateral_authority: authority.id(),
+        seller: seller.id(),
+        authorization_ref: crate::refs::reference(HEX64),
         finding_id: HEX64.to_string(),
         listing_id: "finding-listing-01".to_string(),
-        terms_envelope_sha256: HEX64.to_string(),
-        profile_envelope_sha256: HEX64.to_string(),
+        terms_ref: crate::refs::reference(HEX64),
+        profile_ref: crate::refs::reference(HEX64),
         fee_requirement_sha256: HEX64.to_string(),
-        fee_schedule_envelope_sha256: HEX64.to_string(),
+        fee_schedule_ref: crate::refs::reference(HEX64),
         bond_class: FindingBondClass::Listing,
         locked_amount: MonetaryAmount {
             units: 500,
@@ -242,14 +240,14 @@ fn verified_facets() -> Vec<FindingFacetResult> {
         })
         .collect()
 }
-fn report_body(verifier: &Keypair) -> Result<FindingVerifierReport, FindingError> {
+fn report_body(verifier: &Subject) -> Result<FindingVerifierReport, FindingError> {
     let mut report = FindingVerifierReport {
         schema: FINDING_VERIFIER_REPORT_SCHEMA_V1.to_string(),
         report_id: String::new(),
         finding_id: HEX64.to_string(),
-        finding_artifact_sha256: HEX64.to_string(),
+        finding_artifact_ref: crate::refs::reference(HEX64),
         verifier_profile_id: HEX64.to_string(),
-        verifier_profile_envelope_sha256: HEX64.to_string(),
+        verifier_profile_ref: crate::refs::reference(HEX64),
         verifier_implementation_id: "chio-finding-verifier/0.1".to_string(),
         resolved_evidence_bundle_sha256: HEX64.to_string(),
         replay_recipe_input_sha256: None,
@@ -261,38 +259,38 @@ fn report_body(verifier: &Keypair) -> Result<FindingVerifierReport, FindingError
         trusted_time_input_sha256: HEX64.to_string(),
         facets: verified_facets(),
         backing_allocation_id: Some(HEX64.to_string()),
-        verifier_authority: verifier.public_key(),
+        verifier_authority: verifier.id(),
         verifier_key_epoch: 1,
         evaluation_time: 1_750_000_000,
     };
     report.report_id = (compute_report_id(&report))?;
     Ok(report)
 }
-fn admission_body(venue: &Keypair) -> Result<FindingAdmission, FindingError> {
+fn admission_body(venue: &Subject) -> Result<FindingAdmission, FindingError> {
     let mut admission = FindingAdmission {
         schema: FINDING_ADMISSION_SCHEMA_V1.to_string(),
         admission_id: String::new(),
-        venue: venue.public_key(),
+        venue: venue.id(),
         venue_id: "venue-wedge".to_string(),
         finding_id: HEX64.to_string(),
-        finding_artifact_sha256: HEX64.to_string(),
-        seller_authorization_envelope_sha256: HEX64.to_string(),
+        finding_artifact_ref: crate::refs::reference(HEX64),
+        seller_authorization_ref: crate::refs::reference(HEX64),
         listing_id: "finding-listing-01".to_string(),
-        listing_envelope_sha256: HEX64.to_string(),
+        listing_ref: crate::refs::reference(HEX64),
         server_id: "finding-server".to_string(),
         metadata_url: format!("https://venue.example/v1/findings/{HEX64}"),
-        pricing_hint_envelope_sha256: HEX64.to_string(),
+        pricing_hint_ref: crate::refs::reference(HEX64),
         capability_scope: format!("finding:{HEX64}"),
         publisher_operator_id: "venue-operator".to_string(),
         payee_destination: "rail:venue-ledger:seller-42".to_string(),
-        fee_schedule_envelope_sha256: HEX64.to_string(),
+        fee_schedule_ref: crate::refs::reference(HEX64),
         verifier_report_id: HEX64.to_string(),
-        verifier_report_envelope_sha256: HEX64.to_string(),
-        terms_envelope_sha256: HEX64.to_string(),
-        profile_envelope_sha256: HEX64.to_string(),
+        verifier_report_ref: crate::refs::reference(HEX64),
+        terms_ref: crate::refs::reference(HEX64),
+        profile_ref: crate::refs::reference(HEX64),
         fee_terminals: vec![
             FindingFeeTerminalBinding {
-                fee_schedule_envelope_sha256: HEX64.to_string(),
+                fee_schedule_ref: crate::refs::reference(HEX64),
                 event: FindingFeeEvent::Publication,
                 payer: "seller-42".to_string(),
                 amount: MonetaryAmount {
@@ -305,7 +303,7 @@ fn admission_body(venue: &Keypair) -> Result<FindingAdmission, FindingError> {
                 observation_sha256: HEX64.to_string(),
             },
             FindingFeeTerminalBinding {
-                fee_schedule_envelope_sha256: HEX64.to_string(),
+                fee_schedule_ref: crate::refs::reference(HEX64),
                 event: FindingFeeEvent::ParticipationEpoch { epoch_index: 0 },
                 payer: "seller-42".to_string(),
                 amount: MonetaryAmount {
@@ -319,7 +317,7 @@ fn admission_body(venue: &Keypair) -> Result<FindingAdmission, FindingError> {
             },
         ],
         backing_allocation_id: HEX64.to_string(),
-        backing_envelope_sha256: HEX64.to_string(),
+        backing_ref: crate::refs::reference(HEX64),
         audit_pool: FindingPoolBinding {
             principal_id: "pool:audit".to_string(),
             rail_destination: "rail:venue-ledger:audit-pool".to_string(),
@@ -334,6 +332,7 @@ fn admission_body(venue: &Keypair) -> Result<FindingAdmission, FindingError> {
         },
         community_fund_destination: "0xcccccccccccccccccccccccccccccccccccccccc".to_string(),
         status_feed_operator_ref: "status-feed/venue-wedge".to_string(),
+        reservation_authority: key_policy(18, "reservation"),
         purchase_authority: key_policy(16, "purchase"),
         failed_delivery_authority: key_policy(17, "failed-delivery"),
         issued_at: 1_700_000_000,
@@ -357,7 +356,7 @@ fn recipe_body() -> FindingReplayRecipeInput {
     FindingReplayRecipeInput {
         schema: FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1.to_string(),
         decision_rule_ref: "decision/replay-v1".to_string(),
-        verifier_profile_envelope_sha256: HEX64.to_string(),
+        verifier_profile_ref: crate::refs::reference(HEX64),
         context_sha256: HEX64.to_string(),
         payload_sha256: HEX64.to_string(),
         runner_server: "finding-server".to_string(),
@@ -394,28 +393,96 @@ fn every_family_validates_and_verifies_under_its_pinned_authority() -> TestResul
     let profile = profile_body()?;
     (profile.validate())?;
     let signed_profile = (SignedExportEnvelope::sign(profile, &governance))?;
-    (chio_finding::verify_signed_profile(&signed_profile, &governance.public_key()))?;
-    assert!(!(signed_envelope_sha256(&signed_profile))?.is_empty());
+    (chio_finding::verify_signed_profile(
+        &signed_profile,
+        &governance.id(),
+        &*crate::support::KEYS,
+    ))?;
+    assert!(matches!(
+        chio_finding::verify_signed_profile(
+            &signed_profile,
+            &governance.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?,
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
+    assert_eq!(
+        signed_profile.body_ref()?,
+        signed_profile
+            .clone()
+            .verify(&*crate::support::KEYS)?
+            .body_ref()
+    );
 
     let terms = terms_body(&seller)?;
     let signed_terms = (SignedExportEnvelope::sign(terms, &seller))?;
-    (verify_signed_market_terms(&signed_terms))?;
+    (verify_signed_market_terms(&signed_terms, &keypair(2).id(), &*crate::support::KEYS))?;
+    assert!(matches!(
+        verify_signed_market_terms(
+            &signed_terms,
+            &keypair(2).id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
 
     let authorization = authorization_body(&issuer, &seller)?;
     let signed_authorization = (SignedExportEnvelope::sign(authorization, &issuer))?;
-    (verify_signed_seller_authorization(&signed_authorization))?;
+    (verify_signed_seller_authorization(
+        &signed_authorization,
+        &keypair(3).id(),
+        &*crate::support::KEYS,
+    ))?;
+    assert!(matches!(
+        verify_signed_seller_authorization(
+            &signed_authorization,
+            &keypair(3).id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?,
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
 
     let backing = backing_body(&collateral, &seller)?;
     let signed_backing = (SignedExportEnvelope::sign(backing, &collateral))?;
-    (verify_signed_bond_backing(&signed_backing, &collateral.public_key()))?;
+    (verify_signed_bond_backing(&signed_backing, &collateral.id(), &*crate::support::KEYS))?;
+    assert!(matches!(
+        verify_signed_bond_backing(
+            &signed_backing,
+            &collateral.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
 
     let report = report_body(&verifier)?;
     let signed_report = (SignedExportEnvelope::sign(report, &verifier))?;
-    (verify_signed_verifier_report(&signed_report, &verifier.public_key()))?;
+    (verify_signed_verifier_report(&signed_report, &verifier.id(), &*crate::support::KEYS))?;
+    assert!(matches!(
+        verify_signed_verifier_report(
+            &signed_report,
+            &verifier.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
 
     let admission = admission_body(&venue)?;
     let signed_admission = (SignedExportEnvelope::sign(admission, &venue))?;
-    (verify_signed_admission(&signed_admission, &venue.public_key(), "venue-wedge"))?;
+    (verify_signed_admission(
+        &signed_admission,
+        &venue.id(),
+        "venue-wedge",
+        &*crate::support::KEYS,
+    ))?;
+    assert!(matches!(
+        verify_signed_admission(
+            &signed_admission,
+            &venue.id(),
+            "venue-wedge",
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?,
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
 
     let recipe = recipe_body();
     (recipe.validate())?;
@@ -432,29 +499,38 @@ fn envelope_signed_by_another_key_is_rejected_for_every_family() -> TestResult {
     let interloper = keypair(9);
     let signed_terms = (SignedExportEnvelope::sign(terms_body(&seller)?, &interloper))?;
     assert_eq!(
-        verify_signed_market_terms(&signed_terms),
+        verify_signed_market_terms(&signed_terms, &keypair(2).id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("market_terms"))
     );
     let signed_authorization =
         (SignedExportEnvelope::sign(authorization_body(&issuer, &seller)?, &interloper))?;
     assert_eq!(
-        verify_signed_seller_authorization(&signed_authorization),
+        verify_signed_seller_authorization(
+            &signed_authorization,
+            &keypair(3).id(),
+            &*crate::support::KEYS
+        ),
         Err(FindingError::AuthorityMismatch("seller_authorization"))
     );
     let signed_backing =
         (SignedExportEnvelope::sign(backing_body(&collateral, &seller)?, &interloper))?;
     assert_eq!(
-        verify_signed_bond_backing(&signed_backing, &collateral.public_key()),
+        verify_signed_bond_backing(&signed_backing, &collateral.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("bond_backing"))
     );
     let signed_report = (SignedExportEnvelope::sign(report_body(&verifier)?, &interloper))?;
     assert_eq!(
-        verify_signed_verifier_report(&signed_report, &verifier.public_key()),
+        verify_signed_verifier_report(&signed_report, &verifier.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("verifier_report"))
     );
     let signed_admission = (SignedExportEnvelope::sign(admission_body(&venue)?, &interloper))?;
     assert_eq!(
-        verify_signed_admission(&signed_admission, &venue.public_key(), "venue-wedge"),
+        verify_signed_admission(
+            &signed_admission,
+            &venue.id(),
+            "venue-wedge",
+            &*crate::support::KEYS
+        ),
         Err(FindingError::AuthorityMismatch("admission"))
     );
     Ok(())
@@ -465,12 +541,12 @@ fn profile_body_authority_must_match_the_governance_pin() -> TestResult {
     let governance = keypair(1);
     let interloper = keypair(9);
     let mut profile = profile_body()?;
-    profile.governance_authority = interloper.public_key();
+    profile.governance_authority = interloper.id();
     profile.profile_id = compute_profile_id(&profile)?;
     let signed = SignedExportEnvelope::sign(profile, &governance)?;
 
     assert_eq!(
-        chio_finding::verify_signed_profile(&signed, &governance.public_key()),
+        chio_finding::verify_signed_profile(&signed, &governance.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("profile"))
     );
     Ok(())
@@ -605,7 +681,7 @@ fn pre_run_template_digest_is_stable_and_validated() -> TestResult {
     let template = FindingPreRunTemplate {
         topic: "rust/workspace/test-failure".to_string(),
         context_sha256: HEX64.to_string(),
-        verifier_profile_envelope_sha256: HEX64.to_string(),
+        verifier_profile_ref: crate::refs::reference(HEX64),
         runner_server: "finding-server".to_string(),
         runner_tool: "finding.replay".to_string(),
         runner_manifest_sha256: HEX64.to_string(),
@@ -761,7 +837,12 @@ fn admission_venue_id_mismatch_rejects() -> TestResult {
     let admission = admission_body(&venue)?;
     let signed = (SignedExportEnvelope::sign(admission, &venue))?;
     assert_eq!(
-        verify_signed_admission(&signed, &venue.public_key(), "another-venue"),
+        verify_signed_admission(
+            &signed,
+            &venue.id(),
+            "another-venue",
+            &*crate::support::KEYS
+        ),
         Err(FindingError::AuthorityMismatch("admission"))
     );
     Ok(())
@@ -779,13 +860,9 @@ fn admission_rejects_malformed_backing_fields() -> TestResult {
         Err(FindingError::MalformedDigest("backing_allocation_id"))
     );
 
-    let mut admission = admission_body(&venue)?;
-    admission.backing_envelope_sha256 = "not-a-hex64-envelope-digest".to_string();
-    admission.admission_id = (compute_admission_id(&admission))?;
-    assert_eq!(
-        admission.validate(),
-        Err(FindingError::MalformedDigest("backing_envelope_sha256"))
-    );
+    let mut value = serde_json::to_value(admission_body(&venue)?)?;
+    value["backing_ref"] = serde_json::json!("invalid");
+    assert!(serde_json::from_value::<FindingAdmission>(value).is_err());
     Ok(())
 }
 
@@ -860,7 +937,7 @@ fn market_families_reject_oversized_collections() -> TestResult {
     let mut admission = admission_body(&venue)?;
     admission.fee_terminals = (0..=MAX_FINDING_ARTIFACT_ITEMS)
         .map(|index| FindingFeeTerminalBinding {
-            fee_schedule_envelope_sha256: HEX64.to_string(),
+            fee_schedule_ref: crate::refs::reference(HEX64),
             event: FindingFeeEvent::ParticipationEpoch {
                 epoch_index: index as u64,
             },
@@ -910,6 +987,119 @@ fn market_families_reject_oversized_collections() -> TestResult {
     assert_eq!(
         report.validate(),
         Err(FindingError::SizeLimitExceeded("facets[].evidence_refs"))
+    );
+    Ok(())
+}
+
+#[test]
+fn finding_log_id_equals_the_kernel_core_log_id_for_one_key() {
+    let id = chio_core_types::crypto::KeyId::from_bytes([0xab; 32]);
+    assert_eq!(
+        finding_checkpoint_log_id(&id),
+        "local-log-abababababababababababababababababababababababababababababababab"
+    );
+}
+
+#[test]
+fn reservation_and_purchase_record_keys_must_be_separate() -> TestResult {
+    let mut profile = profile_body()?;
+    profile.reservation_authority.key = profile.purchase_authority.key;
+    profile.profile_id = compute_profile_id(&profile)?;
+    assert_eq!(
+        profile.validate(),
+        Err(FindingError::InvalidField("reservation_authority"))
+    );
+    let mut admission = admission_body(&keypair(6))?;
+    admission.reservation_authority.key = admission.purchase_authority.key;
+    admission.admission_id = compute_admission_id(&admission)?;
+    assert_eq!(
+        admission.validate(),
+        Err(FindingError::InvalidField("reservation_authority"))
+    );
+    Ok(())
+}
+
+#[test]
+fn admission_binds_terms_and_backing_by_body_ref() -> TestResult {
+    let seller = keypair(2);
+    let collateral = keypair(4);
+    let venue = keypair(6);
+    let keys = &*crate::support::KEYS;
+    let terms = SignedExportEnvelope::sign(terms_body(&seller)?, &seller)?;
+    verify_signed_market_terms(&terms, &seller.id(), keys)?;
+    let terms_ref = terms.clone().verify(keys)?.body_ref();
+    let mut backing = backing_body(&collateral, &seller)?;
+    backing.terms_ref = terms_ref;
+    backing.allocation_id = compute_allocation_id(&backing)?;
+    let backing = SignedExportEnvelope::sign(backing, &collateral)?;
+    verify_signed_bond_backing(&backing, &collateral.id(), keys)?;
+    let mut admission = admission_body(&venue)?;
+    admission.terms_ref = terms_ref;
+    admission.backing_ref = backing.clone().verify(keys)?.body_ref();
+    admission.backing_allocation_id = backing.body.allocation_id.clone();
+    admission.admission_id = compute_admission_id(&admission)?;
+    let signed = SignedExportEnvelope::sign(admission, &venue)?;
+    verify_signed_admission(&signed, &venue.id(), "venue-wedge", keys)?;
+    let repeated = SignedExportEnvelope::sign(terms.body.clone(), &seller)?;
+    assert_eq!(repeated.verify(keys)?.body_ref(), signed.body.terms_ref);
+    let other = SignedExportEnvelope::sign(terms.body, &keypair(9))?;
+    assert_ne!(other.body_ref()?, signed.body.terms_ref);
+    assert!(verify_signed_market_terms(&other, &seller.id(), keys).is_err());
+    let mut tampered = signed.clone();
+    std::mem::swap(&mut tampered.body.backing_ref, &mut tampered.body.terms_ref);
+    assert!(verify_signed_admission(&tampered, &venue.id(), "venue-wedge", keys).is_err());
+    let mut corrupted = backing;
+    corrupted.signature = signed.signature;
+    assert_eq!(corrupted.body_ref()?, signed.body.backing_ref);
+    assert!(verify_signed_bond_backing(&corrupted, &collateral.id(), keys).is_err());
+    Ok(())
+}
+
+#[test]
+fn envelope_from_an_unpinned_venue_key_is_refused() -> TestResult {
+    let outsider = keypair(99);
+    let signed = SignedExportEnvelope::sign(admission_body(&outsider)?, &outsider)?;
+    assert_eq!(
+        verify_signed_admission(
+            &signed,
+            &outsider.id(),
+            "venue-wedge",
+            &*crate::support::KEYS
+        ),
+        Err(FindingError::UnresolvedSigner("admission"))
+    );
+    Ok(())
+}
+
+#[test]
+fn key_revocation_requires_the_enrolled_governance_pin() -> TestResult {
+    use chio_finding::{
+        verify_signed_key_revocation, FindingKeyRevocation, FINDING_KEY_REVOCATION_SCHEMA_V1,
+    };
+    let governance = keypair(1);
+    let signed = SignedExportEnvelope::sign(
+        FindingKeyRevocation {
+            schema: FINDING_KEY_REVOCATION_SCHEMA_V1.into(),
+            revocation_status_ref: "status/purchase".into(),
+            authority_id: "purchase".into(),
+            key: keypair(16).id(),
+            key_epoch: 1,
+            revoked_from: 100,
+            recorded_at: 101,
+        },
+        &governance,
+    )?;
+    verify_signed_key_revocation(&signed, &governance.id(), &*crate::support::KEYS)?;
+    assert!(matches!(
+        verify_signed_key_revocation(
+            &signed,
+            &governance.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
+    assert!(
+        verify_signed_key_revocation(&signed, &keypair(16).id(), &*crate::support::KEYS).is_err()
     );
     Ok(())
 }

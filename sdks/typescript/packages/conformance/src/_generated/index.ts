@@ -3,7 +3,7 @@
 // Source:     spec/schemas/chio-wire/v1/**/*.schema.json
 // Tool:       json-schema-to-typescript 15.0.4 (see xtask/codegen-tools.lock.toml)
 // Pin file:   sdks/typescript/scripts/package.json
-// Schema SHA: 8a68f0614123617498652970f6f09fc0becfa2affeb33e56fd3b0c3440948908
+// Schema SHA: 27ea113e1bf777880f063c4a41f4bc4cb625820b48cea8d7f46c04503426074f
 //
 // The schema-sha above is sha256 of `<rel-path>\0<bytes>\0` for every
 // schema in lex order. It changes whenever any schema under

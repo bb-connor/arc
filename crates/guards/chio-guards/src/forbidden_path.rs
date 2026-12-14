@@ -230,32 +230,50 @@ mod tests {
         scope::ChioScope,
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{
+        AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver, RoleSigner,
+    };
     use chio_kernel::Guard;
+    use std::sync::Arc;
 
     use super::*;
 
     fn revalidation_context_parts(
         path: &str,
     ) -> (chio_kernel::ToolCallRequest, ChioScope, String, String) {
-        let keypair = Keypair::generate();
         let scope = ChioScope::default();
-        let capability = CapabilityToken::sign(
-            CapabilityTokenBody {
-                id: format!("cap-{path}"),
-                issuer: keypair.public_key(),
-                subject: keypair.public_key(),
-                scope: scope.clone(),
-                issued_at: 0,
-                expires_at: u64::MAX,
-                delegation_chain: Vec::new(),
-                aggregate_invocation_budget: None,
-            },
-            &keypair,
-        )
-        .expect("test capability should sign");
-        let agent_id = keypair.public_key().to_hex();
         let server_id = "srv-files".to_string();
+        let issuer = Keypair::generate();
+        let subject = Keypair::generate().public_key();
+        let cap_body = CapabilityTokenBody {
+            id: format!("cap-{path}"),
+            issuer: issuer.public_key().id(),
+            subject: subject.id(),
+            scope: scope.clone(),
+            issued_at: 0,
+            expires_at: u64::MAX,
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        };
+        let pins = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, issuer.public_key()),
+            (AuthorityRole::Subject, subject),
+        ])
+        .expect("distinct issuer and subject");
+        let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
+        let capability =
+            CapabilityToken::sign(cap_body, &signer).expect("test capability should sign");
+        let issuer_pin = pins
+            .resolve(AuthorityRole::Capability, &capability.issuer)
+            .expect("pinned capability issuer");
+        assert!(capability
+            .verify_signature(&issuer_pin)
+            .expect("verify capability"));
+        let subject = pins
+            .resolve(AuthorityRole::Subject, &capability.subject)
+            .expect("pinned capability subject");
+        let agent_id = subject.id().to_hex();
+
         let request = chio_kernel::ToolCallRequest {
             request_id: format!("req-{path}"),
             capability,

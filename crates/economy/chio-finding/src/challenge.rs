@@ -22,12 +22,11 @@
 //! hints.
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use crate::envelope::require_ed25519;
 use crate::recipe::FindingReplayRecipeInput;
 use crate::replay_observation::{FindingReplayObservation, MAX_REPLAY_OBSERVATION_BYTES};
 use crate::types::{FindingEvidenceClass, FindingGuaranteeClass};
@@ -132,9 +131,9 @@ pub enum FindingDisputeFeeEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct FindingDisputeFeeTerminal {
-    pub fee_schedule_envelope_sha256: String,
+    pub fee_schedule_ref: SignedBodyRef,
     pub event: FindingDisputeFeeEvent,
-    pub payer: PublicKey,
+    pub payer: KeyId,
     pub amount: MonetaryAmount,
     pub beneficiary_pool_principal_id: String,
     pub rail_destination: String,
@@ -142,11 +141,6 @@ pub struct FindingDisputeFeeTerminal {
 
 impl FindingDisputeFeeTerminal {
     fn validate(&self) -> Result<(), FindingError> {
-        require_hex64(
-            &self.fee_schedule_envelope_sha256,
-            "dispute_fee_terminal.fee_schedule_envelope_sha256",
-        )?;
-        require_ed25519(&self.payer, "dispute_fee_terminal.payer")?;
         require_nonzero(self.amount.units, "dispute_fee_terminal.amount")?;
         require_currency(
             &self.amount.currency,
@@ -181,7 +175,7 @@ pub enum FindingDisputeBondClass {
 pub struct FindingDisputeLockRef {
     pub lock_id: String,
     pub class: FindingDisputeBondClass,
-    pub fee_schedule_envelope_sha256: String,
+    pub fee_schedule_ref: SignedBodyRef,
     pub amount: MonetaryAmount,
     pub expiry: u64,
 }
@@ -189,10 +183,7 @@ pub struct FindingDisputeLockRef {
 impl FindingDisputeLockRef {
     fn validate(&self) -> Result<(), FindingError> {
         require_bounded_id(&self.lock_id, "dispute_lock_ref.lock_id")?;
-        require_hex64(
-            &self.fee_schedule_envelope_sha256,
-            "dispute_lock_ref.fee_schedule_envelope_sha256",
-        )?;
+
         require_nonzero(self.amount.units, "dispute_lock_ref.amount")?;
         require_currency(&self.amount.currency, "dispute_lock_ref.amount.currency")?;
         require_nonzero(self.expiry, "dispute_lock_ref.expiry")
@@ -210,11 +201,11 @@ impl FindingDisputeLockRef {
 pub enum FindingChallengeStanding {
     FailedDelivery {
         failed_delivery_id: String,
-        failed_delivery_envelope_sha256: String,
+        failed_delivery_ref: SignedBodyRef,
     },
     FinalizedPurchase {
         purchase_key: String,
-        purchase_record_envelope_sha256: String,
+        purchase_record_ref: SignedBodyRef,
     },
 }
 
@@ -223,23 +214,17 @@ impl FindingChallengeStanding {
         match self {
             FindingChallengeStanding::FailedDelivery {
                 failed_delivery_id,
-                failed_delivery_envelope_sha256,
+                failed_delivery_ref: _,
             } => {
                 require_hex64(failed_delivery_id, "standing.failed_delivery_id")?;
-                require_hex64(
-                    failed_delivery_envelope_sha256,
-                    "standing.failed_delivery_envelope_sha256",
-                )
+                Ok(())
             }
             FindingChallengeStanding::FinalizedPurchase {
                 purchase_key,
-                purchase_record_envelope_sha256,
+                purchase_record_ref: _,
             } => {
                 require_hex64(purchase_key, "standing.purchase_key")?;
-                require_hex64(
-                    purchase_record_envelope_sha256,
-                    "standing.purchase_record_envelope_sha256",
-                )
+                Ok(())
             }
         }
     }
@@ -259,7 +244,7 @@ pub enum FindingChallengeAuthorizationKind {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct FindingBuyerSubmission {
     /// Must equal the envelope signer.
-    pub challenger: PublicKey,
+    pub challenger: KeyId,
     pub dispute_fee_terminal: FindingDisputeFeeTerminal,
     pub dispute_lock_ref: FindingDisputeLockRef,
     pub standing: FindingChallengeStanding,
@@ -267,7 +252,6 @@ pub struct FindingBuyerSubmission {
 
 impl FindingBuyerSubmission {
     fn validate(&self) -> Result<(), FindingError> {
-        require_ed25519(&self.challenger, "challenger")?;
         self.dispute_fee_terminal.validate()?;
         self.dispute_lock_ref.validate()?;
         self.standing.validate()
@@ -279,22 +263,15 @@ impl FindingBuyerSubmission {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct FindingVenueAuditAuthorization {
-    pub audit_epoch_envelope_sha256: String,
+    pub audit_epoch_ref: SignedBodyRef,
     pub selection_digest: String,
-    pub authorization_digest: String,
+    pub authorization_ref: SignedBodyRef,
 }
 
 impl FindingVenueAuditAuthorization {
     fn validate(&self) -> Result<(), FindingError> {
-        require_hex64(
-            &self.audit_epoch_envelope_sha256,
-            "venue_audit.audit_epoch_envelope_sha256",
-        )?;
         require_hex64(&self.selection_digest, "venue_audit.selection_digest")?;
-        require_hex64(
-            &self.authorization_digest,
-            "venue_audit.authorization_digest",
-        )
+        Ok(())
     }
 }
 
@@ -361,20 +338,20 @@ pub enum FindingChallengeEvidenceKind {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum FindingChallengeEvidence {
     DigestMismatch {
-        failed_delivery_envelope_sha256: String,
+        failed_delivery_ref: SignedBodyRef,
         deny_receipt_ref: FindingReceiptRef,
         deny_checkpoint_ref: FindingCheckpointRef,
     },
     EvidenceInvalid {
         challenged_evidence_receipt_refs: Vec<FindingReceiptRef>,
         challenged_checkpoint_ref: FindingCheckpointRef,
-        purchase_record_envelope_sha256: String,
+        purchase_record_ref: SignedBodyRef,
     },
     ReplayContradiction {
         reproduction: Vec<FindingReplayReproduction>,
         /// Canonical `chio.finding.replay-recipe-input.v1` TEXT.
         recipe_preimage: String,
-        purchase_record_envelope_sha256: String,
+        purchase_record_ref: SignedBodyRef,
     },
 }
 
@@ -398,24 +375,20 @@ impl FindingChallengeEvidence {
     /// Structural validation. The carried preimages are strict-parsed and
     /// cross-bound to the profile the challenge names, so a reproduction set
     /// that belongs to another recipe or another profile cannot ride along.
-    fn validate(&self, profile_envelope_sha256: &str) -> Result<(), FindingError> {
+    fn validate(&self, profile_ref: SignedBodyRef) -> Result<(), FindingError> {
         match self {
             FindingChallengeEvidence::DigestMismatch {
-                failed_delivery_envelope_sha256,
+                failed_delivery_ref: _,
                 deny_receipt_ref,
                 deny_checkpoint_ref,
             } => {
-                require_hex64(
-                    failed_delivery_envelope_sha256,
-                    "digest_mismatch.failed_delivery_envelope_sha256",
-                )?;
                 deny_receipt_ref.validate("digest_mismatch.deny_receipt_ref")?;
                 deny_checkpoint_ref.validate("digest_mismatch.deny_checkpoint_ref")
             }
             FindingChallengeEvidence::EvidenceInvalid {
                 challenged_evidence_receipt_refs,
                 challenged_checkpoint_ref,
-                purchase_record_envelope_sha256,
+                purchase_record_ref: _,
             } => {
                 if challenged_evidence_receipt_refs.is_empty() {
                     return Err(FindingError::MissingEntry(
@@ -437,27 +410,20 @@ impl FindingChallengeEvidence {
                     }
                 }
                 challenged_checkpoint_ref.validate("evidence_invalid.challenged_checkpoint_ref")?;
-                require_hex64(
-                    purchase_record_envelope_sha256,
-                    "evidence_invalid.purchase_record_envelope_sha256",
-                )
+                Ok(())
             }
             FindingChallengeEvidence::ReplayContradiction {
                 reproduction,
                 recipe_preimage,
-                purchase_record_envelope_sha256,
+                purchase_record_ref: _,
             } => {
-                require_hex64(
-                    purchase_record_envelope_sha256,
-                    "replay_contradiction.purchase_record_envelope_sha256",
-                )?;
                 let recipe: FindingReplayRecipeInput = parse_canonical_json_text(
                     recipe_preimage,
                     "replay_contradiction.recipe_preimage",
                     MAX_CHALLENGE_RECIPE_PREIMAGE_BYTES,
                 )?;
                 recipe.validate()?;
-                if recipe.verifier_profile_envelope_sha256 != profile_envelope_sha256 {
+                if recipe.verifier_profile_ref != profile_ref {
                     return Err(FindingError::InvalidField(
                         "replay_contradiction.recipe_preimage",
                     ));
@@ -494,7 +460,7 @@ impl FindingChallengeEvidence {
                     )?;
                     observation.validate()?;
                     if observation.recipe_digest != recipe_digest
-                        || observation.verifier_profile_digest != profile_envelope_sha256
+                        || observation.verifier_profile_ref != profile_ref
                     {
                         return Err(FindingError::InvalidField(
                             "replay_contradiction.reproduction[].observation_bytes",
@@ -526,13 +492,13 @@ pub struct FindingChallenge {
     /// slash.
     pub challenge_id: String,
     pub finding_id: String,
-    pub finding_artifact_sha256: String,
+    pub finding_artifact_ref: SignedBodyRef,
     pub listing_id: String,
-    pub terms_envelope_sha256: String,
-    pub profile_envelope_sha256: String,
+    pub terms_ref: SignedBodyRef,
+    pub profile_ref: SignedBodyRef,
     /// Exact retained venue admission whose backing governed the sale.
-    pub venue_admission_envelope_sha256: String,
-    pub backing_envelope_sha256: String,
+    pub venue_admission_ref: SignedBodyRef,
+    pub backing_ref: SignedBodyRef,
     pub filed_at: u64,
     /// Standing hints only, never the payout set.
     pub affected_deliveries: Vec<FindingAffectedDelivery>,
@@ -550,15 +516,9 @@ impl FindingChallenge {
         }
         require_hex64(&self.challenge_id, "challenge_id")?;
         require_hex64(&self.finding_id, "finding_id")?;
-        require_hex64(&self.finding_artifact_sha256, "finding_artifact_sha256")?;
+
         require_bounded_id(&self.listing_id, "listing_id")?;
-        require_hex64(&self.terms_envelope_sha256, "terms_envelope_sha256")?;
-        require_hex64(&self.profile_envelope_sha256, "profile_envelope_sha256")?;
-        require_hex64(
-            &self.venue_admission_envelope_sha256,
-            "venue_admission_envelope_sha256",
-        )?;
-        require_hex64(&self.backing_envelope_sha256, "backing_envelope_sha256")?;
+
         require_nonzero(self.filed_at, "filed_at")?;
         if self.affected_deliveries.len() > MAX_CHALLENGE_AFFECTED_DELIVERIES {
             return Err(FindingError::SizeLimitExceeded("affected_deliveries"));
@@ -571,13 +531,13 @@ impl FindingChallenge {
             }
         }
         self.authorization.validate()?;
-        self.evidence.validate(&self.profile_envelope_sha256)?;
+        self.evidence.validate(self.profile_ref)?;
         self.validate_standing()?;
         self.verify_challenge_id()
     }
 
     /// A buyer submission needs standing of the class its evidence branch
-    /// selected, bound to the same artifact digest that branch already
+    /// selected, bound to the same statement reference that branch already
     /// names. A venue audit carries no standing at all.
     fn validate_standing(&self) -> Result<(), FindingError> {
         let FindingChallengeAuthorization::BuyerSubmission(submission) = &self.authorization else {
@@ -589,28 +549,28 @@ impl FindingChallenge {
         match (&submission.standing, &self.evidence) {
             (
                 FindingChallengeStanding::FailedDelivery {
-                    failed_delivery_envelope_sha256: standing_digest,
+                    failed_delivery_ref: standing_ref,
                     ..
                 },
                 FindingChallengeEvidence::DigestMismatch {
-                    failed_delivery_envelope_sha256,
+                    failed_delivery_ref,
                     ..
                 },
-            ) if standing_digest == failed_delivery_envelope_sha256 => Ok(()),
+            ) if standing_ref == failed_delivery_ref => Ok(()),
             (
                 FindingChallengeStanding::FinalizedPurchase {
-                    purchase_record_envelope_sha256: standing_digest,
+                    purchase_record_ref: standing_ref,
                     ..
                 },
                 FindingChallengeEvidence::EvidenceInvalid {
-                    purchase_record_envelope_sha256,
+                    purchase_record_ref,
                     ..
                 }
                 | FindingChallengeEvidence::ReplayContradiction {
-                    purchase_record_envelope_sha256,
+                    purchase_record_ref,
                     ..
                 },
-            ) if standing_digest == purchase_record_envelope_sha256 => Ok(()),
+            ) if standing_ref == purchase_record_ref => Ok(()),
             _ => Err(FindingError::InvalidField("standing")),
         }
     }
@@ -682,22 +642,28 @@ pub fn ensure_challenge_class_compatibility(
 
 /// Verify a signed challenge.
 ///
-/// A buyer submission is authorized by the challenger it names: the envelope
-/// signer MUST equal that key, so a buyer cannot file under another buyer's
-/// standing. A venue audit is authorized only by the externally pinned audit
-/// authority, so a buyer cannot file a bondless audit.
+/// Pass an independently verified challenger pin for buyer submissions and
+/// None for a venue audit. This check alone does not establish standing.
 pub fn verify_signed_challenge(
     signed: &SignedFindingChallenge,
-    pinned_audit_authority: &PublicKey,
+    pinned_audit_authority: &KeyId,
+    pinned_challenger: Option<&KeyId>,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     match &signed.body.authorization {
         FindingChallengeAuthorization::BuyerSubmission(submission) => {
-            crate::envelope::verify_pinned_envelope(signed, &submission.challenger, "challenge")
+            let pin = pinned_challenger
+                .filter(|id| **id == submission.challenger)
+                .ok_or(FindingError::AuthorityMismatch("challenge"))?;
+            crate::envelope::verify_pinned_envelope(signed, pin, "challenge", keys)
         }
-        FindingChallengeAuthorization::VenueAudit(_) => {
-            crate::envelope::verify_pinned_envelope(signed, pinned_audit_authority, "challenge")
-        }
+        FindingChallengeAuthorization::VenueAudit(_) => crate::envelope::verify_pinned_envelope(
+            signed,
+            pinned_audit_authority,
+            "challenge",
+            keys,
+        ),
     }
 }
 

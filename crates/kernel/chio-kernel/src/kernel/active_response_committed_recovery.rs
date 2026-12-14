@@ -1,4 +1,7 @@
 mod authority;
+#[cfg(test)]
+mod automatic_gate_tests;
+
 use authority::RecoveredDispatchApproval;
 pub(super) use authority::{CommittedAdmissionAuthority, CommittedDispatchAuthority};
 
@@ -7,16 +10,19 @@ use crate::security_admission_operation::{
     AdmissionDispatchState, AdmissionOperation, AdmissionOperationKind, AdmissionOperationState,
     ReplayReservationState,
 };
-use chio_core::{canonical_json_bytes, sha256, Hash, PublicKey};
+use chio_core::crypto::KeyId;
+use chio_core::{canonical_json_bytes, sha256, Hash};
 use chio_security_types::ports::{
     Digest32, PreparedActiveResponseDispatchBinding, RecordId, ResponseDispatchApproval,
     PREPARED_ACTIVE_RESPONSE_DISPATCH_BINDING_SCHEMA_VERSION,
     RESPONSE_DISPATCH_AUTHORIZATION_SCHEMA_VERSION,
 };
 use chio_security_types::{
-    ResponseExecutionDispatchBinding, ResponseMutationRecord, ResponsePlan, ResponseSnapshot,
-    ResponseState, ResponseTransitionCause, RESPONSE_STATE_SCHEMA_VERSION,
+    ResponseApprovalRequirement, ResponseExecutionDispatchBinding, ResponseMutationRecord,
+    ResponsePlan, ResponseSnapshot, ResponseState, ResponseTransitionCause,
+    RESPONSE_STATE_SCHEMA_VERSION,
 };
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use super::active_response_coordinator::{
     active_response_denied, build_active_response_execution_request,
@@ -175,17 +181,27 @@ impl PreparedActiveResponseAdmission {
 }
 
 impl ChioKernel {
-    /// Reconstruct one retained preparation from an exact durable commitment,
-    /// or require full live verification while it remains pre-dispatch.
+    /// Authenticate the retained preparation before reading durable state.
+    /// Only uncommitted work may proceed through live admission.
     pub fn reconstruct_pre_dispatch_active_response_admission(
         &self,
+        original: &super::OriginalActiveResponseAuthority<'_>,
         request: &super::ActiveResponseAdmissionRequest,
         binding: &PreparedActiveResponseDispatchBinding,
     ) -> Result<PreDispatchActiveResponseReconstruction, KernelError> {
+        let historical = original.require_binding(self, request, binding)?;
         self.require_governed_active_response_plans_enabled()?;
         let response_plan = request.response_plan();
         validate_executable_response_plan_value(response_plan)?;
-        let (expected_executor, _) = validate_prepared_binding(response_plan, binding)?;
+        let (subject, _) = validate_prepared_binding(response_plan, binding)?;
+        // Reconciliation can commit a reservation. Authenticate the original
+        // request before even looking up its durable operation.
+        self.verify_active_response_prepared_request_binding_at(
+            historical,
+            request,
+            binding,
+            self.read_authority_time()?.get(),
+        )?;
         if let ResponseDispatchApproval::Governed {
             admission_operation_id,
             admission_operation_version,
@@ -214,6 +230,9 @@ impl ChioKernel {
                 *admission_operation_version,
                 approval_set_hash,
             )?;
+            if operation.state() == AdmissionOperationState::Completed {
+                return Ok(PreDispatchActiveResponseReconstruction::NotPrepared);
+            }
             if let Some(committed) = self.reconcile_governed_active_response_commit(
                 operation_store.as_ref(),
                 self.approval_store.as_deref(),
@@ -227,10 +246,13 @@ impl ChioKernel {
                 }
             }
         }
+        let live = self.authority_snapshot();
         let verified = self.verify_active_response_admission_with_authorized_at(
+            &live,
             request,
             self.read_authority_time()?.get(),
             binding.authorized_at_unix_ms,
+            super::active_response_coordinator::LiveThresholdCheck::Recheck(historical),
         )?;
         let preflight = match &verified {
             VerifiedActiveResponseAdmission::Automatic(permit) => {
@@ -244,9 +266,15 @@ impl ChioKernel {
                     admission_operation_version: dispatch_operation_version,
                     approval_set_hash: verified.approval_set.approval_set_hash().to_string(),
                 };
+                let executor = self.active_response_executor_identity()?;
+                if request.authorization().operator_capability().subject != subject
+                    || !matches_prepared_executor(&executor, subject, binding)
+                {
+                    return Err(never_committed_denied("prepared executor subject mismatch"));
+                }
                 let execution = build_active_response_execution_request(
                     request,
-                    expected_executor.clone(),
+                    executor,
                     &verified.policy_decision_hash,
                     verified.authorized_at_unix_ms,
                     approval,
@@ -306,8 +334,14 @@ impl ChioKernel {
                 *admission_operation_version,
                 approval_set_hash,
             )?;
+            if matches!(
+                operation.state(),
+                AdmissionOperationState::DispatchCommitted | AdmissionOperationState::Completed
+            ) {
+                return Ok(PreDispatchActiveResponseReconstruction::NotPrepared);
+            }
         }
-        let prepared = self.prepare_verified_active_response_admission(request, verified)?;
+        let prepared = self.prepare_verified_active_response_admission(&live, request, verified)?;
         if &prepared.durable_dispatch_binding(response_plan)? != binding {
             return Err(never_committed_internal(
                 "persisted preparation diverged after exact live preflight",
@@ -337,6 +371,8 @@ impl ChioKernel {
     /// must then use the ordinary live admission path, including governed
     /// pre-dispatch cleanup. A malformed or mismatched durable record fails
     /// closed and is never reported as missing.
+    /// Automatic recovery may drive a live lease. A busy local executor
+    /// requires a retry, even if the request is identical.
     pub fn recover_committed_active_response(
         &self,
         response_plan: &ResponsePlan,
@@ -347,6 +383,11 @@ impl ChioKernel {
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
             committed_recovery_internal("active-response executor authority is not installed")
         })?;
+        let automatic_gate = try_automatic_recovery_gate(
+            &response_plan.approval_requirement,
+            &installed.dispatch_gate,
+        )
+        .map_err(committed_recovery_internal)?;
         installed
             .authority
             .ensure_ready()
@@ -375,6 +416,13 @@ impl ChioKernel {
             &installed.identity,
             &committed,
         )?;
+        if automatic_gate.is_some()
+            != matches!(authority.approval(), RecoveredDispatchApproval::Automatic)
+        {
+            return Err(committed_recovery_internal(
+                "verified dispatch approval differs from the recovery plan",
+            ));
+        }
         self.execute_committed_dispatch_authority(authority)
             .map(Some)
     }
@@ -391,19 +439,28 @@ impl ChioKernel {
         response_plan
             .require_live_execution()
             .map_err(KernelError::ResponseDispatchRejected)?;
-        let (expected_executor, execution_approval) =
+        let (expected_subject, execution_approval) =
             validate_prepared_binding(response_plan, binding)?;
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
             committed_resume_internal("active-response executor authority is not installed")
         })?;
-        let _dispatch_gate = installed.dispatch_gate.lock().map_err(|_| {
-            committed_resume_internal("active-response executor dispatch gate is poisoned")
-        })?;
+        // The host probes this entry before public recovery even for automatic plans.
+        let _dispatch_gate = match try_automatic_recovery_gate(
+            &response_plan.approval_requirement,
+            &installed.dispatch_gate,
+        )
+        .map_err(committed_resume_internal)?
+        {
+            Some(guard) => guard,
+            None => installed.dispatch_gate.lock().map_err(|_| {
+                committed_resume_internal("active-response executor dispatch gate is poisoned")
+            })?,
+        };
         installed
             .authority
             .ensure_ready()
             .map_err(map_executor_lookup_error)?;
-        if installed.identity != expected_executor
+        if !matches_prepared_executor(&installed.identity, expected_subject, binding)
             || installed.authority.identity() != installed.identity
         {
             return Err(committed_resume_denied(
@@ -563,7 +620,7 @@ impl ChioKernel {
             execution_parts_from_prepared_binding(
                 response_plan,
                 binding,
-                expected_executor,
+                installed.identity.clone(),
                 execution_approval,
             ),
             ActiveResponseDispatchPermit {
@@ -579,38 +636,50 @@ impl ChioKernel {
 
     /// Close one exact prepared dispatch only after the installed executor's
     /// tenant-scoped durable store proves that it never committed.
+    /// Expiry waives the current request only. The original preparation is
+    /// required in both cases, including after a restart.
     pub fn terminate_never_committed_active_response(
         &self,
+        original: &super::OriginalActiveResponseAuthority<'_>,
         response_plan: &ResponsePlan,
         binding: &PreparedActiveResponseDispatchBinding,
         current_request: Option<&super::ActiveResponseAdmissionRequest>,
     ) -> Result<(), KernelError> {
+        let retained = original.require_plan(self, response_plan, binding)?;
+        if current_request.is_some_and(|request| !std::ptr::eq(request, retained)) {
+            return Err(never_committed_denied(
+                "current admission request is not the retained preparation",
+            ));
+        }
+        let historical = original.require_binding(self, retained, binding)?;
         validate_executable_response_plan_value(response_plan)?;
-        let (expected_executor, _) = validate_prepared_binding(response_plan, binding)?;
+        let (expected_subject, _) = validate_prepared_binding(response_plan, binding)?;
+        let now = self.read_authority_time()?.get();
+        let before_expiry = now < response_plan.expires_at_unix_ms;
+        if before_expiry && current_request.is_none() {
+            return Err(never_committed_denied(
+                "an exact current admission request is required before plan expiry",
+            ));
+        }
+        // Plan expiry never substitutes for authenticating the original.
+        self.verify_active_response_prepared_request_binding_at(
+            historical, retained, binding, now,
+        )?;
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
             never_committed_internal("active-response executor authority is not installed")
         })?;
         let _dispatch_gate = installed.dispatch_gate.lock().map_err(|_| {
             never_committed_internal("active-response executor dispatch gate is poisoned")
         })?;
-        if self.read_authority_time()?.get() < response_plan.expires_at_unix_ms {
-            let request = current_request.ok_or_else(|| {
-                never_committed_denied(
-                    "an exact current admission request is required before plan expiry",
-                )
-            })?;
-            if request.response_plan() != response_plan {
-                return Err(never_committed_denied(
-                    "current admission request does not match the prepared response plan",
-                ));
-            }
-            self.require_definitive_active_response_denial(request, binding)?;
+        if before_expiry {
+            let live = self.authority_snapshot();
+            self.require_definitive_active_response_denial(historical, &live, retained, binding)?;
         }
         installed
             .authority
             .ensure_ready()
             .map_err(map_executor_lookup_error)?;
-        if installed.identity != expected_executor
+        if !matches_prepared_executor(&installed.identity, expected_subject, binding)
             || installed.authority.identity() != installed.identity
         {
             return Err(never_committed_denied(
@@ -883,10 +952,16 @@ impl ChioKernel {
         &self,
         response_plan: &ResponsePlan,
         reservation: &GovernedActiveResponseReservation,
+        executor: ActiveResponseExecutorAuthorityIdentity,
     ) -> Result<ActiveResponseExecutionRequest, KernelError> {
         let binding = PreparedActiveResponseAdmission::Governed(reservation.clone())
             .durable_dispatch_binding(response_plan)?;
-        let (executor, approval) = validate_prepared_binding(response_plan, &binding)?;
+        let (subject, approval) = validate_prepared_binding(response_plan, &binding)?;
+        if !matches_prepared_executor(&executor, subject, &binding) {
+            return Err(committed_resume_denied(
+                "prepared executor identity mismatch",
+            ));
+        }
         let execution =
             execution_parts_from_prepared_binding(response_plan, &binding, executor, approval);
         let recovered = self.validate_committed_governed_operation(&execution)?;
@@ -954,7 +1029,8 @@ impl ChioKernel {
         let expected_anchor =
             build_active_response_operation_anchor(ActiveResponseOperationAnchorInput {
                 response_plan: &execution.response_plan,
-                executor_authority: &execution.executor_authority,
+                executor_authority_id: execution.executor_authority.authority_id(),
+                executor_authority_generation: execution.executor_authority.generation(),
                 authorized_at_unix_ms: execution.authorized_at_unix_ms,
                 authorization_capability_hash: execution.authorization_capability_hash.as_str(),
                 governed_intent_hash: execution.governed_intent_hash.as_str(),
@@ -1003,29 +1079,51 @@ impl ChioKernel {
     }
 }
 
+// Take the same installation gate as fresh execution before any executor
+// callback. A callback can reenter recovery, so never wait for this gate.
+// Governed resume owns its existing guard and public governed reads stay free.
+fn try_automatic_recovery_gate<'a>(
+    approval: &ResponseApprovalRequirement,
+    gate: &'a Mutex<()>,
+) -> Result<Option<MutexGuard<'a, ()>>, &'static str> {
+    match approval {
+        ResponseApprovalRequirement::Governed { .. } => Ok(None),
+        ResponseApprovalRequirement::Automatic => {
+            gate.try_lock().map(Some).map_err(|error| match error {
+                TryLockError::WouldBlock => "active-response executor dispatch gate is busy",
+                TryLockError::Poisoned(_) => "active-response executor dispatch gate is poisoned",
+            })
+        }
+    }
+}
+
+fn matches_prepared_executor(
+    executor: &ActiveResponseExecutorAuthorityIdentity,
+    subject: KeyId,
+    binding: &PreparedActiveResponseDispatchBinding,
+) -> bool {
+    executor.subject().id() == subject
+        && executor.generation() == binding.executor_authority_generation
+        && executor.authority_id() == binding.executor_authority_id.as_str()
+}
+
 fn validate_prepared_binding(
     response_plan: &ResponsePlan,
     binding: &PreparedActiveResponseDispatchBinding,
-) -> Result<
-    (
-        ActiveResponseExecutorAuthorityIdentity,
-        ActiveResponseExecutionApproval,
-    ),
-    KernelError,
-> {
+) -> Result<(KeyId, ActiveResponseExecutionApproval), KernelError> {
     binding
         .validate_for_plan(response_plan)
         .map_err(|error| never_committed_denied(error.to_string()))?;
-    let subject = PublicKey::from_hex(response_plan.operator_capability.executor_subject.as_str())
+    let subject = KeyId::from_hex(response_plan.operator_capability.executor_subject.as_str())
         .map_err(|error| {
             never_committed_denied(format!("prepared executor subject is invalid: {error}"))
         })?;
-    let executor = ActiveResponseExecutorAuthorityIdentity::new(
+    let authority_id = ActiveResponseExecutorAuthorityIdentity::derive_id(
         subject,
         binding.executor_authority_generation,
     )
     .map_err(|error| never_committed_denied(error.to_string()))?;
-    if executor.authority_id() != binding.executor_authority_id.as_str() {
+    if authority_id != binding.executor_authority_id.as_str() {
         return Err(never_committed_denied(
             "prepared executor identity does not match the durable binding",
         ));
@@ -1042,24 +1140,18 @@ fn validate_prepared_binding(
             approval_set_hash: digest_hex(approval_set_hash),
         },
     };
-    let expected_dispatch_id =
-        derive_active_response_dispatch_id(crate::ActiveResponseDispatchIdInput {
-            response_plan,
-            executor_authority: &executor,
-            authorization_capability_hash: &digest_hex(&binding.authorization_capability_hash),
-            governed_intent_hash: &digest_hex(&binding.governed_intent_hash),
-            policy_decision_hash: &digest_hex(&binding.policy_decision_hash),
-            authorized_at_unix_ms: binding.authorized_at_unix_ms,
-            approval: &approval,
-            admission_artifact_fingerprint: &binding.admission_artifact_fingerprint,
-        })
-        .map_err(|error| active_response_denied(error.to_string()))?;
+    let expected_dispatch_id = super::active_response_executor::derive_prepared_dispatch_id(
+        response_plan,
+        binding,
+        &approval,
+    )
+    .map_err(|error| active_response_denied(error.to_string()))?;
     if expected_dispatch_id != binding.dispatch_id {
         return Err(never_committed_denied(
             "prepared dispatch identifier is not canonical for its durable binding",
         ));
     }
-    Ok((executor, approval))
+    Ok((subject, approval))
 }
 
 fn execution_parts_from_prepared_binding(
@@ -1140,11 +1232,12 @@ fn validate_durable_governed_operation_binding(
             "durable governed operation does not match the prepared dispatch",
         ));
     }
-    let (executor_authority, _) = validate_prepared_binding(response_plan, binding)?;
+    validate_prepared_binding(response_plan, binding)?;
     let expected_anchor =
         build_active_response_operation_anchor(ActiveResponseOperationAnchorInput {
             response_plan,
-            executor_authority: &executor_authority,
+            executor_authority_id: binding.executor_authority_id.as_str(),
+            executor_authority_generation: binding.executor_authority_generation,
             authorized_at_unix_ms: binding.authorized_at_unix_ms,
             authorization_capability_hash: &authorization_capability_hash,
             governed_intent_hash: &governed_intent_hash,
@@ -1252,8 +1345,8 @@ fn validate_committed_dispatch(
         || body.executor_authority_generation != executor.generation()
         || body.authorized_at_unix_ms < expected_plan.created_at_unix_ms
         || body.authorized_at_unix_ms >= expected_plan.expires_at_unix_ms
-        || expected_plan.operator_capability.executor_subject.as_str()
-            != executor.subject().to_hex()
+        || KeyId::from_hex(expected_plan.operator_capability.executor_subject.as_str()).ok()
+            != Some(executor.subject().id())
     {
         return Err(committed_recovery_denied(
             "committed dispatch authorization does not match the exact recovery binding",

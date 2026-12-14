@@ -4,7 +4,7 @@
 // Surfaces: trust_control, hosted_mcp, native_chio.
 //
 // Coverage strategy: import the production
-// `chio_kernel_core::capability_verify::verify_capability_with_floor`
+// `chio_kernel_core::capability_verify::verify_capability_with_budgets`
 // directly. A "stolen capability" attack is the family of attacks
 // where an attacker obtains a signed token (or its signature material)
 // and re-presents it under a context that diverges from what the
@@ -13,8 +13,8 @@
 // path cannot silently classify all tokens as stolen.
 //
 // The single-entry verifier (`verify_capability_full`, sibling of
-// `verify_capability_with_floor`, sharing the canonical-JSON pre-image
-// logic via `CapabilityToken::verify_integrity_embedded_key_with_floor`) routes every
+// `verify_capability_with_budgets`, sharing the canonical-JSON pre-image
+// logic via `CapabilityToken::verify_integrity_embedded_key`) routes every
 // kernel and verifier capability admission through one fail-closed
 // surface; this conformance test pins that surface.
 //
@@ -23,7 +23,7 @@
 // 1. ScopeSuperset. An attacker who obtained a
 //    signed token mutates `scope` to expand authority beyond what the
 //    issuer signed. The canonical-JSON signing pre-image now differs
-//    and `CapabilityToken::verify_integrity_embedded_key_with_floor` fails the
+//    and `CapabilityToken::verify_integrity_embedded_key` fails the
 //    Ed25519 signature check; production returns
 //    `CapabilityError::InvalidSignature`.
 //
@@ -44,17 +44,16 @@
 //
 // Production call sites:
 //   `crates/kernel/chio-kernel-core/src/capability_verify.rs`
-//     (`verify_capability_with_floor`).
+//     (`verify_capability_with_budgets`).
 //   `crates/core/chio-core-types/src/capability/token.rs`
-//     (`CapabilityToken::sign`, `verify_signature_with_floor`).
+//     (`CapabilityToken::sign`, `verify_signature`).
 
 use chio_core::capability::{
-    crypto_floor::CapabilityCryptoFloor,
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
 use chio_core::crypto::Keypair;
-use chio_kernel_core::capability_verify::{verify_capability_with_floor, CapabilityError};
+use chio_kernel_core::capability_verify::{verify_capability_with_budgets, CapabilityError};
 use chio_kernel_core::clock::FixedClock;
 use chio_kernel_core::NoopBudgetRegistry;
 
@@ -134,15 +133,14 @@ fn threat_capability_token_theft_scope_superset_after_sign_rejected() {
 
     let clock = FixedClock::new(150);
     let mut budgets = NoopBudgetRegistry;
-    let err = match verify_capability_with_floor(
+    let err = match verify_capability_with_budgets(
         &token,
         &[authority.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &mut budgets,
     ) {
         Ok(_) => panic!(
-            "verify_capability_with_floor MUST reject a token whose scope \
+            "verify_capability_with_budgets MUST reject a token whose scope \
              was widened after signing; got Ok"
         ),
         Err(err) => err,
@@ -183,16 +181,15 @@ fn threat_capability_token_theft_partial_signature_retargeted_issuer_rejected() 
 
     let clock = FixedClock::new(150);
     let mut budgets = NoopBudgetRegistry;
-    let err = match verify_capability_with_floor(
+    let err = match verify_capability_with_budgets(
         &token,
         // Attacker's key is NOT in the trusted set.
         &[authority.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &mut budgets,
     ) {
         Ok(_) => panic!(
-            "verify_capability_with_floor MUST reject when the token's \
+            "verify_capability_with_budgets MUST reject when the token's \
              issuer is not in the trusted set; got Ok"
         ),
         Err(err) => err,
@@ -226,15 +223,14 @@ fn threat_capability_token_theft_replayed_after_expiry_rejected() {
     // Clock is past expires_at.
     let clock = FixedClock::new(500);
     let mut budgets = NoopBudgetRegistry;
-    let err = match verify_capability_with_floor(
+    let err = match verify_capability_with_budgets(
         &token,
         &[authority.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &mut budgets,
     ) {
         Ok(_) => panic!(
-            "verify_capability_with_floor MUST reject a token presented \
+            "verify_capability_with_budgets MUST reject a token presented \
              after its expires_at; got Ok"
         ),
         Err(err) => err,
@@ -259,13 +255,9 @@ fn threat_capability_token_theft_legitimate_token_round_trips() {
 
     let clock = FixedClock::new(150);
     let mut budgets = NoopBudgetRegistry;
-    if let Err(err) = verify_capability_with_floor(
-        &token,
-        &[authority.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    ) {
+    if let Err(err) =
+        verify_capability_with_budgets(&token, &[authority.public_key()], &clock, &mut budgets)
+    {
         panic!(
             "legitimate token MUST verify (otherwise the deny guard is \
              over-rejecting and capability_token_theft coverage is bogus); \

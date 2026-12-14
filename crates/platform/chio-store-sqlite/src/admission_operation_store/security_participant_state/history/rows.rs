@@ -35,6 +35,7 @@ pub(in crate::admission_operation_store::security_participant_state) fn verify_r
     connection: &Connection,
     source: &SecurityParticipantMigrationRecord,
     initialization: &SecurityParticipantStateInitialization,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
     let authority = initialization.authority.as_str();
     let checkpoint = super::super::checkpoint::latest(connection, authority)?;
@@ -86,27 +87,32 @@ pub(in crate::admission_operation_store::security_participant_state) fn verify_r
             )?;
         }
     }
-    super::ordered::visit(connection, initialization, |event| {
-        for change in event.changes() {
-            // Each decoded family independently enforces its exact row policy.
-            // Join-v1 still cannot remove rows, release fences or spend grants.
-            if let Some(before) = &change.before {
-                apply_image(&mut inventory, &change.table, before, false)?;
+    super::ordered::visit(
+        connection,
+        initialization,
+        |event| {
+            for change in event.changes() {
+                // Each decoded family independently enforces its exact row policy.
+                // Join-v1 still cannot remove rows, release fences or spend grants.
+                if let Some(before) = &change.before {
+                    apply_image(&mut inventory, &change.table, before, false)?;
+                }
+                if let Some(after) = &change.after {
+                    apply_image(&mut inventory, &change.table, after, true)?;
+                }
             }
-            if let Some(after) = &change.after {
-                apply_image(&mut inventory, &change.table, after, true)?;
+            let expected = event.totals();
+            if u64::try_from(inventory.len()).map_err(invalid)? != expected.0
+                || u64::try_from(inventory.values().sum::<usize>()).map_err(invalid)? != expected.1
+            {
+                return Err(invalid(
+                    "native current row bounds differ from anchored history",
+                ));
             }
-        }
-        let expected = event.totals();
-        if u64::try_from(inventory.len()).map_err(invalid)? != expected.0
-            || u64::try_from(inventory.values().sum::<usize>()).map_err(invalid)? != expected.1
-        {
-            return Err(invalid(
-                "native current row bounds differ from anchored history",
-            ));
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+        authorities,
+    )?;
     #[cfg(feature = "admission-test-support")]
     let mut current_probe =
         super::super::image_visit_test_support::ImageVisitProbe::start(connection, "current")?;

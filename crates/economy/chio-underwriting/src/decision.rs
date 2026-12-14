@@ -952,10 +952,16 @@ impl chio_core_types::receipt::lineage::SignedExportPayload for UnderwritingDeci
 }
 
 #[cfg(test)]
+#[path = "tests/signing.rs"]
+mod signing;
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::crypto::{AuthorityRole, Signature};
     use crate::*;
+    use chio_core_types::Error;
 
     #[test]
     fn quote_premium_amount_rejects_when_basis_points_force_overflow() {
@@ -1086,14 +1092,19 @@ mod tests {
     }
 
     #[test]
-    fn signed_artifact_capture_underwriting_policy_input() {
-        let keypair = crate::crypto::Keypair::from_seed(&[7; 32]);
-        let signed = chio_core_types::receipt::lineage::SignedExportEnvelope::sign(
-            sample_underwriting_input(1_743_379_200),
-            &keypair,
-        )
-        .unwrap();
-        assert!(signed.verify_signature(&keypair.public_key()).unwrap());
+    fn signed_artifact_capture_underwriting_policy_input() -> Result<(), Error> {
+        let (signer, keys, wrong) = signing::enrollment(AuthorityRole::TrustServiceAttestation, 7)?;
+        let input = sample_underwriting_input(1_743_379_200);
+        let signed = SignedUnderwritingPolicyInput::sign(input.clone(), &signer)?;
+        assert!(matches!(
+            signed.clone().verify(&wrong),
+            Err(Error::UnresolvedSigner {
+                role: AuthorityRole::TrustServiceAttestation
+            })
+        ));
+        let verified = signed.verify(&keys)?;
+        assert_eq!(verified.body(), &input);
+        Ok(())
     }
 
     fn sample_underwriting_input(generated_at: u64) -> UnderwritingPolicyInput {
@@ -1342,16 +1353,47 @@ mod tests {
     }
 
     #[test]
-    fn signed_underwriting_decision_verifies() {
+    fn signed_underwriting_decision_verifies() -> Result<(), Error> {
+        let (signer, keys, wrong) = signing::enrollment(AuthorityRole::Capability, 8)?;
+        let artifact = sample_decision();
+        let signed = SignedUnderwritingDecision::sign(artifact.clone(), &signer)?;
+        assert!(matches!(
+            signed.clone().verify(&wrong),
+            Err(Error::UnresolvedSigner {
+                role: AuthorityRole::Capability
+            })
+        ));
+        let verified = signed.verify(&keys)?;
+        assert_eq!(verified.body(), &artifact);
+        Ok(())
+    }
+
+    fn sample_decision() -> UnderwritingDecisionArtifact {
         let evaluation = evaluate_underwriting_policy_input(
             sample_underwriting_input(1_000_000),
             &UnderwritingDecisionPolicy::default(),
         )
         .unwrap();
-        let artifact =
-            build_underwriting_decision_artifact(evaluation, 1_000_100, None, None).unwrap();
-        let keypair = crate::crypto::Keypair::generate();
-        let signed = SignedUnderwritingDecision::sign(artifact, &keypair).unwrap();
-        assert!(signed.verify_signature(&signed.signer_key).unwrap());
+        build_underwriting_decision_artifact(evaluation, 1_000_100, None, None).unwrap()
+    }
+
+    #[test]
+    fn no_identifier_depends_on_signature_bytes() -> Result<(), Error> {
+        let (signer, keys, _) = signing::enrollment(AuthorityRole::Capability, 9)?;
+        let mut signed = SignedUnderwritingDecision::sign(sample_decision(), &signer)?;
+        let verified = signed.clone().verify(&keys)?;
+        let resigned =
+            SignedUnderwritingDecision::sign(verified.body().clone(), &signer)?.verify(&keys)?;
+        assert_eq!(verified.body_ref(), resigned.body_ref());
+        let mut bytes = *signed.signature.as_bytes();
+        bytes[0] ^= 1;
+        signed.signature = Signature::from_bytes(&bytes)?;
+        assert_eq!(signed.body_ref()?, verified.body_ref());
+        assert_eq!(signed.body.decision_id, verified.body().decision_id);
+        assert!(matches!(
+            signed.verify(&keys),
+            Err(Error::SignatureRejected)
+        ));
+        Ok(())
     }
 }

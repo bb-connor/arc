@@ -200,7 +200,7 @@ inline std::optional<std::string> parse_json_string(std::string_view input, std:
   return std::nullopt;
 }
 
-inline bool skip_json_value(std::string_view input, std::size_t& pos);
+inline bool skip_json_value(std::string_view input, std::size_t& pos, std::size_t depth = 0);
 
 inline bool skip_json_literal(std::string_view input, std::size_t& pos, std::string_view literal) {
   if (input.substr(pos, literal.size()) != literal) {
@@ -292,7 +292,7 @@ inline std::optional<std::uint64_t> parse_json_uint(std::string_view input,
   return value;
 }
 
-inline bool skip_json_array(std::string_view input, std::size_t& pos) {
+inline bool skip_json_array(std::string_view input, std::size_t& pos, std::size_t depth) {
   if (pos >= input.size() || input[pos] != '[') {
     return false;
   }
@@ -303,7 +303,7 @@ inline bool skip_json_array(std::string_view input, std::size_t& pos) {
     return true;
   }
   while (pos < input.size()) {
-    if (!skip_json_value(input, pos)) {
+    if (!skip_json_value(input, pos, depth + 1)) {
       return false;
     }
     skip_ws(input, pos);
@@ -320,7 +320,7 @@ inline bool skip_json_array(std::string_view input, std::size_t& pos) {
   return false;
 }
 
-inline bool skip_json_object(std::string_view input, std::size_t& pos) {
+inline bool skip_json_object(std::string_view input, std::size_t& pos, std::size_t depth) {
   if (pos >= input.size() || input[pos] != '{') {
     return false;
   }
@@ -341,7 +341,7 @@ inline bool skip_json_object(std::string_view input, std::size_t& pos) {
     }
     ++pos;
     skip_ws(input, pos);
-    if (!skip_json_value(input, pos)) {
+    if (!skip_json_value(input, pos, depth + 1)) {
       return false;
     }
     skip_ws(input, pos);
@@ -358,7 +358,10 @@ inline bool skip_json_object(std::string_view input, std::size_t& pos) {
   return false;
 }
 
-inline bool skip_json_value(std::string_view input, std::size_t& pos) {
+inline bool skip_json_value(std::string_view input, std::size_t& pos, std::size_t depth) {
+  if (depth >= 128) {
+    return false;
+  }
   skip_ws(input, pos);
   if (pos >= input.size()) {
     return false;
@@ -369,9 +372,9 @@ inline bool skip_json_value(std::string_view input, std::size_t& pos) {
       return value.has_value();
     }
     case '{':
-      return skip_json_object(input, pos);
+      return skip_json_object(input, pos, depth);
     case '[':
-      return skip_json_array(input, pos);
+      return skip_json_array(input, pos, depth);
     case 't':
       return skip_json_literal(input, pos, "true");
     case 'f':
@@ -381,6 +384,39 @@ inline bool skip_json_value(std::string_view input, std::size_t& pos) {
     default:
       return skip_json_number(input, pos);
   }
+}
+
+// Request fragments share an envelope with host-owned policy. Require one
+// complete object without re-encoding the original signed bytes.
+inline bool is_json_object(std::string_view input) {
+  std::size_t pos = 0;
+  skip_ws(input, pos);
+  if (pos == input.size() || input[pos] != '{' || !skip_json_value(input, pos)) {
+    return false;
+  }
+  skip_ws(input, pos);
+  return pos == input.size();
+}
+
+inline bool valid_utf8(std::string_view input) {
+  std::size_t i = 0;
+  while (i < input.size()) {
+    const auto first = static_cast<unsigned char>(input[i++]);
+    if (first <= 0x7f) continue;
+    if (first < 0xc2 || first > 0xf4) return false;
+    const std::size_t count = first < 0xe0 ? 1 : (first < 0xf0 ? 2 : 3);
+    if (input.size() - i < count) return false;
+    const auto second = static_cast<unsigned char>(input[i]);
+    // Exclude overlong encodings, surrogates and values above U+10FFFF.
+    if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
+        (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) {
+      return false;
+    }
+    for (std::size_t n = 0; n < count; ++n) {
+      if ((static_cast<unsigned char>(input[i++]) & 0xc0) != 0x80) return false;
+    }
+  }
+  return true;
 }
 
 inline std::optional<std::string> json_string_field(const std::string& json,

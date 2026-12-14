@@ -37,6 +37,8 @@ pub(crate) fn dispatch_trust(
             transport,
             listen,
             access_config,
+            trusted_kernel_keys,
+            trusted_kernel_keys_file,
             authority_keyring_config,
             authority_keyring_receipt_anchor_root,
             receipt_query_snapshot_quota_bytes,
@@ -70,6 +72,8 @@ pub(crate) fn dispatch_trust(
             transport.into(),
             listen,
             &access_config,
+            &trusted_kernel_keys,
+            trusted_kernel_keys_file.as_deref(),
             authority_keyring_config.as_deref(),
             authority_keyring_receipt_anchor_root.as_deref(),
             policy.as_deref(),
@@ -220,7 +224,10 @@ pub(crate) fn dispatch_trust(
                 )
             }
         },
-        TrustCommands::EvidenceShare { command } => match command {
+        TrustCommands::EvidenceShare {
+            receipt_keys,
+            command,
+        } => match command {
             TrustEvidenceShareCommands::List {
                 capability,
                 agent_subject,
@@ -232,6 +239,7 @@ pub(crate) fn dispatch_trust(
                 partner,
                 limit,
             } => cmd_trust_evidence_share_list(
+                receipt_keys.select(control_url.as_deref())?,
                 SharedEvidenceListArgs {
                     capability_id: capability.as_deref(),
                     agent_subject: agent_subject.as_deref(),
@@ -251,9 +259,13 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::AuthorizationContext { command } => match command {
+        TrustCommands::AuthorizationContext {
+            receipt_keys,
+            command,
+        } => match command {
             TrustAuthorizationContextCommands::Metadata => {
                 cmd_trust_authorization_context_metadata(
+                    receipt_keys.select(control_url.as_deref())?,
                     json_output,
                     receipt_db.as_deref(),
                     control_url.as_deref(),
@@ -269,6 +281,7 @@ pub(crate) fn dispatch_trust(
                 until,
                 limit,
             } => cmd_trust_authorization_context_list(
+                receipt_keys.select(control_url.as_deref())?,
                 AuthorizationContextListArgs {
                     capability_id: capability.as_deref(),
                     agent_subject: agent_subject.as_deref(),
@@ -294,6 +307,7 @@ pub(crate) fn dispatch_trust(
                 until,
                 limit,
             } => cmd_trust_authorization_context_review_pack(
+                receipt_keys.select(control_url.as_deref())?,
                 AuthorizationContextListArgs {
                     capability_id: capability.as_deref(),
                     agent_subject: agent_subject.as_deref(),
@@ -347,7 +361,10 @@ pub(crate) fn dispatch_trust(
                 )
             }
         },
-        TrustCommands::BehavioralFeed { command } => match command {
+        TrustCommands::BehavioralFeed {
+            receipt_keys,
+            command,
+        } => match command {
             TrustBehavioralFeedCommands::Export {
                 capability,
                 agent_subject,
@@ -357,6 +374,7 @@ pub(crate) fn dispatch_trust(
                 until,
                 receipt_limit,
             } => cmd_trust_behavioral_feed_export(
+                receipt_keys.select(control_url.as_deref())?,
                 BehavioralFeedExportArgs {
                     capability_id: capability.as_deref(),
                     agent_subject: agent_subject.as_deref(),
@@ -380,7 +398,10 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::ExposureLedger { command } => match command {
+        TrustCommands::ExposureLedger {
+            receipt_keys,
+            command,
+        } => match command {
             TrustExposureLedgerCommands::Export {
                 capability,
                 agent_subject,
@@ -391,6 +412,7 @@ pub(crate) fn dispatch_trust(
                 receipt_limit,
                 decision_limit,
             } => cmd_trust_exposure_ledger_export(
+                receipt_keys.select(control_url.as_deref())?,
                 ExposureLedgerQueryArgs {
                     capability_id: capability.as_deref(),
                     agent_subject: agent_subject.as_deref(),
@@ -415,7 +437,10 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::CreditScorecard { command } => match command {
+        TrustCommands::CreditScorecard {
+            receipt_keys,
+            command,
+        } => match command {
             TrustCreditScorecardCommands::Export {
                 agent_subject,
                 capability,
@@ -426,6 +451,7 @@ pub(crate) fn dispatch_trust(
                 receipt_limit,
                 decision_limit,
             } => cmd_trust_credit_scorecard_export(
+                receipt_keys.select(control_url.as_deref())?,
                 &agent_subject,
                 ExposureLedgerQueryArgs {
                     capability_id: capability.as_deref(),
@@ -451,7 +477,10 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::CapitalBook { command } => match command {
+        TrustCommands::CapitalBook {
+            receipt_keys,
+            command,
+        } => match command {
             TrustCapitalBookCommands::Export {
                 agent_subject,
                 capability,
@@ -464,6 +493,7 @@ pub(crate) fn dispatch_trust(
                 bond_limit,
                 loss_event_limit,
             } => cmd_trust_capital_book_export(
+                receipt_keys.select(control_url.as_deref())?,
                 CapitalBookExportArgs {
                     agent_subject: &agent_subject,
                     capability_id: capability.as_deref(),
@@ -490,11 +520,15 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::CapitalInstruction { command } => match command {
+        TrustCommands::CapitalInstruction {
+            receipt_keys,
+            command,
+        } => match command {
             TrustCapitalInstructionCommands::Issue {
                 input_file,
                 capital_authority_keys,
             } => cmd_trust_capital_instruction_issue(
+                receipt_keys.select(control_url.as_deref())?,
                 &input_file,
                 json_output,
                 receipt_db.as_deref(),
@@ -505,12 +539,16 @@ pub(crate) fn dispatch_trust(
                 &capital_authority_keys,
             ),
         },
-        TrustCommands::CapitalAllocation { command } => match command {
+        TrustCommands::CapitalAllocation {
+            receipt_keys,
+            command,
+        } => match command {
             TrustCapitalAllocationCommands::Issue {
                 input_file,
                 certification_registry_file,
                 capital_authority_keys,
             } => cmd_trust_capital_allocation_issue(
+                receipt_keys.select(control_url.as_deref())?,
                 &input_file,
                 &capital_authority_keys,
                 SignedQueryBackend {
@@ -527,7 +565,10 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::Facility { command } => match command {
+        TrustCommands::Facility {
+            receipt_keys,
+            command,
+        } => match command {
             TrustCreditFacilityCommands::Evaluate {
                 agent_subject,
                 capability,
@@ -539,6 +580,7 @@ pub(crate) fn dispatch_trust(
                 decision_limit,
                 certification_registry_file,
             } => cmd_trust_credit_facility_evaluate(
+                receipt_keys.select(control_url.as_deref())?,
                 AgentExposureLedgerQueryArgs {
                     agent_subject: &agent_subject,
                     capability_id: capability.as_deref(),
@@ -574,6 +616,7 @@ pub(crate) fn dispatch_trust(
                 supersedes_facility_id,
                 certification_registry_file,
             } => cmd_trust_credit_facility_issue(
+                receipt_keys.select(control_url.as_deref())?,
                 CreditFacilityIssueArgs {
                     query: AgentExposureLedgerQueryArgs {
                         agent_subject: &agent_subject,
@@ -610,6 +653,7 @@ pub(crate) fn dispatch_trust(
                 lifecycle_state,
                 limit,
             } => cmd_trust_credit_facility_list(
+                receipt_keys.select(control_url.as_deref())?,
                 CreditFacilityListArgs {
                     facility_id: facility_id.as_deref(),
                     capability_id: capability.as_deref(),
@@ -628,7 +672,10 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::Bond { command } => match command {
+        TrustCommands::Bond {
+            receipt_keys,
+            command,
+        } => match command {
             TrustCreditBondCommands::Evaluate {
                 agent_subject,
                 capability,
@@ -640,6 +687,7 @@ pub(crate) fn dispatch_trust(
                 decision_limit,
                 certification_registry_file,
             } => cmd_trust_credit_bond_evaluate(
+                receipt_keys.select(control_url.as_deref())?,
                 AgentExposureLedgerQueryArgs {
                     agent_subject: &agent_subject,
                     capability_id: capability.as_deref(),
@@ -675,6 +723,7 @@ pub(crate) fn dispatch_trust(
                 supersedes_bond_id,
                 certification_registry_file,
             } => cmd_trust_credit_bond_issue(
+                receipt_keys.select(control_url.as_deref())?,
                 CreditBondIssueArgs {
                     query: AgentExposureLedgerQueryArgs {
                         agent_subject: &agent_subject,
@@ -708,6 +757,7 @@ pub(crate) fn dispatch_trust(
                 call_chain_present,
                 policy_file,
             } => cmd_trust_credit_bond_simulate(
+                receipt_keys.select(control_url.as_deref())?,
                 &bond_id,
                 &autonomy_tier,
                 &runtime_assurance_tier,
@@ -729,6 +779,7 @@ pub(crate) fn dispatch_trust(
                 lifecycle_state,
                 limit,
             } => cmd_trust_credit_bond_list(
+                receipt_keys.select(control_url.as_deref())?,
                 CreditBondListArgs {
                     bond_id: bond_id.as_deref(),
                     facility_id: facility_id.as_deref(),
@@ -748,13 +799,17 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::Loss { command } => match command {
+        TrustCommands::Loss {
+            receipt_keys,
+            command,
+        } => match command {
             TrustCreditLossLifecycleCommands::Evaluate {
                 bond_id,
                 event_kind,
                 amount_units,
                 amount_currency,
             } => cmd_trust_credit_loss_lifecycle_evaluate(
+                receipt_keys.select(control_url.as_deref())?,
                 &bond_id,
                 &event_kind,
                 amount_units,
@@ -777,6 +832,7 @@ pub(crate) fn dispatch_trust(
                 description,
                 capital_authority_keys,
             } => cmd_trust_credit_loss_lifecycle_issue(
+                receipt_keys.select(control_url.as_deref())?,
                 &bond_id,
                 &event_kind,
                 amount_units,
@@ -806,6 +862,7 @@ pub(crate) fn dispatch_trust(
                 event_kind,
                 limit,
             } => cmd_trust_credit_loss_lifecycle_list(
+                receipt_keys.select(control_url.as_deref())?,
                 CreditLossLifecycleListArgs {
                     event_id: event_id.as_deref(),
                     bond_id: bond_id.as_deref(),
@@ -825,7 +882,10 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::CreditBacktest { command } => match command {
+        TrustCommands::CreditBacktest {
+            receipt_keys,
+            command,
+        } => match command {
             TrustCreditBacktestCommands::Export {
                 agent_subject,
                 capability,
@@ -840,6 +900,7 @@ pub(crate) fn dispatch_trust(
                 stale_after_seconds,
                 certification_registry_file,
             } => cmd_trust_credit_backtest_export(
+                receipt_keys.select(control_url.as_deref())?,
                 CreditBacktestExportArgs {
                     agent_subject: &agent_subject,
                     capability_id: capability.as_deref(),
@@ -862,11 +923,13 @@ pub(crate) fn dispatch_trust(
                     },
                     budget_db_path: budget_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
-                    authority_seed_path: authority_seed_file.as_deref(),
                 },
             ),
         },
-        TrustCommands::ProviderRiskPackage { command } => match command {
+        TrustCommands::ProviderRiskPackage {
+            receipt_keys,
+            command,
+        } => match command {
             TrustProviderRiskPackageCommands::Export {
                 agent_subject,
                 capability,
@@ -879,6 +942,7 @@ pub(crate) fn dispatch_trust(
                 recent_loss_limit,
                 certification_registry_file,
             } => cmd_trust_provider_risk_package_export(
+                receipt_keys.select(control_url.as_deref())?,
                 ProviderRiskPackageExportArgs {
                     agent_subject: &agent_subject,
                     capability_id: capability.as_deref(),
@@ -904,268 +968,253 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::LiabilityProvider { command } => match command {
-            TrustLiabilityProviderCommands::Issue {
-                input_file,
-                supersedes_provider_record_id,
-            } => cmd_trust_liability_provider_issue(
-                &input_file,
-                supersedes_provider_record_id.as_deref(),
+        TrustCommands::LiabilityProvider {
+            receipt_keys,
+            command,
+        } => {
+            let report_trust = receipt_keys.select(control_url.as_deref())?;
+            let backend = QueryBackend {
                 json_output,
-                receipt_db.as_deref(),
-                authority_seed_file.as_deref(),
-                authority_db.as_deref(),
-                control_url.as_deref(),
-                control_token.as_deref(),
-            ),
-            TrustLiabilityProviderCommands::List {
-                provider_id,
-                jurisdiction,
-                coverage_class,
-                currency,
-                lifecycle_state,
-                limit,
-            } => cmd_trust_liability_provider_list(
-                provider_id.as_deref(),
-                jurisdiction.as_deref(),
-                coverage_class.as_deref(),
-                currency.as_deref(),
-                lifecycle_state.as_deref(),
-                limit,
-                json_output,
-                receipt_db.as_deref(),
-                control_url.as_deref(),
-                control_token.as_deref(),
-            ),
-            TrustLiabilityProviderCommands::Resolve {
-                provider_id,
-                jurisdiction,
-                coverage_class,
-                currency,
-            } => cmd_trust_liability_provider_resolve(
-                &provider_id,
-                &jurisdiction,
-                &coverage_class,
-                &currency,
-                json_output,
-                receipt_db.as_deref(),
-                control_url.as_deref(),
-                control_token.as_deref(),
-            ),
-        },
-        TrustCommands::LiabilityMarket { command } => match command {
-            TrustLiabilityMarketCommands::QuoteRequestIssue { input_file } => {
-                cmd_trust_liability_quote_request_issue(
+                receipt_db_path: receipt_db.as_deref(),
+                control_url: control_url.as_deref(),
+                control_token: control_token.as_deref(),
+            };
+            match command {
+                TrustLiabilityProviderCommands::Issue {
+                    input_file,
+                    supersedes_provider_record_id,
+                } => cmd_trust_liability_provider_issue(
+                    report_trust,
+                    backend,
                     &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
+                    supersedes_provider_record_id.as_deref(),
                     authority_seed_file.as_deref(),
                     authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::QuoteResponseIssue { input_file } => {
-                cmd_trust_liability_quote_response_issue(
-                    &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
-                    authority_seed_file.as_deref(),
-                    authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::PricingAuthorityIssue { input_file } => {
-                cmd_trust_liability_pricing_authority_issue(
-                    &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
-                    authority_seed_file.as_deref(),
-                    authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::PlacementIssue { input_file } => {
-                cmd_trust_liability_placement_issue(
-                    &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
-                    authority_seed_file.as_deref(),
-                    authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::BoundCoverageIssue { input_file } => {
-                cmd_trust_liability_bound_coverage_issue(
-                    &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
-                    authority_seed_file.as_deref(),
-                    authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::AutoBindIssue { input_file } => {
-                cmd_trust_liability_auto_bind_issue(
-                    &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
-                    authority_seed_file.as_deref(),
-                    authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::ClaimIssue { input_file } => {
-                cmd_trust_liability_claim_issue(
-                    &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
-                    authority_seed_file.as_deref(),
-                    authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::ClaimResponseIssue { input_file } => {
-                cmd_trust_liability_claim_response_issue(
-                    &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
-                    authority_seed_file.as_deref(),
-                    authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::DisputeIssue { input_file } => {
-                cmd_trust_liability_claim_dispute_issue(
-                    &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
-                    authority_seed_file.as_deref(),
-                    authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::AdjudicationIssue {
-                input_file,
-                roster_policy_file,
-            } => cmd_trust_liability_claim_adjudication_issue(
-                &input_file,
-                json_output,
-                receipt_db.as_deref(),
-                authority_seed_file.as_deref(),
-                authority_db.as_deref(),
-                roster_policy_file.as_deref(),
-                control_url.as_deref(),
-                control_token.as_deref(),
-            ),
-            TrustLiabilityMarketCommands::ClaimPayoutInstructionIssue {
-                input_file,
-                roster_policy_file,
-            } => cmd_trust_liability_claim_payout_instruction_issue(
-                &input_file,
-                json_output,
-                receipt_db.as_deref(),
-                authority_seed_file.as_deref(),
-                authority_db.as_deref(),
-                roster_policy_file.as_deref(),
-                control_url.as_deref(),
-                control_token.as_deref(),
-            ),
-            TrustLiabilityMarketCommands::ClaimPayoutReceiptIssue { input_file } => {
-                cmd_trust_liability_claim_payout_receipt_issue(
-                    &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
-                    authority_seed_file.as_deref(),
-                    authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::ClaimSettlementInstructionIssue {
-                input_file,
-                roster_policy_file,
-                capital_authority_keys,
-            } => cmd_trust_liability_claim_settlement_instruction_issue(
-                &input_file,
-                json_output,
-                receipt_db.as_deref(),
-                authority_seed_file.as_deref(),
-                authority_db.as_deref(),
-                roster_policy_file.as_deref(),
-                control_url.as_deref(),
-                control_token.as_deref(),
-                &capital_authority_keys,
-            ),
-            TrustLiabilityMarketCommands::ClaimSettlementReceiptIssue { input_file } => {
-                cmd_trust_liability_claim_settlement_receipt_issue(
-                    &input_file,
-                    json_output,
-                    receipt_db.as_deref(),
-                    authority_seed_file.as_deref(),
-                    authority_db.as_deref(),
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
-            TrustLiabilityMarketCommands::List {
-                quote_request_id,
-                provider_id,
-                agent_subject,
-                jurisdiction,
-                coverage_class,
-                currency,
-                limit,
-            } => cmd_trust_liability_market_list(
-                LiabilityMarketListArgs {
-                    quote_request_id: quote_request_id.as_deref(),
-                    provider_id: provider_id.as_deref(),
-                    agent_subject: agent_subject.as_deref(),
-                    jurisdiction: jurisdiction.as_deref(),
-                    coverage_class: coverage_class.as_deref(),
-                    currency: currency.as_deref(),
+                ),
+                TrustLiabilityProviderCommands::List {
+                    provider_id,
+                    jurisdiction,
+                    coverage_class,
+                    currency,
+                    lifecycle_state,
                     limit,
-                },
-                QueryBackend {
-                    json_output,
-                    receipt_db_path: receipt_db.as_deref(),
-                    control_url: control_url.as_deref(),
-                    control_token: control_token.as_deref(),
-                },
-            ),
-            TrustLiabilityMarketCommands::ClaimsList {
-                claim_id,
-                provider_id,
-                agent_subject,
-                jurisdiction,
-                policy_number,
-                limit,
-            } => cmd_trust_liability_claims_list(
-                LiabilityClaimsListArgs {
-                    claim_id: claim_id.as_deref(),
-                    provider_id: provider_id.as_deref(),
-                    agent_subject: agent_subject.as_deref(),
-                    jurisdiction: jurisdiction.as_deref(),
-                    policy_number: policy_number.as_deref(),
+                } => cmd_trust_liability_provider_list(
+                    report_trust,
+                    backend,
+                    provider_id.as_deref(),
+                    jurisdiction.as_deref(),
+                    coverage_class.as_deref(),
+                    currency.as_deref(),
+                    lifecycle_state.as_deref(),
                     limit,
-                },
-                QueryBackend {
-                    json_output,
-                    receipt_db_path: receipt_db.as_deref(),
-                    control_url: control_url.as_deref(),
-                    control_token: control_token.as_deref(),
-                },
-            ),
-        },
-        TrustCommands::UnderwritingInput { command } => match command {
+                ),
+                TrustLiabilityProviderCommands::Resolve {
+                    provider_id,
+                    jurisdiction,
+                    coverage_class,
+                    currency,
+                } => cmd_trust_liability_provider_resolve(
+                    report_trust,
+                    backend,
+                    &provider_id,
+                    &jurisdiction,
+                    &coverage_class,
+                    &currency,
+                ),
+            }
+        }
+        TrustCommands::LiabilityMarket {
+            receipt_keys,
+            command,
+        } => {
+            let report_trust = receipt_keys.select(control_url.as_deref())?;
+            let backend = QueryBackend {
+                json_output,
+                receipt_db_path: receipt_db.as_deref(),
+                control_url: control_url.as_deref(),
+                control_token: control_token.as_deref(),
+            };
+            match command {
+                TrustLiabilityMarketCommands::QuoteRequestIssue { input_file } => {
+                    cmd_trust_liability_quote_request_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::QuoteResponseIssue { input_file } => {
+                    cmd_trust_liability_quote_response_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::PricingAuthorityIssue { input_file } => {
+                    cmd_trust_liability_pricing_authority_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::PlacementIssue { input_file } => {
+                    cmd_trust_liability_placement_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::BoundCoverageIssue { input_file } => {
+                    cmd_trust_liability_bound_coverage_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::AutoBindIssue { input_file } => {
+                    cmd_trust_liability_auto_bind_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::ClaimIssue { input_file } => {
+                    cmd_trust_liability_claim_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::ClaimResponseIssue { input_file } => {
+                    cmd_trust_liability_claim_response_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::DisputeIssue { input_file } => {
+                    cmd_trust_liability_claim_dispute_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::AdjudicationIssue {
+                    input_file,
+                    roster_policy_file,
+                } => cmd_trust_liability_claim_adjudication_issue(
+                    report_trust,
+                    backend,
+                    &input_file,
+                    authority_seed_file.as_deref(),
+                    authority_db.as_deref(),
+                    roster_policy_file.as_deref(),
+                ),
+                TrustLiabilityMarketCommands::ClaimPayoutInstructionIssue {
+                    input_file,
+                    roster_policy_file,
+                } => cmd_trust_liability_claim_payout_instruction_issue(
+                    report_trust,
+                    backend,
+                    &input_file,
+                    authority_seed_file.as_deref(),
+                    authority_db.as_deref(),
+                    roster_policy_file.as_deref(),
+                ),
+                TrustLiabilityMarketCommands::ClaimPayoutReceiptIssue { input_file } => {
+                    cmd_trust_liability_claim_payout_receipt_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::ClaimSettlementInstructionIssue {
+                    input_file,
+                    roster_policy_file,
+                    capital_authority_keys,
+                } => cmd_trust_liability_claim_settlement_instruction_issue(
+                    report_trust,
+                    backend,
+                    &input_file,
+                    authority_seed_file.as_deref(),
+                    authority_db.as_deref(),
+                    roster_policy_file.as_deref(),
+                    &capital_authority_keys,
+                ),
+                TrustLiabilityMarketCommands::ClaimSettlementReceiptIssue { input_file } => {
+                    cmd_trust_liability_claim_settlement_receipt_issue(
+                        report_trust,
+                        backend,
+                        &input_file,
+                        authority_seed_file.as_deref(),
+                        authority_db.as_deref(),
+                    )
+                }
+                TrustLiabilityMarketCommands::List {
+                    quote_request_id,
+                    provider_id,
+                    agent_subject,
+                    jurisdiction,
+                    coverage_class,
+                    currency,
+                    limit,
+                } => cmd_trust_liability_market_list(
+                    report_trust,
+                    backend,
+                    LiabilityMarketListArgs {
+                        quote_request_id: quote_request_id.as_deref(),
+                        provider_id: provider_id.as_deref(),
+                        agent_subject: agent_subject.as_deref(),
+                        jurisdiction: jurisdiction.as_deref(),
+                        coverage_class: coverage_class.as_deref(),
+                        currency: currency.as_deref(),
+                        limit,
+                    },
+                ),
+                TrustLiabilityMarketCommands::ClaimsList {
+                    claim_id,
+                    provider_id,
+                    agent_subject,
+                    jurisdiction,
+                    policy_number,
+                    limit,
+                } => cmd_trust_liability_claims_list(
+                    report_trust,
+                    backend,
+                    LiabilityClaimsListArgs {
+                        claim_id: claim_id.as_deref(),
+                        provider_id: provider_id.as_deref(),
+                        agent_subject: agent_subject.as_deref(),
+                        jurisdiction: jurisdiction.as_deref(),
+                        policy_number: policy_number.as_deref(),
+                        limit,
+                    },
+                ),
+            }
+        }
+        TrustCommands::UnderwritingInput {
+            receipt_keys,
+            command,
+        } => match command {
             TrustUnderwritingInputCommands::Export {
                 capability,
                 agent_subject,
@@ -1176,6 +1225,7 @@ pub(crate) fn dispatch_trust(
                 receipt_limit,
                 certification_registry_file,
             } => cmd_trust_underwriting_input_export(
+                receipt_keys.select(control_url.as_deref())?,
                 UnderwritingPolicyInputArgs {
                     capability_id: capability.as_deref(),
                     agent_subject: agent_subject.as_deref(),
@@ -1199,7 +1249,10 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::UnderwritingDecision { command } => match command {
+        TrustCommands::UnderwritingDecision {
+            receipt_keys,
+            command,
+        } => match command {
             TrustUnderwritingDecisionCommands::Evaluate {
                 capability,
                 agent_subject,
@@ -1210,6 +1263,7 @@ pub(crate) fn dispatch_trust(
                 receipt_limit,
                 certification_registry_file,
             } => cmd_trust_underwriting_decision_evaluate(
+                receipt_keys.select(control_url.as_deref())?,
                 UnderwritingPolicyInputArgs {
                     capability_id: capability.as_deref(),
                     agent_subject: agent_subject.as_deref(),
@@ -1228,7 +1282,6 @@ pub(crate) fn dispatch_trust(
                     },
                     budget_db_path: budget_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
-                    authority_seed_path: authority_seed_file.as_deref(),
                 },
             ),
             TrustUnderwritingDecisionCommands::Simulate {
@@ -1242,6 +1295,7 @@ pub(crate) fn dispatch_trust(
                 policy_file,
                 certification_registry_file,
             } => cmd_trust_underwriting_decision_simulate(
+                receipt_keys.select(control_url.as_deref())?,
                 UnderwritingDecisionSimulateArgs {
                     input: UnderwritingPolicyInputArgs {
                         capability_id: capability.as_deref(),
@@ -1263,7 +1317,6 @@ pub(crate) fn dispatch_trust(
                     },
                     budget_db_path: budget_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
-                    authority_seed_path: authority_seed_file.as_deref(),
                 },
             ),
             TrustUnderwritingDecisionCommands::Issue {
@@ -1277,6 +1330,7 @@ pub(crate) fn dispatch_trust(
                 certification_registry_file,
                 supersedes_decision_id,
             } => cmd_trust_underwriting_decision_issue(
+                receipt_keys.select(control_url.as_deref())?,
                 UnderwritingDecisionIssueArgs {
                     input: UnderwritingPolicyInputArgs {
                         capability_id: capability.as_deref(),
@@ -1313,6 +1367,7 @@ pub(crate) fn dispatch_trust(
                 appeal_status,
                 limit,
             } => cmd_trust_underwriting_decision_list(
+                receipt_keys.select(control_url.as_deref())?,
                 UnderwritingDecisionListArgs {
                     decision_id: decision_id.as_deref(),
                     capability_id: capability.as_deref(),
@@ -1332,13 +1387,17 @@ pub(crate) fn dispatch_trust(
                 },
             ),
         },
-        TrustCommands::UnderwritingAppeal { command } => match command {
+        TrustCommands::UnderwritingAppeal {
+            receipt_keys,
+            command,
+        } => match command {
             TrustUnderwritingAppealCommands::Create {
                 decision_id,
                 requested_by,
                 reason,
                 note,
             } => cmd_trust_underwriting_appeal_create(
+                receipt_keys.select(control_url.as_deref())?,
                 &decision_id,
                 &requested_by,
                 &reason,
@@ -1355,6 +1414,7 @@ pub(crate) fn dispatch_trust(
                 note,
                 replacement_decision_id,
             } => cmd_trust_underwriting_appeal_resolve(
+                receipt_keys.select(control_url.as_deref())?,
                 UnderwritingAppealResolveArgs {
                     appeal_id: &appeal_id,
                     resolution: &resolution,

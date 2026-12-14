@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "snapshot_budget_authority/enrolled.rs"]
+mod enrolled;
+
 #[test]
 fn elected_leader_snapshot_bootstraps_v1_usage_anchors() {
     let source_budget_db = unique_temp_path("cluster-source-anchored-budget", "sqlite3");
@@ -75,31 +78,53 @@ fn elected_leader_snapshot_bootstraps_v1_usage_anchors() {
         .test_unwrap();
     drop(source_connection);
 
-    let source_authority = SqliteCapabilityAuthority::open(&source_authority_db).test_unwrap();
-    let anchor = source_authority
-        .initialize_replication("budget-anchor-test")
-        .test_unwrap();
-    SqliteCapabilityAuthority::open(&target_authority_db)
-        .test_unwrap()
-        .pin_replication_anchor(&anchor)
-        .test_unwrap();
-    let snapshot = build_cluster_state_snapshot(&source_state).test_unwrap();
-    assert_eq!(snapshot.budget_usage_history_anchors.len(), 1);
-    assert!(snapshot.budget_anchor_provenance.is_some());
-    apply_cluster_snapshot(&target_state, "https://node-a", snapshot).test_unwrap();
+    let installed = enrolled::install(&mut source_state, &mut target_state);
+    #[cfg(not(target_os = "linux"))]
+    assert!(matches!(
+        installed,
+        Err(chio_kernel::AuthorityStoreError::Fence(reason))
+            if reason == "authority file custody: requires qualified Linux file custody"
+    ));
+    #[cfg(target_os = "linux")]
+    {
+        // CapabilityIssuanceSource holds a weak kernel view. Keep its publisher live.
+        let (_kernel, approved) = installed.test_unwrap();
+        let snapshot = build_cluster_state_snapshot(&source_state).test_unwrap();
+        assert_eq!(snapshot.budget_usage_history_anchors.len(), 1);
+        assert!(snapshot.budget_anchor_provenance.is_some());
+        let chain = &snapshot
+            .budget_anchor_provenance
+            .as_ref()
+            .test_unwrap()
+            .chain;
+        assert_eq!(chain.len(), 1);
+        assert_eq!(chain[0].body, approved);
+        assert!(snapshot.authority.is_some());
+        update_peer_reachable(&target_state, "https://node-a");
+        apply_cluster_snapshot(&target_state, "https://node-a", snapshot).test_unwrap();
+        let host = target_state.config.sqlite_authority.as_ref().test_unwrap();
+        assert!(!host.is_issuer());
+        let observer = host.open_existing().test_unwrap();
+        let (status, fence) = observer.status_and_cluster_fence().test_unwrap();
+        assert_eq!(status.public_key.id(), approved.signer);
+        assert_eq!(fence.leader_url.as_ref(), Some(&approved.leader_url));
+        assert_eq!(fence.election_term, approved.election_term);
+        assert_eq!(fence.authority_generation, status.generation);
+        assert_eq!(fence.authority_rotated_at, status.rotated_at);
 
-    let target_store = SqliteBudgetStore::open(&target_budget_db).test_unwrap();
-    let imported = target_store
-        .get_usage("cap-anchored", 0)
-        .test_unwrap()
-        .test_expect("fresh follower imported the leader-committed baseline");
-    assert_eq!(imported.invocation_count, 3);
-    assert_eq!(
-        target_store.list_usage_history_anchors().test_unwrap(),
-        vec![imported]
-    );
+        let target_store = SqliteBudgetStore::open(&target_budget_db).test_unwrap();
+        let imported = target_store
+            .get_usage("cap-anchored", 0)
+            .test_unwrap()
+            .test_expect("fresh follower imported the leader-committed baseline");
+        assert_eq!(imported.invocation_count, 3);
+        assert_eq!(
+            target_store.list_usage_history_anchors().test_unwrap(),
+            vec![imported]
+        );
 
-    drop(target_store);
+        drop(target_store);
+    }
     drop(source_state);
     drop(target_state);
     for path in [

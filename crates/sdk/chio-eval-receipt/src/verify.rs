@@ -6,6 +6,7 @@
 //! external verifier tooling.
 
 use chio_core_types::canonical::UntrustedJsonText;
+use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_core_types::receipt::body::ChioReceipt;
 use serde_json::{Map, Value};
 
@@ -109,6 +110,7 @@ pub enum BundleError {
     InvalidSignature(String),
     ReceiptHashMismatch(String),
     InvalidReceiptPayload(String),
+    UnresolvedReceiptSigner,
     InvalidReceiptSignature(String),
     InvalidPartnerReview(String),
     Canonicalization(String),
@@ -134,11 +136,9 @@ impl std::fmt::Display for BundleError {
             Self::InvalidReceiptPayload(scenario_id) => {
                 write!(formatter, "invalid receipt payload for {scenario_id}")
             }
+            Self::UnresolvedReceiptSigner => formatter.write_str("unresolved Receipt signer"),
             Self::InvalidReceiptSignature(scenario_id) => {
-                write!(
-                    formatter,
-                    "invalid embedded receipt signature for {scenario_id}"
-                )
+                write!(formatter, "invalid receipt signature for {scenario_id}")
             }
             Self::InvalidPartnerReview(detail) => {
                 write!(formatter, "invalid partner review: {detail}")
@@ -157,20 +157,32 @@ enum VerificationMode {
 }
 
 /// Verify an eval-report bundle JSON document.
-pub fn verify_bundle(bundle_json: &str) -> Result<VerifiedBundle, BundleError> {
-    verify_bundle_with_mode(bundle_json, VerificationMode::Production)
+///
+/// Supply Receipt keys independently of the bundle. The test-only outer
+/// signature kind remains unsupported in production.
+pub fn verify_bundle(
+    bundle_json: &str,
+    keys: &dyn RoleKeyResolver,
+) -> Result<VerifiedBundle, BundleError> {
+    verify_bundle_with_mode(bundle_json, keys, VerificationMode::Production)
 }
 
 /// Verify a local eval-report fixture bundle JSON document.
 ///
 /// This mode accepts the deterministic `test-sha256` outer signature and the
-/// checked-in receipt fixtures. Use [`verify_bundle`] for production inputs.
-pub fn verify_fixture_bundle(bundle_json: &str) -> Result<VerifiedBundle, BundleError> {
-    verify_bundle_with_mode(bundle_json, VerificationMode::Fixture)
+/// three checked-in receipt fixtures by exact scenario and hash. Other
+/// receipts require the same independent Receipt keys as production.
+/// Use [`verify_bundle`] for production inputs.
+pub fn verify_fixture_bundle(
+    bundle_json: &str,
+    keys: &dyn RoleKeyResolver,
+) -> Result<VerifiedBundle, BundleError> {
+    verify_bundle_with_mode(bundle_json, keys, VerificationMode::Fixture)
 }
 
 fn verify_bundle_with_mode(
     bundle_json: &str,
+    keys: &dyn RoleKeyResolver,
     mode: VerificationMode,
 ) -> Result<VerifiedBundle, BundleError> {
     let value: Value =
@@ -187,7 +199,7 @@ fn verify_bundle_with_mode(
 
     let bundle_id = str_field(object, "bundle_id")?.to_owned();
     verify_corpus(object)?;
-    verify_receipts(object, mode)?;
+    verify_receipts(object, mode, keys)?;
     verify_partner_review(object)?;
     verify_signatures(&value, mode)?;
 
@@ -220,7 +232,11 @@ fn verify_corpus(object: &Map<String, Value>) -> Result<(), BundleError> {
     Ok(())
 }
 
-fn verify_receipts(object: &Map<String, Value>, mode: VerificationMode) -> Result<(), BundleError> {
+fn verify_receipts(
+    object: &Map<String, Value>,
+    mode: VerificationMode,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), BundleError> {
     let receipts = array_field(object, "receipts")?;
     if receipts.is_empty() {
         return Err(BundleError::EmptyReceipts);
@@ -237,7 +253,7 @@ fn verify_receipts(object: &Map<String, Value>, mode: VerificationMode) -> Resul
         if actual_hash != expected_hash {
             return Err(BundleError::ReceiptHashMismatch(scenario_id.to_owned()));
         }
-        verify_receipt_payload(scenario_id, payload, mode)?;
+        verify_receipt_payload(scenario_id, payload, mode, keys)?;
     }
     Ok(())
 }
@@ -246,8 +262,9 @@ fn verify_receipt_payload(
     scenario_id: &str,
     payload: &str,
     mode: VerificationMode,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), BundleError> {
-    match verify_chio_receipt_payload(scenario_id, payload) {
+    match verify_chio_receipt_payload(scenario_id, payload, keys) {
         Ok(()) => Ok(()),
         Err(_err)
             if mode == VerificationMode::Fixture
@@ -261,12 +278,19 @@ fn verify_receipt_payload(
 
 /// Decodes the preserved receipt bytes with the signed-wire contract, so a
 /// duplicate object key at any depth rejects before the signature check.
-fn verify_chio_receipt_payload(scenario_id: &str, payload: &str) -> Result<(), BundleError> {
+fn verify_chio_receipt_payload(
+    scenario_id: &str,
+    payload: &str,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), BundleError> {
     let receipt: ChioReceipt = UntrustedJsonText::new(payload)
         .decode_signed()
         .map_err(|_| BundleError::InvalidReceiptPayload(scenario_id.to_owned()))?;
+    let pinned = keys
+        .resolve(AuthorityRole::Receipt, &receipt.signer)
+        .ok_or(BundleError::UnresolvedReceiptSigner)?;
     let is_valid = receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&pinned)
         .map_err(|_| BundleError::InvalidReceiptSignature(scenario_id.to_owned()))?;
     if is_valid {
         Ok(())
@@ -620,7 +644,16 @@ mod tests {
     use crate::export::{
         export_scenario_run, EvalRunMeta, EvalRunMetaParts, Receipt, ReceiptParts,
     };
-    use chio_core_types::crypto::Keypair;
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
+    fn pins() -> Result<DisjointRoleKeys, BundleError> {
+        DisjointRoleKeys::from_pins([42, 43].map(|seed| {
+            (
+                AuthorityRole::Receipt,
+                chio_core_types::crypto::Keypair::from_seed(&[seed; 32]).public_key(),
+            )
+        }))
+        .map_err(|e| BundleError::Canonicalization(e.to_string()))
+    }
     use chio_core_types::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         kinds::TrustLevel,
@@ -666,7 +699,7 @@ mod tests {
         let signature = test_signature_for_bundle_json(&unsigned)?;
         let signed = unsigned.replace("\"SIGNATURE_PLACEHOLDER\"", &format!("\"{signature}\""));
 
-        let verified = verify_fixture_bundle(&signed)?;
+        let verified = verify_fixture_bundle(&signed, &pins()?)?;
 
         assert_eq!(verified.bundle_id, "urn:chio:eval-bundle:verify-test");
         assert_eq!(verified.receipt_count, 1);
@@ -682,7 +715,7 @@ mod tests {
             .replace("\"SIGNATURE_PLACEHOLDER\"", &format!("\"{signature}\""))
             .replace("\"test-sha256\"", "\"sigstore-cosign\"");
 
-        let err = verify_fixture_bundle(&signed).err();
+        let err = verify_fixture_bundle(&signed, &pins()?).err();
 
         assert!(matches!(
             err,
@@ -699,7 +732,7 @@ mod tests {
             .replace("\"SIGNATURE_PLACEHOLDER\"", &format!("\"{signature}\""))
             .replace("\"review_window_days\": 7", "\"review_window_days\": 30");
 
-        let err = verify_fixture_bundle(&signed).err();
+        let err = verify_fixture_bundle(&signed, &pins()?).err();
 
         assert!(matches!(
             err,
@@ -722,7 +755,7 @@ mod tests {
             Ok(())
         })?;
 
-        let err = verify_fixture_bundle(&signed).err();
+        let err = verify_fixture_bundle(&signed, &pins()?).err();
 
         assert!(matches!(
             err,
@@ -752,7 +785,7 @@ mod tests {
             Ok(())
         })?;
 
-        let err = verify_fixture_bundle(&signed).err();
+        let err = verify_fixture_bundle(&signed, &pins()?).err();
 
         assert!(matches!(
             err,
@@ -779,7 +812,7 @@ mod tests {
             Ok(())
         })?;
 
-        let err = verify_fixture_bundle(&signed).err();
+        let err = verify_fixture_bundle(&signed, &pins()?).err();
 
         assert!(matches!(
             err,
@@ -802,7 +835,7 @@ mod tests {
                 .insert("name".to_owned(), Value::String("   ".to_owned()));
             Ok(())
         })?;
-        let err = verify_fixture_bundle(&signed).err();
+        let err = verify_fixture_bundle(&signed, &pins()?).err();
         assert!(matches!(
             err,
             Some(BundleError::SchemaMismatch(detail)) if detail.contains("producer.name")
@@ -818,7 +851,7 @@ mod tests {
                 .insert("run_id".to_owned(), Value::String("\t".to_owned()));
             Ok(())
         })?;
-        let err = verify_fixture_bundle(&signed).err();
+        let err = verify_fixture_bundle(&signed, &pins()?).err();
         assert!(matches!(
             err,
             Some(BundleError::SchemaMismatch(detail)) if detail.contains("eval_run.run_id")
@@ -838,7 +871,7 @@ mod tests {
                 .insert("trace_id".to_owned(), Value::String("\n".to_owned()));
             Ok(())
         })?;
-        let err = verify_fixture_bundle(&signed).err();
+        let err = verify_fixture_bundle(&signed, &pins()?).err();
         assert!(matches!(
             err,
             Some(BundleError::SchemaMismatch(detail))
@@ -854,7 +887,7 @@ mod tests {
         let signed = signed_bundle_with_receipt_payload(forged_payload)?;
 
         assert!(
-            verify_fixture_bundle(&signed).is_err(),
+            verify_fixture_bundle(&signed, &pins()?).is_err(),
             "recomputed test-sha256 signatures must not verify forged receipt payloads"
         );
         Ok(())
@@ -866,18 +899,18 @@ mod tests {
         let signed = signed_bundle_with_receipt_payload(unsigned_payload)?;
 
         assert!(
-            verify_fixture_bundle(&signed).is_err(),
+            verify_fixture_bundle(&signed, &pins()?).is_err(),
             "receipt payloads without an embedded Chio signature must not verify"
         );
         Ok(())
     }
 
     #[test]
-    fn production_verifier_rejects_local_test_signature() -> Result<(), BundleError> {
+    fn production_mode_refuses_fixture_kind() -> Result<(), BundleError> {
         let receipt_payload = signed_chio_receipt_payload()?;
         let signed = signed_bundle_with_receipt_payload(&receipt_payload)?;
 
-        let err = verify_bundle(&signed).err();
+        let err = verify_bundle(&signed, &pins()?).err();
 
         assert!(matches!(
             err,
@@ -886,10 +919,107 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn receipt_from_unresolved_signer_is_refused() -> Result<(), BundleError> {
+        let bundle = signed_bundle_with_receipt_payload(&signed_chio_receipt_payload()?)?;
+        verify_fixture_bundle(&bundle, &pins()?)?;
+        let wrong = DisjointRoleKeys::from_pins([(
+            AuthorityRole::Swarm,
+            chio_core_types::crypto::Keypair::from_seed(&[42; 32]).public_key(),
+        )])
+        .map_err(|e| BundleError::Canonicalization(e.to_string()))?;
+        let empty = DisjointRoleKeys::from_pins([])
+            .map_err(|e| BundleError::Canonicalization(e.to_string()))?;
+        let mut altered = from_json(&signed_chio_receipt_payload()?)?;
+        altered["id"] = json!("substituted");
+        let invalid = signed_bundle_with_receipt_payload(&to_json(&altered)?)?;
+        for verify in [verify_bundle, verify_fixture_bundle] {
+            assert!(matches!(
+                verify(&bundle, &wrong),
+                Err(BundleError::UnresolvedReceiptSigner)
+            ));
+            assert!(matches!(
+                verify(&bundle, &empty),
+                Err(BundleError::UnresolvedReceiptSigner)
+            ));
+            assert!(matches!(
+                verify(&invalid, &pins()?),
+                Err(BundleError::InvalidReceiptSignature(_))
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn receipt_signer_is_resolved_once_per_verification() -> Result<(), BundleError> {
+        use chio_core_types::crypto::{KeyId, Keypair, PublicKey, RoleKeyResolver};
+        use std::cell::{Cell, RefCell};
+
+        struct Probe {
+            enrolled: DisjointRoleKeys,
+            answer: Cell<Option<KeyId>>,
+            lookups: RefCell<Vec<(AuthorityRole, KeyId)>>,
+        }
+        impl RoleKeyResolver for Probe {
+            fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+                self.lookups.borrow_mut().push((role, *id));
+                // A faulty resolver can return another enrolled key for the same role.
+                self.enrolled.resolve(role, &self.answer.get()?)
+            }
+        }
+
+        let payload = signed_chio_receipt_payload()?;
+        let bundle = signed_bundle_with_receipt_payload(&payload)?;
+        let receipt: ChioReceipt =
+            serde_json::from_str(&payload).map_err(|e| BundleError::Json(e.to_string()))?;
+        let signer = Keypair::from_seed(&[42; 32]).public_key().id();
+        let other = Keypair::from_seed(&[43; 32]).public_key().id();
+        assert_eq!(receipt.signer, signer);
+        assert_eq!(receipt.subject, None);
+        assert_ne!(signer, other);
+        let probe = Probe {
+            enrolled: pins()?,
+            answer: Cell::new(None),
+            lookups: RefCell::new(Vec::new()),
+        };
+        assert!(probe
+            .enrolled
+            .resolve(AuthorityRole::Receipt, &other)
+            .is_some());
+
+        // Reuse the exact bundle and resolver across removal, substitution and restoration.
+        for fixture in [true, false] {
+            let verify = if fixture {
+                verify_fixture_bundle
+            } else {
+                verify_bundle
+            };
+            for answer in [Some(signer), None, Some(other), Some(signer)] {
+                probe.answer.set(answer);
+                let result = verify(&bundle, &probe);
+                assert_eq!(probe.lookups.take(), [(AuthorityRole::Receipt, signer)]);
+                match answer {
+                    None => assert!(matches!(result, Err(BundleError::UnresolvedReceiptSigner))),
+                    Some(id) if id == other => assert!(matches!(
+                        result,
+                        Err(BundleError::InvalidReceiptSignature(id)) if id == BUNDLE_SCENARIO_ID
+                    )),
+                    Some(_) if fixture => assert_eq!(result?.receipt_count, 1),
+                    // Production accepts the receipt but refuses this fixture's outer signature.
+                    Some(_) => assert!(matches!(
+                        result,
+                        Err(BundleError::UnsupportedSignatureKind(kind)) if kind == "test-sha256"
+                    )),
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn signed_chio_receipt_payload() -> Result<String, BundleError> {
-        let keypair = Keypair::from_seed(&[42u8; 32]);
+        let keypair = chio_core_types::crypto::Keypair::from_seed(&[42u8; 32]);
         let action = ToolCallAction::from_parameters(json!({
-            "scenario_id": "capability-subset-001-read-exact"
+            "scenario_id": "capability-subset-001-read-exact", "path":"README.md"
         }))
         .map_err(|err| BundleError::Canonicalization(err.to_string()))?;
         let body = ChioReceiptBody {
@@ -909,14 +1039,17 @@ mod tests {
             content_hash: crate::export::sha256_hex(b"capability-subset-001-read-exact"),
             policy_hash: "policy-test".to_owned(),
             evidence: Vec::new(),
-            metadata: None,
+            metadata: Some(json!({"surface":"eval"})),
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         };
-        let receipt = ChioReceipt::sign(body, &keypair)
-            .map_err(|err| BundleError::Canonicalization(err.to_string()))?;
+        let receipt = ChioReceipt::sign(
+            body,
+            &RoleSigner::new(AuthorityRole::Receipt, std::sync::Arc::new(keypair)),
+        )
+        .map_err(|err| BundleError::Canonicalization(err.to_string()))?;
         serde_json::to_string(&receipt)
             .map_err(|err| BundleError::Canonicalization(err.to_string()))
     }
@@ -955,8 +1088,8 @@ mod tests {
     fn assert_rejects_payload(payload: &str, label: &str) -> Result<(), BundleError> {
         let bundle = signed_bundle_with_receipt_payload(payload)?;
         for (verifier, result) in [
-            ("fixture", verify_fixture_bundle(&bundle)),
-            ("production", verify_bundle(&bundle)),
+            ("fixture", verify_fixture_bundle(&bundle, &pins()?)),
+            ("production", verify_bundle(&bundle, &pins()?)),
         ] {
             assert!(
                 matches!(
@@ -983,6 +1116,7 @@ mod tests {
             .as_array()
             .ok_or(BundleError::WrongType("raw_cases"))?;
         let mut rejected = Vec::new();
+        let mut valid_payloads = Vec::new();
         for case in raw_cases {
             if case["schema_file"] != RECEIPT_RECORD_SCHEMA {
                 continue;
@@ -997,14 +1131,10 @@ mod tests {
             assert_eq!(collapsed, valid["instance"], "raw case {name} collapses");
             let canonical = chio_core_types::canonicalize(&collapsed)
                 .map_err(|err| BundleError::Canonicalization(err.to_string()))?;
-            for payload in [to_json(&collapsed)?, to_pretty_json(&collapsed)?, canonical] {
-                let bundle = signed_bundle_with_receipt_payload(&payload)?;
-                let result = verify_fixture_bundle(&bundle);
-                assert!(
-                    !matches!(result, Err(BundleError::InvalidReceiptPayload(_))),
-                    "valid corpus receipt {name} must decode: {result:?}"
-                );
-            }
+            valid_payloads.push((
+                name,
+                [to_json(&collapsed)?, to_pretty_json(&collapsed)?, canonical],
+            ));
             assert_rejects_payload(text, name)?;
             rejected.push(name.to_owned());
         }
@@ -1012,17 +1142,37 @@ mod tests {
             rejected,
             ["receipt-duplicate-id", "receipt-duplicate-parameter"]
         );
+        // Exercise all raw rejections before checking the frozen positive controls.
+        for (name, payloads) in valid_payloads {
+            for payload in payloads {
+                let bundle = signed_bundle_with_receipt_payload(&payload)?;
+                let result = verify_fixture_bundle(&bundle, &pins()?);
+                assert!(
+                    !matches!(result, Err(BundleError::InvalidReceiptPayload(_))),
+                    "valid corpus receipt {name} must decode: {result:?}"
+                );
+            }
+        }
         Ok(())
     }
 
     #[test]
-    fn rejects_duplicate_keys_in_a_validly_signed_receipt_payload() -> Result<(), BundleError> {
+    fn rejects_duplicates_in_the_pinned_binding_receipt() -> Result<(), BundleError> {
         let case = receipt_vector_cases()?
             .into_iter()
             .find(|case| case["id"] == "allow_receipt")
             .ok_or(BundleError::MissingField("allow_receipt"))?;
-        let compact = to_json(&case["receipt"])?;
-        verify_fixture_bundle(&signed_bundle_with_receipt_payload(&compact)?)?;
+        check_duplicate_keys(&case["receipt"], &vector_pins()?)
+    }
+
+    #[test]
+    fn rejects_duplicate_keys_in_a_validly_signed_receipt_payload() -> Result<(), BundleError> {
+        check_duplicate_keys(&from_json(&signed_chio_receipt_payload()?)?, &pins()?)
+    }
+
+    fn check_duplicate_keys(receipt: &Value, keys: &DisjointRoleKeys) -> Result<(), BundleError> {
+        let compact = to_json(receipt)?;
+        verify_fixture_bundle(&signed_bundle_with_receipt_payload(&compact)?, keys)?;
 
         for (label, anchor, inserted) in [
             (
@@ -1043,18 +1193,25 @@ mod tests {
                 assert_eq!(compact.matches(anchor).count(), 1, "anchor {anchor}");
                 compact.replacen(anchor, &format!("{anchor}{inserted}"), 1)
             };
-            assert_eq!(
-                from_json(&forged)?,
-                case["receipt"],
-                "{label} collapses last-wins"
-            );
+            assert_eq!(&from_json(&forged)?, receipt, "{label} collapses last-wins");
             assert_rejects_payload(&forged, label)?;
         }
         Ok(())
     }
 
+    // The binding generator uses this fixed test key (vector_fixtures.rs).
+    // Never derive the expected key from the supplied vector or payload.
+    fn vector_pins() -> Result<DisjointRoleKeys, BundleError> {
+        DisjointRoleKeys::from_pins([(
+            AuthorityRole::Receipt,
+            chio_core_types::crypto::Keypair::from_seed(&[7; 32]).public_key(),
+        )])
+        .map_err(|e| BundleError::Canonicalization(e.to_string()))
+    }
+
     #[test]
-    fn receipt_binding_vectors_verify_by_embedded_signature() -> Result<(), BundleError> {
+    fn receipt_binding_vectors_verify_under_fixed_receipt_pin() -> Result<(), BundleError> {
+        let keys = vector_pins()?;
         for case in receipt_vector_cases()? {
             let id = case["id"].as_str().ok_or(BundleError::WrongType("id"))?;
             let signature_valid = case["expected"]["signature_valid"] == true;
@@ -1062,7 +1219,8 @@ mod tests {
                 to_json(&case["receipt"])?,
                 to_pretty_json(&case["receipt"])?,
             ] {
-                let result = verify_fixture_bundle(&signed_bundle_with_receipt_payload(&payload)?);
+                let result =
+                    verify_fixture_bundle(&signed_bundle_with_receipt_payload(&payload)?, &keys);
                 if signature_valid {
                     assert!(result.is_ok(), "vector {id}: {result:?}");
                 } else {
@@ -1077,9 +1235,34 @@ mod tests {
     }
 
     #[test]
+    fn unpinned_receipt_binding_vectors_are_refused() -> Result<(), BundleError> {
+        for case in receipt_vector_cases()? {
+            let id = case["id"].as_str().ok_or(BundleError::WrongType("id"))?;
+            let empty = DisjointRoleKeys::from_pins([])
+                .map_err(|e| BundleError::Canonicalization(e.to_string()))?;
+            for payload in [
+                to_json(&case["receipt"])?,
+                to_pretty_json(&case["receipt"])?,
+            ] {
+                let result =
+                    verify_fixture_bundle(&signed_bundle_with_receipt_payload(&payload)?, &empty);
+                assert!(
+                    matches!(
+                        result,
+                        Err(BundleError::UnresolvedReceiptSigner
+                            | BundleError::InvalidReceiptPayload(_))
+                    ),
+                    "vector {id}: {result:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn verifies_receipt_payload_with_full_width_integers_and_nested_parameters(
     ) -> Result<(), BundleError> {
-        let keypair = Keypair::from_seed(&[43u8; 32]);
+        let keypair = chio_core_types::crypto::Keypair::from_seed(&[43u8; 32]);
         let action = ToolCallAction::from_parameters(json!({
             "limits": {"max": u64::MAX, "min": i64::MIN, "zero": 0},
             "nested": [{"path": "/workspace/a", "flags": [true, false, null]}, [1, [2, [3]]]],
@@ -1107,16 +1290,19 @@ mod tests {
             metadata: Some(json!({"sequence": u64::MAX, "window": {"offset": i64::MIN}})),
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         };
-        let receipt = ChioReceipt::sign(body, &keypair)
-            .map_err(|err| BundleError::Canonicalization(err.to_string()))?;
+        let receipt = ChioReceipt::sign(
+            body,
+            &RoleSigner::new(AuthorityRole::Receipt, std::sync::Arc::new(keypair)),
+        )
+        .map_err(|err| BundleError::Canonicalization(err.to_string()))?;
         let receipt =
             serde_json::to_value(&receipt).map_err(|err| BundleError::Json(err.to_string()))?;
         for payload in [to_json(&receipt)?, to_pretty_json(&receipt)?] {
             assert!(payload.contains("18446744073709551615"));
-            verify_fixture_bundle(&signed_bundle_with_receipt_payload(&payload)?)?;
+            verify_fixture_bundle(&signed_bundle_with_receipt_payload(&payload)?, &pins()?)?;
         }
         Ok(())
     }

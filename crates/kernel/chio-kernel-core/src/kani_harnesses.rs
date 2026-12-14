@@ -6,7 +6,7 @@ use crate::formal_core::{
     guard_step_admits, monetary_cap_is_subset_by_parts, nonce_admits, optional_u32_cap_is_subset,
     prefix_wildcard_or_exact_covers, receipt_fields_coupled, required_true_is_preserved,
     revocation_lookup_denies, revocation_snapshot_denies, GuardStep, RevocationCheckTarget,
-    TimeWindowStatus,
+    TimeWindowStatus, NOT_BEFORE_SKEW_SECS,
 };
 
 fn guard_step(value: u8) -> GuardStep {
@@ -99,7 +99,7 @@ fn scalar_helpers_match_reference_predicates() {
     let now = u64::from(kani::any::<u8>());
     let issued_at = u64::from(kani::any::<u8>());
     let expires_at = u64::from(kani::any::<u8>());
-    let expected_window = if now < issued_at {
+    let expected_window = if now.saturating_add(NOT_BEFORE_SKEW_SECS) < issued_at {
         TimeWindowStatus::NotYetValid
     } else if now >= expires_at {
         TimeWindowStatus::Expired
@@ -439,7 +439,11 @@ fn time_window_classifier_matches_valid_predicate() {
         TimeWindowStatus::Valid
     );
 
-    assert_eq!(classified_valid, issued_at <= now && now < expires_at);
+    let not_before_bound = now.saturating_add(NOT_BEFORE_SKEW_SECS);
+    assert_eq!(
+        classified_valid,
+        issued_at <= not_before_bound && now < expires_at
+    );
 }
 
 #[kani::proof]

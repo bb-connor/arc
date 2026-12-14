@@ -17,10 +17,8 @@ use std::sync::{Arc, Condvar, Mutex as StdMutex};
 
 use chio_test_support::prelude::*;
 
-fn valid_test_public_key() -> String {
-    chio_core::Keypair::from_seed(&[13u8; 32])
-        .public_key()
-        .to_hex()
+fn valid_test_signer() -> chio_core::KeyId {
+    chio_core::Keypair::from_seed(&[13u8; 32]).public_key().id()
 }
 
 #[derive(Clone)]
@@ -257,7 +255,7 @@ fn default_config() -> McpAdapterConfig {
         server_id: "mcp-test".into(),
         server_name: "Test".into(),
         server_version: "0.1.0".into(),
-        public_key: valid_test_public_key(),
+        signer: valid_test_signer(),
     }
 }
 
@@ -334,7 +332,7 @@ fn generate_manifest_from_mcp() {
         server_id: "mcp-fs".into(),
         server_name: "Filesystem MCP".into(),
         server_version: "1.0.0".into(),
-        public_key: valid_test_public_key(),
+        signer: valid_test_signer(),
     };
 
     let adapter = McpAdapter::new(config, Box::new(transport));
@@ -556,12 +554,12 @@ fn manifest_schema_is_correct() {
 
 #[test]
 fn manifest_carries_server_metadata() {
-    let public_key = valid_test_public_key();
+    let signer = valid_test_signer();
     let config = McpAdapterConfig {
         server_id: "my-server".into(),
         server_name: "My Server".into(),
         server_version: "2.0.0".into(),
-        public_key: public_key.clone(),
+        signer,
     };
     let transport = MockTransport::simple(
         vec![text_tool_info("t")],
@@ -574,7 +572,7 @@ fn manifest_carries_server_metadata() {
     assert_eq!(manifest.server_id, "my-server");
     assert_eq!(manifest.name, "My Server");
     assert_eq!(manifest.version, "2.0.0");
-    assert_eq!(manifest.public_key, public_key);
+    assert_eq!(manifest.signer, signer);
 }
 
 // ---- Invocation tests ----
@@ -818,7 +816,7 @@ async fn adapted_server_maps_url_required_errors_into_kernel_errors() {
         server_id: "mcp-auth".into(),
         server_name: "Auth".into(),
         server_version: "0.1.0".into(),
-        public_key: valid_test_public_key(),
+        signer: valid_test_signer(),
     };
 
     let adapted = AdaptedMcpServer::new(McpAdapter::new(config, Box::new(transport)))

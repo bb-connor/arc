@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
-    derive_key_id, AuthorityId, BootstrapAuthorization, KeyLogAuthorizations, KeyLogEventBody,
-    KeyLogOperation, KeyLogPolicyConfig, LogId, NewKeyProofOfPossession, OldKeyAuthorization,
-    RecoveryPolicyId, WitnessRosterId, KEY_LOG_EVENT_SCHEMA,
+    AuthorityId, BootstrapAuthorization, KeyLogAuthorizations, KeyLogEventBody, KeyLogOperation,
+    KeyLogPolicyConfig, LogId, NewKeyProofOfPossession, OldKeyAuthorization, RecoveryPolicyId,
+    WitnessRosterId, KEY_LOG_EVENT_SCHEMA,
 };
-use chio_core_types::{Ed25519Backend, Keypair};
+use chio_core_types::{Keypair, Signer as _};
 use chio_test_support::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +30,7 @@ impl chio_security_types::clock::Clock for FixedClock {
 
 struct AppendDuringRead {
     writer: Arc<SqliteKeyLogStore>,
-    operator: Ed25519Backend,
+    operator: RoleSigner,
     rotation: SignedKeyLogEvent,
     pending: AtomicBool,
 }
@@ -55,23 +55,26 @@ impl chio_security_types::clock::Clock for AppendDuringRead {
     }
 }
 
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
+fn keypair(seed: u8) -> Arc<Keypair> {
+    support::keypair(seed)
 }
 
 #[test]
 fn synchronization_page_and_head_share_a_snapshot_during_concurrent_append() {
     let directory = support::private_tempdir().test_unwrap();
     let path = support::trusted_temp_path(&directory, "keylog.sqlite");
-    let bootstrap = backend(1);
-    let operator = backend(2);
-    let active = backend(3);
-    let next = backend(4);
-    let witnesses = [backend(10), backend(11), backend(12)];
+    let bootstrap = keypair(1);
+    let operator = support::role_signer(AuthorityRole::KeyLogOperator, 2);
+    let active = keypair(3);
+    let next = keypair(4);
+    let witnesses =
+        [10, 11, 12].map(|seed| support::role_signer(AuthorityRole::KeyLogWitness, seed));
     let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+        role: support::LOG_ROLE,
+        cold_root: support::cold_root(),
         log_id: LogId::new("log.snapshot").test_unwrap(),
         authority_id: AuthorityId::new("authority.snapshot").test_unwrap(),
-        bootstrap_key: bootstrap.public_key().test_unwrap(),
+        bootstrap_key: bootstrap.public_key(),
         operator_key: operator.public_key().test_unwrap(),
         witness_roster_id: WitnessRosterId::new("roster.snapshot").test_unwrap(),
         witness_keys: witnesses
@@ -106,13 +109,8 @@ fn synchronization_page_and_head_share_a_snapshot_during_concurrent_append() {
         event_id: EventId::new("event.genesis").test_unwrap(),
         previous_event_hash: None,
         authority_id: policy.authority_id().clone(),
-        key_id: derive_key_id(
-            active.public_key().test_unwrap().algorithm(),
-            &active.public_key().test_unwrap(),
-        )
-        .test_unwrap(),
-        algorithm: active.public_key().test_unwrap().algorithm(),
-        public_key: active.public_key().test_unwrap(),
+        key_id: active.public_key().id(),
+        public_key: active.public_key(),
         operation: KeyLogOperation::Genesis,
         effective_at: 1_000,
         verify_until: None,
@@ -121,7 +119,7 @@ fn synchronization_page_and_head_share_a_snapshot_during_concurrent_append() {
     };
     let genesis = SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::bootstrap(
-            BootstrapAuthorization::sign(&genesis_body, &bootstrap).test_unwrap(),
+            BootstrapAuthorization::sign(&genesis_body, &*bootstrap).test_unwrap(),
         ),
         body: genesis_body,
     };
@@ -141,13 +139,9 @@ fn synchronization_page_and_head_share_a_snapshot_during_concurrent_append() {
     let mut rotation_body = genesis.body.clone();
     rotation_body.sequence = 1;
     rotation_body.event_id = EventId::new("event.rotation").test_unwrap();
-    rotation_body.previous_event_hash = Some(genesis.envelope_hash().test_unwrap());
-    rotation_body.key_id = derive_key_id(
-        next.public_key().test_unwrap().algorithm(),
-        &next.public_key().test_unwrap(),
-    )
-    .test_unwrap();
-    rotation_body.public_key = next.public_key().test_unwrap();
+    rotation_body.previous_event_hash = Some(genesis.event_hash().test_unwrap());
+    rotation_body.key_id = next.public_key().id();
+    rotation_body.public_key = next.public_key();
     rotation_body.operation = KeyLogOperation::Rotate {
         previous_key_id: genesis.body.key_id,
         witness_roster_id: WitnessRosterId::new("roster.snapshot").test_unwrap(),
@@ -158,8 +152,8 @@ fn synchronization_page_and_head_share_a_snapshot_during_concurrent_append() {
     rotation_body.verify_until = Some(9_000);
     let rotation = SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::rotation(
-            OldKeyAuthorization::sign(&rotation_body, &active).test_unwrap(),
-            NewKeyProofOfPossession::sign(&rotation_body, &next).test_unwrap(),
+            OldKeyAuthorization::sign(&rotation_body, &*active).test_unwrap(),
+            NewKeyProofOfPossession::sign(&rotation_body, &*next).test_unwrap(),
         ),
         body: rotation_body,
     };

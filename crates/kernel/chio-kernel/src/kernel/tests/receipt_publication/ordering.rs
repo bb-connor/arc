@@ -54,7 +54,7 @@ impl ReceiptStore for RetainedStore {
 #[cfg(feature = "finding-market")]
 #[test]
 fn retained_replay_waits_until_acknowledged_publication_projects() {
-    let receipt = signed_receipt();
+    let (original, receipt) = signed_receipt();
     let mut kernel = make_kernel(make_config());
     let (read_tx, read_rx) = mpsc::channel();
     let receipts = Arc::new(Mutex::new(Vec::new()));
@@ -90,7 +90,7 @@ fn retained_replay_waits_until_acknowledged_publication_projects() {
     assert_eq!(early_read, Err(mpsc::RecvTimeoutError::Timeout));
     replay.unwrap().unwrap();
     kernel
-        .finish_record_chio_receipt(&receipt, committed)
+        .finish_record_chio_receipt(&original, &receipt, committed)
         .unwrap();
     assert_eq!(
         read_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
@@ -136,10 +136,10 @@ fn concurrent_ephemeral_receipts_preserve_mirror_and_trace_order() {
         let start = &start;
         let workers: Vec<_> = receipts
             .iter()
-            .map(|receipt| {
+            .map(|(original, receipt)| {
                 scope.spawn(move || {
                     start.wait();
-                    kernel.record_chio_receipt(receipt)
+                    kernel.record_chio_receipt(original, receipt)
                 })
             })
             .collect();
@@ -197,7 +197,9 @@ fn concurrent_durable_receipts_preserve_mirror_and_trace_order() {
         let kernel = &kernel;
         let workers: Vec<_> = receipts
             .iter()
-            .map(|receipt| scope.spawn(move || kernel.record_chio_receipt(receipt)))
+            .map(|(original, receipt)| {
+                scope.spawn(move || kernel.record_chio_receipt(original, receipt))
+            })
             .collect();
         let mut entered = Vec::new();
         for _ in 0..receipts.len() {
@@ -303,6 +305,7 @@ fn receipt_callback_refuses_same_kernel_admission_without_blocking_an_independen
     })))).unwrap();
     let kernel = Arc::new(kernel);
     *owner.lock().unwrap() = Arc::downgrade(&kernel);
-    kernel.record_chio_receipt(&signed_receipt()).unwrap();
+    let (original, receipt) = signed_receipt();
+    kernel.record_chio_receipt(&original, &receipt).unwrap();
     assert_eq!(kernel.receipt_log().len(), 1);
 }

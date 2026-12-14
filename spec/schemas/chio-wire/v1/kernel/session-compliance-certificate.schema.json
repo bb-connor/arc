@@ -6,7 +6,6 @@
   "additionalProperties": false,
   "required": [
     "all_signatures_valid",
-    "crypto_floor",
     "issued_at",
     "policy_hash",
     "receipt_count",
@@ -15,9 +14,6 @@
   "properties": {
     "all_signatures_valid": {
       "type": "boolean"
-    },
-    "crypto_floor": {
-      "type": "string"
     },
     "issued_at": {
       "type": "integer"

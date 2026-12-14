@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 
 use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
-use chio_core_types::{canonical_json_bytes, sha256_hex, PublicKey, SigningBackend};
+use chio_core_types::{
+    canonical_json_bytes, sha256_hex, AuthorityRole, KeyId, PublicKey, RoleKeyResolver, RoleSigner,
+    SigningBackend,
+};
 use serde::{Deserialize, Serialize};
 
 use chio_finding_market_store_postgres::HostedMarketJob;
@@ -745,27 +748,30 @@ impl FindingWorkerAttestedResult {
 
 pub(crate) fn sign_attested_result(
     result: FindingWorkerAttestedResult,
-    signer: &dyn SigningBackend,
+    signer: &RoleSigner,
 ) -> Result<SignedFindingWorkerResult, &'static str> {
-    SignedExportEnvelope::sign_with_backend(result, signer)
-        .map_err(|_| "worker_result_signing_failed")
+    if signer.role() != AuthorityRole::AttestationAuthority {
+        return Err("worker_result_signing_failed");
+    }
+    SignedExportEnvelope::sign(result, signer).map_err(|_| "worker_result_signing_failed")
 }
 
+/// The caller selects the assigned worker and its active role policy for
+/// this tenant and job independently of the returned envelope.
 pub fn verify_attested_result(
     envelope: &SignedFindingWorkerResult,
     request: &FindingWorkerRequest,
-    expected_signer: &PublicKey,
+    expected_worker: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), &'static str> {
-    if &envelope.signer_key != expected_signer {
+    if &envelope.signer != expected_worker {
         return Err("worker_signer_mismatch");
     }
-    if !envelope
-        .verify_signature(expected_signer)
-        .map_err(|_| "worker_signature_invalid")?
-    {
-        return Err("worker_signature_invalid");
-    }
-    envelope.body.validate_for(request)
+    let verified = envelope
+        .clone()
+        .verify(keys)
+        .map_err(|_| "worker_signature_invalid")?;
+    verified.body().validate_for(request)
 }
 
 fn validate_artifacts(
@@ -1182,48 +1188,210 @@ mod tests {
     }
 
     #[test]
-    fn attested_result_binds_guest_digest_images_and_signer() {
-        let prepared = request();
-        assert!(prepared.is_some());
-        if let Some((request, _)) = prepared {
-            let guest = successful_result(&request);
-            let signer = Ed25519Backend::generate();
-            let body = FindingWorkerAttestedResult::from_guest(
-                &request,
-                guest,
-                "4".repeat(64),
-                "5".repeat(64),
-                "6".repeat(64),
-                "7".repeat(64),
-                "8".repeat(64),
-                10,
-            );
-            assert!(body.is_ok());
-            if let Ok(body) = body {
-                let envelope = sign_attested_result(body, &signer);
-                assert!(envelope.is_ok());
-                if let Ok(mut envelope) = envelope {
-                    assert!(verify_attested_result(
-                        &envelope,
-                        &request,
-                        &signer
-                            .public_key()
-                            .unwrap_or_else(|error| panic!("signing identity: {error}"))
-                    )
-                    .is_ok());
-                    envelope.body.kernel_sha256 = "9".repeat(64);
-                    assert_eq!(
-                        verify_attested_result(
-                            &envelope,
-                            &request,
-                            &signer
-                                .public_key()
-                                .unwrap_or_else(|error| panic!("signing identity: {error}"))
-                        ),
-                        Err("worker_signature_invalid")
-                    );
+    fn attested_result_binds_guest_digest_images_and_signer(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use chio_core_types::canonical::UntrustedJsonText;
+        use chio_core_types::{DisjointRoleKeys, Keypair};
+        use std::sync::Arc;
+
+        let (request, result) = attested_fixture()?;
+        let worker = Arc::new(Keypair::from_seed(&[182; 32]));
+        let expected_worker = worker.public_key().id();
+        let role = AuthorityRole::AttestationAuthority;
+        let enrolled = DisjointRoleKeys::from_pins([(role, worker.public_key())])?;
+        let signer = RoleSigner::new(role, worker);
+        let envelope = sign_attested_result(result, &signer)?;
+        let wire = canonical_json_bytes(&envelope)?;
+        let mut retained: SignedFindingWorkerResult =
+            UntrustedJsonText::from_wire(&wire, 65_536)?.decode_canonical()?;
+        verify_attested_result(&retained, &request, &expected_worker, &enrolled)?;
+        assert_eq!(canonical_json_bytes(&retained)?, wire);
+        retained.body.kernel_sha256 = "9".repeat(64);
+        assert_eq!(
+            verify_attested_result(&retained, &request, &expected_worker, &enrolled),
+            Err("worker_signature_invalid")
+        );
+        Ok(())
+    }
+
+    fn attested_fixture(
+    ) -> Result<(FindingWorkerRequest, FindingWorkerAttestedResult), Box<dyn std::error::Error>>
+    {
+        let (request, _) = request().ok_or("worker request fixture unavailable")?;
+        let result = FindingWorkerAttestedResult::from_guest(
+            &request,
+            successful_result(&request),
+            "4".repeat(64),
+            "5".repeat(64),
+            "6".repeat(64),
+            "7".repeat(64),
+            "8".repeat(64),
+            10,
+        )?;
+        Ok((request, result))
+    }
+
+    #[test]
+    fn worker_result_requires_the_designated_attestation_signer(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use chio_core_types::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+        use std::sync::Arc;
+
+        let (request, result) = attested_fixture()?;
+        let role = AuthorityRole::AttestationAuthority;
+        let worker = Arc::new(Keypair::from_seed(&[175; 32]));
+        let other = Arc::new(Keypair::from_seed(&[176; 32]));
+        let expected = worker.public_key().id();
+        let other_id = other.public_key().id();
+        let both =
+            DisjointRoleKeys::from_pins([(role, worker.public_key()), (role, other.public_key())])?;
+        let wrong_role =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, worker.public_key())])?;
+        let receipt = RoleSigner::new(AuthorityRole::Receipt, worker.clone());
+        assert_eq!(
+            sign_attested_result(result.clone(), &receipt).err(),
+            Some("worker_result_signing_failed")
+        );
+
+        let signed = sign_attested_result(result.clone(), &RoleSigner::new(role, worker))?;
+        let alternate = sign_attested_result(result, &RoleSigner::new(role, other))?;
+        verify_attested_result(&signed, &request, &expected, &both)?;
+        verify_attested_result(&alternate, &request, &other_id, &both)?;
+        assert_eq!(
+            verify_attested_result(&alternate, &request, &expected, &both),
+            Err("worker_signer_mismatch")
+        );
+        assert_eq!(
+            verify_attested_result(&signed, &request, &expected, &wrong_role),
+            Err("worker_signature_invalid")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn worker_verification_resolves_current_enrollment_once_per_call(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use chio_core_types::{
+            AuthorityRole, KeyId, Keypair, PublicKey, RoleKeyResolver, RoleSigner,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        struct Enrollment {
+            pinned: PublicKey,
+            unrelated: PublicKey,
+            calls: AtomicUsize,
+        }
+
+        impl RoleKeyResolver for Enrollment {
+            fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+                assert_eq!(role, AuthorityRole::AttestationAuthority);
+                assert_eq!(id, &self.pinned.id());
+                match self.calls.fetch_add(1, Ordering::SeqCst) {
+                    0 | 3 => Some(self.pinned.clone()),
+                    1 => None,
+                    2 => Some(self.unrelated.clone()),
+                    _ => panic!("unexpected extra enrollment lookup"),
                 }
             }
         }
+
+        let (request, result) = attested_fixture()?;
+        let worker = Arc::new(Keypair::from_seed(&[177; 32]));
+        let enrollment = Enrollment {
+            pinned: worker.public_key(),
+            unrelated: Keypair::from_seed(&[178; 32]).public_key(),
+            calls: AtomicUsize::new(0),
+        };
+        let expected = enrollment.pinned.id();
+        let signer = RoleSigner::new(AuthorityRole::AttestationAuthority, worker);
+        let signed = sign_attested_result(result, &signer)?;
+        let refused = Err("worker_signature_invalid");
+        for (i, outcome) in [Ok(()), refused, refused, Ok(())].into_iter().enumerate() {
+            assert_eq!(
+                verify_attested_result(&signed, &request, &expected, &enrollment),
+                outcome
+            );
+            assert_eq!(enrollment.calls.load(Ordering::SeqCst), i + 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn signed_result_binds_request_and_guest_evidence() -> Result<(), Box<dyn std::error::Error>> {
+        use chio_core_types::{
+            canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner,
+        };
+        use std::sync::Arc;
+
+        let (request, result) = attested_fixture()?;
+        let worker = Keypair::from_seed(&[0x5b; 32]);
+        let expected_worker_id = worker.public_key().id();
+        let role = AuthorityRole::AttestationAuthority;
+        let pins = DisjointRoleKeys::from_pins([(role, worker.public_key())])?;
+        let signer = RoleSigner::new(role, Arc::new(worker));
+        type TestResult = Result<(), Box<dyn std::error::Error>>;
+        let check = |case: &str, body, expected: Result<(), &'static str>| -> TestResult {
+            let envelope = sign_attested_result(body, &signer)?;
+            let _verified = envelope.clone().verify(&pins)?;
+            assert_eq!(
+                verify_attested_result(&envelope, &request, &expected_worker_id, &pins),
+                expected,
+                "{case}"
+            );
+            Ok(())
+        };
+
+        let mut boundary = result.clone();
+        boundary.completed_at_unix_secs = request.deadline_unix_secs;
+        check("at deadline", boundary.clone(), Ok(()))?;
+        boundary.completed_at_unix_secs = request
+            .deadline_unix_secs
+            .checked_add(1)
+            .ok_or("fixture deadline overflow")?;
+        let invalid = Err("attested_result_binding_invalid");
+        check("after deadline", boundary, invalid)?;
+
+        type Edit = fn(&mut FindingWorkerAttestedResult);
+        let changes: &[(&str, Edit)] = &[
+            ("tenant", |r| r.tenant_id.push_str("-other")),
+            ("job", |r| r.job_id.push_str("-other")),
+            ("request digest", |r| {
+                r.request_sha256 = sha256_hex(b"other request")
+            }),
+            ("zero completion", |r| r.completed_at_unix_secs = 0),
+            ("worker binary", |r| r.worker_binary_sha256 = "A".repeat(64)),
+            ("firecracker", |r| r.firecracker_sha256 = "g".repeat(64)),
+            ("jailer", |r| r.jailer_sha256 = "0".repeat(63)),
+            ("kernel", |r| r.kernel_sha256 = "0".repeat(65)),
+            ("rootfs", |r| r.rootfs_sha256.clear()),
+        ];
+        for (case, edit) in changes {
+            let mut changed = result.clone();
+            edit(&mut changed);
+            check(case, changed, invalid)?;
+        }
+
+        let mut changed = result.clone();
+        changed.guest_result_sha256 = sha256_hex(b"other guest result");
+        check("guest digest", changed, Err("guest_result_digest_mismatch"))?;
+
+        // Commit to the altered guest bytes so the nested checks must reject them.
+        let mut nested = result.clone();
+        nested.result.job_id.push_str("-other");
+        nested.guest_result_sha256 = sha256_hex(&canonical_json_bytes(&nested.result)?);
+        check("guest job", nested, Err("result_binding_invalid"))?;
+
+        let mut enforcement = result;
+        enforcement
+            .result
+            .guest_enforcement
+            .process_limit_probe_passed = false;
+        enforcement.guest_result_sha256 = sha256_hex(&canonical_json_bytes(&enforcement.result)?);
+        check(
+            "guest limit probe",
+            enforcement,
+            Err("guest_enforcement_binding_invalid"),
+        )
     }
 }

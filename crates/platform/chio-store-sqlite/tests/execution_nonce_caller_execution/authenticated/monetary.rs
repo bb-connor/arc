@@ -53,6 +53,7 @@ fn monetary_exposure_survives_lost_report_and_settles_original_authenticated_cos
         let reserved = runtime.kernel.reserve_caller_execution_blocking(&request)?;
         assert_eq!(reserved.verdict, Verdict::Allow, "{:?}", reserved.reason);
         request.execution_nonce = reserved.execution_nonce.map(|nonce| *nonce);
+        let request = ReservedCall::capture(&runtime, request)?;
         let authorization = start(&runtime, &request)?;
         assert_eq!(payment(&fixture)?, (1, "held".into(), 100));
         let usage = runtime
@@ -66,9 +67,9 @@ fn monetary_exposure_survives_lost_report_and_settles_original_authenticated_cos
         );
         let report = ledger.execute_once(
             &authorization,
-            &fixture.signer.public_key(),
-            &authorization.authorization.invocation,
-            &key,
+            &request.original,
+            &request.invocation,
+            &executor_signer(&key),
             || {
                 Ok(CallerExecutionReport {
                     output: serde_json::json!({"external": true}),

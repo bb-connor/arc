@@ -2,16 +2,23 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
 use chio_core_types::capability::features::{
     CapabilityNegotiation, AGGREGATE_INVOCATION_BUDGET, CUMULATIVE_APPROVAL_BUDGET,
 };
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{
+    sign_wrapped_bytes, verify_wrapped_bytes, AuthorityRole, Keypair, PublicKey, RoleSigner,
+    Signer, SigningMessage, SigningOutcome,
+};
 use chio_federation::{
     trust_establishment::ConformanceEvidence, trust_establishment::ConformanceTier,
     trust_establishment::KernelTrustExchange, trust_establishment::KernelTrustExchangeConfig,
     trust_establishment::LadderManifestRef, trust_establishment::PeerHandshakeEnvelope,
     trust_establishment::PeerHandshakeError, trust_establishment::QuorumPolicy,
     trust_establishment::DEFAULT_HANDSHAKE_MAX_SKEW_SECS,
+    trust_establishment::FEDERATION_HANDSHAKE_SCHEMA,
 };
 
 #[test]
@@ -50,7 +57,174 @@ fn handshake_succeeds_and_pins_both_sides() {
 
     // Resolve while fresh succeeds.
     let resolved = exchange_a.resolve("kernel.org-b", now + 60).unwrap();
-    assert_eq!(resolved.public_key.to_hex(), kp_b.public_key().to_hex());
+    assert_eq!(resolved.public_key.id(), kp_b.public_key().id());
+}
+
+struct CountingSigner {
+    initial: Keypair,
+    signing: Keypair,
+    calls: AtomicUsize,
+}
+
+impl Signer for CountingSigner {
+    fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+        if self.calls.load(Ordering::SeqCst) == 0 {
+            Ok(self.initial.public_key())
+        } else {
+            Ok(self.signing.public_key())
+        }
+    }
+
+    fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Signer::sign(&self.signing, message)
+    }
+}
+
+#[test]
+fn handshake_requires_federation_identity() -> Result<(), Box<dyn std::error::Error>> {
+    let key = Keypair::generate();
+    let pinned = key.public_key();
+    let inner = Arc::new(CountingSigner {
+        initial: key.clone(),
+        signing: key,
+        calls: AtomicUsize::new(0),
+    });
+    let wrong = RoleSigner::new(AuthorityRole::ClusterPeer, inner.clone());
+    let identity = RoleSigner::new(AuthorityRole::FederationIdentity, inner.clone());
+    let sign = |signer: &RoleSigner| {
+        PeerHandshakeEnvelope::sign_with_backend(
+            "kernel.org-b",
+            "kernel.org-a",
+            "nonce-role",
+            1_800_000_000,
+            ConformanceTier::Bronze,
+            signer,
+        )
+    };
+
+    let refused = chio_core_types::Error::RoleRefusedSchema {
+        role: AuthorityRole::ClusterPeer,
+    };
+    assert_eq!(
+        sign(&wrong),
+        Err(PeerHandshakeError::SigningFailed(refused.to_string()))
+    );
+    assert_eq!(inner.calls.load(Ordering::SeqCst), 0);
+    let envelope = sign(&identity)?;
+    assert_eq!(inner.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(envelope.declared_public_key, pinned);
+    let body = envelope.challenge.signing_body()?;
+    verify_wrapped_bytes(
+        &pinned,
+        FEDERATION_HANDSHAKE_SCHEMA,
+        &body,
+        &envelope.signature,
+    )?;
+    assert!(matches!(
+        sign_wrapped_bytes(&wrong, FEDERATION_HANDSHAKE_SCHEMA, &body),
+        Err(chio_core_types::Error::RoleRefusedSchema {
+            role: AuthorityRole::ClusterPeer
+        })
+    ));
+    assert_eq!(inner.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn handshake_refuses_a_key_change_during_signing() -> Result<(), Box<dyn std::error::Error>> {
+    let inner = Arc::new(CountingSigner {
+        initial: Keypair::generate(),
+        signing: Keypair::generate(),
+        calls: AtomicUsize::new(0),
+    });
+    let signer = RoleSigner::new(AuthorityRole::FederationIdentity, inner.clone());
+    let initial = signer.public_key()?;
+    assert_ne!(initial, inner.signing.public_key());
+    let sign = || {
+        PeerHandshakeEnvelope::sign_with_backend(
+            "kernel.org-b",
+            "kernel.org-a",
+            "nonce-rotation",
+            1_800_000_000,
+            ConformanceTier::Bronze,
+            &signer,
+        )
+    };
+
+    // The first signature is valid for the new key. The handshake began
+    // under the old key and must refuse the change.
+    assert_eq!(
+        sign(),
+        Err(PeerHandshakeError::SigningFailed(
+            chio_core_types::Error::SignerKeyMismatch.to_string()
+        ))
+    );
+    assert_eq!(inner.calls.load(Ordering::SeqCst), 1);
+    let rotated = inner.signing.public_key();
+    assert_eq!(signer.public_key()?, rotated);
+    let stable = sign()?;
+    assert_eq!(stable.declared_public_key, rotated);
+    verify_wrapped_bytes(
+        &rotated,
+        FEDERATION_HANDSHAKE_SCHEMA,
+        &stable.challenge.signing_body()?,
+        &stable.signature,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn changed_handshake_tier_cannot_upgrade_a_pinned_peer() -> Result<(), PeerHandshakeError> {
+    let remote = Keypair::generate();
+    let pinned = remote.public_key();
+    let exchange = KernelTrustExchange::new("kernel.org-a", Keypair::generate())
+        .with_trusted_peer("kernel.org-b", pinned.clone());
+    let now = 1_800_000_000;
+    let signer = RoleSigner::new(AuthorityRole::FederationIdentity, Arc::new(remote));
+    let mut envelope = PeerHandshakeEnvelope::sign_with_backend(
+        "kernel.org-b",
+        "kernel.org-a",
+        "nonce-tier",
+        now,
+        ConformanceTier::Bronze,
+        &signer,
+    )?;
+    let accepted = exchange.accept_envelope(&envelope, "kernel.org-b", now)?;
+    assert_eq!(accepted.public_key, pinned);
+    assert_eq!(accepted.conformance_tier, ConformanceTier::Bronze);
+
+    envelope.challenge.conformance_tier = ConformanceTier::Gold;
+    assert_eq!(
+        exchange.accept_envelope(&envelope, "kernel.org-b", now + 1),
+        Err(PeerHandshakeError::InvalidSignature)
+    );
+    assert_eq!(exchange.resolve("kernel.org-b", now + 1)?, accepted);
+    Ok(())
+}
+
+#[test]
+fn valid_handshake_from_a_different_key_cannot_establish_a_pin() -> Result<(), PeerHandshakeError> {
+    let exchange = KernelTrustExchange::new("kernel.org-a", Keypair::generate())
+        .with_trusted_peer("kernel.org-b", Keypair::generate().public_key());
+    let now = 1_800_000_000;
+    let envelope = PeerHandshakeEnvelope::sign(
+        "kernel.org-b",
+        "kernel.org-a",
+        "nonce-foreign",
+        now,
+        &Keypair::generate(),
+    )?;
+    envelope.verify_integrity_embedded_key()?;
+    assert!(matches!(
+        exchange.accept_envelope(&envelope, "kernel.org-b", now),
+        Err(PeerHandshakeError::UnexpectedPeerKey { .. })
+    ));
+    assert_eq!(
+        exchange.resolve("kernel.org-b", now),
+        Err(PeerHandshakeError::PeerNotPinned("kernel.org-b".into()))
+    );
+    Ok(())
 }
 
 #[test]
@@ -436,45 +610,4 @@ fn conformance_evidence_rejects_impossible_percentages() {
         invalid.derive_tier(),
         Err(PeerHandshakeError::InvalidConformanceEvidence(_))
     ));
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn handshake_accepts_hybrid_signing_backend() {
-    use chio_core_types::crypto::{
-        Ed25519Backend, HybridBackend, MlDsa65Backend, SigningAlgorithm,
-    };
-
-    let kp_a = Keypair::generate();
-    let kp_b = Keypair::from_seed(&[9u8; 32]);
-    let pq_b = MlDsa65Backend::from_seed(&[4u8; 32]);
-    let hybrid_b = HybridBackend::new(Box::new(Ed25519Backend::new(kp_b)), pq_b).unwrap();
-    let now: u64 = 1_800_000_000;
-
-    let exchange_b = KernelTrustExchange::new_with_backend("kernel.org-b", Box::new(hybrid_b))
-        .with_conformance_tier(ConformanceTier::Silver);
-    let exchange_a = KernelTrustExchange::new("kernel.org-a", kp_a)
-        .with_trusted_peer("kernel.org-b", exchange_b.local_public_key().unwrap());
-
-    let envelope_b = exchange_b
-        .local_envelope("kernel.org-a", "nonce-hybrid", now)
-        .unwrap();
-    assert_eq!(
-        envelope_b.declared_public_key.algorithm(),
-        SigningAlgorithm::Hybrid
-    );
-    assert_eq!(envelope_b.signature.algorithm(), SigningAlgorithm::Hybrid);
-
-    let peer_b = exchange_a
-        .accept_envelope_with_policy(
-            &envelope_b,
-            "kernel.org-b",
-            now,
-            &QuorumPolicy {
-                min_tier: ConformanceTier::Silver,
-            },
-        )
-        .unwrap();
-    assert_eq!(peer_b.public_key.algorithm(), SigningAlgorithm::Hybrid);
-    assert_eq!(peer_b.conformance_tier, ConformanceTier::Silver);
 }

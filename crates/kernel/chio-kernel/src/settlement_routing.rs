@@ -361,6 +361,7 @@ mod tests {
     };
 
     use chio_core::receipt::{body::ChioReceipt, lineage::ChildRequestReceipt};
+    use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
     use chio_settle::{
         SettlementAttemptClaim, SettlementFailureClass, SettlementFailureCode,
         SettlementFailureReason, SettlementHookError, SettlementObservation, SettlementOutcome,
@@ -369,10 +370,8 @@ mod tests {
     };
 
     use crate::{
-        AtomicReceiptProjection, ChioKernel, KernelConfig, KernelError, MemoryBudgetConfig,
-        PendingSettlementObservation, ReceiptStore, ReceiptStoreError,
-        SettlementRuntimeConfigError, DEFAULT_CHECKPOINT_BATCH_SIZE,
-        DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
+        AtomicReceiptProjection, ChioKernel, KernelError, PendingSettlementObservation,
+        ReceiptStore, ReceiptStoreError, SettlementDrainTrust, SettlementRuntimeConfigError,
     };
 
     use super::*;
@@ -624,25 +623,27 @@ mod tests {
         }
     }
 
-    fn kernel() -> ChioKernel {
-        ChioKernel::new(KernelConfig {
-            keypair: chio_core::crypto::Keypair::generate(),
-            ca_public_keys: Vec::new(),
-            max_delegation_depth: 5,
-            policy_hash: "test-policy-hash".to_string(),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: MemoryBudgetConfig::defaults(),
-            deadlines: crate::HotPathDeadlineConfig::default(),
-        })
+    fn kernel() -> (ChioKernel, SettlementDrainTrust) {
+        let config = crate::kernel::settlement_test_config();
+        // Pin the configured Receipt slot before the kernel consumes the fixture.
+        let receipt = config
+            .authorities
+            .slot_keys()
+            .find_map(|(role, key)| (role == AuthorityRole::Receipt).then(|| key.clone()))
+            .expect("configured Receipt slot");
+        let kernel = ChioKernel::new(config).expect("construct settlement routing fixture");
+        let selected = kernel.authority_snapshot();
+        assert_eq!(
+            selected.authorities().key_id(AuthorityRole::Receipt),
+            Some(receipt.id())
+        );
+        assert_eq!(
+            selected
+                .resolve(AuthorityRole::Receipt, &receipt.id())
+                .as_ref(),
+            Some(&receipt)
+        );
+        (kernel, SettlementDrainTrust::from(receipt))
     }
 
     fn hook() -> Arc<dyn SettlementHook> {
@@ -998,15 +999,46 @@ mod tests {
     }
 
     #[test]
+    fn installer_rejects_dispatch_in_place_of_receipt_drain_trust() {
+        let (mut kernel, receipt_trust) = kernel();
+        let store = atomic_store(AtomicReceiptProjection::SettlementObservationV1);
+        let dispatch = kernel.authority_snapshot().dispatch_key().clone();
+        assert!(!receipt_trust.keys().contains(&dispatch));
+        let result = kernel.set_settlement_observer_runtime(
+            hook(),
+            outcome_store(&store),
+            RetryPolicy::default(),
+            SettlementDrainTrust::from(dispatch),
+        );
+        assert!(matches!(
+            result,
+            Err(KernelError::SettlementConfiguration(
+                SettlementRuntimeConfigError::MissingCurrentReceiptKey
+            ))
+        ));
+        assert!(kernel.settlement_observer().is_none());
+
+        kernel
+            .set_settlement_observer_runtime(
+                hook(),
+                outcome_store(&store),
+                RetryPolicy::default(),
+                receipt_trust,
+            )
+            .expect("configured Receipt pin admits the same store");
+        assert!(kernel.settlement_observer().is_some());
+    }
+
+    #[test]
     fn installer_allows_receipt_store_to_be_attached_after_the_runtime() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = atomic_store(AtomicReceiptProjection::SettlementObservationV1);
 
         let result = kernel.set_settlement_observer_runtime(
             hook(),
             outcome_store(&store),
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(result.is_ok());
@@ -1018,7 +1050,7 @@ mod tests {
 
     #[test]
     fn installer_rejects_a_receipt_store_without_atomic_projection() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = atomic_store(AtomicReceiptProjection::Unsupported);
         assert!(kernel
             .set_receipt_store_handle(receipt_store(&store))
@@ -1028,7 +1060,7 @@ mod tests {
             hook(),
             outcome_store(&store),
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(matches!(
@@ -1042,7 +1074,7 @@ mod tests {
 
     #[test]
     fn installer_rejects_an_atomic_store_without_timeout_support() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = Arc::new(AtomicStoreWithoutTimeout {
             binding: SettlementStoreBinding::from_digest([9; 32]),
         });
@@ -1055,7 +1087,7 @@ mod tests {
             hook(),
             outcome_store,
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(matches!(
@@ -1069,7 +1101,7 @@ mod tests {
 
     #[test]
     fn installer_rejects_an_invalid_retry_policy() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = atomic_store(AtomicReceiptProjection::SettlementObservationV1);
         assert!(kernel
             .set_receipt_store_handle(receipt_store(&store))
@@ -1083,7 +1115,7 @@ mod tests {
             hook(),
             outcome_store(&store),
             invalid_policy,
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(matches!(
@@ -1179,13 +1211,13 @@ mod tests {
 
     #[test]
     fn ledger_install_refuses_a_kernel_without_a_receipt_store() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = atomic_store(AtomicReceiptProjection::SettlementObservationV1);
 
         let result = kernel.install_settlement_ledger(
             outcome_store(&store),
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(matches!(
@@ -1199,7 +1231,7 @@ mod tests {
 
     #[test]
     fn ledger_install_refuses_a_store_that_cannot_record_reconciliations() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = atomic_store(AtomicReceiptProjection::SettlementObservationV1);
         assert!(kernel
             .set_receipt_store_handle(receipt_store(&store))
@@ -1208,7 +1240,7 @@ mod tests {
         let result = kernel.install_settlement_ledger(
             outcome_store(&store),
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(matches!(
@@ -1222,7 +1254,7 @@ mod tests {
 
     #[test]
     fn ledger_install_keeps_the_atomic_projection_requirement() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = Arc::new(TestAtomicStore {
             projection: AtomicReceiptProjection::Unsupported,
             binding: SettlementStoreBinding::from_digest([1; 32]),
@@ -1236,7 +1268,7 @@ mod tests {
         let result = kernel.install_settlement_ledger(
             outcome_store(&store),
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(matches!(
@@ -1250,7 +1282,7 @@ mod tests {
 
     #[test]
     fn ledger_install_succeeds_on_a_reconciling_atomic_store() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = Arc::new(TestAtomicStore {
             projection: AtomicReceiptProjection::SettlementObservationV1,
             binding: SettlementStoreBinding::from_digest([1; 32]),
@@ -1264,7 +1296,7 @@ mod tests {
         let result = kernel.install_settlement_ledger(
             outcome_store(&store),
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(result.is_ok());
@@ -1273,7 +1305,7 @@ mod tests {
 
     #[test]
     fn installer_accepts_a_complete_atomic_runtime() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = atomic_store(AtomicReceiptProjection::SettlementObservationV1);
         assert!(kernel
             .set_receipt_store_handle(receipt_store(&store))
@@ -1283,7 +1315,7 @@ mod tests {
             hook(),
             outcome_store(&store),
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(result.is_ok());
@@ -1292,7 +1324,7 @@ mod tests {
 
     #[test]
     fn installer_accepts_separate_handles_with_the_same_store_binding() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let receipt_store_backend = atomic_store(AtomicReceiptProjection::SettlementObservationV1);
         let outcome_store_backend =
             atomic_store_with_binding(AtomicReceiptProjection::SettlementObservationV1, 1);
@@ -1304,7 +1336,7 @@ mod tests {
             hook(),
             outcome_store(&outcome_store_backend),
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(result.is_ok());
@@ -1313,7 +1345,7 @@ mod tests {
 
     #[test]
     fn installer_rejects_mismatched_store_bindings() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let receipt_store_backend = atomic_store(AtomicReceiptProjection::SettlementObservationV1);
         let outcome_store_backend =
             atomic_store_with_binding(AtomicReceiptProjection::SettlementObservationV1, 2);
@@ -1325,7 +1357,7 @@ mod tests {
             hook(),
             outcome_store(&outcome_store_backend),
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(matches!(
@@ -1339,7 +1371,7 @@ mod tests {
 
     #[test]
     fn installer_rejects_a_missing_receipt_store_binding() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = unbound_atomic_store();
         assert!(kernel
             .set_receipt_store_handle(receipt_store(&store))
@@ -1349,7 +1381,7 @@ mod tests {
             hook(),
             outcome_store(&store),
             RetryPolicy::default(),
-            crate::SettlementDrainTrust::from(kernel.public_key()),
+            drain_trust,
         );
 
         assert!(matches!(
@@ -1363,7 +1395,7 @@ mod tests {
 
     #[test]
     fn installed_runtime_rejects_a_non_atomic_receipt_store() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = atomic_store(AtomicReceiptProjection::SettlementObservationV1);
         assert!(kernel
             .set_receipt_store_handle(receipt_store(&store))
@@ -1373,7 +1405,7 @@ mod tests {
                 hook(),
                 outcome_store(&store),
                 RetryPolicy::default(),
-                crate::SettlementDrainTrust::from(kernel.public_key())
+                drain_trust
             )
             .is_ok());
         let replacement = atomic_store(AtomicReceiptProjection::Unsupported);
@@ -1391,7 +1423,7 @@ mod tests {
 
     #[test]
     fn installed_runtime_accepts_a_compatible_atomic_store_replacement() {
-        let mut kernel = kernel();
+        let (mut kernel, drain_trust) = kernel();
         let store = atomic_store(AtomicReceiptProjection::SettlementObservationV1);
         assert!(kernel
             .set_receipt_store_handle(receipt_store(&store))
@@ -1401,7 +1433,7 @@ mod tests {
                 hook(),
                 outcome_store(&store),
                 RetryPolicy::default(),
-                crate::SettlementDrainTrust::from(kernel.public_key())
+                drain_trust
             )
             .is_ok());
         let replacement = atomic_store(AtomicReceiptProjection::SettlementObservationV1);

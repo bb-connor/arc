@@ -47,7 +47,7 @@ impl From<PublicKey> for SettlementDrainTrust {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_core::crypto::{Keypair, HYBRID_ED25519_MLDSA65, ML_DSA_65_PUBLIC_KEY_LEN};
+    use chio_core::crypto::Keypair;
 
     #[test]
     fn drain_trust_requires_nonempty_bounded_distinct_keys(
@@ -76,19 +76,19 @@ mod tests {
     }
 
     #[test]
-    fn drain_trust_preserves_full_hybrid_key_identity() -> Result<(), Box<dyn std::error::Error>> {
-        let classical = Keypair::from_seed(&[2; 32]).public_key();
-        let first = PublicKey::from_hybrid_parts(
-            classical.clone(),
-            &[3; ML_DSA_65_PUBLIC_KEY_LEN],
-            HYBRID_ED25519_MLDSA65,
-        )?;
-        let second = PublicKey::from_hybrid_parts(
-            classical.clone(),
-            &[4; ML_DSA_65_PUBLIC_KEY_LEN],
-            HYBRID_ED25519_MLDSA65,
-        )?;
-        let keys = vec![classical, first.clone(), second];
+    fn drain_trust_preserves_full_ml_dsa_87_key_identity() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let independent = Keypair::from_seed(&[2; 32]).public_key();
+        let first = Keypair::from_seed(&[3; 32]).public_key();
+
+        // As in core's different_key_bytes_give_unequal_keys, exercise public
+        // encoding identity only. The two encodings differ by one bit in the last byte.
+        let mut bytes = *first.as_bytes();
+        *bytes.last_mut().ok_or("empty public key")? ^= 1;
+        let second = PublicKey::from_bytes(&bytes)?;
+        assert_ne!(first.id(), second.id());
+        assert_ne!(first, second);
+        let keys = vec![independent, first.clone(), second];
         assert_eq!(SettlementDrainTrust::new(keys.clone())?.keys(), keys);
         assert_eq!(
             SettlementDrainTrust::new(vec![first.clone(), first]),

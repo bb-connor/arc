@@ -1,7 +1,9 @@
-use chio_core::crypto::sha256_hex;
 use chio_kernel::weights_binding::{evaluate_weights_binding, WeightsBindingRequest};
 use chio_predicate_dag::{DagError, HeapScheduleStorage, ATOM_WORDS};
-use chio_weights::{weights_hash_of, StringSet, VerifiedModelCard, WeightsError};
+use chio_weights::{
+    weights_hash_of, StringSet, TrustedModelCardKeys, VerifiedModelCard, WeightsError,
+};
+use chrono::{DateTime, Utc};
 
 use super::{PredicateDagGuard, ScoreSource};
 
@@ -16,11 +18,7 @@ pub struct DecisionModelBinding {
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecisionModelLoadError {
-    #[error("model card could not be encoded: {0}")]
-    Card(WeightsError),
-    #[error("model card bytes do not match the verified attestation subject")]
-    CardDigestMismatch,
-    #[error("model card refuses the artifact binding: {0}")]
+    #[error(transparent)]
     Binding(WeightsError),
     #[error("decision-model artifact is invalid: {0:?}")]
     Artifact(DagError),
@@ -33,35 +31,30 @@ pub enum DecisionModelLoadError {
 }
 
 impl PredicateDagGuard {
-    /// Pin a decision model. Every check runs here, so a guard that loads
-    /// never refuses a call for a reason knowable at load:
-    /// the card bytes match the attestation subject, the card binds the
-    /// artifact digest, scopes and tools; the artifact decodes and validates;
-    /// the source provides every referenced atom; and `work_cap` covers the
-    /// schedule.
+    /// Pin a decision model after verifying its signed envelope. Pass the
+    /// host policy's current publisher set and a fresh authority clock reading.
+    /// The kernel rechecks the verified signer and validity window at load,
+    /// even for a cached card. Binding the actual bytes, scopes and tools
+    /// precedes decoding the artifact and checking atom coverage and work.
     pub fn load(
         card: &VerifiedModelCard,
         artifact: &[u8],
         source: Box<dyn ScoreSource>,
         binding: &DecisionModelBinding,
         work_cap: u32,
+        trusted_model_card_keys: &TrustedModelCardKeys,
+        now: DateTime<Utc>,
     ) -> Result<Self, DecisionModelLoadError> {
-        let card_bytes = card
-            .card
-            .to_canonical_json()
-            .map_err(DecisionModelLoadError::Card)?;
-        let model_card_digest = sha256_hex(&card_bytes);
-        if model_card_digest != hex_lower(&card.attestation.subject_digest_sha256) {
-            return Err(DecisionModelLoadError::CardDigestMismatch);
-        }
         let artifact_digest = weights_hash_of(artifact);
         evaluate_weights_binding(
-            &card.card,
+            card,
             &WeightsBindingRequest {
                 loaded_weights_hash: &artifact_digest,
                 requested_scopes: &binding.requested_scopes,
                 requested_tools: &binding.requested_tools,
             },
+            trusted_model_card_keys,
+            now,
         )
         .map_err(DecisionModelLoadError::Binding)?;
 
@@ -86,7 +79,7 @@ impl PredicateDagGuard {
             return Err(DecisionModelLoadError::WorkCapBelowSchedule { cap: work_cap, ops });
         }
         Ok(Self {
-            model_card_digest,
+            model_card_digest: card.body_digest().to_owned(),
             artifact_digest,
             storage,
             thresholds,
@@ -119,8 +112,4 @@ fn atom_mask(atoms: usize) -> [u64; ATOM_WORDS] {
         }
     }
     words
-}
-
-fn hex_lower(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

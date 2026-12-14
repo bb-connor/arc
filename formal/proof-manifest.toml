@@ -1906,18 +1906,14 @@ rust_source = "crates/kernel/chio-kernel/src/tool_outcome/receipt_signing.rs"
 rust_symbols = [
   "FrozenReceiptSigningIdentityV1",
   "FrozenReceiptSigningIdentityV1::new",
-  "FrozenReceiptSigningIdentityV1::validate",
   "FrozenReceiptSigningIdentityV1::public_key",
-  "FrozenReceiptSigningIdentityV1::crypto_floor",
   "RawInvocationOutcomeV1::receipt_signing_identity",
 ]
 normalized_sha256 = "3128f7d40895eafb240b14e8a5f5ec70eb685360b1053dfe1fd317992daea248"
 symbol_sha256 = [
   { symbol = "FrozenReceiptSigningIdentityV1", sha256 = "65d73771b128b3acc12aba7f812d231678f9f3417fbcbac628d44bc6e995ab0e" },
   { symbol = "FrozenReceiptSigningIdentityV1::new", sha256 = "e6607122d3d922cb2b4fb89aa8853d3b4070a3fe29dae3a34bde82aeabd1633a" },
-  { symbol = "FrozenReceiptSigningIdentityV1::validate", sha256 = "03aadab43126f5f271b18e53e947ae59105297569dd26de812b699393468e48f" },
   { symbol = "FrozenReceiptSigningIdentityV1::public_key", sha256 = "9333df3a2d8c2787b2294a24f48674ae794daa7263392fdfe96fc99b57a2da7b" },
-  { symbol = "FrozenReceiptSigningIdentityV1::crypto_floor", sha256 = "0256f898dbdb0a145550abb54d5c21a2f9511fc924c5a5f4e40437643dd3b8e0" },
   { symbol = "RawInvocationOutcomeV1::receipt_signing_identity", sha256 = "5e02061ef02d7c45cd402896fe6723d8336f3debc5fc19211beb00fc67fedf48" },
 ]
 

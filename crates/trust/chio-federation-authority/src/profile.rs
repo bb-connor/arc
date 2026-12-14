@@ -125,23 +125,32 @@ impl AuthorityProfileDocument {
             }
         }
 
-        let mut runtime_policy_issuer_keys = BTreeSet::new();
+        let lease_keys = self.lease_authorities.iter().map(|entry| &entry.public_key);
+        let governance_keys = self
+            .governance_authorities
+            .iter()
+            .map(|entry| &entry.public_key);
         let mut reserved_authority_keys = BTreeSet::new();
-        for authority in &self.lease_authorities {
-            reserved_authority_keys.insert(authority.public_key.to_hex());
-        }
-        for authority in &self.governance_authorities {
-            reserved_authority_keys.insert(authority.public_key.to_hex());
-        }
-        reserved_authority_keys.insert(self.revocation_authority.public_key.to_hex());
-        for public_key in &self.runtime_policy_issuer_public_keys {
-            let public_key_hex = public_key.to_hex();
-            if !runtime_policy_issuer_keys.insert(public_key_hex.clone()) {
-                return Err(ChioAuthorityError::Profile(format!(
-                    "duplicate runtime policy issuer public key {public_key_hex}"
-                )));
+        for public_key in lease_keys
+            .chain(governance_keys)
+            .chain([&self.revocation_authority.public_key])
+        {
+            if !reserved_authority_keys.insert(public_key.id()) {
+                return Err(ChioAuthorityError::Profile(
+                    "authority keys must be distinct across lease, governance, and revocation entries"
+                        .to_string(),
+                ));
             }
-            if reserved_authority_keys.contains(&public_key_hex) {
+        }
+        let mut runtime_policy_issuer_keys = BTreeSet::new();
+        for public_key in &self.runtime_policy_issuer_public_keys {
+            let key_id = public_key.id();
+            if !runtime_policy_issuer_keys.insert(key_id) {
+                return Err(ChioAuthorityError::Profile(
+                    "duplicate runtime policy issuer public key".to_string(),
+                ));
+            }
+            if reserved_authority_keys.contains(&key_id) {
                 return Err(ChioAuthorityError::Profile(
                     "runtime policy issuer key must be distinct from lease, governance, and revocation authority keys".to_string(),
                 ));

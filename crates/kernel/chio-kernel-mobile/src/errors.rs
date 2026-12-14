@@ -17,52 +17,57 @@ use core::fmt;
 /// to produce the right Swift/Kotlin case for each variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChioMobileError {
-    /// A JSON argument failed to parse.
+    /// A JSON argument failed strict decoding.
     InvalidJson { message: String },
-    /// A hex-encoded key or seed failed to decode.
+    /// Hex-encoded content or attestation data failed to decode.
     InvalidHex { message: String },
-    /// A signing seed decoded successfully but is unsafe to use.
+    /// A public key failed to decode.
+    InvalidKey { message: String },
+    /// The signing seed has the wrong length.
+    InvalidSeed { message: String },
+    /// The trust or replay configuration is invalid.
+    InvalidConfig { message: String },
+    /// An all-zero signing seed was supplied.
     WeakEntropy { message: String },
-    /// Capability verification (signature, issuer trust, or time
-    /// bounds) failed.
+    /// A capability failed verification.
     InvalidCapability { message: String },
-    /// Portable-passport envelope verification failed.
-    InvalidPassport { message: String },
-    /// Mobile attestation verification has not been provisioned for
-    /// this platform lane yet.
+    /// The request failed to prove possession of the subject key.
+    SubjectProofRefused { message: String },
+    /// The proof replay store cannot safely accept a new nonce.
+    ProofStoreUnavailable { message: String },
+    /// The platform has no attestation provider.
     AttestationUnavailable { message: String },
-    /// Mobile attestation evidence was present but rejected.
+    /// The platform rejected attestation evidence.
     AttestationRejected { message: String },
-    /// The receipt body's `kernel_key` did not match the derived
-    /// public key of the provided signing seed. Fail-fast so a
-    /// receipt is never emitted whose embedded key cannot verify
-    /// its own signature.
-    KernelKeyMismatch { message: String },
-    /// The canonical-JSON signing pipeline reported an error.
+    /// The signer key ID does not match the supplied signing seed.
+    SignerKeyMismatch { message: String },
+    /// The receipt could not be signed.
     SigningFailed { message: String },
-    /// An `evaluate()` call returned a deny verdict. The message
-    /// carries the kernel-core `deny_reason()`.
+    /// The kernel refused the request.
     EvaluationDenied { message: String },
-    /// An internal invariant was violated (canonical-JSON failure,
-    /// unexpected kernel-core error, etc.). Treat as fail-closed.
+    /// An internal invariant failed.
     Internal { message: String },
 }
 
 impl ChioMobileError {
-    /// Shared accessor: every variant stores its message in the same slot.
+    /// Return the message exposed by the binding.
     pub fn message(&self) -> &str {
         match self {
-            ChioMobileError::InvalidJson { message }
-            | ChioMobileError::InvalidHex { message }
-            | ChioMobileError::WeakEntropy { message }
-            | ChioMobileError::InvalidCapability { message }
-            | ChioMobileError::InvalidPassport { message }
-            | ChioMobileError::AttestationUnavailable { message }
-            | ChioMobileError::AttestationRejected { message }
-            | ChioMobileError::KernelKeyMismatch { message }
-            | ChioMobileError::SigningFailed { message }
-            | ChioMobileError::EvaluationDenied { message }
-            | ChioMobileError::Internal { message } => message.as_str(),
+            Self::InvalidJson { message }
+            | Self::InvalidHex { message }
+            | Self::InvalidKey { message }
+            | Self::InvalidSeed { message }
+            | Self::InvalidConfig { message }
+            | Self::WeakEntropy { message }
+            | Self::InvalidCapability { message }
+            | Self::SubjectProofRefused { message }
+            | Self::ProofStoreUnavailable { message }
+            | Self::AttestationUnavailable { message }
+            | Self::AttestationRejected { message }
+            | Self::SignerKeyMismatch { message }
+            | Self::SigningFailed { message }
+            | Self::EvaluationDenied { message }
+            | Self::Internal { message } => message.as_str(),
         }
     }
 }
@@ -70,17 +75,21 @@ impl ChioMobileError {
 impl fmt::Display for ChioMobileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let tag = match self {
-            ChioMobileError::InvalidJson { .. } => "invalid json",
-            ChioMobileError::InvalidHex { .. } => "invalid hex",
-            ChioMobileError::WeakEntropy { .. } => "weak entropy",
-            ChioMobileError::InvalidCapability { .. } => "invalid capability",
-            ChioMobileError::InvalidPassport { .. } => "invalid passport",
-            ChioMobileError::AttestationUnavailable { .. } => "attestation unavailable",
-            ChioMobileError::AttestationRejected { .. } => "attestation rejected",
-            ChioMobileError::KernelKeyMismatch { .. } => "kernel key mismatch",
-            ChioMobileError::SigningFailed { .. } => "signing failed",
-            ChioMobileError::EvaluationDenied { .. } => "evaluation denied",
-            ChioMobileError::Internal { .. } => "internal",
+            Self::InvalidJson { .. } => "invalid json",
+            Self::InvalidHex { .. } => "invalid hex",
+            Self::InvalidKey { .. } => "invalid key",
+            Self::InvalidSeed { .. } => "invalid seed",
+            Self::InvalidConfig { .. } => "invalid config",
+            Self::WeakEntropy { .. } => "weak entropy",
+            Self::InvalidCapability { .. } => "invalid capability",
+            Self::SubjectProofRefused { .. } => "subject proof refused",
+            Self::ProofStoreUnavailable { .. } => "proof store unavailable",
+            Self::AttestationUnavailable { .. } => "attestation unavailable",
+            Self::AttestationRejected { .. } => "attestation rejected",
+            Self::SignerKeyMismatch { .. } => "signer key mismatch",
+            Self::SigningFailed { .. } => "signing failed",
+            Self::EvaluationDenied { .. } => "evaluation denied",
+            Self::Internal { .. } => "internal",
         };
         write!(f, "{tag}: {}", self.message())
     }

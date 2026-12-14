@@ -58,8 +58,13 @@ fn changed_capture_participant_denies_before_tool_effect_and_retains_accounting(
 }
 
 fn oversized_request_is_refused_before_admission(nested: bool) -> TestResult {
-    let (kernel, mut request, store, invocations) =
-        durable_admission_fixture("ordinary-frozen-return-context");
+    let ((kernel, mut request, store, invocations), origin) = durable_approval_fixture(
+        "ordinary-frozen-return-context",
+        vec![make_grant("durable-server", "mutate")],
+    );
+    let signer = origin
+        .authorities
+        .freeze(chio_core_types::crypto::AuthorityRole::Receipt)?;
     request.arguments["payload"] = serde_json::Value::String("x".repeat(262_145));
     let matching = resolve_required_matching_grants(
         &request.capability,
@@ -72,7 +77,7 @@ fn oversized_request_is_refused_before_admission(nested: bool) -> TestResult {
         crate::admission_operation::RetainedToolAdmissionRequestV1::from_admission(
             &request, &matching, &[], None,
             &crate::admission_operation::AdmissionAuthorityProfileV1::unconfigured_for_test()?,
-            &kernel.freeze_receipt_signing_identity()?,
+            &signer,
         None,
         ),
         Err(crate::admission_operation::AdmissionOperationStoreError::Invariant(message))
@@ -137,6 +142,26 @@ fn pending_admission(
     kernel: &ChioKernel,
     request: &ToolCallRequest,
 ) -> Result<(DurableToolAdmission, PreExecutionBudgetMutation), KernelError> {
+    let (admission, mutation, _) = pending_with_original(kernel, request)?;
+    Ok((admission, mutation))
+}
+
+struct PendingOriginal {
+    snapshot: std::sync::Arc<crate::kernel::authorities::KernelAuthoritySnapshot>,
+    verified: chio_kernel_core::VerifiedCapability,
+}
+
+fn pending_with_original(
+    kernel: &ChioKernel,
+    request: &ToolCallRequest,
+) -> Result<
+    (
+        DurableToolAdmission,
+        PreExecutionBudgetMutation,
+        PendingOriginal,
+    ),
+    KernelError,
+> {
     let matching = resolve_required_matching_grants(
         &request.capability,
         &request.tool_name,
@@ -145,23 +170,42 @@ fn pending_admission(
         request.model_metadata.as_ref(),
     )
     .map_err(|error| KernelError::Internal(error.to_string()))?;
-    let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
+    let verified = kernel
+        .verify_capability_full_pre_admit(
+            &snapshot,
+            &request.capability,
+            None,
+            kernel.read_authority_time()?.as_secs(),
+        )
+        .map_err(KernelError::Internal)?;
+    let now = kernel.trusted_now_millis()?.get();
     let mut admission = kernel
-        .begin_durable_tool_admission(request, &matching, now)
+        .begin_durable_tool_admission(
+            &snapshot,
+            &verified,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            request,
+            &matching,
+            now,
+        )
         .map_err(|failure| *failure.error)?
         .ok_or_else(|| KernelError::Internal("test requires durable admission".into()))?;
     let (_, mutation) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
-    kernel.mark_durable_capture_pending(&mut admission, now)?;
-    Ok((admission, mutation))
+    kernel.mark_durable_capture_pending(&snapshot, &mut admission, now)?;
+    Ok((admission, mutation, PendingOriginal { snapshot, verified }))
 }
 
 static EMPTY_GUARD_OUTPUT: crate::kernel::PreInvocationGuardOutput =
@@ -176,7 +220,7 @@ fn input(request: &ToolCallRequest) -> DurableToolReturnContextInput<'_> {
         matched_grant_index: 0,
         extra_receipt_metadata: Some(serde_json::json!({"admitted_value": "original"})),
         pre_invocation_guard_output: &EMPTY_GUARD_OUTPUT,
-        verified_payee_binding: None,
+        governed_admission: None,
         verified_purchase: None,
         verified_recovery: None,
         trusted_now_unix_ms: current_unix_timestamp_ms(),
@@ -189,11 +233,13 @@ fn input(request: &ToolCallRequest) -> DurableToolReturnContextInput<'_> {
 fn capture_callback_panics_retain_uncertainty_without_poisoning_recovery() -> TestResult {
     for boundary in [1, 2] {
         let (kernel, request, store, invocations) = durable_admission_fixture("capture-panic");
-        let (mut admission, mut mutation) = pending_admission(&kernel, &request)?;
+        let (mut admission, mut mutation, original) = pending_with_original(&kernel, &request)?;
         store
             .panic_capture_boundary
             .store(boundary, Ordering::SeqCst);
         let result = kernel.freeze_and_commit_durable_dispatch(
+            &original.snapshot,
+            &original.verified,
             &mut admission,
             &request.capability,
             &mut mutation,
@@ -231,11 +277,13 @@ fn capture_callback_panics_retain_uncertainty_without_poisoning_recovery() -> Te
 #[test]
 fn invalid_return_context_cannot_commit_dispatch_or_capture_budget() -> TestResult {
     let (mut kernel, request, store, invocations) = durable_admission_fixture("invalid-context");
-    let (mut admission, mut mutation) = pending_admission(&kernel, &request)?;
+    let (mut admission, mut mutation, original) = pending_with_original(&kernel, &request)?;
     let before = store.operation();
     kernel.config.memory_budget.max_stream_chunks = I_JSON_MAX_SAFE_INTEGER + 1;
     assert!(kernel
         .freeze_and_commit_durable_dispatch(
+            &original.snapshot,
+            &original.verified,
             &mut admission,
             &request.capability,
             &mut mutation,
@@ -256,7 +304,7 @@ fn invalid_return_context_cannot_commit_dispatch_or_capture_budget() -> TestResu
 #[test]
 fn return_context_rejects_request_or_grant_substitution_before_commit() -> TestResult {
     let (kernel, request, store, _) = durable_admission_fixture("substituted-context");
-    let (mut admission, mut mutation) = pending_admission(&kernel, &request)?;
+    let (mut admission, mut mutation, original) = pending_with_original(&kernel, &request)?;
     let before = store.operation();
     let mut changed_arguments = request.clone();
     changed_arguments.arguments["record"] = serde_json::json!("another");
@@ -267,6 +315,8 @@ fn return_context_rejects_request_or_grant_substitution_before_commit() -> TestR
     for candidate in [&changed_arguments, &changed_capability, &changed_id] {
         assert!(kernel
             .freeze_and_commit_durable_dispatch(
+                &original.snapshot,
+                &original.verified,
                 &mut admission,
                 &candidate.capability,
                 &mut mutation,
@@ -279,6 +329,8 @@ fn return_context_rejects_request_or_grant_substitution_before_commit() -> TestR
     wrong_grant.matched_grant_index = usize::MAX;
     assert!(kernel
         .freeze_and_commit_durable_dispatch(
+            &original.snapshot,
+            &original.verified,
             &mut admission,
             &request.capability,
             &mut mutation,
@@ -293,8 +345,13 @@ fn return_context_rejects_request_or_grant_substitution_before_commit() -> TestR
 fn frozen_return_context_keeps_limits_and_metadata_when_kernel_configuration_changes() -> TestResult
 {
     let (mut kernel, request, store, _) = durable_admission_fixture("frozen-return-material");
-    let (mut admission, mut mutation) = pending_admission(&kernel, &request)?;
-    let context = kernel.freeze_durable_tool_return_context(&admission, input(&request))?;
+    let (mut admission, mut mutation, original) = pending_with_original(&kernel, &request)?;
+    let context = kernel.freeze_durable_tool_return_context(
+        &original.snapshot,
+        &original.verified,
+        &admission,
+        input(&request),
+    )?;
     let limit = kernel.config.memory_budget.max_stream_chunks;
     kernel.config.memory_budget.max_stream_chunks = I_JSON_MAX_SAFE_INTEGER + 1;
     kernel.capture_and_commit_durable_dispatch(
@@ -306,7 +363,12 @@ fn frozen_return_context_keeps_limits_and_metadata_when_kernel_configuration_cha
     )?;
     assert!(
         kernel
-            .freeze_durable_tool_return_context(&admission, input(&request))
+            .freeze_durable_tool_return_context(
+                &original.snapshot,
+                &original.verified,
+                &admission,
+                input(&request)
+            )
             .is_err(),
         "context cannot be manufactured after dispatch commitment"
     );
@@ -334,8 +396,10 @@ fn frozen_return_context_keeps_limits_and_metadata_when_kernel_configuration_cha
 #[test]
 fn frozen_return_context_rejects_substituted_return_request_before_persistence() -> TestResult {
     let (kernel, request, store, _) = durable_admission_fixture("frozen-request-binding");
-    let (mut admission, mut mutation) = pending_admission(&kernel, &request)?;
+    let (mut admission, mut mutation, original) = pending_with_original(&kernel, &request)?;
     let context = kernel.freeze_and_commit_durable_dispatch(
+        &original.snapshot,
+        &original.verified,
         &mut admission,
         &request.capability,
         &mut mutation,
@@ -373,8 +437,13 @@ fn frozen_return_context_rejects_substituted_return_request_before_persistence()
 #[test]
 fn frozen_return_context_cannot_cross_operations_with_the_same_request_id() -> TestResult {
     let (kernel, request, _, _) = durable_admission_fixture("shared-request-id");
-    let (admission, _) = pending_admission(&kernel, &request)?;
-    let context = kernel.freeze_durable_tool_return_context(&admission, input(&request))?;
+    let (admission, _, original) = pending_with_original(&kernel, &request)?;
+    let context = kernel.freeze_durable_tool_return_context(
+        &original.snapshot,
+        &original.verified,
+        &admission,
+        input(&request),
+    )?;
     let (other_kernel, other_request, other_store, _) =
         durable_admission_fixture("shared-request-id");
     let (mut other_admission, mut mutation) = pending_admission(&other_kernel, &other_request)?;
@@ -423,7 +492,7 @@ fn frozen_return_context_binds_the_decision_model_witness_into_the_terminal_rece
     };
 
     let (kernel, request, store, invocations) = durable_admission_fixture("frozen-dm-witness");
-    let (mut admission, mut mutation) = pending_admission(&kernel, &request)?;
+    let (mut admission, mut mutation, original) = pending_with_original(&kernel, &request)?;
     let witness = DecisionModelWitness::evaluated(
         chio_core::crypto::sha256_hex(b"decision-model-card"),
         chio_core::crypto::sha256_hex(b"decision-model-artifact"),
@@ -437,6 +506,8 @@ fn frozen_return_context_binds_the_decision_model_witness_into_the_terminal_rece
     let mut frozen = input(&request);
     frozen.pre_invocation_guard_output = &output;
     let context = kernel.freeze_and_commit_durable_dispatch(
+        &original.snapshot,
+        &original.verified,
         &mut admission,
         &request.capability,
         &mut mutation,
@@ -462,13 +533,22 @@ fn frozen_return_context_binds_the_decision_model_witness_into_the_terminal_rece
         );
     }
     let response = kernel.finalize_durable_tool_return_with_security_release(
+        &original.snapshot,
+        &original.verified,
         &mut admission,
         &request,
         &returned,
         None,
     )?;
     assert_eq!(response.verdict, Verdict::Allow);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    let (_, pin) = original
+        .snapshot
+        .authorities()
+        .slot_keys()
+        .find(|(role, _)| *role == chio_core_types::crypto::AuthorityRole::Receipt)
+        .ok_or("original Receipt slot missing")?;
+    assert_eq!(response.receipt.signer, pin.id());
+    assert!(response.receipt.verify_signature(pin)?);
     let block = response
         .receipt
         .metadata

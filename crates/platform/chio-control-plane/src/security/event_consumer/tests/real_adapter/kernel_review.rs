@@ -2,6 +2,7 @@
 use super::*;
 use chio_kernel::approval::{
     ApprovalDecision, ApprovalFilter, ApprovalRequest, ApprovalReservation,
+    ApprovalReservationCommitOutcome, ApprovalReservationCreateOutcome,
     ApprovalSetReservationInput, ApprovalStoreError, ApprovalStoreProfile, ResolvedApproval,
 };
 use chio_kernel::security_admission_operation::{
@@ -92,11 +93,15 @@ impl ApprovalStore for ApprovalReadFault {
     fn get_resolution(&self, id: &str) -> Result<Option<ResolvedApproval>, ApprovalStoreError> {
         self.inner.get_resolution(id)
     }
+    fn supports_classified_approval_reservations(&self) -> bool {
+        self.inner.supports_classified_approval_reservations()
+    }
     fn commit_approval_reservation(
         &self,
         id: &str,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
-        self.inner.commit_approval_reservation(id)
+        set: &ApprovalSetReservationInput,
+    ) -> Result<ApprovalReservationCommitOutcome, ApprovalStoreError> {
+        self.inner.commit_approval_reservation(id, set)
     }
     fn cancel_approval_reservation(
         &self,
@@ -108,7 +113,7 @@ impl ApprovalStore for ApprovalReadFault {
         &self,
         id: &str,
         set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
         if self.fail_reserve.swap(false, Ordering::AcqRel) {
             // Reconciliation reads remain healthy until the failing write.
             self.fail_readback.store(true, Ordering::Release);

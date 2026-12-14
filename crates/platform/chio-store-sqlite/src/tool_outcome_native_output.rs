@@ -8,10 +8,11 @@ pub(crate) fn verify_native_output_artifacts(
     operation: &AdmissionOperationV1,
     intent: &NativeSecurityOutputJoinRequestV1,
     require_payload: bool,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<PersistedRawInvocationOutcomeV1>, AdmissionOperationStoreError> {
     let verify = || -> Result<_, ToolOutcomeStoreError> {
         let id = operation.binding().operation_id().as_str();
-        let projection = projection::load_verified_projection(connection, id)?;
+        let projection = projection::load_verified_projection(connection, id, authorities)?;
         let evaluation = projection
             .evaluation
             .as_ref()

@@ -5,15 +5,17 @@
 //! or zero (deny / cancelled / incomplete / zero-price / missing
 //! financial metadata). No partial state.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+use std::sync::Arc;
 
-use chio_credit::crypto::{sha256_hex, Ed25519Backend, Keypair};
+use chio_credit::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer,
+};
 use chio_credit::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     economics::FinancialReceiptMetadata, economics::SettlementStatus, kinds::TrustLevel,
     metadata::GuardEvidence,
 };
-use chio_credit::{CreditEvaluatorHook, LocalCreditAccount};
+use chio_credit::{CreditEvaluatorError, CreditEvaluatorHook, LocalCreditAccount};
 use proptest::prelude::*;
 
 #[derive(Debug, Clone, Copy)]
@@ -67,7 +69,24 @@ fn arb_scenario() -> impl Strategy<Value = ReceiptScenario> {
         )
 }
 
-fn build_signed_receipt(scenario: &ReceiptScenario, kp: &Keypair) -> ChioReceipt {
+fn account() -> chio_core_types::Result<(RoleSigner, LocalCreditAccount, Arc<DisjointRoleKeys>)> {
+    let kernel = RoleSigner::new(AuthorityRole::Receipt, Arc::new(Keypair::generate()));
+    let issuer = Arc::new(RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::generate()),
+    ));
+    let keys = Arc::new(DisjointRoleKeys::from_pins([
+        (AuthorityRole::Receipt, kernel.public_key()?),
+        (AuthorityRole::Subject, issuer.public_key()?),
+    ])?);
+    let account = LocalCreditAccount::new(issuer, keys.clone());
+    Ok((kernel, account, keys))
+}
+
+fn build_signed_receipt(
+    scenario: &ReceiptScenario,
+    kernel: &RoleSigner,
+) -> chio_core_types::Result<ChioReceipt> {
     let decision = match scenario.decision {
         DecisionShape::Allow => Decision::Allow,
         DecisionShape::Deny => Decision::Deny {
@@ -109,7 +128,7 @@ fn build_signed_receipt(scenario: &ReceiptScenario, kp: &Keypair) -> ChioReceipt
         capability_id: "cap".to_string(),
         tool_server: "srv".to_string(),
         tool_name: "tool".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({})).unwrap(),
+        action: ToolCallAction::from_parameters(serde_json::json!({}))?,
         receipt_kind: Default::default(),
         boundary_class: Default::default(),
         observation_outcome: None,
@@ -118,7 +137,7 @@ fn build_signed_receipt(scenario: &ReceiptScenario, kp: &Keypair) -> ChioReceipt
         actor_chain: Vec::new(),
         decision: Some(decision),
         content_hash: sha256_hex(b"{}"),
-        policy_hash: "policy".to_string(),
+        policy_hash: sha256_hex(b"policy"),
         evidence: vec![GuardEvidence {
             guard_name: "G".to_string(),
             verdict: true,
@@ -127,23 +146,19 @@ fn build_signed_receipt(scenario: &ReceiptScenario, kp: &Keypair) -> ChioReceipt
         metadata,
         trust_level: TrustLevel::default(),
         tenant_id: scenario.tenant_id.clone(),
-        kernel_key: kp.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key()?.id(),
+        subject: None,
     };
-    ChioReceipt::sign(body, kp).unwrap()
+    ChioReceipt::sign(body, kernel)
 }
 
 /// Byte-stability guard: evaluating the same receipt multiple times must not
 /// mutate or re-serialize the receipt. Canonical bytes before and after must
 /// be identical.
 #[test]
-fn hook_does_not_mutate_receipt_bytes() {
-    use chio_credit::crypto::canonical_json_bytes;
-    let kp = Keypair::generate();
-    let account = LocalCreditAccount::new_with_trusted_kernel_keys(
-        Ed25519Backend::new(kp.clone()),
-        [kp.public_key()],
-    );
+fn hook_does_not_mutate_receipt_bytes() -> Result<(), Box<dyn std::error::Error>> {
+    use chio_core_types::canonical::canonical_json_bytes;
+    let (kernel, account, _) = account()?;
     // A receipt without financial metadata: evaluates to None every round.
     let body = ChioReceiptBody {
         id: "rcpt-stability".to_string(),
@@ -151,7 +166,7 @@ fn hook_does_not_mutate_receipt_bytes() {
         capability_id: "cap".to_string(),
         tool_server: "srv".to_string(),
         tool_name: "tool".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({"k": "v"})).unwrap(),
+        action: ToolCallAction::from_parameters(serde_json::json!({"k": "v"}))?,
         receipt_kind: Default::default(),
         boundary_class: Default::default(),
         observation_outcome: None,
@@ -160,7 +175,7 @@ fn hook_does_not_mutate_receipt_bytes() {
         actor_chain: Vec::new(),
         decision: Some(Decision::Allow),
         content_hash: sha256_hex(b"{}"),
-        policy_hash: "policy".to_string(),
+        policy_hash: sha256_hex(b"policy"),
         evidence: vec![GuardEvidence {
             guard_name: "G".to_string(),
             verdict: true,
@@ -169,19 +184,20 @@ fn hook_does_not_mutate_receipt_bytes() {
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: kp.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key()?.id(),
+        subject: None,
     };
-    let receipt = ChioReceipt::sign(body, &kp).unwrap();
-    let baseline = canonical_json_bytes(&receipt).unwrap();
+    let receipt = ChioReceipt::sign(body, &kernel)?;
+    let baseline = canonical_json_bytes(&receipt)?;
     for _ in 0..5 {
-        assert!(account.evaluate(&receipt).unwrap().is_none());
+        assert!(account.evaluate(&receipt)?.is_none());
     }
     assert_eq!(
         baseline,
-        canonical_json_bytes(&receipt).unwrap(),
+        canonical_json_bytes(&receipt)?,
         "receipt canonical bytes must be unchanged after repeated hook evaluation"
     );
+    Ok(())
 }
 
 proptest! {
@@ -196,28 +212,30 @@ proptest! {
     /// envelope.
     #[test]
     fn one_receipt_mints_zero_or_one_iou(scenario in arb_scenario()) {
-        let kp = Keypair::generate();
-        let account = LocalCreditAccount::new_with_trusted_kernel_keys(Ed25519Backend::new(kp.clone()), [kp.public_key()]);
-        let receipt = build_signed_receipt(&scenario, &kp);
+        let (kernel, account, keys) = account()?;
+        let receipt = build_signed_receipt(&scenario, &kernel)?;
 
-        let outcome = account.evaluate(&receipt).unwrap();
+        let outcome = account.evaluate(&receipt)?;
 
         let expects_iou = matches!(scenario.decision, DecisionShape::Allow)
             && scenario.has_financial_metadata
             && scenario.cost_charged > 0;
 
         if expects_iou {
-            let envelope = outcome.expect("priced allow receipt mints exactly one IOU");
+            let envelope = outcome.ok_or_else(|| TestCaseError::fail("priced allow receipt omitted its IOU"))?;
             prop_assert_eq!(envelope.body.amount_units, scenario.cost_charged);
             prop_assert_eq!(&envelope.body.currency, &scenario.currency);
             prop_assert_eq!(&envelope.body.receipt_id, &receipt.id);
             prop_assert_eq!(envelope.body.receipt_timestamp, scenario.timestamp);
             prop_assert_eq!(envelope.body.tenant_id.clone(), scenario.tenant_id.clone());
-            prop_assert!(envelope.verify_integrity_embedded_key().unwrap());
-
-            // Re-evaluation is idempotent: same envelope, same id.
-            let again = account.evaluate(&receipt).unwrap().unwrap();
-            prop_assert_eq!(again, envelope);
+            prop_assert_ne!(envelope.signer, receipt.signer);
+            let first = envelope.verify(keys.as_ref())?;
+            let again = account.evaluate(&receipt)?
+                .ok_or_else(|| TestCaseError::fail("repeated evaluation omitted the IOU"))?
+                .verify(keys.as_ref())?;
+            prop_assert_eq!(again.signer(), first.signer());
+            prop_assert_eq!(again.body(), first.body());
+            prop_assert_eq!(again.body_ref(), first.body_ref());
         } else {
             prop_assert!(outcome.is_none(), "non-priced or non-allow receipt must mint zero IOUs");
         }
@@ -228,13 +246,12 @@ proptest! {
     /// mutated by the hook.
     #[test]
     fn tampered_receipt_mints_zero_iou(scenario in arb_scenario()) {
-        let kp = Keypair::generate();
-        let account = LocalCreditAccount::new_with_trusted_kernel_keys(Ed25519Backend::new(kp.clone()), [kp.public_key()]);
-        let mut receipt = build_signed_receipt(&scenario, &kp);
+        let (kernel, account, _) = account()?;
+        let mut receipt = build_signed_receipt(&scenario, &kernel)?;
         // Mutate a signed field to invalidate the signature.
         receipt.tool_name = format!("{}-tampered", receipt.tool_name);
 
         let result = account.evaluate(&receipt);
-        prop_assert!(result.is_err(), "tampered receipt must fail closed");
+        prop_assert!(matches!(result, Err(CreditEvaluatorError::SignatureInvalid { .. })), "tampered receipt must fail closed");
     }
 }

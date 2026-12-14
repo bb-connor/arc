@@ -279,7 +279,8 @@ async fn forced_credential_revalidation_preserves_evaluate_only_runtime_admissio
         "evaluate-only-admission-server",
     );
     let nonce_binding = binding_for_request(&capability, &request);
-    let nonce = mint_nonce_for_request(&kernel, &capability, &request, &nonce_config);
+    let snapshot = kernel.authority_snapshot();
+    let nonce = mint_nonce_for_request(&snapshot, &capability, &request, &nonce_config);
     request.execution_nonce = Some(nonce.clone());
 
     let response = kernel.evaluate_tool_call(&request).await?;
@@ -289,7 +290,11 @@ async fn forced_credential_revalidation_preserves_evaluate_only_runtime_admissio
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
     assert!(
         matches!(
-            kernel.verify_presented_execution_nonce(&nonce, &nonce_binding),
+            kernel.verify_presented_execution_nonce_with_snapshot(
+                &snapshot,
+                &nonce,
+                &nonce_binding
+            ),
             Err(crate::execution_nonce::ExecutionNonceError::Replayed)
         ),
         "the forced pass must preserve the allow verdict and commit the nonce"
@@ -331,12 +336,12 @@ fn nested_bridge_cancellation_blocks_next_child_and_drop_clears_dispatch_scope(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let kernel = make_kernel(make_config());
     let agent = make_keypair();
-    let session_id = kernel.open_session(agent.public_key().to_hex(), Vec::new())?;
+    let session_id = kernel.open_session(agent.public_key().id().to_hex(), Vec::new())?;
     kernel.activate_session(&session_id)?;
     let parent_context = make_operation_context(
         &session_id,
         "nested-bridge-cancelled-parent",
-        &agent.public_key().to_hex(),
+        &agent.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&parent_context, OperationKind::ToolCall, true)?;
     kernel.mark_session_request_dispatch_started(
@@ -352,6 +357,7 @@ fn nested_bridge_cancellation_blocks_next_child_and_drop_clears_dispatch_scope(
     let mut client = NoopNestedFlowClient;
     let nested_interaction_observed = AtomicBool::new(false);
     {
+        let snapshot = kernel.authority_snapshot();
         let mut bridge = SessionNestedFlowBridge {
             clock: kernel.authority_clock(),
             sessions: &kernel.sessions,
@@ -366,7 +372,8 @@ fn nested_bridge_cancellation_blocks_next_child_and_drop_clears_dispatch_scope(
             allow_sampling_tool_use: false,
             allow_elicitation: false,
             policy_hash: &kernel.config.policy_hash,
-            kernel_keypair: &kernel.config.keypair,
+            snapshot: &snapshot,
+            started_at_ms: kernel.read_authority_time().unwrap().get(),
             client: &mut client,
         };
         let cancellation: Result<(), KernelError> = Err(KernelError::RequestCancelled {
@@ -418,7 +425,7 @@ fn dispatch_start_refusals_report_the_closed_code_of_their_cause(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let kernel = make_kernel(make_config());
     let agent = make_keypair();
-    let session_id = kernel.open_session(agent.public_key().to_hex(), Vec::new())?;
+    let session_id = kernel.open_session(agent.public_key().id().to_hex(), Vec::new())?;
     kernel.activate_session(&session_id)?;
 
     let error = kernel
@@ -440,7 +447,7 @@ fn dispatch_start_refusals_report_the_closed_code_of_their_cause(
     let rotated = make_operation_context(
         &session_id,
         "dispatch-start-anchor-rotated",
-        &agent.public_key().to_hex(),
+        &agent.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&rotated, OperationKind::ToolCall, true)?;
     kernel.set_session_auth_context(
@@ -466,12 +473,12 @@ fn cancelled_dispatch_start_preserves_authoritative_reason(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let kernel = make_kernel(make_config());
     let agent = make_keypair();
-    let session_id = kernel.open_session(agent.public_key().to_hex(), Vec::new())?;
+    let session_id = kernel.open_session(agent.public_key().id().to_hex(), Vec::new())?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "dispatch-start-reason",
-        &agent.public_key().to_hex(),
+        &agent.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     kernel.request_session_cancellation_with_reason(
@@ -500,19 +507,23 @@ fn cancellation_after_dispatch_names_only_the_kernel_held_cancellation(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let kernel = make_kernel(make_config());
     let agent = make_keypair();
-    let session_id = kernel.open_session(agent.public_key().to_hex(), Vec::new())?;
+    let session_id = kernel.open_session(agent.public_key().id().to_hex(), Vec::new())?;
     kernel.activate_session(&session_id)?;
     let held = make_operation_context(
         &session_id,
         "held-cancellation",
-        &agent.public_key().to_hex(),
+        &agent.public_key().id().to_hex(),
     );
     let reasonless = make_operation_context(
         &session_id,
         "reasonless-cancellation",
-        &agent.public_key().to_hex(),
+        &agent.public_key().id().to_hex(),
     );
-    let live = make_operation_context(&session_id, "live-request", &agent.public_key().to_hex());
+    let live = make_operation_context(
+        &session_id,
+        "live-request",
+        &agent.public_key().id().to_hex(),
+    );
     for context in [&held, &reasonless, &live] {
         kernel.begin_session_request(context, OperationKind::ToolCall, true)?;
     }

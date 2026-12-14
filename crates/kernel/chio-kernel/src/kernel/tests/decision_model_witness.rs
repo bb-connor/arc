@@ -66,9 +66,32 @@ fn call(guards: Vec<WitnessGuard>, request_id: &str) -> ToolCallResponse {
     }
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let subject_id = agent_kp.public_key().id();
+    let issuer_id = snapshot
+        .authorities()
+        .key_id(chio_core_types::crypto::AuthorityRole::Capability)
+        .expect("local Capability slot");
+    assert!(snapshot
+        .authorities()
+        .slot_keys()
+        .all(|(_, key)| key.id() != subject_id));
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request(request_id, &cap, "read_file", "srv-a");
-    kernel.evaluate_tool_call_blocking(&request).unwrap()
+    assert_eq!(request.capability.issuer, issuer_id);
+    assert_eq!(request.capability.subject, subject_id);
+    assert_eq!(request.agent_id, subject_id.to_hex());
+    let original = OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("enroll original local evaluation");
+    kernel
+        .evaluate_tool_call_blocking(original, &request)
+        .unwrap()
 }
 
 fn receipt_witness(response: &ToolCallResponse) -> Option<serde_json::Value> {

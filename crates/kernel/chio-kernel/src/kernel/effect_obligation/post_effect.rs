@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::kernel::receipt_identity::{with_identity_disposition, IdentityDisposition};
+use crate::kernel::responses::ResponseAuthority;
 
 fn failure(step: &'static str, error: KernelError) -> PostEffectError {
     PostEffectError::at(step, error)
@@ -47,47 +48,25 @@ fn flush_children(obligation: &mut PostEffectObligation<'_>) -> Result<(), PostE
             KernelError::Internal("post-effect owner lost its child custody".into()),
         )
     })?;
-    while !parts.children.is_empty() {
-        if let Some(PendingChildReceipt::Unsigned(body)) = parts.children.first() {
-            let now = obligation
-                .kernel
-                .read_authority_time()
-                .map_err(|error| failure("child_receipt_flush", error.into()))?;
-            let body = ChildRequestReceiptBody {
-                timestamp: now.as_secs(),
-                ..body.clone()
-            };
-            let signed = ChildRequestReceipt::sign(body, &obligation.kernel.config.keypair)
-                .map_err(|error| {
-                    failure(
-                        "child_receipt_flush",
-                        KernelError::ReceiptSigningFailed(error.to_string()),
-                    )
-                })?;
-            let first = parts.children.first_mut().ok_or_else(|| {
-                failure(
-                    "child_receipt_flush",
-                    KernelError::Internal("child evidence queue lost its first entry".into()),
-                )
-            })?;
-            *first = PendingChildReceipt::Signed(signed);
-        }
-        let Some(PendingChildReceipt::Signed(receipt)) = parts.children.first() else {
+    while let Some(child) = parts.children.first() {
+        let PendingChildReceipt::Signed(receipt) = child else {
+            // An interrupted child stays with the obligation. Recovery must
+            // check the parent, clock and active original key before signing.
             return Err(failure(
                 "child_receipt_flush",
-                KernelError::Internal("child evidence was not signed".into()),
+                KernelError::ReceiptSigningFailed(
+                    "original child receipt signing authority unavailable".into(),
+                ),
             ));
         };
-        let canonical = chio_core::canonical::canonical_json_bytes(receipt).map_err(|error| {
-            failure(
-                "child_receipt_flush",
-                KernelError::ReceiptSigningFailed(error.to_string()),
-            )
-        })?;
+        let original = &parts.inputs.prepared.original;
+        let body_ref = original
+            .verify_child(receipt)
+            .map_err(|error| failure("child_receipt_flush", error))?;
         let unknown = UnknownChildAppend {
             receipt_id: receipt.id.clone(),
-            receipt_sha256: chio_core::crypto::sha256_hex(&canonical),
-            kernel_key: receipt.kernel_key.clone(),
+            body_ref,
+            kernel_key: original.key().clone(),
         };
         let write = obligation
             .kernel
@@ -191,6 +170,8 @@ fn record_durable_return<'a>(
     let discharged = Discharged {
         kernel: obligation.kernel,
         delivery: Some(Delivery::Durable(Box::new(DurableDelivery {
+            snapshot: parts.inputs.snapshot,
+            verified: parts.inputs.verified,
             request: parts.inputs.request,
             admission,
             returned,
@@ -215,7 +196,26 @@ fn prepare_ordinary(
             KernelError::Internal("post-effect owner lost its preparation custody".into()),
         )
     })?;
+    // Refuse before any ordinary response builder can request a signature.
+    parts
+        .inputs
+        .original_binding()
+        .map_err(|error| failure("receipt_binding", error))?;
     let inputs = &mut parts.inputs;
+    if let Err(
+        error @ (KernelError::UrlElicitationsRequired { .. }
+        | KernelError::RequestCancelled { .. }
+        | KernelError::HotPathDeadlineExceeded { .. }),
+    ) = observed
+    {
+        let prepared = super::cancellation::live::prepare(kernel, inputs, &error)
+            .map_err(|error| failure("ordinary_finalization", error))?;
+        // An elicitation can leave only after the terminal receipt is committed.
+        let deferred =
+            matches!(&error, KernelError::UrlElicitationsRequired { .. }).then_some(error);
+        return Ok((prepared, deferred));
+    }
+    let authority = ResponseAuthority::authenticated(inputs.snapshot, inputs.verified);
     // Ordinary value finalization keeps the admission-time receipt timestamp.
     let now = inputs.prepared.evaluation_timestamp;
     let metadata = merge_metadata_objects(
@@ -235,11 +235,11 @@ fn prepare_ordinary(
                 ) {
                     return kernel
                         .prepare_changed_ordinary_recovery_status(
+                            authority,
                             inputs.request,
                             inputs.matched_grant_index,
                             &metadata,
-                            &inputs.evidence,
-                            inputs.payee.as_ref(),
+                            inputs.validated_governed_admission.as_ref(),
                             &denial,
                         )
                         .map(|response| (response, None));
@@ -253,6 +253,7 @@ fn prepare_ordinary(
                 )?;
                 kernel
                     .prepare_budgeted_tool_output_with_cost_and_metadata(
+                        authority,
                         inputs.request,
                         output,
                         elapsed,
@@ -262,11 +263,10 @@ fn prepare_ordinary(
                             charge_result: inputs.budget.charge_result(),
                             reported_cost: reported_cost.as_ref(),
                             payment_authorization: inputs.payment.as_ref(),
-                            cap: &inputs.request.capability,
                             fault_progress: inputs.prepared.fault.as_mut(),
                         },
                         metadata,
-                        inputs.payee.as_ref(),
+                        inputs.validated_governed_admission.as_ref(),
                         inputs.security_context,
                     )
                     .map(|response| (response, None))
@@ -279,83 +279,27 @@ fn prepare_ordinary(
                 );
                 kernel.note_retained_ambiguous_hold(metadata.is_some() || inputs.payment.is_some());
                 match error {
-                    error @ KernelError::UrlElicitationsRequired { .. } => kernel
-                        .prepare_cancelled_response_with_metadata_and_payee_binding(
-                            inputs.request,
-                            &PostDispatchRefusal::classify(
-                                kernel,
-                                inputs.parent_context,
-                                "transport_return",
-                                &error,
-                            )
-                            .denial(),
-                            now,
-                            Some(inputs.matched_grant_index),
-                            RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                            inputs.payee.as_ref(),
-                        )
-                        .map(|response| (response, Some(error))),
-                    KernelError::RequestCancelled { request_id, .. } => {
-                        let reason = kernel
-                            .cancellation_reason_after_dispatch(inputs.parent_context, &request_id);
-                        if let Some(parent) = inputs
-                            .parent_context
-                            .filter(|parent| parent.request_id == request_id)
-                        {
-                            kernel.with_session_mut(&parent.session_id, |session| {
-                                session.request_cancellation(&parent.request_id)?;
-                                Ok(())
-                            })?;
-                        }
-                        kernel
-                            .prepare_cancelled_response_with_metadata_and_payee_binding(
-                                inputs.request,
-                                &Denial::new(PostDispatchCancellation::Request.code(), reason),
-                                now,
-                                Some(inputs.matched_grant_index),
-                                RefusalReceiptMetadata::new(
-                                    metadata,
-                                    IdentityDisposition::Terminal,
-                                ),
-                                inputs.payee.as_ref(),
-                            )
-                            .map(|response| (response, None))
-                    }
-                    error @ KernelError::HotPathDeadlineExceeded { .. } => kernel
-                        .prepare_cancelled_response_with_metadata_and_payee_binding(
-                            inputs.request,
-                            &PostDispatchRefusal::classify(
-                                kernel,
-                                inputs.parent_context,
-                                "transport_return",
-                                &error,
-                            )
-                            .denial(),
-                            now,
-                            Some(inputs.matched_grant_index),
-                            RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                            inputs.payee.as_ref(),
-                        )
-                        .map(|response| (response, None)),
                     KernelError::RequestIncomplete(reason) => kernel
                         .prepare_incomplete_response_with_output_metadata_and_payee_binding(
+                            authority,
                             inputs.request,
                             None,
                             &reason,
                             now,
                             Some(inputs.matched_grant_index),
                             RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                            inputs.payee.as_ref(),
+                            inputs.validated_governed_admission.as_ref(),
                         )
                         .map(|response| (response, None)),
                     error => kernel
                         .prepare_deny_response_with_metadata_and_payee_binding(
+                            authority,
                             inputs.request,
                             &Denial::from_error(&error),
                             now,
                             Some(inputs.matched_grant_index),
                             RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                            inputs.payee.as_ref(),
+                            inputs.validated_governed_admission.as_ref(),
                         )
                         .map(|response| (response, None)),
                 }

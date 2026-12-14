@@ -1,15 +1,15 @@
+use super::SignedBodyRef;
 use std::collections::BTreeSet;
 
 use chio_core_types::canonical::{SharedUntrustedJsonError, UntrustedJsonText};
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{sha256_hex, RoleSigner};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    canonical_outcome_bytes, domain_digest, envelope_digest, load_canonical_outcome_json,
-    validate_current_window, validate_digest, validate_text, validate_window, OutcomeError,
-    OutcomeSignerTrustV1,
+    canonical_outcome_bytes, domain_digest, load_canonical_outcome_json, validate_current_window,
+    validate_digest, validate_text, validate_window, OutcomeError, OutcomeSignerTrustV1,
 };
 
 pub const OUTCOME_PREDICATE_SCHEMA: &str = chio_core_types::CHIO_OUTCOME_PREDICATE_V1_SCHEMA;
@@ -164,7 +164,7 @@ impl OutcomePredicateBodyV1 {
 pub struct SignedOutcomePredicateV1(SignedExportEnvelope<OutcomePredicateBodyV1>);
 
 impl SignedOutcomePredicateV1 {
-    pub fn sign(body: OutcomePredicateBodyV1, signer: &Keypair) -> Result<Self, OutcomeError> {
+    pub fn sign(body: OutcomePredicateBodyV1, signer: &RoleSigner) -> Result<Self, OutcomeError> {
         body.validate()?;
         SignedExportEnvelope::sign(body, signer)
             .map(Self)
@@ -187,7 +187,7 @@ pub struct OutcomePredicateVerificationV1<'a> {
 pub struct VerifiedOutcomePredicateV1 {
     signed: SignedOutcomePredicateV1,
     body_digest: String,
-    envelope_digest: String,
+    body_ref: SignedBodyRef,
 }
 
 impl VerifiedOutcomePredicateV1 {
@@ -202,8 +202,8 @@ impl VerifiedOutcomePredicateV1 {
     }
 
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 }
 
@@ -212,19 +212,12 @@ pub fn verify_outcome_predicate(
     context: &OutcomePredicateVerificationV1<'_>,
 ) -> Result<VerifiedOutcomePredicateV1, OutcomeError> {
     let signed: SignedOutcomePredicateV1 = load_canonical_outcome_json(canonical_envelope)?;
+    let body_ref = context.trust.verify(&signed.0)?;
     signed.body().validate()?;
     if signed.body().provider_id != context.provider_id
         || signed.body().provider_id != context.trust.principal_id()
     {
         return Err(OutcomeError::BindingMismatch);
-    }
-    if signed.0.signer_key != *context.trust.key()
-        || !signed
-            .0
-            .verify_signature(&signed.0.signer_key)
-            .map_err(|error| OutcomeError::Canonicalization(error.to_string()))?
-    {
-        return Err(OutcomeError::AuthorityVerification);
     }
     validate_current_window(
         signed.body().issued_at_unix_ms,
@@ -234,7 +227,7 @@ pub fn verify_outcome_predicate(
     )?;
     Ok(VerifiedOutcomePredicateV1 {
         body_digest: domain_digest(PREDICATE_BODY_DIGEST_DOMAIN, signed.body())?,
-        envelope_digest: envelope_digest(&signed)?,
+        body_ref,
         signed,
     })
 }
@@ -269,7 +262,7 @@ pub struct VerifiedOutcomeEvaluationV1 {
     evaluation: OutcomeEvaluationV1,
     output_digest: String,
     predicate_id: String,
-    predicate_digest: String,
+    predicate_digest: SignedBodyRef,
     input_error: Option<SharedUntrustedJsonError>,
 }
 
@@ -307,8 +300,8 @@ impl VerifiedOutcomeEvaluationV1 {
     }
 
     #[must_use]
-    pub fn predicate_digest(&self) -> &str {
-        &self.predicate_digest
+    pub const fn predicate_digest(&self) -> SignedBodyRef {
+        self.predicate_digest
     }
 }
 
@@ -333,7 +326,7 @@ pub fn evaluate_outcome_predicate(
         input_error,
         output_digest: sha256_hex(output),
         predicate_id: predicate.body().predicate_id().to_owned(),
-        predicate_digest: predicate.envelope_digest().to_owned(),
+        predicate_digest: predicate.body_ref(),
     }
 }
 

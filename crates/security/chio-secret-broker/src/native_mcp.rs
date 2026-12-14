@@ -33,6 +33,7 @@ pub struct NativeBrokerMcpTool {
     command: String,
     args: Vec<String>,
     config: McpAdapterConfig,
+    authorization_digest: String,
     tool_name: String,
     registry: Arc<VerifiedManifestRegistry>,
     factory: Arc<dyn NativeMcpLaunchFactory>,
@@ -85,13 +86,14 @@ impl NativeBrokerMcpTool {
             server_id: manifest.server_id.clone(),
             server_name: manifest.name.clone(),
             server_version: manifest.version.clone(),
-            public_key: manifest.public_key.clone(),
+            signer: authorization.signer(),
         };
         let tool_name = tool.name.clone();
         Ok(Self {
             command,
             args,
             config,
+            authorization_digest: authorization.authorization_digest().to_owned(),
             tool_name,
             registry,
             factory,
@@ -111,6 +113,7 @@ impl NativeBrokerMcpTool {
             command: self.command.clone(),
             args: self.args.clone(),
             config: self.config.clone(),
+            authorization_digest: self.authorization_digest.clone(),
             tool_name: self.tool_name.clone(),
             registry: self.registry.clone(),
             factory: self.factory.clone(),
@@ -201,6 +204,7 @@ impl BrokerMcpToolConnection for NativeBrokerMcpTool {
         let command = self.command.clone();
         let args = self.args.clone();
         let config = self.config.clone();
+        let authorization_digest = self.authorization_digest.clone();
         let registry = self.registry.clone();
         let factory = self.factory.clone();
         let timeouts = self.timeouts;
@@ -211,6 +215,18 @@ impl BrokerMcpToolConnection for NativeBrokerMcpTool {
             let launch = factory
                 .prepare_broker_launch(&command, &args, &config.server_id, registry.clone(), stream)
                 .map_err(|_| refused_at("launch policy"))?;
+            // The factory may reload an equivalent registry, but cannot select
+            // a different signer, manifest body, or admission for this server.
+            let selected = launch
+                .manifest_registry()
+                .authorize_cage_manifest(launch.server_id())
+                .map_err(|_| refused_at("manifest authorization"))?;
+            if launch.server_id() != config.server_id
+                || selected.signer() != config.signer
+                || selected.authorization_digest() != authorization_digest
+            {
+                return Err(refused_at("manifest authorization"));
+            }
             // Matching peer credentials alone would also accept a fresh
             // connection to this daemon. Require the same open socket.
             launch

@@ -5,8 +5,8 @@ fn no_charge_mustprepay_dispatch(nested: bool, unsafe_financial_dispatch: bool) 
     grant.server_id = "durable-server".to_owned();
     grant.tool_name = "mutate".to_owned();
     grant.max_invocations = Some(1);
-    let (mut kernel, mut request, store, invocations) =
-        durable_admission_fixture_with_grants("no-charge-mustprepay-dispatch", vec![grant]);
+    let ((mut kernel, mut request, store, invocations), origin) =
+        durable_approval_fixture("no-charge-mustprepay-dispatch", vec![grant]);
     kernel.unsafe_ephemeral_financial_dispatch = false;
     if unsafe_financial_dispatch {
         kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
@@ -21,7 +21,8 @@ fn no_charge_mustprepay_dispatch(nested: bool, unsafe_financial_dispatch: bool) 
         100,
         "USD",
     );
-    bind_test_tool_approval(
+    assert_eq!(request.capability.subject, origin.subject.id());
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &request.capability,
         &request.arguments,
@@ -29,8 +30,8 @@ fn no_charge_mustprepay_dispatch(nested: bool, unsafe_financial_dispatch: bool) 
         &mut intent,
     );
     request.approval_token = Some(make_governed_approval_token(
-        &kernel.config.keypair,
-        &request.capability.subject,
+        &reviewer,
+        &origin.subject,
         &intent,
         &request.request_id,
     ));

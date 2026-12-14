@@ -1,11 +1,12 @@
+use super::SignedBodyRef;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::RoleSigner;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 
 use super::predicate::VerifiedOutcomePredicateV1;
 use super::{
-    domain_digest, domain_digest_without_field, envelope_digest, load_canonical_outcome_json,
+    domain_digest, domain_digest_without_field, load_canonical_outcome_json,
     validate_current_window, validate_digest, validate_money, validate_text, validate_time,
     validate_window, OutcomeError, OutcomeSignerTrustV1,
 };
@@ -30,9 +31,9 @@ pub enum OutcomeFailureModeV1 {
 pub struct OutcomePricingInputV1 {
     pub provider_id: String,
     pub predicate_id: String,
-    pub predicate_digest: String,
+    pub predicate_digest: SignedBodyRef,
     pub outcome_price: MonetaryAmount,
-    pub sla_digest: Option<String>,
+    pub sla_digest: Option<SignedBodyRef>,
     pub issued_at_unix_ms: u64,
     pub expires_at_unix_ms: u64,
 }
@@ -44,11 +45,11 @@ pub struct OutcomePricingBodyV1 {
     pricing_id: String,
     provider_id: String,
     predicate_id: String,
-    predicate_digest: String,
+    predicate_digest: SignedBodyRef,
     outcome_price: MonetaryAmount,
     failure_mode: OutcomeFailureModeV1,
     #[serde(skip_serializing_if = "Option::is_none")]
-    sla_digest: Option<String>,
+    sla_digest: Option<SignedBodyRef>,
     issued_at_unix_ms: u64,
     expires_at_unix_ms: u64,
 }
@@ -79,11 +80,7 @@ impl OutcomePricingBodyV1 {
         validate_digest("pricing_id", &self.pricing_id)?;
         validate_text("provider_id", &self.provider_id)?;
         validate_digest("predicate_id", &self.predicate_id)?;
-        validate_digest("predicate_digest", &self.predicate_digest)?;
         validate_money(&self.outcome_price, false)?;
-        if let Some(digest) = &self.sla_digest {
-            validate_digest("sla_digest", digest)?;
-        }
         validate_window(self.issued_at_unix_ms, self.expires_at_unix_ms)?;
         if self.failure_mode != OutcomeFailureModeV1::ZeroCharge
             || self.pricing_id != self.derived_id()?
@@ -113,8 +110,8 @@ impl OutcomePricingBodyV1 {
     }
 
     #[must_use]
-    pub fn predicate_digest(&self) -> &str {
-        &self.predicate_digest
+    pub const fn predicate_digest(&self) -> SignedBodyRef {
+        self.predicate_digest
     }
 
     #[must_use]
@@ -123,8 +120,8 @@ impl OutcomePricingBodyV1 {
     }
 
     #[must_use]
-    pub fn sla_digest(&self) -> Option<&str> {
-        self.sla_digest.as_deref()
+    pub const fn sla_digest(&self) -> Option<SignedBodyRef> {
+        self.sla_digest
     }
 
     #[must_use]
@@ -138,7 +135,7 @@ impl OutcomePricingBodyV1 {
 pub struct SignedOutcomePricingV1(SignedExportEnvelope<OutcomePricingBodyV1>);
 
 impl SignedOutcomePricingV1 {
-    pub fn sign(body: OutcomePricingBodyV1, signer: &Keypair) -> Result<Self, OutcomeError> {
+    pub fn sign(body: OutcomePricingBodyV1, signer: &RoleSigner) -> Result<Self, OutcomeError> {
         body.validate()?;
         SignedExportEnvelope::sign(body, signer)
             .map(Self)
@@ -155,7 +152,7 @@ impl SignedOutcomePricingV1 {
 pub struct VerifiedOutcomePricingV1 {
     signed: SignedOutcomePricingV1,
     body_digest: String,
-    envelope_digest: String,
+    body_ref: SignedBodyRef,
 }
 
 impl VerifiedOutcomePricingV1 {
@@ -170,8 +167,8 @@ impl VerifiedOutcomePricingV1 {
     }
 
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 }
 
@@ -187,10 +184,11 @@ pub fn verify_outcome_pricing(
     context: &OutcomePricingVerificationV1<'_>,
 ) -> Result<VerifiedOutcomePricingV1, OutcomeError> {
     let signed: SignedOutcomePricingV1 = load_canonical_outcome_json(canonical_envelope)?;
+    let body_ref = context.trust.verify(&signed.0)?;
     signed.body().validate()?;
     if signed.body().predicate_id() != context.predicate.body().predicate_id()
-        || signed.body().predicate_digest() != context.predicate.envelope_digest()
-        || signed.body().sla_digest() != context.sla.map(VerifiedOutcomeSlaV1::envelope_digest)
+        || signed.body().predicate_digest() != context.predicate.body_ref()
+        || signed.body().sla_digest() != context.sla.map(VerifiedOutcomeSlaV1::body_ref)
         || signed.body().provider_id() != context.predicate.body().provider_id()
         || context
             .sla
@@ -198,8 +196,7 @@ pub fn verify_outcome_pricing(
     {
         return Err(OutcomeError::BindingMismatch);
     }
-    verify_provider_envelope(
-        &signed.0,
+    validate_provider_window(
         signed.body().provider_id(),
         signed.body().issued_at_unix_ms,
         signed.body().expires_at_unix_ms,
@@ -208,7 +205,7 @@ pub fn verify_outcome_pricing(
     )?;
     Ok(VerifiedOutcomePricingV1 {
         body_digest: domain_digest(PRICING_BODY_DIGEST_DOMAIN, signed.body())?,
-        envelope_digest: envelope_digest(&signed)?,
+        body_ref,
         signed,
     })
 }
@@ -329,7 +326,7 @@ impl OutcomeSlaBodyV1 {
 pub struct SignedOutcomeSlaV1(SignedExportEnvelope<OutcomeSlaBodyV1>);
 
 impl SignedOutcomeSlaV1 {
-    pub fn sign(body: OutcomeSlaBodyV1, signer: &Keypair) -> Result<Self, OutcomeError> {
+    pub fn sign(body: OutcomeSlaBodyV1, signer: &RoleSigner) -> Result<Self, OutcomeError> {
         body.validate()?;
         SignedExportEnvelope::sign(body, signer)
             .map(Self)
@@ -346,7 +343,7 @@ impl SignedOutcomeSlaV1 {
 pub struct VerifiedOutcomeSlaV1 {
     signed: SignedOutcomeSlaV1,
     body_digest: String,
-    envelope_digest: String,
+    body_ref: SignedBodyRef,
 }
 
 impl VerifiedOutcomeSlaV1 {
@@ -361,8 +358,8 @@ impl VerifiedOutcomeSlaV1 {
     }
 
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 }
 
@@ -372,9 +369,9 @@ pub fn verify_outcome_sla(
     trusted_now_unix_ms: u64,
 ) -> Result<VerifiedOutcomeSlaV1, OutcomeError> {
     let signed: SignedOutcomeSlaV1 = load_canonical_outcome_json(canonical_envelope)?;
+    let body_ref = trust.verify(&signed.0)?;
     signed.body().validate()?;
-    verify_provider_envelope(
-        &signed.0,
+    validate_provider_window(
         signed.body().provider_id(),
         signed.body().effective_at_unix_ms,
         signed.body().expires_at_unix_ms,
@@ -383,7 +380,7 @@ pub fn verify_outcome_sla(
     )?;
     Ok(VerifiedOutcomeSlaV1 {
         body_digest: domain_digest(SLA_BODY_DIGEST_DOMAIN, signed.body())?,
-        envelope_digest: envelope_digest(&signed)?,
+        body_ref,
         signed,
     })
 }
@@ -405,11 +402,11 @@ pub struct OutcomeEligibilityInputV1 {
     pub listing_digest: String,
     pub provider_binding_digest: String,
     pub pricing_id: String,
-    pub pricing_digest: String,
+    pub pricing_digest: SignedBodyRef,
     pub predicate_id: String,
-    pub predicate_digest: String,
+    pub predicate_digest: SignedBodyRef,
     pub quote_digest: String,
-    pub sla_digest: Option<String>,
+    pub sla_digest: Option<SignedBodyRef>,
     pub outcome_price: MonetaryAmount,
     pub request_extension_digest: String,
     pub pre_action_authority_digest: String,
@@ -440,12 +437,12 @@ pub struct OutcomeEligibilityBodyV1 {
     listing_digest: String,
     provider_binding_digest: String,
     pricing_id: String,
-    pricing_digest: String,
+    pricing_digest: SignedBodyRef,
     predicate_id: String,
-    predicate_digest: String,
+    predicate_digest: SignedBodyRef,
     quote_digest: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    sla_digest: Option<String>,
+    sla_digest: Option<SignedBodyRef>,
     outcome_price: MonetaryAmount,
     settlement_mode: OutcomeSettlementModeV1,
     request_extension_digest: String,
@@ -514,9 +511,7 @@ impl OutcomeEligibilityBodyV1 {
             ("listing_digest", &self.listing_digest),
             ("provider_binding_digest", &self.provider_binding_digest),
             ("pricing_id", &self.pricing_id),
-            ("pricing_digest", &self.pricing_digest),
             ("predicate_id", &self.predicate_id),
-            ("predicate_digest", &self.predicate_digest),
             ("quote_digest", &self.quote_digest),
             ("request_extension_digest", &self.request_extension_digest),
             (
@@ -543,9 +538,6 @@ impl OutcomeEligibilityBodyV1 {
             ("kernel_authority_id", &self.kernel_authority_id),
         ] {
             validate_text(field, value)?;
-        }
-        if let Some(digest) = &self.sla_digest {
-            validate_digest("sla_digest", digest)?;
         }
         validate_money(&self.outcome_price, false)?;
         validate_time(
@@ -614,8 +606,8 @@ impl OutcomeEligibilityBodyV1 {
     }
 
     #[must_use]
-    pub fn pricing_digest(&self) -> &str {
-        &self.pricing_digest
+    pub const fn pricing_digest(&self) -> SignedBodyRef {
+        self.pricing_digest
     }
 
     #[must_use]
@@ -624,8 +616,8 @@ impl OutcomeEligibilityBodyV1 {
     }
 
     #[must_use]
-    pub fn predicate_digest(&self) -> &str {
-        &self.predicate_digest
+    pub const fn predicate_digest(&self) -> SignedBodyRef {
+        self.predicate_digest
     }
 
     #[must_use]
@@ -634,8 +626,8 @@ impl OutcomeEligibilityBodyV1 {
     }
 
     #[must_use]
-    pub fn sla_digest(&self) -> Option<&str> {
-        self.sla_digest.as_deref()
+    pub const fn sla_digest(&self) -> Option<SignedBodyRef> {
+        self.sla_digest
     }
 
     #[must_use]
@@ -684,7 +676,7 @@ impl OutcomeEligibilityBodyV1 {
 pub struct SignedOutcomeEligibilityV1(SignedExportEnvelope<OutcomeEligibilityBodyV1>);
 
 impl SignedOutcomeEligibilityV1 {
-    pub fn sign(body: OutcomeEligibilityBodyV1, signer: &Keypair) -> Result<Self, OutcomeError> {
+    pub fn sign(body: OutcomeEligibilityBodyV1, signer: &RoleSigner) -> Result<Self, OutcomeError> {
         body.validate()?;
         SignedExportEnvelope::sign(body, signer)
             .map(Self)
@@ -706,7 +698,7 @@ pub struct OutcomeEligibilityAuthenticationV1<'a> {
 #[derive(Debug, Clone)]
 pub struct AuthenticatedOutcomeEligibilityV1 {
     signed: SignedOutcomeEligibilityV1,
-    envelope_digest: String,
+    body_ref: SignedBodyRef,
 }
 
 impl AuthenticatedOutcomeEligibilityV1 {
@@ -716,8 +708,8 @@ impl AuthenticatedOutcomeEligibilityV1 {
     }
 
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 }
 
@@ -735,6 +727,7 @@ pub(super) fn authenticate_outcome_eligibility_at(
     authenticated_at_unix_ms: u64,
 ) -> Result<AuthenticatedOutcomeEligibilityV1, OutcomeError> {
     let signed: SignedOutcomeEligibilityV1 = load_canonical_outcome_json(canonical_envelope)?;
+    let body_ref = context.trust.verify(&signed.0)?;
     signed.body().validate()?;
     validate_time(
         "referenced_artifacts_valid_until_unix_ms",
@@ -748,46 +741,24 @@ pub(super) fn authenticate_outcome_eligibility_at(
     {
         return Err(OutcomeError::BindingMismatch);
     }
-    if signed.0.signer_key != *context.trust.key()
-        || !signed
-            .0
-            .verify_signature(&signed.0.signer_key)
-            .map_err(|error| OutcomeError::Canonicalization(error.to_string()))?
-    {
-        return Err(OutcomeError::AuthorityVerification);
-    }
     validate_current_window(
         signed.body().issued_at_unix_ms,
         signed.body().expires_at_unix_ms,
         context.trust.max_lifetime_ms(),
         authenticated_at_unix_ms,
     )?;
-    Ok(AuthenticatedOutcomeEligibilityV1 {
-        envelope_digest: envelope_digest(&signed)?,
-        signed,
-    })
+    Ok(AuthenticatedOutcomeEligibilityV1 { body_ref, signed })
 }
 
-fn verify_provider_envelope<T>(
-    envelope: &SignedExportEnvelope<T>,
+fn validate_provider_window(
     provider_id: &str,
     issued_at_unix_ms: u64,
     expires_at_unix_ms: u64,
     trust: &OutcomeSignerTrustV1,
     trusted_now_unix_ms: u64,
-) -> Result<(), OutcomeError>
-where
-    T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
-{
+) -> Result<(), OutcomeError> {
     if provider_id != trust.principal_id() {
         return Err(OutcomeError::BindingMismatch);
-    }
-    if envelope.signer_key != *trust.key()
-        || !envelope
-            .verify_signature(&envelope.signer_key)
-            .map_err(|error| OutcomeError::Canonicalization(error.to_string()))?
-    {
-        return Err(OutcomeError::AuthorityVerification);
     }
     validate_current_window(
         issued_at_unix_ms,

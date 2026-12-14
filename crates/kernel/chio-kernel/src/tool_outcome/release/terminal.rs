@@ -1,15 +1,18 @@
 //! Closed terminal outcome/evaluation projection evidence.
 
 use super::*;
-use crate::admission_operation::VerifiedAdmissionReceipt;
-use crate::Keypair;
-use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::sha256_hex;
+use crate::admission_operation::{
+    AdmissionAuthorityUse, AdmissionCompensationStatus, OriginalAdmissionAuthority,
+    VerifiedAdmissionReceipt,
+};
+use chio_core::canonical::CanonicalBytes;
 use chio_core::economic_continuity::{EconomicContentV1, EconomicTerminalResultV1};
+use chio_core::receipt::receipt_body_ref;
+use chio_kernel_core::ReceiptSigner;
 use chio_settle::channel::{
-    verify_channel_terminal_outcome_commitment, ChannelTerminalOutcomeCommitmentBodyV1,
-    SignedChannelTerminalOutcomeCommitmentV1, VerifiedAdmittedChannelReservationV1,
-    CHANNEL_TERMINAL_OUTCOME_COMMITMENT_SCHEMA,
+    derive_channel_receipt_authority_digest, verify_channel_terminal_outcome_commitment,
+    ChannelTerminalOutcomeCommitmentBodyV1, SignedChannelTerminalOutcomeCommitmentV1,
+    VerifiedAdmittedChannelReservationV1, CHANNEL_TERMINAL_OUTCOME_COMMITMENT_SCHEMA,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -194,7 +197,8 @@ pub fn sign_channel_terminal_outcome_commitment_for_test(
     receipt: &VerifiedAdmissionReceipt,
     tool_outcome: &ToolOutcomeTerminalEvidenceV1,
     context: &AdmissionProjectionContext,
-    kernel_keypair: &Keypair,
+    signer: &ReceiptSigner<'_>,
+    original: &OriginalAdmissionAuthority,
 ) -> Result<SignedChannelTerminalOutcomeCommitmentV1, ToolOutcomeError> {
     sign_channel_terminal_outcome_commitment(
         operation,
@@ -202,7 +206,8 @@ pub fn sign_channel_terminal_outcome_commitment_for_test(
         receipt,
         tool_outcome,
         context,
-        kernel_keypair,
+        signer,
+        original,
     )
 }
 
@@ -212,20 +217,40 @@ pub(crate) fn sign_channel_terminal_outcome_commitment(
     receipt: &VerifiedAdmissionReceipt,
     tool_outcome: &ToolOutcomeTerminalEvidenceV1,
     context: &AdmissionProjectionContext,
-    kernel_keypair: &Keypair,
+    signer: &ReceiptSigner<'_>,
+    original: &OriginalAdmissionAuthority,
 ) -> Result<SignedChannelTerminalOutcomeCommitmentV1, ToolOutcomeError> {
     let mismatch = || ToolOutcomeError::Binding("channel_terminal_outcome_commitment");
+    original
+        .require_binding(operation.binding(), AdmissionAuthorityUse::Fresh)
+        .map_err(|_| mismatch())?;
+    let pinned = original.receipt_key();
+    if pinned.id() == original.dispatch_key().id() || receipt.receipt().signer != pinned.id() {
+        return Err(mismatch());
+    }
     tool_outcome.validate_against(operation, context)?;
     receipt
         .validate_against(
             operation,
             context,
-            AdmissionOperationState::Completed,
-            crate::admission_operation::AdmissionCompensationStatus::NotCompensated,
+            (
+                AdmissionOperationState::Completed,
+                AdmissionCompensationStatus::NotCompensated,
+            ),
             Some((tool_outcome.outcome_id(), tool_outcome.outcome_version())),
+            original,
+            AdmissionAuthorityUse::Fresh,
         )
         .map_err(|_| mismatch())?;
-    if reservation.artifact().body.operation_id != operation.binding().operation_id().as_str() {
+    let reservation_digest = reservation.artifact().digest().map_err(|_| mismatch())?;
+    if reservation.artifact().body.operation_id != operation.binding().operation_id().as_str()
+        || operation
+            .channel_reservation_digest()
+            .map(AdmissionDigest::as_str)
+            != Some(reservation_digest.as_str())
+        || reservation.artifact().body.receipt_authority_digest
+            != derive_channel_receipt_authority_digest(pinned).map_err(|_| mismatch())?
+    {
         return Err(mismatch());
     }
     let result = EconomicContentV1::Inline {
@@ -237,34 +262,39 @@ pub(crate) fn sign_channel_terminal_outcome_commitment(
         result_digest: result.digest().map_err(|_| mismatch())?,
         result,
     };
-    let receipt_digest = sha256_hex(
-        &canonical_json_bytes(receipt.receipt())
-            .map_err(|error| ToolOutcomeError::Canonical(error.to_string()))?,
-    );
+    let receipt_digest = receipt_body_ref(receipt.receipt())
+        .map_err(|error| ToolOutcomeError::Canonical(error.to_string()))?
+        .to_hex();
     let body = ChannelTerminalOutcomeCommitmentBodyV1 {
         schema: CHANNEL_TERMINAL_OUTCOME_COMMITMENT_SCHEMA.to_owned(),
         operation_id: reservation.artifact().body.operation_id.clone(),
         reservation_id: reservation.artifact().body.reservation_id.clone(),
-        reservation_digest: reservation.artifact().digest().map_err(|_| mismatch())?,
+        reservation_digest,
         receipt_id: receipt.receipt().id.clone(),
         receipt_digest,
         terminal_result,
         outcome_recorded_at_unix_ms: tool_outcome.outcome_recorded_at_unix_ms,
         terminalized_at_unix_ms: context.trusted_time_unix_ms,
     };
-    let kernel_signature = body.sign(kernel_keypair).map_err(|_| mismatch())?;
+    body.validate().map_err(|_| mismatch())?;
+    let canonical = CanonicalBytes::from_serializable(&body)
+        .map_err(|error| ToolOutcomeError::Canonical(error.to_string()))?;
+    if &signer.public_key().map_err(|_| mismatch())? != pinned {
+        return Err(mismatch());
+    }
+    let outcome = signer
+        .sign_channel_terminal_outcome_commitment(&canonical)
+        .map_err(|_| mismatch())?;
+    if &outcome.public_key != pinned {
+        return Err(mismatch());
+    }
     let signed = SignedChannelTerminalOutcomeCommitmentV1 {
         body,
-        kernel_key: kernel_keypair.public_key(),
-        kernel_signature,
+        kernel_key: outcome.public_key,
+        kernel_signature: outcome.signature,
     };
-    verify_channel_terminal_outcome_commitment(
-        &signed,
-        &kernel_keypair.public_key(),
-        reservation,
-        receipt.receipt(),
-    )
-    .map_err(|_| mismatch())?;
+    verify_channel_terminal_outcome_commitment(&signed, pinned, reservation, receipt.receipt())
+        .map_err(|_| mismatch())?;
     Ok(signed)
 }
 

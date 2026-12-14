@@ -1,23 +1,17 @@
-//! Workflow authority -- validates each step against declared scope and budget.
-//!
-//! The `WorkflowAuthority` manages the lifecycle of a skill execution:
-//! beginning, step validation, step recording, and finalization into a
-//! signed `WorkflowReceipt`.
+//! Local workflow execution, including scope checks, budget accounting and
+//! terminal outcomes. Finalization returns the trace without attesting to it.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::Keypair;
+use serde::Serialize;
 use tracing::debug;
 
 use crate::grant::SkillGrant;
 use crate::manifest::{SkillManifest, SkillStep};
-use crate::receipt::{
-    StepOutcome, StepRecord, WorkflowOutcome, WorkflowReceipt, WorkflowReceiptBody,
-    WORKFLOW_RECEIPT_SCHEMA,
-};
+use crate::receipt::{StepOutcome, StepRecord, WorkflowOutcome};
 
 /// Errors from the workflow authority.
 #[derive(Debug, thiserror::Error)]
@@ -64,10 +58,6 @@ pub enum WorkflowError {
     /// The workflow is in an invalid state for the requested operation.
     #[error("workflow is in invalid state: {0}")]
     InvalidState(String),
-
-    /// Receipt signing failed.
-    #[error("receipt signing failed: {0}")]
-    SigningFailed(String),
 }
 
 /// A workflow execution in progress.
@@ -75,7 +65,7 @@ pub enum WorkflowError {
 /// Created by `WorkflowAuthority::begin()` and consumed by `finalize()`.
 #[derive(Debug)]
 pub struct WorkflowExecution {
-    /// Unique execution ID (becomes the receipt ID).
+    /// Unique execution ID.
     pub id: String,
     /// Skill ID from the manifest.
     pub skill_id: String,
@@ -87,14 +77,17 @@ pub struct WorkflowExecution {
     pub session_id: Option<String>,
     /// Capability ID.
     pub capability_id: String,
-    /// Whether this execution reserved capacity from a limited grant.
-    limited_execution_reserved: bool,
+    /// Only begin can reserve capacity. The reservation moves with this execution.
+    reservation: Option<ExecutionReservation>,
     /// Unix timestamp when execution started.
     pub started_at: u64,
     /// Steps completed so far.
     pub step_records: Vec<StepRecord>,
-    /// Budget spent so far (in policy currency minor units).
+    /// Budget spent so far in policy currency minor units. On overflow this
+    /// saturates as a lower bound and the workflow stops without an exact total.
     pub budget_spent: u64,
+    /// Distinguish an unrepresentable sum from spending exactly u64::MAX.
+    budget_overflowed: bool,
     /// Budget limit from grant or manifest.
     pub budget_limit: Option<MonetaryAmount>,
     /// Time limit in seconds.
@@ -104,6 +97,39 @@ pub struct WorkflowExecution {
     /// Explicit terminal outcome for fail-closed aborts that do not map to
     /// completed step state.
     terminal_outcome: Option<WorkflowOutcome>,
+}
+
+/// Unauthenticated execution data for local reporting. Completion describes
+/// the recorded steps and does not certify that a vendor performed any work.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkflowExecutionResult {
+    pub id: String,
+    pub started_at: u64,
+    pub completed_at: u64,
+    pub skill_id: String,
+    pub skill_version: String,
+    pub agent_id: String,
+    pub session_id: Option<String>,
+    pub capability_id: String,
+    pub outcome: WorkflowOutcome,
+    pub steps: Vec<StepRecord>,
+    pub total_cost: Option<MonetaryAmount>,
+    pub duration_ms: u64,
+}
+
+impl WorkflowExecutionResult {
+    #[must_use]
+    pub fn successful_steps(&self) -> usize {
+        self.steps
+            .iter()
+            .filter(|s| s.outcome == StepOutcome::Success)
+            .count()
+    }
+
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.outcome == WorkflowOutcome::Completed
+    }
 }
 
 pub struct StepExecutionRecordInput {
@@ -120,6 +146,50 @@ struct LimitedExecutionCount {
     in_flight: u32,
 }
 
+type ExecutionCounts = Mutex<HashMap<String, LimitedExecutionCount>>;
+
+/// Non-cloneable and bound to the original authority and capability, even if
+/// the public trace metadata is changed before finalization.
+#[derive(Debug)]
+struct ExecutionReservation {
+    capability_id: String,
+    counts: Weak<ExecutionCounts>,
+}
+
+impl ExecutionReservation {
+    fn complete(
+        self,
+        authority: &WorkflowAuthority,
+        capability_id: &str,
+    ) -> Result<(), WorkflowError> {
+        let owner = self.counts.upgrade().ok_or_else(|| {
+            WorkflowError::InvalidState("original execution authority is unavailable".into())
+        })?;
+        let mut counts = owner
+            .lock()
+            .map_err(|_| WorkflowError::InvalidState("execution counters are poisoned".into()))?;
+        let count = counts
+            .get_mut(&self.capability_id)
+            .filter(|count| count.in_flight > 0)
+            .ok_or_else(|| WorkflowError::InvalidState("missing execution reservation".into()))?;
+
+        // Finalization consumes the execution even when its attribution fails.
+        // Never transfer an in-flight charge to a different counter.
+        count.completed = count.completed.checked_add(1).ok_or_else(|| {
+            WorkflowError::InvalidState("completed execution count overflow".into())
+        })?;
+        count.in_flight -= 1;
+        if self.capability_id != capability_id
+            || !Arc::ptr_eq(&owner, &authority.limited_execution_counts)
+        {
+            return Err(WorkflowError::InvalidState(
+                "execution reservation mismatch".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl WorkflowExecution {
     /// Return the number of completed steps.
     #[must_use]
@@ -132,12 +202,12 @@ impl WorkflowExecution {
 }
 
 /// Workflow authority that validates and manages skill executions.
+#[derive(Default)]
 pub struct WorkflowAuthority {
-    signing_key: Keypair,
     /// Number of workflow executions successfully started.
     execution_count: AtomicU32,
     /// Per-capability reservations for grants with an execution limit.
-    limited_execution_counts: Mutex<HashMap<String, LimitedExecutionCount>>,
+    limited_execution_counts: Arc<ExecutionCounts>,
     /// Monotonic counter incremented on every `begin()` call. Used to
     /// disambiguate execution ids when multiple `begin()` invocations land
     /// in the same wall-clock second on the same authority. Stored as an
@@ -146,14 +216,10 @@ pub struct WorkflowAuthority {
 }
 
 impl WorkflowAuthority {
-    /// Create a new workflow authority with the given signing key.
-    pub fn new(signing_key: Keypair) -> Self {
-        Self {
-            signing_key,
-            execution_count: AtomicU32::new(0),
-            limited_execution_counts: Mutex::new(HashMap::new()),
-            begin_counter: AtomicU64::new(0),
-        }
+    /// Create an authority with independent, process-local execution counters.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Begin a new workflow execution.
@@ -184,8 +250,7 @@ impl WorkflowAuthority {
             }
         }
 
-        let limited_execution_reserved =
-            self.reserve_execution(&capability_id, grant.max_executions)?;
+        let reservation = self.reserve_execution(&capability_id, grant.max_executions)?;
         self.execution_count.fetch_add(1, Ordering::AcqRel);
 
         let budget_limit = grant
@@ -205,9 +270,7 @@ impl WorkflowAuthority {
 
         // Mix a monotonic per-call counter and the agent id into the id so
         // that multiple `begin()` calls within the same wall-clock second
-        // on the same authority do not collide. Receipts are downstream-
-        // keyed off this id; collisions would let one execution shadow
-        // another. We use an atomic so `begin()` can keep `&self`, and
+        // on the same authority do not collide. Use an atomic counter and
         // increment per call (not per finalize) so back-to-back `begin()`
         // calls before any `finalize()` still produce distinct ids.
         let seq = self.begin_counter.fetch_add(1, Ordering::Relaxed);
@@ -219,10 +282,11 @@ impl WorkflowAuthority {
             agent_id,
             session_id,
             capability_id,
-            limited_execution_reserved,
+            reservation,
             started_at: now,
             step_records: Vec::new(),
             budget_spent: 0,
+            budget_overflowed: false,
             budget_limit,
             time_limit_secs,
             active: true,
@@ -239,7 +303,7 @@ impl WorkflowAuthority {
         step: &SkillStep,
         grant: &SkillGrant,
     ) -> Result<(), WorkflowError> {
-        if !execution.active {
+        if !execution.active || execution.budget_overflowed {
             return Err(WorkflowError::InvalidState(
                 "workflow is no longer active".to_string(),
             ));
@@ -273,7 +337,7 @@ impl WorkflowAuthority {
         step: &SkillStep,
         input: StepExecutionRecordInput,
     ) -> Result<(), WorkflowError> {
-        if !execution.active {
+        if !execution.active || execution.budget_overflowed {
             return Err(WorkflowError::InvalidState(
                 "workflow is no longer active".to_string(),
             ));
@@ -332,7 +396,13 @@ impl WorkflowAuthority {
 
         if budget_currency_mismatch.is_none() {
             if let Some(ref c) = input.cost {
-                execution.budget_spent = execution.budget_spent.saturating_add(c.units);
+                match execution.budget_spent.checked_add(c.units) {
+                    Some(total) => execution.budget_spent = total,
+                    None => {
+                        execution.budget_spent = u64::MAX;
+                        execution.budget_overflowed = true;
+                    }
+                }
             }
         }
 
@@ -384,8 +454,19 @@ impl WorkflowAuthority {
             });
         }
 
+        // The true sum exceeds every representable envelope. Keep the step in
+        // the audit trail, but never use the saturated counter as an exact cost.
+        if execution.budget_overflowed {
+            let reason = "cumulative workflow cost exceeds the supported range";
+            execution.active = false;
+            execution.terminal_outcome = Some(WorkflowOutcome::Denied {
+                reason: reason.into(),
+            });
+            return Err(WorkflowError::InvalidState(reason.into()));
+        }
+
         // Check budget envelope after recording so that finalize() includes
-        // the offending step in the receipt.
+        // the offending step in the trace.
         if let Some(ref limit) = execution.budget_limit {
             if execution.budget_spent > limit.units {
                 execution.active = false;
@@ -421,13 +502,15 @@ impl WorkflowAuthority {
         Ok(())
     }
 
-    /// Finalize a workflow execution and produce a signed receipt.
+    /// Consume an execution and return its local trace, including any failed steps.
     pub fn finalize(
         &self,
         mut execution: WorkflowExecution,
-    ) -> Result<WorkflowReceipt, WorkflowError> {
+    ) -> Result<WorkflowExecutionResult, WorkflowError> {
         execution.active = false;
-        let capability_id = execution.capability_id.clone();
+        if let Some(reservation) = execution.reservation.take() {
+            reservation.complete(self, &execution.capability_id)?;
+        }
 
         let completed_at = current_unix_secs();
         let duration_ms = completed_at
@@ -451,7 +534,7 @@ impl WorkflowAuthority {
 
         let outcome = determine_outcome(&execution);
 
-        let total_cost = if execution.budget_spent > 0 {
+        let total_cost = if !execution.budget_overflowed && execution.budget_spent > 0 {
             execution.budget_limit.as_ref().map(|limit| MonetaryAmount {
                 units: execution.budget_spent,
                 currency: limit.currency.clone(),
@@ -460,9 +543,8 @@ impl WorkflowAuthority {
             None
         };
 
-        let body = WorkflowReceiptBody {
-            id: execution.id.clone(),
-            schema: WORKFLOW_RECEIPT_SCHEMA.to_string(),
+        Ok(WorkflowExecutionResult {
+            id: execution.id,
             started_at: execution.started_at,
             completed_at,
             skill_id: execution.skill_id,
@@ -474,23 +556,7 @@ impl WorkflowAuthority {
             steps: execution.step_records,
             total_cost,
             duration_ms,
-            kernel_key: self.signing_key.public_key(),
-        };
-
-        let receipt = WorkflowReceipt::sign(body, &self.signing_key)
-            .map_err(|e| WorkflowError::SigningFailed(e.to_string()))?;
-
-        debug!(
-            receipt_id = %receipt.id,
-            skill_id = %receipt.skill_id,
-            "workflow receipt signed"
-        );
-
-        if execution.limited_execution_reserved {
-            self.complete_execution(&capability_id)?;
-        }
-
-        Ok(receipt)
+        })
     }
 
     /// Return the number of workflow executions successfully started.
@@ -503,9 +569,9 @@ impl WorkflowAuthority {
         &self,
         capability_id: &str,
         max_executions: Option<u32>,
-    ) -> Result<bool, WorkflowError> {
+    ) -> Result<Option<ExecutionReservation>, WorkflowError> {
         let Some(limit) = max_executions else {
-            return Ok(false);
+            return Ok(None);
         };
         let mut counts = self
             .limited_execution_counts
@@ -515,23 +581,11 @@ impl WorkflowAuthority {
         if count.completed.saturating_add(count.in_flight) >= limit {
             return Err(WorkflowError::ExecutionLimitReached { limit });
         }
-        count.in_flight = count.in_flight.saturating_add(1);
-        Ok(true)
-    }
-
-    fn complete_execution(&self, capability_id: &str) -> Result<(), WorkflowError> {
-        let mut counts = self
-            .limited_execution_counts
-            .lock()
-            .map_err(|_| WorkflowError::InvalidState("execution counters are poisoned".into()))?;
-        let Some(count) = counts.get_mut(capability_id) else {
-            return Ok(());
-        };
-        if count.in_flight > 0 {
-            count.in_flight = count.in_flight.saturating_sub(1);
-        }
-        count.completed = count.completed.saturating_add(1);
-        Ok(())
+        count.in_flight += 1;
+        Ok(Some(ExecutionReservation {
+            capability_id: capability_id.to_owned(),
+            counts: Arc::downgrade(&self.limited_execution_counts),
+        }))
     }
 }
 
@@ -660,7 +714,7 @@ mod tests {
     fn successful_workflow_execution() {
         let manifest = make_manifest();
         let grant = make_grant();
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let mut execution = authority
             .begin(
@@ -714,11 +768,336 @@ mod tests {
             )
             .unwrap();
 
-        let receipt = authority.finalize(execution).unwrap();
-        assert!(receipt.is_complete());
-        assert_eq!(receipt.successful_steps(), 2);
-        assert!(receipt.verify_integrity_embedded_key().unwrap());
+        let result = authority.finalize(execution).unwrap();
+        assert!(result.is_complete());
+        assert_eq!(result.successful_steps(), 2);
+        assert_eq!(result.skill_id, manifest.skill_id);
+        assert_eq!(result.skill_version, manifest.version);
+        assert_eq!(result.agent_id, "agent-1");
+        assert_eq!(result.session_id.as_deref(), Some("sess-1"));
+        assert_eq!(result.capability_id, "cap-1");
+        assert_eq!(result.steps.len(), 2);
+        assert_eq!(result.steps[0].tool_receipt_id.as_deref(), Some("rcpt-0"));
+        assert_eq!(result.steps[1].tool_receipt_id.as_deref(), Some("rcpt-1"));
+        assert_eq!(result.steps[0].duration_ms, 100);
+        assert_eq!(result.steps[1].duration_ms, 200);
+        let total = result.total_cost.unwrap();
+        assert_eq!(total.units, 150);
+        assert_eq!(total.currency, "USD");
         assert_eq!(authority.execution_count(), 1);
+    }
+
+    #[test]
+    fn local_execution_result_cannot_decode_as_a_signed_receipt_or_body() {
+        let authority = WorkflowAuthority::new();
+        let manifest = make_manifest();
+        let grant = make_grant();
+        let mut execution = authority
+            .begin(&manifest, &grant, "agent".into(), "cap".into(), None)
+            .unwrap();
+        let id = execution.id.clone();
+        let started_at = execution.started_at;
+        for step in &manifest.steps {
+            authority.validate_step(&execution, step, &grant).unwrap();
+            authority
+                .record_step(
+                    &mut execution,
+                    step,
+                    StepExecutionRecordInput {
+                        outcome: StepOutcome::Success,
+                        duration_ms: 100,
+                        cost: None,
+                        tool_receipt_id: None,
+                        output_hash: Some("ab".repeat(32)),
+                    },
+                )
+                .unwrap();
+        }
+        let trace = authority.finalize(execution).unwrap();
+        assert!(trace.is_complete());
+        assert_eq!(trace.id, id);
+        assert_eq!(trace.started_at, started_at);
+        assert_eq!(
+            trace.duration_ms,
+            trace.completed_at.saturating_sub(started_at) * 1000
+        );
+        assert_eq!(trace.steps.len(), manifest.steps.len());
+        assert_eq!(trace.steps[0].output_hash, Some("ab".repeat(32)));
+        let value = serde_json::to_value(trace).unwrap();
+        for key in ["kernel_key", "schema", "signature", "vendor_signatures"] {
+            assert!(value.get(key).is_none());
+        }
+        assert!(serde_json::from_value::<crate::WorkflowReceiptBody>(value.clone()).is_err());
+        assert!(serde_json::from_value::<crate::WorkflowReceipt>(value).is_err());
+    }
+
+    fn counts(authority: &WorkflowAuthority, capability_id: &str) -> (u32, u32) {
+        let ledger = authority.limited_execution_counts.lock().unwrap();
+        let count = ledger.get(capability_id).unwrap();
+        (count.completed, count.in_flight)
+    }
+
+    fn check_cost_boundary(
+        first: u64,
+        second: u64,
+        limit: Option<u64>,
+        second_outcome: StepOutcome,
+        expected_total: Option<u64>,
+    ) {
+        let usd = |units| MonetaryAmount {
+            units,
+            currency: "USD".into(),
+        };
+        let input = |units, outcome| StepExecutionRecordInput {
+            outcome,
+            duration_ms: 1,
+            cost: Some(usd(units)),
+            tool_receipt_id: None,
+            output_hash: None,
+        };
+        let authority = WorkflowAuthority::new();
+        let mut manifest = make_manifest();
+        if expected_total.is_none() {
+            // Give the execution an authorized next step that overflow must prevent.
+            let mut next = manifest.steps[0].clone();
+            next.index = 2;
+            manifest.steps.push(next);
+        }
+        let mut grant = make_grant();
+        grant.max_executions = Some(1);
+        grant.budget_envelope = limit.map(usd);
+        let begin = || authority.begin(&manifest, &grant, "agent".into(), "cap".into(), None);
+        let mut execution = begin().unwrap();
+        assert_eq!(counts(&authority, "cap"), (0, 1));
+        assert_eq!(execution.budget_limit, limit.map(usd));
+        let steps = &manifest.steps;
+        authority
+            .validate_step(&execution, &steps[0], &grant)
+            .unwrap();
+        authority
+            .record_step(
+                &mut execution,
+                &steps[0],
+                input(first, StepOutcome::Success),
+            )
+            .unwrap();
+        assert_eq!(execution.budget_spent, first);
+        authority
+            .validate_step(&execution, &steps[1], &grant)
+            .unwrap();
+        let recorded = authority.record_step(
+            &mut execution,
+            &steps[1],
+            input(second, second_outcome.clone()),
+        );
+        if expected_total.is_some() {
+            recorded.unwrap();
+        } else {
+            assert!(
+                recorded.is_err(),
+                "accepted overflowing cost {first} + {second}"
+            );
+            assert!(!execution.active);
+            assert!(matches!(
+                authority.validate_step(&execution, &steps[2], &grant),
+                Err(WorkflowError::InvalidState(_))
+            ));
+            assert!(matches!(
+                authority.record_step(&mut execution, &steps[2], input(0, StepOutcome::Success)),
+                Err(WorkflowError::InvalidState(_))
+            ));
+        }
+        assert_eq!(counts(&authority, "cap"), (0, 1));
+        let result = authority.finalize(execution).unwrap();
+        assert_eq!(result.steps.len(), 2);
+        assert_eq!(result.steps[0].step_index, 0);
+        assert_eq!(result.steps[0].outcome, StepOutcome::Success);
+        assert_eq!(result.steps[0].cost, Some(usd(first)));
+        assert_eq!(result.steps[1].step_index, 1);
+        assert_eq!(result.steps[1].outcome, second_outcome);
+        assert_eq!(result.steps[1].cost, Some(usd(second)));
+        assert_eq!(result.total_cost, expected_total.map(usd));
+        if expected_total.is_some() {
+            assert!(result.is_complete());
+        } else if second_outcome == StepOutcome::Failed {
+            assert!(matches!(
+                result.outcome,
+                WorkflowOutcome::StepFailed { step_index: 1, .. }
+            ));
+        } else {
+            assert!(matches!(result.outcome, WorkflowOutcome::Denied { .. }));
+        }
+        assert_eq!(counts(&authority, "cap"), (1, 0));
+        assert!(matches!(
+            begin(),
+            Err(WorkflowError::ExecutionLimitReached { limit: 1 })
+        ));
+        assert_eq!(counts(&authority, "cap"), (1, 0));
+    }
+
+    #[test]
+    fn cost_boundary_max_plus_zero_completes() {
+        check_cost_boundary(
+            u64::MAX,
+            0,
+            Some(u64::MAX),
+            StepOutcome::Success,
+            Some(u64::MAX),
+        );
+    }
+
+    #[test]
+    fn cost_boundary_max_plus_one_refuses() {
+        check_cost_boundary(u64::MAX, 1, Some(u64::MAX), StepOutcome::Success, None);
+    }
+
+    #[test]
+    fn cost_boundary_max_minus_one_plus_two_refuses() {
+        check_cost_boundary(u64::MAX - 1, 2, Some(u64::MAX), StepOutcome::Success, None);
+    }
+
+    #[test]
+    fn cost_boundary_overflow_without_envelope_refuses() {
+        check_cost_boundary(u64::MAX, 1, None, StepOutcome::Success, None);
+    }
+
+    #[test]
+    fn cost_boundary_overflow_preserves_failed_step_precedence() {
+        check_cost_boundary(u64::MAX, 1, Some(u64::MAX), StepOutcome::Failed, None);
+    }
+
+    #[test]
+    fn finalized_failed_and_denied_steps_each_consume_one_reservation() {
+        let authority = WorkflowAuthority::new();
+        let manifest = make_manifest();
+        let mut grant = make_grant();
+        grant.max_executions = Some(2);
+        let begin = || authority.begin(&manifest, &grant, "agent".into(), "cap".into(), None);
+        let first = begin().unwrap();
+        let second = begin().unwrap();
+        assert_eq!(counts(&authority, "cap"), (0, 2));
+        for (mut execution, outcome, expected) in [
+            (first, StepOutcome::Failed, (1, 1)),
+            (second, StepOutcome::Denied, (2, 0)),
+        ] {
+            let step = manifest.steps.first().unwrap();
+            authority.validate_step(&execution, step, &grant).unwrap();
+            authority
+                .record_step(
+                    &mut execution,
+                    step,
+                    StepExecutionRecordInput {
+                        outcome: outcome.clone(),
+                        duration_ms: 30,
+                        cost: None,
+                        tool_receipt_id: None,
+                        output_hash: None,
+                    },
+                )
+                .unwrap();
+            let result = authority.finalize(execution).unwrap();
+            assert!(matches!(
+                result.outcome,
+                WorkflowOutcome::StepFailed { step_index: 0, .. }
+            ));
+            assert_eq!(result.steps.len(), 1);
+            assert_eq!(result.steps[0].outcome, outcome);
+            assert_eq!(counts(&authority, "cap"), expected);
+            assert!(matches!(
+                begin(),
+                Err(WorkflowError::ExecutionLimitReached { limit: 2 })
+            ));
+        }
+    }
+
+    #[test]
+    fn finalized_budget_and_time_failures_consume_their_reservations() {
+        let authority = WorkflowAuthority::new();
+        let manifest = make_manifest();
+        let mut grant = make_grant();
+        grant.max_executions = Some(1);
+        let mut execution = authority
+            .begin(&manifest, &grant, "agent".into(), "budget".into(), None)
+            .unwrap();
+        let step = manifest.steps.first().unwrap();
+        authority.validate_step(&execution, step, &grant).unwrap();
+        let cost = MonetaryAmount {
+            units: 1001,
+            currency: "USD".into(),
+        };
+        let error = authority.record_step(
+            &mut execution,
+            step,
+            StepExecutionRecordInput {
+                outcome: StepOutcome::Success,
+                duration_ms: 15,
+                cost: Some(cost.clone()),
+                tool_receipt_id: None,
+                output_hash: None,
+            },
+        );
+        assert!(matches!(error, Err(WorkflowError::BudgetExceeded { .. })));
+        let trace = authority.finalize(execution).unwrap();
+        assert!(matches!(
+            trace.outcome,
+            WorkflowOutcome::BudgetExceeded {
+                spent_units: 1001,
+                ..
+            }
+        ));
+        assert_eq!(trace.steps[0].cost.as_ref().unwrap().units, cost.units);
+        assert_eq!(trace.total_cost.unwrap().units, cost.units);
+        assert_eq!(counts(&authority, "budget"), (1, 0));
+
+        grant.max_duration_secs = Some(1);
+        let mut execution = authority
+            .begin(&manifest, &grant, "agent".into(), "timeout".into(), None)
+            .unwrap();
+        execution.started_at = execution.started_at.saturating_sub(2);
+        let trace = authority.finalize(execution).unwrap();
+        assert!(matches!(
+            trace.outcome,
+            WorkflowOutcome::TimedOut { limit_secs: 1, .. }
+        ));
+        assert_eq!(counts(&authority, "timeout"), (1, 0));
+        for id in ["budget", "timeout"] {
+            assert!(matches!(
+                authority.begin(&manifest, &grant, "agent".into(), id.into(), None),
+                Err(WorkflowError::ExecutionLimitReached { limit: 1 })
+            ));
+        }
+    }
+
+    #[test]
+    fn limited_execution_cannot_consume_a_different_capability_or_authority_reservation() {
+        let authority = WorkflowAuthority::new();
+        let other = WorkflowAuthority::new();
+        let manifest = make_manifest();
+        let mut grant = make_grant();
+        grant.max_executions = Some(1);
+        let begin = |owner: &WorkflowAuthority, id: &str| {
+            owner
+                .begin(&manifest, &grant, "agent".into(), id.into(), None)
+                .unwrap()
+        };
+        let mut edited = begin(&authority, "original");
+        let same_id = begin(&authority, "shared");
+        let independent = begin(&other, "shared");
+        edited.capability_id = "shared".into();
+        assert!(matches!(
+            authority.finalize(edited),
+            Err(WorkflowError::InvalidState(_))
+        ));
+        assert_eq!(counts(&authority, "original"), (1, 0));
+        assert_eq!(counts(&authority, "shared"), (0, 1));
+        assert!(matches!(
+            other.finalize(same_id),
+            Err(WorkflowError::InvalidState(_))
+        ));
+        assert_eq!(counts(&authority, "shared"), (1, 0));
+        assert_eq!(counts(&other, "shared"), (0, 1));
+        other.finalize(independent).unwrap();
+        assert_eq!(counts(&other, "shared"), (1, 0));
     }
 
     #[test]
@@ -727,7 +1106,7 @@ mod tests {
         let mut grant = make_grant();
         grant.skill_id = "wrong-skill".to_string();
 
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
         let result = authority.begin(
             &manifest,
             &grant,
@@ -751,7 +1130,7 @@ mod tests {
             // Missing llm-srv:summarize
         );
 
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
         let result = authority.begin(
             &manifest,
             &grant,
@@ -774,7 +1153,7 @@ mod tests {
             currency: "USD".to_string(),
         });
 
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
         let mut execution = authority
             .begin(
                 &manifest,
@@ -838,7 +1217,7 @@ mod tests {
             currency: "USD".to_string(),
         });
 
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
         let mut execution = authority
             .begin(
                 &manifest,
@@ -875,9 +1254,9 @@ mod tests {
         assert_eq!(execution.step_records.len(), 1);
         assert!(!execution.active);
 
-        let receipt = authority.finalize(execution).unwrap();
+        let result = authority.finalize(execution).unwrap();
         assert!(matches!(
-            receipt.outcome,
+            result.outcome,
             WorkflowOutcome::BudgetExceeded {
                 limit_units: 25,
                 spent_units: 50,
@@ -890,7 +1269,7 @@ mod tests {
     fn mismatched_budget_currency_fails_without_spending_units() {
         let manifest = make_manifest();
         let grant = make_grant();
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
         let mut execution = authority
             .begin(
                 &manifest,
@@ -935,10 +1314,10 @@ mod tests {
         );
         assert!(!execution.active);
 
-        let receipt = authority.finalize(execution).unwrap();
-        assert!(matches!(receipt.outcome, WorkflowOutcome::Denied { .. }));
-        assert_eq!(receipt.steps.len(), 1);
-        assert!(receipt.total_cost.is_none());
+        let result = authority.finalize(execution).unwrap();
+        assert!(matches!(result.outcome, WorkflowOutcome::Denied { .. }));
+        assert_eq!(result.steps.len(), 1);
+        assert!(result.total_cost.is_none());
     }
 
     #[test]
@@ -946,7 +1325,7 @@ mod tests {
         let manifest = make_manifest();
         let mut grant = make_grant();
         grant.max_duration_secs = Some(1);
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
         let mut execution = authority
             .begin(
                 &manifest,
@@ -978,19 +1357,19 @@ mod tests {
         assert_eq!(execution.step_records[0].step_index, 0);
         assert!(!execution.active);
 
-        let receipt = authority.finalize(execution).unwrap();
+        let result = authority.finalize(execution).unwrap();
         assert!(matches!(
-            receipt.outcome,
+            result.outcome,
             WorkflowOutcome::TimedOut { limit_secs: 1, .. }
         ));
-        assert_eq!(receipt.steps.len(), 1);
+        assert_eq!(result.steps.len(), 1);
     }
 
     #[test]
     fn step_order_enforcement() {
         let manifest = make_manifest();
         let grant = make_grant();
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let execution = authority
             .begin(
@@ -1011,7 +1390,7 @@ mod tests {
     fn step_failure_deactivates_workflow() {
         let manifest = make_manifest();
         let grant = make_grant();
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let mut execution = authority
             .begin(
@@ -1051,7 +1430,7 @@ mod tests {
         let manifest = make_manifest();
         let mut grant = make_grant();
         grant.max_duration_secs = Some(1);
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let mut execution = authority
             .begin(
@@ -1079,14 +1458,14 @@ mod tests {
 
         execution.started_at = current_unix_secs().saturating_sub(2);
 
-        let receipt = authority.finalize(execution).unwrap();
+        let result = authority.finalize(execution).unwrap();
         assert!(matches!(
-            receipt.outcome,
+            result.outcome,
             WorkflowOutcome::StepFailed { step_index: 0, .. }
         ));
-        assert_eq!(receipt.steps.len(), 1);
+        assert_eq!(result.steps.len(), 1);
         assert_eq!(
-            receipt.steps[0].tool_receipt_id.as_deref(),
+            result.steps[0].tool_receipt_id.as_deref(),
             Some("tool-receipt-1")
         );
     }
@@ -1114,7 +1493,7 @@ mod tests {
             "1.0.0".to_string(),
             vec!["srv:tool".to_string()],
         );
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let mut execution = authority
             .begin(
@@ -1143,10 +1522,12 @@ mod tests {
             )
             .unwrap();
 
-        let receipt = authority.finalize(execution).unwrap();
-        assert!(receipt.is_complete());
-        assert_eq!(receipt.successful_steps(), 1);
-        assert!(receipt.verify_integrity_embedded_key().unwrap());
+        let result = authority.finalize(execution).unwrap();
+        assert!(result.is_complete());
+        assert_eq!(result.successful_steps(), 1);
+        assert_eq!(result.steps.len(), 1);
+        assert_eq!(result.steps[0].duration_ms, 50);
+        assert!(result.total_cost.is_none());
     }
 
     #[test]
@@ -1174,7 +1555,7 @@ mod tests {
         );
         grant.max_executions = Some(1);
 
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         // First execution should work
         let mut execution = authority
@@ -1228,7 +1609,7 @@ mod tests {
         );
         grant.max_executions = Some(1);
 
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let _execution = authority
             .begin(&manifest, &grant, "a".to_string(), "c".to_string(), None)
@@ -1266,7 +1647,7 @@ mod tests {
         );
         grant.max_executions = Some(2);
 
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let execution = authority
             .begin(
@@ -1359,7 +1740,7 @@ mod tests {
         );
         limited_grant.max_executions = Some(1);
 
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let unlimited_execution = authority
             .begin(
@@ -1406,7 +1787,7 @@ mod tests {
             currency: "USD".to_string(),
         });
 
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
         let mut execution = authority
             .begin(
                 &manifest,
@@ -1458,7 +1839,7 @@ mod tests {
     fn record_step_on_inactive_workflow_errors() {
         let manifest = make_manifest();
         let grant = make_grant();
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let mut execution = authority
             .begin(
@@ -1491,7 +1872,7 @@ mod tests {
     fn denied_step_deactivates_workflow() {
         let manifest = make_manifest();
         let grant = make_grant();
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let mut execution = authority
             .begin(
@@ -1522,10 +1903,10 @@ mod tests {
 
     #[test]
     fn execution_ids_do_not_collide_within_a_single_second() {
-        // Regression guard: `begin()` MUST use sub-second resolution so two calls in the same second produce distinct ids; second-resolution ids collide and produce shadowed receipts.
+        // The per-authority sequence distinguishes calls in the same second.
         let manifest = make_manifest();
         let grant = make_grant();
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let exec_a = authority
             .begin(
@@ -1536,8 +1917,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        // Finalize to bump the execution counter without invoking the
-        // sleep that would otherwise change `now`.
+        // Finalization between calls does not reset the per-begin sequence.
         let _ = authority.finalize(exec_a).unwrap();
 
         let exec_b = authority
@@ -1567,14 +1947,10 @@ mod tests {
 
     #[test]
     fn rapid_begin_calls_produce_distinct_ids_for_same_agent() {
-        // Two back-to-back `begin()` calls for the same agent within one
-        // second, with no intervening `finalize()`, must not collide: `now`
-        // and `execution_count` (incremented only in `finalize()`) are both
-        // unchanged across the pair. The atomic per-call counter ensures
-        // every `begin()` produces a fresh id regardless of finalize ordering.
+        // IDs must remain distinct without an intervening finalization.
         let manifest = make_manifest();
         let grant = make_grant();
-        let authority = WorkflowAuthority::new(Keypair::generate());
+        let authority = WorkflowAuthority::new();
 
         let exec_a = authority
             .begin(

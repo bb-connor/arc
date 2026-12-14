@@ -116,20 +116,6 @@ def test_calls_under_compound_test_cfg_are_not_production():
     assert not result({FILE: CLEAN, lib: ungated, module: "fn r() { k.sign_exempt(ExemptFormat::JwsSigningInput, b); }\n"})
 
 
-def test_kat_signer_without_gate_fails():
-    root = tree({"crates/core/chio-core-types/src/pq.rs": "    pub fn sign_bytes_with_seed(&self) {}\n"})
-    assert gate.check_gates(root)
-    root = tree({"crates/core/chio-core-types/src/pq.rs": '    #[cfg(any(test, feature = "pq-kat"))]\n    pub fn sign_bytes_with_seed(&self) {}\n'})
-    assert not gate.check_gates(root)
-
-
-def test_production_pq_kat_enable_fails():
-    root = tree({"crates/x/chio-x/Cargo.toml": '[dependencies]\nchio-core-types = { workspace = true, features = ["pq-kat"] }\n'})
-    assert gate.check_gates(root)
-    root = tree({"crates/x/chio-x/Cargo.toml": '[dev-dependencies]\nchio-core-types = { workspace = true, features = ["pq-kat"] }\n'})
-    assert not gate.check_gates(root)
-
-
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for test in tests:

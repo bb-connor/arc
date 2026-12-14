@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
 use chio_core::receipt::{body::ChioReceipt, lineage::ChildRequestReceipt};
 use chio_kernel::otel::{
     ATTR_CHIO_AGENT_ID, ATTR_CHIO_RECEIPT_ID, ATTR_CHIO_SERVER_ID, ATTR_GEN_AI_OPERATION_NAME,
@@ -10,7 +10,10 @@ use chio_kernel::otel::{
     ATTR_GEN_AI_USAGE_INPUT_TOKENS, ATTR_GEN_AI_USAGE_OUTPUT_TOKENS,
     GEN_AI_TOOL_CALL_OPERATION_NAME, GEN_AI_TOOL_CALL_SPAN_NAME,
 };
-use chio_kernel::receipt_store::{ReceiptStore, ReceiptStoreError};
+use chio_kernel::receipt_store::{
+    ReceiptStore, ReceiptStoreError, ReceiptTrustSource, TrustedKernelKeys,
+};
+use chio_otel_receipt_exporter::sink::TraceIngressVerifier;
 use chio_otel_receipt_exporter::{
     OtlpGrpcIngress, OtlpGrpcTraceExport, OtlpSpan, ReceiptStoreSink, ReceiptStoreSinkConfig,
     ReceiptStoreSinkSummary,
@@ -90,6 +93,7 @@ impl ReceiptStore for MemoryReceiptStore {
 pub struct DemoExport {
     pub summary: ReceiptStoreSinkSummary,
     pub receipts: Vec<ChioReceipt>,
+    pub verifier: TraceIngressVerifier,
 }
 
 pub struct LookupIndexes {
@@ -97,29 +101,44 @@ pub struct LookupIndexes {
     pub span_to_receipt: BTreeMap<String, String>,
 }
 
-pub fn export_demo_span() -> Result<DemoExport, Box<dyn Error>> {
+pub fn demo_trust(
+    ingress_pins: impl IntoIterator<Item = PublicKey>,
+) -> Result<(DisjointRoleKeys, ReceiptTrustSource), Box<dyn Error>> {
+    // Only the separate decision key is trusted for kernel decisions.
+    let decision_pin = Keypair::generate().public_key();
+    let enrolled = DisjointRoleKeys::from_pins(
+        ingress_pins
+            .into_iter()
+            .chain([decision_pin.clone()])
+            .map(|pin| (AuthorityRole::Receipt, pin)),
+    )?;
+    let decisions = ReceiptTrustSource::fixed(TrustedKernelKeys::new([decision_pin], &enrolled)?);
+    Ok((enrolled, decisions))
+}
+
+pub fn export_demo_span(
+    ingress_key: Arc<Keypair>,
+    ingress_pin: &PublicKey,
+    enrolled: &DisjointRoleKeys,
+    decisions: ReceiptTrustSource,
+) -> Result<DemoExport, Box<dyn Error>> {
+    let signer = RoleSigner::new(AuthorityRole::Receipt, ingress_key);
+    let mut config = ReceiptStoreSinkConfig::new(signer, ingress_pin.id(), enrolled, decisions)?;
+    config.policy_hash = POLICY_HASH.to_string();
+    config.default_capability_id = CAPABILITY_ID.to_string();
+    config.default_tool_server = TOOL_SERVER.to_string();
+    config.default_tool_name = TOOL_NAME.to_string();
+    config.tenant_id = Some(TENANT_ID.to_string());
+    let verifier = config.verifier();
     let store = Arc::new(MemoryReceiptStore::default());
-    let ingress = OtlpGrpcIngress::new(demo_sink(store.clone()));
+    let ingress = OtlpGrpcIngress::new(ReceiptStoreSink::new(store.clone(), config));
     let summary = ingress.export(&OtlpGrpcTraceExport::from_spans(vec![demo_span()]))?;
 
     Ok(DemoExport {
         summary,
         receipts: store.receipts()?,
+        verifier,
     })
-}
-
-fn demo_sink(store: Arc<MemoryReceiptStore>) -> ReceiptStoreSink {
-    ReceiptStoreSink::new(
-        store,
-        ReceiptStoreSinkConfig {
-            signing_keypair: Keypair::generate(),
-            policy_hash: POLICY_HASH.to_string(),
-            default_capability_id: CAPABILITY_ID.to_string(),
-            default_tool_server: TOOL_SERVER.to_string(),
-            default_tool_name: TOOL_NAME.to_string(),
-            tenant_id: Some(TENANT_ID.to_string()),
-        },
-    )
 }
 
 fn demo_span() -> OtlpSpan {
@@ -149,7 +168,11 @@ fn demo_span() -> OtlpSpan {
         .with_attribute("redaction_elapsed_micros", serde_json::json!(12450_u64))
 }
 
-pub fn build_lookup_indexes(receipt: &ChioReceipt) -> Result<LookupIndexes, Box<dyn Error>> {
+pub fn build_lookup_indexes(
+    receipt: &ChioReceipt,
+    verifier: &TraceIngressVerifier,
+) -> Result<LookupIndexes, Box<dyn Error>> {
+    verifier.verify(receipt)?;
     let metadata = receipt
         .metadata
         .as_ref()

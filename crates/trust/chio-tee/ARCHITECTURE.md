@@ -79,7 +79,6 @@ Run `cargo test -p chio-tee` and `cargo test -p chio-tee --doc`.
 Tests exercise CLI configuration, mode precedence, redaction determinism,
 fail-closed/paranoid behavior, encrypted persistence, and spool failures.
 Runner unit tests exercise observed verdicts, signed frames, bounded ingest,
-and enforce errors. FIPS smoke builds use `--features fips`; enabling that
-feature alone does not certify a deployed sidecar or hardware boundary.
+and enforce errors.
 
 [README](README.md) | [Receipt contract](../../../spec/PROTOCOL.md#6-receipt-contract)

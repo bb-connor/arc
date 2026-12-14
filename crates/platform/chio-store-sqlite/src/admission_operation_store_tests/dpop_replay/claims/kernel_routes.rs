@@ -127,22 +127,22 @@ impl Route {
             300,
         )?;
         let arguments = serde_json::json!({"record": id});
-        let proof = DpopProof::sign(
+        let proof = sign_dpop_proof(
             DpopProofBody {
                 schema: DPOP_SCHEMA.into(),
-                replay_authority: self.domain.clone(),
+                replay_authority: self.domain.proof_authority(),
                 capability_id: capability.id.clone(),
                 tool_server: "dpop-server".into(),
                 tool_name: "tool".into(),
                 action_hash: sha256_hex(&canonical_json_bytes(&arguments)?),
-                nonce: format!("nonce-{id}"),
+                nonce: format!("sqlite-dpop-proof-{id}"),
                 issued_at: now_ms() / 1000,
-                agent_key: self.agent.public_key(),
+                agent_key_id: self.agent.public_key().id(),
             },
-            &self.agent,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(self.agent.clone())),
         )?;
         Ok(serde_json::from_value(serde_json::json!({
-            "request_id": id, "capability": capability, "agent_id": self.agent.public_key().to_hex(),
+            "request_id": id, "capability": capability, "agent_id": self.agent.public_key().id().to_hex(),
             "server_id": "dpop-server", "tool_name": "tool", "arguments": arguments, "dpop_proof": proof,
         }))?)
     }
@@ -263,17 +263,29 @@ fn invalid_missing_and_retired_proofs_deny_before_any_claim_or_budget() -> Ancho
                 proof.body.nonce.push_str("-unsigned");
                 request.dpop_proof = Some(proof);
             }
+            "retired" => {
+                // Keep the malformed schema genuinely signed under the Subject wrapper.
+                proof.body.schema = "chio.dpop_proof.v2".into();
+                let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(route.agent.clone()));
+                let (signed, _) = chio_core::crypto::sign_wrapped_for_identity(
+                    &signer,
+                    &route.agent.public_key(),
+                    DPOP_SCHEMA,
+                    &proof.body,
+                )?;
+                proof.signature = signed.signature;
+                request.dpop_proof = Some(proof);
+            }
             _ => {
                 if invalid == "domain" {
-                    let mut value = serde_json::to_value(&route.domain)?;
-                    value["max_clock_skew_secs"] = 31.into();
-                    proof.body.replay_authority = serde_json::from_value(value)?;
-                } else if invalid == "expired" {
-                    proof.body.issued_at = now_ms() / 1000 - 62;
+                    proof.body.replay_authority.max_clock_skew_secs = 29;
                 } else {
-                    proof.body.schema = "chio.dpop_proof.v2".into();
+                    proof.body.issued_at = now_ms() / 1000 - 62;
                 }
-                request.dpop_proof = Some(DpopProof::sign(proof.body, &route.agent)?);
+                request.dpop_proof = Some(sign_dpop_proof(
+                    proof.body,
+                    &RoleSigner::new(AuthorityRole::Subject, Arc::new(route.agent.clone())),
+                )?);
             }
         }
         let response = route.kernel.evaluate_tool_call_blocking(&request)?;

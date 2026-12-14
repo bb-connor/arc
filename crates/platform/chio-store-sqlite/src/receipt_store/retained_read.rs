@@ -2,11 +2,12 @@
 #[path = "retained_projection.rs"]
 mod projection;
 use super::support::{
-    load_claim_tree_canonical_bytes_range, retention_watermark,
+    decode_indexed_chio_receipt, load_claim_tree_canonical_bytes_range, retention_watermark,
     trusted_retention_archive_for_connection_with_preflight,
     verify_latest_checkpoint_integrity_with_trusted_watermark,
 };
 use super::*;
+use chio_kernel::receipt_store::TrustedKernelKeys;
 
 /// Capabilities bound per query when a subject filter attributes archived
 /// rows that recorded no attribution through current lineage.
@@ -28,6 +29,7 @@ pub(crate) struct RetainedSnapshot<'a> {
     pub(crate) live: &'a Connection,
     pub(crate) archive: Option<&'a Connection>,
     pub(crate) watermark: u64,
+    pub(crate) trusted: &'a TrustedKernelKeys,
 }
 
 impl SqliteReceiptStore {
@@ -48,8 +50,9 @@ impl SqliteReceiptStore {
     where
         E: From<ReceiptStoreError> + From<rusqlite::Error>,
     {
+        let trusted = self.trusted_kernel_keys()?;
         let mut connection = self.connection()?;
-        with_retained_connection_snapshot(&mut connection, |_, _| Ok(()), read)
+        with_retained_connection_snapshot(&mut connection, |_, _| Ok(()), read, &trusted)
     }
 }
 
@@ -61,6 +64,7 @@ pub(crate) fn with_retained_connection_snapshot<T, E>(
     connection: &mut Connection,
     mut preflight: impl FnMut(&Connection, u64) -> Result<(), ReceiptStoreError>,
     read: impl FnOnce(&RetainedSnapshot<'_>) -> Result<T, E>,
+    trusted: &TrustedKernelKeys,
 ) -> Result<T, E>
 where
     E: From<ReceiptStoreError> + From<rusqlite::Error>,
@@ -68,16 +72,20 @@ where
     let transaction = connection.transaction()?;
     preflight(&transaction, i64::MAX.unsigned_abs())?;
     let watermark = retention_watermark(&transaction)?.unwrap_or(0);
-    let archive =
-        trusted_retention_archive_for_connection_with_preflight(&transaction, &mut preflight)?;
-    verify_latest_checkpoint_integrity_with_trusted_watermark(&transaction, watermark)?;
+    let archive = trusted_retention_archive_for_connection_with_preflight(
+        &transaction,
+        &mut preflight,
+        trusted,
+    )?;
+    verify_latest_checkpoint_integrity_with_trusted_watermark(&transaction, watermark, trusted)?;
     if let Some(archive) = &archive {
-        projection::validate(&transaction, archive, watermark)?;
+        projection::validate(&transaction, archive, watermark, trusted)?;
     }
     let result = read(&RetainedSnapshot {
         live: &transaction,
         archive: archive.as_ref(),
         watermark,
+        trusted,
     })?;
     transaction.commit()?;
     // Dropping the already authenticated archive releases its exact snapshot.
@@ -140,11 +148,13 @@ impl RetainedSnapshot<'_> {
                 &projected_json,
                 "retained child receipt lookup",
                 Some(sqlite_positive_u64(source_seq, "child receipt seq")?),
+                self.trusted,
             )?;
             let committed = decode_verified_child_receipt(
                 &committed_json,
                 "retained child claim commitment",
                 Some(sqlite_positive_u64(entry_seq, "child claim seq")?),
+                self.trusted,
             )?;
             if projected_id != receipt_id || receipt.id != receipt_id || committed.id != receipt_id
             {
@@ -180,7 +190,7 @@ impl RetainedSnapshot<'_> {
             };
             let row = connection
                 .query_row(
-                    "SELECT r.seq, r.raw_json FROM chio_tool_receipts r
+                    "SELECT r.seq, r.raw_json, r.receipt_id, r.kernel_key_id FROM chio_tool_receipts r
                  JOIN claim_receipt_log_entries e ON e.receipt_kind = 'tool_receipt'
                    AND e.source_seq = r.seq AND e.receipt_id = r.receipt_id
                  WHERE r.receipt_id = ?1 AND (?2 IS NULL OR r.tenant_id = ?2)
@@ -190,14 +200,24 @@ impl RetainedSnapshot<'_> {
                         tenant,
                         crate::integer::checked::<_, i64>(upper)?
                     ],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                        ))
+                    },
                 )
                 .optional()?;
-            if let Some((seq, raw_json)) = row {
-                let receipt = decode_verified_chio_receipt(
+            if let Some((seq, raw_json, stored_id, indexed_signer)) = row {
+                let receipt = decode_indexed_chio_receipt(
                     &raw_json,
                     "retained receipt lookup",
                     Some(sqlite_u64(seq, "receipt seq")?),
+                    &stored_id,
+                    &indexed_signer,
+                    self.trusted,
                 )?;
                 if receipt.id != receipt_id {
                     return Err(ReceiptStoreError::Conflict(
@@ -220,12 +240,18 @@ impl RetainedSnapshot<'_> {
         &self,
         query: &ReceiptQuery,
     ) -> Result<ReceiptQueryResult, ReceiptStoreError> {
-        let mut page = crate::receipt_query::query_receipts_on_connection(self.live, query, None)?;
+        let mut page = crate::receipt_query::query_receipts_on_connection(
+            self.live,
+            query,
+            None,
+            self.trusted,
+        )?;
         if let Some(archive) = self.archive {
             let archived = crate::receipt_query::query_receipts_on_connection(
                 archive,
                 query,
                 Some(self.watermark),
+                self.trusted,
             )?;
             page.total_count = page
                 .total_count
@@ -270,14 +296,17 @@ impl RetainedSnapshot<'_> {
             "SELECT DISTINCT r.capability_id FROM chio_tool_receipts r
              LEFT JOIN capability_lineage cl ON cl.capability_id = r.capability_id
              WHERE r.subject_key IS NULL AND cl.capability_id IS NULL
+               AND r.kernel_key_id IN (SELECT value FROM json_each(?2))
                AND EXISTS (SELECT 1 FROM claim_receipt_log_entries e
                    WHERE e.receipt_kind = 'tool_receipt' AND e.source_seq = r.seq
                      AND e.receipt_id = r.receipt_id AND e.entry_seq <= ?1)",
         )?;
-        let mut capabilities =
-            unrecorded.query([sqlite_i64(self.watermark, "retained watermark")?])?;
+        let mut capabilities = unrecorded.query(params![
+            sqlite_i64(self.watermark, "retained watermark")?,
+            self.trusted.id_json_array(),
+        ])?;
         let mut chunk: Vec<String> = Vec::new();
-        let mut candidates: Vec<(u64, String)> = Vec::new();
+        let mut candidates = Vec::new();
         let mut exhausted = false;
         while !exhausted {
             match capabilities.next()? {
@@ -307,34 +336,26 @@ impl RetainedSnapshot<'_> {
                 query,
                 self.watermark,
                 &bound,
+                self.trusted,
             )?;
             page.total_count = page.total_count.checked_add(count).ok_or_else(|| {
                 ReceiptStoreError::Conflict("retained receipt count overflow".into())
             })?;
             candidates.extend(rows);
-            candidates.sort_by_key(|(seq, _)| *seq);
+            candidates.sort_by_key(|row| row.seq);
             candidates.truncate(limit);
         }
         let mut seqs: Vec<u64> = page.receipts.iter().map(|row| row.seq).collect();
-        seqs.extend(candidates.iter().map(|(seq, _)| *seq));
+        seqs.extend(candidates.iter().map(|row| row.seq));
         seqs.sort_unstable();
         let last_kept = seqs.get(limit - 1).copied().unwrap_or(u64::MAX);
         let tenant = query.effective_read_scope()?.tenant;
-        for (seq, raw_json) in candidates {
-            if seq > last_kept {
+        for row in candidates {
+            if row.seq > last_kept {
                 continue;
             }
-            let receipt =
-                decode_verified_chio_receipt(&raw_json, "persisted tool receipt", Some(seq))?;
-            if tenant
-                .as_deref()
-                .is_some_and(|tenant| receipt.tenant_id.as_deref() != Some(tenant))
-            {
-                return Err(
-                    chio_kernel::receipt_query::ReceiptReadError::TenantProjectionMismatch.into(),
-                );
-            }
-            page.receipts.push(StoredToolReceipt { seq, receipt });
+            page.receipts
+                .push(row.verify(tenant.as_deref(), self.trusted)?);
         }
         Ok(())
     }
@@ -376,6 +397,7 @@ impl RetainedSnapshot<'_> {
                 archive,
                 start,
                 end.min(self.watermark),
+                self.trusted,
             )?);
         }
         if end > self.watermark {
@@ -383,6 +405,7 @@ impl RetainedSnapshot<'_> {
                 self.live,
                 start.max(self.watermark.saturating_add(1)),
                 end,
+                self.trusted,
             )?);
         }
         Ok(rows)

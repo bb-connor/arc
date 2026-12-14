@@ -1,4 +1,8 @@
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core_types::capability::attenuation::{delegate, DelegationParent};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, KeyId, KeySet, RoleSigner, Signer};
+use chio_core_types::delegation_receipt::ScopeAttenuation;
 
 static UNIQUE_RECEIPT_DB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -10,8 +14,17 @@ pub(super) fn make_keypair() -> Keypair {
 mod kernel_config;
 pub(super) use kernel_config::{make_config, make_kernel};
 
-pub(super) fn make_signed_receipt(kp: &Keypair, id: &str) -> ChioReceipt {
-    ChioReceipt::sign(
+/// Subjectless storage fixture. A caller testing authenticated admission
+/// must use the original host permit and evaluated output instead.
+pub(super) fn make_signed_receipt(snapshot: &KernelAuthoritySnapshot, id: &str) -> ChioReceipt {
+    let signer = snapshot
+        .authorities()
+        .freeze(AuthorityRole::Receipt)
+        .expect("installed Receipt slot")
+        .key_id();
+    let content = b"null".to_vec();
+    crate::kernel::signing_task::sign_one(
+        snapshot,
         ChioReceiptBody {
             id: id.to_string(),
             timestamp: 1_700_000_100,
@@ -27,16 +40,16 @@ pub(super) fn make_signed_receipt(kp: &Keypair, id: &str) -> ChioReceipt {
             tool_origin: chio_core::receipt::kinds::ToolOrigin::CallerExecuted,
             redaction_mode: chio_core::receipt::kinds::RedactionMode::None,
             actor_chain: Vec::new(),
-            content_hash: "0".repeat(64),
+            content_hash: sha256_hex(&content),
             policy_hash: "1".repeat(64),
             evidence: Vec::new(),
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer,
+            subject: None,
         },
-        kp,
+        content,
     )
     .expect("sign receipt")
 }
@@ -82,6 +95,8 @@ pub(super) fn make_scope(grants: Vec<ToolGrant>) -> ChioScope {
     }
 }
 
+/// Issuance captures its own Capability slot. Tests supply independent
+/// issuer and scope policy before verification, including deliberate gaps.
 pub(super) fn make_capability(
     kernel: &ChioKernel,
     subject_kp: &Keypair,
@@ -93,21 +108,27 @@ pub(super) fn make_capability(
         .unwrap()
 }
 
+/// A direct proof for the supplied policy scope. The external issuer is
+/// deliberately separate from the kernel whose trust policy is under test.
 pub(super) fn make_direct_attenuated_capability(
-    issuer: &Keypair,
-    subject: &PublicKey,
+    issuer: &RoleSigner,
+    subject: KeyId,
     scope: ChioScope,
-) -> CapabilityToken {
+) -> chio_core_types::Result<CapabilityToken> {
     let now = current_unix_timestamp();
-    let parent_hash = scope_hash(&scope).expect("hash parent scope");
-    let child_hash = scope_hash(&scope).expect("hash child scope");
-    let witness = compute_attenuation_witness(&scope, &scope).expect("compute attenuation witness");
+    if issuer.role() != AuthorityRole::Capability {
+        return Err(chio_core_types::Error::RoleRefusedSchema {
+            role: issuer.role(),
+        });
+    }
+    let scope_id = scope_hash(&scope)?;
+    let witness = compute_attenuation_witness(&scope, &scope)?;
     CapabilityToken::sign_attenuated(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: "cap-direct-attenuated".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.clone(),
+                issuer: issuer.public_key()?.id(),
+                subject,
                 scope,
                 issued_at: now.saturating_sub(60),
                 expires_at: now.saturating_add(300),
@@ -117,15 +138,14 @@ pub(super) fn make_direct_attenuated_capability(
             caveats: Vec::new(),
             scope_attenuations: Vec::new(),
             attenuation_proof: AttenuationProof {
-                parent_scope_hash: parent_hash,
-                child_scope_hash: child_hash,
+                parent_scope_hash: scope_id.clone(),
+                child_scope_hash: scope_id,
                 normalized_subset_proof: witness,
             },
             budget_share_bps: None,
         },
         issuer,
     )
-    .expect("sign attenuated capability")
 }
 
 pub(super) fn make_request(
@@ -279,138 +299,186 @@ pub(super) fn assert_content_addressed_receipt_id(id: &str) {
     );
 }
 
+/// Construct just the signed link for tests inspecting individual links.
+/// An authenticated child also needs the original signed parent and policy.
 pub(super) fn make_chain_bound_delegation_link(
     capability_id: &str,
-    delegator_kp: &Keypair,
-    delegatee: &PublicKey,
+    delegator: &RoleSigner,
+    delegatee: KeyId,
     authorized_scope: &ChioScope,
     timestamp: u64,
-) -> DelegationLink {
+) -> chio_core_types::Result<DelegationLink> {
+    if delegator.role() != AuthorityRole::Subject {
+        return Err(chio_core_types::Error::RoleRefusedSchema {
+            role: delegator.role(),
+        });
+    }
     DelegationLink::sign(
         DelegationLinkBody {
             capability_id: capability_id.to_string(),
-            delegator: delegator_kp.public_key(),
-            delegatee: delegatee.clone(),
+            delegator: delegator.public_key()?.id(),
+            delegatee,
             attenuations: vec![],
             timestamp,
-            scope_hash: Some(scope_hash(authorized_scope).unwrap()),
+            scope_hash: scope_hash(authorized_scope)?,
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        delegator_kp,
+        delegator,
     )
-    .unwrap()
+}
+
+fn local_capability_key(snapshot: &KernelAuthoritySnapshot) -> chio_core_types::Result<PublicKey> {
+    let issuer = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Capability)
+        .ok_or(chio_core_types::Error::SignerKeyMismatch)?;
+    snapshot
+        .current_capability_issuer(&issuer)
+        .ok_or(chio_core_types::Error::SignerKeyMismatch)
+}
+
+/// Install only the test's independently specified policy, before capturing
+/// the snapshot used for delegation. Never use a submitted token as policy.
+pub(super) fn set_capability_trust_root_for_scope(kernel: &ChioKernel, policy_scope: &ChioScope) {
+    let issuer = local_capability_key(&kernel.authority_snapshot()).expect("local Capability slot");
+    let _previous = kernel
+        .set_capability_trust_root(issuer, scope_hash(policy_scope).expect("policy scope hash"))
+        .expect("install test policy for the selected Capability issuer");
 }
 
 pub(super) fn make_chain_bound_capability(
-    kernel: &ChioKernel,
+    snapshot: &KernelAuthoritySnapshot,
     id: &str,
-    subject: PublicKey,
-    scope: ChioScope,
-    delegation_chain: Vec<DelegationLink>,
-    proof_parent_scope: &ChioScope,
+    parent: &CapabilityToken,
+    delegator: &RoleSigner,
+    delegatee: &PublicKey,
+    child_scope: ChioScope,
     budget_share_bps: Option<u16>,
-) -> CapabilityToken {
-    let proof = AttenuationProof {
-        parent_scope_hash: scope_hash(proof_parent_scope).unwrap(),
-        child_scope_hash: scope_hash(&scope).unwrap(),
-        normalized_subset_proof: compute_attenuation_witness(proof_parent_scope, &scope).unwrap(),
-    };
-    // Keep the delegated child strictly inside its parent's lifetime. The parent
-    // helpers issue a 300s window; capture the clock once and use a shorter child
-    // window so a sub-second tick between the parent's and child's timestamp reads
-    // cannot make the child outlive the parent, which validate_delegation_admission
-    // rejects before the scope checks these tests assert on.
-    let issued_at = current_unix_timestamp();
-    CapabilityToken::sign_attenuated(
-        CapabilityTokenAttenuationBody {
-            body: CapabilityTokenBody {
-                id: id.to_string(),
-                issuer: kernel.config.keypair.public_key(),
-                subject,
-                scope,
-                issued_at,
-                expires_at: issued_at.saturating_add(120),
-                delegation_chain,
-                aggregate_invocation_budget: None,
-            },
-            caveats: vec![],
-            scope_attenuations: vec![],
-            attenuation_proof: proof,
+) -> chio_core_types::Result<CapabilityToken> {
+    issue_delegated_child(
+        snapshot,
+        id,
+        parent,
+        delegator,
+        delegatee,
+        child_scope,
+        ChildTerms {
+            ttl: 120,
             budget_share_bps,
         },
-        &kernel.config.keypair,
     )
-    .unwrap()
-}
-
-pub(super) fn set_capability_trust_root_for_scope(kernel: &ChioKernel, scope: &ChioScope) {
-    kernel.set_capability_trust_root(
-        kernel.config.keypair.public_key(),
-        scope_hash(scope).unwrap(),
-    );
 }
 
 pub(super) struct V2DelegatedChildInput<'a> {
-    pub(super) kernel: &'a ChioKernel,
+    pub(super) snapshot: &'a KernelAuthoritySnapshot,
     pub(super) parent: &'a CapabilityToken,
-    pub(super) parent_kp: &'a Keypair,
-    pub(super) child_kp: &'a Keypair,
-    pub(super) parent_scope: &'a ChioScope,
+    pub(super) delegator: &'a RoleSigner,
+    pub(super) delegatee: &'a PublicKey,
     pub(super) child_scope: ChioScope,
     pub(super) id: &'a str,
     pub(super) share_bps: u16,
 }
 
-pub(super) fn make_v2_delegated_child(input: V2DelegatedChildInput<'_>) -> CapabilityToken {
-    let parent_scope_hash = scope_hash(input.parent_scope).unwrap();
-    let child_scope_hash = scope_hash(&input.child_scope).unwrap();
-    let issued_at = current_unix_timestamp();
-    let expires_at = issued_at.saturating_add(300).min(input.parent.expires_at);
-    let proof = AttenuationProof {
-        parent_scope_hash: parent_scope_hash.clone(),
-        child_scope_hash,
-        normalized_subset_proof: compute_attenuation_witness(
-            input.parent_scope,
-            &input.child_scope,
-        )
-        .unwrap(),
-    };
-    let link = DelegationLink::sign(
-        DelegationLinkBody {
-            capability_id: input.parent.id.clone(),
-            delegator: input.parent_kp.public_key(),
-            delegatee: input.child_kp.public_key(),
-            attenuations: vec![],
-            timestamp: current_unix_timestamp(),
-            scope_hash: Some(parent_scope_hash),
-            aggregate_budget: None,
-            cumulative_approval: None,
+pub(super) fn make_v2_delegated_child(
+    input: V2DelegatedChildInput<'_>,
+) -> chio_core_types::Result<CapabilityToken> {
+    issue_delegated_child(
+        input.snapshot,
+        input.id,
+        input.parent,
+        input.delegator,
+        input.delegatee,
+        input.child_scope,
+        ChildTerms {
+            ttl: 300,
+            budget_share_bps: Some(input.share_bps),
         },
-        input.parent_kp,
     )
-    .unwrap();
+}
 
-    CapabilityToken::sign_attenuated(
+struct ChildTerms {
+    ttl: u64,
+    budget_share_bps: Option<u16>,
+}
+
+/// First hop only. Keep the original issuer and its independent scope pin
+/// together. The link key travels with the token solely to verify the link.
+fn issue_delegated_child(
+    snapshot: &KernelAuthoritySnapshot,
+    id: &str,
+    parent: &CapabilityToken,
+    delegator: &RoleSigner,
+    delegatee: &PublicKey,
+    child_scope: ChioScope,
+    terms: ChildTerms,
+) -> chio_core_types::Result<CapabilityToken> {
+    if delegator.role() != AuthorityRole::Subject {
+        return Err(chio_core_types::Error::RoleRefusedSchema {
+            role: delegator.role(),
+        });
+    }
+    if !parent.delegation_chain.is_empty() {
+        return Err(chio_core_types::Error::DelegationChainBroken {
+            reason: "first-hop test issuance requires a direct parent".into(),
+        });
+    }
+    if parent.aggregate_invocation_budget.is_some() {
+        return Err(chio_core_types::Error::AttenuationViolation {
+            reason: "aggregate parents require the family issuance path".into(),
+        });
+    }
+    let issuer_key = local_capability_key(snapshot)?;
+    let trusted_scope_hash = snapshot
+        .trusted_scope_hash(&issuer_key.id())
+        .ok_or_else(|| chio_core_types::Error::AttenuationViolation {
+            reason: "missing independent test scope root for the selected Capability issuer".into(),
+        })?;
+    let issued_at = current_unix_timestamp();
+    let expires_at = issued_at.saturating_add(terms.ttl).min(parent.expires_at);
+    let delegated = delegate(
+        DelegationParent {
+            token: parent,
+            issuer_key: &issuer_key,
+            trusted_scope_hash: &trusted_scope_hash,
+        },
+        &child_scope,
+        delegator,
+        delegatee,
+        ScopeAttenuation {
+            steps: vec![],
+            child_expires_at: Some(expires_at),
+            budget_share_bps: terms.budget_share_bps,
+        },
+        issued_at,
+        uuid::Uuid::new_v4().into_bytes(),
+    )?;
+    let proof = AttenuationProof {
+        parent_scope_hash: delegated.link.scope_hash.clone(),
+        child_scope_hash: scope_hash(&child_scope)?,
+        normalized_subset_proof: compute_attenuation_witness(&parent.scope, &child_scope)?,
+    };
+    let keys = KeySet::from_untrusted_keys([delegator.public_key()?])?;
+    CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
-                id: input.id.to_string(),
-                issuer: input.kernel.config.keypair.public_key(),
-                subject: input.child_kp.public_key(),
-                scope: input.child_scope,
+                id: id.to_string(),
+                issuer: issuer_key.id(),
+                subject: delegatee.id(),
+                scope: child_scope,
                 issued_at,
                 expires_at,
-                delegation_chain: vec![link],
+                delegation_chain: vec![delegated.link],
                 aggregate_invocation_budget: None,
             },
             caveats: vec![],
             scope_attenuations: vec![],
             attenuation_proof: proof,
-            budget_share_bps: Some(input.share_bps),
+            budget_share_bps: terms.budget_share_bps,
         },
-        &input.kernel.config.keypair,
+        keys,
+        snapshot.authorities().capability(),
     )
-    .unwrap()
 }
 
 pub(super) struct EchoServer {

@@ -1,9 +1,11 @@
 //! Pure capability verification.
 //!
-//! Given a `CapabilityToken`, a trusted-issuer key set, and a clock, this
-//! module answers: "is the signature valid, is the issuer trusted, and is
-//! the capability inside its validity window right now?". It does NOT
-//! check:
+//! Given a `CapabilityToken`, a [`RoleKeyResolver`], and a clock, this
+//! module answers: "is the issuer a trusted `Capability` key, does the
+//! signature verify under that resolved key, and is the capability inside
+//! its validity window right now?". The issuer's key is always the one the
+//! resolver returns for the `Capability` role, never the key the token
+//! carries. It does NOT check:
 //!
 //! - Revocation (stateful, lives in `chio-kernel::revocation_runtime`).
 //! - Delegation-chain lineage against the receipt store (IO-dependent).
@@ -20,22 +22,22 @@
 //! checks over an in-memory capability token. Revocation stores, delegation
 //! lineage joins, and transport-bound subject proof remain excluded surfaces.
 
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
 
 use chio_core_types::capability::{
     aggregate_invocation::verify_aggregate_invocation_budget,
-    attenuation::{
-        validate_delegation_chain, validate_delegation_chain_with_trust_root, ScopeHash,
-    },
-    crypto_floor::{CapabilityCryptoFloor, CapabilityFloorVerifyError},
+    attenuation::{validate_delegation_chain, ScopeHash},
+    caveat::CapabilitySecurityBinding,
     cumulative_approval::verify_cumulative_approval_constraints,
     features::{CapabilityNegotiation, AGGREGATE_INVOCATION_BUDGET, CUMULATIVE_APPROVAL_BUDGET},
     scope::ChioScope,
-    token::CapabilityToken,
+    token::{CapabilityToken, CHIO_CAPABILITY_SCHEMA},
 };
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{
+    ensure_schema_role, AuthorityRole, KeyId, PublicKey, RoleKeyResolver,
+};
 use chio_core_types::error::Error as CoreError;
 
 use crate::budget_split::{BudgetRegistry, BudgetSplitError, NoopBudgetRegistry};
@@ -58,14 +60,20 @@ use crate::normalized::{NormalizationError, NormalizedVerifiedCapability};
 ///     let _ = serde_json::from_slice::<VerifiedCapability>(bytes);
 /// }
 /// ```
+///
+/// Every token value that evaluation reads after verification (the
+/// security binding, the optional-family flags and the delegated budget
+/// request) is copied here from the same token value whose signature was
+/// verified, so no post-verification step reads the token again.
 #[derive(Debug, Clone)]
 pub struct VerifiedCapability {
     /// The capability ID.
     id: String,
-    /// The subject hex-encoded public key.
-    subject_hex: String,
-    /// The issuer hex-encoded public key.
-    issuer_hex: String,
+    /// The subject's key id.
+    subject: KeyId,
+    /// The issuer's key id: the id under which the `Capability` role key
+    /// that verified the signature was resolved.
+    issuer: KeyId,
     /// The authorized scope.
     scope: ChioScope,
     /// `issued_at` timestamp (Unix seconds).
@@ -74,6 +82,53 @@ pub struct VerifiedCapability {
     expires_at: u64,
     /// The clock value used for time-bound enforcement.
     evaluated_at: u64,
+    /// The sibling-sum admission the verified token requests, when it is
+    /// delegated.
+    delegated_budget: Option<DelegatedBudget>,
+    /// Signed link count, retained for receipt attribution.
+    delegation_depth: usize,
+    /// The security-context binding state of the verified token.
+    security_binding: SecurityBindingState,
+    /// Set only after checking the negotiated lineage against the issuer's
+    /// independent scope pin. A local verification cannot set this.
+    verified_body: Option<chio_core_types::Hash>,
+    /// The verified token carries an aggregate invocation budget.
+    aggregate_budget: bool,
+    /// The verified token's scope carries a cumulative approval budget.
+    cumulative_approval: bool,
+}
+
+/// The sibling-sum admission a delegated token requests from its parent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DelegatedBudget {
+    /// Capability id of the immediate parent (the last delegation link).
+    pub(crate) parent_capability_id: String,
+    /// Requested share in basis points; a missing field requests the full
+    /// parent share.
+    pub(crate) requested_share_bps: u16,
+}
+
+/// Security-context binding carried by the verified token's caveats.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum SecurityBindingState {
+    /// No caveat binds a security context.
+    Absent,
+    /// Exactly one caveat binds a security context.
+    Bound(Box<CapabilitySecurityBinding>),
+    /// The caveats do not decode to at most one binding; the reason is kept
+    /// for the deny text.
+    Invalid(String),
+}
+
+// Diagnostics must not expose the signed session, principal or workload.
+impl core::fmt::Debug for SecurityBindingState {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Absent => "Absent",
+            Self::Bound(_) => "Bound",
+            Self::Invalid(_) => "Invalid",
+        })
+    }
 }
 
 impl VerifiedCapability {
@@ -81,13 +136,15 @@ impl VerifiedCapability {
     pub fn id(&self) -> &str {
         &self.id
     }
+    /// The subject's key id.
     #[must_use]
-    pub fn subject_hex(&self) -> &str {
-        &self.subject_hex
+    pub fn subject(&self) -> KeyId {
+        self.subject
     }
+    /// The issuer's key id.
     #[must_use]
-    pub fn issuer_hex(&self) -> &str {
-        &self.issuer_hex
+    pub fn issuer(&self) -> KeyId {
+        self.issuer
     }
     #[must_use]
     pub fn scope(&self) -> &ChioScope {
@@ -105,6 +162,54 @@ impl VerifiedCapability {
     pub fn evaluated_at(&self) -> u64 {
         self.evaluated_at
     }
+    pub(crate) fn delegated_budget(&self) -> Option<&DelegatedBudget> {
+        self.delegated_budget.as_ref()
+    }
+    pub(crate) fn has_full_verification(&self) -> bool {
+        self.verified_body.is_some()
+    }
+
+    /// Compare two independently verified copies of the same signed input
+    /// across native admission and dispatch. Excludes the issuer's outer
+    /// signature and the evaluation clock. Two local checks are insufficient.
+    #[must_use]
+    pub fn same_verified_body(&self, other: &Self) -> bool {
+        self.verified_body.is_some() && self.verified_body == other.verified_body
+    }
+
+    /// Corroborate a retained token's signing body against the original full
+    /// admission. Local verification alone cannot establish this binding.
+    ///
+    /// This comparison excludes the outer signature. The caller must verify
+    /// that signature separately when authenticating a presented token. A match
+    /// neither authorizes fresh use nor establishes current validity.
+    #[must_use]
+    pub fn matches_verified_token_body(&self, token: &CapabilityToken) -> bool {
+        let Some(expected) = self.verified_body.as_ref() else {
+            return false;
+        };
+        signing_body_hash(token).is_ok_and(|actual| &actual == expected)
+    }
+
+    pub(crate) fn delegation_depth(&self) -> usize {
+        self.delegation_depth
+    }
+    pub(crate) fn security_binding(&self) -> &SecurityBindingState {
+        &self.security_binding
+    }
+    pub(crate) fn uses_aggregate_budget(&self) -> bool {
+        self.aggregate_budget
+    }
+    pub(crate) fn uses_cumulative_approval(&self) -> bool {
+        self.cumulative_approval
+    }
+}
+
+#[cfg(test)]
+impl VerifiedCapability {
+    pub(crate) fn set_security_binding_for_test(&mut self, state: SecurityBindingState) {
+        self.security_binding = state;
+    }
 }
 
 impl VerifiedCapability {
@@ -117,13 +222,12 @@ impl VerifiedCapability {
 /// Errors raised by [`verify_capability`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CapabilityError {
-    /// Issuer public key is not in the trusted set.
+    /// No `Capability` role key is enrolled under the issuer's key id.
     UntrustedIssuer,
-    /// Canonical-JSON signature did not verify against the issuer key.
+    /// The signature did not verify under the resolved issuer key.
     InvalidSignature,
-    /// Signature material violates the configured crypto floor.
-    CryptoFloorRejected(String),
-    /// Token is not yet valid (clock is before `issued_at`).
+    /// Token is not yet valid (clock is more than `NOT_BEFORE_SKEW_SECS`
+    /// before `issued_at`).
     NotYetValid,
     /// Token has expired.
     Expired,
@@ -146,34 +250,25 @@ impl From<BudgetSplitError> for CapabilityError {
 
 /// Verify the signature, issuer trust, and time-bounds of a capability token.
 ///
-/// Returns a [`VerifiedCapability`] when all three checks succeed. Delegation
-/// chain validation, revocation lookup, and subject-binding checks are the
-/// caller's responsibility (see module docs).
+/// Ordinary delegation also checks the signed links and grant coverage.
+/// Independent scope pins and signed ancestry are checked by the full
+/// verifier. Revocation lookup and subject binding remain caller duties.
 ///
 /// This wrapper uses a [`NoopBudgetRegistry`] internally; callers that need
-/// sibling-sum budget enforcement must use [`verify_capability_with_floor`]
+/// sibling-sum budget enforcement must use [`verify_capability_with_budgets`]
 /// directly with their own [`BudgetRegistry`] instance.
 pub fn verify_capability(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
     clock: &dyn Clock,
 ) -> Result<VerifiedCapability, CapabilityError> {
     let mut budgets = NoopBudgetRegistry;
-    verify_capability_with_floor(
-        token,
-        trusted_issuers,
-        clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    )
+    verify_capability_with_budgets(token, keys, clock, &mut budgets)
 }
 
-/// Verify a capability token while enforcing the configured crypto floor and
-/// sibling-sum budget split.
+/// Verify a capability token while enforcing the sibling-sum budget split.
 ///
-/// This is the floor-aware entry point for kernels that load
-/// `policy.crypto_floor`. The default [`verify_capability`] wrapper uses
-/// [`CapabilityCryptoFloor::AllowClassical`] and a [`NoopBudgetRegistry`].
+/// The default [`verify_capability`] wrapper uses a [`NoopBudgetRegistry`].
 ///
 /// Sibling-sum enforcement: when the token carries a non-empty
 /// `delegation_chain`, the verifier asks `budgets` to admit the new child
@@ -184,58 +279,81 @@ pub fn verify_capability(
 /// verifier-owned lineage or a parent snapshot. Unknown parents fail closed.
 /// Per-token validation has already enforced the `<= 10_000` cap by the time
 /// the token reaches this function.
-pub fn verify_capability_with_floor(
+pub fn verify_capability_with_budgets(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     budgets: &mut dyn BudgetRegistry,
 ) -> Result<VerifiedCapability, CapabilityError> {
-    let verified =
-        verify_capability_base(token, trusted_issuers, clock, crypto_floor, false, false)?;
-    admit_delegated_budget(token, budgets)?;
+    let BaseVerification { verified, .. } =
+        verify_capability_base(token, keys, clock, false, false)?;
+    verify_local_delegation(token)?;
+    admit_delegated_budget(&verified, budgets)?;
     Ok(verified)
+}
+
+/// A token whose issuer resolved to a `Capability` role key and whose
+/// signature verified under that key, with the key that verified it.
+struct BaseVerification {
+    verified: VerifiedCapability,
+    /// The resolved `Capability` key. Optional-family root checks receive
+    /// only this key, never the caller's whole trust set.
+    issuer_key: PublicKey,
+}
+
+/// Resolve the token issuer's key under the `Capability` role. A resolver
+/// miss, or a resolver that answers with a key enrolled under another id, is
+/// [`CapabilityError::UntrustedIssuer`].
+fn resolve_issuer(
+    token: &CapabilityToken,
+    keys: &dyn RoleKeyResolver,
+) -> Result<PublicKey, CapabilityError> {
+    let issuer_id = token.issuer;
+    keys.resolve(AuthorityRole::Capability, &issuer_id)
+        .filter(|key| key.id() == issuer_id)
+        .ok_or(CapabilityError::UntrustedIssuer)
+}
+
+/// Verify the token's signature under `resolved`, the `Capability` key the
+/// resolver returned, never under the key the token carries.
+fn verify_under_resolved_issuer(
+    token: &CapabilityToken,
+    resolved: &PublicKey,
+) -> Result<(), CapabilityError> {
+    // The schema-to-role pair is a constant of this verifier, so where it is
+    // checked changes no verdict; checking it after the resolver miss keeps
+    // the untrusted-issuer refusal free of the role-table scan.
+    ensure_schema_role(CHIO_CAPABILITY_SCHEMA, AuthorityRole::Capability)
+        .map_err(|error| CapabilityError::Internal(error.to_string()))?;
+    match token.verify_signature(resolved) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(CapabilityError::InvalidSignature),
+        Err(error) => Err(map_optional_feature_error(error)),
+    }
 }
 
 fn verify_capability_base(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     aggregate_budget_enabled: bool,
     cumulative_approval_enabled: bool,
-) -> Result<VerifiedCapability, CapabilityError> {
-    // Issuer trust check. The full kernel also trusts its own public key
-    // and the set returned by the capability authority; callers must
-    // provide the full trust set they care about.
-    if !trusted_issuers.contains(&token.issuer) {
-        return Err(CapabilityError::UntrustedIssuer);
-    }
+) -> Result<BaseVerification, CapabilityError> {
+    // Resolve only the Capability role, before checking negotiated features.
+    let issuer_key = resolve_issuer(token, keys)?;
     if !aggregate_budget_enabled && token_uses_aggregate_budget(token) {
         return Err(CapabilityError::AttenuationViolation(
             "aggregate_invocation_budget was not negotiated".to_string(),
         ));
     }
-    if !cumulative_approval_enabled && token.scope.has_cumulative_approval() {
+    if !cumulative_approval_enabled && token_uses_cumulative_approval(token) {
         return Err(CapabilityError::AttenuationViolation(
             "cumulative_approval_budget was not negotiated".to_string(),
         ));
     }
 
-    // Signature check.
-    match token.verify_integrity_embedded_key_with_floor(crypto_floor) {
-        Ok(true) => {}
-        Ok(false) => return Err(CapabilityError::InvalidSignature),
-        Err(error @ CapabilityFloorVerifyError::RejectedByCryptoFloor { .. }) => {
-            return Err(CapabilityError::CryptoFloorRejected(error.to_string()));
-        }
-        Err(CapabilityFloorVerifyError::Crypto(CoreError::SignatureAlgorithmMismatch {
-            ..
-        })) => return Err(CapabilityError::InvalidSignature),
-        Err(CapabilityFloorVerifyError::Crypto(error)) => {
-            return Err(CapabilityError::Internal(error.to_string()));
-        }
-    }
+    // Signature check under the resolved key.
+    verify_under_resolved_issuer(token, &issuer_key)?;
 
     // Time-bound check.
     let now = clock
@@ -248,19 +366,45 @@ fn verify_capability_base(
         TimeWindowStatus::Expired => return Err(CapabilityError::Expired),
     }
 
-    Ok(VerifiedCapability {
-        id: token.id.clone(),
-        subject_hex: token.subject.to_hex(),
-        issuer_hex: token.issuer.to_hex(),
-        scope: token.scope.clone(),
-        issued_at: token.issued_at,
-        expires_at: token.expires_at,
-        evaluated_at: now,
+    let security_binding = match token.security_binding() {
+        Ok(None) => SecurityBindingState::Absent,
+        Ok(Some(binding)) => SecurityBindingState::Bound(Box::new(binding)),
+        Err(error) => SecurityBindingState::Invalid(error.to_string()),
+    };
+    let delegated_budget = token
+        .delegation_chain
+        .last()
+        .map(|parent_link| DelegatedBudget {
+            parent_capability_id: parent_link.capability_id.clone(),
+            requested_share_bps: token
+                .budget_share_bps
+                .unwrap_or(crate::budget_split::MAX_BUDGET_SHARE_BPS),
+        });
+
+    Ok(BaseVerification {
+        verified: VerifiedCapability {
+            id: token.id.clone(),
+            subject: token.subject,
+            issuer: issuer_key.id(),
+            scope: token.scope.clone(),
+            issued_at: token.issued_at,
+            expires_at: token.expires_at,
+            evaluated_at: now,
+            delegated_budget,
+            delegation_depth: token.delegation_chain.len(),
+            security_binding,
+            verified_body: None,
+            aggregate_budget: token.aggregate_invocation_budget.is_some(),
+            cumulative_approval: token.scope.has_cumulative_approval(),
+        },
+        issuer_key,
     })
 }
 
+/// Admit the verified token's delegated budget request. Takes the verified
+/// value, so admission reads exactly what the signature covered.
 pub(crate) fn admit_delegated_budget(
-    token: &CapabilityToken,
+    verified: &VerifiedCapability,
     budgets: &mut dyn BudgetRegistry,
 ) -> Result<(), CapabilityError> {
     // Sibling-sum budget split. Only fires for tokens that carry a
@@ -280,88 +424,50 @@ pub(crate) fn admit_delegated_budget(
     // share for sibling-sum accounting, but records no releasable holder. The
     // authoritative lease is taken separately by the hosted dispatch path
     // (`ChioKernel::admit_capability_budget`), which owns the matching release.
-    if let Some(parent_link) = token.delegation_chain.last() {
-        let proposed_share = token
-            .budget_share_bps
-            .unwrap_or(crate::budget_split::MAX_BUDGET_SHARE_BPS);
+    if let Some(request) = verified.delegated_budget() {
         budgets.verify_child_admission(
-            parent_link.capability_id.as_str(),
-            token.id.clone(),
-            proposed_share,
+            request.parent_capability_id.as_str(),
+            verified.id.clone(),
+            request.requested_share_bps,
         )?;
     }
 
     Ok(())
 }
 
-/// Verify a capability token while enforcing the configured crypto floor.
-/// The peer profile is still accepted so federation callers can keep one
-/// call surface, but Chio-owned capability schemas are single-version until
-/// first release.
-pub fn verify_capability_with_negotiated_floor(
+/// Verify a capability token under a negotiated optional-feature profile.
+/// The peer profile is accepted so federation callers can keep one call
+/// surface, but Chio-owned capability schemas are single-version until first
+/// release.
+pub fn verify_capability_with_negotiation(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     peer: &CapabilityNegotiation,
 ) -> Result<VerifiedCapability, CapabilityError> {
     validate_peer_capabilities(peer)?;
     let aggregate_budget_enabled = peer.supports(AGGREGATE_INVOCATION_BUDGET);
     let cumulative_approval_enabled = peer.supports(CUMULATIVE_APPROVAL_BUDGET);
-    let verified = verify_capability_base(
+    let BaseVerification {
+        verified,
+        issuer_key,
+    } = verify_capability_base(
         token,
-        trusted_issuers,
+        keys,
         clock,
-        crypto_floor,
         aggregate_budget_enabled,
         cumulative_approval_enabled,
     )?;
-    verify_negotiated_aggregate_budget(token, trusted_issuers, aggregate_budget_enabled, None)?;
-    verify_negotiated_cumulative_approval(
-        token,
-        trusted_issuers,
-        cumulative_approval_enabled,
-        None,
-    )?;
+    verify_negotiated_aggregate_budget(token, &issuer_key, aggregate_budget_enabled, None)?;
+    verify_negotiated_cumulative_approval(token, &issuer_key, cumulative_approval_enabled, None)?;
+    verify_local_delegation(token)?;
     let mut budgets = NoopBudgetRegistry;
-    admit_delegated_budget(token, &mut budgets)?;
+    admit_delegated_budget(&verified, &mut budgets)?;
     Ok(verified)
 }
 
-/// Convenience wrapper around [`verify_capability`] that returns the
-/// trusted-issuer list as a `Vec` so adapters can build it lazily.
-pub fn verify_capability_with_trusted<I>(
-    token: &CapabilityToken,
-    trusted_issuers: I,
-    clock: &dyn Clock,
-) -> Result<VerifiedCapability, CapabilityError>
-where
-    I: IntoIterator<Item = PublicKey>,
-{
-    let trusted: Vec<PublicKey> = trusted_issuers.into_iter().collect();
-    verify_capability(token, &trusted, clock)
-}
-
-/// Convenience wrapper around [`verify_capability_with_floor`] for callers that
-/// build the trusted issuer set lazily. Uses a [`NoopBudgetRegistry`]; new
-/// callers that care about sibling-sum enforcement should call
-/// [`verify_capability_with_floor`] with their own registry.
-pub fn verify_capability_with_trusted_and_floor<I>(
-    token: &CapabilityToken,
-    trusted_issuers: I,
-    clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
-) -> Result<VerifiedCapability, CapabilityError>
-where
-    I: IntoIterator<Item = PublicKey>,
-{
-    let trusted: Vec<PublicKey> = trusted_issuers.into_iter().collect();
-    let mut budgets = NoopBudgetRegistry;
-    verify_capability_with_floor(token, &trusted, clock, crypto_floor, &mut budgets)
-}
-
 /// Resolver returning the trust-root scope hash bound to a given issuer
-/// public key. Kernels supply this so the verifier can bind
+/// key id. Kernels supply this so the verifier can bind
 /// `attenuation_proof.parent_scope_hash` to the issuing CA's authority
 /// hash on direct-issue attenuated tokens.
 pub trait TrustRootResolver {
@@ -369,14 +475,14 @@ pub trait TrustRootResolver {
     /// when the issuer has no registered authority hash. The verifier
     /// treats `None` as a fail-closed deny for attenuated tokens that require
     /// chain binding.
-    fn trust_root_scope_hash(&self, issuer: &PublicKey) -> Option<ScopeHash>;
+    fn trust_root_scope_hash(&self, issuer: &KeyId) -> Option<ScopeHash>;
 }
 
 impl<F> TrustRootResolver for F
 where
-    F: Fn(&PublicKey) -> Option<ScopeHash>,
+    F: Fn(&KeyId) -> Option<ScopeHash>,
 {
-    fn trust_root_scope_hash(&self, issuer: &PublicKey) -> Option<ScopeHash> {
+    fn trust_root_scope_hash(&self, issuer: &KeyId) -> Option<ScopeHash> {
         (self)(issuer)
     }
 }
@@ -400,7 +506,7 @@ pub struct CapabilityEvidenceContext<'a> {
 /// Chain-binding entry point. Verify a capability token while also
 /// enforcing the chain-binding rule required for delegation soundness.
 ///
-/// In addition to the checks in [`verify_capability_with_floor`], this
+/// In addition to the checks in [`verify_capability_with_budgets`], this
 /// entry point checks tokens that carry an `attenuation_proof`
 /// whose `parent_scope_hash` matches either:
 ///
@@ -410,37 +516,34 @@ pub struct CapabilityEvidenceContext<'a> {
 /// - `delegation_chain.last().scope_hash` (when delegation has occurred:
 ///   the witness binds to the predecessor's signed scope_hash).
 ///
-/// Non-attenuated tokens are accepted unchanged.
-pub fn verify_capability_with_floor_and_trust_root(
+/// A plain token and every pass-through link must commit to the pinned
+/// issuer scope. A narrowed child requires an authenticated parent scope.
+pub fn verify_capability_with_trust_root(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     trust_root_scope_hash: &ScopeHash,
 ) -> Result<VerifiedCapability, CapabilityError> {
-    let verified =
-        verify_capability_base(token, trusted_issuers, clock, crypto_floor, false, false)?;
-    verify_delegation_chain_shape(token)?;
+    let BaseVerification { verified, .. } =
+        verify_capability_base(token, keys, clock, false, false)?;
     verify_chain_binding_with_trust_root(token, trust_root_scope_hash)?;
 
     Ok(verified)
 }
 
-/// Resolver-driven variant of [`verify_capability_with_floor_and_trust_root`].
+/// Resolver-driven variant of [`verify_capability_with_trust_root`].
 ///
 /// Kernels that maintain a per-issuer trust-root registry pass a
 /// [`TrustRootResolver`] so the verifier can pick the correct authority
 /// hash without leaking the registry shape into the verifier surface.
-pub fn verify_capability_with_floor_and_resolver(
+pub fn verify_capability_with_resolver(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     trust_root: &dyn TrustRootResolver,
 ) -> Result<VerifiedCapability, CapabilityError> {
-    let verified =
-        verify_capability_base(token, trusted_issuers, clock, crypto_floor, false, false)?;
-    verify_delegation_chain_shape(token)?;
+    let BaseVerification { verified, .. } =
+        verify_capability_base(token, keys, clock, false, false)?;
     verify_chain_binding_with_resolver(token, trust_root)?;
 
     Ok(verified)
@@ -450,18 +553,16 @@ pub fn verify_capability_with_floor_and_resolver(
 /// optional-family root evidence.
 pub fn verify_capability_full(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     peer: &CapabilityNegotiation,
     trust_root: &dyn TrustRootResolver,
     budgets: &mut dyn BudgetRegistry,
 ) -> Result<VerifiedCapability, CapabilityError> {
     verify_capability_full_with_root(
         token,
-        trusted_issuers,
+        keys,
         clock,
-        crypto_floor,
         CapabilityFeatureContext {
             peer,
             direct_root: None,
@@ -475,18 +576,16 @@ pub fn verify_capability_full(
 /// for delegated tokens.
 pub fn verify_capability_full_with_root(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     features: CapabilityFeatureContext<'_>,
     trust_root: &dyn TrustRootResolver,
     budgets: &mut dyn BudgetRegistry,
 ) -> Result<VerifiedCapability, CapabilityError> {
     verify_capability_full_with_evidence(
         token,
-        trusted_issuers,
+        keys,
         clock,
-        crypto_floor,
         CapabilityEvidenceContext {
             features,
             ancestors: &[],
@@ -501,9 +600,8 @@ pub fn verify_capability_full_with_root(
 /// Missing evidence keeps the existing fail-closed chain-binding behavior.
 pub fn verify_capability_full_with_evidence(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     evidence: CapabilityEvidenceContext<'_>,
     trust_root: &dyn TrustRootResolver,
     budgets: &mut dyn BudgetRegistry,
@@ -516,52 +614,61 @@ pub fn verify_capability_full_with_evidence(
     validate_peer_capabilities(peer)?;
     let aggregate_budget_enabled = peer.supports(AGGREGATE_INVOCATION_BUDGET);
     let cumulative_approval_enabled = peer.supports(CUMULATIVE_APPROVAL_BUDGET);
-    let verified = verify_capability_base(
+    let BaseVerification {
+        mut verified,
+        issuer_key,
+    } = verify_capability_base(
         token,
-        trusted_issuers,
+        keys,
         clock,
-        crypto_floor,
         aggregate_budget_enabled,
         cumulative_approval_enabled,
     )?;
     if let Some(root) = direct_root {
         verify_capability_base(
             root,
-            trusted_issuers,
+            keys,
             clock,
-            crypto_floor,
             aggregate_budget_enabled,
             cumulative_approval_enabled,
         )?;
     }
-    verify_negotiated_aggregate_budget(
-        token,
-        trusted_issuers,
-        aggregate_budget_enabled,
-        direct_root,
-    )?;
+    verify_negotiated_aggregate_budget(token, &issuer_key, aggregate_budget_enabled, direct_root)?;
     verify_negotiated_cumulative_approval(
         token,
-        trusted_issuers,
+        &issuer_key,
         cumulative_approval_enabled,
         direct_root,
     )?;
-    verify_delegation_chain_shape(token)?;
-    if ancestors.is_empty() {
+    // A negotiated, signed direct root supplies the complete parent for a
+    // single hop. Require the full ordered evidence for recursive narrowing.
+    let lineage = match (ancestors, token.delegation_chain.as_slice(), direct_root) {
+        ([], [_], Some(root)) => core::slice::from_ref(root),
+        ([], _, Some(_)) => {
+            return Err(CapabilityError::AttenuationViolation(
+                "unused direct root evidence".to_string(),
+            ));
+        }
+        _ => ancestors,
+    };
+    if lineage.is_empty() {
         verify_chain_binding_with_negotiation(token, peer, trust_root)?;
     } else {
-        lineage::verify_signed_lineage(
-            token,
-            ancestors,
-            trusted_issuers,
-            clock,
-            crypto_floor,
-            features,
-            trust_root,
-        )?;
+        verify_delegation_chain_shape(token)?;
+        lineage::verify_signed_lineage(token, lineage, keys, clock, features, trust_root)?;
     }
-    admit_delegated_budget(token, budgets)?;
+    // A capability id and grant projection do not identify the signed
+    // caveats, delegation prefix or share. Capture the full signing input
+    // before mutating budgets for both admission and later corroboration.
+    verified.verified_body = Some(signing_body_hash(token)?);
+    admit_delegated_budget(&verified, budgets)?;
     Ok(verified)
+}
+
+fn signing_body_hash(token: &CapabilityToken) -> Result<chio_core_types::Hash, CapabilityError> {
+    let canonical = chio_core_types::crypto::canonical_json_bytes(&token.signing_body())
+        .map_err(map_optional_feature_error)?;
+    Ok(chio_core_types::sha256(&canonical))
 }
 
 #[path = "capability_verify/lineage.rs"]
@@ -573,6 +680,18 @@ fn validate_peer_capabilities(peer: &CapabilityNegotiation) -> Result<(), Capabi
             "invalid capability negotiation profile: {error}"
         ))
     })
+}
+
+fn token_uses_cumulative_approval(token: &CapabilityToken) -> bool {
+    token.scope.has_cumulative_approval()
+        || token
+            .delegation_chain
+            .iter()
+            .any(|link| link.cumulative_approval.is_some())
+        || token
+            .attenuation_proof
+            .as_ref()
+            .is_some_and(|proof| proof.normalized_subset_proof.cumulative_approval.is_some())
 }
 
 fn token_uses_aggregate_budget(token: &CapabilityToken) -> bool {
@@ -587,9 +706,11 @@ fn token_uses_aggregate_budget(token: &CapabilityToken) -> bool {
             .is_some_and(|proof| proof.normalized_subset_proof.aggregate_budget.is_some())
 }
 
+/// Only `issuer_key`, the key that verified `token`, reaches the family-root
+/// check: a root signed by any other trusted key is refused.
 fn verify_negotiated_aggregate_budget(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    issuer_key: &PublicKey,
     enabled: bool,
     direct_root: Option<&CapabilityToken>,
 ) -> Result<(), CapabilityError> {
@@ -604,20 +725,22 @@ fn verify_negotiated_aggregate_budget(
         return Ok(());
     }
 
-    verify_aggregate_invocation_budget(token, trusted_issuers, direct_root)
+    verify_aggregate_invocation_budget(token, core::slice::from_ref(issuer_key), direct_root)
         .map(|_| ())
         .map_err(map_optional_feature_error)
 }
 
+/// Only `issuer_key`, the key that verified `token`, reaches the family-root
+/// check: a root signed by any other trusted key is refused.
 fn verify_negotiated_cumulative_approval(
     token: &CapabilityToken,
-    trusted_issuers: &[PublicKey],
+    issuer_key: &PublicKey,
     enabled: bool,
     direct_root: Option<&CapabilityToken>,
 ) -> Result<(), CapabilityError> {
     if !enabled {
-        if token.scope.has_cumulative_approval()
-            || direct_root.is_some_and(|root| root.scope.has_cumulative_approval())
+        if token_uses_cumulative_approval(token)
+            || direct_root.is_some_and(token_uses_cumulative_approval)
         {
             return Err(CapabilityError::AttenuationViolation(
                 "cumulative_approval_budget was not negotiated".to_string(),
@@ -626,16 +749,16 @@ fn verify_negotiated_cumulative_approval(
         return Ok(());
     }
 
-    verify_cumulative_approval_constraints(token, trusted_issuers, direct_root)
+    verify_cumulative_approval_constraints(token, core::slice::from_ref(issuer_key), direct_root)
         .map(|_| ())
         .map_err(map_optional_feature_error)
 }
 
 fn map_optional_feature_error(error: CoreError) -> CapabilityError {
     match error {
-        CoreError::SignatureVerificationFailed | CoreError::InvalidSignature(_) => {
-            CapabilityError::InvalidSignature
-        }
+        CoreError::SignatureRejected
+        | CoreError::SignatureVerificationFailed
+        | CoreError::InvalidSignature(_) => CapabilityError::InvalidSignature,
         CoreError::AttenuationViolation { reason }
         | CoreError::DelegationChainBroken { reason }
         | CoreError::ScopeMismatch { reason } => CapabilityError::AttenuationViolation(reason),
@@ -643,17 +766,31 @@ fn map_optional_feature_error(error: CoreError) -> CapabilityError {
     }
 }
 
-fn verify_delegation_chain_shape(token: &CapabilityToken) -> Result<(), CapabilityError> {
-    if token.delegation_chain.is_empty() {
-        return Ok(());
+fn verify_local_delegation(token: &CapabilityToken) -> Result<(), CapabilityError> {
+    if token.requires_chain_binding() || !token.delegation_chain.is_empty() {
+        token
+            .validate_ordinary_delegation()
+            .map_err(map_optional_feature_error)?;
     }
-    validate_delegation_chain(&token.delegation_chain, None)
-        .map_err(|err| CapabilityError::AttenuationViolation(err.to_string()))?;
+    Ok(())
+}
+
+fn verify_delegation_chain_shape(token: &CapabilityToken) -> Result<(), CapabilityError> {
+    validate_delegation_chain(
+        &token.delegation_chain,
+        None,
+        &token.issuer,
+        token.keys.as_ref(),
+    )
+    .map_err(|err| CapabilityError::AttenuationViolation(err.to_string()))?;
+    verify_final_delegatee(token)
+}
+
+fn verify_final_delegatee(token: &CapabilityToken) -> Result<(), CapabilityError> {
     let Some(final_link) = token.delegation_chain.last() else {
         return Ok(());
     };
-    let final_delegatee = &final_link.delegatee;
-    if final_delegatee != &token.subject {
+    if final_link.delegatee != token.subject {
         return Err(CapabilityError::AttenuationViolation(
             "delegation chain final delegatee does not match capability subject".to_string(),
         ));
@@ -665,33 +802,24 @@ fn verify_chain_binding_with_trust_root(
     token: &CapabilityToken,
     trust_root_scope_hash: &ScopeHash,
 ) -> Result<(), CapabilityError> {
-    if token.requires_chain_binding() {
-        token
-            .validate_chain_binding(trust_root_scope_hash)
-            .map_err(|err| CapabilityError::AttenuationViolation(err.to_string()))?;
-    }
-    Ok(())
+    verify_final_delegatee(token)?;
+    token
+        .validate_ordinary_scope(trust_root_scope_hash)
+        .map_err(map_optional_feature_error)
 }
 
 fn verify_chain_binding_with_resolver(
     token: &CapabilityToken,
     trust_root: &dyn TrustRootResolver,
 ) -> Result<(), CapabilityError> {
-    if token.requires_chain_binding() {
-        let issuer_root = trust_root
-            .trust_root_scope_hash(&token.issuer)
-            .ok_or_else(|| {
-                CapabilityError::AttenuationViolation(
-                    "chain-binding: no trust-root scope hash registered for issuer".to_string(),
-                )
-            })?;
-        validate_delegation_chain_with_trust_root(&token.delegation_chain, None, &issuer_root)
-            .map_err(|err| CapabilityError::AttenuationViolation(err.to_string()))?;
-        token
-            .validate_chain_binding(&issuer_root)
-            .map_err(|err| CapabilityError::AttenuationViolation(err.to_string()))?;
-    }
-    Ok(())
+    let issuer_root = trust_root
+        .trust_root_scope_hash(&token.issuer)
+        .ok_or_else(|| {
+            CapabilityError::AttenuationViolation(
+                "chain-binding: no trust-root scope hash registered for issuer".to_string(),
+            )
+        })?;
+    verify_chain_binding_with_trust_root(token, &issuer_root)
 }
 
 fn verify_chain_binding_with_negotiation(
@@ -710,9 +838,8 @@ fn verify_chain_binding_with_negotiation(
                 "chain-binding: peer disabled delegation_chain_binding; attenuated tokens are rejected".to_string(),
             ));
         }
-        verify_chain_binding_with_resolver(token, trust_root)?;
     }
-    Ok(())
+    verify_chain_binding_with_resolver(token, trust_root)
 }
 
 #[cfg(test)]

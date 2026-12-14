@@ -64,7 +64,6 @@ side effects.
 | `delegation` | Yes | Enables core delegation types and consultation of an installed recursive revocation view. |
 | `finding-market` | No | Compiles finding purchase/recovery enforcement, pool ledger, and swarm authority dependency. |
 | `admission-test-support` | No | Exposes admission qualification checkpoints, including capture-only native checkpoints, and the switch that lets test fixtures dispatch financial calls without durable admission. |
-| `pq` | No | Enables core PQ support and the boot-gated hybrid signing configuration. |
 | `otel` | No | Adds semantic-convention constants for GenAI tool-call telemetry. |
 | `dhat-heap` | No | Enables the heap-profiling dispatch benchmark target. |
 | `tokio-console-smoke` | No | Enables Tokio tracing for the console smoke test. |
@@ -76,7 +75,7 @@ side effects.
 - `verify_capability_full_pre_admit` and `validate_delegation_admission` enforce
   the verifier and delegation checks used by tool mediation. Grant selection,
   subject binding, revocation and credential checks precede connector dispatch.
-- `sign_receipt_body_with_backend` delegates to the portable signer, which
+- `sign_receipt_body` takes a receipt-role signer. The portable signer
   recomputes the content hash from the supplied preimage before signing.
 - Receipt readiness gates deny before dispatch when required storage is absent
   or serving-closed. A signed denial may remain local when storage is closed;

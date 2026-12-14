@@ -21,11 +21,9 @@ fn dispatch_deadline_cannot_outlive_a_shorter_signed_approval() -> TestResult {
         .body();
     body.expires_at = current_unix_timestamp() + 10;
     let expires = body.expires_at;
-    fixture.request.approval_token = Some(GovernedApprovalToken::sign(
-        body,
-        &fixture.kernel.config.keypair,
-    )?);
+    fixture.request.approval_token = Some(GovernedApprovalToken::sign(body, &fixture.approver)?);
     let prepared = fixture.kernel.prepare_dispatch_credentials(
+        &fixture.snapshot,
         &fixture.request,
         &fixture.request.capability,
         false,
@@ -77,6 +75,7 @@ fn missing_dpop_authority_denies_before_other_credentials_mutate() -> TestResult
     let fixture = Fixture::new()?;
     fixture.nonce.mode.store(2, Ordering::SeqCst);
     let result = fixture.kernel.prepare_dispatch_credentials(
+        &fixture.snapshot,
         &fixture.request,
         &fixture.request.capability,
         true,
@@ -138,12 +137,18 @@ fn competing_prepared_credentials_cannot_release_the_winning_reservation() -> Te
 #[test]
 fn prepared_credentials_validate_the_complete_set_before_any_reservation() -> TestResult {
     let mut fixture = Fixture::new()?;
-    fixture.request.approval_token = Some(make_governed_approval_token(
-        &fixture.kernel.config.keypair,
-        &fixture.request.capability.subject,
-        fixture.request.governed_intent.as_ref().ok_or("intent")?,
-        "different-request",
-    ));
+    let mut body = fixture
+        .request
+        .approval_token
+        .as_ref()
+        .ok_or("approval")?
+        .body();
+    assert_eq!(body.request_id, fixture.request.request_id);
+    body.request_id = "different-request".into();
+    let wrong_request = GovernedApprovalToken::sign(body, &fixture.approver)?;
+    // The binding check runs before signature verification in admission.
+    assert!(wrong_request.verify_signature(&fixture.approver.public_key())?);
+    fixture.request.approval_token = Some(wrong_request);
     let refused = fixture.prepare();
     assert!(refused.as_ref().is_err_and(|error| error
         .to_string()
@@ -245,6 +250,7 @@ fn caller_authorization_preparation_preserves_no_presented_nonce_and_required_ap
     fixture.request.execution_nonce = None;
     fixture.nonce.mode.store(2, Ordering::SeqCst);
     let reservation = fixture.kernel.reserve_caller_authorization_credentials(
+        &fixture.snapshot,
         &fixture.request,
         &fixture.request.capability,
         false,
@@ -257,6 +263,7 @@ fn caller_authorization_preparation_preserves_no_presented_nonce_and_required_ap
     fixture.request.approval_token = None;
     assert!(matches!(
         fixture.kernel.reserve_caller_authorization_credentials(
+            &fixture.snapshot,
             &fixture.request,
             &fixture.request.capability,
             false,

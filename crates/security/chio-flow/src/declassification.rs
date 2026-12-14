@@ -1,6 +1,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::fmt;
 
+use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_core_types::recovery::SignedRecoveryGrant;
 use chio_core_types::{canonical_json_bytes, sha256, PublicKey, SignedDeclassificationGrant};
 use chio_security_types::flow::{DeclassificationPurpose, InformationLabel, PrincipalId};
@@ -320,12 +321,14 @@ pub fn verify_declassification(
 /// The grant must equal `expected` in every binding field, match the reviewed
 /// approval, action and validity window of `coverage` on its own, and then
 /// pass every ordinary declassification check against the recovery grant
-/// signature.
+/// signature. The request selects the host authority. Its full key must
+/// also be enrolled under FlowRecovery in the independently supplied resolver.
 pub fn verify_recovery_declassification(
     grant: &SignedRecoveryGrant,
     request: &DeclassificationVerificationRequest,
     expected: &RecoveryGrantBindingV1,
     coverage: &crate::VerifiedRecoveryCoverage,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedDeclassification, DeclassificationError> {
     grant
         .body()
@@ -335,9 +338,25 @@ pub fn verify_recovery_declassification(
         return Err(DeclassificationError::BindingMismatch);
     }
     coverage.verify_grant_binding(grant.body(), request.now_unix_ms)?;
-    verify_common_declassification(&grant.body().claims, request, grant.authority_key(), || {
-        grant.verify_integrity_embedded_key()
-    })
+    verify_declassification_with_pin(
+        &grant.body().claims,
+        request,
+        grant.authority_key(),
+        |trusted| {
+            // PublicKey equality compares IDs. Require the bytes selected by
+            // the host at both boundaries before using the resolved key.
+            if grant.authority_key().as_bytes() != trusted.as_bytes() {
+                return Err(DeclassificationError::UntrustedAuthority);
+            }
+            let pinned = keys
+                .resolve(AuthorityRole::FlowRecovery, &trusted.id())
+                .filter(|key| key.id() == trusted.id() && key.as_bytes() == trusted.as_bytes())
+                .ok_or(DeclassificationError::UntrustedAuthority)?;
+            grant
+                .verify_signature(&pinned)
+                .map_err(|_| DeclassificationError::InvalidSignature)
+        },
+    )
 }
 
 fn verify_common_declassification(
@@ -345,6 +364,17 @@ fn verify_common_declassification(
     request: &DeclassificationVerificationRequest,
     authority_key: &PublicKey,
     signature: impl FnOnce() -> chio_core_types::Result<bool>,
+) -> Result<VerifiedDeclassification, DeclassificationError> {
+    verify_declassification_with_pin(body, request, authority_key, |_| {
+        signature().map_err(|_| DeclassificationError::InvalidSignature)
+    })
+}
+
+fn verify_declassification_with_pin(
+    body: &DeclassificationGrantBody,
+    request: &DeclassificationVerificationRequest,
+    authority_key: &PublicKey,
+    signature: impl FnOnce(&PublicKey) -> Result<bool, DeclassificationError>,
 ) -> Result<VerifiedDeclassification, DeclassificationError> {
     body.validate()
         .map_err(|_| DeclassificationError::InvalidGrant)?;
@@ -391,7 +421,7 @@ fn verify_common_declassification(
     if trusted_key != authority_key {
         return Err(DeclassificationError::UntrustedAuthority);
     }
-    if !signature().map_err(|_| DeclassificationError::InvalidSignature)? {
+    if !signature(trusted_key)? {
         return Err(DeclassificationError::InvalidSignature);
     }
     Ok(VerifiedDeclassification {
@@ -408,7 +438,7 @@ fn verify_common_declassification(
         tool_name: body.tool_name().clone(),
         purpose: body.purpose().clone(),
         authority_key_id: body.authority_key_id().clone(),
-        authority_key: authority_key.clone(),
+        authority_key: trusted_key.clone(),
         issued_at_unix_seconds: body.issued_at_unix_seconds(),
         expires_at_unix_seconds: body.expires_at_unix_seconds(),
     })

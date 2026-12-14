@@ -1,96 +1,118 @@
 # chio-cpp-kernel-ffi
 
-`chio-cpp-kernel-ffi` exposes offline capability evaluation and verification,
-receipt signing, and portable-passport verification to `sdks/cpp/chio-cpp-kernel`.
-It adapts `chio-kernel-core` to JSON C strings and Rust-owned result buffers.
-Its ABI version is 2; the library produces `staticlib`, `cdylib`, and `rlib`.
+This internal crate exposes offline Chio evaluation, capability inspection and
+receipt signing through **C ABI 2**. It builds a static library, a dynamic
+library and an rlib. Pair the library with the header generated from the same
+source and check `chio_kernel_ffi_abi_version() == 2` before using other symbols.
 
 ## Usage
 
-Verify a signed direct capability through the exported Rust-accessible C ABI:
+Create a kernel once from authenticated host configuration. The host pins
+`capability_issuers` as a nonempty array of `pk1.` public keys. Use a distinct
+replay authority for each deployment. A configuration template follows.
+Replace the placeholders before use.
 
-```rust
-use std::ffi::CString;
-use chio_core_types::capability::{
-    scope::{ChioScope, Operation, ToolGrant},
-    token::{CapabilityToken, CapabilityTokenBody},
-};
-use chio_core_types::crypto::Keypair;
-use chio_cpp_kernel_ffi::{
-    chio_kernel_buffer_free, chio_kernel_ffi_abi_version,
-    chio_kernel_verify_capability_json, CHIO_KERNEL_FFI_STATUS_OK,
-};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(chio_kernel_ffi_abi_version(), 1);
-    let issuer = Keypair::from_seed(&[9; 32]);
-    let subject = Keypair::from_seed(&[10; 32]);
-    let token = CapabilityToken::sign(CapabilityTokenBody {
-        id: "example-cap".into(), issuer: issuer.public_key(),
-        subject: subject.public_key(), issued_at: 100, expires_at: 200,
-        delegation_chain: vec![], aggregate_invocation_budget: None,
-        scope: ChioScope {
-            grants: vec![ToolGrant {
-                server_id: "echo-server".into(), tool_name: "echo".into(),
-                operations: vec![Operation::Invoke], constraints: vec![],
-                max_invocations: None, max_cost_per_invocation: None,
-                max_total_cost: None, dpop_required: None,
-            }],
-            resource_grants: vec![], prompt_grants: vec![],
-        },
-    }, &issuer)?;
-    let input = CString::new(serde_json::to_string(&token)?)?;
-    let authority = CString::new(issuer.public_key().to_hex())?;
-    let result = chio_kernel_verify_capability_json(
-        input.as_ptr(), authority.as_ptr(), 150,
-    );
-    // SAFETY: the live result buffer has exactly result.data.len bytes.
-    let output = unsafe {
-        std::slice::from_raw_parts(result.data.ptr, result.data.len).to_vec()
-    };
-    chio_kernel_buffer_free(result.data);
-    assert_eq!(result.status, CHIO_KERNEL_FFI_STATUS_OK);
-    let verified: serde_json::Value = serde_json::from_slice(&output)?;
-    assert_eq!(verified["id"], "example-cap");
-    Ok(())
+```json
+{
+  "capability_issuers": ["<trusted issuer pk1 text>"],
+  "proof_replay_authority": {
+    "destination_store_uuid": "<unique replay store>",
+    "dpop_authority_id": "<authority>",
+    "expectation_id": "<expectation>",
+    "proof_ttl_secs": 300,
+    "max_clock_skew_secs": 30
+  },
+  "proof_nonce_capacity": 4096
 }
 ```
 
-The sample runs offline with existing dependencies. Fixed seeds are example
-keys. Foreign callers include [chio_kernel_ffi.h](include/chio/chio_kernel_ffi.h)
-and link the matching target library after checking the ABI version.
+The following C++ example shows handle ownership and the two checks required
+before accepting an invocation. The host provides `consume_allow`, which must
+parse the complete length-delimited JSON response and return true only for an
+explicit `"verdict":"allow"`. Keep the handle across calls so the replay store
+remains effective.
 
-## Guarantees
+```cpp
+#include <chio/chio_kernel_ffi.h>
+#include <memory>
 
-`chio_kernel_evaluate_json` uses `evaluate_with_full_floor_and_root` to check
-issuer trust, signature/time, negotiated capability features, chain binding,
-subject/request scope, and sibling-share admission against supplied snapshots.
-It uses `AllowClassical`, an empty guard list, and no session filesystem roots.
-`PendingApproval` maps to a deny verdict. Governed approval and supplemental
-authorization request fields reject before evaluation.
+using Kernel = std::unique_ptr<ChioKernel, decltype(&chio_kernel_free)>;
 
-`chio_kernel_sign_receipt_json(body, content_hex, seed)` recomputes the content
-hash from supplied bytes and checks the kernel key before signing. The explicit
-`chio_kernel_sign_receipt_relaying_trusted_body_json` trusts the body's content
-hash. Callers using the relay must establish trust in its upstream producer.
-Relay signing is permitted only when forwarding an upstream-trusted body
-without its content preimage. Paths holding evaluated content must use
-`chio_kernel_sign_receipt_json` with that preimage, as required by the
-protocol. The relay export cannot enforce this caller obligation.
+Kernel open_kernel(const char* config_json) {
+    ChioKernel* raw = nullptr;
+    if (chio_kernel_ffi_abi_version() != 2) {
+        return Kernel(nullptr, &chio_kernel_free);
+    }
+    auto result = chio_kernel_new(config_json, &raw);
+    chio_kernel_buffer_free(result.data);
+    return Kernel(result.status == CHIO_KERNEL_FFI_STATUS_OK ? raw : nullptr,
+                  &chio_kernel_free);
+}
 
-Callers supply valid readable NUL-terminated UTF-8 inputs. Null and UTF-8 checks
-do not establish pointer validity. Results contain length-delimited UTF-8 and
-must be freed once with `chio_kernel_buffer_free`, preserving pointer and length.
-Independent calls have local state; callers synchronize shared buffers and frees.
-`run_ffi` catches unwinding panics during wrapped processing, after input reads.
+bool evaluate(const Kernel& kernel, const char* input_json,
+              bool (*consume_allow)(const uint8_t*, size_t) noexcept) {
+    if (!kernel || !consume_allow) return false;
+    auto result = chio_kernel_evaluate_json(kernel.get(), input_json);
+    const bool allowed = result.status == CHIO_KERNEL_FFI_STATUS_OK &&
+                         result.data.len != 0 &&
+                         consume_allow(result.data.ptr, result.data.len);
+    chio_kernel_buffer_free(result.data);
+    return allowed;
+}
+```
+
+A successful construction writes the output pointer. Free a handle once, after
+all callers finish. Concurrent calls on a live handle serialize. The library
+refuses a second live handle for the same destination store. The nonce store
+is in memory. A process restart or freed handle loses that state. Maintain one
+owner per replay authority across library copies, processes and devices.
+
+## Requests and guarantees
+
+- `chio_kernel_evaluate_json` takes a handle and a JSON object containing
+  `capability`, `request`, `subject_key`, `caller_proof` and
+  `capability_trust_roots`. The host supplies authenticated scope hashes indexed
+  by issuer KeyId, plus optional peer policy, direct root and parent budgets.
+  Derive these from trusted policy independently of the submitted token.
+- `request` carries `request_id`, `server_id`, `tool_name` and `arguments`.
+  The kernel derives the acting subject from a signature under `subject_key`.
+  Caller-specified identity, issuer lists and clock overrides are rejected.
+- `caller_proof` is unpadded base64url of the signed `chio.dpop_proof.v1` JSON
+  envelope. It binds the subject KeyId, capability ID, server, tool, hash of
+  canonical arguments, replay authority, nonce and issuance time. Issue it
+  strictly after the kernel's startup second. A valid proof consumes a nonce
+  even if a later scope or budget check denies the request.
+- `chio_kernel_verify_capability_json` inspects an issuer signature and validity
+  window. `chio_kernel_verify_capability_with_context_json` also checks negotiated
+  features, scope roots and sibling budgets. Both take a handle and emit KeyIds.
+  Neither operation admits an invocation or consumes a proof.
+
+Every string argument must be a stable NUL-terminated C string. Always release
+`result.data` once with `chio_kernel_buffer_free`, including for errors. Output
+is UTF-8 with an explicit byte length and no trailing NUL. An unwinding panic
+returns status 2 and error code 255. Discard a poisoned kernel.
+
+## Receipt signing
+
+`chio_kernel_sign_receipt_json(body, content_hex, seed, len)` checks the signer
+KeyId and recomputes the body's content hash over the decoded preimage. Paths
+holding evaluated content must use this entry point. Use
+`chio_kernel_sign_receipt_relaying_trusted_body_json(body, seed, len)` only to
+forward an authenticated upstream body when the preimage is unavailable.
+The relay trusts the claimed hash. Neither signer accepts a subject-bearing
+receipt because neither receives a verified admission.
+
+Supply a fresh writable, non-overlapping copy of the 32-byte seed. The library
+wipes the supplied buffer in place on return, including on a bad length, invalid
+JSON or an all-zero seed. The host owns the protection and erasure of any other
+copies.
 
 ## Status
 
-Implemented as an internal offline SDK bridge with `publish = false` and no
-Cargo features. Each call creates a fresh budget registry from caller snapshots.
-Tool dispatch, persistent invocation/spend accounting, revocation lookup, DPoP
-replay checks, receipt storage, and guards require the integrating runtime.
-Run `cargo test -p chio-cpp-kernel-ffi` for its focused Rust tests.
+The host controls dispatch, revocation, guards, persistent accounting and
+receipt storage. Budget snapshots apply to one call. A completed evaluation
+can deny even when the ABI status is OK. Unsupported approval extensions fail
+closed. Grants requiring mediated authorization cannot produce offline allows.
 
 ## Related
 

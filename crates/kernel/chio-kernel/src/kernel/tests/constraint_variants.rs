@@ -247,17 +247,41 @@ fn kg4_request_matching_rejects_unsupported_grants_before_route_filtering() {
 
 #[test]
 fn kg4_non_tool_admission_rejects_external_unsupported_scope() {
-    let issuer = make_keypair();
-    let mut config = make_config();
-    config.ca_public_keys.push(issuer.public_key());
-    let kernel = make_kernel(config);
+    use chio_core_types::crypto::{AuthorityRole, KeySet, RoleSigner};
+
+    let issuer = Arc::new(make_keypair());
+    let pin = issuer.public_key();
+    let subject = make_keypair().public_key().id();
     let mut grant = make_grant("db", "sql_query");
     grant
         .constraints
         .push(Constraint::TableAllowlist(vec!["orders".to_string()]));
-    let cap = externally_signed_domain_capability(&issuer, &issuer.public_key(), vec![grant]);
+    let scope = make_scope(vec![grant]);
+    let mut config = make_config();
+    config.capability_issuers = KeySet::from_untrusted_keys([pin.clone()]).unwrap();
+    config
+        .capability_trust_roots
+        .insert(pin.id(), scope_hash(&scope).unwrap());
+    let kernel = make_kernel(config);
+    let now = current_unix_timestamp();
+    let cap = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: uuid::Uuid::new_v4().to_string(),
+            issuer: pin.id(),
+            subject,
+            scope,
+            issued_at: now.saturating_sub(60),
+            expires_at: now.saturating_add(300),
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        },
+        &RoleSigner::new(AuthorityRole::Capability, issuer),
+    )
+    .unwrap();
+    assert!(cap.verify_signature(&pin).unwrap());
+    let snapshot = kernel.authority_snapshot();
     let error = kernel
-        .validate_non_tool_capability(&cap, &cap.subject.to_hex())
+        .validate_non_tool_capability(&snapshot, &cap, &subject.to_hex())
         .unwrap_err();
     assert!(error
         .to_string()
@@ -473,6 +497,8 @@ fn kernel_allows_tool_call_without_model_metadata_when_grant_has_no_model_constr
         }],
         ..ChioScope::default()
     };
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let request = make_request_with_arguments(
@@ -482,11 +508,19 @@ fn kernel_allows_tool_call_without_model_metadata_when_grant_has_no_model_constr
         "srv",
         serde_json::json!({"payload": "hello"}),
     );
-    // model_metadata remains None.
+    assert!(request.model_metadata.is_none());
+    assert_eq!(request.agent_id, agent_kp.public_key().id().to_hex());
+    let original = crate::kernel::OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("bind the original local invocation without model metadata");
 
     assert_eq!(
         kernel
-            .evaluate_tool_call_blocking(&request)
+            .evaluate_tool_call_blocking(original, &request)
             .unwrap()
             .verdict,
         Verdict::Allow,

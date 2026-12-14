@@ -204,18 +204,91 @@ function missingArtifactManifest(manifest) {
   return copy;
 }
 
-function qualifyPromotionScriptOperatorKeyHash() {
-  const source = fs.readFileSync(path.join(contractsDir, "scripts", "promote-deployment.mjs"), "utf8");
-  assert.match(
-    source,
-    /operatorConfig\.operator_key_hash/,
-    "promotion must read the reviewed runtime operator_key_hash"
+const localContracts = [
+  ["chio.anchor-registry", "ChioAnchorRegistry"],
+  ["chio.escrow", "ChioEscrow"],
+  ["chio.bond-vault", "ChioBondVault"],
+  ["chio.price-resolver", "ChioPriceResolver"]
+];
+
+function localConstructors(manifest, sequencer) {
+  const { registry_admin_address: registry, price_admin_address: price } = manifest.operator_configuration;
+  return [[], [registry], [registry], [price, sequencer]];
+}
+
+function checkReviewedLocalManifest(manifest) {
+  assert.equal(manifest.review_context.candidate_release_id, "chio.web3-contract-package.release.v0.2.0");
+  assert.equal(manifest.review_context.deployment_policy_id, "chio.web3-deployment-promotion.v1");
+  assert.deepEqual(Object.keys(manifest.operator_configuration).sort(), [
+    "price_admin_address", "registry_admin_address"
+  ]);
+  for (const address of Object.values(manifest.operator_configuration)) {
+    assert.notEqual(ethers.getAddress(address), ethers.ZeroAddress);
+  }
+  assert.equal(manifest.oracle_configuration.sequencer_uptime_feed, "<local_sequencer_uptime_feed>");
+  assert.deepEqual(manifest.contracts.map((row) => row.contract_id), localContracts.map(([id]) => id));
+  assert.deepEqual(
+    manifest.contracts.map((row) => row.constructor_args),
+    localConstructors(manifest, manifest.oracle_configuration.sequencer_uptime_feed)
   );
-  assert.doesNotMatch(
-    source,
-    /const\s+expectedEdKeyHash\s*=\s*labelHash\(operatorLabel\)/,
-    "promotion must not register a label hash as the operator Ed25519 key hash"
-  );
+}
+
+function checkLocalRollout(dir, manifest, manifestHash, repeatedAnchor = false) {
+  const report = readJson(path.join(dir, "promotion-report.json"));
+  const deployment = readJson(path.join(dir, "deployment.json"));
+  assert.equal(report.status, "promoted");
+  assert.equal(report.manifest_sha256, manifestHash);
+  assert.equal(deployment.manifest_sha256, manifestHash);
+  assert.deepEqual(report.planned_contract_addresses, deployment.planned_contract_addresses);
+  assert.deepEqual(report.deployed_contract_addresses, deployment.deployed_contract_addresses);
+  assert.deepEqual(report.planned_contract_addresses, report.deployed_contract_addresses);
+  assert.deepEqual(report.deployed_runtime_codehashes, deployment.deployed_runtime_codehashes);
+  for (const records of [
+    report.deployed_contract_addresses, report.deployed_runtime_codehashes, deployment.deployment_transactions
+  ]) {
+    assert.deepEqual(Object.keys(records).sort(), localContracts.map(([id]) => id).sort());
+  }
+  for (const id of ["approval.validation", "deployment.create2_rollout", "deployment.post_config"]) {
+    assert.equal(report.checks.find((check) => check.id === id)?.outcome, "pass", id);
+  }
+
+  // Derive each address from the reviewed roles and the official artifact.
+  // The promoter's reported init-code hash is an output under test.
+  const mocks = deployment.local_dependencies;
+  const constructors = localConstructors(manifest, mocks.local_sequencer_uptime_feed);
+  for (const [index, [id, name]] of localContracts.entries()) {
+    const row = manifest.contracts[index];
+    const artifact = readJson(path.join(contractsDir, "artifacts", `${name}.json`));
+    const args = new ethers.Interface(artifact.abi).encodeDeploy(constructors[index]);
+    const initHash = ethers.keccak256(ethers.concat([`0x${artifact.bytecode}`, args]));
+    const salt = ethers.id(`${manifest.salt_namespace}:${row.create2_salt}`);
+    const address = ethers.getCreate2Address(deployment.create2_factory_address, salt, initHash);
+    assert.equal(report.deployed_contract_addresses[id], address, id);
+    const tx = deployment.deployment_transactions[id];
+    assert.equal(tx.init_code_hash, initHash, id);
+    assert.equal(tx.runtime_codehash_check, "matched_artifact_and_contract_package", id);
+    const observation = report.deployed_runtime_codehashes[id];
+    assert.equal(observation.immutable_normalized_runtime_codehash, artifact.deployedRuntimeCodehash, id);
+    assert.equal(observation.package_runtime_codehash, artifact.deployedRuntimeCodehash, id);
+    if (repeatedAnchor && id === "chio.anchor-registry") {
+      assert.equal(tx.status, "already_deployed");
+      assert.equal(tx.tx_hash, null);
+    } else {
+      assert.equal(tx.status, "deployed", id);
+      assert.ok(ethers.isHexString(tx.tx_hash, 32), id);
+    }
+  }
+
+  const { token_allowlist: allowlist, feed_registrations: feeds } = deployment.configuration_transactions;
+  assert.equal(allowlist.settlement_token, mocks.local_mock_usdc_address);
+  assert.equal(allowlist.settlement_token, deployment.settlement_token.address);
+  for (const token of [allowlist.escrow, allowlist.bond_vault]) {
+    assert.equal(token.status, "submitted");
+    assert.ok(ethers.isHexString(token.tx_hash, 32));
+  }
+  assert.deepEqual(feeds.map((feed) => [feed.pair, feed.feed_address]), [["ETH/USD", mocks.local_eth_usd_feed]]);
+  assert.ok(ethers.isHexString(feeds[0].tx_hash, 32));
+  return report;
 }
 
 function prepareBaseMainnetManifest(outputRoot, deployerAddress) {
@@ -223,12 +296,7 @@ function prepareBaseMainnetManifest(outputRoot, deployerAddress) {
   const valuesPath = path.join(outputRoot, "base-mainnet.review-inputs.json");
   writeJson(valuesPath, {
     registry_admin_address: deployerAddress,
-    price_admin_address: deployerAddress,
-    operator_address: deployerAddress,
-    delegate_address: deployerAddress,
-    operator_ed_key_label: "chio-non-testnet-negative-operator",
-    operator_key_hash: "0x0791868d8f29ea735f26a17a9aea038cd4255baac26eac5a74e58a07ed2f1975",
-    delegate_expiry_seconds: 3600
+    price_admin_address: deployerAddress
   });
   runNode([
     path.join("contracts", "scripts", "prepare-reviewed-manifest.mjs"),
@@ -394,10 +462,10 @@ async function main() {
       : path.join(repoRoot, "target", "web3-promotion-qualification");
 
   ensureDir(outputRoot);
-  qualifyPromotionScriptOperatorKeyHash();
 
   const manifestPath = path.join(contractsDir, "deployments", "local-devnet.reviewed.json");
   const manifest = readJson(manifestPath);
+  checkReviewedLocalManifest(manifest);
   const manifestHash = sha256File(manifestPath);
 
   const successRuns = [];
@@ -421,7 +489,7 @@ async function main() {
       promotionArgs.push("--base-builder-code", "bc_localtest");
     }
     runNode(promotionArgs, true);
-    successRuns.push(readJson(path.join(runDir, "promotion-report.json")));
+    successRuns.push(checkLocalRollout(runDir, manifest, manifestHash));
   }
 
   assert.equal(
@@ -462,6 +530,8 @@ async function main() {
   );
   const badApprovalReport = readJson(path.join(badApprovalDir, "promotion-report.json"));
   assert.equal(badApprovalReport.status, "failed");
+  assert.match(badApprovalReport.error, /deployment approval manifest hash does not match/);
+  assert.equal(badApprovalReport.checks.some((check) => check.id === "deployment.create2_rollout"), false);
 
   const resumeDir = path.join(outputRoot, "resume-existing");
   ensureDir(resumeDir);
@@ -492,12 +562,8 @@ async function main() {
     ],
     true
   );
-  const resumeDeployment = readJson(path.join(resumeDir, "deployment.json"));
-  assert.equal(
-    resumeDeployment.deployment_transactions["chio.identity-registry"].status,
-    "already_deployed",
-    "duplicate-salt resume should skip an already deployed CREATE2 address"
-  );
+  const resumed = checkLocalRollout(resumeDir, duplicateManifest, duplicateManifestHash, true);
+  assert.deepEqual(resumed.deployed_contract_addresses, successRuns[0].deployed_contract_addresses);
 
   const rollbackFailureDir = path.join(outputRoot, "negative-rollback");
   ensureDir(rollbackFailureDir);
@@ -528,7 +594,12 @@ async function main() {
     ],
     false
   );
+  const failure = readJson(path.join(rollbackFailureDir, "promotion-report.json"));
+  assert.equal(failure.status, "failed");
+  assert.equal(failure.error, "chio.anchor-registry artifact or source does not match the official contract");
+  assert.equal(failure.checks.some((check) => check.id === "deployment.create2_rollout"), false);
   const rollbackPlan = readJson(path.join(rollbackFailureDir, "rollback-plan.json"));
+  assert.ok(rollbackPlan.snapshot_id);
   assert.equal(rollbackPlan.rollback_executed, true, "rollback should execute on failed local promotion");
 
   const negativeAssuranceReports = await qualifyNonTestnetSecurityOwnerNegatives(outputRoot);
@@ -541,7 +612,7 @@ async function main() {
       {
         id: "promotion.reproducible_rollout",
         outcome: "pass",
-        note: "Two fresh local-devnet promotion runs produced identical CREATE2-planned and deployed contract addresses."
+        note: "Two fresh local promotions matched the four addresses derived from reviewed constructor inputs and registered the feed and both token allowlists."
       },
       {
         id: "promotion.base_builder_code_attribution",
@@ -561,7 +632,7 @@ async function main() {
       {
         id: "promotion.rollback_on_failure",
         outcome: "pass",
-        note: "Duplicate-salt deployment failure triggered explicit local snapshot rollback."
+        note: "The unreviewed anchor artifact path was refused before rollout and the local snapshot was restored."
       },
       {
         id: "promotion.non_testnet_security_owner_gate",

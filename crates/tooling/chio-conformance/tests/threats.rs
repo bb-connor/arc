@@ -15,7 +15,6 @@
 //! - resource_exhaustion_dos
 //! - delegation_chain_abuse
 //! - weights_hash_spoof
-//! - pq_signature_downgrade
 //! - tee_quote_forgery
 //! - passkey_credential_theft
 //! - audience_confusion
@@ -55,9 +54,6 @@ mod delegation_chain_abuse;
 
 #[path = "threats/weights_hash_spoof.rs"]
 mod weights_hash_spoof;
-
-#[path = "threats/pq_signature_downgrade.rs"]
-mod pq_signature_downgrade;
 
 #[path = "threats/tee_quote_forgery.rs"]
 mod tee_quote_forgery;

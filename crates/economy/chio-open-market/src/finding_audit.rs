@@ -18,10 +18,10 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
 use chio_core_types::hashing::sha256;
 use chio_finding::{
-    audit_epoch_precommitment_sha256, derive_audit_seed_commitment, signed_envelope_sha256,
+    audit_epoch_precommitment_sha256, derive_audit_seed_commitment,
     verify_outcome_challenge_binding, verify_signed_audit_epoch, verify_signed_audit_report,
     verify_signed_audit_round_authorization, verify_signed_authority_status,
     verify_signed_challenge, verify_signed_challenge_outcome, FindingAuditEpoch,
@@ -122,6 +122,9 @@ pub struct AuditSelection {
 /// one report verification. Grouping the witness set keeps the verifier API
 /// explicit without an error-prone positional authority list.
 pub struct FindingAuditReportWitnesses<'a> {
+    /// Independently enrolled keys for the authorized schema roles. Policy
+    /// pins select exact signers within this trusted resolver.
+    pub keys: &'a dyn RoleKeyResolver,
     /// Governance-pinned lifecycle policy for the independent randomness
     /// witness that committed the seed before it was revealed.
     pub pinned_seed_witness_policy: FindingAuthorityKeyPolicy,
@@ -130,7 +133,7 @@ pub struct FindingAuditReportWitnesses<'a> {
     pub pinned_audit_policy: FindingAuthorityKeyPolicy,
     pub pinned_governance_policy: FindingAuthorityKeyPolicy,
     pub round_authorization: SignedFindingAuditRoundAuthorization,
-    pub pinned_status_authority: PublicKey,
+    pub pinned_status_authority: KeyId,
     /// Fresh post-publication status for the audit authority policy.
     pub audit_status: SignedFindingAuthorityStatus,
     /// Fresh authenticated status covering the instant the seed witness
@@ -227,7 +230,7 @@ pub enum FindingAuditError {
     AttemptCostCurrencyMismatch,
     #[error("per-attempt cost must be greater than zero")]
     ZeroAttemptCost,
-    #[error("report does not bind the presented epoch envelope digest")]
+    #[error("report does not bind the presented signed epoch statement")]
     EpochEnvelopeMismatch,
     #[error("audit report must be published strictly after its epoch commitment")]
     ReportNotAfterEpoch,
@@ -271,7 +274,7 @@ pub enum FindingAuditError {
     Attempt(FindingError),
     #[error("audit attempt {0} did not use the venue-audit authorization branch")]
     AttemptAuthorization(String),
-    #[error("audit attempt {0} does not bind this audit epoch envelope")]
+    #[error("audit attempt {0} does not bind this audit epoch statement")]
     AttemptRoundBinding(String),
     #[error("audit attempt {0} was not filed inside the committed report interval")]
     AttemptTimeBinding(String),
@@ -279,13 +282,13 @@ pub enum FindingAuditError {
     AttemptSelectionBinding(String),
     #[error("more than one signed attempt names attempted finding {0}")]
     DuplicateAttempt(String),
-    #[error("signed attempt envelope {0} is absent from the report")]
+    #[error("signed attempt reference {0} is absent from the report")]
     AttemptDigestMismatch(String),
     #[error("audit outcome {0} does not resolve one reported attempt")]
     OutcomeAttemptBinding(String),
     #[error("audit outcome {0} did not use the venue-audit authorization branch")]
     OutcomeAuthorization(String),
-    #[error("audit outcome {0} does not bind this audit epoch envelope")]
+    #[error("audit outcome {0} does not bind this audit epoch statement")]
     OutcomeRoundBinding(String),
     #[error("audit outcome {0} was not evaluated inside the committed report interval")]
     OutcomeTimeBinding(String),
@@ -293,7 +296,7 @@ pub enum FindingAuditError {
     OutcomeSelectionBinding(String),
     #[error("more than one signed outcome names attempted finding {0}")]
     DuplicateOutcome(String),
-    #[error("signed outcome envelope {0} is absent from the report")]
+    #[error("signed outcome reference {0} is absent from the report")]
     OutcomeDigestMismatch(String),
     #[error("audit arithmetic exceeded its representable range")]
     Overflow,
@@ -344,6 +347,25 @@ pub fn audit_target_count(
     u64::try_from(numerator.div_ceil(BPS_DENOMINATOR)).map_err(|_| FindingAuditError::Overflow)
 }
 
+/// Verify the venue statement and its detached seed witness under separate
+/// externally chosen identities before running either selection algorithm.
+fn selection_epoch<'a>(
+    epoch: &'a SignedFindingAuditEpoch,
+    pinned_audit_authority: &KeyId,
+    pinned_seed_witness: &KeyId,
+    keys: &dyn RoleKeyResolver,
+) -> Result<&'a FindingAuditEpoch, FindingAuditError> {
+    verify_signed_audit_epoch(epoch, pinned_audit_authority, pinned_seed_witness, keys).map_err(
+        |error| match error {
+            FindingError::AuthorityMismatch("audit_seed_witness") => {
+                FindingAuditError::RandomnessWitnessMismatch
+            }
+            other => FindingAuditError::Epoch(other),
+        },
+    )?;
+    Ok(&epoch.statement.body)
+}
+
 /// Select the round's audit targets from the revealed seed.
 ///
 /// The algorithm, pinned as [`AUDIT_SELECTION_ALGORITHM_V1`]:
@@ -368,12 +390,15 @@ pub fn audit_target_count(
 /// There is no random source: the seed is the only entropy, and it was
 /// committed before the snapshot could be shaped around it.
 pub fn select_audit_targets(
-    epoch: &FindingAuditEpoch,
-    pinned_seed_witness: &PublicKey,
+    epoch: &SignedFindingAuditEpoch,
+    pinned_audit_authority: &KeyId,
+    pinned_seed_witness: &KeyId,
+    keys: &dyn RoleKeyResolver,
     revealed_seed: &str,
     eligible: &[EligibleListing],
 ) -> Result<Vec<AuditSelection>, FindingAuditError> {
-    select_targets(epoch, pinned_seed_witness, revealed_seed, eligible, None)
+    let epoch = selection_epoch(epoch, pinned_audit_authority, pinned_seed_witness, keys)?;
+    select_targets(epoch, revealed_seed, eligible, None)
 }
 
 /// Select the round's audit targets, capped by what the committed budget
@@ -389,30 +414,25 @@ pub fn select_audit_targets(
 /// The capped result is a prefix of [`select_audit_targets`], so the two
 /// never disagree about which listings come first.
 pub fn select_audit_targets_within_budget(
-    epoch: &FindingAuditEpoch,
-    pinned_seed_witness: &PublicKey,
+    epoch: &SignedFindingAuditEpoch,
+    pinned_audit_authority: &KeyId,
+    pinned_seed_witness: &KeyId,
+    keys: &dyn RoleKeyResolver,
     revealed_seed: &str,
     eligible: &[EligibleListing],
     per_attempt_cost: &MonetaryAmount,
 ) -> Result<Vec<AuditSelection>, FindingAuditError> {
-    select_targets(
-        epoch,
-        pinned_seed_witness,
-        revealed_seed,
-        eligible,
-        Some(per_attempt_cost),
-    )
+    let epoch = selection_epoch(epoch, pinned_audit_authority, pinned_seed_witness, keys)?;
+    select_targets(epoch, revealed_seed, eligible, Some(per_attempt_cost))
 }
 
 /// Verify a published signed audit report against its signed epoch, as an
 /// independent auditor.
 ///
-/// The report is bound to its epoch by ENVELOPE digest, so the round it
-/// answers for is the exact signed artifact the caller presents, not merely
-/// one with equal contents. From the seed the report reveals, the selection
-/// is re-run here and the report's selected set must equal it exactly: an
-/// added target, a dropped target, or a seed outside the commitment each
-/// reject with their own error.
+/// The report binds the signed epoch statement by schema, signer ID and
+/// canonical body. Both the epoch and its detached seed witness must verify.
+/// Re-signing an unchanged statement preserves the reference. Selection is
+/// replayed from the revealed seed and must match the reported set exactly.
 ///
 /// The bound epoch is validated before the report time is compared, and the
 /// report must be published strictly after the epoch commitment. A report
@@ -423,10 +443,10 @@ pub fn select_audit_targets_within_budget(
 /// either recorded as a missed attempt with a reason or attempted, and each
 /// attempted selection owes exactly one signed attempt envelope and one
 /// resolved, evaluator-signed outcome. The outcome must name that selection, use the
-/// venue-audit authorization branch, carry this exact epoch envelope from its
+/// venue-audit authorization branch, carry the signed epoch reference from its
 /// signed challenge authorization, and be evaluated after commitment but no
 /// later than publication.
-/// The report must carry the digest of each exact signed outcome envelope.
+/// The report must carry the signed body reference of each verified outcome.
 ///
 /// Selection order is not part of the report's contract: the artifact's
 /// list carries no ordering semantics, so set equality is required and the
@@ -471,20 +491,30 @@ pub fn verify_audit_report(
         epoch,
         &witnesses.pinned_audit_policy.key,
         &witnesses.pinned_seed_witness_policy.key,
+        witnesses.keys,
     )
     .map_err(FindingAuditError::Epoch)?;
-    verify_signed_audit_report(report, &witnesses.pinned_audit_policy.key)
+    let epoch_ref = epoch
+        .statement
+        .body_ref()
+        .map_err(|_| FindingAuditError::Epoch(FindingError::Canonicalization))?;
+    let epoch = &epoch.statement.body;
+    verify_signed_audit_report(report, &witnesses.pinned_audit_policy.key, witnesses.keys)
         .map_err(FindingAuditError::Report)?;
-    if report.body.reported_at <= epoch.body.committed_at {
+    if report.body.reported_at <= epoch.committed_at {
         return Err(FindingAuditError::ReportNotAfterEpoch);
     }
-    if epoch.body.committed_at < witnesses.pinned_audit_policy.valid_from
+    if epoch.committed_at < witnesses.pinned_audit_policy.valid_from
         || report.body.reported_at >= witnesses.pinned_audit_policy.valid_until
     {
         return Err(FindingAuditError::AuditAuthorityWindow);
     }
-    verify_signed_authority_status(&witnesses.audit_status, &witnesses.pinned_status_authority)
-        .map_err(FindingAuditError::AuditAuthorityStatus)?;
+    verify_signed_authority_status(
+        &witnesses.audit_status,
+        &witnesses.pinned_status_authority,
+        witnesses.keys,
+    )
+    .map_err(FindingAuditError::AuditAuthorityStatus)?;
     let audit_status = &witnesses.audit_status.body;
     if audit_status.status_ref != witnesses.pinned_audit_policy.revocation_status_ref
         || audit_status.authority_id != witnesses.pinned_audit_policy.authority_id
@@ -507,14 +537,15 @@ pub fn verify_audit_report(
     {
         return Err(FindingAuditError::AuditAuthorityRevoked);
     }
-    if epoch.body.seed_witnessed_at < witnesses.pinned_seed_witness_policy.valid_from
-        || epoch.body.seed_witnessed_at >= witnesses.pinned_seed_witness_policy.valid_until
+    if epoch.seed_witnessed_at < witnesses.pinned_seed_witness_policy.valid_from
+        || epoch.seed_witnessed_at >= witnesses.pinned_seed_witness_policy.valid_until
     {
         return Err(FindingAuditError::SeedWitnessWindow);
     }
     verify_signed_authority_status(
         &witnesses.seed_witness_status,
         &witnesses.pinned_status_authority,
+        witnesses.keys,
     )
     .map_err(FindingAuditError::SeedWitnessStatus)?;
     let seed_status = &witnesses.seed_witness_status.body;
@@ -525,7 +556,7 @@ pub fn verify_audit_report(
     {
         return Err(FindingAuditError::SeedWitnessStatusBinding);
     }
-    if seed_status.observed_at < epoch.body.seed_witnessed_at
+    if seed_status.observed_at < epoch.seed_witnessed_at
         || seed_status.observed_at > report.body.reported_at
         || report
             .body
@@ -537,7 +568,7 @@ pub fn verify_audit_report(
     }
     if seed_status
         .revoked_from
-        .is_some_and(|revoked_from| revoked_from <= epoch.body.seed_witnessed_at)
+        .is_some_and(|revoked_from| revoked_from <= epoch.seed_witnessed_at)
     {
         return Err(FindingAuditError::SeedWitnessRevoked);
     }
@@ -548,16 +579,19 @@ pub fn verify_audit_report(
     verify_signed_audit_round_authorization(
         &witnesses.round_authorization,
         &witnesses.pinned_governance_policy.key,
+        witnesses.keys,
     )
     .map_err(FindingAuditError::RoundAuthorization)?;
-    let authorization_digest = signed_envelope_sha256(&witnesses.round_authorization)
-        .map_err(FindingAuditError::RoundAuthorization)?;
-    if epoch.body.authorization_digest != authorization_digest
+    let authorization_ref = witnesses
+        .round_authorization
+        .body_ref()
+        .map_err(|_| FindingAuditError::RoundAuthorization(FindingError::Canonicalization))?;
+    if epoch.authorization_ref != authorization_ref
         || witnesses
             .round_authorization
             .body
             .epoch_precommitment_sha256
-            != audit_epoch_precommitment_sha256(&epoch.body)
+            != audit_epoch_precommitment_sha256(epoch)
                 .map_err(FindingAuditError::RoundAuthorization)?
     {
         return Err(FindingAuditError::RoundAuthorizationBinding);
@@ -566,27 +600,21 @@ pub fn verify_audit_report(
         < witnesses.pinned_governance_policy.valid_from
         || witnesses.round_authorization.body.authorized_at
             >= witnesses.pinned_governance_policy.valid_until
-        || witnesses.round_authorization.body.authorized_at > epoch.body.committed_at
-        || witnesses.round_authorization.body.expires_at <= epoch.body.committed_at
+        || witnesses.round_authorization.body.authorized_at > epoch.committed_at
+        || witnesses.round_authorization.body.expires_at <= epoch.committed_at
     {
         return Err(FindingAuditError::RoundAuthorizationWindow);
     }
-    let epoch_envelope_sha256 = signed_envelope_sha256(epoch).map_err(FindingAuditError::Epoch)?;
-    let epoch = &epoch.body;
     let report = &report.body;
-    if report.audit_epoch_envelope_sha256 != epoch_envelope_sha256 {
+    if report.audit_epoch_ref != epoch_ref {
         return Err(FindingAuditError::EpochEnvelopeMismatch);
     }
 
-    let expected = select_audit_targets(
-        epoch,
-        &witnesses.pinned_seed_witness_policy.key,
-        &report.revealed_seed,
-        eligible,
-    )?;
+    let expected = select_targets(epoch, &report.revealed_seed, eligible, None)?;
     verify_signed_authority_status(
         &witnesses.governance_status,
         &witnesses.pinned_status_authority,
+        witnesses.keys,
     )
     .map_err(FindingAuditError::GovernanceStatus)?;
     let governance_status = &witnesses.governance_status.body;
@@ -643,7 +671,7 @@ pub fn verify_audit_report(
         .len()
         .checked_sub(report.missed_attempts.len())
         .ok_or(FindingAuditError::Overflow)?;
-    let attempt_envelopes = report.attempt_envelope_sha256s.len();
+    let attempt_envelopes = report.attempt_refs.len();
     match attempt_envelopes.cmp(&attempted) {
         Ordering::Less => {
             return Err(FindingAuditError::UnaccountedSelection {
@@ -659,7 +687,7 @@ pub fn verify_audit_report(
         }
         Ordering::Equal => {}
     }
-    let outcomes = report.outcome_envelope_digests.len();
+    let outcomes = report.outcome_refs.len();
     match outcomes.cmp(&attempted) {
         Ordering::Less => {
             return Err(FindingAuditError::MissingOutcome {
@@ -716,16 +744,10 @@ pub fn verify_audit_report(
         }
         Ordering::Equal => {}
     }
-    let reported_attempt_digests: BTreeSet<&str> = report
-        .attempt_envelope_sha256s
-        .iter()
-        .map(String::as_str)
-        .collect();
+    let reported_attempts: BTreeSet<_> = report.attempt_refs.iter().copied().collect();
     let mut resolved_attempts = Vec::with_capacity(witnesses.audit_attempts.len());
     let mut attempted_once = BTreeSet::new();
     for signed in witnesses.audit_attempts {
-        verify_signed_challenge(signed, &witnesses.pinned_audit_policy.key)
-            .map_err(FindingAuditError::Attempt)?;
         let challenge = &signed.body;
         let FindingChallengeAuthorization::VenueAudit(authorization) = &challenge.authorization
         else {
@@ -733,12 +755,19 @@ pub fn verify_audit_report(
                 challenge.challenge_id.clone(),
             ));
         };
-        if authorization.audit_epoch_envelope_sha256 != epoch_envelope_sha256 {
+        verify_signed_challenge(
+            signed,
+            &witnesses.pinned_audit_policy.key,
+            None,
+            witnesses.keys,
+        )
+        .map_err(FindingAuditError::Attempt)?;
+        if authorization.audit_epoch_ref != epoch_ref {
             return Err(FindingAuditError::AttemptRoundBinding(
                 challenge.challenge_id.clone(),
             ));
         }
-        if authorization.authorization_digest != authorization_digest {
+        if authorization.authorization_ref != authorization_ref {
             return Err(FindingAuditError::AttemptRoundBinding(
                 challenge.challenge_id.clone(),
             ));
@@ -772,17 +801,17 @@ pub fn verify_audit_report(
                 challenge.finding_id.clone(),
             ));
         }
-        let envelope_digest = signed_envelope_sha256(signed).map_err(FindingAuditError::Attempt)?;
-        if !reported_attempt_digests.contains(envelope_digest.as_str()) {
-            return Err(FindingAuditError::AttemptDigestMismatch(envelope_digest));
+        let attempt_ref = signed
+            .body_ref()
+            .map_err(|_| FindingAuditError::Attempt(FindingError::Canonicalization))?;
+        if !reported_attempts.contains(&attempt_ref) {
+            return Err(FindingAuditError::AttemptDigestMismatch(
+                attempt_ref.to_hex(),
+            ));
         }
-        resolved_attempts.push((envelope_digest, signed));
+        resolved_attempts.push((attempt_ref, signed));
     }
-    let reported_digests: BTreeSet<&str> = report
-        .outcome_envelope_digests
-        .iter()
-        .map(String::as_str)
-        .collect();
+    let reported_outcomes: BTreeSet<_> = report.outcome_refs.iter().copied().collect();
     let mut resolved_selections = BTreeSet::new();
     for signed in witnesses.resolved_outcomes {
         let outcome = &signed.body;
@@ -806,7 +835,8 @@ pub fn verify_audit_report(
         policy
             .validate("audit evaluator policy")
             .map_err(FindingAuditError::Outcome)?;
-        verify_signed_challenge_outcome(signed, &policy.key).map_err(FindingAuditError::Outcome)?;
+        verify_signed_challenge_outcome(signed, &policy.key, witnesses.keys)
+            .map_err(FindingAuditError::Outcome)?;
         if outcome.evaluated_at <= epoch.committed_at || outcome.evaluated_at >= report.reported_at
         {
             return Err(FindingAuditError::OutcomeTimeBinding(
@@ -820,8 +850,12 @@ pub fn verify_audit_report(
                 && status.body.key == policy.key
                 && status.body.key_epoch == policy.key_epoch
         }) {
-            verify_signed_authority_status(status, &witnesses.pinned_status_authority)
-                .map_err(FindingAuditError::OutcomeStatus)?;
+            verify_signed_authority_status(
+                status,
+                &witnesses.pinned_status_authority,
+                witnesses.keys,
+            )
+            .map_err(FindingAuditError::OutcomeStatus)?;
             match latest_status {
                 None => latest_status = Some(status),
                 Some(latest) => match status.body.observed_at.cmp(&latest.body.observed_at) {
@@ -863,7 +897,7 @@ pub fn verify_audit_report(
                 outcome.outcome_id.clone(),
             ));
         }
-        if outcome.audit_epoch_envelope_sha256.as_deref() != Some(epoch_envelope_sha256.as_str()) {
+        if outcome.audit_epoch_ref != Some(epoch_ref) {
             return Err(FindingAuditError::OutcomeRoundBinding(
                 outcome.outcome_id.clone(),
             ));
@@ -881,7 +915,7 @@ pub fn verify_audit_report(
         }
         let Some((_, attempt)) = resolved_attempts
             .iter()
-            .find(|(digest, _)| digest == &outcome.challenge_envelope_sha256)
+            .find(|(reference, _)| reference == &outcome.challenge_ref)
         else {
             return Err(FindingAuditError::OutcomeAttemptBinding(
                 outcome.outcome_id.clone(),
@@ -901,15 +935,19 @@ pub fn verify_audit_report(
         }
         verify_outcome_challenge_binding(outcome, attempt).map_err(FindingAuditError::Outcome)?;
         if outcome.evidence_kind != attempt.body.evidence.kind()
-            || outcome.verifier_profile_envelope_sha256 != attempt.body.profile_envelope_sha256
+            || outcome.verifier_profile_ref != attempt.body.profile_ref
         {
             return Err(FindingAuditError::OutcomeAttemptBinding(
                 outcome.outcome_id.clone(),
             ));
         }
-        let envelope_digest = signed_envelope_sha256(signed).map_err(FindingAuditError::Outcome)?;
-        if !reported_digests.contains(envelope_digest.as_str()) {
-            return Err(FindingAuditError::OutcomeDigestMismatch(envelope_digest));
+        let outcome_ref = signed
+            .body_ref()
+            .map_err(|_| FindingAuditError::Outcome(FindingError::Canonicalization))?;
+        if !reported_outcomes.contains(&outcome_ref) {
+            return Err(FindingAuditError::OutcomeDigestMismatch(
+                outcome_ref.to_hex(),
+            ));
         }
     }
     Ok(())
@@ -967,17 +1005,13 @@ struct DrawnListing {
     draw: DrawValue,
 }
 
+// Only call after verifying both the epoch statement and its detached witness.
 fn select_targets(
     epoch: &FindingAuditEpoch,
-    pinned_seed_witness: &PublicKey,
     revealed_seed: &str,
     eligible: &[EligibleListing],
     per_attempt_cost: Option<&MonetaryAmount>,
 ) -> Result<Vec<AuditSelection>, FindingAuditError> {
-    epoch.validate().map_err(FindingAuditError::Epoch)?;
-    if epoch.seed_witness != *pinned_seed_witness {
-        return Err(FindingAuditError::RandomnessWitnessMismatch);
-    }
     if epoch.selection_algorithm_id != AUDIT_SELECTION_ALGORITHM_V1 {
         return Err(FindingAuditError::UnsupportedAlgorithm(
             epoch.selection_algorithm_id.clone(),

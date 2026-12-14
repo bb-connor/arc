@@ -46,8 +46,8 @@ pub use graph::{
 pub use plans::validate_semantic_plan;
 pub use registry::{
     compile_semantic_registry, validate_semantic_channels, CompiledSemanticRegistryV1,
-    ExposedSemanticToolV1, MAX_EXPOSED_TOOLS, MAX_PUBLISHER_ROOTS, MAX_REGISTRY_OPERATIONS,
-    MAX_REGISTRY_PACKAGES, MAX_SELECTOR_TEXT_BYTES,
+    ExposedSemanticToolV1, SemanticRoots, MAX_EXPOSED_TOOLS, MAX_PUBLISHER_ROOTS,
+    MAX_REGISTRY_OPERATIONS, MAX_REGISTRY_PACKAGES, MAX_SELECTOR_TEXT_BYTES,
 };
 pub use selectors::{
     evaluate_semantic_selector, project_semantic_fields, validate_semantic_payload,

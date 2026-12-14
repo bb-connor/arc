@@ -1,6 +1,8 @@
 //! Capture actual invocation custody and preserve its original live handoff.
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::credential_reservation::DispatchCredentialReservation;
+use chio_kernel_core::VerifiedCapability;
 
 #[path = "capture_ack.rs"]
 mod acknowledgement;
@@ -14,6 +16,8 @@ use fault::NativeDispatchFault;
 /// credential reservation. No public constructor accepts historical records.
 pub struct NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
     kernel: &'kernel ChioKernel,
+    snapshot: &'a KernelAuthoritySnapshot,
+    admitted: &'a VerifiedCapability,
     request: &'a ToolCallRequest,
     context: &'a SecurityInvocationContext,
     admission: &'a mut DurableToolAdmission,
@@ -33,8 +37,23 @@ pub struct NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
 
 impl<'a, 'kernel: 'a> NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
     pub fn prepare_egress(&self) -> Result<PreparedNativeSecurityEgress<'a>, KernelError> {
-        self.kernel.prepare_native_security_egress(
-            self.admission.operation().binding().operation_id(),
+        self.kernel.validate_security_invocation_context_binding(
+            self.request,
+            Some(self.context),
+            None,
+            self.snapshot,
+        )?;
+        self.kernel.require_fresh_return_authority(
+            self.snapshot,
+            self.admitted,
+            self.admission,
+            self.request,
+        )?;
+        self.kernel.prepare_checked_native_egress(
+            self.admission.operation(),
+            self.admission
+                .original_retained_request()
+                .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?,
             self.request,
             self.context,
         )
@@ -126,9 +145,22 @@ impl<'a, 'kernel: 'a> NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
         )?;
         let credentials_until = self
             .credentials
-            .verify_native_dispatch(self.admission, self.request, grant_index, self.metadata)?
+            .verify_native_dispatch(
+                self.snapshot,
+                self.admitted,
+                self.admission,
+                self.request,
+                grant_index,
+                self.metadata,
+            )?
             .valid_until_unix_ms();
         let runtime = self.kernel.durable_runtime()?;
+        self.kernel.require_fresh_return_authority(
+            self.snapshot,
+            self.admitted,
+            self.admission,
+            self.request,
+        )?;
         {
             let _guard = runtime.lock_mutations()?;
             let now = runtime.refresh_trusted_time(0)?;
@@ -245,6 +277,8 @@ impl<'a, 'kernel: 'a> NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
                     return Err(invalid("native lifecycle replaced the selected grant"));
                 }
                 self.kernel.freeze_durable_tool_return_context(
+                    self.snapshot,
+                    self.admitted,
                     self.admission,
                     DurableToolReturnContextInput {
                         security_invocation_context: Some(&prepared.context),
@@ -266,6 +300,8 @@ impl<'a, 'kernel: 'a> NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
         // Retention alone does not assert that the store callback was entered.
         self.credentials.retain_if_dropped()?;
         let proof = self.credentials.verify_native_dispatch(
+            self.snapshot,
+            self.admitted,
             self.admission,
             self.request,
             grant_index,
@@ -273,8 +309,17 @@ impl<'a, 'kernel: 'a> NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
         )?;
         let credentials_until = proof.valid_until_unix_ms();
         let runtime = self.kernel.durable_runtime()?;
+        // Credential callbacks and qualification-only captures both require
+        // a fresh operation binding before the recovery claim.
+        self.kernel.require_fresh_return_authority(
+            self.snapshot,
+            self.admitted,
+            self.admission,
+            self.request,
+        )?;
         let _guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(0)?;
+        let _threshold_fence = self.kernel.check_threshold_dispatch(self.admission, now)?;
         // The physical transaction rechecks the original operation, authority,
         // observation, journal, credentials and deadline together. Do not
         // discard this live handle and reconstruct one through historical reads.
@@ -301,6 +346,7 @@ impl<'a, 'kernel: 'a> NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
             )
             .map_err(durable_store_error)?;
             self.kernel.frame_caller_return_context_with_native(
+                self.snapshot,
                 self.admission,
                 self.request,
                 context,
@@ -436,6 +482,8 @@ pub type NativeSecurityCaptureCheckpointHook = Arc<
 
 #[cfg(feature = "admission-test-support")]
 pub(crate) struct NativeCaptureCheckpointInput<'a, 'kernel> {
+    pub snapshot: &'a KernelAuthoritySnapshot,
+    pub admitted: &'a VerifiedCapability,
     pub request: &'a ToolCallRequest,
     pub context: Option<&'a SecurityInvocationContext>,
     pub admission: Option<&'a mut DurableToolAdmission>,
@@ -458,6 +506,8 @@ impl ChioKernel {
         input: NativeCaptureCheckpointInput<'a, 'kernel>,
     ) -> Option<DurableDispatchCommitError> {
         let NativeCaptureCheckpointInput {
+            snapshot,
+            admitted,
             request,
             context,
             admission,
@@ -475,6 +525,8 @@ impl ChioKernel {
         };
         let mut authority = NativeSecurityDispatchCaptureAuthority {
             kernel: self,
+            snapshot,
+            admitted,
             request,
             context,
             admission,

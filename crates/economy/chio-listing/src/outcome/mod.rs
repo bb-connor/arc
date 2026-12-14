@@ -1,6 +1,7 @@
 use chio_core_types::canonical::{canonical_json_bytes, canonical_json_bytes_from_str};
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, PublicKey};
+use chio_core_types::crypto::{sha256_hex, KeyId, KeySet, PublicKey};
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -78,7 +79,8 @@ pub enum OutcomeError {
 #[derive(Debug, Clone)]
 pub struct OutcomeSignerTrustV1 {
     principal_id: String,
-    key: PublicKey,
+    key: KeyId,
+    side_keys: KeySet,
     key_epoch: u64,
     max_lifetime_ms: u64,
 }
@@ -95,7 +97,9 @@ impl OutcomeSignerTrustV1 {
         validate_time("max_lifetime_ms", max_lifetime_ms)?;
         Ok(Self {
             principal_id,
-            key,
+            key: key.id(),
+            side_keys: KeySet::from_untrusted_keys([key])
+                .map_err(|_| OutcomeError::AuthorityVerification)?,
             key_epoch,
             max_lifetime_ms,
         })
@@ -107,8 +111,19 @@ impl OutcomeSignerTrustV1 {
     }
 
     #[must_use]
-    pub const fn key(&self) -> &PublicKey {
+    pub const fn key(&self) -> &KeyId {
         &self.key
+    }
+
+    fn verify<T: crate::receipt::lineage::SignedExportPayload + Clone>(
+        &self,
+        envelope: &crate::receipt::lineage::SignedExportEnvelope<T>,
+    ) -> Result<SignedBodyRef, OutcomeError> {
+        envelope
+            .clone()
+            .verify_as(&self.key, &self.side_keys)
+            .map(|verified| verified.body_ref())
+            .map_err(|_| OutcomeError::AuthorityVerification)
     }
 
     #[must_use]
@@ -172,10 +187,6 @@ pub(super) fn domain_digest_without_field(
         return Err(OutcomeError::InvalidField(field));
     }
     domain_digest(domain, &value)
-}
-
-pub(super) fn envelope_digest(value: &impl Serialize) -> Result<String, OutcomeError> {
-    canonical_outcome_bytes(value).map(|bytes| sha256_hex(&bytes))
 }
 
 pub(super) fn validate_text(field: &'static str, value: &str) -> Result<(), OutcomeError> {

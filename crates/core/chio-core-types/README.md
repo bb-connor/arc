@@ -26,15 +26,16 @@ parser. Select the strict raw-text entry point at an untrusted signing boundary.
 
 | Feature | Default | Effect |
 | --- | --- | --- |
-| `default`  | Yes | Enables `std`. |
-| `std`  | Yes | Enables hosted dependency features and `thiserror`; disabling defaults selects `no_std + alloc` source. |
+| `default`  | Yes | Enables `std` and `tenant-index`. |
+| `std`  | Yes | Enables hosted dependency features, `thiserror` and, off wasm32, the aws-lc-rs ML-DSA-87 backend; disabling defaults selects `no_std + alloc` source and the RustCrypto `ml-dsa` backend. |
+| `kat`  | No | Exposes `crypto::kat::KatSigner`, a deterministic signer for known-answer vectors. Never for real keys. |
 | `kani`  | No | Selects `sha2/force-soft` for portable SHA-256 verification. |
-| `fips`  | No | Enables AWS-LC-backed P-256/P-384 backends and requires `std`. |
-| `pq`  | No | Enables `fips204` and ML-DSA-65/hybrid signing types. |
 | `delegation`  | No | Compatibility no-op; recursive delegation is always compiled. |
 
-Backend availability alone does not establish a deployment's certification.
-WASM builds enable `getrandom/js` through a target-specific dependency.
+Every signature is ML-DSA-87 (FIPS 204), pure and hedged, with an empty
+context. Backend availability alone does not establish a deployment's
+certification. WASM builds enable `getrandom/js` through a target-specific
+dependency.
 
 ## Guarantees
 
@@ -43,10 +44,36 @@ WASM builds enable `getrandom/js` through a target-specific dependency.
 - `CanonicalBytes<CanonicalJsonWitness>` exposes immutable serializer-produced
   bytes for signing and hashing.
 - `validate_attenuation` requires the child's scope to be a subset of its parent.
-- `Keypair::sign_wrapped` signs the signing wrapper over canonical bytes under a
-  registered schema id and refuses an unregistered id.
-- `verify_wrapped` takes the algorithm from the pinned key only and returns an
-  error on any refusal.
+- `sign_wrapped` and every artifact `sign` take a `&dyn Signer`, sign the
+  152-byte signing wrapper over canonical bytes under a registered schema id,
+  refuse an unregistered id, and verify each signature under the key the
+  signer reports before returning it.
+- `verify_wrapped` checks against the caller's pinned key and returns an error
+  on any refusal.
+- Public keys are `pk1.` text and signatures `sig1.` text; decoding refuses
+  every other spelling. `PublicKey` equality compares its `KeyId`.
+- `KeySet` indexes keys by the `KeyId` this crate recomputes from each key's
+  bytes and refuses the whole set on a claimed id that does not match, two
+  keys under one id, or a repeated entry.
+- `RoleSigner` binds a signer to one of 40 `AuthorityRole`s and refuses,
+  before the inner signer runs, any wrapper schema id whose row in the
+  schema-to-role table names another role or that has no row. Only the two
+  exempt roles sign JWS or DSSE input.
+- `DisjointRoleKeys` rejects duplicate local pins on construction and reload.
+  Flow, semantic root, key-log quorum and offline kernel recovery each have
+  a separate role. Channel funding, reservation approval, release
+  publication and economic anchoring also require separate keys.
+  Verification still requires the local policy pin.
+- The signed registry (`KNOWN_SIGNED_ARTIFACT_SCHEMAS`) holds 451 known
+  schema ids. 40 of them, listed in `UNSIGNED_BODY_SCHEMAS`, tag unsigned
+  bodies: they stay registered, have no role row, and every signing and
+  verifying entry point refuses them. `EXEMPT_PAYLOAD_TYPES` lists DSSE
+  payload types such as `chio.proof-room.bundle.v1`: they are not wrapper
+  ids, have no role row, and only an `ExemptDsse` signer signs their DSSE
+  input.
+- `verify_seal` checks an SLH-DSA-SHA2-256s seal (`rpk1.` key, `rsig1.`
+  signature, empty context) over a signing wrapper. The crate verifies seals
+  and never makes them.
 
 ## Status
 

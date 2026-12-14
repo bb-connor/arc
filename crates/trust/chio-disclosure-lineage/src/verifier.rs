@@ -1,17 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chio_core_types::crypto::verify_wrapped;
-use chio_core_types::{Keypair, PublicKey, Signature};
 use serde::Serialize;
 
 use super::types::{
-    DisclosureCapsule, DisclosureContextVerdict, DisclosureCryptoContextReport,
-    DisclosureHiddenPredicate, DisclosureLeakageLedger, DisclosureLineageBundle,
-    DisclosureLineageError, DisclosureLineageVerifierReport, DisclosureVerifierPrivacyProfile,
-    SignedLineageSubgraph, DISCLOSURE_CAPSULE_SCHEMA_V1,
-    DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1, DISCLOSURE_LEAKAGE_LEDGER_SCHEMA_V1,
-    DISCLOSURE_LINEAGE_VERIFIER_REPORT_SCHEMA_V1, DISCLOSURE_VERIFIER_PRIVACY_PROFILE_SCHEMA_V1,
-    LINEAGE_SIGNED_SUBGRAPH_SCHEMA_V1,
+    DisclosureCapsule, DisclosureContextVerdict, DisclosureHiddenPredicate,
+    DisclosureLeakageLedger, DisclosureLineageBundle, DisclosureLineageError,
+    DisclosureLineageVerifierReport, DisclosureVerifierPrivacyProfile, SignedLineageSubgraph,
+    DISCLOSURE_CAPSULE_SCHEMA_V1, DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
+    DISCLOSURE_LEAKAGE_LEDGER_SCHEMA_V1, DISCLOSURE_LINEAGE_VERIFIER_REPORT_SCHEMA_V1,
+    DISCLOSURE_VERIFIER_PRIVACY_PROFILE_SCHEMA_V1, LINEAGE_SIGNED_SUBGRAPH_SCHEMA_V1,
 };
 
 const CLAIM_DISCLOSURE_LINEAGE_SUBGRAPH_BOUND: &str = "claim.disclosure.lineage_subgraph_bound";
@@ -19,7 +16,6 @@ const CLAIM_DISCLOSURE_LEAKAGE_LEDGER_COMPLETE: &str = "claim.disclosure.leakage
 const CLAIM_DISCLOSURE_CRYPTO_CONTEXT_BOUND: &str = "claim.disclosure.crypto_context_bound";
 const CLAIM_DISCLOSURE_PROFILE_CONTEXT_POLICY_ENFORCED: &str =
     "claim.disclosure.profile_context_policy_enforced";
-const LINEAGE_SIGNATURE_PREFIX: &str = "sig-ed25519:";
 const LINEAGE_NODE_KINDS: &[&str] = &[
     "receipt",
     "capability_snapshot",
@@ -75,36 +71,6 @@ struct SupportedHiddenPredicate {
     projection_slot: u32,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct DisclosureLineageVerifierTrust {
-    trusted_lineage_signer_keys: Vec<PublicKey>,
-    trusted_crypto_context_report_signer_keys: Vec<PublicKey>,
-}
-
-impl DisclosureLineageVerifierTrust {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn with_trusted_lineage_signer_keys(mut self, keys: Vec<PublicKey>) -> Self {
-        self.trusted_lineage_signer_keys = keys;
-        self
-    }
-
-    pub fn with_trusted_crypto_context_report_signer_keys(mut self, keys: Vec<PublicKey>) -> Self {
-        self.trusted_crypto_context_report_signer_keys = keys;
-        self
-    }
-
-    pub fn trusted_lineage_signer_keys(&self) -> &[PublicKey] {
-        &self.trusted_lineage_signer_keys
-    }
-
-    pub fn trusted_crypto_context_report_signer_keys(&self) -> &[PublicKey] {
-        &self.trusted_crypto_context_report_signer_keys
-    }
-}
-
 #[derive(Serialize)]
 struct LineageSubgraphDigestMaterial<'a> {
     id: &'a str,
@@ -137,46 +103,6 @@ pub fn compute_signed_lineage_subgraph_digest(
     Ok(chio_core_types::sha256_hex(&bytes))
 }
 
-pub fn sign_lineage_subgraph(
-    lineage: &SignedLineageSubgraph,
-    signer: &Keypair,
-) -> Result<String, DisclosureLineageError> {
-    let material = chio_core_types::CanonicalBytes::from_serializable(
-        &lineage_subgraph_digest_material(lineage),
-    )
-    .map_err(|error| {
-        invalid(format!(
-            "lineage signing body canonicalization failed: {error}"
-        ))
-    })?;
-    let signature = signer
-        .sign_wrapped(LINEAGE_SIGNED_SUBGRAPH_SCHEMA_V1, &material)
-        .map_err(|error| invalid(format!("lineage subgraph signature failed: {error}")))?;
-    Ok(format!(
-        "{LINEAGE_SIGNATURE_PREFIX}{}:{}",
-        signer.public_key().to_hex(),
-        signature.to_hex()
-    ))
-}
-
-pub fn sign_crypto_context_report(
-    report: &DisclosureCryptoContextReport,
-    signer: &Keypair,
-) -> Result<String, DisclosureLineageError> {
-    let mut material = report.clone();
-    material.signature = None;
-    let signature = chio_core_types::CanonicalBytes::from_serializable(&material)
-        .and_then(|canonical| {
-            signer.sign_wrapped(DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1, &canonical)
-        })
-        .map_err(|error| invalid(format!("crypto context report signature failed: {error}")))?;
-    Ok(format!(
-        "{LINEAGE_SIGNATURE_PREFIX}{}:{}",
-        signer.public_key().to_hex(),
-        signature.to_hex()
-    ))
-}
-
 fn lineage_subgraph_digest_material(
     lineage: &SignedLineageSubgraph,
 ) -> LineageSubgraphDigestMaterial<'_> {
@@ -203,34 +129,22 @@ fn lineage_subgraph_digest_material(
     }
 }
 
+/// Structural verification of a disclosure lineage bundle: schemas, digests,
+/// graph closure, leakage coverage and the bindings between the artifacts.
+///
+/// Nothing in the bundle is signed, so the report never claims a
+/// cryptographic check. The crypto context report's own claims are checked
+/// for shape and binding only and are not copied into the verifier report.
 pub fn verify_disclosure_lineage_bundle(
     bundle: &DisclosureLineageBundle,
 ) -> Result<DisclosureLineageVerifierReport, DisclosureLineageError> {
-    verify_disclosure_lineage_bundle_with_trust(bundle, &DisclosureLineageVerifierTrust::new())
-}
-
-pub fn verify_disclosure_lineage_bundle_with_trust(
-    bundle: &DisclosureLineageBundle,
-    trust: &DisclosureLineageVerifierTrust,
-) -> Result<DisclosureLineageVerifierReport, DisclosureLineageError> {
     validate_capsule(&bundle.capsule)?;
     validate_privacy_profile(&bundle.privacy_profile)?;
-    validate_lineage(&bundle.lineage, trust)?;
+    validate_lineage(&bundle.lineage)?;
     validate_leakage_ledger(&bundle.leakage_ledger, &bundle.privacy_profile)?;
     validate_bundle_bindings(bundle)?;
     validate_privacy_profile_policy(&bundle.capsule, &bundle.privacy_profile)?;
     validate_leakage_coverage(&bundle.capsule, &bundle.leakage_ledger)?;
-    let mut verified_claims = vec![
-        CLAIM_DISCLOSURE_LINEAGE_SUBGRAPH_BOUND.to_string(),
-        CLAIM_DISCLOSURE_LEAKAGE_LEDGER_COMPLETE.to_string(),
-    ];
-    if let Some(report) = &bundle.crypto_context_report {
-        verify_crypto_context_report_signature_with_trust(
-            report,
-            trust.trusted_crypto_context_report_signer_keys(),
-        )?;
-        verified_claims.extend(report.verified_claims.iter().cloned());
-    }
 
     Ok(DisclosureLineageVerifierReport {
         schema: DISCLOSURE_LINEAGE_VERIFIER_REPORT_SCHEMA_V1.to_string(),
@@ -240,11 +154,13 @@ pub fn verify_disclosure_lineage_bundle_with_trust(
         transaction_passport_ref: bundle.capsule.transaction_passport_ref.clone(),
         lineage_subgraph_ref: bundle.lineage.id.clone(),
         leakage_ledger_ref: bundle.leakage_ledger.id.clone(),
-        crypto_verified: true,
         privacy_profile_verified: true,
         disclosed_field_count: bundle.capsule.disclosed_fields.len(),
         hidden_predicate_count: bundle.capsule.hidden_predicates.len(),
-        verified_claims,
+        verified_claims: vec![
+            CLAIM_DISCLOSURE_LINEAGE_SUBGRAPH_BOUND.to_string(),
+            CLAIM_DISCLOSURE_LEAKAGE_LEDGER_COMPLETE.to_string(),
+        ],
     })
 }
 
@@ -277,10 +193,7 @@ fn validate_capsule(capsule: &DisclosureCapsule) -> Result<(), DisclosureLineage
     Ok(())
 }
 
-fn validate_lineage(
-    lineage: &SignedLineageSubgraph,
-    trust: &DisclosureLineageVerifierTrust,
-) -> Result<(), DisclosureLineageError> {
+fn validate_lineage(lineage: &SignedLineageSubgraph) -> Result<(), DisclosureLineageError> {
     if lineage.schema != LINEAGE_SIGNED_SUBGRAPH_SCHEMA_V1 {
         return Err(unsupported_schema(format!(
             "unsupported signed lineage subgraph schema: {}",
@@ -321,7 +234,6 @@ fn validate_lineage(
             &lineage.projection_manifest_sha256,
         ),
         ("lineage subgraph digest", &lineage.subgraph_sha256),
-        ("lineage signature", &lineage.signature),
     ] {
         require_non_empty(value, field)?;
     }
@@ -444,92 +356,7 @@ fn validate_lineage(
     if actual_digest != lineage.subgraph_sha256 {
         return Err(digest_mismatch("lineage subgraph digest mismatch"));
     }
-    verify_lineage_signature(lineage, trust.trusted_lineage_signer_keys())?;
     Ok(())
-}
-
-fn verify_lineage_signature(
-    lineage: &SignedLineageSubgraph,
-    trusted_signer_keys: &[PublicKey],
-) -> Result<(), DisclosureLineageError> {
-    let signature = lineage
-        .signature
-        .strip_prefix(LINEAGE_SIGNATURE_PREFIX)
-        .ok_or_else(|| unsupported("lineage subgraph signature unsupported"))?;
-    let Some((public_key, signature)) = signature.split_once(':') else {
-        return Err(invalid("lineage subgraph signature malformed"));
-    };
-    let public_key = PublicKey::from_hex(public_key)
-        .map_err(|error| invalid(format!("lineage subgraph signer invalid: {error}")))?;
-    if !is_trusted_public_key(&public_key, trusted_signer_keys) {
-        return Err(invalid("lineage subgraph signer untrusted"));
-    }
-    let signature = Signature::from_hex(signature).map_err(|error| {
-        signature_invalid(format!("lineage subgraph signature invalid: {error}"))
-    })?;
-    if verify_wrapped(
-        &public_key,
-        LINEAGE_SIGNED_SUBGRAPH_SCHEMA_V1,
-        &lineage_subgraph_digest_material(lineage),
-        &signature,
-    )
-    .is_err()
-    {
-        return Err(signature_invalid(
-            "lineage subgraph signature verification failed",
-        ));
-    }
-    Ok(())
-}
-
-pub fn verify_crypto_context_report_signature(
-    report: &DisclosureCryptoContextReport,
-) -> Result<(), DisclosureLineageError> {
-    verify_crypto_context_report_signature_with_trust(report, &[])
-}
-
-pub fn verify_crypto_context_report_signature_with_trust(
-    report: &DisclosureCryptoContextReport,
-    trusted_signer_keys: &[PublicKey],
-) -> Result<(), DisclosureLineageError> {
-    let signature = report
-        .signature
-        .as_deref()
-        .and_then(|signature| signature.strip_prefix(LINEAGE_SIGNATURE_PREFIX))
-        .ok_or_else(|| invalid("crypto context report signature missing"))?;
-    let Some((public_key, signature)) = signature.split_once(':') else {
-        return Err(invalid("crypto context report signature malformed"));
-    };
-    let public_key = PublicKey::from_hex(public_key)
-        .map_err(|error| invalid(format!("crypto context report signer invalid: {error}")))?;
-    if !is_trusted_public_key(&public_key, trusted_signer_keys) {
-        return Err(invalid("crypto context report signer untrusted"));
-    }
-    let signature = Signature::from_hex(signature).map_err(|error| {
-        signature_invalid(format!("crypto context report signature invalid: {error}"))
-    })?;
-    let mut material = report.clone();
-    material.signature = None;
-    if verify_wrapped(
-        &public_key,
-        DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
-        &material,
-        &signature,
-    )
-    .is_err()
-    {
-        return Err(signature_invalid(
-            "crypto context report signature verification failed",
-        ));
-    }
-    Ok(())
-}
-
-fn is_trusted_public_key(public_key: &PublicKey, trusted_signer_keys: &[PublicKey]) -> bool {
-    let public_key_hex = public_key.to_hex();
-    trusted_signer_keys
-        .iter()
-        .any(|trusted| trusted.to_hex() == public_key_hex)
 }
 
 fn validate_lineage_edges(
@@ -1304,14 +1131,6 @@ fn digest_mismatch(message: impl Into<String>) -> DisclosureLineageError {
     DisclosureLineageError::DigestMismatch(message.into())
 }
 
-fn signature_invalid(message: impl Into<String>) -> DisclosureLineageError {
-    DisclosureLineageError::SignatureInvalid(message.into())
-}
-
 fn unsupported_schema(message: impl Into<String>) -> DisclosureLineageError {
     DisclosureLineageError::UnsupportedSchema(message.into())
-}
-
-fn unsupported(message: impl Into<String>) -> DisclosureLineageError {
-    DisclosureLineageError::Unsupported(message.into())
 }

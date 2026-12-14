@@ -14,10 +14,9 @@ use crate::settlement_proof::{
 use serde_json::json;
 
 use super::tests::{
-    sample_anchor_inclusion_proof, sample_public_settlement_proof_bundle,
+    fixture_keys, sample_anchor_inclusion_proof, sample_public_settlement_proof_bundle,
     sample_public_settlement_proof_bundle_with_chain_snapshot,
-    sample_public_settlement_verifier_trust, sign_sample_public_settlement_bundle,
-    verify_sample_public_settlement_proof,
+    sample_public_settlement_verifier_trust, verify_sample_public_settlement_proof,
 };
 
 fn sample_dispute_event_tx_hash() -> String {
@@ -154,12 +153,10 @@ fn verify_sample_public_settlement_proof_with_release_event_evidence(
     event_block: PublicSettlementBlockSnapshot,
     event_log: PublicSettlementReleaseEventLog,
 ) -> Result<crate::settlement_proof::PublicSettlementVerifierReport, Web3ContractError> {
-    let mut signed_bundle = bundle.clone();
-    sign_sample_public_settlement_bundle(&mut signed_bundle);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_release_event_blocks = vec![event_block];
     trust.trusted_release_event_logs = vec![event_log];
-    verify_public_settlement_proof(&signed_bundle, &trust)
+    verify_public_settlement_proof(bundle, &trust, &fixture_keys())
 }
 
 #[test]
@@ -218,14 +215,13 @@ fn public_settlement_proof_accepts_later_partial_release_at_exact_finality_thres
 
 #[test]
 fn public_settlement_proof_rejects_later_partial_release_without_release_event() {
-    let (mut bundle, release_block, release_log) = make_later_partial_release_bundle(false);
-    sign_sample_public_settlement_bundle(&mut bundle);
+    let (bundle, release_block, release_log) = make_later_partial_release_bundle(false);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_release_event_blocks = vec![release_block];
     trust.trusted_release_event_logs = vec![release_log];
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement escrow release event missing")
     ));
@@ -256,13 +252,12 @@ fn public_settlement_proof_rejects_partial_release_event_amount_mismatch() {
 
 #[test]
 fn public_settlement_proof_rejects_partial_release_without_trusted_log() {
-    let (mut bundle, release_block, _) = make_later_partial_release_bundle(true);
-    sign_sample_public_settlement_bundle(&mut bundle);
+    let (bundle, release_block, _) = make_later_partial_release_bundle(true);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_release_event_blocks = vec![release_block];
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("trusted release event log evidence missing")
     ));
@@ -292,13 +287,12 @@ fn public_settlement_proof_rejects_partial_release_missing_remaining_amount() {
 
 #[test]
 fn public_settlement_proof_rejects_partial_release_event_untrusted_block() {
-    let (mut bundle, _, release_log) = make_later_partial_release_bundle(true);
-    sign_sample_public_settlement_bundle(&mut bundle);
+    let (bundle, _, release_log) = make_later_partial_release_bundle(true);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_release_event_logs = vec![release_log];
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("trusted release event block")
     ));
@@ -424,13 +418,11 @@ fn public_settlement_proof_rejects_dispute_event_missing_from_event_block() {
             ]
         }]);
     });
-    let mut signed_bundle = bundle.clone();
-    sign_sample_public_settlement_bundle(&mut signed_bundle);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_dispute_event_blocks = vec![trusted_event_block];
 
     assert!(matches!(
-        verify_public_settlement_proof(&signed_bundle, &trust),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement dispute event tx hash not included in event block")
     ));
@@ -454,11 +446,9 @@ fn public_settlement_proof_reports_refunded_reversal_status() {
     dispute_snapshot.chain_event_tx_hashes = vec![sample_dispute_event_tx_hash()];
     dispute_snapshot.chain_event_blocks = vec![event_block.clone()];
 
-    let mut signed_bundle = bundle.clone();
-    sign_sample_public_settlement_bundle(&mut signed_bundle);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_dispute_event_blocks = vec![event_block];
-    let report = verify_public_settlement_proof(&signed_bundle, &trust).unwrap();
+    let report = verify_public_settlement_proof(&bundle, &trust, &fixture_keys()).unwrap();
 
     assert_eq!(report.finality_decision.status, "refunded");
     assert_eq!(report.recomputed_settlement_state, "reversed");
@@ -510,8 +500,6 @@ fn public_settlement_proof_accepts_refunded_timed_out_escrow_with_zero_released_
     dispute_snapshot.observed_at = dispute_snapshot.window_closed_at;
     let verifier_now = dispute_snapshot.observed_at + 1;
 
-    let mut signed_bundle = bundle.clone();
-    sign_sample_public_settlement_bundle(&mut signed_bundle);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_dispute_event_blocks = vec![event_block.clone()];
     trust.trusted_refund_event_logs = vec![sample_refund_event_log(
@@ -520,7 +508,7 @@ fn public_settlement_proof_accepts_refunded_timed_out_escrow_with_zero_released_
         &refund_tx_hash,
     )];
     trust.verifier_now_unix_seconds = Some(verifier_now);
-    let report = verify_public_settlement_proof(&signed_bundle, &trust).unwrap();
+    let report = verify_public_settlement_proof(&bundle, &trust, &fixture_keys()).unwrap();
 
     assert_eq!(report.finality_decision.status, "refunded");
     assert_eq!(report.recomputed_settlement_state, "timed_out");
@@ -566,14 +554,12 @@ fn public_settlement_proof_rejects_timed_out_refund_tx_mismatch() {
     dispute_snapshot.observed_at = dispute_snapshot.window_closed_at;
     let verifier_now = dispute_snapshot.observed_at + 1;
 
-    let mut signed_bundle = bundle.clone();
-    sign_sample_public_settlement_bundle(&mut signed_bundle);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_dispute_event_blocks = vec![event_block];
     trust.verifier_now_unix_seconds = Some(verifier_now);
 
     assert!(matches!(
-        verify_public_settlement_proof(&signed_bundle, &trust),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
         Err(Web3ContractError::SettlementDigestMismatch(message))
             if message.contains("refund event tx hash mismatch")
     ));
@@ -621,14 +607,12 @@ fn public_settlement_proof_rejects_timed_out_refund_without_trusted_refund_log()
     dispute_snapshot.observed_at = dispute_snapshot.window_closed_at;
     let verifier_now = dispute_snapshot.observed_at + 1;
 
-    let mut signed_bundle = bundle.clone();
-    sign_sample_public_settlement_bundle(&mut signed_bundle);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_dispute_event_blocks = vec![event_block];
     trust.verifier_now_unix_seconds = Some(verifier_now);
 
     assert!(matches!(
-        verify_public_settlement_proof(&signed_bundle, &trust),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("trusted refund event log evidence missing")
     ));
@@ -668,14 +652,12 @@ fn public_settlement_proof_rejects_timed_out_refund_without_refund_event() {
     dispute_snapshot.observed_at = dispute_snapshot.window_closed_at;
     let verifier_now = dispute_snapshot.observed_at + 1;
 
-    let mut signed_bundle = bundle.clone();
-    sign_sample_public_settlement_bundle(&mut signed_bundle);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_dispute_event_blocks = vec![event_block];
     trust.verifier_now_unix_seconds = Some(verifier_now);
 
     assert!(matches!(
-        verify_public_settlement_proof(&signed_bundle, &trust),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("refund event missing")
     ));
@@ -725,14 +707,12 @@ fn public_settlement_proof_rejects_timed_out_refund_wrong_event_amount() {
     dispute_snapshot.observed_at = dispute_snapshot.window_closed_at;
     let verifier_now = dispute_snapshot.observed_at + 1;
 
-    let mut signed_bundle = bundle.clone();
-    sign_sample_public_settlement_bundle(&mut signed_bundle);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_dispute_event_blocks = vec![event_block];
     trust.verifier_now_unix_seconds = Some(verifier_now);
 
     assert!(matches!(
-        verify_public_settlement_proof(&signed_bundle, &trust),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("refund event amount mismatch")
     ));
@@ -787,14 +767,12 @@ fn public_settlement_proof_rejects_refund_event_not_declared_as_dispute_event() 
     dispute_snapshot.observed_at = dispute_snapshot.window_closed_at;
     let verifier_now = dispute_snapshot.observed_at + 1;
 
-    let mut signed_bundle = bundle.clone();
-    sign_sample_public_settlement_bundle(&mut signed_bundle);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_dispute_event_blocks = vec![event_block];
     trust.verifier_now_unix_seconds = Some(verifier_now);
 
     assert!(matches!(
-        verify_public_settlement_proof(&signed_bundle, &trust),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("refund tx hash missing from dispute event evidence")
     ));

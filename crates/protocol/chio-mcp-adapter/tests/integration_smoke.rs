@@ -117,7 +117,7 @@ fn make_edge() -> ChioMcpEdge {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_key.public_key().to_hex(),
+            signer: manifest_key.public_key().id(),
         }],
     )
     .test_unwrap()
@@ -224,12 +224,14 @@ fn adapter_generates_manifest_and_invokes_through_real_mcp_jsonrpc() {
             server_id: "loopback.edge".to_string(),
             server_name: "Loopback Edge".to_string(),
             server_version: "0.1.0".to_string(),
-            public_key: manifest_key.public_key().to_hex(),
+            signer: manifest_key.public_key().id(),
         },
         Box::new(LoopbackEdgeTransport::new()),
     );
 
     let manifest = adapter.generate_manifest().test_unwrap();
+    assert_eq!(manifest.server_id, "loopback.edge");
+    assert_eq!(manifest.signer, manifest_key.public_key().id());
     assert_eq!(manifest.tools.len(), 1);
     assert_eq!(manifest.tools[0].name, "echo_json");
     assert!(manifest.tools[0].annotations.read_only);

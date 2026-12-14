@@ -1,10 +1,12 @@
 //! Proposal issuance through the real cumulative-budget admission path.
 
-#[cfg(feature = "pq")]
-use super::durable_admission::DurableAdmissionCheckingServer;
 use super::*;
-use crate::boot::{KernelSelfQuoteOutcome, KernelSelfQuoteVerifier};
-use chio_core::{SigningAlgorithm, SigningBackend};
+use crate::kernel::admission_coordinator::{
+    CumulativeEnrollment, CumulativeProfile, TestAdmissionEnrollment,
+};
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::receipt_identity::ReceiptTenant;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, RoleSigner};
 
 #[path = "threshold_issuance/retained_request.rs"]
 mod retained_request;
@@ -13,27 +15,9 @@ mod session_continuation;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-struct QuoteVerifier {
-    expected_key: chio_core::PublicKey,
-    accept: bool,
-    calls: AtomicU64,
-}
-
-impl KernelSelfQuoteVerifier for QuoteVerifier {
-    fn verify_self_quote(
-        &self,
-        bytes: &[u8],
-        expected_key: &chio_core::PublicKey,
-    ) -> KernelSelfQuoteOutcome {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(bytes, b"threshold-test-self-quote");
-        assert_eq!(expected_key, &self.expected_key);
-        if self.accept {
-            KernelSelfQuoteOutcome::accepted()
-        } else {
-            KernelSelfQuoteOutcome::rejected("test quote rejected")
-        }
-    }
+enum FixtureOrigin {
+    Unenrolled,
+    DirectLocal,
 }
 
 struct Fixture {
@@ -41,28 +25,31 @@ struct Fixture {
     request: ToolCallRequest,
     store: StdArc<TestAdmissionOperationStore>,
     invocations: StdArc<AtomicU64>,
-    approver: CoreKeypair,
+    snapshot: StdArc<KernelAuthoritySnapshot>,
+    verified: chio_kernel_core::VerifiedCapability,
+    enrollment: StdArc<TestAdmissionEnrollment>,
+    issuer: KeyId,
+    subject: KeyId,
+    receipt_pin: PublicKey,
+    requirement: ThresholdApprovalRequirement,
+    approver: RoleSigner,
+    vote_keys: DisjointRoleKeys,
 }
 
 impl Fixture {
+    // Neither a session continuation nor an unsigned capability change has
+    // the original direct invocation's authority.
     fn new() -> TestResult<Self> {
-        let (mut kernel, mut request, store, invocations) =
-            durable_admission_fixture("threshold-issuance-request");
-        let approver = CoreKeypair::from_seed(&[71; 32]);
-        kernel.set_threshold_approval_requirement_resolver(StdArc::new(FixedThresholdRequirement(
-            ThresholdApprovalRequirement::new(
-                kernel.config.policy_hash.clone(),
-                1,
-                vec![ThresholdApproverIdentity {
-                    identifier: "threshold-reviewer".into(),
-                    public_key: approver.public_key(),
-                }],
-                "threshold-issuance-directory-v1".into(),
-                120,
-            )?,
-        )));
-        let mut body = request.capability.body();
-        body.scope.grants[0]
+        Self::prepare(FixtureOrigin::Unenrolled)
+    }
+
+    fn direct() -> TestResult<Self> {
+        Self::prepare(FixtureOrigin::DirectLocal)
+    }
+
+    fn prepare(origin: FixtureOrigin) -> TestResult<Self> {
+        let mut grant = make_grant("durable-server", "mutate");
+        grant
             .constraints
             .push(Constraint::RequireCumulativeApprovalAbove {
                 threshold: MonetaryAmount {
@@ -73,7 +60,84 @@ impl Fixture {
                 approval_budget_epoch: 1,
                 cumulative_approval_root_binding: None,
             });
-        request.capability = CapabilityToken::sign(body, &kernel.config.keypair)?;
+        let policy = make_scope(vec![grant]);
+        let mut config = make_config();
+        config.policy_hash = sha256_hex(b"durable-admission-test-policy");
+        let issuer = config
+            .authorities
+            .freeze(AuthorityRole::Capability)?
+            .key_id();
+        let issuer_pin = config
+            .authorities
+            .slot_keys()
+            .find(|(role, _)| *role == AuthorityRole::Capability)
+            .map(|(_, key)| key.clone())
+            .ok_or("missing Capability slot")?;
+        assert_eq!(issuer_pin.id(), issuer);
+        let receipt_pin = config
+            .authorities
+            .slot_keys()
+            .find(|(role, _)| *role == AuthorityRole::Receipt)
+            .map(|(_, key)| key.clone())
+            .ok_or("missing Receipt slot")?;
+        assert!(config
+            .capability_trust_roots
+            .insert(issuer, scope_hash(&policy)?)
+            .is_none());
+
+        let subject = make_keypair().public_key();
+        let reviewer = CoreKeypair::from_seed(&[71; 32]);
+        let requirement = ThresholdApprovalRequirement::new(
+            config.policy_hash.clone(),
+            1,
+            vec![ThresholdApproverIdentity {
+                identifier: "threshold-reviewer".into(),
+                public_key: reviewer.public_key(),
+            }],
+            "threshold-issuance-directory-v1".into(),
+            120,
+        )?;
+        let vote_keys = DisjointRoleKeys::from_pins(
+            config
+                .authorities
+                .slot_keys()
+                .map(|(role, key)| (role, key.clone()))
+                .chain([
+                    (AuthorityRole::Subject, subject.clone()),
+                    (AuthorityRole::Subject, reviewer.public_key()),
+                ]),
+        )?;
+        let approver = RoleSigner::new(AuthorityRole::Subject, StdArc::new(reviewer));
+        let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
+        let snapshot = kernel.authority_snapshot();
+        assert_eq!(
+            kernel.threshold_proposal_signing_key(&snapshot)?.id(),
+            issuer
+        );
+        kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
+        let enrollment = TestAdmissionEnrollment::empty();
+        let (store, invocations) = install_threshold_store(&mut kernel, &enrollment)?;
+        kernel.set_threshold_approval_requirement_resolver(StdArc::new(FixedThresholdRequirement(
+            requirement.clone(),
+        )));
+        let capability = kernel.issue_capability(&subject, policy.clone(), 300)?;
+        let verified = kernel.verify_capability_full_pre_admit(
+            &snapshot,
+            &capability,
+            None,
+            kernel.read_authority_time()?.as_secs(),
+        )?;
+        assert_eq!(verified.issuer(), issuer);
+        assert_eq!(verified.subject(), subject.id());
+        assert!(verified.matches_verified_token_body(&capability));
+        let mut request = make_request_with_arguments(
+            "threshold-issuance-request",
+            &capability,
+            "mutate",
+            "durable-server",
+            serde_json::json!({"record":"ledger-7","value":"settled"}),
+        );
+        assert_eq!(request.agent_id, subject.id().to_hex());
         let mut intent = GovernedTransactionIntent {
             id: "threshold-issuance-intent".into(),
             server_id: request.server_id.clone(),
@@ -99,39 +163,65 @@ impl Fixture {
             kernel.policy_hash(),
             "threshold-issuance-test",
         )?;
-        request.governed_intent = Some(intent);
+        request.governed_intent = Some(intent.clone());
+        if matches!(origin, FixtureOrigin::DirectLocal) {
+            kernel.install_test_cumulative_observer(enrollment.clone())?;
+            enrollment.enroll_cumulative_local(
+                &kernel,
+                snapshot.clone(),
+                &request,
+                &verified,
+                CumulativeEnrollment {
+                    profile: CumulativeProfile::ThresholdIssuance,
+                    tenant: ReceiptTenant::LocalSystem,
+                    policy: &policy,
+                    issuer: &issuer_pin,
+                    subject: &subject,
+                    intent: Some(&intent),
+                    requirement: Some(&requirement),
+                },
+            )?;
+        }
         Ok(Self {
             kernel,
             request,
             store,
             invocations,
+            snapshot,
+            verified,
+            enrollment,
+            issuer,
+            subject: subject.id(),
+            receipt_pin,
+            requirement,
             approver,
+            vote_keys,
         })
     }
 
-    fn configure(&mut self, floor: KernelCryptoFloor) -> TestResult<Box<dyn SigningBackend>> {
-        let verifier = QuoteVerifier {
-            expected_key: self.kernel.config.keypair.public_key(),
-            accept: true,
-            calls: AtomicU64::new(0),
-        };
-        let backend = self.kernel.with_hybrid_signing_backend(
-            &HybridSigningConfig {
-                crypto_floor: floor,
-                pq_signing_seed: Some([83; 32]),
-            },
-            b"threshold-test-self-quote",
-            &verifier,
-        )?;
-        assert_eq!(
-            verifier.calls.load(Ordering::SeqCst),
-            u64::from(floor.allows_hybrid())
-        );
-        Ok(backend)
+    // Issue a fresh one-use borrow for each attempt against the original
+    // enrollment, including both replays and attempts that must be refused.
+    fn direct_attempt(&self) -> Result<OriginalEvaluationAuthority<'_>, KernelError> {
+        OriginalEvaluationAuthority::for_test_cumulative_evaluation(
+            &self.kernel,
+            &self.snapshot,
+            &self.request,
+            &self.verified,
+            &self.enrollment,
+        )
+    }
+
+    fn verify_proposal(&self, proposal: &ThresholdApprovalProposal) -> TestResult {
+        assert_eq!(proposal.body.subject, self.subject);
+        assert_eq!(proposal.body.policy_authority, self.issuer);
+        assert!(proposal.verify_signature(&self.issuer, self.snapshot.as_ref())?);
+        Ok(())
     }
 
     fn pending(&mut self) -> TestResult<ThresholdApprovalProposal> {
-        let response = self.kernel.evaluate_tool_call_blocking(&self.request)?;
+        let response = self
+            .kernel
+            .evaluate_tool_call_blocking(self.direct_attempt()?, &self.request)?;
         assert_eq!(
             response.verdict,
             Verdict::PendingApproval,
@@ -139,61 +229,97 @@ impl Fixture {
             response.reason
         );
         assert_eq!(self.invocations.load(Ordering::SeqCst), 0);
+        assert_eq!(response.request_id, self.request.request_id);
+        assert!(response
+            .receipt
+            .verify_signature_for_subject(&self.receipt_pin, &self.subject)?);
         let Some(ToolCallOutput::Value(value)) = response.output else {
             return Err("pending response omitted its proposal".into());
         };
+        assert_eq!(
+            response.receipt.content_hash,
+            sha256_hex(&canonical_json_bytes(&value)?)
+        );
         let proposal: ThresholdApprovalProposal = serde_json::from_value(value)?;
         assert_eq!(
             self.store.operation().state(),
             AdmissionOperationState::ApprovalRequired
         );
         assert_eq!(self.store.operation().threshold_proposal(), Some(&proposal));
-        assert!(proposal.verify_integrity_embedded_key()?);
+        assert_eq!(
+            self.store.operation().threshold_approval_requirement(),
+            Some(&self.requirement)
+        );
+        self.verify_proposal(&proposal)?;
+        let intent = self
+            .request
+            .governed_intent
+            .as_ref()
+            .ok_or("missing original intent")?;
+        let body = proposal.body();
+        assert_eq!(
+            body.proposal_id,
+            self.store.operation().binding().operation_id().as_str()
+        );
+        assert_eq!(body.request_id, self.request.request_id);
+        assert_eq!(body.governed_intent_hash, intent.binding_hash()?);
+        assert_eq!(
+            body.authorizing_capability_digest,
+            sha256_hex(&canonical_json_bytes(&self.request.capability)?)
+        );
+        assert_eq!(body.policy_hash, self.requirement.policy_hash);
+        assert_eq!(body.threshold, self.requirement.threshold);
+        assert_eq!(
+            body.eligible_set_digest,
+            self.requirement.eligible_set_digest
+        );
+        assert_eq!(
+            body.proposal_deadline,
+            ThresholdApprovalProposalBody::proposal_deadline(
+                body.proposal_created_at,
+                self.requirement.timeout_seconds,
+                self.request.capability.expires_at,
+                intent.governed_operation_expires_at(),
+            )?
+        );
         Ok(proposal)
     }
 }
 
 #[test]
 fn classical_boot_preserves_canonical_proposal() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    let backend = fixture.configure(KernelCryptoFloor::AllowClassical)?;
-    assert_eq!(
-        backend.public_key().unwrap().algorithm(),
-        SigningAlgorithm::Ed25519
-    );
+    let mut fixture = Fixture::direct()?;
     let proposal = fixture.pending()?;
-    assert_eq!(proposal.body.policy_authority, backend.public_key()?);
-    let legacy =
-        ThresholdApprovalProposal::sign(proposal.body.clone(), &fixture.kernel.config.keypair)?;
+    assert_ne!(proposal.body.policy_authority, fixture.receipt_pin.id());
+    let resigned = fixture
+        .kernel
+        .sign_threshold_proposal(&fixture.snapshot, proposal.body.clone())?;
+    fixture.verify_proposal(&resigned)?;
+    assert_ne!(proposal.signature, resigned.signature);
     assert_eq!(
-        canonical_json_bytes(&proposal)?,
-        canonical_json_bytes(&legacy)?
+        canonical_json_bytes(proposal.body())?,
+        canonical_json_bytes(resigned.body())?
     );
+    assert_eq!(proposal.artifact_digest()?, resigned.artifact_digest()?);
     Ok(())
 }
 
 #[test]
-fn hybrid_signing_config_debug_omits_seed() {
-    let config = HybridSigningConfig {
-        crypto_floor: KernelCryptoFloor::PqRequired,
-        pq_signing_seed: Some([83; 32]),
-    };
-    let diagnostic = format!("{config:?}");
-    assert!(!diagnostic.contains("83"), "PQ seed leaked through Debug");
-    assert!(diagnostic.contains("PqRequired"));
-}
-
-#[test]
 fn cumulative_proposal_clock_refreshes_stale_admission_time() -> TestResult {
-    let mut fixture = Fixture::new()?;
+    let mut fixture = Fixture::direct()?;
     let proposal = fixture.pending()?;
-    let requirement = fixture
-        .kernel
-        .threshold_approval_requirement(&fixture.request, current_unix_timestamp())?;
+    let operation = fixture.store.operation();
+    let requirement = fixture.kernel.revalidated_threshold_requirement(
+        &fixture.request,
+        &operation,
+        current_unix_timestamp(),
+    )?;
+    assert_eq!(requirement, &fixture.requirement);
     fixture.kernel.validate_cumulative_threshold_proposal(
+        &fixture.snapshot,
         &fixture.request,
         &proposal,
-        &requirement,
+        requirement,
         proposal.body.proposal_created_at - 1,
     )?;
     Ok(())
@@ -201,19 +327,24 @@ fn cumulative_proposal_clock_refreshes_stale_admission_time() -> TestResult {
 
 #[test]
 fn cumulative_proposal_clock_rechecks_expiry_after_policy_lookup() -> TestResult {
-    let mut fixture = Fixture::new()?;
+    let mut fixture = Fixture::direct()?;
     let proposal = fixture.pending()?;
-    let requirement = fixture
-        .kernel
-        .threshold_approval_requirement(&fixture.request, current_unix_timestamp())?;
+    let operation = fixture.store.operation();
+    let requirement = fixture.kernel.revalidated_threshold_requirement(
+        &fixture.request,
+        &operation,
+        current_unix_timestamp(),
+    )?;
+    assert_eq!(requirement, &fixture.requirement);
     let _clock = chio_test_support::clock::scope_unix_secs(proposal.body.proposal_deadline);
     assert!(
         fixture
             .kernel
             .validate_cumulative_threshold_proposal(
+                &fixture.snapshot,
                 &fixture.request,
                 &proposal,
-                &requirement,
+                requirement,
                 proposal.body.proposal_created_at,
             )
             .is_err(),
@@ -224,7 +355,7 @@ fn cumulative_proposal_clock_rechecks_expiry_after_policy_lookup() -> TestResult
 
 #[test]
 fn expired_parked_approval_replays_one_canonical_terminal_refusal() -> TestResult {
-    let mut fixture = Fixture::new()?;
+    let mut fixture = Fixture::direct()?;
     let proposal = fixture.pending()?;
     let parked = fixture.store.operation();
     let pending_receipts = fixture.kernel.receipt_log().receipts();
@@ -234,7 +365,7 @@ fn expired_parked_approval_replays_one_canonical_terminal_refusal() -> TestResul
 
     let initial = fixture
         .kernel
-        .evaluate_tool_call_blocking(&fixture.request)?;
+        .evaluate_tool_call_blocking(fixture.direct_attempt()?, &fixture.request)?;
     assert_eq!(initial.verdict, Verdict::Deny);
     assert_eq!(
         initial.reason.as_deref(),
@@ -242,7 +373,9 @@ fn expired_parked_approval_replays_one_canonical_terminal_refusal() -> TestResul
     );
     assert!(initial.output.is_none());
     assert!(initial.execution_nonce.is_none());
-    assert!(initial.receipt.verify_integrity_embedded_key()?);
+    assert!(initial
+        .receipt
+        .verify_signature_for_subject(&fixture.receipt_pin, &fixture.subject)?);
     let terminal = fixture.store.operation();
     assert_eq!(
         terminal.state(),
@@ -284,7 +417,7 @@ fn expired_parked_approval_replays_one_canonical_terminal_refusal() -> TestResul
     for _ in 0..2 {
         let replay = fixture
             .kernel
-            .evaluate_tool_call_blocking(&fixture.request)?;
+            .evaluate_tool_call_blocking(fixture.direct_attempt()?, &fixture.request)?;
         assert_eq!(replay.request_id, initial.request_id);
         assert_eq!(replay.verdict, initial.verdict);
         assert_eq!(replay.reason, initial.reason);
@@ -317,11 +450,15 @@ fn expired_parked_approval_replays_one_canonical_terminal_refusal() -> TestResul
 
 #[test]
 fn cumulative_proposal_clock_does_not_trust_future_artifact_time() -> TestResult {
-    let mut fixture = Fixture::new()?;
+    let mut fixture = Fixture::direct()?;
     let proposal = fixture.pending()?;
-    let requirement = fixture
-        .kernel
-        .threshold_approval_requirement(&fixture.request, current_unix_timestamp())?;
+    let operation = fixture.store.operation();
+    let requirement = fixture.kernel.revalidated_threshold_requirement(
+        &fixture.request,
+        &operation,
+        current_unix_timestamp(),
+    )?;
+    assert_eq!(requirement, &fixture.requirement);
     let now = proposal.body.proposal_created_at;
     let _clock = chio_test_support::clock::scope_unix_secs(now);
     let mut body = proposal.body;
@@ -332,55 +469,41 @@ fn cumulative_proposal_clock_does_not_trust_future_artifact_time() -> TestResult
         fixture.request.capability.expires_at,
         None,
     )?;
-    let future = ThresholdApprovalProposal::sign(body, &fixture.kernel.config.keypair)?;
+    let future = fixture
+        .kernel
+        .sign_threshold_proposal(&fixture.snapshot, body)?;
+    fixture.verify_proposal(&future)?;
     assert!(
         fixture
             .kernel
-            .validate_cumulative_threshold_proposal(&fixture.request, &future, &requirement, now,)
+            .validate_cumulative_threshold_proposal(
+                &fixture.snapshot,
+                &fixture.request,
+                &future,
+                requirement,
+                now,
+            )
             .is_err(),
         "artifact time advanced the trusted validation clock"
     );
     Ok(())
 }
 
-#[cfg(feature = "pq")]
-#[test]
-fn installed_hybrid_backend_signs_cumulative_proposal() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    let backend = fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    let proposal = fixture.pending()?;
-    assert_eq!(proposal.signature.algorithm(), SigningAlgorithm::Hybrid);
-    assert_eq!(proposal.body.policy_authority, backend.public_key()?);
-    assert_eq!(proposal.signature.algorithm(), SigningAlgorithm::Hybrid);
-    Ok(())
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn pq_required_proposal_uses_the_boot_verified_authority() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    let backend = fixture.configure(KernelCryptoFloor::PqRequired)?;
-    let mut capability = fixture.request.capability.body();
-    capability.issuer = backend.public_key()?;
-    fixture
-        .kernel
-        .config
-        .ca_public_keys
-        .push(backend.public_key()?);
-    fixture.request.capability = CapabilityToken::sign_with_backend(capability, backend.as_ref())?;
-    let proposal = fixture.pending()?;
-    assert_eq!(proposal.signature.algorithm(), SigningAlgorithm::Hybrid);
-    assert_eq!(proposal.body.policy_authority, backend.public_key()?);
-    Ok(())
-}
-
 impl Fixture {
     fn approve(&mut self, proposal: ThresholdApprovalProposal) -> TestResult {
-        self.request.approval_tokens = vec![GovernedApprovalToken::sign(
+        self.verify_proposal(&proposal)?;
+        let reviewer = self
+            .requirement
+            .eligible_approvers
+            .first()
+            .ok_or("missing enrolled reviewer")?
+            .public_key
+            .id();
+        let vote = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "threshold-issuance-vote".into(),
-                approver: self.approver.public_key(),
-                subject: self.request.capability.subject.clone(),
+                approver: reviewer,
+                subject: self.subject,
                 governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                 request_id: self.request.request_id.clone(),
                 threshold_proposal_hash: Some(proposal.artifact_digest()?),
@@ -389,7 +512,9 @@ impl Fixture {
                 decision: GovernedApprovalDecision::Approved,
             },
             &self.approver,
-        )?];
+        )?;
+        assert!(vote.verify_signature(&reviewer, &self.vote_keys)?);
+        self.request.approval_tokens = vec![vote];
         self.request.threshold_approval_proposal = Some(proposal);
         Ok(())
     }
@@ -397,7 +522,9 @@ impl Fixture {
     fn dispatch_and_retry_once(&self) -> TestResult {
         let original_operation = self.store.operation();
         for _ in 0..2 {
-            let response = self.kernel.evaluate_tool_call_blocking(&self.request)?;
+            let response = self
+                .kernel
+                .evaluate_tool_call_blocking(self.direct_attempt()?, &self.request)?;
             assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
             assert_eq!(self.invocations.load(Ordering::SeqCst), 1);
             assert_eq!(
@@ -422,66 +549,6 @@ impl Fixture {
         Ok(())
     }
 
-    /// A kernel whose signing identity differs from the admitting one is refused
-    /// on the retained operation: no receipt, no dispatch, the proposal kept.
-    #[cfg(feature = "pq")]
-    fn assert_retained_identity_refused(
-        &self,
-        proposal: &ThresholdApprovalProposal,
-        operation_id: &crate::admission_operation::AdmissionOperationId,
-    ) -> TestResult {
-        let receipts = self.kernel.receipt_log().len();
-        let error = self
-            .kernel
-            .evaluate_tool_call_blocking(&self.request)
-            .expect_err("a different signing identity cannot resume the retained operation");
-        assert!(
-            matches!(error, KernelError::OperationConflict { operation_id: ref conflict }
-                if conflict == operation_id.as_str()),
-            "{error:?}"
-        );
-        assert_eq!(self.kernel.receipt_log().len(), receipts);
-        assert_eq!(
-            self.store.operation().binding().operation_id(),
-            operation_id
-        );
-        assert_eq!(self.store.operation().threshold_proposal(), Some(proposal));
-        assert_eq!(self.invocations.load(Ordering::SeqCst), 0);
-        self.assert_pending_unchanged(proposal)
-    }
-
-    #[cfg(feature = "pq")]
-    fn reconstruct_kernel(&mut self) -> TestResult {
-        let resolver = self
-            .kernel
-            .threshold_approval_requirement_resolver
-            .as_ref()
-            .cloned()
-            .ok_or("threshold resolver missing")?;
-        let mut config = make_config();
-        config.keypair = self.kernel.config.keypair.clone();
-        config.policy_hash = self.kernel.config.policy_hash.clone();
-        config.ca_public_keys = self.kernel.config.ca_public_keys.clone();
-        let mut kernel = make_kernel(config);
-        let fence = self
-            .store
-            .fence
-            .lock()
-            .map_err(|_| "fixture fence lock poisoned")?
-            .clone();
-        kernel.set_durable_admission_store(self.store.clone(), self.store.clone(), fence)?;
-        kernel.set_budget_store_handle(self.store.budget_store());
-        kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
-            id: "durable-server".into(),
-            tools: vec!["mutate".into()],
-            invocations: self.invocations.clone(),
-            store: self.store.clone(),
-        }));
-        kernel.set_threshold_approval_requirement_resolver(resolver);
-        self.kernel = kernel;
-        Ok(())
-    }
-
     fn assert_pending_unchanged(&self, proposal: &ThresholdApprovalProposal) -> TestResult {
         let operation = self.store.operation();
         assert_eq!(operation.state(), AdmissionOperationState::ApprovalRequired);
@@ -498,178 +565,19 @@ impl Fixture {
         );
         Ok(())
     }
-
-    #[cfg(feature = "pq")]
-    fn assert_no_cumulative_reservation(&self) -> TestResult {
-        let operation = self.store.operation();
-        assert!(operation.threshold_proposal().is_none());
-        assert!(
-            crate::budget_store::BudgetStore::get_cumulative_approval_operation_usage(
-                self.store.budget_store().as_ref(),
-                operation.binding().operation_id().as_str(),
-            )?
-            .is_none()
-        );
-        assert_eq!(self.invocations.load(Ordering::SeqCst), 0);
-        Ok(())
-    }
 }
 
 #[test]
 fn classical_installed_proposal_dispatches_and_replays_once() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    fixture.configure(KernelCryptoFloor::AllowClassical)?;
+    let mut fixture = Fixture::direct()?;
     let proposal = fixture.pending()?;
-    fixture.approve(proposal)?;
-    fixture.dispatch_and_retry_once()
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn hybrid_proposal_dispatches_and_replays_once() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    let proposal = fixture.pending()?;
-    assert_eq!(proposal.signature.algorithm(), SigningAlgorithm::Hybrid);
-    fixture.approve(proposal)?;
-    fixture.dispatch_and_retry_once()
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn returned_backend_drop_keeps_installed_authority() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    let backend = fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    let public_key = backend.public_key();
-    drop(backend);
-    assert_eq!(fixture.pending()?.body.policy_authority, public_key?);
-    Ok(())
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn failed_boot_reconfiguration_preserves_previous_authority_and_floor() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    let backend = fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    let verifier = QuoteVerifier {
-        expected_key: fixture.kernel.config.keypair.public_key(),
-        accept: false,
-        calls: AtomicU64::new(0),
-    };
-    assert!(matches!(
-        fixture.kernel.with_hybrid_signing_backend(
-            &HybridSigningConfig {
-                crypto_floor: KernelCryptoFloor::PqRequired,
-                pq_signing_seed: Some([84; 32])
-            },
-            b"threshold-test-self-quote",
-            &verifier,
-        ),
-        Err(crate::boot::KernelBootError::SelfQuoteRejected { .. })
-    ));
-    assert_eq!(verifier.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        fixture.kernel.capability_crypto_floor,
-        KernelCryptoFloor::AllowHybrid
-    );
-    assert_eq!(
-        fixture.pending()?.body.policy_authority,
-        backend.public_key()?
-    );
-    Ok(())
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn missing_seed_preserves_previous_authority_and_floor() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    let backend = fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    let verifier = QuoteVerifier {
-        expected_key: fixture.kernel.config.keypair.public_key(),
-        accept: true,
-        calls: AtomicU64::new(0),
-    };
-    assert!(matches!(
-        fixture.kernel.with_hybrid_signing_backend(
-            &HybridSigningConfig {
-                crypto_floor: KernelCryptoFloor::PqRequired,
-                pq_signing_seed: None
-            },
-            b"threshold-test-self-quote",
-            &verifier,
-        ),
-        Err(crate::boot::KernelBootError::SigningBackend(_))
-    ));
-    assert_eq!(verifier.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        fixture.kernel.capability_crypto_floor,
-        KernelCryptoFloor::AllowHybrid
-    );
-    assert_eq!(
-        fixture.pending()?.body.policy_authority,
-        backend.public_key()?
-    );
-    Ok(())
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn incompatible_installed_signer_denies_without_publishing_proposal() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    fixture
-        .kernel
-        .set_capability_crypto_floor(KernelCryptoFloor::AllowClassical);
-    let response = fixture
-        .kernel
-        .evaluate_tool_call_blocking(&fixture.request)?;
-    assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response
-        .reason
-        .as_deref()
-        .is_some_and(|reason| reason.contains("signing backend")));
-    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);
-    assert!(fixture.store.operation().threshold_proposal().is_none());
-    fixture.assert_no_cumulative_reservation()
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn pending_retry_rechecks_crypto_floor_without_reissuing_proposal() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    let proposal = fixture.pending()?;
-    fixture
-        .kernel
-        .set_capability_crypto_floor(KernelCryptoFloor::AllowClassical);
-    let receipts = fixture.kernel.receipt_log().len();
-    let error = fixture
-        .kernel
-        .evaluate_tool_call_blocking(&fixture.request)
-        .expect_err("a lowered crypto floor cannot terminalize the pending approval");
-    assert!(
-        matches!(error, KernelError::GovernedTransactionDenied(ref reason)
-        if reason == "threshold approval verification denied: threshold proposal algorithm is not permitted or consistent"),
-        "{error:?}"
-    );
-    assert_eq!(fixture.kernel.receipt_log().len(), receipts);
-    assert_eq!(
-        fixture.store.operation().threshold_proposal(),
-        Some(&proposal)
-    );
-    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);
-    fixture.assert_pending_unchanged(&proposal)?;
-    fixture
-        .kernel
-        .set_capability_crypto_floor(KernelCryptoFloor::AllowHybrid);
-    assert_eq!(fixture.pending()?, proposal);
     fixture.approve(proposal)?;
     fixture.dispatch_and_retry_once()
 }
 
 #[test]
 fn pending_retry_rechecks_current_directory() -> TestResult {
-    let mut fixture = Fixture::new()?;
+    let mut fixture = Fixture::direct()?;
     let proposal = fixture.pending()?;
     fixture
         .kernel
@@ -688,11 +596,11 @@ fn pending_retry_rechecks_current_directory() -> TestResult {
     let receipts = fixture.kernel.receipt_log().len();
     let error = fixture
         .kernel
-        .evaluate_tool_call_blocking(&fixture.request)
+        .evaluate_tool_call_blocking(fixture.direct_attempt()?, &fixture.request)
         .expect_err("changed policy cannot terminalize the pending approval");
     assert!(
         matches!(error, KernelError::GovernedTransactionDenied(ref reason)
-        if reason.contains("threshold proposal does not match")),
+        if reason == "retained threshold approval requirement no longer matches active policy"),
         "{error:?}"
     );
     assert_eq!(fixture.kernel.receipt_log().len(), receipts);
@@ -704,97 +612,32 @@ fn pending_retry_rechecks_current_directory() -> TestResult {
     fixture.assert_pending_unchanged(&proposal)
 }
 
-#[cfg(feature = "pq")]
-#[test]
-fn reconstructed_kernel_preserves_pending_hybrid_artifact_and_dispatch_identity() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    let proposal = fixture.pending()?;
-    let operation_id = fixture.store.operation().binding().operation_id().clone();
-    fixture.reconstruct_kernel()?;
-    fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    let retried = fixture.pending()?;
-    assert_eq!(
-        canonical_json_bytes(&retried)?,
-        canonical_json_bytes(&proposal)?
-    );
-    assert_eq!(
-        fixture.store.operation().binding().operation_id(),
-        &operation_id
-    );
-    fixture.approve(retried)?;
-    fixture.dispatch_and_retry_once()
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn reconstructed_kernel_without_signer_refuses_retained_hybrid_proposal() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    let proposal = fixture.pending()?;
-    let operation_id = fixture.store.operation().binding().operation_id().clone();
-    fixture.reconstruct_kernel()?;
-    fixture.assert_retained_identity_refused(&proposal, &operation_id)
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn rotated_authority_does_not_resign_retained_proposal() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    fixture.configure(KernelCryptoFloor::AllowHybrid)?;
-    let proposal = fixture.pending()?;
-    let operation_id = fixture.store.operation().binding().operation_id().clone();
-    let verifier = QuoteVerifier {
-        expected_key: fixture.kernel.config.keypair.public_key(),
-        accept: true,
-        calls: AtomicU64::new(0),
-    };
-    fixture.kernel.with_hybrid_signing_backend(
-        &HybridSigningConfig {
-            crypto_floor: KernelCryptoFloor::AllowHybrid,
-            pq_signing_seed: Some([84; 32]),
-        },
-        b"threshold-test-self-quote",
-        &verifier,
+// A single registry supplies the store and both original-provider slots.
+// Installation alone never enrolls a request.
+fn install_threshold_store(
+    kernel: &mut ChioKernel,
+    enrollment: &StdArc<TestAdmissionEnrollment>,
+) -> TestResult<(StdArc<TestAdmissionOperationStore>, StdArc<AtomicU64>)> {
+    use super::durable_admission::{admission_test_fence, DurableAdmissionCheckingServer};
+    let fence = admission_test_fence();
+    let store = StdArc::new(TestAdmissionOperationStore::new(
+        fence.clone(),
+        enrollment.clone(),
+    ));
+    kernel.set_durable_admission_store(
+        store.clone(),
+        store.clone(),
+        fence,
+        enrollment.clone(),
+        enrollment.clone(),
     )?;
-    fixture.assert_retained_identity_refused(&proposal, &operation_id)
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn pq_capability_without_boot_signer_cannot_publish_classical_proposal() -> TestResult {
-    let mut fixture = Fixture::new()?;
-    let issuer = chio_core::HybridBackend::new(
-        Box::new(chio_core::Ed25519Backend::new(CoreKeypair::from_seed(
-            &[92; 32],
-        ))),
-        chio_core::MlDsa65Backend::from_seed(&[93; 32]),
-    )?;
-    let mut capability = fixture.request.capability.body();
-    capability.issuer = issuer.public_key()?;
-    fixture
-        .kernel
-        .config
-        .ca_public_keys
-        .push(issuer.public_key()?);
-    fixture.request.capability = CapabilityToken::sign_with_backend(capability, &issuer)?;
-    fixture
-        .kernel
-        .set_capability_crypto_floor(KernelCryptoFloor::PqRequired);
-    fixture.kernel.verify_capability_full_pre_admit(
-        &fixture.request.capability,
-        None,
-        current_unix_timestamp(),
-    )?;
-    let response = fixture
-        .kernel
-        .evaluate_tool_call_blocking(&fixture.request)?;
-    assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response
-        .reason
-        .as_deref()
-        .is_some_and(|reason| reason.contains("signing backend")));
-    assert!(fixture.store.operation().threshold_proposal().is_none());
-    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);
-    fixture.assert_no_cumulative_reservation()
+    kernel.set_budget_store_handle(store.budget_store());
+    let invocations = StdArc::new(AtomicU64::new(0));
+    kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
+        id: "durable-server".into(),
+        tools: vec!["mutate".into()],
+        invocations: invocations.clone(),
+        store: store.clone(),
+    }));
+    Ok((store, invocations))
 }

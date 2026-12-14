@@ -1,4 +1,11 @@
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{AuthorityRole, KeyId, RoleKeyResolver};
+
+mod authority;
+use authority::{unsigned, DomainSigner};
+pub use authority::{
+    HostedDomainAuthority, HostedDomainContext, HostedDomainIdentity, HostedDomainPin,
+    HostedDomainScope, HostedDomainUse,
+};
 use chio_core_types::receipt::decision::Decision;
 use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 use chio_core_types::receipt::metadata::{FindingDelivery, FINDING_DELIVERY_METADATA_KEY};
@@ -99,12 +106,19 @@ impl HostedCommerceSettlementPacket {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HostedMarketDomainEvent {
+pub struct HostedMarketDomainEvent(DomainInput);
+
+// An HTTP or typed submission remains untrusted until the transaction knows
+// whether the exact event already exists. Only the verified wrapper is public.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DomainInput {
+    tenant: HostedTenantId,
+    retained_only: bool,
     event_kind: HostedMarketDomainEventKind,
     aggregate_id: String,
     event_id: String,
     payload_json: Vec<u8>,
-    expected_signer: Option<PublicKey>,
+    expected_signer: Option<KeyId>,
     expected_authority_id: Option<String>,
 }
 
@@ -136,10 +150,49 @@ pub enum HostedMarketDomainArtifact {
 }
 
 impl HostedMarketDomainEvent {
-    /// Build an event whose signer is self-contained in a validated artifact.
-    /// Delivery receipts and penalties require an external tenant or authority
-    /// pin and must use their dedicated store operations instead.
+    /// Validate the typed artifact against the host's exact event grant.
+    /// Delivery and penalty require the additional edge constraints supplied
+    /// through the dedicated store operations or canonical constructor.
     pub fn from_artifact(
+        context: HostedDomainContext<'_>,
+        aggregate_id: impl Into<String>,
+        event_id: impl Into<String>,
+        artifact: &HostedMarketDomainArtifact,
+    ) -> Result<Self, HostedMarketStoreError> {
+        DomainInput::from_artifact(context.tenant, aggregate_id, event_id, artifact)?
+            .validated(context)
+    }
+
+    /// Edge signer and authority constraints must agree with the host policy.
+    pub fn from_canonical_payload(
+        context: HostedDomainContext<'_>,
+        event_kind: HostedMarketDomainEventKind,
+        aggregate_id: impl Into<String>,
+        event_id: impl Into<String>,
+        payload_json: Vec<u8>,
+        expected_signer: Option<&KeyId>,
+        expected_authority_id: Option<&str>,
+    ) -> Result<Self, HostedMarketStoreError> {
+        DomainInput::from_canonical_payload(
+            context.tenant,
+            event_kind,
+            aggregate_id,
+            event_id,
+            payload_json,
+            expected_signer,
+            expected_authority_id,
+        )?
+        .validated(context)
+    }
+
+    pub(crate) fn payload_json(&self) -> &[u8] {
+        &self.0.payload_json
+    }
+}
+
+impl DomainInput {
+    pub(crate) fn from_artifact(
+        tenant: &HostedTenantId,
         aggregate_id: impl Into<String>,
         event_id: impl Into<String>,
         artifact: &HostedMarketDomainArtifact,
@@ -150,60 +203,122 @@ impl HostedMarketDomainEvent {
         ) {
             return Err(HostedMarketStoreError::Invalid("domain artifact authority"));
         }
-        let payload_json = artifact.canonical_payload()?;
-        Self::from_canonical_payload(
-            artifact.event_kind(),
-            aggregate_id,
-            event_id,
-            payload_json,
-            artifact.signer(),
-            None,
-        )
+        Ok(Self {
+            tenant: tenant.clone(),
+            retained_only: false,
+            event_kind: artifact.event_kind(),
+            aggregate_id: aggregate_id.into(),
+            event_id: event_id.into(),
+            payload_json: artifact.canonical_payload()?,
+            expected_signer: None,
+            expected_authority_id: None,
+        })
     }
 
-    /// Construct a validated event from canonical bytes received through a
-    /// store-neutral edge. The typed artifact, signer, schema, aggregate
-    /// identity, and canonical representation are all revalidated here.
-    pub fn from_canonical_payload(
+    pub(crate) fn from_canonical_payload(
+        tenant: &HostedTenantId,
         event_kind: HostedMarketDomainEventKind,
         aggregate_id: impl Into<String>,
         event_id: impl Into<String>,
         payload_json: Vec<u8>,
-        expected_signer: Option<&PublicKey>,
+        expected_signer: Option<&KeyId>,
         expected_authority_id: Option<&str>,
     ) -> Result<Self, HostedMarketStoreError> {
-        let event = Self {
+        if unsigned(event_kind) == expected_signer.is_some()
+            || (event_kind == HostedMarketDomainEventKind::PenaltyAssessed)
+                != expected_authority_id.is_some()
+        {
+            return Err(HostedMarketStoreError::Invalid("domain artifact authority"));
+        }
+        Ok(Self {
+            tenant: tenant.clone(),
+            retained_only: false,
             event_kind,
             aggregate_id: aggregate_id.into(),
             event_id: event_id.into(),
             payload_json,
-            expected_signer: expected_signer.cloned(),
+            expected_signer: expected_signer.copied(),
             expected_authority_id: expected_authority_id.map(str::to_owned),
-        };
-        event.validate()?;
-        Ok(event)
+        })
     }
 
-    fn validate(&self) -> Result<(), HostedMarketStoreError> {
+    pub(crate) fn penalty(
+        tenant: &HostedTenantId,
+        event_id: &str,
+        authority_id: &str,
+        artifact: &SignedOpenMarketPenalty,
+    ) -> Result<Self, HostedMarketStoreError> {
+        Ok(Self {
+            tenant: tenant.clone(),
+            retained_only: false,
+            event_kind: HostedMarketDomainEventKind::PenaltyAssessed,
+            aggregate_id: artifact.body.penalty_id.clone(),
+            event_id: event_id.to_owned(),
+            payload_json: canonical_json_bytes(artifact)
+                .map_err(|_| HostedMarketStoreError::Invalid("market penalty artifact"))?,
+            expected_signer: None,
+            expected_authority_id: Some(authority_id.to_owned()),
+        })
+    }
+
+    fn validated(
+        mut self,
+        context: HostedDomainContext<'_>,
+    ) -> Result<HostedMarketDomainEvent, HostedMarketStoreError> {
+        self.validate_shape(context.tenant)?;
+        self.expected_signer = self.verify(context)?;
+        self.retained_only = context.usage == HostedDomainUse::Retained;
+        Ok(HostedMarketDomainEvent(self))
+    }
+
+    fn validate_shape(&self, tenant: &HostedTenantId) -> Result<(), HostedMarketStoreError> {
+        if tenant != &self.tenant {
+            return Err(HostedMarketStoreError::Invalid("domain tenant"));
+        }
         validate_identifier(&self.aggregate_id, MAX_AGGREGATE_ID_BYTES)
             .map_err(|()| HostedMarketStoreError::Invalid("aggregate_id"))?;
         validate_identifier(&self.event_id, MAX_EVENT_ID_BYTES)
             .map_err(|()| HostedMarketStoreError::Invalid("event_id"))?;
-        validate_canonical_json(&self.payload_json, "domain payload")?;
         if self.payload_json.len() > MAX_PAYLOAD_BYTES {
             return Err(HostedMarketStoreError::Invalid("domain payload"));
         }
+        validate_canonical_json(&self.payload_json, "domain payload")
+    }
+
+    pub(crate) fn verify(
+        &self,
+        context: HostedDomainContext<'_>,
+    ) -> Result<Option<KeyId>, HostedMarketStoreError> {
+        if context.tenant != &self.tenant
+            || self.retained_only && context.usage != HostedDomainUse::Retained
+        {
+            return Err(HostedMarketStoreError::Invalid("domain artifact authority"));
+        }
+        let pin = context.select(
+            self.event_kind,
+            &self.aggregate_id,
+            &self.event_id,
+            &self.payload_json,
+        )?;
+        if let Some(expected) = self.expected_signer {
+            if Some(expected) != pin.as_ref().map(|p| p.id) {
+                return Err(HostedMarketStoreError::Invalid("domain artifact signer"));
+            }
+        }
+        if let Some(expected) = &self.expected_authority_id {
+            if !matches!(pin.as_ref().map(|p| &p.identity), Some(HostedDomainIdentity::Penalty { authority_id }) if authority_id == expected)
+            {
+                return Err(HostedMarketStoreError::Invalid("market penalty authority"));
+            }
+        }
         validate_domain_payload(
+            context.tenant,
             self.event_kind,
             &self.aggregate_id,
             &self.payload_json,
-            self.expected_signer.as_ref(),
-            self.expected_authority_id.as_deref(),
-        )
-    }
-
-    pub(crate) fn payload_json(&self) -> &[u8] {
-        &self.payload_json
+            pin.as_ref(),
+        )?;
+        Ok(pin.map(|p| p.id))
     }
 }
 
@@ -233,34 +348,6 @@ impl HostedMarketDomainArtifact {
             Self::Settlement(_) => HostedMarketDomainEventKind::SettlementTerminal,
             Self::StatusEpoch(_) => HostedMarketDomainEventKind::StatusPublished,
             Self::AuditReport(_) => HostedMarketDomainEventKind::AuditFinalized,
-        }
-    }
-
-    fn signer(&self) -> Option<&PublicKey> {
-        match self {
-            Self::Finding(finding) => Some(&finding.issuer),
-            Self::ReplayRecipe(_) => None,
-            Self::Delivery(artifact) => Some(&artifact.receipt.kernel_key),
-            Self::VerifierProfile(envelope) => Some(&envelope.signer_key),
-            Self::BondBacking(envelope) => Some(&envelope.signer_key),
-            Self::MarketTerms(envelope) => Some(&envelope.signer_key),
-            Self::Admission(envelope) => Some(&envelope.signer_key),
-            Self::Participation(envelope) => Some(&envelope.signer_key),
-            Self::Purchase(envelope) => Some(&envelope.signer_key),
-            Self::Reveal(envelope) | Self::PurchaseSettlement(envelope) => {
-                Some(&envelope.signer_key)
-            }
-            Self::FailedDelivery(envelope) => Some(&envelope.signer_key),
-            Self::Challenge(envelope) => Some(&envelope.signer_key),
-            Self::ChallengeOutcome(envelope) => Some(&envelope.signer_key),
-            Self::VerifiedFix(envelope) => Some(&envelope.signer_key),
-            Self::Retraction(envelope) => Some(&envelope.signer_key),
-            Self::Liability(envelope) => Some(&envelope.signer_key),
-            Self::Appeal(envelope) | Self::Enforcement(envelope) => Some(&envelope.signer_key),
-            Self::Penalty(envelope) => Some(&envelope.signer_key),
-            Self::Settlement(_) => None,
-            Self::StatusEpoch(envelope) => Some(&envelope.signer_key),
-            Self::AuditReport(envelope) => Some(&envelope.signer_key),
         }
     }
 
@@ -317,6 +404,24 @@ impl PostgresFindingMarketStore {
         expected_event_sha256: Option<&str>,
         committed_at: u64,
     ) -> Result<HostedJobWriteOutcome, HostedMarketStoreError> {
+        self.append_domain_input(
+            tenant,
+            &event.0,
+            expected_revision,
+            expected_event_sha256,
+            committed_at,
+        )
+        .await
+    }
+
+    pub(crate) async fn append_domain_input(
+        &self,
+        tenant: &HostedTenantId,
+        event: &DomainInput,
+        expected_revision: u64,
+        expected_event_sha256: Option<&str>,
+        committed_at: u64,
+    ) -> Result<HostedJobWriteOutcome, HostedMarketStoreError> {
         let mut transaction = self.begin_tenant(tenant).await?;
         let outcome = self
             .append_domain_event_in_transaction(
@@ -336,14 +441,12 @@ impl PostgresFindingMarketStore {
         &self,
         transaction: &mut Transaction<'_, Postgres>,
         tenant: &HostedTenantId,
-        event: &HostedMarketDomainEvent,
+        event: &DomainInput,
         expected_revision: u64,
         expected_event_sha256: Option<&str>,
         committed_at: u64,
     ) -> Result<HostedJobWriteOutcome, HostedMarketStoreError> {
-        event.validate()?;
-        validate_domain_tenant_binding(event, tenant)?;
-        validate_retraction_finding_binding(transaction, tenant, event).await?;
+        event.validate_shape(tenant)?;
         if expected_revision == 0 {
             if expected_event_sha256.is_some() {
                 return Err(HostedMarketStoreError::Invalid("expected domain head"));
@@ -385,7 +488,17 @@ impl PostgresFindingMarketStore {
             if !exact {
                 return Err(HostedMarketStoreError::Conflict);
             }
+            event.verify(self.domain_context(tenant, HostedDomainUse::Retained))?;
+            validate_retraction_finding_binding(self, transaction, tenant, event).await?;
             return Ok(HostedJobWriteOutcome::ExactReplay);
+        }
+        let fresh = self.domain_context(tenant, HostedDomainUse::Fresh);
+        event.verify(fresh)?;
+        if event.event_kind == HostedMarketDomainEventKind::RetractionVoluntary {
+            validate_retraction_finding_binding(self, transaction, tenant, event).await?;
+            // A retraction awaits a second signed record. Recheck current
+            // authority after the read and before issuing the mutation.
+            event.verify(fresh)?;
         }
         validate_fresh_domain_event(event, committed_at)?;
         let outcome: i16 = sqlx::query_scalar(
@@ -432,6 +545,10 @@ impl PostgresFindingMarketStore {
             }
             _ => return Err(HostedMarketStoreError::Unavailable),
         };
+        // A concurrent writer can win between the lookup and the SQL call.
+        if outcome == HostedJobWriteOutcome::ExactReplay {
+            event.verify(self.domain_context(tenant, HostedDomainUse::Retained))?;
+        }
         Ok(outcome)
     }
 
@@ -468,15 +585,16 @@ impl PostgresFindingMarketStore {
         .await
         .map_err(unavailable)?;
         transaction.commit().await.map_err(unavailable)?;
-        row.map(|row| domain_projection_from_row(tenant, event_kind, aggregate_id, &row))
+        row.map(|row| domain_projection_from_row(self, tenant, event_kind, aggregate_id, &row))
             .transpose()
     }
 }
 
 async fn validate_retraction_finding_binding(
+    store: &PostgresFindingMarketStore,
     transaction: &mut Transaction<'_, Postgres>,
     tenant: &HostedTenantId,
-    event: &HostedMarketDomainEvent,
+    event: &DomainInput,
 ) -> Result<(), HostedMarketStoreError> {
     let (finding_id, seller, status_feed_ref) = match event.event_kind {
         HostedMarketDomainEventKind::RetractionVoluntary => {
@@ -514,6 +632,7 @@ async fn validate_retraction_finding_binding(
     .map_err(unavailable)?;
     let row = row.ok_or(HostedMarketStoreError::Invalid("subject finding binding"))?;
     let projection = domain_projection_from_row(
+        store,
         tenant,
         HostedMarketDomainEventKind::FindingPublished,
         &finding_id,
@@ -527,6 +646,7 @@ async fn validate_retraction_finding_binding(
 }
 
 fn domain_projection_from_row(
+    store: &PostgresFindingMarketStore,
     tenant: &HostedTenantId,
     event_kind: HostedMarketDomainEventKind,
     aggregate_id: &str,
@@ -570,7 +690,13 @@ fn domain_projection_from_row(
     if expected_event_sha256 != event_sha256 {
         return Err(HostedMarketStoreError::DigestMismatch);
     }
-    validate_persisted_domain_payload(event_kind, aggregate_id, &payload_json)?;
+    validate_persisted_domain_payload(
+        store.domain_context(tenant, HostedDomainUse::Retained),
+        event_kind,
+        aggregate_id,
+        &event_id,
+        &payload_json,
+    )?;
     Ok(HostedMarketDomainProjection {
         tenant_id: tenant.clone(),
         event_kind,
@@ -591,7 +717,7 @@ async fn retained_event_matches(
     transaction: &mut Transaction<'_, Postgres>,
     tenant: &HostedTenantId,
     aggregate_kind: HostedAggregateKind,
-    event: &HostedMarketDomainEvent,
+    event: &DomainInput,
     revision: u64,
     expected_event_sha256: Option<&str>,
     payload_sha256: &str,
@@ -631,7 +757,7 @@ async fn retained_event_matches(
 }
 
 fn validate_fresh_domain_event(
-    event: &HostedMarketDomainEvent,
+    event: &DomainInput,
     committed_at: u64,
 ) -> Result<(), HostedMarketStoreError> {
     if event.event_kind != HostedMarketDomainEventKind::FindingPublished {
@@ -647,73 +773,45 @@ fn validate_fresh_domain_event(
 }
 
 pub(crate) fn validate_persisted_domain_payload(
+    context: HostedDomainContext<'_>,
     event_kind: HostedMarketDomainEventKind,
     aggregate_id: &str,
+    event_id: &str,
     payload_json: &[u8],
 ) -> Result<(), HostedMarketStoreError> {
-    let signer = match event_kind {
-        HostedMarketDomainEventKind::FindingPublished => {
-            Some(parse_canonical::<Finding>(payload_json, "finding artifact")?.issuer)
-        }
-        HostedMarketDomainEventKind::RecipeRegistered
-        | HostedMarketDomainEventKind::SettlementTerminal => None,
-        HostedMarketDomainEventKind::DeliveryAccepted => Some(
-            parse_canonical::<HostedAuthenticatedFindingDelivery>(
-                payload_json,
-                "authenticated delivery artifact",
-            )?
-            .receipt
-            .kernel_key,
-        ),
-        _ => Some(
-            parse_canonical::<SignedExportEnvelope<serde_json::Value>>(
-                payload_json,
-                "signed domain artifact",
-            )?
-            .signer_key,
-        ),
-    };
-    let authority_id = if event_kind == HostedMarketDomainEventKind::PenaltyAssessed {
-        Some(
-            parse_canonical::<SignedOpenMarketPenalty>(payload_json, "market penalty artifact")?
-                .body
-                .issued_by,
-        )
-    } else {
-        None
-    };
+    if context.usage != HostedDomainUse::Retained || payload_json.len() > MAX_PAYLOAD_BYTES {
+        return Err(HostedMarketStoreError::DigestMismatch);
+    }
+    let pin = context.select(event_kind, aggregate_id, event_id, payload_json)?;
     validate_domain_payload(
+        context.tenant,
         event_kind,
         aggregate_id,
         payload_json,
-        signer.as_ref(),
-        authority_id.as_deref(),
+        pin.as_ref(),
     )
 }
 
 fn validate_domain_payload(
+    tenant: &HostedTenantId,
     event_kind: HostedMarketDomainEventKind,
     aggregate_id: &str,
     payload_json: &[u8],
-    expected_signer: Option<&PublicKey>,
-    expected_authority_id: Option<&str>,
+    expected_signer: Option<&DomainSigner>,
 ) -> Result<(), HostedMarketStoreError> {
     use chio_finding::{
-        Finding, FindingAdmission, FindingAuditReport, FindingBondBacking, FindingChallenge,
-        FindingChallengeEnforcement, FindingChallengeOutcome, FindingChallengeVerifierProfile,
-        FindingClaimAllocation, FindingFailedDelivery, FindingLiability, FindingMarketTerms,
-        FindingPurchaseRecord, FindingPurchaseResult, FindingReplayRecipeInput, FindingStatusEpoch,
-        FindingVerifiedFixSubmission, FindingVoluntaryRetraction,
+        FindingChallengeAuthorization, FindingClaimAllocation, FindingLiability,
+        FindingPurchaseResult, FindingVerifiedFixSubmission, FindingVoluntaryRetraction,
     };
 
     match event_kind {
         HostedMarketDomainEventKind::FindingPublished => {
             let signer = required_signer(expected_signer)?;
             let finding: Finding = parse_canonical(payload_json, "finding artifact")?;
-            if finding.issuer != *signer {
+            if finding.issuer != signer.id {
                 return Err(HostedMarketStoreError::Invalid("finding artifact signer"));
             }
-            chio_finding::verify_finding(&finding)
+            chio_finding::verify_finding(&finding, &signer.id, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("finding artifact"))?;
             require_aggregate_identity(aggregate_id, &finding.finding_id)
         }
@@ -731,30 +829,42 @@ fn validate_domain_payload(
         }
         HostedMarketDomainEventKind::ProfileRegistered => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingChallengeVerifierProfile>(payload_json, signer)?;
-            chio_finding::verify_signed_profile(&artifact, signer)
+            let artifact = parse_canonical::<SignedFindingChallengeVerifierProfile>(
+                payload_json,
+                "signed domain artifact",
+            )?;
+            chio_finding::verify_signed_profile(&artifact, &signer.id, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("verifier profile artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.profile_id)
         }
         HostedMarketDomainEventKind::CollateralRegistered => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingBondBacking>(payload_json, signer)?;
-            chio_finding::verify_signed_bond_backing(&artifact, signer)
+            let artifact = parse_canonical::<SignedFindingBondBacking>(
+                payload_json,
+                "signed domain artifact",
+            )?;
+            chio_finding::verify_signed_bond_backing(&artifact, &signer.id, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("bond backing artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.allocation_id)
         }
         HostedMarketDomainEventKind::ListingActivated => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingMarketTerms>(payload_json, signer)?;
-            chio_finding::verify_signed_market_terms(&artifact)
+            let artifact = parse_canonical::<SignedFindingMarketTerms>(
+                payload_json,
+                "signed domain artifact",
+            )?;
+            chio_finding::verify_signed_market_terms(&artifact, &signer.id, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("market terms artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.listing_id)
         }
         HostedMarketDomainEventKind::AdmissionAdmitted => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingAdmission>(payload_json, signer)?;
-            let venue_id = artifact.body.venue_id.clone();
-            chio_finding::verify_signed_admission(&artifact, signer, &venue_id)
+            let artifact =
+                parse_canonical::<SignedFindingAdmission>(payload_json, "signed domain artifact")?;
+            let HostedDomainIdentity::Admission { venue_id } = &signer.identity else {
+                return Err(HostedMarketStoreError::Invalid("admission authority"));
+            };
+            chio_finding::verify_signed_admission(&artifact, &signer.id, venue_id, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("admission artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.admission_id)
         }
@@ -769,8 +879,11 @@ fn validate_domain_payload(
         }
         HostedMarketDomainEventKind::PurchaseAuthorized => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingPurchaseRecord>(payload_json, signer)?;
-            chio_finding::verify_signed_purchase_record(&artifact, signer)
+            let artifact = parse_canonical::<SignedFindingPurchaseRecord>(
+                payload_json,
+                "signed domain artifact",
+            )?;
+            chio_finding::verify_signed_purchase_record(&artifact, &signer.id, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("purchase artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.purchase_key)
         }
@@ -786,27 +899,45 @@ fn validate_domain_payload(
         }
         HostedMarketDomainEventKind::DeliveryAccepted => {
             let signer = required_signer(expected_signer)?;
-            let (_, delivery) = parse_authenticated_delivery(payload_json, signer)?;
+            let (_, delivery) = parse_authenticated_delivery(tenant, payload_json, signer)?;
             require_aggregate_identity(aggregate_id, &delivery.purchase_intent_id)
         }
         HostedMarketDomainEventKind::DeliveryFailed => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingFailedDelivery>(payload_json, signer)?;
-            chio_finding::verify_signed_failed_delivery(&artifact, signer)
+            let artifact = parse_canonical::<SignedFindingFailedDelivery>(
+                payload_json,
+                "signed domain artifact",
+            )?;
+            chio_finding::verify_signed_failed_delivery(&artifact, &signer.id, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("failed delivery artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.failed_delivery_id)
         }
         HostedMarketDomainEventKind::ChallengeSubmitted => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingChallenge>(payload_json, signer)?;
-            chio_finding::verify_signed_challenge(&artifact, signer)
+            let artifact =
+                parse_canonical::<SignedFindingChallenge>(payload_json, "signed domain artifact")?;
+            let (audit, challenger) = match (&signer.identity, &artifact.body.authorization) {
+                (
+                    HostedDomainIdentity::BuyerChallenge { audit_authority },
+                    FindingChallengeAuthorization::BuyerSubmission(_),
+                ) => (audit_authority, Some(&signer.id)),
+                (
+                    HostedDomainIdentity::VenueChallenge,
+                    FindingChallengeAuthorization::VenueAudit(_),
+                ) => (&signer.id, None),
+                _ => return Err(HostedMarketStoreError::Invalid("challenge authority")),
+            };
+            chio_finding::verify_signed_challenge(&artifact, audit, challenger, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("challenge artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.challenge_id)
         }
         HostedMarketDomainEventKind::ChallengeFinalized => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingChallengeOutcome>(payload_json, signer)?;
-            chio_finding::verify_signed_challenge_outcome(&artifact, signer)
+            let artifact = parse_canonical::<SignedFindingChallengeOutcome>(
+                payload_json,
+                "signed domain artifact",
+            )?;
+            chio_finding::verify_signed_challenge_outcome(&artifact, &signer.id, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("challenge outcome artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.outcome_id)
         }
@@ -817,7 +948,7 @@ fn validate_domain_payload(
                 .body
                 .validate()
                 .map_err(|_| HostedMarketStoreError::Invalid("verified fix artifact"))?;
-            if artifact.body.seller != *signer {
+            if artifact.body.seller != signer.id {
                 return Err(HostedMarketStoreError::Invalid(
                     "verified fix artifact signer",
                 ));
@@ -831,7 +962,7 @@ fn validate_domain_payload(
                 .body
                 .validate()
                 .map_err(|_| HostedMarketStoreError::Invalid("voluntary retraction artifact"))?;
-            if artifact.body.seller != *signer {
+            if artifact.body.seller != signer.id {
                 return Err(HostedMarketStoreError::Invalid(
                     "voluntary retraction artifact signer",
                 ));
@@ -850,15 +981,19 @@ fn validate_domain_payload(
         HostedMarketDomainEventKind::AppealFinalized
         | HostedMarketDomainEventKind::EnforcementFinalized => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingChallengeEnforcement>(payload_json, signer)?;
-            chio_finding::verify_signed_challenge_enforcement(&artifact, signer)
+            let artifact = parse_canonical::<SignedFindingChallengeEnforcement>(
+                payload_json,
+                "signed domain artifact",
+            )?;
+            chio_finding::verify_signed_challenge_enforcement(&artifact, &signer.id, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("challenge enforcement artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.enforcement_id)
         }
         HostedMarketDomainEventKind::PenaltyAssessed => {
             let signer = required_signer(expected_signer)?;
-            let authority_id = expected_authority_id
-                .ok_or(HostedMarketStoreError::Invalid("market penalty authority"))?;
+            let HostedDomainIdentity::Penalty { authority_id } = &signer.identity else {
+                return Err(HostedMarketStoreError::Invalid("market penalty authority"));
+            };
             let artifact = parse_signed::<chio_open_market::penalty::OpenMarketPenaltyArtifact>(
                 payload_json,
                 signer,
@@ -867,8 +1002,8 @@ fn validate_domain_payload(
                 .body
                 .validate()
                 .map_err(|_| HostedMarketStoreError::Invalid("market penalty artifact"))?;
-            if artifact.body.issued_by != authority_id
-                || artifact.body.governing_operator_id != authority_id
+            if artifact.body.issued_by != *authority_id
+                || artifact.body.governing_operator_id != *authority_id
             {
                 return Err(HostedMarketStoreError::Invalid("market penalty authority"));
             }
@@ -883,22 +1018,24 @@ fn validate_domain_payload(
         }
         HostedMarketDomainEventKind::StatusPublished => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingStatusEpoch>(payload_json, signer)?;
-            if artifact.body.operator_key != *signer {
-                return Err(HostedMarketStoreError::Invalid(
-                    "status epoch artifact signer",
-                ));
-            }
-            artifact
-                .body
-                .validate()
+            let artifact = parse_canonical::<SignedFindingStatusEpoch>(
+                payload_json,
+                "signed domain artifact",
+            )?;
+            let HostedDomainIdentity::Status(authorization) = &signer.identity else {
+                return Err(HostedMarketStoreError::Invalid("status epoch authority"));
+            };
+            chio_finding::verify_signed_status_epoch(&artifact, authorization, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("status epoch artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.status_epoch_id)
         }
         HostedMarketDomainEventKind::AuditFinalized => {
             let signer = required_signer(expected_signer)?;
-            let artifact = parse_signed::<FindingAuditReport>(payload_json, signer)?;
-            chio_finding::verify_signed_audit_report(&artifact, signer)
+            let artifact = parse_canonical::<SignedFindingAuditReport>(
+                payload_json,
+                "signed domain artifact",
+            )?;
+            chio_finding::verify_signed_audit_report(&artifact, &signer.id, signer)
                 .map_err(|_| HostedMarketStoreError::Invalid("audit report artifact"))?;
             require_aggregate_identity(aggregate_id, &artifact.body.audit_report_id)
         }
@@ -906,14 +1043,21 @@ fn validate_domain_payload(
 }
 
 fn parse_authenticated_delivery(
+    tenant: &HostedTenantId,
     payload_json: &[u8],
-    expected_kernel_key: &PublicKey,
+    signer: &DomainSigner,
 ) -> Result<(HostedAuthenticatedFindingDelivery, FindingDelivery), HostedMarketStoreError> {
     let artifact: HostedAuthenticatedFindingDelivery =
         parse_canonical(payload_json, "authenticated delivery artifact")?;
+    let key = signer
+        .resolve(AuthorityRole::Receipt, &signer.id)
+        .ok_or(HostedMarketStoreError::Invalid("delivery receipt signer"))?;
+    if artifact.receipt.tenant_id.as_deref() != Some(tenant.as_str()) {
+        return Err(HostedMarketStoreError::Invalid("delivery receipt tenant"));
+    }
     if artifact.schema != HOSTED_AUTHENTICATED_DELIVERY_SCHEMA
-        || artifact.receipt.kernel_key != *expected_kernel_key
-        || expected_kernel_key.is_weak_ed25519()
+        || artifact.receipt.signer != signer.id
+        || key.id() != signer.id
         || !matches!(artifact.receipt.decision, Some(Decision::Allow))
         || !artifact
             .receipt
@@ -922,7 +1066,7 @@ fn parse_authenticated_delivery(
             .map_err(|_| HostedMarketStoreError::Invalid("delivery receipt"))?
         || !artifact
             .receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(&key)
             .map_err(|_| HostedMarketStoreError::Invalid("delivery receipt"))?
     {
         return Err(HostedMarketStoreError::Invalid("delivery receipt"));
@@ -945,21 +1089,6 @@ fn parse_authenticated_delivery(
     Ok((artifact, delivery))
 }
 
-fn validate_domain_tenant_binding(
-    event: &HostedMarketDomainEvent,
-    tenant: &HostedTenantId,
-) -> Result<(), HostedMarketStoreError> {
-    if event.event_kind != HostedMarketDomainEventKind::DeliveryAccepted {
-        return Ok(());
-    }
-    let expected_kernel_key = required_signer(event.expected_signer.as_ref())?;
-    let (artifact, _) = parse_authenticated_delivery(&event.payload_json, expected_kernel_key)?;
-    if artifact.receipt.tenant_id.as_deref() != Some(tenant.as_str()) {
-        return Err(HostedMarketStoreError::Invalid("delivery receipt tenant"));
-    }
-    Ok(())
-}
-
 fn parse_canonical<T: DeserializeOwned + Serialize>(
     payload_json: &[u8],
     _label: &'static str,
@@ -967,24 +1096,29 @@ fn parse_canonical<T: DeserializeOwned + Serialize>(
     crate::validation::decode_artifact(payload_json)
 }
 
-fn parse_signed<T: DeserializeOwned + SignedExportPayload>(
+fn parse_signed<T: DeserializeOwned + SignedExportPayload + Clone>(
     payload_json: &[u8],
-    expected_signer: &PublicKey,
+    expected_signer: &DomainSigner,
 ) -> Result<SignedExportEnvelope<T>, HostedMarketStoreError> {
     let envelope: SignedExportEnvelope<T> =
         parse_canonical(payload_json, "signed domain artifact")?;
-    chio_finding::verify_pinned_envelope(&envelope, expected_signer, "hosted_domain")
-        .map_err(|_| HostedMarketStoreError::Invalid("signed domain artifact"))?;
+    chio_finding::verify_pinned_envelope(
+        &envelope,
+        &expected_signer.id,
+        "hosted_domain",
+        expected_signer,
+    )
+    .map_err(|_| HostedMarketStoreError::Invalid("signed domain artifact"))?;
     Ok(envelope)
 }
 
 fn required_signer(
-    expected_signer: Option<&PublicKey>,
-) -> Result<&PublicKey, HostedMarketStoreError> {
+    expected_signer: Option<&DomainSigner>,
+) -> Result<&DomainSigner, HostedMarketStoreError> {
     expected_signer.ok_or(HostedMarketStoreError::Invalid("domain artifact signer"))
 }
 
-fn require_unsigned(expected_signer: Option<&PublicKey>) -> Result<(), HostedMarketStoreError> {
+fn require_unsigned(expected_signer: Option<&DomainSigner>) -> Result<(), HostedMarketStoreError> {
     if expected_signer.is_some() {
         Err(HostedMarketStoreError::Invalid("domain artifact signer"))
     } else {
@@ -1006,15 +1140,17 @@ fn require_aggregate_identity(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Arc;
 
     use super::*;
     use chio_core_types::capability::scope::MonetaryAmount;
-    use chio_core_types::crypto::Keypair;
+    use chio_core_types::crypto::{DisjointRoleKeys, Keypair, RoleSigner, Signer};
     use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
     use chio_core_types::receipt::decision::ToolCallAction;
     use chio_core_types::receipt::kinds::{
         BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
     };
+    use chio_core_types::receipt::lineage::SignedBodyRef;
     use chio_core_types::receipt::metadata::{
         DeliveryResult, FindingDeliverySettlementMode, FindingMediaTypeCheck,
         FindingTransformProfile, FINDING_DELIVERY_SCHEMA,
@@ -1040,8 +1176,57 @@ mod tests {
         std::iter::repeat_n(byte, 64).collect()
     }
 
+    struct FixturePolicy(HostedDomainPin);
+
+    impl HostedDomainAuthority for FixturePolicy {
+        fn pin(&self, _: &HostedDomainScope) -> Option<HostedDomainPin> {
+            // Return the original pin even on a misrouted lookup. The store
+            // must independently compare every coordinate.
+            Some(self.0.clone())
+        }
+    }
+
+    fn fixture_policy(
+        tenant: &HostedTenantId,
+        event_kind: HostedMarketDomainEventKind,
+        aggregate_id: &str,
+        event_id: &str,
+        signer: &RoleSigner,
+    ) -> FixturePolicy {
+        let key = signer.public_key().test_unwrap();
+        FixturePolicy(HostedDomainPin {
+            scope: HostedDomainScope {
+                tenant: tenant.clone(),
+                event_kind,
+                aggregate_id: aggregate_id.into(),
+                event_id: event_id.into(),
+                usage: HostedDomainUse::Fresh,
+            },
+            signer: key.id(),
+            keys: Arc::new(DisjointRoleKeys::from_pins([(signer.role(), key)]).test_unwrap()),
+            identity: HostedDomainIdentity::Signer,
+            payload_sha256: None,
+        })
+    }
+
+    fn context<'a>(
+        tenant: &'a HostedTenantId,
+        policy: Option<&'a dyn HostedDomainAuthority>,
+        usage: HostedDomainUse,
+    ) -> HostedDomainContext<'a> {
+        HostedDomainContext {
+            tenant,
+            policy,
+            usage,
+        }
+    }
+
+    fn role_signer(role: AuthorityRole, seed: u8) -> RoleSigner {
+        RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])))
+    }
+
     fn authenticated_delivery(
-        signer: &Keypair,
+        signer: &RoleSigner,
         tenant_id: &str,
     ) -> HostedAuthenticatedFindingDelivery {
         let delivery = FindingDelivery {
@@ -1086,8 +1271,8 @@ mod tests {
                 })),
                 trust_level: TrustLevel::Mediated,
                 tenant_id: Some(tenant_id.to_owned()),
-                kernel_key: signer.public_key(),
-                bbs_projection_version: None,
+                signer: signer.public_key().test_unwrap().id(),
+                subject: None,
             },
             signer,
         )
@@ -1115,7 +1300,10 @@ mod tests {
 
     #[test]
     fn domain_event_validation_cannot_be_bypassed_at_append_input() {
-        let event = HostedMarketDomainEvent {
+        let tenant = HostedTenantId::new("tenant:test").test_unwrap();
+        let event = DomainInput {
+            tenant: tenant.clone(),
+            retained_only: false,
             event_kind: HostedMarketDomainEventKind::FindingPublished,
             aggregate_id: "finding-a".to_owned(),
             event_id: "event-a".to_owned(),
@@ -1123,62 +1311,251 @@ mod tests {
             expected_signer: None,
             expected_authority_id: None,
         };
-        assert!(event.validate().is_err());
+        assert!(event
+            .clone()
+            .validated(context(&tenant, None, HostedDomainUse::Fresh))
+            .is_err());
 
         let mut noncanonical = event;
         noncanonical.event_kind = HostedMarketDomainEventKind::RecipeRegistered;
         noncanonical.aggregate_id = sha256_hex(b"{}");
         noncanonical.payload_json = b"{ \"schema\": \"invalid\" }".to_vec();
-        assert!(noncanonical.validate().is_err());
+        assert!(noncanonical
+            .validated(context(&tenant, None, HostedDomainUse::Fresh))
+            .is_err());
+    }
+
+    #[test]
+    fn signed_domain_schemas_have_registered_roles() {
+        use HostedMarketDomainEventKind as Kind;
+        for kind in Kind::ALL {
+            if unsigned(kind) || kind == Kind::DeliveryAccepted {
+                continue;
+            }
+            let role = chio_core_types::registered_wrapper_schema_role(kind.artifact_schema());
+            assert!(role.is_some(), "missing role for {kind:?}");
+            if kind == Kind::PenaltyAssessed {
+                assert_eq!(role, Some(AuthorityRole::GovernanceAuthority));
+            }
+        }
     }
 
     #[test]
     fn delivery_requires_a_pinned_valid_receipt_and_exact_tenant() {
-        let signer = Keypair::from_seed(&[50_u8; 32]);
-        let artifact = authenticated_delivery(&signer, "tenant:test");
-        let payload = canonical_json_bytes(&artifact)
-            .unwrap_or_else(|error| panic!("test delivery payload failed: {error}"));
-        let event = HostedMarketDomainEvent::from_canonical_payload(
-            HostedMarketDomainEventKind::DeliveryAccepted,
+        let tenant = HostedTenantId::new("tenant:test").test_unwrap();
+        let other = HostedTenantId::new("tenant:other").test_unwrap();
+        let signer = role_signer(AuthorityRole::Receipt, 50);
+        let kind = HostedMarketDomainEventKind::DeliveryAccepted;
+        let policy = fixture_policy(&tenant, kind, "purchase-intent-a", "delivery-a", &signer);
+        let submit = |policy: Option<&dyn HostedDomainAuthority>,
+                      artifact: &HostedAuthenticatedFindingDelivery,
+                      expected: &KeyId| {
+            HostedMarketDomainEvent::from_canonical_payload(
+                context(&tenant, policy, HostedDomainUse::Fresh),
+                kind,
+                "purchase-intent-a",
+                "delivery-a",
+                canonical_json_bytes(artifact).test_unwrap(),
+                Some(expected),
+                None,
+            )
+        };
+        let artifact = authenticated_delivery(&signer, tenant.as_str());
+        let event = submit(Some(&policy), &artifact, &policy.0.signer).test_unwrap();
+        assert!(event
+            .0
+            .verify(context(&other, Some(&policy), HostedDomainUse::Fresh))
+            .is_err());
+        assert!(submit(None, &artifact, &policy.0.signer).is_err());
+        let wrong = role_signer(AuthorityRole::Receipt, 51);
+        let wrong_id = wrong.public_key().test_unwrap().id();
+        assert!(submit(Some(&policy), &artifact, &wrong_id).is_err());
+        let substituted = authenticated_delivery(&wrong, tenant.as_str());
+        assert!(submit(Some(&policy), &substituted, &wrong_id).is_err());
+        assert!(submit(Some(&policy), &substituted, &policy.0.signer).is_err());
+        let wrong_tenant = authenticated_delivery(&signer, other.as_str());
+        assert!(submit(Some(&policy), &wrong_tenant, &policy.0.signer).is_err());
+        let mut wrong_role = FixturePolicy(policy.0.clone());
+        wrong_role.0.keys = Arc::new(
+            DisjointRoleKeys::from_pins([(
+                AuthorityRole::Subject,
+                signer.public_key().test_unwrap(),
+            )])
+            .test_unwrap(),
+        );
+        assert!(submit(Some(&wrong_role), &artifact, &policy.0.signer).is_err());
+        let mut tampered = artifact;
+        tampered.receipt.content_hash = digest('f');
+        assert!(submit(Some(&policy), &tampered, &policy.0.signer).is_err());
+    }
+
+    #[test]
+    fn retained_delivery_requires_the_exact_original_scope_and_signed_bytes() {
+        let tenant = HostedTenantId::new("tenant:test").test_unwrap();
+        let other = HostedTenantId::new("tenant:other").test_unwrap();
+        let signer = role_signer(AuthorityRole::Receipt, 50);
+        let kind = HostedMarketDomainEventKind::DeliveryAccepted;
+        let mut policy = fixture_policy(&tenant, kind, "purchase-intent-a", "delivery-a", &signer);
+        let payload =
+            canonical_json_bytes(&authenticated_delivery(&signer, tenant.as_str())).test_unwrap();
+        let read = |policy: &FixturePolicy,
+                    tenant: &HostedTenantId,
+                    kind,
+                    aggregate: &str,
+                    id: &str,
+                    bytes: &[u8]| {
+            validate_persisted_domain_payload(
+                context(tenant, Some(policy), HostedDomainUse::Retained),
+                kind,
+                aggregate,
+                id,
+                bytes,
+            )
+        };
+        let exact = |policy: &FixturePolicy| {
+            read(
+                policy,
+                &tenant,
+                kind,
+                "purchase-intent-a",
+                "delivery-a",
+                &payload,
+            )
+        };
+        assert!(exact(&policy).is_err());
+        policy.0.scope.usage = HostedDomainUse::Retained;
+        assert!(exact(&policy).is_err());
+        policy.0.payload_sha256 = Some(sha256_hex(&payload));
+        exact(&policy).test_unwrap();
+        assert!(read(
+            &policy,
+            &other,
+            kind,
+            "purchase-intent-a",
+            "delivery-a",
+            &payload
+        )
+        .is_err());
+        assert!(read(&policy, &tenant, kind, "another", "delivery-a", &payload).is_err());
+        assert!(read(
+            &policy,
+            &tenant,
+            kind,
+            "purchase-intent-a",
+            "another",
+            &payload
+        )
+        .is_err());
+        assert!(read(
+            &policy,
+            &tenant,
+            HostedMarketDomainEventKind::PurchaseSettled,
+            "purchase-intent-a",
+            "delivery-a",
+            &payload
+        )
+        .is_err());
+        let mut replacement = authenticated_delivery(&signer, tenant.as_str());
+        let mut body = replacement.receipt.body();
+        body.timestamp += 1;
+        replacement.receipt = ChioReceipt::sign(body, &signer).test_unwrap();
+        let replacement = canonical_json_bytes(&replacement).test_unwrap();
+        assert_ne!(replacement, payload);
+        assert!(matches!(
+            read(
+                &policy,
+                &tenant,
+                kind,
+                "purchase-intent-a",
+                "delivery-a",
+                &replacement
+            ),
+            Err(HostedMarketStoreError::DigestMismatch)
+        ));
+        let historical = HostedMarketDomainEvent::from_canonical_payload(
+            context(&tenant, Some(&policy), HostedDomainUse::Retained),
+            kind,
             "purchase-intent-a",
             "delivery-a",
             payload,
-            Some(&signer.public_key()),
+            Some(&policy.0.signer),
             None,
         )
-        .unwrap_or_else(|error| panic!("{error}"));
-        let tenant = HostedTenantId::new("tenant:test")
-            .unwrap_or_else(|error| panic!("test tenant failed: {error}"));
-        assert!(validate_domain_tenant_binding(&event, &tenant).is_ok());
-        let other_tenant = HostedTenantId::new("tenant:other")
-            .unwrap_or_else(|error| panic!("test tenant failed: {error}"));
-        assert!(validate_domain_tenant_binding(&event, &other_tenant).is_err());
-        assert!(parse_authenticated_delivery(event.payload_json(), &signer.public_key()).is_ok());
-        assert!(parse_authenticated_delivery(
-            event.payload_json(),
-            &Keypair::from_seed(&[51_u8; 32]).public_key()
-        )
-        .is_err());
+        .test_unwrap();
+        policy.0.scope.usage = HostedDomainUse::Fresh;
+        assert!(historical
+            .0
+            .verify(context(&tenant, Some(&policy), HostedDomainUse::Fresh))
+            .is_err());
+    }
 
-        let mut tampered = artifact;
-        tampered.receipt.content_hash = digest('f');
-        let tampered_payload = canonical_json_bytes(&tampered)
-            .unwrap_or_else(|error| panic!("test delivery payload failed: {error}"));
-        assert!(HostedMarketDomainEvent::from_canonical_payload(
-            HostedMarketDomainEventKind::DeliveryAccepted,
-            "purchase-intent-a",
-            "delivery-tampered",
-            tampered_payload,
-            Some(&signer.public_key()),
-            None,
+    #[test]
+    fn typed_fix_rejects_a_valid_signature_without_the_independent_subject_pin() {
+        let tenant = HostedTenantId::new("tenant:test").test_unwrap();
+        let signer = role_signer(AuthorityRole::Subject, 41);
+        let replacement = role_signer(AuthorityRole::Subject, 42);
+        let kind = HostedMarketDomainEventKind::VerifiedFixSubmitted;
+        let id = digest('3');
+        let mut policy = fixture_policy(&tenant, kind, &id, "submit", &signer);
+        let artifact = HostedMarketDomainArtifact::VerifiedFix(
+            SignedExportEnvelope::sign(
+                FindingVerifiedFixSubmission {
+                    schema: FINDING_VERIFIED_FIX_SUBMISSION_SCHEMA_V1.to_owned(),
+                    submission_id: id.clone(),
+                    seller: signer.public_key().test_unwrap().id(),
+                    finding_id: digest('4'),
+                    proof_bundle_sha256: digest('5'),
+                    activation_sha256: digest('6'),
+                    submitted_at: 22,
+                },
+                &signer,
+            )
+            .test_unwrap(),
+        );
+        let submit = |policy: Option<&dyn HostedDomainAuthority>| {
+            HostedMarketDomainEvent::from_artifact(
+                context(&tenant, policy, HostedDomainUse::Fresh),
+                &id,
+                "submit",
+                &artifact,
+            )
+        };
+        assert!(submit(None).is_err());
+        let event = submit(Some(&policy)).test_unwrap();
+        // Both keys are enrolled under Subject. Only one may sign this event.
+        policy.0.keys = Arc::new(
+            DisjointRoleKeys::from_pins([
+                (AuthorityRole::Subject, signer.public_key().test_unwrap()),
+                (
+                    AuthorityRole::Subject,
+                    replacement.public_key().test_unwrap(),
+                ),
+            ])
+            .test_unwrap(),
+        );
+        policy.0.signer = replacement.public_key().test_unwrap().id();
+        assert!(submit(Some(&policy)).is_err());
+        assert!(event
+            .0
+            .verify(context(&tenant, Some(&policy), HostedDomainUse::Fresh))
+            .is_err());
+        policy.0.scope.usage = HostedDomainUse::Retained;
+        policy.0.payload_sha256 = Some(sha256_hex(event.payload_json()));
+        assert!(validate_persisted_domain_payload(
+            context(&tenant, Some(&policy), HostedDomainUse::Retained),
+            kind,
+            &id,
+            "submit",
+            event.payload_json(),
         )
         .is_err());
     }
 
     #[test]
     fn every_declared_domain_family_has_a_typed_validated_artifact() {
-        let signer = Keypair::from_seed(&[31_u8; 32]);
-        let public_key = signer.public_key();
+        let tenant = HostedTenantId::new("tenant:test").test_unwrap();
+        let signer = role_signer(AuthorityRole::Subject, 31);
+        let public_key = signer.public_key().test_unwrap().id();
         let allocation_id = digest('a');
         let claim = SignedExportEnvelope::sign(
             FindingClaimAllocation {
@@ -1220,7 +1597,7 @@ mod tests {
                 result_id: result_id.clone(),
                 request_id: result_id.clone(),
                 finding_id: digest('e'),
-                payer: public_key.clone(),
+                payer: public_key,
                 reservation_id: "reservation-a".to_owned(),
                 purchase_intent_id: "purchase-intent-a".to_owned(),
                 authoritative_payment_operation_id: "payment-a".to_owned(),
@@ -1235,8 +1612,8 @@ mod tests {
                     currency: "USD".to_owned(),
                 },
                 delivery_receipt_sha256: digest('f'),
-                purchase_record_sha256: Some(digest('1')),
-                failed_delivery_sha256: None,
+                purchase_record_ref: Some(SignedBodyRef::from_hex(&digest('1')).test_unwrap()),
+                failed_delivery_ref: None,
                 output_sha256: Some(digest('2')),
                 recorded_at: 21,
             },
@@ -1249,7 +1626,7 @@ mod tests {
             FindingVerifiedFixSubmission {
                 schema: FINDING_VERIFIED_FIX_SUBMISSION_SCHEMA_V1.to_owned(),
                 submission_id: submission_id.clone(),
-                seller: public_key.clone(),
+                seller: public_key,
                 finding_id: digest('4'),
                 proof_bundle_sha256: digest('5'),
                 activation_sha256: digest('6'),
@@ -1265,7 +1642,7 @@ mod tests {
                 schema: FINDING_VOLUNTARY_RETRACTION_SCHEMA_V1.to_owned(),
                 intent_id: intent_id.clone(),
                 finding_id: digest('8'),
-                seller: public_key.clone(),
+                seller: public_key,
                 status_feed_ref: "status:feed".to_owned(),
                 reason: FindingVoluntaryRetractionReason::SellerVoluntaryRetraction,
                 issued_at: 23,
@@ -1275,23 +1652,39 @@ mod tests {
         )
         .unwrap_or_else(|error| panic!("{error}"));
         let mut substituted_retraction_body = retraction.body.clone();
-        substituted_retraction_body.seller = Keypair::from_seed(&[91_u8; 32]).public_key();
+        substituted_retraction_body.seller = Keypair::from_seed(&[91_u8; 32]).public_key().id();
         let substituted_retraction =
             SignedExportEnvelope::sign(substituted_retraction_body, &signer)
                 .unwrap_or_else(|error| panic!("{error}"));
         let substituted_intent_id = substituted_retraction.body.intent_id.clone();
+        let retraction_policy = fixture_policy(
+            &tenant,
+            HostedMarketDomainEventKind::RetractionVoluntary,
+            &substituted_intent_id,
+            "retraction-seller-substitution",
+            &signer,
+        );
         assert!(HostedMarketDomainEvent::from_artifact(
+            context(&tenant, Some(&retraction_policy), HostedDomainUse::Fresh),
             &substituted_intent_id,
             "retraction-seller-substitution",
             &HostedMarketDomainArtifact::Retraction(substituted_retraction),
         )
         .is_err());
         let mut substituted_fix_body = fix.body.clone();
-        substituted_fix_body.seller = Keypair::from_seed(&[92_u8; 32]).public_key();
+        substituted_fix_body.seller = Keypair::from_seed(&[92_u8; 32]).public_key().id();
         let substituted_fix = SignedExportEnvelope::sign(substituted_fix_body, &signer)
             .unwrap_or_else(|error| panic!("{error}"));
         let substituted_submission_id = substituted_fix.body.submission_id.clone();
+        let fix_policy = fixture_policy(
+            &tenant,
+            HostedMarketDomainEventKind::VerifiedFixSubmitted,
+            &substituted_submission_id,
+            "verified-fix-seller-substitution",
+            &signer,
+        );
         assert!(HostedMarketDomainEvent::from_artifact(
+            context(&tenant, Some(&fix_policy), HostedDomainUse::Fresh),
             &substituted_submission_id,
             "verified-fix-seller-substitution",
             &HostedMarketDomainArtifact::VerifiedFix(substituted_fix),
@@ -1323,6 +1716,7 @@ mod tests {
         )
         .unwrap_or_else(|error| panic!("{error}"));
 
+        let governance = role_signer(AuthorityRole::GovernanceAuthority, 32);
         let penalty_id = "penalty-a".to_owned();
         let penalty = SignedExportEnvelope::sign(
             OpenMarketPenaltyArtifact {
@@ -1357,22 +1751,64 @@ mod tests {
                 issued_by: "operator-a".to_owned(),
                 note: None,
             },
-            &signer,
+            &governance,
         )
         .unwrap_or_else(|error| panic!("{error}"));
         let mut mismatched_penalty_body = penalty.body.clone();
         mismatched_penalty_body.governing_operator_id = "substituted-operator".to_owned();
-        let mismatched_penalty = SignedExportEnvelope::sign(mismatched_penalty_body, &signer)
+        let mismatched_penalty = SignedExportEnvelope::sign(mismatched_penalty_body, &governance)
             .unwrap_or_else(|error| panic!("{error}"));
         let mismatched_penalty_id = mismatched_penalty.body.penalty_id.clone();
         let mismatched_payload = canonical_json_bytes(&mismatched_penalty)
             .unwrap_or_else(|error| panic!("test penalty payload failed: {error}"));
+        let mut penalty_policy = fixture_policy(
+            &tenant,
+            HostedMarketDomainEventKind::PenaltyAssessed,
+            &penalty_id,
+            "penalty-authority-substitution",
+            &governance,
+        );
+        let penalty_input = DomainInput::penalty(
+            &tenant,
+            "penalty-authority-substitution",
+            "operator-a",
+            &penalty,
+        )
+        .test_unwrap();
+        penalty_policy.0.identity = HostedDomainIdentity::Penalty {
+            authority_id: "other-operator".into(),
+        };
+        assert!(penalty_input
+            .verify(context(
+                &tenant,
+                Some(&penalty_policy),
+                HostedDomainUse::Fresh
+            ))
+            .is_err());
+        assert!(HostedMarketDomainEvent::from_artifact(
+            context(&tenant, Some(&penalty_policy), HostedDomainUse::Fresh),
+            &penalty_id,
+            "penalty-authority-substitution",
+            &HostedMarketDomainArtifact::Penalty(penalty.clone()),
+        )
+        .is_err());
+        penalty_policy.0.identity = HostedDomainIdentity::Penalty {
+            authority_id: "operator-a".into(),
+        };
+        penalty_input
+            .verify(context(
+                &tenant,
+                Some(&penalty_policy),
+                HostedDomainUse::Fresh,
+            ))
+            .test_unwrap();
         assert!(HostedMarketDomainEvent::from_canonical_payload(
+            context(&tenant, Some(&penalty_policy), HostedDomainUse::Fresh),
             HostedMarketDomainEventKind::PenaltyAssessed,
             &mismatched_penalty_id,
             "penalty-authority-substitution",
             mismatched_payload,
-            Some(&signer.public_key()),
+            Some(&penalty_policy.0.signer),
             Some("operator-a"),
         )
         .is_err());
@@ -1459,19 +1895,53 @@ mod tests {
         ];
         for (index, (aggregate_id, artifact)) in artifacts.iter().enumerate() {
             let event_id = format!("event-{index}");
-            let result = if let HostedMarketDomainArtifact::Penalty(penalty) = artifact {
-                HostedMarketDomainEvent::from_canonical_payload(
-                    HostedMarketDomainEventKind::PenaltyAssessed,
+            let mut policy = fixture_policy(
+                &tenant,
+                artifact.event_kind(),
+                aggregate_id,
+                &event_id,
+                &signer,
+            );
+            let event = match artifact {
+                HostedMarketDomainArtifact::Penalty(penalty) => {
+                    policy = FixturePolicy(penalty_policy.0.clone());
+                    policy.0.scope.event_id = event_id.clone();
+                    HostedMarketDomainEvent::from_canonical_payload(
+                        context(&tenant, Some(&policy), HostedDomainUse::Fresh),
+                        HostedMarketDomainEventKind::PenaltyAssessed,
+                        aggregate_id,
+                        &event_id,
+                        canonical_json_bytes(penalty).test_unwrap(),
+                        Some(&policy.0.signer),
+                        Some("operator-a"),
+                    )
+                }
+                HostedMarketDomainArtifact::Settlement(_) => {
+                    HostedMarketDomainEvent::from_artifact(
+                        context(&tenant, None, HostedDomainUse::Fresh),
+                        aggregate_id,
+                        &event_id,
+                        artifact,
+                    )
+                }
+                _ => HostedMarketDomainEvent::from_artifact(
+                    context(&tenant, Some(&policy), HostedDomainUse::Fresh),
                     aggregate_id,
-                    event_id,
-                    canonical_json_bytes(penalty).test_unwrap(),
-                    Some(&penalty.signer_key),
-                    Some(&penalty.body.issued_by),
-                )
-            } else {
-                HostedMarketDomainEvent::from_artifact(aggregate_id, event_id, artifact)
-            };
-            assert!(result.is_ok());
+                    &event_id,
+                    artifact,
+                ),
+            }
+            .test_unwrap();
+            policy.0.scope.usage = HostedDomainUse::Retained;
+            policy.0.payload_sha256 = Some(sha256_hex(event.payload_json()));
+            validate_persisted_domain_payload(
+                context(&tenant, Some(&policy), HostedDomainUse::Retained),
+                artifact.event_kind(),
+                aggregate_id,
+                &event_id,
+                event.payload_json(),
+            )
+            .test_unwrap();
         }
     }
 }

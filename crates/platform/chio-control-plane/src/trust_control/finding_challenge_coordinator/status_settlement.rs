@@ -280,9 +280,9 @@ enum RecoveryObservationAuthority<'a> {
 }
 
 impl FindingChallengeCoordinator {
-    /// A confirmed impairment may recover across operator rotation, but not
-    /// across an inactive operator, reorg, or loss of finality for the
-    /// collateral snapshot it used.
+    /// Refuse a changed operator on a finalized bond. Recovery across a
+    /// policy rotation also requires independent evidence of the original
+    /// operator, exact immutable terms and settlement effects.
     fn require_canonical_recovery_observation(
         &self,
         authority: RecoveryObservationAuthority<'_>,
@@ -306,9 +306,10 @@ impl FindingChallengeCoordinator {
             }
         };
         match verdict {
-            FindingBondObservationVerdict::Qualified
-            | FindingBondObservationVerdict::OperatorRotated { .. } => Ok(()),
-            FindingBondObservationVerdict::OperatorNotActive
+            FindingBondObservationVerdict::Qualified => Ok(()),
+            FindingBondObservationVerdict::OperatorTermsMismatch
+            | FindingBondObservationVerdict::AllocationHoldUnavailable
+            | FindingBondObservationVerdict::OperatorNotActive
             | FindingBondObservationVerdict::Reorged { .. }
             | FindingBondObservationVerdict::FinalityRegressed { .. } => Err(
                 ChallengeCoordinatorError::BondObservation(verdict.reason().to_owned()),

@@ -34,8 +34,8 @@ use chio_federation::{
 };
 use chio_kernel_core::{RevocationSnapshot, RevocationView, RevocationViewSubject};
 use chio_revocation_oracle::{
-    Ed25519RootSigner, EpochNonce, InMemoryRevocationOracle, RevocationKey, RevocationOracle,
-    SignedEpochRoot, SubjectId,
+    verify_epoch_root, EpochNonce, EpochRootAuthority, InMemoryRevocationOracle, RevocationFeedPin,
+    RevocationKey, RevocationOracle, SubjectId,
 };
 
 use common::{ReceiptLog, ReceiptRecord};
@@ -104,11 +104,10 @@ struct TrialOutcome {
 /// oracle rejects same-key re-insertion as `AlreadyRevoked`).
 fn run_trial(trial_idx: u64, log: &ReceiptLog) -> Result<TrialOutcome, String> {
     let planner_oracle = Arc::new(Mutex::new(InMemoryRevocationOracle::new()));
-    let signer = Ed25519RootSigner::from_signing_key(
-        "planner-oracle",
+    let signer = EpochRootAuthority::from_seed_text(
         "0505050505050505050505050505050505050505050505050505050505050505",
     )
-    .expect("fixed seed is valid Ed25519 material");
+    .expect("fixed seed is valid");
 
     let push_queue =
         RevocationGossipPushQueue::new(8).map_err(|err| format!("push-queue init: {err:?}"))?;
@@ -173,8 +172,9 @@ fn run_trial(trial_idx: u64, log: &ReceiptLog) -> Result<TrialOutcome, String> {
             .insert(revoke_key, revoke_ts_us / 1_000)
             .map_err(|err| format!("oracle insert: {err:?}"))?
     };
-    let signed =
-        SignedEpochRoot::sign(new_root.clone(), &signer).map_err(|err| format!("sign: {err:?}"))?;
+    let signed = signer
+        .sign(&new_root)
+        .map_err(|err| format!("sign: {err:?}"))?;
 
     push_queue
         .enqueue_signed_root(signed.clone())
@@ -286,12 +286,14 @@ fn spawn_consult_loop(
 /// production gossip frame arrives, the install is fail-closed when
 /// `install_if_newer` rejects a non-monotone candidate.
 fn install_frame(child: &Arc<ChildKernel>, frame: &RevocationRootGossip) -> Result<(), String> {
+    let pin = RevocationFeedPin::new(chio_core_types::Keypair::from_seed(&[5; 32]).public_key());
+    let verified = verify_epoch_root(&frame.signed_root, &pin).map_err(|e| e.to_string())?;
     let mut revoked = std::collections::BTreeSet::new();
     revoked.insert(RevocationViewSubject::new(PLANNER_CAP_ID));
     let snapshot = RevocationSnapshot {
-        epoch: frame.signed_root.root.epoch,
-        root_hash: frame.signed_root.root.root_hash,
-        issued_at_unix_ms: frame.signed_root.root.issued_at_unix_ms,
+        epoch: verified.root().epoch,
+        root_hash: verified.root().root_hash,
+        issued_at_unix_ms: verified.root().issued_at_unix_ms,
         revoked,
     };
     child

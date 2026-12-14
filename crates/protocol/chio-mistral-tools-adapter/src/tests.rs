@@ -6,11 +6,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::json;
 
 fn config() -> MistralAdapterConfig {
+    config_for(chio_core::KeyId::from_bytes([7; 32]))
+}
+
+fn config_for(signer: chio_core::KeyId) -> MistralAdapterConfig {
     MistralAdapterConfig::new(
         "mistral-1",
         "Mistral chat/completions",
         "0.1.0",
-        "deadbeef",
+        signer,
         "org_chio_demo",
     )
 }
@@ -615,4 +619,206 @@ async fn raw_send_chat_completion_stream_rejects_before_evaluator() {
         .to_string()
         .contains("requires a registry-admitted security sidecar"));
     assert!(!evaluated.get());
+}
+
+fn registered_config() -> (
+    MistralAdapterConfig,
+    chio_manifest::VerifiedManifestRegistry,
+) {
+    use chio_core::{AuthorityRole, Keypair, RoleSigner};
+    use chio_manifest::{
+        sign_manifest, RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolFlowDeclaration,
+        ToolManifest, VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
+    };
+
+    let key = Keypair::generate();
+    let registered_key = key.public_key();
+    let config = config_for(registered_key.id());
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
+    let manifest = ToolManifest {
+        schema: TOOL_MANIFEST_SCHEMA.into(),
+        server_id: "mistral-1".into(),
+        name: "Mistral chat/completions".into(),
+        description: None,
+        version: "0.1.0".into(),
+        signer: registered_key.id(),
+        tools: vec![ToolDefinition {
+            name: "get_weather".into(),
+            description: "Read the weather for a city".into(),
+            input_schema: json!({"type": "object", "properties": {"city": {"type": "string"}}}),
+            output_schema: None,
+            pricing: None,
+            annotations: ToolAnnotations {
+                read_only: true,
+                idempotent: true,
+                ..ToolAnnotations::default()
+            },
+            latency_hint: None,
+            flow: Some(ToolFlowDeclaration::public_egress()),
+        }],
+        server_tools: Vec::new(),
+        required_permissions: None,
+    };
+    let signed = sign_manifest(&manifest, &signer).unwrap();
+    let mut registry = VerifiedManifestRegistry::default();
+    registry
+        .register_public_only(
+            signed,
+            "mistral-1",
+            &registered_key,
+            RuntimeToolTopology::remote(),
+        )
+        .unwrap();
+    (config, registry)
+}
+
+fn allow_weather() -> VerdictResult {
+    VerdictResult::Allow {
+        redactions: Vec::new(),
+        receipt_id: chio_tool_call_fabric::ReceiptId("rcpt_weather".into()),
+    }
+}
+
+#[tokio::test]
+async fn verified_manifest_matches_configured_provider() {
+    let (config, registry) = registered_config();
+    let expected = registry
+        .bridge_security("mistral-1", "get_weather")
+        .unwrap();
+    let mock = Arc::new(transport::MockTransport::new());
+    mock.push_response(serde_json::to_vec(&tool_call_payload()).unwrap());
+    mock.push_response(tool_call_stream());
+    let adapter =
+        MistralAdapter::new_with_registry(config.clone(), mock.clone(), &registry).unwrap();
+    assert_eq!(adapter.config(), &config);
+    assert_eq!(config.provider, ProviderId::Mistral);
+    let calls = adapter.send_chat_completion(&chat_request()).await.unwrap();
+    assert_eq!(calls.len(), 1);
+    let call = &calls[0];
+    assert_eq!(call.provider, ProviderId::Mistral);
+    assert_eq!(call.provenance.provider, ProviderId::Mistral);
+    assert_eq!(
+        call.provenance.principal,
+        Principal::MistralProject {
+            project_id: config.project_id
+        }
+    );
+    let security = call.bridge_security.as_ref().unwrap();
+    assert!(security.has_registry_coordinates());
+    assert_eq!(security.server_id(), Some("mistral-1"));
+    assert_eq!(security.tool_name(), Some("get_weather"));
+    assert_eq!(security, &expected);
+    let mut evaluations = 0;
+    let gated = adapter
+        .send_chat_completion_stream(&chat_request(), |invocation| {
+            evaluations += 1;
+            assert_eq!(invocation.bridge_security.as_ref(), Some(&expected));
+            Ok(allow_weather())
+        })
+        .await
+        .unwrap();
+    assert_eq!(gated.invocations.len(), 1);
+    assert_eq!(evaluations, 1);
+    assert_eq!(mock.calls().len(), 2);
+}
+
+fn assert_config_refusal<T>(result: Result<T, ProviderError>) {
+    assert!(matches!(
+        result,
+        Err(ProviderError::Malformed(message))
+            if message.contains("configuration does not match the provider or admitted manifest")
+    ));
+}
+
+#[tokio::test]
+async fn manifest_signer_or_provider_substitution_is_refused() {
+    let (config, registry) = registered_config();
+    let mock = Arc::new(transport::MockTransport::new());
+    let admit = |candidate| MistralAdapter::new_with_registry(candidate, mock.clone(), &registry);
+    let admitted = admit(config.clone()).unwrap();
+
+    let mut wrong_signer = config.clone();
+    wrong_signer.signer = chio_core::Keypair::generate().public_key().id();
+    let mut wrong_provider = config.clone();
+    wrong_provider.provider = ProviderId::Groq;
+    let mut wrong_name = config.clone();
+    wrong_name.server_name.push_str(" other");
+    let mut wrong_version = config.clone();
+    wrong_version.server_version = "0.2.0".into();
+    for candidate in [&wrong_signer, &wrong_provider, &wrong_name, &wrong_version] {
+        assert!(matches!(
+            admit(candidate.clone()),
+            Err(MistralAdapterError::ConfigManifestMismatch { .. })
+        ));
+    }
+    let mut wrong_server = config.clone();
+    wrong_server.server_id = "not-registered".into();
+    assert!(matches!(
+        admit(wrong_server),
+        Err(MistralAdapterError::RegistryManifestUnavailable { .. })
+    ));
+
+    // A different project changes provenance even if all manifest fields still match.
+    let mut wrong_project = config;
+    wrong_project.project_id = "other-project".into();
+    for replacement in [wrong_signer, wrong_provider, wrong_project] {
+        let mut adapter = admitted.clone();
+        adapter.config = replacement;
+        let mut evaluations = 0;
+        let mut evaluate = |_: &ToolInvocation| {
+            evaluations += 1;
+            Ok(allow_weather())
+        };
+        assert_config_refusal(adapter.lift_batch(raw_payload(tool_call_payload())));
+        assert_config_refusal(adapter.gate_sse_stream(&tool_call_stream(), &mut evaluate));
+        assert_config_refusal(adapter.send_chat_completion(&chat_request()).await);
+        assert_config_refusal(
+            adapter
+                .send_chat_completion_stream(&chat_request(), evaluate)
+                .await,
+        );
+        assert_config_refusal(adapter.lower_function_response(
+            "call_api_pin",
+            allow_weather(),
+            ToolResult(b"{}".to_vec()),
+        ));
+        assert_eq!(evaluations, 0);
+        assert!(mock.calls().is_empty());
+    }
+}
+
+#[test]
+fn config_requires_explicit_provider_and_signer_and_refuses_legacy_key() {
+    let config = config();
+    let mut value = serde_json::to_value(&config).unwrap();
+    assert_eq!(
+        serde_json::from_value::<MistralAdapterConfig>(value.clone()).unwrap(),
+        config
+    );
+    for field in ["provider", "signer"] {
+        let mut missing = value.clone();
+        assert!(missing.as_object_mut().unwrap().remove(field).is_some());
+        assert!(serde_json::from_value::<MistralAdapterConfig>(missing).is_err());
+    }
+    let mut malformed = value.clone();
+    malformed["signer"] = json!("deadbeef");
+    assert!(serde_json::from_value::<MistralAdapterConfig>(malformed).is_err());
+    value["public_key"] = json!("legacy");
+    assert!(serde_json::from_value::<MistralAdapterConfig>(value).is_err());
+}
+
+#[test]
+fn projection_has_no_sidecar_and_refuses_a_foreign_provider() {
+    let mock = Arc::new(transport::MockTransport::new());
+    let mut cfg = config();
+    let projection = MistralAdapter::new(cfg.clone(), mock.clone());
+    let calls = projection
+        .lift_batch(raw_payload(tool_call_payload()))
+        .unwrap();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].bridge_security.is_none());
+
+    cfg.provider = ProviderId::Groq;
+    let foreign = MistralAdapter::new(cfg, mock);
+    assert_config_refusal(foreign.lift_batch(raw_payload(tool_call_payload())));
 }

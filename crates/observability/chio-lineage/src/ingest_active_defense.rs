@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_core_types::receipt::body::{chio_receipt_id, ChioReceipt};
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
 use chio_core_types::receipt::kinds::{
@@ -24,10 +25,6 @@ type ActiveDefenseEdgeKey = (String, String, EdgeKind, Option<String>);
 /// complete batch so a partially verified causal chain is never returned.
 #[derive(Debug, thiserror::Error)]
 pub enum ActiveDefenseIngestError {
-    #[error("active-defense ingest requires at least one trusted signer")]
-    MissingTrustedSigner,
-    #[error("active-defense trusted signer identifier is invalid")]
-    InvalidTrustedSigner,
     #[error("active-defense receipt signature or signer trust failed")]
     UntrustedReceipt,
     #[error("active-defense receipt envelope binding is invalid")]
@@ -41,22 +38,13 @@ pub enum ActiveDefenseIngestError {
 }
 
 /// Batch projector for native active-defense receipts.
-pub struct ActiveDefenseReceiptIngest {
-    trusted_signers: BTreeSet<String>,
+pub struct ActiveDefenseReceiptIngest<'a> {
+    keys: &'a dyn RoleKeyResolver,
 }
 
-impl ActiveDefenseReceiptIngest {
-    pub fn new(trusted_signers: BTreeSet<String>) -> Result<Self, ActiveDefenseIngestError> {
-        if trusted_signers.is_empty() {
-            return Err(ActiveDefenseIngestError::MissingTrustedSigner);
-        }
-        if trusted_signers
-            .iter()
-            .any(|signer| signer.is_empty() || signer.trim() != signer)
-        {
-            return Err(ActiveDefenseIngestError::InvalidTrustedSigner);
-        }
-        Ok(Self { trusted_signers })
+impl<'a> ActiveDefenseReceiptIngest<'a> {
+    pub fn new(keys: &'a dyn RoleKeyResolver) -> Self {
+        Self { keys }
     }
 
     /// Verify and project a complete receipt batch.
@@ -136,8 +124,11 @@ impl ActiveDefenseReceiptIngest {
         &self,
         receipt: &'receipt ChioReceipt,
     ) -> Result<VerifiedActiveDefenseReceipt<'receipt>, ActiveDefenseIngestError> {
-        if !self.trusted_signers.contains(&receipt.kernel_key.to_hex())
-            || !matches!(receipt.verify_integrity_embedded_key(), Ok(true))
+        let key = self
+            .keys
+            .resolve(AuthorityRole::Receipt, &receipt.signer)
+            .ok_or(ActiveDefenseIngestError::UntrustedReceipt)?;
+        if !matches!(receipt.verify_signature(&key), Ok(true))
             || chio_receipt_id(&receipt.body()).ok().as_deref() != Some(receipt.id.as_str())
             || !matches!(receipt.action.verify_hash(), Ok(true))
         {
@@ -200,8 +191,8 @@ impl ActiveDefenseReceiptIngest {
             || receipt.trust_level != trust_level
             || !receipt.actor_chain.is_empty()
             || !receipt.evidence.is_empty()
-            || receipt.bbs_projection_version.is_some()
-            || receipt.bbs_signature.is_some()
+            // A system transition has no authenticated capability subject.
+            || receipt.subject.is_some()
             || metadata != &expected_metadata
         {
             return Err(ActiveDefenseIngestError::InvalidReceiptBinding);

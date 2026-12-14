@@ -25,34 +25,14 @@ impl SqliteReceiptStore {
         let agent_subject = query.agent_subject.as_deref();
         let row_limit = query.economic_limit_or_default();
 
-        let matching_receipts = u64::try_from(self.connection()?.query_row(
+        // One ordered cursor gives the count and the page the same snapshot.
+        // Even after the page fills, validate both governed blocks before
+        // deciding whether the row contributes to the economic count.
+        let rows_sql = format!(
             r#"
-            SELECT COUNT(*)
-            FROM chio_tool_receipts r
-            LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
-            WHERE json_type(r.raw_json, '$.metadata.governed_transaction.economic_authorization') = 'object'
-              AND (?1 IS NULL OR r.capability_id = ?1)
-              AND (?2 IS NULL OR r.tool_server = ?2)
-              AND (?3 IS NULL OR r.tool_name = ?3)
-              AND (?4 IS NULL OR r.timestamp >= ?4)
-              AND (?5 IS NULL OR r.timestamp <= ?5)
-              AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
-            "#,
-            params![
-                capability_id,
-                tool_server,
-                tool_name,
-                since,
-                until,
-                agent_subject
-            ],
-            |row| row.get::<_, i64>(0),
-        )?
-        .max(0)).unwrap_or_default();
-
-        let rows_sql = r#"
             SELECT
                 r.seq,
+                r.raw_json,
                 r.receipt_id,
                 r.timestamp,
                 r.capability_id,
@@ -72,12 +52,14 @@ impl SqliteReceiptStore {
                 mbr.billed_cost_currency,
                 mbr.evidence_sha256,
                 mbr.recorded_at,
-                r.raw_json
+                {REPORT_COLUMNS}
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             LEFT JOIN settlement_reconciliations sr ON r.receipt_id = sr.receipt_id
             LEFT JOIN metered_billing_reconciliations mbr ON r.receipt_id = mbr.receipt_id
-            WHERE json_type(r.raw_json, '$.metadata.governed_transaction.economic_authorization') = 'object'
+            WHERE r.kernel_key_id IN (SELECT value FROM json_each(?7))
+              AND (json_type(r.raw_json, '$.metadata.governed_transaction') IS NOT NULL
+                OR json_type(r.raw_json, '$.metadata.governed_transaction_diagnostics') IS NOT NULL)
               AND (?1 IS NULL OR r.capability_id = ?1)
               AND (?2 IS NULL OR r.tool_server = ?2)
               AND (?3 IS NULL OR r.tool_name = ?3)
@@ -85,49 +67,23 @@ impl SqliteReceiptStore {
               AND (?5 IS NULL OR r.timestamp <= ?5)
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
             ORDER BY r.timestamp DESC, r.seq DESC
-            LIMIT ?7
-        "#;
+        "#
+        );
 
+        let trusted = self.trusted_kernel_keys()?;
         let connection = self.connection()?;
-        let mut stmt = connection.prepare(rows_sql)?;
-        let rows = stmt.query_map(
-            params![
-                capability_id,
-                tool_server,
-                tool_name,
-                since,
-                until,
-                agent_subject,
-                crate::integer::checked::<_, i64>(row_limit)?
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, String>(7)?,
-                    row.get::<_, Option<String>>(8)?,
-                    row.get::<_, Option<i64>>(9)?,
-                    row.get::<_, String>(10)?,
-                    row.get::<_, Option<String>>(11)?,
-                    row.get::<_, Option<i64>>(12)?,
-                    row.get::<_, Option<String>>(13)?,
-                    row.get::<_, Option<String>>(14)?,
-                    row.get::<_, Option<i64>>(15)?,
-                    row.get::<_, Option<i64>>(16)?,
-                    row.get::<_, Option<String>>(17)?,
-                    row.get::<_, Option<String>>(18)?,
-                    row.get::<_, Option<i64>>(19)?,
-                    row.get::<_, String>(20)?,
-                ))
-            },
-        )?;
-
+        let mut stmt = connection.prepare(&rows_sql)?;
+        let mut rows = stmt.query(params![
+            capability_id,
+            tool_server,
+            tool_name,
+            since,
+            until,
+            agent_subject,
+            trusted.id_json_array(),
+        ])?;
         let mut receipts = Vec::new();
+        let mut matching_receipts = 0_u64;
         let mut metered_receipts = 0_u64;
         let mut pending_settlement_receipts = 0_u64;
         let mut failed_settlement_receipts = 0_u64;
@@ -138,54 +94,37 @@ impl SqliteReceiptStore {
 
         // These counters count disjoint outcomes or subsets of one SQLite
         // receipt scan, bounded by the table's signed rowid domain.
-        for row in rows {
-            let (
-                seq,
-                receipt_id,
-                timestamp,
-                capability_id,
-                subject_key,
-                tool_server,
-                tool_name,
-                settlement_reconciliation_state_text,
-                settlement_note,
-                settlement_updated_at,
-                metering_reconciliation_state_text,
-                metering_note,
-                metering_updated_at,
-                adapter_kind,
-                evidence_id,
-                observed_units,
-                billed_cost_units,
-                billed_cost_currency,
-                evidence_sha256,
-                recorded_at,
-                raw_json,
-            ) = row?;
-            let receipt = decode_verified_chio_receipt(
-                &raw_json,
-                "persisted tool receipt",
-                Some(u64::try_from(seq.max(0)).unwrap_or_default()),
-            )?;
-            let governed = extract_governed_transaction_metadata(&receipt).ok_or_else(|| {
-                ReceiptStoreError::Canonical(format!(
-                    "receipt {} is missing governed transaction metadata",
-                    receipt.id
-                ))
-            })?;
-            let economic_authorization = governed
-                .economic_authorization
-                .clone()
-                .or_else(|| extract_economic_authorization_metadata(&receipt))
+        while let Some(row) = rows.next()? {
+            let (receipt, projection) = report_receipt(row, &trusted)?;
+            let governed = projection
                 .ok_or_else(|| {
-                    ReceiptStoreError::Canonical(format!(
-                        "receipt {} is missing economic authorization metadata",
-                        receipt.id
-                    ))
-                })?;
+                    ReceiptStoreError::Canonical(
+                        "invalid stored governed transaction metadata".into(),
+                    )
+                })?
+                .strong;
+            let Some(economic_authorization) = governed.economic_authorization else {
+                continue;
+            };
+            let governed_metering = if economic_authorization.metering.is_some() {
+                Some(governed.metered_billing.as_ref().ok_or_else(|| {
+                    ReceiptStoreError::Canonical(
+                        "stored economic metering is missing governed metered billing context"
+                            .into(),
+                    )
+                })?)
+            } else {
+                None
+            };
+            matching_receipts = matching_receipts.saturating_add(1);
+            // The remaining settlement and metering counters describe the
+            // returned page, while matching_receipts covers the full result.
+            if receipts.len() >= row_limit {
+                continue;
+            }
             let financial = extract_financial_metadata(&receipt);
             let settlement_reconciliation_state =
-                parse_settlement_reconciliation_state(&settlement_reconciliation_state_text)?;
+                parse_settlement_reconciliation_state(&row.get::<_, String>(8)?)?;
             let settlement = EconomicReceiptSettlementProjection {
                 settlement_status: economic_authorization.settlement.settlement_status.clone(),
                 reconciliation_state: settlement_reconciliation_state,
@@ -193,8 +132,9 @@ impl SqliteReceiptStore {
                     economic_authorization.settlement.settlement_status.clone(),
                     settlement_reconciliation_state,
                 ),
-                note: settlement_note,
-                updated_at: settlement_updated_at
+                note: row.get(9)?,
+                updated_at: row
+                    .get::<_, Option<i64>>(10)?
                     .map(|value| u64::try_from(value.max(0)).unwrap_or_default()),
             };
             if settlement.settlement_status == SettlementStatus::Pending {
@@ -207,26 +147,19 @@ impl SqliteReceiptStore {
                 settlement_actionable_receipts = settlement_actionable_receipts.saturating_add(1);
             }
 
-            let metering = if economic_authorization.metering.is_some() {
+            let metering = if let Some(governed_metering) = governed_metering {
                 metered_receipts = metered_receipts.saturating_add(1);
-                let governed_metering = governed.metered_billing.as_ref().ok_or_else(|| {
-                    ReceiptStoreError::Canonical(format!(
-                        "receipt {} has economic metering metadata without governed metered billing context",
-                        receipt.id
-                    ))
-                })?;
                 let evidence = metered_billing_evidence_record_from_columns(
-                    adapter_kind,
-                    evidence_id,
-                    observed_units,
-                    billed_cost_units,
-                    billed_cost_currency,
-                    evidence_sha256,
-                    recorded_at,
+                    row.get(14)?,
+                    row.get(15)?,
+                    row.get(16)?,
+                    row.get(17)?,
+                    row.get(18)?,
+                    row.get(19)?,
+                    row.get(20)?,
                 );
-                let reconciliation_state = parse_metered_billing_reconciliation_state(
-                    &metering_reconciliation_state_text,
-                )?;
+                let reconciliation_state =
+                    parse_metered_billing_reconciliation_state(&row.get::<_, String>(11)?)?;
                 let analysis = analyze_metered_billing_reconciliation(
                     governed_metering,
                     financial.as_ref(),
@@ -253,8 +186,9 @@ impl SqliteReceiptStore {
                     exceeds_quoted_cost: analysis.exceeds_quoted_cost,
                     financial_mismatch: analysis.financial_mismatch,
                     evidence,
-                    note: metering_note,
-                    updated_at: metering_updated_at
+                    note: row.get(12)?,
+                    updated_at: row
+                        .get::<_, Option<i64>>(13)?
                         .map(|value| u64::try_from(value.max(0)).unwrap_or_default()),
                 })
             } else {
@@ -262,12 +196,12 @@ impl SqliteReceiptStore {
             };
 
             receipts.push(EconomicReceiptProjectionRow {
-                receipt_id,
-                timestamp: u64::try_from(timestamp.max(0)).unwrap_or_default(),
-                capability_id,
-                subject_key,
-                tool_server,
-                tool_name,
+                receipt_id: row.get(2)?,
+                timestamp: u64::try_from(row.get::<_, i64>(3)?.max(0)).unwrap_or_default(),
+                capability_id: row.get(4)?,
+                subject_key: row.get(5)?,
+                tool_server: row.get(6)?,
+                tool_name: row.get(7)?,
                 economic_authorization,
                 budget_authority: receipt.financial_budget_authority_metadata(),
                 settlement,
@@ -399,5 +333,139 @@ impl SqliteReceiptStore {
             credit_facilities,
             credit_bonds,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::receipt_store::reports::governed_population_tests::{metered_metadata, population};
+    use serde_json::{json, Value};
+
+    fn query() -> OperatorReportQuery {
+        OperatorReportQuery {
+            capability_id: Some("cap-report".into()),
+            tool_server: Some("server".into()),
+            tool_name: Some("tool".into()),
+            economic_limit: Some(1),
+            read_context: Some(ReceiptReadContext::local_operator_admin_all()),
+            ..OperatorReportQuery::default()
+        }
+    }
+
+    fn economic_metadata() -> Result<Value, Box<dyn std::error::Error>> {
+        let mut metadata = metered_metadata();
+        let transaction = metadata
+            .get_mut("governed_transaction")
+            .and_then(Value::as_object_mut)
+            .ok_or("missing metered transaction fixture")?;
+        transaction.insert(
+            "economic_authorization".into(),
+            json!({
+                "version": "v1",
+                "economic_mode": "metered_hold_capture",
+                "payer": {"party_id": "agent", "funding_source_ref": "hold"},
+                "merchant": {"merchant_id": "server"},
+                "payee": {"beneficiary_id": "server", "settlement_destination_ref": "destination"},
+                "rail": {"kind": "metered_billing", "asset": "USD"},
+                "amount_bounds": {
+                    "approved_max": {"units": 500, "currency": "USD"},
+                    "settlement_cap": {"units": 450, "currency": "USD"}
+                },
+                "metering": {"provider": "meterco", "meter_profile_hash": "meter-profile"},
+                "budget": {
+                    "grant_index": 0, "cost_charged": 400, "currency": "USD",
+                    "budget_remaining": 600, "budget_total": 1000,
+                    "delegation_depth": 0, "root_budget_holder": "agent"
+                },
+                "settlement": {"settlement_status": "pending"}
+            }),
+        );
+        Ok(metadata)
+    }
+
+    #[test]
+    fn economic_report_validates_governed_rows_beyond_the_page_within_filters(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut older = economic_metadata()?;
+        *older
+            .pointer_mut("/governed_transaction/approval")
+            .ok_or("missing approval")? = Value::Null;
+        let (_dir, store) = population(older, economic_metadata()?)?;
+        let mut query = query();
+        assert!(matches!(
+            store.query_economic_receipt_projection_report(&query),
+            Err(ReceiptStoreError::Canonical(message))
+                if message == "invalid stored governed transaction metadata"
+        ));
+
+        query.since = Some(2_000);
+        let report = store.query_economic_receipt_projection_report(&query)?;
+        assert_eq!(report.summary.matching_receipts, 1);
+        assert_eq!(report.receipts.first().map(|r| r.timestamp), Some(2_000));
+        assert!(!report.summary.truncated);
+        query.read_context = Some(ReceiptReadContext::authenticated_tenant("tenant"));
+        assert!(matches!(
+            store.query_economic_receipt_projection_report(&query),
+            Err(ReceiptStoreError::ReadBoundary(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn economic_report_refuses_invalid_shapes_and_unlinked_metering_before_capping(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut null_envelope = economic_metadata()?;
+        *null_envelope
+            .pointer_mut("/governed_transaction/economic_authorization")
+            .ok_or("missing envelope")? = Value::Null;
+        let mut unlinked = economic_metadata()?;
+        unlinked
+            .get_mut("governed_transaction")
+            .and_then(Value::as_object_mut)
+            .and_then(|transaction| transaction.remove("metered_billing"))
+            .ok_or("missing metered billing")?;
+        for (older, expected) in [
+            (
+                null_envelope,
+                "invalid stored governed transaction metadata",
+            ),
+            (
+                json!({"governed_transaction_diagnostics": {"private": "never echo"}}),
+                "invalid stored governed transaction diagnostics",
+            ),
+            (
+                unlinked,
+                "stored economic metering is missing governed metered billing context",
+            ),
+        ] {
+            let (_dir, store) = population(older, economic_metadata()?)?;
+            assert!(matches!(
+                store.query_economic_receipt_projection_report(&query()),
+                Err(ReceiptStoreError::Canonical(message)) if message == expected
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn economic_report_counts_all_envelopes_but_only_returned_page_statuses(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, store) = population(economic_metadata()?, economic_metadata()?)?;
+        let report = store.query_economic_receipt_projection_report(&query())?;
+        assert_eq!(report.summary.matching_receipts, 2);
+        assert_eq!(report.summary.returned_receipts, 1);
+        assert_eq!(report.summary.pending_settlement_receipts, 1);
+        assert_eq!(report.summary.metered_receipts, 1);
+        assert_eq!(report.summary.metering_evidence_missing_receipts, 1);
+        assert_eq!(report.receipts.first().map(|r| r.timestamp), Some(2_000));
+        assert!(report.summary.truncated);
+
+        let (_dir, store) = population(economic_metadata()?, metered_metadata())?;
+        let report = store.query_economic_receipt_projection_report(&query())?;
+        assert_eq!(report.summary.matching_receipts, 1);
+        assert_eq!(report.receipts.first().map(|r| r.timestamp), Some(1_000));
+        assert!(!report.summary.truncated);
+        Ok(())
     }
 }

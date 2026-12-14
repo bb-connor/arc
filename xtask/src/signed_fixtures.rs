@@ -535,52 +535,6 @@ pub(crate) const STEPS: &[Step] = &[
         owns: &["spec/vectors/recovery/v1/semantic-contracts.json"],
     },
     Step {
-        name: "frost sealed round-two vectors",
-        regenerate: cargo(&[
-            "test",
-            "-p",
-            "chio-federation-authority",
-            "--lib",
-            "--",
-            "--ignored",
-            "--exact",
-            "frost_ceremony::sealing::tests::regenerate_sealed_vectors",
-        ]),
-        check: cargo(&[
-            "test",
-            "-p",
-            "chio-federation-authority",
-            "--lib",
-            "frost_ceremony::sealing::tests",
-        ]),
-        owns: &[
-            "crates/trust/chio-federation-authority/tests/fixtures/frost-round2-sealed-v1.json",
-        ],
-    },
-    Step {
-        name: "frost published fixtures",
-        regenerate: cargo(&[
-            "test",
-            "-p",
-            "chio-federation",
-            "--test",
-            "frost_vectors",
-            "--",
-            "--ignored",
-            "--exact",
-            "regenerate_published_frost_fixtures",
-        ]),
-        check: cargo(&[
-            "test",
-            "-p",
-            "chio-federation",
-            "--test",
-            "frost_vectors",
-            "published_frost_fixtures_are_current_and_verify",
-        ]),
-        owns: &["spec/schemas/chio-frost/v1/fixtures/**"],
-    },
-    Step {
         name: "fiscal published fixtures",
         regenerate: cargo(&[
             "test",
@@ -610,7 +564,6 @@ pub(crate) const STEPS: &[Step] = &[
             "fuzz/corpus/capability_receipt/binding-*.json",
             "fuzz/corpus/capability_receipt/minimal-receipts.ndjson",
             "fuzz/corpus/capability_receipt/tenant-receipt.json",
-            "fuzz/corpus/frost_round2_envelope/**",
             "fuzz/corpus/fuzz_merkle_checkpoint/minimal-receipts.ndjson",
         ],
     },
@@ -767,32 +720,6 @@ pub(crate) const STEPS: &[Step] = &[
         owns: &[],
     },
     Step {
-        name: "attestation v318 migration fixture",
-        regenerate: cargo(&[
-            "test",
-            "-p",
-            "chio-attest-verify",
-            "--features",
-            "pq",
-            "--test",
-            "v318_migration",
-            "--",
-            "--ignored",
-            "--exact",
-            "regenerate_fixture",
-        ]),
-        check: cargo(&[
-            "test",
-            "-p",
-            "chio-attest-verify",
-            "--features",
-            "pq",
-            "--test",
-            "v318_migration",
-        ]),
-        owns: &["crates/trust/chio-attest-verify/tests/fixtures/v318/**"],
-    },
-    Step {
         name: "replay fixtures",
         regenerate: cargo(&[
             "test",
@@ -858,27 +785,6 @@ pub(crate) const STEPS: &[Step] = &[
             "docs/standards/CHIO_ANCHOR_PROOF_BUNDLE_EXAMPLE.json",
             "docs/standards/CHIO_FUNCTIONS_REQUEST_EXAMPLE.json",
         ],
-    },
-    Step {
-        name: "Solana release example",
-        regenerate: cargo_env(
-            &[
-                "test",
-                "-p",
-                "chio-settle",
-                "--lib",
-                "solana::tests::release_example_is_the_generator_output",
-            ],
-            &[("CHIO_WRITE_WEB3_REFERENCE_ARTIFACTS", "1")],
-        ),
-        check: cargo(&[
-            "test",
-            "-p",
-            "chio-settle",
-            "--lib",
-            "solana::tests::release_example_is_the_generator_output",
-        ]),
-        owns: &["docs/standards/CHIO_SETTLE_SOLANA_RELEASE_EXAMPLE.json"],
     },
     Step {
         name: "three-vendor, attestation loopback and pheromone relay fixtures",
@@ -1020,13 +926,6 @@ pub(crate) const CLOSED_SETS: &[ClosedEntry] = &[
         pattern: "docs/papers/programmable-sovereignty/bench/**",
         kind: ClosedKind::Descriptive,
         reason: "benchmark results whose `signatures` member names the scheme in prose",
-    },
-    ClosedEntry {
-        pattern: "crates/core/chio-core/tests/fixtures/pq/**",
-        kind: ClosedKind::External {
-            source: "NIST ACVP ML-DSA-65 known-answer tests (FIPS 204, August 2024)",
-        },
-        reason: "external known-answer vectors, not Chio-signed",
     },
     ClosedEntry {
         pattern: "crates/trust/chio-attest-verify/sigstore-root/**",
@@ -1471,6 +1370,34 @@ mod tests {
             STEPS.last().map(|step| step.regenerate),
             Some(Invocation::Internal(InternalGenerator::FreezeVectors))
         );
+    }
+
+    #[test]
+    fn vector_seed_generation_and_check_cover_the_same_active_paths() {
+        let projection = Invocation::Internal(InternalGenerator::VectorSeeds);
+        let steps: Vec<_> = STEPS
+            .iter()
+            .filter(|step| step.regenerate == projection || step.check == projection)
+            .collect();
+        let [step] = steps.as_slice() else {
+            panic!("expected one vector projection step");
+        };
+        assert_eq!(step.regenerate, projection);
+        assert_eq!(step.check, projection);
+        for path in [
+            "docs/demo/fixtures/allow-receipt.json",
+            "fuzz/corpus/capability_receipt/binding-allow_receipt.json",
+            "fuzz/corpus/capability_receipt/binding-valid_delegated_capability.json",
+            "fuzz/corpus/capability_receipt/minimal-receipts.ndjson",
+            "fuzz/corpus/capability_receipt/tenant-receipt.json",
+            "fuzz/corpus/fuzz_merkle_checkpoint/minimal-receipts.ndjson",
+        ] {
+            assert_eq!(
+                owners(path),
+                vec![format!("step `{}`", step.name)],
+                "{path}"
+            );
+        }
     }
 
     #[test]

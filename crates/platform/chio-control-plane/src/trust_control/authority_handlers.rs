@@ -132,6 +132,11 @@ pub(crate) async fn handle_issue_capability(
     .unwrap_or_else(std::convert::identity)
 }
 
+fn parse_issue_subject(text: &str) -> Result<PublicKey, Response> {
+    PublicKey::from_text(text)
+        .map_err(|error| plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()))
+}
+
 fn issue_capability_blocking(
     state: &TrustServiceState,
     payload: IssueCapabilityRequest,
@@ -139,9 +144,9 @@ fn issue_capability_blocking(
     if let Err(response) = enforce_authority_mutation_fence(state) {
         return response;
     }
-    let subject = match PublicKey::from_hex(&payload.subject_public_key) {
+    let subject = match parse_issue_subject(&payload.subject_public_key) {
         Ok(subject) => subject,
-        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(response) => return response,
     };
     if let Some(runtime_attestation) = payload.runtime_attestation.as_ref() {
         if let Err(error) = runtime_attestation.validate_workload_identity_binding() {
@@ -193,9 +198,9 @@ pub(crate) async fn handle_scim_create_user(
         Ok(provider) => provider,
         Err(error) => return scim_error_response(StatusCode::BAD_REQUEST, &error.to_string()),
     };
-    let (path, mut registry) = match load_scim_lifecycle_registry_for_admin(&state.config) {
+    let (lock, mut registry) = match load_scim_lifecycle_registry_for_admin(&state.config) {
         Ok(values) => values,
-        Err(error) => return scim_error_response(StatusCode::CONFLICT, &error.to_string()),
+        Err(response) => return response,
     };
     let now = clock_now;
     let mut record = match build_scim_user_record(&provider, payload, now, None) {
@@ -209,9 +214,10 @@ pub(crate) async fn handle_scim_create_user(
     if let Err(error) = registry.insert(record.clone()) {
         return scim_error_response(StatusCode::CONFLICT, &error.to_string());
     }
-    if let Err(error) = registry.save(&path) {
+    if let Err(error) = registry.save_locked(&lock) {
         return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
+    drop(lock);
     scim_json_response(StatusCode::CREATED, &record.scim_user)
 }
 
@@ -224,17 +230,18 @@ pub(crate) async fn handle_scim_delete_user(
         Ok(now) => now,
         Err(error) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, error.code()),
     };
-    if let Err(response) = validate_caller(&headers, &state.config, Scope::ScimWrite) {
-        return response;
-    }
+    let caller = match validate_caller(&headers, &state.config, Scope::ScimWrite) {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
     match forward_scim_delete_to_leader(&state, &headers, &scim_user_location(&user_id)).await {
         Ok(Some(response)) => return response,
         Ok(None) => {}
         Err(response) => return response,
     }
-    let (path, mut registry) = match load_scim_lifecycle_registry_for_admin(&state.config) {
+    let (lock, mut registry) = match load_scim_lifecycle_registry_for_admin(&state.config) {
         Ok(values) => values,
-        Err(error) => return scim_error_response(StatusCode::CONFLICT, &error.to_string()),
+        Err(response) => return response,
     };
     let Some(record) = registry.get(&user_id).cloned() else {
         return scim_error_response(
@@ -242,7 +249,19 @@ pub(crate) async fn handle_scim_delete_user(
             &format!("scim user `{user_id}` was not found"),
         );
     };
+    let Some(tenant_id) = record.deprovision_tenant(&user_id) else {
+        return scim_error_response(
+            StatusCode::CONFLICT,
+            "scim deprovisioning requires a consistent user and enterprise tenant",
+        );
+    };
+    if let Err(error) = caller.tenant_for_request(Some(tenant_id)) {
+        return error.into_response();
+    }
     if !record.active() {
+        if let Err(error) = ScimLifecycleRegistry::confirm_durability(&lock) {
+            return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
         return scim_json_response(StatusCode::OK, &record.scim_user);
     }
     let now = clock_now;
@@ -250,56 +269,47 @@ pub(crate) async fn handle_scim_delete_user(
         Ok(store) => store,
         Err(response) => return response,
     };
-    let mut revoked_capability_ids = Vec::new();
     for capability_id in &record.tracked_capability_ids {
         match revocation_store.is_revoked(capability_id) {
             Ok(true) => {}
-            Ok(false) => match revocation_store.revoke(capability_id) {
-                Ok(_) => revoked_capability_ids.push(capability_id.clone()),
-                Err(error) => {
+            Ok(false) => {
+                if let Err(error) = revocation_store.revoke(capability_id) {
                     return scim_error_response(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         &error.to_string(),
                     );
                 }
-            },
+            }
             Err(error) => {
                 return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
             }
         }
     }
-    let receipt_store = match state.receipt_store() {
-        Ok(store) => store,
-        Err(response) => return response,
+    // A prior attempt may have revoked some or all capabilities before its
+    // registry save failed. The audit records every confirmed revocation.
+    let updated = match registry.deactivate(&user_id, now, &record.tracked_capability_ids) {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            return scim_error_response(
+                StatusCode::NOT_FOUND,
+                &format!("scim user `{user_id}` was not found"),
+            );
+        }
+        Err(error) => {
+            return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
     };
-    let receipt = match build_scim_deprovision_receipt(
-        &state.config,
-        &record,
-        &revoked_capability_ids,
-        now,
-    ) {
-        Ok(receipt) => receipt,
-        Err(error) => return scim_error_response(StatusCode::CONFLICT, &error.to_string()),
-    };
-    if let Err(error) = receipt_store.append_chio_receipt(&receipt) {
+    if let Err(error) = registry.save_locked(&lock) {
         return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let updated =
-        match registry.deactivate(&user_id, now, &revoked_capability_ids, Some(&receipt.id)) {
-            Ok(Some(record)) => record,
-            Ok(None) => {
-                return scim_error_response(
-                    StatusCode::NOT_FOUND,
-                    &format!("scim user `{user_id}` was not found"),
-                );
-            }
-            Err(error) => {
-                return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-            }
-        };
-    if let Err(error) = registry.save(&path) {
-        return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
+    drop(lock);
+    // Tenant and identity attribution stay in the durable lifecycle record.
+    info!(
+        event = "scim_deprovision",
+        revoked_capabilities = updated.revoked_capability_ids.len(),
+        deprovisioned_at = now,
+        "scim user deprovisioned"
+    );
     scim_json_response(StatusCode::OK, &updated.scim_user)
 }
 
@@ -627,5 +637,38 @@ pub(crate) async fn handle_revoke_capability(
             )
         }
         Err(error) => revocation_failure(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chio_core::crypto::{PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN};
+
+    #[test]
+    fn issue_subject_requires_canonical_full_key() -> Result<(), Box<dyn std::error::Error>> {
+        // All-one bits exercise the URL-safe '_' spelling without a signing key.
+        let label = "pk1.";
+        let text = format!("{label}{}", "_".repeat(PUBLIC_KEY_TEXT_LEN - label.len()));
+        let subject = parse_issue_subject(&text).map_err(|_| "canonical subject refused")?;
+        assert_eq!(subject.as_bytes(), &[u8::MAX; PUBLIC_KEY_LEN]);
+        assert_eq!(subject.to_text(), text);
+
+        for rejected in [
+            subject.id().to_hex(),
+            "ab".repeat(32),
+            format!(" {text}"),
+            format!("{text}\n"),
+            format!("{text}="),
+            text.replacen('_', " ", 1),
+            text.replacen('_', "/", 1),
+            text.replacen(label, "pk2.", 1),
+        ] {
+            assert!(matches!(
+                parse_issue_subject(&rejected),
+                Err(response) if response.status() == StatusCode::BAD_REQUEST
+            ));
+        }
+        Ok(())
     }
 }

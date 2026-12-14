@@ -669,6 +669,9 @@ pub(crate) enum Commands {
     },
     /// Spawn an agent subprocess and enforce policy via the kernel.
     Run {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
+
         /// Public key held by the agent. Required when policy requires invocation proofs.
         #[arg(long)]
         agent_public_key: Option<String>,
@@ -684,6 +687,9 @@ pub(crate) enum Commands {
 
     /// Evaluate a single tool call against a policy (no subprocess).
     Check {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
+
         /// Path to the policy YAML file.
         #[arg(long)]
         policy: PathBuf,
@@ -1121,6 +1127,8 @@ pub(crate) enum DidCommands {
 pub(crate) enum ReputationCommands {
     /// Compute the local reputation scorecard for one subject.
     Local {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// Subject Ed25519 public key in hex.
         #[arg(long)]
         subject_public_key: String,
@@ -1137,6 +1145,8 @@ pub(crate) enum ReputationCommands {
 
     /// Compare the live local reputation corpus against a portable passport artifact.
     Compare {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// Subject Ed25519 public key in hex.
         #[arg(long)]
         subject_public_key: String,
@@ -1190,9 +1200,9 @@ pub(crate) enum CertCommands {
         #[arg(long)]
         certificate: PathBuf,
 
-        /// Trusted kernel public-key file used to verify the certificate
-        /// signature. Raw 32-byte Ed25519 and algorithm-aware hex files are
-        /// accepted.
+        /// File containing one independently trusted kernel public key for
+        /// certificate verification. Use canonical `pk1.` text without whitespace
+        /// or a trailing newline.
         #[arg(long, value_name = "PATH")]
         trusted_kernel_pubkey: PathBuf,
 

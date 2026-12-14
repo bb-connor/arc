@@ -1,14 +1,19 @@
 //! Inputs that must be valid and bounded before a non-durable effect starts.
 
+mod native;
+
 use super::*;
-use crate::kernel::receipt_identity::{with_identity_disposition, IdentityDisposition};
+use crate::kernel::receipt_identity::{
+    with_identity_disposition, IdentityDisposition, ReceiptTenant,
+};
 use crate::kernel::responses::PreparedResponse;
+use native::NativeAllowCustody;
 
 pub(super) const FAULT_RESERVE_HEADROOM: usize = 64 * 1024;
 const FAULT_REASON: &str = "post-effect finalization failed; output withheld";
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct DischargeBinding {
+pub(in crate::kernel) struct DischargeBinding {
     pub evaluation_id: String,
     pub namespace: String,
     pub request_id: String,
@@ -71,7 +76,89 @@ impl DischargeBinding {
     }
 }
 
+// Keep the in-flight selection distinct from the public evidence sent to
+// recovery. A weak reference preserves allocation identity without retaining
+// a signing backend after the evaluation releases it.
+struct OrdinarySelection {
+    snapshot: std::sync::Weak<crate::kernel::authorities::KernelAuthoritySnapshot>,
+    presentation: chio_core::Hash,
+}
+
+fn presentation_digest(request: &ToolCallRequest) -> Result<chio_core::Hash, KernelError> {
+    // Unlike the logical receipt binding, include the actual signed envelopes.
+    let bytes = chio_core::canonical_json_bytes(request)
+        .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
+    Ok(chio_core::sha256(&bytes))
+}
+
+struct DispatchSource<'a> {
+    snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    tenant: ReceiptTenant<'a>,
+    verified: &'a chio_kernel_core::VerifiedCapability,
+    request: &'a ToolCallRequest,
+    parent: Option<&'a OperationContext>,
+    grant_index: usize,
+    budget: &'a PreExecutionBudgetMutation,
+}
+
+fn budget_matches_grant(budget: &PreExecutionBudgetMutation, index: usize) -> bool {
+    match budget {
+        PreExecutionBudgetMutation::None => true,
+        PreExecutionBudgetMutation::Invocation { grant_index } => *grant_index == index,
+        PreExecutionBudgetMutation::InvocationHold(charge)
+        | PreExecutionBudgetMutation::Charge(charge) => charge.grant_index == index,
+    }
+}
+
+impl PreparedPostEffect {
+    fn confirm_source(&self, source: DispatchSource<'_>) -> Result<&RecoveryBinding, KernelError> {
+        let selection = self
+            .ordinary
+            .as_ref()
+            .ok_or_else(RecoveryBinding::mismatch)?;
+        let tenant = match source.tenant {
+            ReceiptTenant::LocalSystem => None,
+            ReceiptTenant::Authenticated(id) => Some(id),
+        };
+        if !self.is_ordinary()
+            || !std::ptr::eq(selection.snapshot.as_ptr(), source.snapshot)
+            || self.binding.grant_index != source.grant_index
+            || !budget_matches_grant(source.budget, source.grant_index)
+            || !source
+                .verified
+                .matches_verified_token_body(&source.request.capability)
+            || selection.presentation != presentation_digest(source.request)?
+        {
+            return Err(RecoveryBinding::mismatch());
+        }
+        self.original
+            .require_context(&self.binding, source.verified, tenant, source.parent)?;
+        Ok(&self.original)
+    }
+}
+
+impl PostEffectInputs<'_> {
+    pub(super) fn original_binding(&self) -> Result<&RecoveryBinding, KernelError> {
+        if self.admission.is_some() || self.return_context.is_some() {
+            return Err(RecoveryBinding::mismatch());
+        }
+        self.prepared.confirm_source(DispatchSource {
+            snapshot: self.snapshot,
+            tenant: self.tenant,
+            verified: self.verified,
+            request: self.request,
+            parent: self.parent_context,
+            grant_index: self.matched_grant_index,
+            budget: &self.budget,
+        })
+    }
+}
+
 pub(in crate::kernel) struct PreparedPostEffect {
+    ordinary: Option<OrdinarySelection>,
+    pub(super) cancellation: Option<super::cancellation::Reservation>,
+    native_allow: NativeAllowCustody,
+    pub(super) original: RecoveryBinding,
     pub(super) binding: DischargeBinding,
     pub(super) evaluation_timestamp: u64,
     pub(super) fault: Option<PreparedFaultReceipt>,
@@ -79,13 +166,19 @@ pub(in crate::kernel) struct PreparedPostEffect {
 }
 
 pub(in crate::kernel) struct PostEffectPreparation<'a> {
+    pub snapshot: &'a std::sync::Arc<crate::kernel::authorities::KernelAuthoritySnapshot>,
+    pub tenant: ReceiptTenant<'a>,
+    pub verified: &'a chio_kernel_core::VerifiedCapability,
+    pub parent: Option<&'a OperationContext>,
+    pub security_context: Option<&'a SecurityInvocationContext>,
+    pub session_id: Option<&'a crate::SessionId>,
     pub request: &'a ToolCallRequest,
     pub matched_grant_index: usize,
     pub budget: &'a PreExecutionBudgetMutation,
     pub payment: Option<&'a PaymentAuthorization>,
     pub metadata: &'a Option<serde_json::Value>,
     pub evidence: &'a crate::kernel::PreInvocationGuardOutput,
-    pub payee: Option<&'a VerifiedGovernedPayeeBinding>,
+    pub validated_governed_admission: Option<&'a ValidatedGovernedAdmission>,
     pub admission: Option<&'a DurableToolAdmission>,
     pub evaluation_started_at: u64,
 }
@@ -97,7 +190,15 @@ impl ChioKernel {
     ) -> Result<PreparedPostEffect, KernelError> {
         let action = ToolCallAction::from_parameters(input.request.arguments.clone())
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
-        let namespace = self.receipt_request_namespace_digest(&input.request.request_id)?;
+        let namespace = self
+            .receipt_namespace_for_tenant(input.snapshot, input.tenant)?
+            .digest()
+            .as_str()
+            .to_owned();
+        let tenant_id = match input.tenant {
+            ReceiptTenant::LocalSystem => None,
+            ReceiptTenant::Authenticated(id) => Some(id.to_owned()),
+        };
         if input.admission.is_some_and(|admission| {
             admission
                 .operation()
@@ -126,14 +227,42 @@ impl ChioKernel {
             parameter_hash: action.parameter_hash.clone(),
             grant_index: input.matched_grant_index,
         };
+        // Validate and retain verification material before taking custody of
+        // a dispatched effect. No reload or authority recovery from a receipt.
+        let original = RecoveryBinding::new(
+            input.snapshot,
+            input.verified,
+            input.request,
+            input.parent,
+            &binding,
+            tenant_id.clone(),
+        )?;
         if input.admission.is_some() {
             return Ok(PreparedPostEffect {
+                ordinary: None,
+                cancellation: None,
+                original,
+                native_allow: NativeAllowCustody::Held { _original: None },
                 binding,
                 evaluation_timestamp: input.evaluation_started_at / 1_000,
                 fault: None,
                 slot: None,
             });
         }
+        if input
+            .verified
+            .scope()
+            .grants
+            .get(input.matched_grant_index)
+            .is_none()
+            || !budget_matches_grant(input.budget, input.matched_grant_index)
+        {
+            return Err(RecoveryBinding::mismatch());
+        }
+        let selection = OrdinarySelection {
+            snapshot: std::sync::Arc::downgrade(input.snapshot),
+            presentation: presentation_digest(input.request)?,
+        };
         // Keep mandatory authority and retention evidence. Caller extras and
         // returned output do not belong in the reserved fault template.
         let minimal = input
@@ -141,8 +270,9 @@ impl ChioKernel {
             .as_ref()
             .and_then(|value| value.get("chio_runtime"))
             .map(|runtime| serde_json::json!({ "chio_runtime": runtime }));
-        let metadata =
-            self.ambiguous_dispatch_receipt_metadata(input.budget, input.payment, minimal);
+        // Validate the original intent, approval and payee independently of
+        // the partial payment observation. It is not a final charge record.
+        let metadata = self.retained_admission_receipt_metadata(input.budget, minimal);
         let metadata = merge_metadata_objects(
             metadata,
             Some(serde_json::json!({
@@ -154,20 +284,37 @@ impl ChioKernel {
             })),
         );
         let metadata = with_identity_disposition(metadata, IdentityDisposition::Terminal);
+        let validated = input.validated_governed_admission;
+        let proof =
+            ValidatedGovernedAdmission::receipt_approval_evidence(validated, input.request)?;
         let request_metadata = request_receipt_metadata_with_payee_binding(
             input.request,
             self.attestation_trust_policy.as_ref(),
             input.evaluation_started_at / 1_000,
             metadata.as_ref(),
-            input.payee,
+            validated.and_then(|admission| admission.verified_payee_binding.as_ref()),
+            crate::receipt_support::ReceiptApprovalEvidence::Authenticated(proof.as_ref()),
         )?;
+        // Retain the projection made by validated request handling, before
+        // merging the independent runtime and envelope metadata.
+        let governed_request = request_metadata
+            .as_ref()
+            .and_then(|metadata| {
+                metadata.get(chio_core_types::receipt::metadata::GOVERNED_TRANSACTION_METADATA_KEY)
+            })
+            .cloned();
+        let metadata = merge_metadata_objects(
+            metadata,
+            input.payment.map(super::cancellation::payment_metadata),
+        );
         let canonical_content = b"null".to_vec();
-        let signing_identity = self.freeze_receipt_signing_identity()?;
+        let signer = original.key().id();
         let mut body = self.with_pre_invocation_guard_output(input.evidence, || {
             self.prepare_receipt_body(
                 ReceiptParams {
                     request_id: Some(&input.request.request_id),
                     capability_id: &input.request.capability.id,
+                    subject: Some(input.verified.subject()),
                     tool_name: &input.request.tool_name,
                     server_id: &input.request.server_id,
                     decision: Decision::Cancelled {
@@ -185,12 +332,26 @@ impl ChioKernel {
                     ),
                     timestamp: 0,
                     trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-                    tenant_id: None,
+                    tenant_id: tenant_id.clone(),
                 },
-                signing_identity.public_key().clone(),
+                signer,
+                Some(input.verified),
             )
         })?;
+        if body.tenant_id != tenant_id {
+            return Err(KernelError::ReceiptSigningFailed(
+                "reserved fault tenant differs from the original admission".into(),
+            ));
+        }
         body.evidence = input.evidence.evidence.clone();
+        let cancellation = super::cancellation::Reservation::prepare(
+            self,
+            &input,
+            &binding,
+            tenant_id.as_deref(),
+            governed_request.as_ref(),
+            &body,
+        )?;
         let bytes = chio_core::canonical::canonical_json_bytes(&body)
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?
             .len()
@@ -203,6 +364,10 @@ impl ChioKernel {
             std::num::NonZeroUsize::new(bytes).ok_or(KernelError::PostEffectEvidenceCapacity)?;
         let slot = self.acquire_post_effect_evidence_slot(bytes)?;
         Ok(PreparedPostEffect {
+            ordinary: Some(selection),
+            cancellation: Some(cancellation),
+            original,
+            native_allow: NativeAllowCustody::Open,
             binding,
             evaluation_timestamp: input.evaluation_started_at / 1_000,
             fault: Some(PreparedFaultReceipt {

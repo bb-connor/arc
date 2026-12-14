@@ -7,37 +7,29 @@ and open-market fees and bonds.
 
 ## Usage
 
-Sign and verify a one-signer charter locally. The fixed seed is an example key.
+Verify a charter with role keys and approved statement references supplied
+by local policy. Obtain both independently of the incoming charter.
 
 ```rust
-use chio_core_types::crypto::Keypair;
-use chio_fiscal::{FiscalCharterBuilder, FiscalDomain, VerifiedFiscalCharter};
+use chio_core_types::crypto::RoleKeyResolver;
+use chio_core_types::receipt::lineage::SignedBodyRef;
+use chio_fiscal::{FiscalEnrollment, FiscalError, VerifiedFiscalCharter};
+use std::sync::Arc;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let signer = Keypair::from_seed(&[7; 32]);
-    let signed = FiscalCharterBuilder {
-        governing_operator_id: "operator.example".into(),
-        governed_domains: vec![FiscalDomain::TierLimits],
-        signer_keys: vec![signer.public_key()],
-        approval_threshold: 1,
-        timelock_seconds: 10,
-        proposal_ttl_seconds: 30,
-        approval_ttl_seconds: 20,
-        issued_at: 10,
-        expires_at: 100,
-        issued_by: "operator.example".into(),
-        sequence: 1,
-        predecessor_charter_digest: None,
-    }.sign(&signer)?;
-    let charter = VerifiedFiscalCharter::verify(signed)?;
-    let decoded = VerifiedFiscalCharter::from_canonical_bytes(&charter.canonical_bytes()?)?;
-    assert_eq!(decoded.digest(), charter.digest());
-    Ok(())
+fn load(
+    bytes: &[u8],
+    keys: Arc<dyn RoleKeyResolver + Send + Sync>,
+    approved: &[SignedBodyRef],
+) -> Result<VerifiedFiscalCharter, FiscalError> {
+    let enrollment = FiscalEnrollment::new(keys, approved.iter().copied());
+    VerifiedFiscalCharter::from_canonical_bytes(bytes, &enrollment)
 }
 ```
 
-Charter verification checks structure and the embedded signature. Pinning its
-issuer and activating schedules require the genesis and lifecycle APIs.
+The charter names its issuer by key ID. Schedule verification checks this
+ID and the issuer label, then verifies under the enrolled role key. A
+rotation candidate also needs a pinned reference. Only the governance and
+continuity checks can make that candidate current.
 
 ## Guarantees
 

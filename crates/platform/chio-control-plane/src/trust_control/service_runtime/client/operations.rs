@@ -56,7 +56,7 @@ impl TrustControlClient {
         let response: IssueCapabilityResponse = self.post_json(
             ISSUE_CAPABILITY_PATH,
             &IssueCapabilityRequest {
-                subject_public_key: subject.to_hex(),
+                subject_public_key: subject.to_text(),
                 scope,
                 ttl_seconds,
                 runtime_attestation,

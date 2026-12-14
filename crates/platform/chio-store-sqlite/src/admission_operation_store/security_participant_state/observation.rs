@@ -21,7 +21,7 @@ impl SqliteAdmissionOperationStore {
         let tx = self.begin_read(&mut connection)?;
         verify_active_owner(&tx, &self.serving_owner, Some(fence))?;
         let observed_at = observed_time(&tx, trusted_now_unix_ms, &self.serving_owner)?;
-        verify_coverage(&tx).map_err(map_owner_error)?;
+        verify_coverage(&tx, self.original_authorities()).map_err(map_owner_error)?;
         let initialized = records::load_metadata(&tx, binding.security_authority_id().as_str())?
             .ok_or_else(|| invalid("selected native initialization is absent"))?;
         if initialized.admission_binding()? != *binding
@@ -63,7 +63,8 @@ pub(in crate::admission_operation_store) fn verify_recovery_binding(
 pub(in crate::admission_operation_store) fn verify_recovery_initialization(
     connection: &Connection,
     binding: &NativeSecurityAuthorityBindingV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
     verify_recovery_binding(connection, binding)?;
-    records::verify_all(connection).map(|_| ())
+    records::verify_all(connection, authorities).map(|_| ())
 }

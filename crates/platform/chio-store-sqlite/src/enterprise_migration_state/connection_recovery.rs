@@ -4,7 +4,7 @@
 //! inside RAII transactions, so nothing outside the database records a commit
 //! and there is no phase between a commit and an anchor write.
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
 use chio_security_types::ports::{PortErrorKind, RecordId};
 use chio_security_types::{
     EnterpriseMigrationControl, EnterpriseMigrationKey, EnterpriseMigrationScopeKind,
@@ -22,11 +22,11 @@ use crate::store_connection::FenceReason;
 
 fn open() -> (TempDir, SqliteEnterpriseMigrationStateStore) {
     let directory = tempfile::tempdir().expect("tempdir");
-    let policy = SqliteEnterpriseMigrationOpenPolicy::new(
-        vec![Keypair::generate().public_key()],
-        Vec::new(),
-    )
-    .expect("open policy");
+    let operator = Keypair::from_seed(&[0x52; 32]).public_key();
+    let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::OperatorConfig, operator.clone())])
+        .expect("migration operator enrollment");
+    let policy = SqliteEnterpriseMigrationOpenPolicy::new(vec![operator], Vec::new(), &enrolled)
+        .expect("open policy");
     let store =
         SqliteEnterpriseMigrationStateStore::open(directory.path().join("migration.db"), policy)
             .expect("open");

@@ -634,7 +634,7 @@ impl Default for CreditProviderRiskPackageSupportBoundary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreditProviderFacilitySnapshot {
     pub facility_id: String,
     pub issued_at: u64,
@@ -645,7 +645,7 @@ pub struct CreditProviderFacilitySnapshot {
     pub credit_limit: Option<MonetaryAmount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supersedes_facility_id: Option<String>,
-    pub signer_key: String,
+    pub signer: crate::crypto::KeyId,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

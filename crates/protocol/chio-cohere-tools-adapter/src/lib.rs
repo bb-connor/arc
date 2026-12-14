@@ -45,6 +45,7 @@ pub use transport::{
 
 /// Configuration for the Cohere adapter.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CohereAdapterConfig {
     /// Stable identifier for this adapter instance.
     pub server_id: String,
@@ -52,8 +53,10 @@ pub struct CohereAdapterConfig {
     pub server_name: String,
     /// Adapter version string (independent of the upstream API version).
     pub server_version: String,
-    /// Hex-encoded Ed25519 public key for receipt provenance.
-    pub public_key: String,
+    /// Independently configured Manifest signer for this server.
+    pub signer: chio_core::KeyId,
+    /// Provider selected by the operator for this adapter.
+    pub provider: ProviderId,
     /// Pinned upstream API version, always [`COHERE_API_VERSION`].
     pub api_version: String,
     /// Cohere organization identifier that scopes tool calls. Stamped into the
@@ -68,18 +71,26 @@ impl CohereAdapterConfig {
         server_id: impl Into<String>,
         server_name: impl Into<String>,
         server_version: impl Into<String>,
-        public_key: impl Into<String>,
+        signer: chio_core::KeyId,
         org_id: impl Into<String>,
     ) -> Self {
         Self {
             server_id: server_id.into(),
             server_name: server_name.into(),
             server_version: server_version.into(),
-            public_key: public_key.into(),
+            signer,
+            provider: ProviderId::Cohere,
             api_version: COHERE_API_VERSION.to_string(),
             org_id: org_id.into(),
         }
     }
+}
+
+/// Keep the admitted configuration and its registry sidecars together.
+#[derive(Clone)]
+struct CohereAdmission {
+    config: CohereAdapterConfig,
+    security: BTreeMap<String, chio_manifest::BridgeSecurityMetadata>,
 }
 
 /// Adapter handle.
@@ -87,7 +98,7 @@ impl CohereAdapterConfig {
 pub struct CohereAdapter {
     config: CohereAdapterConfig,
     transport: Arc<dyn Transport>,
-    admitted_security: Option<BTreeMap<String, chio_manifest::BridgeSecurityMetadata>>,
+    admission: Option<CohereAdmission>,
 }
 
 impl CohereAdapter {
@@ -100,7 +111,7 @@ impl CohereAdapter {
         Self {
             config,
             transport,
-            admitted_security: None,
+            admission: None,
         }
     }
 
@@ -116,9 +127,11 @@ impl CohereAdapter {
             .ok_or_else(|| CohereAdapterError::RegistryManifestUnavailable {
                 server_id: config.server_id.clone(),
             })?;
-        if manifest.name != config.server_name
+        if config.provider != ProviderId::Cohere
+            || manifest.server_id != config.server_id
+            || manifest.name != config.server_name
             || manifest.version != config.server_version
-            || manifest.public_key != config.public_key
+            || manifest.signer != config.signer
         {
             return Err(CohereAdapterError::ConfigManifestMismatch {
                 server_id: config.server_id.clone(),
@@ -138,9 +151,12 @@ impl CohereAdapter {
         }
 
         Ok(Self {
+            admission: Some(CohereAdmission {
+                config: config.clone(),
+                security: admitted_security,
+            }),
             config,
             transport,
-            admitted_security: Some(admitted_security),
         })
     }
 
@@ -165,6 +181,16 @@ impl CohereAdapter {
     }
 
     pub(crate) fn ensure_supported_api_version(&self) -> Result<(), ProviderError> {
+        if self.config.provider != self.provider()
+            || self
+                .admission
+                .as_ref()
+                .is_some_and(|admitted| admitted.config != self.config)
+        {
+            return Err(ProviderError::Malformed(
+                "Cohere configuration no longer matches the provider or admitted manifest".into(),
+            ));
+        }
         if self.config.api_version != COHERE_API_VERSION {
             return Err(ProviderError::Malformed(format!(
                 "Cohere adapter supports only API version {COHERE_API_VERSION}; configured {}",
@@ -255,15 +281,19 @@ impl CohereAdapter {
                 "Cohere tool_call args failed canonical JSON encoding: {error}"
             ))
         })?;
-        let bridge_security = match &self.admitted_security {
-            Some(bindings) => {
-                Some(bindings.get(&call.function.name).cloned().ok_or_else(|| {
-                    ProviderError::Malformed(format!(
-                        "admitted security sidecar is missing for Cohere tool `{}`",
-                        call.function.name
-                    ))
-                })?)
-            }
+        let bridge_security = match &self.admission {
+            Some(admitted) => Some(
+                admitted
+                    .security
+                    .get(&call.function.name)
+                    .cloned()
+                    .ok_or_else(|| {
+                        ProviderError::Malformed(format!(
+                            "admitted security sidecar is missing for Cohere tool `{}`",
+                            call.function.name
+                        ))
+                    })?,
+            ),
             None => None,
         };
 
@@ -502,11 +532,15 @@ mod tests {
     }
 
     fn config() -> CohereAdapterConfig {
+        config_for(chio_core::Keypair::generate().public_key().id())
+    }
+
+    fn config_for(signer: chio_core::KeyId) -> CohereAdapterConfig {
         CohereAdapterConfig::new(
             "cohere-1",
             "Cohere v2 chat",
             "0.1.0",
-            "deadbeef",
+            signer,
             "org_chio_demo",
         )
     }
@@ -537,6 +571,201 @@ mod tests {
 
     fn raw_payload(value: Value) -> ProviderRequest {
         ProviderRequest(serde_json::to_vec(&value).unwrap())
+    }
+
+    fn registered_server() -> (CohereAdapterConfig, chio_manifest::VerifiedManifestRegistry) {
+        use chio_core::{AuthorityRole, Keypair, RoleSigner};
+        use chio_manifest::{
+            sign_manifest, RuntimeToolTopology, ToolAnnotations, ToolDefinition,
+            ToolFlowDeclaration, ToolManifest, VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
+        };
+
+        let key = Keypair::generate();
+        let registered = key.public_key();
+        let config = config_for(registered.id());
+        let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
+        let manifest = ToolManifest {
+            schema: TOOL_MANIFEST_SCHEMA.into(),
+            server_id: "cohere-1".into(),
+            name: "Cohere v2 chat".into(),
+            description: None,
+            version: "0.1.0".into(),
+            signer: registered.id(),
+            tools: vec![ToolDefinition {
+                name: "get_weather".into(),
+                description: "Read the weather for a city".into(),
+                input_schema: json!({"type":"object", "properties":{"city":{"type":"string"}}}),
+                output_schema: None,
+                pricing: None,
+                annotations: ToolAnnotations::default(),
+                latency_hint: None,
+                flow: Some(ToolFlowDeclaration::public_egress()),
+            }],
+            server_tools: Vec::new(),
+            required_permissions: None,
+        };
+        let signed = sign_manifest(&manifest, &signer).unwrap();
+        let mut registry = VerifiedManifestRegistry::default();
+        registry
+            .register_public_only(
+                signed,
+                "cohere-1",
+                &registered,
+                RuntimeToolTopology::remote(),
+            )
+            .unwrap();
+        (config, registry)
+    }
+
+    fn weather_stream() -> String {
+        let data = json!({
+            "type": "tool-call-end",
+            "tool_call": tool_call_payload()["message"]["tool_calls"][0],
+        });
+        format!(
+            "event: message-start\ndata: {{\"type\":\"message-start\"}}\n\n\
+             event: tool-call-end\ndata: {data}\n\n\
+             event: message-end\ndata: {{\"type\":\"message-end\"}}\n\n"
+        )
+    }
+
+    fn allow_weather() -> VerdictResult {
+        VerdictResult::Allow {
+            redactions: Vec::new(),
+            receipt_id: chio_tool_call_fabric::ReceiptId("weather-receipt".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn verified_manifest_matches_configured_provider() {
+        let (config, registry) = registered_server();
+        let mock = Arc::new(MockTransport::new());
+        let adapter =
+            CohereAdapter::new_with_registry(config.clone(), mock.clone(), &registry).unwrap();
+        assert_eq!(adapter.provider(), ProviderId::Cohere);
+        assert_eq!(adapter.config(), &config);
+        let security = registry
+            .bridge_security(&config.server_id, "get_weather")
+            .unwrap();
+        assert!(security.has_registry_coordinates());
+        assert_eq!(security.server_id(), Some(config.server_id.as_str()));
+        assert_eq!(security.tool_name(), Some("get_weather"));
+
+        mock.push_chat_response(raw_payload(tool_call_payload()).0);
+        let lifted = adapter
+            .chat(br#"{"model":"command-r","messages":[]}"#)
+            .await
+            .unwrap();
+        assert_eq!(mock.calls().len(), 1);
+        assert_eq!(lifted.len(), 1);
+        assert_eq!(lifted[0].bridge_security.as_ref(), Some(&security));
+        assert_eq!(lifted[0].provider, config.provider);
+        assert_eq!(lifted[0].provenance.provider, config.provider);
+        assert_eq!(
+            lifted[0].provenance.principal,
+            Principal::CohereOrg {
+                org_id: config.org_id
+            }
+        );
+        let mut calls = 0;
+        adapter
+            .gate_sse_stream(weather_stream().as_bytes(), |call| {
+                calls += 1;
+                assert_eq!(call.bridge_security.as_ref(), Some(&security));
+                Ok(allow_weather())
+            })
+            .unwrap();
+        assert_eq!(calls, 1);
+    }
+
+    #[tokio::test]
+    async fn manifest_signer_or_provider_substitution_is_refused() {
+        let (config, registry) = registered_server();
+        let mock = Arc::new(MockTransport::new());
+        let admitted =
+            CohereAdapter::new_with_registry(config.clone(), mock.clone(), &registry).unwrap();
+        let missing_server = CohereAdapterConfig {
+            server_id: "another-server".into(),
+            ..config.clone()
+        };
+        assert!(matches!(
+            CohereAdapter::new_with_registry(missing_server, mock.clone(), &registry),
+            Err(CohereAdapterError::RegistryManifestUnavailable { .. })
+        ));
+        let other_signer = CohereAdapterConfig {
+            signer: chio_core::Keypair::generate().public_key().id(),
+            ..config.clone()
+        };
+        let other_provider = CohereAdapterConfig {
+            provider: ProviderId::Groq,
+            ..config.clone()
+        };
+        let other_name = CohereAdapterConfig {
+            server_name: "Another name".into(),
+            ..config.clone()
+        };
+        let other_version = CohereAdapterConfig {
+            server_version: "0.2.0".into(),
+            ..config.clone()
+        };
+        for substituted in [other_signer, other_provider, other_name, other_version] {
+            assert!(matches!(
+                CohereAdapter::new_with_registry(substituted.clone(), mock.clone(), &registry),
+                Err(CohereAdapterError::ConfigManifestMismatch { .. })
+            ));
+            let mut adapter = admitted.clone();
+            adapter.config = substituted;
+            let mut evaluated = 0;
+            let mut evaluate = |_: &ToolInvocation| {
+                evaluated += 1;
+                Ok(allow_weather())
+            };
+            assert!(adapter
+                .lift_batch(raw_payload(tool_call_payload()))
+                .is_err());
+            assert!(adapter
+                .gate_sse_stream(weather_stream().as_bytes(), &mut evaluate)
+                .is_err());
+            assert!(adapter
+                .chat(br#"{"model":"command-r","messages":[]}"#)
+                .await
+                .is_err());
+            assert!(adapter
+                .chat_stream(br#"{"stream":true}"#, evaluate)
+                .await
+                .is_err());
+            assert!(adapter
+                .lower_tool_message("call_api_pin", allow_weather(), ToolResult(b"{}".to_vec()))
+                .is_err());
+            assert_eq!(evaluated, 0);
+            assert!(mock.calls().is_empty());
+        }
+        let mut changed_org = admitted;
+        changed_org.config = CohereAdapterConfig {
+            org_id: "other-org".into(),
+            ..config
+        };
+        assert!(changed_org
+            .lift_batch(raw_payload(tool_call_payload()))
+            .is_err());
+    }
+
+    #[test]
+    fn configuration_requires_explicit_provider_and_signer() {
+        let config = config();
+        let encoded = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CohereAdapterConfig>(encoded.clone()).unwrap(),
+            config
+        );
+        for field in ["provider", "signer"] {
+            let mut missing = encoded.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<CohereAdapterConfig>(missing).is_err());
+        }
+        let mut legacy = encoded;
+        legacy["public_key"] = json!(chio_core::Keypair::generate().public_key());
+        assert!(serde_json::from_value::<CohereAdapterConfig>(legacy).is_err());
     }
 
     fn assert_api_version_drift(error: ProviderError) {

@@ -2,6 +2,8 @@ mod attestation;
 mod authority;
 mod reputation;
 mod scope;
+mod selection;
+mod sqlite_host;
 mod types;
 
 pub use self::authority::{wrap_capability_authority, wrap_capability_authority_with_clock};
@@ -11,6 +13,11 @@ pub(crate) use self::authority::{
 pub use self::reputation::{
     build_local_reputation_corpus, build_local_reputation_corpus_with_read_context,
 };
+pub use self::selection::{
+    CapabilityIssuanceSource, CapabilityRotationGuard, PreparedSqliteRotation,
+    SelectedCapabilityAuthority, SqliteAuthorityRotation,
+};
+pub use self::sqlite_host::{BudgetAnchorSource, SelectedBudgetAnchor, SqliteAuthorityHost};
 pub use self::types::{
     ImportedTrustReport, LocalReputationInspection, LocalReputationTierView, ProbationaryStatus,
     ReputationScoringSource,

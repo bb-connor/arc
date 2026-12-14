@@ -1,22 +1,89 @@
 use super::*;
+use chio_kernel::receipt_store::{ReceiptTrustError, TrustedKernelKeys};
+
+fn receipt_text<'a>(
+    row: &'a rusqlite::Row<'_>,
+    column: &str,
+) -> Result<&'a str, ReceiptStoreError> {
+    row.get_ref(column)?.as_str().map_err(|_| {
+        ReceiptStoreError::Conflict(format!("persisted receipt {column} is not UTF-8 text"))
+    })
+}
+
+fn verified_tool_row(
+    row: &rusqlite::Row<'_>,
+    trusted: &TrustedKernelKeys,
+) -> Result<StoredToolReceipt, ReceiptStoreError> {
+    let seq = sqlite_positive_u64(row.get("seq")?, "persisted tool receipt sequence")?;
+    let receipt = decode_indexed_chio_receipt(
+        receipt_text(row, "raw_json")?,
+        "persisted tool receipt",
+        Some(seq),
+        receipt_text(row, "receipt_id")?,
+        receipt_text(row, "kernel_key_id")?,
+        trusted,
+    )?;
+    Ok(StoredToolReceipt { seq, receipt })
+}
+
+fn verified_child_row(
+    row: &rusqlite::Row<'_>,
+    trusted: &TrustedKernelKeys,
+) -> Result<StoredChildReceipt, ReceiptStoreError> {
+    let seq = sqlite_positive_u64(row.get("seq")?, "persisted child receipt sequence")?;
+    let stored_id = receipt_text(row, "receipt_id")?;
+    let receipt = decode_verified_child_receipt(
+        receipt_text(row, "raw_json")?,
+        "persisted child receipt",
+        Some(seq),
+        trusted,
+    )?;
+    if stored_id != receipt.id {
+        return Err(ReceiptTrustError::StoredReceiptIdMismatch {
+            receipt_id: receipt.id,
+        }
+        .into());
+    }
+    Ok(StoredChildReceipt { seq, receipt })
+}
 
 impl SqliteReceiptStore {
     pub fn tool_receipt_count(&self) -> Result<u64, ReceiptStoreError> {
-        let count =
-            self.connection()?
-                .query_row("SELECT COUNT(*) FROM chio_tool_receipts", [], |row| {
-                    row.get::<_, i64>(0)
-                })?;
-        sqlite_u64(count, "chio_tool_receipts count")
+        let trusted = self.trusted_kernel_keys()?;
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            r#"
+            SELECT seq, receipt_id, kernel_key_id, raw_json
+            FROM chio_tool_receipts
+            WHERE kernel_key_id IN (SELECT value FROM json_each(?1))
+            "#,
+        )?;
+        let mut rows = statement.query(params![trusted.id_json_array()])?;
+        // An index hit alone cannot establish that the receipt counts.
+        let mut count = 0_u64;
+        while let Some(row) = rows.next()? {
+            verified_tool_row(row, &trusted)?;
+            count += 1;
+        }
+        Ok(count)
     }
 
     pub fn child_receipt_count(&self) -> Result<u64, ReceiptStoreError> {
-        let count = self.connection()?.query_row(
-            "SELECT COUNT(*) FROM chio_child_receipts",
-            [],
-            |row| row.get::<_, i64>(0),
+        let trusted = self.trusted_kernel_keys()?;
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            r#"
+            SELECT seq, receipt_id, raw_json
+            FROM chio_child_receipts
+            "#,
         )?;
-        sqlite_u64(count, "chio_child_receipts count")
+        let mut rows = statement.query([])?;
+        let mut count = 0_u64;
+        while let Some(row) = rows.next()? {
+            verified_child_row(row, &trusted)?;
+            count += 1;
+        }
+        Ok(count)
     }
 
     pub(crate) fn load_underwriting_appeals_by_decision(
@@ -41,39 +108,34 @@ impl SqliteReceiptStore {
         tool_name: Option<&str>,
         decision_kind: Option<&str>,
     ) -> Result<Vec<ChioReceipt>, ReceiptStoreError> {
+        let trusted = self.trusted_kernel_keys()?;
         let connection = self.connection()?;
         let mut statement = connection.prepare(
             r#"
-            SELECT seq, raw_json
+            SELECT seq, receipt_id, kernel_key_id, raw_json
             FROM chio_tool_receipts
             WHERE (?1 IS NULL OR capability_id = ?1)
               AND (?2 IS NULL OR tool_server = ?2)
               AND (?3 IS NULL OR tool_name = ?3)
               AND (?4 IS NULL OR decision_kind = ?4)
+              AND kernel_key_id IN (SELECT value FROM json_each(?6))
             ORDER BY seq DESC
             LIMIT ?5
             "#,
         )?;
-        let rows = statement.query_map(
-            params![
-                capability_id,
-                tool_server,
-                tool_name,
-                decision_kind,
-                crate::integer::checked::<_, i64>(limit)?,
-            ],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        )?;
-
-        rows.map(|row| {
-            let (seq, raw_json) = row?;
-            decode_verified_chio_receipt(
-                &raw_json,
-                "persisted tool receipt",
-                Some(u64::try_from(seq.max(0)).unwrap_or_default()),
-            )
-        })
-        .collect()
+        let mut rows = statement.query(params![
+            capability_id,
+            tool_server,
+            tool_name,
+            decision_kind,
+            crate::integer::checked::<_, i64>(limit)?,
+            trusted.id_json_array(),
+        ])?;
+        let mut receipts = Vec::new();
+        while let Some(row) = rows.next()? {
+            receipts.push(verified_tool_row(row, &trusted)?.receipt);
+        }
+        Ok(receipts)
     }
 
     pub fn list_tool_receipts_with_context(
@@ -97,29 +159,24 @@ impl SqliteReceiptStore {
         &self,
         subject_key: &str,
     ) -> Result<Vec<ChioReceipt>, ReceiptStoreError> {
+        let trusted = self.trusted_kernel_keys()?;
         let connection = self.connection()?;
         let mut statement = connection.prepare(
             r#"
-            SELECT r.seq, r.raw_json
+            SELECT r.seq, r.receipt_id, r.kernel_key_id, r.raw_json
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             WHERE COALESCE(r.subject_key, cl.subject_key) = ?1
+              AND r.kernel_key_id IN (SELECT value FROM json_each(?2))
             ORDER BY r.timestamp ASC, r.seq ASC
             "#,
         )?;
-        let rows = statement.query_map(params![subject_key], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-
-        rows.map(|row| {
-            let (seq, raw_json) = row?;
-            decode_verified_chio_receipt(
-                &raw_json,
-                "persisted tool receipt",
-                Some(u64::try_from(seq.max(0)).unwrap_or_default()),
-            )
-        })
-        .collect()
+        let mut rows = statement.query(params![subject_key, trusted.id_json_array()])?;
+        let mut receipts = Vec::new();
+        while let Some(row) = rows.next()? {
+            receipts.push(verified_tool_row(row, &trusted)?.receipt);
+        }
+        Ok(receipts)
     }
 
     pub fn list_tool_receipts_for_subject_with_context(
@@ -136,36 +193,27 @@ impl SqliteReceiptStore {
         after_seq: u64,
         limit: usize,
     ) -> Result<Vec<StoredToolReceipt>, ReceiptStoreError> {
+        let trusted = self.trusted_kernel_keys()?;
         let connection = self.connection()?;
+        // Replication must stop at a refused row before advancing its cursor.
         let mut statement = connection.prepare(
             r#"
-            SELECT seq, raw_json
+            SELECT seq, receipt_id, kernel_key_id, raw_json
             FROM chio_tool_receipts
             WHERE seq > ?1
             ORDER BY seq ASC
             LIMIT ?2
             "#,
         )?;
-        let rows = statement.query_map(
-            params![
-                crate::integer::checked::<_, i64>(after_seq)?,
-                crate::integer::checked::<_, i64>(limit)?
-            ],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        )?;
-        rows.map(|row| {
-            let (seq, raw_json) = row?;
-            let seq = u64::try_from(seq.max(0)).unwrap_or_default();
-            Ok(StoredToolReceipt {
-                seq,
-                receipt: decode_verified_chio_receipt(
-                    &raw_json,
-                    "persisted tool receipt",
-                    Some(seq),
-                )?,
-            })
-        })
-        .collect()
+        let mut rows = statement.query(params![
+            crate::integer::checked::<_, i64>(after_seq)?,
+            crate::integer::checked::<_, i64>(limit)?,
+        ])?;
+        let mut receipts = Vec::new();
+        while let Some(row) = rows.next()? {
+            receipts.push(verified_tool_row(row, &trusted)?);
+        }
+        Ok(receipts)
     }
 
     pub fn list_tool_receipts_after_seq_with_context(
@@ -187,10 +235,11 @@ impl SqliteReceiptStore {
         operation_kind: Option<&str>,
         terminal_state: Option<&str>,
     ) -> Result<Vec<ChildRequestReceipt>, ReceiptStoreError> {
+        let trusted = self.trusted_kernel_keys()?;
         let connection = self.connection()?;
         let mut statement = connection.prepare(
             r#"
-            SELECT seq, raw_json
+            SELECT seq, receipt_id, raw_json
             FROM chio_child_receipts
             WHERE (?1 IS NULL OR session_id = ?1)
               AND (?2 IS NULL OR parent_request_id = ?2)
@@ -201,27 +250,19 @@ impl SqliteReceiptStore {
             LIMIT ?6
             "#,
         )?;
-        let rows = statement.query_map(
-            params![
-                session_id,
-                parent_request_id,
-                request_id,
-                operation_kind,
-                terminal_state,
-                crate::integer::checked::<_, i64>(limit)?,
-            ],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        )?;
-
-        rows.map(|row| {
-            let (seq, raw_json) = row?;
-            decode_verified_child_receipt(
-                &raw_json,
-                "persisted child receipt",
-                Some(u64::try_from(seq.max(0)).unwrap_or_default()),
-            )
-        })
-        .collect()
+        let mut rows = statement.query(params![
+            session_id,
+            parent_request_id,
+            request_id,
+            operation_kind,
+            terminal_state,
+            crate::integer::checked::<_, i64>(limit)?,
+        ])?;
+        let mut receipts = Vec::new();
+        while let Some(row) = rows.next()? {
+            receipts.push(verified_child_row(row, &trusted)?.receipt);
+        }
+        Ok(receipts)
     }
 
     // Six optional SQL filter columns plus the admin read context; the
@@ -256,36 +297,26 @@ impl SqliteReceiptStore {
         after_seq: u64,
         limit: usize,
     ) -> Result<Vec<StoredChildReceipt>, ReceiptStoreError> {
+        let trusted = self.trusted_kernel_keys()?;
         let connection = self.connection()?;
         let mut statement = connection.prepare(
             r#"
-            SELECT seq, raw_json
+            SELECT seq, receipt_id, raw_json
             FROM chio_child_receipts
             WHERE seq > ?1
             ORDER BY seq ASC
             LIMIT ?2
             "#,
         )?;
-        let rows = statement.query_map(
-            params![
-                crate::integer::checked::<_, i64>(after_seq)?,
-                crate::integer::checked::<_, i64>(limit)?
-            ],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        )?;
-        rows.map(|row| {
-            let (seq, raw_json) = row?;
-            let seq = u64::try_from(seq.max(0)).unwrap_or_default();
-            Ok(StoredChildReceipt {
-                seq,
-                receipt: decode_verified_child_receipt(
-                    &raw_json,
-                    "persisted child receipt",
-                    Some(seq),
-                )?,
-            })
-        })
-        .collect()
+        let mut rows = statement.query(params![
+            crate::integer::checked::<_, i64>(after_seq)?,
+            crate::integer::checked::<_, i64>(limit)?,
+        ])?;
+        let mut receipts = Vec::new();
+        while let Some(row) = rows.next()? {
+            receipts.push(verified_child_row(row, &trusted)?);
+        }
+        Ok(receipts)
     }
 
     pub fn list_child_receipts_after_seq_with_context(

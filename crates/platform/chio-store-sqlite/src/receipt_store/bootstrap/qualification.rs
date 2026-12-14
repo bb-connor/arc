@@ -151,6 +151,7 @@ impl ReceiptSinkQualification {
 
 #[derive(Clone, Copy)]
 pub(in crate::receipt_store) struct ReceiptWriterQualification<'a> {
+    pub(in crate::receipt_store) trust: &'a ReceiptTrustSource,
     pub(in crate::receipt_store) incremental_verification: bool,
     pub(in crate::receipt_store) rollback_anchor:
         Option<&'a chio_rollback_anchor::RollbackGenerationAnchor>,

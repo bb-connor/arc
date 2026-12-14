@@ -1,6 +1,17 @@
 use super::clock_custody::{reading, TestClock};
 use super::*;
 
+/// The first `len` of 32 OS CSPRNG bytes as lowercase hex.
+fn random_hex(len: usize) -> String {
+    use std::fmt::Write as _;
+    crate::random_32().expect("OS entropy")[..len]
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
 fn redirect_query(response: Response) -> Vec<(String, String)> {
     let location = response
         .headers()
@@ -62,7 +73,7 @@ fn local_authorization_server_redirect_carries_iss() {
     let directory = std::env::temp_dir().join(format!(
         "chio-local-authorization-{}-{}",
         std::process::id(),
-        &Keypair::generate().public_key().to_hex()[..16]
+        random_hex(8)
     ));
     std::fs::create_dir_all(&directory).expect("create authorization server directory");
     #[cfg(unix)]
@@ -99,6 +110,38 @@ fn oauth_refusal(response: Response) -> (StatusCode, OAuthError, String) {
         cause.kind,
         cause.local_detail().to_string(),
     )
+}
+
+#[test]
+fn failed_code_draw_keeps_consent_pending_for_one_answer() {
+    let server = test_local_authorization_server();
+    let form = test_authorization_approval_form(&server, &test_authorization_request(), "approve");
+    let replay = AuthorizationApprovalForm {
+        consent_nonce: form.consent_nonce.clone(),
+        decision: "approve".to_string(),
+    };
+    let failure = server.fail_consent_code_draw_for_test(form.consent_nonce.as_deref());
+    assert!(failure
+        .headers()
+        .get(axum::http::header::LOCATION)
+        .is_none());
+    let (status, kind, detail) = oauth_refusal(failure);
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(kind, OAuthError::ServerError);
+    assert_eq!(detail, "authorization entropy unavailable");
+    assert!(server.codes.lock().expect("codes").is_empty());
+    assert_eq!(server.consents.lock().expect("consents").len(), 1);
+
+    assert!(server.approve_authorization(form).is_ok());
+    assert!(server.consents.lock().expect("consents").is_empty());
+    assert_eq!(server.codes.lock().expect("codes").len(), 1);
+    let refused = server
+        .approve_authorization(replay)
+        .expect_err("replay must not produce another code");
+    let (status, kind, _) = oauth_refusal(refused);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(kind, OAuthError::InvalidRequest);
+    assert_eq!(server.codes.lock().expect("codes").len(), 1);
 }
 
 fn page_refusal(
@@ -176,7 +219,7 @@ fn local_authorization_server_rejects_missing_or_plain_code_challenge() {
     let directory = std::env::temp_dir().join(format!(
         "chio-local-authorization-pkce-{}-{}",
         std::process::id(),
-        &Keypair::generate().public_key().to_hex()[..16]
+        random_hex(8)
     ));
     std::fs::create_dir_all(&directory).expect("create authorization server directory");
     #[cfg(unix)]

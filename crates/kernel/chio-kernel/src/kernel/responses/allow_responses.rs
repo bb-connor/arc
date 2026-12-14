@@ -1,5 +1,8 @@
 use super::*;
 
+mod lineage;
+pub(in crate::kernel) use lineage::{FindingLineageAttempt, FindingWriteAuthority};
+
 pub(crate) enum ReservedHoldStamp<'a> {
     Monetary {
         charge: &'a BudgetChargeResult,
@@ -41,14 +44,16 @@ impl ChioKernel {
     )]
     pub(in crate::kernel) fn prepare_allow_response_with_metadata_and_payee_binding(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         output: ToolCallOutput,
         timestamp: u64,
         matched_grant_index: Option<usize>,
         extra_metadata: Option<serde_json::Value>,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
         nonce: AllowResponseNonce,
     ) -> Result<PreparedResponse, KernelError> {
+        let verified = authority.require_verified(request)?;
         let cap = &request.capability;
         if let Err(error) = self.check_revocation(cap) {
             let denial = Denial::new(
@@ -56,12 +61,13 @@ impl ChioKernel {
                 format!("capability authorization changed before allow finalization: {error}"),
             );
             return self.prepare_deny_response_with_metadata_and_payee_binding(
+                authority,
                 request,
                 &denial,
                 timestamp,
                 matched_grant_index,
                 RefusalReceiptMetadata::new(extra_metadata, IdentityDisposition::Terminal),
-                verified_payee_binding,
+                validated,
             );
         }
         let expected_chunks = match &output {
@@ -85,12 +91,14 @@ impl ChioKernel {
             }
             _ => None,
         };
+        let approval = ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)?;
         let request_metadata = request_receipt_metadata_with_payee_binding(
             request,
             self.attestation_trust_policy.as_ref(),
             timestamp,
             extra_metadata.as_ref(),
-            verified_payee_binding,
+            validated.and_then(|admission| admission.verified_payee_binding.as_ref()),
+            ReceiptApprovalEvidence::Authenticated(approval.as_ref()),
         )?;
 
         // Merge extra_metadata (e.g. "financial") into receipt_content.metadata.
@@ -109,20 +117,25 @@ impl ChioKernel {
             KernelError::ReceiptSigningFailed(format!("failed to hash parameters: {e}"))
         })?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(&request.request_id),
-            capability_id: &cap.id,
-            tool_name: &request.tool_name,
-            server_id: &request.server_id,
-            decision: Decision::Allow,
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata,
-            timestamp,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
+        let receipt = self.build_and_sign_receipt(
+            authority.snapshot(),
+            Some(verified),
+            ReceiptParams {
+                request_id: Some(&request.request_id),
+                capability_id: verified.id(),
+                subject: Some(verified.subject()),
+                tool_name: &request.tool_name,
+                server_id: &request.server_id,
+                decision: Decision::Allow,
+                action,
+                content_hash: receipt_content.content_hash,
+                canonical_content: receipt_content.canonical_content,
+                metadata,
+                timestamp,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
+            },
+        )?;
 
         Ok(PreparedResponse::allow(
             ToolCallResponse {
@@ -146,6 +159,10 @@ impl ChioKernel {
     )]
     pub(crate) fn build_execution_nonce_preflight_allow_response_with_metadata(
         &self,
+        original_signing: (
+            &crate::kernel::authorities::KernelAuthoritySnapshot,
+            &chio_kernel_core::VerifiedCapability,
+        ),
         request: &ToolCallRequest,
         timestamp: u64,
         matched_grant_index: Option<usize>,
@@ -153,14 +170,23 @@ impl ChioKernel {
         incomplete_reason: &str,
         reserved_hold: Option<ReservedHoldStamp<'_>>,
         nonce: PreflightNonceSource,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let (snapshot, verified) = original_signing;
         let cap = &request.capability;
+        if !verified.matches_verified_token_body(cap) {
+            return Err(KernelError::ReceiptSigningFailed(
+                "execution nonce preflight lost its verified capability".into(),
+            ));
+        }
         let receipt_content = receipt_content_for_output(None, None)?;
+        let approval = ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)?;
         let request_metadata = request_receipt_metadata(
             request,
             self.attestation_trust_policy.as_ref(),
             timestamp,
             extra_metadata.as_ref(),
+            ReceiptApprovalEvidence::Authenticated(approval.as_ref()),
         )?;
         let metadata = merge_metadata_objects(
             merge_metadata_objects(
@@ -174,25 +200,31 @@ impl ChioKernel {
             KernelError::ReceiptSigningFailed(format!("failed to hash parameters: {e}"))
         })?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(&request.request_id),
-            capability_id: &cap.id,
-            tool_name: &request.tool_name,
-            server_id: &request.server_id,
-            decision: Decision::Incomplete {
-                reason: incomplete_reason.to_string(),
+        let receipt = self.build_and_sign_receipt(
+            snapshot,
+            Some(verified),
+            ReceiptParams {
+                request_id: Some(&request.request_id),
+                capability_id: verified.id(),
+                subject: Some(verified.subject()),
+                tool_name: &request.tool_name,
+                server_id: &request.server_id,
+                decision: Decision::Incomplete {
+                    reason: incomplete_reason.to_string(),
+                },
+                action,
+                content_hash: receipt_content.content_hash,
+                canonical_content: receipt_content.canonical_content,
+                metadata,
+                timestamp,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
             },
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata,
-            timestamp,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
+        )?;
 
         let execution_nonce = match nonce {
             PreflightNonceSource::Mint => self.mint_execution_nonce_for_allow_reserving(
+                snapshot,
                 request,
                 cap,
                 &receipt,
@@ -265,7 +297,7 @@ impl ChioKernel {
             }
         }
 
-        if let Err(error) = self.record_chio_receipt_with_federation(request, &receipt) {
+        if let Err(error) = self.record_chio_receipt_with_federation(snapshot, request, &receipt) {
             warn!(
                 request_id = %request.request_id,
                 hold_id = reserved_hold.as_ref().map(ReservedHoldStamp::hold_id),
@@ -372,6 +404,39 @@ impl ChioKernel {
         }
     }
 
+    /// Check the requested parent against the independent Finding delivery
+    /// authorities on admission, pre-dispatch revalidation and finalization.
+    /// The record selects a pin by id. Only the configured bytes verify it.
+    pub(in crate::kernel) fn require_finding_delivery_parent(
+        &self,
+        parent_receipt_id: &str,
+        parent: &ChioReceipt,
+    ) -> Result<(), KernelError> {
+        let invalid = || {
+            KernelError::Internal(
+                "Finding delivery receipt binding is not an authentic allow receipt".to_owned(),
+            )
+        };
+        if parent.id != parent_receipt_id || !parent.is_allowed() {
+            return Err(invalid());
+        }
+        let mut candidates = self
+            .finding_delivery_receipt_authorities
+            .iter()
+            .filter(|key| key.id() == parent.signer);
+        let pinned = candidates.next().ok_or_else(invalid)?;
+        if candidates.any(|other| other.as_bytes() != pinned.as_bytes())
+            || !parent.verify_signature(pinned).map_err(|error| {
+                KernelError::Internal(format!(
+                    "Finding delivery receipt signature verification failed: {error}"
+                ))
+            })?
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
     /// Validate the authenticated delivery, exact content, and durable parent
     /// receipt for a governed Finding memory write before tool dispatch.
     pub(crate) fn validate_finding_memory_write_admission(
@@ -447,21 +512,7 @@ impl ChioKernel {
                         "Finding delivery receipt binding is not durably available".to_owned(),
                     )
                 })?;
-            if parent.id != parent_receipt_id
-                || !parent.is_allowed()
-                || !self
-                    .finding_delivery_receipt_authorities
-                    .contains(&parent.kernel_key)
-                || !parent.verify_integrity_embedded_key().map_err(|error| {
-                    KernelError::Internal(format!(
-                        "Finding delivery receipt signature verification failed: {error}"
-                    ))
-                })?
-            {
-                return Err(KernelError::Internal(
-                    "Finding delivery receipt binding is not an authentic allow receipt".to_owned(),
-                ));
-            }
+            self.require_finding_delivery_parent(parent_receipt_id, &parent)?;
             let delivery: chio_core::receipt::metadata::FindingDelivery = parent
                 .metadata
                 .as_ref()
@@ -603,21 +654,7 @@ impl ChioKernel {
                         "Finding delivery receipt binding is not durably available".to_owned(),
                     )
                 })?;
-            if parent.id != parent_receipt_id
-                || !parent.is_allowed()
-                || !self
-                    .finding_delivery_receipt_authorities
-                    .contains(&parent.kernel_key)
-                || !parent.verify_integrity_embedded_key().map_err(|error| {
-                    KernelError::Internal(format!(
-                        "Finding delivery receipt signature verification failed: {error}"
-                    ))
-                })?
-            {
-                return Err(KernelError::Internal(
-                    "Finding delivery receipt binding is not an authentic allow receipt".to_owned(),
-                ));
-            }
+            self.require_finding_delivery_parent(parent_receipt_id, &parent)?;
             let delivery: chio_core::receipt::metadata::FindingDelivery = parent
                 .metadata
                 .as_ref()
@@ -722,8 +759,9 @@ impl ChioKernel {
 
     /// Append a provenance entry for a governed memory write once the allow
     /// receipt is signed. Fails closed on chain-store errors.
-    pub(crate) fn append_memory_provenance_for_write(
+    pub(in crate::kernel) fn append_memory_provenance_for_write(
         &self,
+        authority: Option<FindingWriteAuthority<'_>>,
         store: &str,
         key: &str,
         request: &ToolCallRequest,
@@ -741,273 +779,31 @@ impl ChioKernel {
             }
             return Ok(());
         };
-        chain
-            .append(crate::memory_provenance::MemoryProvenanceAppend {
-                store: store.to_string(),
-                key: key.to_string(),
-                capability_id: request.capability.id.clone(),
-                receipt_id: receipt.id.clone(),
-                written_at: receipt.timestamp,
-            })
-            .map_err(|error| {
-                KernelError::Internal(format!(
-                    "memory provenance append failed for store={store} key={key}: {error}"
-                ))
-            })?;
-        self.record_finding_memory_write_lineage(request, receipt, key)
-    }
-
-    fn record_finding_memory_write_lineage(
-        &self,
-        request: &ToolCallRequest,
-        child: &ChioReceipt,
-        memory_key: &str,
-    ) -> Result<(), KernelError> {
-        let Some(binding) = request
-            .arguments
-            .get(crate::memory_provenance::FINDING_DELIVERY_RECEIPT_ID_ARGUMENT)
-        else {
-            return Ok(());
-        };
-        if request.governed_intent.is_none() {
-            return Err(KernelError::Internal(
-                "Finding delivery lineage requires a governed memory write".to_owned(),
-            ));
-        }
-        let parent_receipt_id = binding
-            .as_str()
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| {
-                KernelError::Internal(
-                    "Finding delivery receipt binding must be a nonempty string".to_owned(),
-                )
-            })?;
-        let Some(()) = self.with_receipt_store(|store| {
-            let parent = store
-                .load_retained_chio_receipt(parent_receipt_id)?
-                .ok_or_else(|| {
-                    KernelError::Internal(
-                        "Finding delivery receipt binding is not durably available".to_owned(),
-                    )
-                })?;
-            if parent.id != parent_receipt_id
-                || !parent.is_allowed()
-                || !self
-                    .finding_delivery_receipt_authorities
-                    .contains(&parent.kernel_key)
-                || !parent.verify_integrity_embedded_key().map_err(|error| {
-                    KernelError::Internal(format!(
-                        "Finding delivery receipt signature verification failed: {error}"
-                    ))
-                })?
-            {
-                return Err(KernelError::Internal(
-                    "Finding delivery receipt binding is not an authentic allow receipt".to_owned(),
-                ));
-            }
-            let delivery_value = parent
-                .metadata
-                .as_ref()
-                .and_then(|metadata| {
-                    metadata.get(chio_core::receipt::metadata::FINDING_DELIVERY_METADATA_KEY)
+        let append = || {
+            chain
+                .append(crate::memory_provenance::MemoryProvenanceAppend {
+                    store: store.to_string(),
+                    key: key.to_string(),
+                    capability_id: request.capability.id.clone(),
+                    receipt_id: receipt.id.clone(),
+                    written_at: receipt.timestamp,
                 })
-                .cloned()
-                .ok_or_else(|| {
-                    KernelError::Internal(
-                        "Finding delivery receipt binding has no typed delivery metadata".to_owned(),
-                    )
-                })?;
-            let delivery: chio_core::receipt::metadata::FindingDelivery =
-                serde_json::from_value(delivery_value).map_err(|error| {
-                    KernelError::Internal(format!(
-                        "Finding delivery receipt metadata is malformed: {error}"
-                    ))
-                })?;
-            delivery.validate().map_err(|error| {
-                KernelError::Internal(format!(
-                    "Finding delivery receipt metadata is invalid: {error}"
-                ))
-            })?;
-            if delivery.status_proof.is_none() {
-                return Err(KernelError::Internal(
-                    "Finding memory lineage requires a delivery status proof".to_owned(),
-                ));
-            }
-            if delivery.finding_id != memory_key
-                || delivery.digest_check
-                    != chio_core::receipt::metadata::DeliveryResult::Matched
-                || delivery.media_type_check
-                    != chio_core::receipt::metadata::FindingMediaTypeCheck::Matched
-            {
-                return Err(KernelError::Internal(
-                    "Finding delivery receipt does not authorize this memory entry".to_owned(),
-                ));
-            }
-            let contract_value = parent
-                .metadata
-                .as_ref()
-                .and_then(|metadata| {
-                    metadata.get(chio_core::receipt::metadata::DELIVERY_CONTRACT_METADATA_KEY)
-                })
-                .cloned()
-                .ok_or_else(|| {
-                    KernelError::Internal(
-                        "Finding delivery receipt has no typed delivery contract".to_owned(),
-                    )
-                })?;
-            let contract: chio_core::receipt::metadata::DeliveryContract =
-                serde_json::from_value(contract_value).map_err(|error| {
-                    KernelError::Internal(format!(
-                        "Finding delivery contract metadata is malformed: {error}"
-                    ))
-                })?;
-            contract.validate().map_err(|error| {
-                KernelError::Internal(format!(
-                    "Finding delivery contract metadata is invalid: {error}"
-                ))
-            })?;
-            let written_content = request.arguments.get("content").ok_or_else(|| {
-                KernelError::Internal(
-                    "Finding memory write requires the exact delivered content".to_owned(),
-                )
-            })?;
-            let written_content_bytes = chio_core::canonical::canonical_json_bytes(written_content)
                 .map_err(|error| {
                     KernelError::Internal(format!(
-                        "Finding memory write content canonicalization failed: {error}"
+                        "memory provenance append failed for store={store} key={key}: {error}"
                     ))
-                })?;
-            let written_content_digest = chio_core::crypto::sha256_hex(&written_content_bytes);
-            if contract.result != chio_core::receipt::metadata::DeliveryResult::Matched
-                || contract.expected_digest != contract.observed_digest
-                || contract.expected_digest != parent.content_hash
-                || contract.expected_digest != written_content_digest
-            {
-                return Err(KernelError::Internal(
-                    "Finding memory write content differs from the authenticated delivery"
-                        .to_owned(),
-                ));
-            }
-            let parent_request_id = parent
-                .metadata
-                .as_ref()
-                .and_then(|metadata| metadata.get("receipt_context"))
-                .and_then(|context| context.get("request_id"))
-                .and_then(serde_json::Value::as_str)
-                .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| {
-                    KernelError::Internal(
-                        "Finding delivery receipt has no authenticated request id".to_owned(),
-                    )
-                })?;
-            let parent_bytes = chio_core::canonical::canonical_json_bytes(&parent).map_err(|error| {
-                KernelError::Internal(format!(
-                    "Finding delivery receipt canonicalization failed: {error}"
-                ))
-            })?;
-            let child_bytes = chio_core::canonical::canonical_json_bytes(child).map_err(|error| {
-                KernelError::Internal(format!(
-                    "Finding memory write receipt canonicalization failed: {error}"
-                ))
-            })?;
-            let parent_anchor = chio_core::session::SessionAnchorReference::new(
-                format!("receipt:{}", parent.id),
-                chio_core::crypto::sha256_hex(&parent_bytes),
-            );
-            let child_anchor = chio_core::session::SessionAnchorReference::new(
-                format!("receipt:{}", child.id),
-                chio_core::crypto::sha256_hex(&child_bytes),
-            );
-            let session_id = format!("finding-memory-write:{}", child.id);
-            let auth_context_fingerprint = chio_core::crypto::sha256_hex(
-                format!("{}:{}", request.agent_id, request.capability.id).as_bytes(),
-            );
-            store.record_session_anchor(
-                &session_id,
-                &child_anchor.session_anchor_id,
-                &auth_context_fingerprint,
-                child.timestamp,
-                None,
-                &serde_json::json!({
-                    "schema": "chio.finding.memory-write-anchor.v1",
-                    "receipt_id": child.id,
-                    "receipt_sha256": child_anchor.session_anchor_hash,
-                }),
-            )?;
-            let request_lineage = chio_core::session::RequestLineageRecord::new(
-                chio_core::session::RequestId::new(&request.request_id),
-                child_anchor.clone(),
-                chio_core::session::OperationKind::ToolCall,
-                chio_core::session::RequestLineageMode::LocalChild,
-                child.timestamp,
-            )
-            .with_parent_request_id(chio_core::session::RequestId::new(parent_request_id));
-            store.record_request_lineage(
-                &session_id,
-                &request.request_id,
-                Some(parent_request_id),
-                Some(&child_anchor.session_anchor_id),
-                child.timestamp,
-                Some(&child.content_hash),
-                &serde_json::to_value(&request_lineage).map_err(|error| {
-                    KernelError::Internal(format!(
-                        "Finding memory write request lineage serialization failed: {error}"
-                    ))
-                })?,
-            )?;
-            let statement = chio_core::receipt::lineage::ReceiptLineageStatement::sign(
-                chio_core::receipt::lineage::ReceiptLineageStatementBody::new(
-                    format!("finding-memory-lineage:{}", child.id),
-                    chio_core::receipt::lineage::ReceiptLineageEndpoints::new(
-                        parent.id.clone(),
-                        child.id.clone(),
-                        chio_core::session::RequestId::new(parent_request_id),
-                        chio_core::session::RequestId::new(&request.request_id),
-                        parent_anchor,
-                        child_anchor.clone(),
-                    ),
-                    chio_core::receipt::lineage::ReceiptLineageRelationKind::FindingMemoryWriteToDelivery,
-                    child.timestamp,
-                    self.config.keypair.public_key(),
-                ),
-                &self.config.keypair,
-            )
-            .map_err(|error| {
-                KernelError::Internal(format!(
-                    "Finding memory write lineage signing failed: {error}"
-                ))
-            })?;
-            store.record_receipt_lineage_statement(
-                &child.id,
-                Some(&request.request_id),
-                Some(&session_id),
-                Some(&child_anchor.session_anchor_id),
-                Some(parent_request_id),
-                Some(&parent.id),
-                Some(&format!("finding:{}", delivery.finding_id)),
-                child.timestamp,
-                &serde_json::to_value(&statement).map_err(|error| {
-                    KernelError::Internal(format!(
-                        "Finding memory write lineage serialization failed: {error}"
-                    ))
-                })?,
-            )?;
-            store.create_next_receipt_checkpoint(u64::MAX, &self.config.keypair)?;
-            store
-                .load_retained_chio_receipt_commitment(&child.id)?
-                .ok_or_else(|| {
-                    KernelError::Internal(
-                        "Finding memory write receipt is not covered by an authenticated checkpoint"
-                            .to_owned(),
-                    )
                 })?;
             Ok(())
-        })? else {
-            return Err(KernelError::Internal(
-                "Finding delivery lineage requires a durable receipt store".to_owned(),
-            ));
         };
-        Ok(())
+        if request
+            .arguments
+            .get(crate::memory_provenance::FINDING_DELIVERY_RECEIPT_ID_ARGUMENT)
+            .is_none()
+        {
+            return append();
+        }
+        let authority = authority.ok_or(KernelError::OutputWithheld)?;
+        self.record_finding_memory_write_lineage(authority, request, receipt, (store, key), append)
     }
 }
 

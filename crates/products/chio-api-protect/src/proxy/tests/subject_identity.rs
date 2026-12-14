@@ -123,7 +123,7 @@ async fn subject_identity_invalid_subjects_reject_before_mutation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn subject_identity_dpop_refuses_public_seed_wrong_key_and_stolen_token() {
     let agent = Keypair::generate();
-    let subject = agent.public_key().to_hex();
+    let subject = agent.public_key().to_text();
     let mut hasher = Sha256::new();
     hasher.update(subject.as_bytes());
     hasher.update([0]);
@@ -139,6 +139,7 @@ async fn subject_identity_dpop_refuses_public_seed_wrong_key_and_stolen_token() 
         &mint_body(&subject, true),
     )
     .await;
+    assert_eq!(token.subject, agent.public_key().id());
     let params = serde_json::json!({"path": "safe.txt"});
     // A thief advertising the caller public key still needs its private signer.
     let mut forged = dpop_proof_for(
@@ -149,7 +150,12 @@ async fn subject_identity_dpop_refuses_public_seed_wrong_key_and_stolen_token() 
         &params,
         &fixture.domain,
     );
-    forged.body.agent_key = agent.public_key();
+    assert_eq!(
+        forged.body.agent_key_id,
+        public_seed_attacker.public_key().id()
+    );
+    assert_ne!(forged.body.agent_key_id, token.subject);
+    forged.body.agent_key_id = token.subject;
     let (_, denied) = post_evaluate(
         Arc::clone(&state),
         &serde_json::json!({

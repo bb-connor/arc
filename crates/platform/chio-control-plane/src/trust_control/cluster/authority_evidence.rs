@@ -1,6 +1,8 @@
 //! Authority convergence and serving evidence are separate from transport,
 //! budget witnesses and revocations. Internal exports never require admission.
 use super::*;
+use crate::issuance::SqliteAuthorityHost;
+use chio_security_types::clock::Clock;
 use chio_store_sqlite::authority::{AuthorityPeerHistory, SqliteAuthorityInspection};
 
 const UNRESOLVED: &str = "authority replication from the elected leader is unresolved";
@@ -84,16 +86,34 @@ fn inspection_error(error: chio_store_sqlite::authority::AuthorityInspectionErro
     }
 }
 
-fn open_inspection(state: &TrustServiceState) -> Result<SqliteAuthorityInspection, CliError> {
+fn require_runtime_clock(
+    runtime: &Arc<dyn Clock>,
+    enrolled: &Arc<dyn Clock>,
+) -> Result<(), CliError> {
+    if !Arc::ptr_eq(runtime, enrolled) {
+        return Err(unresolved());
+    }
+    Ok(())
+}
+
+fn authority_host(state: &TrustServiceState) -> Result<&SqliteAuthorityHost, CliError> {
     let path = state
         .config
         .authority_db_path
         .as_deref()
         .ok_or_else(unresolved)?;
+    let host = state.config.sqlite_authority_for(path)?;
+    require_runtime_clock(&state.finding_challenge_clock, &host.clock())?;
+    Ok(host.as_ref())
+}
+
+fn open_inspection(state: &TrustServiceState) -> Result<SqliteAuthorityInspection, CliError> {
+    let host = authority_host(state)?;
     SqliteAuthorityInspection::open_existing_with_clock_and_replication_policy(
-        path,
-        state.finding_challenge_clock.clone(),
-        state.config.authority_replication_clock_policy()?,
+        host.path(),
+        host.clock(),
+        host.policy(),
+        host.enrollment(),
     )
     .map_err(inspection_error)
 }
@@ -102,17 +122,15 @@ fn apply_envelope(
     state: &TrustServiceState,
     snapshot: &AuthoritySnapshotView,
 ) -> Result<(), CliError> {
-    let path = state
-        .config
-        .authority_db_path
-        .as_deref()
-        .ok_or_else(unresolved)?;
-    SqliteCapabilityAuthority::open_with_clock_and_replication_policy(
-        path,
-        state.finding_challenge_clock.clone(),
-        state.config.authority_replication_clock_policy()?,
-    )?
-    .apply_signed_snapshot(snapshot)?;
+    let host = authority_host(state)?;
+    // An unavailable issuer never becomes an observer. Even refreshing a
+    // same-head envelope would write local replay state.
+    if host.is_issuer() {
+        return Err(refuse_history(
+            "an authority issuer cannot import a peer envelope",
+        ));
+    }
+    host.open_existing()?.apply_signed_snapshot(snapshot)?;
     Ok(())
 }
 
@@ -148,6 +166,15 @@ pub(super) fn accept_peer_authority_envelope(
     if state.cluster.is_some() && *context != authority_sync_context(state) {
         return Err(unresolved());
     }
+    let newer = match evidence.history {
+        AuthorityPeerHistory::ConsistentPrefix => false,
+        AuthorityPeerHistory::Newer => true,
+        AuthorityPeerHistory::Conflicting => {
+            return Err(refuse_history(
+                "peer authority history conflicts with local authenticated history",
+            ));
+        }
+    };
     let Some(context) = context else {
         if state.cluster.is_none() {
             apply_envelope(state, snapshot)?;
@@ -155,12 +182,8 @@ pub(super) fn accept_peer_authority_envelope(
         }
         // No quorum admits trust. A genuine extension can still converge;
         // an old/same-state relay must not replace prior confirmation.
-        if evidence.history == AuthorityPeerHistory::Newer {
+        if newer {
             apply_envelope(state, snapshot)?;
-        } else if evidence.history == AuthorityPeerHistory::Conflicting {
-            return Err(refuse_history(
-                "peer authority history conflicts with local authenticated history",
-            ));
         }
         return Err(unresolved());
     };
@@ -168,25 +191,18 @@ pub(super) fn accept_peer_authority_envelope(
         apply_envelope(state, snapshot)?;
         return Ok(None);
     }
-    match evidence.history {
-        AuthorityPeerHistory::ConsistentPrefix => {}
-        AuthorityPeerHistory::Newer if context.leader_url == context.self_url => {
-            // The elected node may learn a recovered head, but import never
-            // gives it private custody. Admission checks the actual live head.
-            apply_envelope(state, snapshot)?;
-        }
-        AuthorityPeerHistory::Newer => {
+    if newer {
+        if context.leader_url != context.self_url {
             return Err(refuse_history(
                 "nonleader peer advertises newer authenticated authority history",
             ));
         }
-        AuthorityPeerHistory::Conflicting => {
-            return Err(refuse_history(
-                "peer authority history conflicts with local authenticated history",
-            ));
-        }
+        // An elected observer may converge but cannot acquire signing custody.
+        apply_envelope(state, snapshot)?;
     }
     if context.leader_url == context.self_url {
+        // A lagging peer attests only to its authenticated prefix. Serving
+        // admission checks that exact commitment against the live local chain.
         Ok(Some(AuthorityAgreementConfirmation {
             leader_url: context.leader_url.clone(),
             election_term: context.election_term,
@@ -214,16 +230,59 @@ fn source_is_stable_leader(
         && before.election_term == after.election_term
 }
 
-fn status_matches_signed_state(
+/// Compare the full canonical key text. Key equality alone compares IDs.
+/// The status projects the live keys in authenticated lifecycle order.
+fn matches_enrolled_keys(
+    status: &TrustAuthorityStatus,
+    current: &str,
+    live: impl ExactSizeIterator<Item = String>,
+) -> bool {
+    status.public_key.as_deref() == Some(current)
+        && status.trusted_public_keys.iter().any(|key| key == current)
+        && status.trusted_public_keys.len() == live.len()
+        && live
+            .zip(&status.trusted_public_keys)
+            .all(|(pin, advertised)| pin == *advertised)
+}
+
+/// Re-read after the network round trip. This transaction authenticates the
+/// exact imported chain and resolves the live Capability keys from the host's
+/// enrollment.
+fn confirmed_import_digest(
+    state: &TrustServiceState,
     status: &TrustAuthorityStatus,
     snapshot: &AuthoritySnapshotView,
-) -> bool {
-    status.configured
-        && status.backend.as_deref() == Some("sqlite")
-        && status.public_key.as_deref() == Some(snapshot.snapshot.public_key_hex.as_str())
-        && status.generation == Some(snapshot.snapshot.generation)
-        && status.rotated_at == Some(snapshot.snapshot.rotated_at)
-        && status.issuer_state.as_ref() == Some(&snapshot.snapshot)
+) -> Result<String, CliError> {
+    let digest = snapshot.envelope_digest()?;
+    let view = open_inspection(state)?
+        .replicated_verification_status()
+        .map_err(inspection_error)?;
+    let enrolled = &view.status;
+    if view.holds_current_signing_custody
+        || !view.matches_imported_envelope(&digest)
+        || enrolled.issuer_state != snapshot.snapshot
+        || enrolled.public_key.id() != snapshot.snapshot.key_id
+        || !status.configured
+        || status.backend.as_deref() != Some("sqlite")
+        || status.generation != Some(snapshot.snapshot.generation)
+        || status.rotated_at != Some(snapshot.snapshot.rotated_at)
+        || status.issuer_state.as_ref() != Some(&snapshot.snapshot)
+        || !matches_enrolled_keys(
+            status,
+            &enrolled.public_key.to_text(),
+            enrolled.trusted_public_keys.iter().map(PublicKey::to_text),
+        )
+    {
+        return Err(unresolved());
+    }
+    let now = state
+        .finding_challenge_clock
+        .unix_millis()
+        .map_err(|_| unresolved())?;
+    if !view.is_live_at(now) {
+        return Err(unresolved());
+    }
+    Ok(digest)
 }
 
 /// A convergence import does not authorize serving. The elected source must
@@ -252,16 +311,14 @@ pub(super) fn sync_authority_serving_evidence(
         let admitted = client.peer_authority_status()?;
         let peer_after = client.cluster_status()?;
         observe_peer_authority_identity(state, peer_url, &peer_after);
-        if !source_is_stable_leader(peer_before, &peer_after, peer_url)
-            || !status_matches_signed_state(&admitted, &snapshot)
-        {
+        if !source_is_stable_leader(peer_before, &peer_after, peer_url) {
             return Err(unresolved());
         }
         let context = context.as_ref().ok_or_else(unresolved)?;
         Some(AuthorityImportConfirmation {
             leader_url: context.leader_url.clone(),
             election_term: context.election_term,
-            envelope_digest: snapshot.envelope_digest()?,
+            envelope_digest: confirmed_import_digest(state, &admitted, &snapshot)?,
         })
     } else if agreement.is_some() {
         // Prefix agreement must come from the configured logical peer before
@@ -282,3 +339,7 @@ pub(super) fn sync_authority_serving_evidence(
     clear_peer_authority_error(state, peer_url, confirmation, agreement);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "authority_evidence/tests.rs"]
+mod tests;

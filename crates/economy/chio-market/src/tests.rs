@@ -1,5 +1,12 @@
 use super::*;
 use crate::credit::SignedCreditProviderRiskPackage;
+use child_authorities::{
+    authority_chain, capital_authority, custodian_id, provider_id, role_keys, sign_export,
+};
+use std::sync::OnceLock;
+
+mod child_authorities;
+mod child_nested;
 
 fn require_ok<T, E>(result: Result<T, E>, context: &'static str) -> T
 where
@@ -62,218 +69,187 @@ fn sample_report() -> LiabilityProviderReport {
 }
 
 fn sample_risk_package() -> SignedCreditProviderRiskPackage {
-    let keypair = crate::crypto::Keypair::generate();
-    let exposure = require_ok(
-        crate::credit::SignedExposureLedgerReport::sign(
-            crate::credit::ExposureLedgerReport {
-                schema: crate::credit::EXPOSURE_LEDGER_SCHEMA.to_string(),
-                generated_at: 1,
-                filters: crate::credit::ExposureLedgerQuery {
-                    agent_subject: Some("subject-1".to_string()),
-                    ..crate::credit::ExposureLedgerQuery::default()
-                },
-                support_boundary: crate::credit::ExposureLedgerSupportBoundary::default(),
-                summary: crate::credit::ExposureLedgerSummary {
-                    matching_receipts: 1,
-                    returned_receipts: 1,
-                    matching_decisions: 0,
-                    returned_decisions: 0,
-                    active_decisions: 0,
-                    superseded_decisions: 0,
-                    actionable_receipts: 0,
-                    pending_settlement_receipts: 0,
-                    failed_settlement_receipts: 0,
-                    currencies: vec!["USD".to_string()],
-                    mixed_currency_book: false,
-                    truncated_receipts: false,
-                    truncated_decisions: false,
-                },
-                positions: vec![crate::credit::ExposureLedgerCurrencyPosition {
+    let facility_issuer =
+        child_authorities::export_signer::<crate::credit::CreditFacilityArtifact>();
+    let exposure = sign_export(crate::credit::ExposureLedgerReport {
+        schema: crate::credit::EXPOSURE_LEDGER_SCHEMA.to_string(),
+        generated_at: 1,
+        filters: crate::credit::ExposureLedgerQuery {
+            agent_subject: Some("subject-1".to_string()),
+            ..crate::credit::ExposureLedgerQuery::default()
+        },
+        support_boundary: crate::credit::ExposureLedgerSupportBoundary::default(),
+        summary: crate::credit::ExposureLedgerSummary {
+            matching_receipts: 1,
+            returned_receipts: 1,
+            matching_decisions: 0,
+            returned_decisions: 0,
+            active_decisions: 0,
+            superseded_decisions: 0,
+            actionable_receipts: 0,
+            pending_settlement_receipts: 0,
+            failed_settlement_receipts: 0,
+            currencies: vec!["USD".to_string()],
+            mixed_currency_book: false,
+            truncated_receipts: false,
+            truncated_decisions: false,
+        },
+        positions: vec![crate::credit::ExposureLedgerCurrencyPosition {
+            currency: "USD".to_string(),
+            governed_max_exposure_units: 4_000,
+            reserved_units: 0,
+            settled_units: 4_000,
+            pending_units: 0,
+            failed_units: 0,
+            provisional_loss_units: 0,
+            recovered_units: 0,
+            quoted_premium_units: 0,
+            active_quoted_premium_units: 0,
+        }],
+        receipts: Vec::new(),
+        decisions: Vec::new(),
+    });
+    let scorecard = sign_export(crate::credit::CreditScorecardReport {
+        schema: crate::credit::CREDIT_SCORECARD_SCHEMA.to_string(),
+        generated_at: 2,
+        filters: crate::credit::ExposureLedgerQuery {
+            agent_subject: Some("subject-1".to_string()),
+            ..crate::credit::ExposureLedgerQuery::default()
+        },
+        support_boundary: crate::credit::CreditScorecardSupportBoundary::default(),
+        summary: crate::credit::CreditScorecardSummary {
+            matching_receipts: 1,
+            returned_receipts: 1,
+            matching_decisions: 0,
+            returned_decisions: 0,
+            currencies: vec!["USD".to_string()],
+            mixed_currency_book: false,
+            confidence: crate::credit::CreditScorecardConfidence::High,
+            band: crate::credit::CreditScorecardBand::Prime,
+            overall_score: 0.95,
+            anomaly_count: 0,
+            probationary: false,
+        },
+        reputation: crate::credit::CreditScorecardReputationContext {
+            effective_score: 0.95,
+            probationary: false,
+            resolved_tier: None,
+            imported_signal_count: 0,
+            accepted_imported_signal_count: 0,
+        },
+        positions: exposure.body.positions.clone(),
+        probation: crate::credit::CreditScorecardProbationStatus {
+            probationary: false,
+            reasons: Vec::new(),
+            receipt_count: 1,
+            span_days: 1,
+            target_receipt_count: 1,
+            target_span_days: 1,
+        },
+        dimensions: Vec::new(),
+        anomalies: Vec::new(),
+    });
+
+    sign_export(crate::credit::CreditProviderRiskPackage {
+        schema: crate::credit::CREDIT_PROVIDER_RISK_PACKAGE_SCHEMA.to_string(),
+        generated_at: 3,
+        subject_key: "subject-1".to_string(),
+        filters: crate::credit::CreditProviderRiskPackageQuery {
+            agent_subject: Some("subject-1".to_string()),
+            ..crate::credit::CreditProviderRiskPackageQuery::default()
+        },
+        support_boundary: crate::credit::CreditProviderRiskPackageSupportBoundary::default(),
+        exposure,
+        scorecard,
+        facility_report: crate::credit::CreditFacilityReport {
+            schema: crate::credit::CREDIT_FACILITY_REPORT_SCHEMA.to_string(),
+            generated_at: 3,
+            filters: crate::credit::ExposureLedgerQuery {
+                agent_subject: Some("subject-1".to_string()),
+                ..crate::credit::ExposureLedgerQuery::default()
+            },
+            scorecard: crate::credit::CreditScorecardSummary {
+                matching_receipts: 1,
+                returned_receipts: 1,
+                matching_decisions: 0,
+                returned_decisions: 0,
+                currencies: vec!["USD".to_string()],
+                mixed_currency_book: false,
+                confidence: crate::credit::CreditScorecardConfidence::High,
+                band: crate::credit::CreditScorecardBand::Prime,
+                overall_score: 0.95,
+                anomaly_count: 0,
+                probationary: false,
+            },
+            disposition: crate::credit::CreditFacilityDisposition::Grant,
+            prerequisites: crate::credit::CreditFacilityPrerequisites {
+                minimum_runtime_assurance_tier:
+                    crate::capability::runtime_attestation::RuntimeAssuranceTier::Verified,
+                runtime_assurance_met: true,
+                certification_required: false,
+                certification_met: true,
+                manual_review_required: false,
+            },
+            support_boundary: crate::credit::CreditFacilitySupportBoundary::default(),
+            terms: Some(crate::credit::CreditFacilityTerms {
+                credit_limit: MonetaryAmount {
+                    units: 4_000,
                     currency: "USD".to_string(),
-                    governed_max_exposure_units: 4_000,
-                    reserved_units: 0,
-                    settled_units: 4_000,
-                    pending_units: 0,
-                    failed_units: 0,
-                    provisional_loss_units: 0,
-                    recovered_units: 0,
-                    quoted_premium_units: 0,
-                    active_quoted_premium_units: 0,
-                }],
-                receipts: Vec::new(),
-                decisions: Vec::new(),
+                },
+                utilization_ceiling_bps: 8_000,
+                reserve_ratio_bps: 1_500,
+                concentration_cap_bps: 3_000,
+                ttl_seconds: 86_400,
+                capital_source: crate::credit::CreditFacilityCapitalSource::OperatorInternal,
+            }),
+            findings: Vec::new(),
+        },
+        compliance_score: None,
+        latest_facility: Some(crate::credit::CreditProviderFacilitySnapshot {
+            facility_id: "cfd-1".to_string(),
+            issued_at: 3,
+            expires_at: 4,
+            disposition: crate::credit::CreditFacilityDisposition::Grant,
+            lifecycle_state: crate::credit::CreditFacilityLifecycleState::Active,
+            credit_limit: Some(MonetaryAmount {
+                units: 4_000,
+                currency: "USD".to_string(),
+            }),
+            supersedes_facility_id: None,
+            signer: child_authorities::public_key(facility_issuer).id(),
+        }),
+        runtime_assurance: Some(crate::credit::CreditRuntimeAssuranceState {
+            governed_receipts: 1,
+            runtime_assurance_receipts: 1,
+            highest_tier: Some(
+                crate::capability::runtime_attestation::RuntimeAssuranceTier::Verified,
+            ),
+            latest_schema: Some("chio.runtime-attestation.azure-maa.jwt.v1".to_string()),
+            latest_verifier_family: Some(crate::appraisal::AttestationVerifierFamily::AzureMaa),
+            latest_verifier: Some("verifier.chio".to_string()),
+            latest_evidence_sha256: Some("sha256-runtime".to_string()),
+            observed_verifier_families: vec![crate::appraisal::AttestationVerifierFamily::AzureMaa],
+            stale: false,
+        }),
+        certification: crate::credit::CreditCertificationState {
+            required: false,
+            state: None,
+            artifact_id: None,
+            checked_at: None,
+            published_at: None,
+        },
+        recent_loss_history: crate::credit::CreditRecentLossHistory {
+            summary: crate::credit::CreditRecentLossSummary {
+                matching_loss_events: 0,
+                returned_loss_events: 0,
+                failed_settlement_events: 0,
+                provisional_loss_events: 0,
+                recovered_events: 0,
             },
-            &keypair,
-        ),
-        "sign exposure",
-    );
-    let scorecard = require_ok(
-        crate::credit::SignedCreditScorecardReport::sign(
-            crate::credit::CreditScorecardReport {
-                schema: crate::credit::CREDIT_SCORECARD_SCHEMA.to_string(),
-                generated_at: 2,
-                filters: crate::credit::ExposureLedgerQuery {
-                    agent_subject: Some("subject-1".to_string()),
-                    ..crate::credit::ExposureLedgerQuery::default()
-                },
-                support_boundary: crate::credit::CreditScorecardSupportBoundary::default(),
-                summary: crate::credit::CreditScorecardSummary {
-                    matching_receipts: 1,
-                    returned_receipts: 1,
-                    matching_decisions: 0,
-                    returned_decisions: 0,
-                    currencies: vec!["USD".to_string()],
-                    mixed_currency_book: false,
-                    confidence: crate::credit::CreditScorecardConfidence::High,
-                    band: crate::credit::CreditScorecardBand::Prime,
-                    overall_score: 0.95,
-                    anomaly_count: 0,
-                    probationary: false,
-                },
-                reputation: crate::credit::CreditScorecardReputationContext {
-                    effective_score: 0.95,
-                    probationary: false,
-                    resolved_tier: None,
-                    imported_signal_count: 0,
-                    accepted_imported_signal_count: 0,
-                },
-                positions: exposure.body.positions.clone(),
-                probation: crate::credit::CreditScorecardProbationStatus {
-                    probationary: false,
-                    reasons: Vec::new(),
-                    receipt_count: 1,
-                    span_days: 1,
-                    target_receipt_count: 1,
-                    target_span_days: 1,
-                },
-                dimensions: Vec::new(),
-                anomalies: Vec::new(),
-            },
-            &keypair,
-        ),
-        "sign scorecard",
-    );
-
-    require_ok(
-        SignedCreditProviderRiskPackage::sign(
-            crate::credit::CreditProviderRiskPackage {
-                schema: crate::credit::CREDIT_PROVIDER_RISK_PACKAGE_SCHEMA.to_string(),
-                generated_at: 3,
-                subject_key: "subject-1".to_string(),
-                filters: crate::credit::CreditProviderRiskPackageQuery {
-                    agent_subject: Some("subject-1".to_string()),
-                    ..crate::credit::CreditProviderRiskPackageQuery::default()
-                },
-                support_boundary: crate::credit::CreditProviderRiskPackageSupportBoundary::default(
-                ),
-                exposure,
-                scorecard,
-                facility_report: crate::credit::CreditFacilityReport {
-                    schema: crate::credit::CREDIT_FACILITY_REPORT_SCHEMA.to_string(),
-                    generated_at: 3,
-                    filters: crate::credit::ExposureLedgerQuery {
-                        agent_subject: Some("subject-1".to_string()),
-                        ..crate::credit::ExposureLedgerQuery::default()
-                    },
-                    scorecard: crate::credit::CreditScorecardSummary {
-                        matching_receipts: 1,
-                        returned_receipts: 1,
-                        matching_decisions: 0,
-                        returned_decisions: 0,
-                        currencies: vec!["USD".to_string()],
-                        mixed_currency_book: false,
-                        confidence: crate::credit::CreditScorecardConfidence::High,
-                        band: crate::credit::CreditScorecardBand::Prime,
-                        overall_score: 0.95,
-                        anomaly_count: 0,
-                        probationary: false,
-                    },
-                    disposition: crate::credit::CreditFacilityDisposition::Grant,
-                    prerequisites: crate::credit::CreditFacilityPrerequisites {
-                        minimum_runtime_assurance_tier:
-                            crate::capability::runtime_attestation::RuntimeAssuranceTier::Verified,
-                        runtime_assurance_met: true,
-                        certification_required: false,
-                        certification_met: true,
-                        manual_review_required: false,
-                    },
-                    support_boundary: crate::credit::CreditFacilitySupportBoundary::default(),
-                    terms: Some(crate::credit::CreditFacilityTerms {
-                        credit_limit: MonetaryAmount {
-                            units: 4_000,
-                            currency: "USD".to_string(),
-                        },
-                        utilization_ceiling_bps: 8_000,
-                        reserve_ratio_bps: 1_500,
-                        concentration_cap_bps: 3_000,
-                        ttl_seconds: 86_400,
-                        capital_source:
-                            crate::credit::CreditFacilityCapitalSource::OperatorInternal,
-                    }),
-                    findings: Vec::new(),
-                },
-                compliance_score: None,
-                latest_facility: Some(crate::credit::CreditProviderFacilitySnapshot {
-                    facility_id: "cfd-1".to_string(),
-                    issued_at: 3,
-                    expires_at: 4,
-                    disposition: crate::credit::CreditFacilityDisposition::Grant,
-                    lifecycle_state: crate::credit::CreditFacilityLifecycleState::Active,
-                    credit_limit: Some(MonetaryAmount {
-                        units: 4_000,
-                        currency: "USD".to_string(),
-                    }),
-                    supersedes_facility_id: None,
-                    signer_key: keypair.public_key().to_hex(),
-                }),
-                runtime_assurance: Some(crate::credit::CreditRuntimeAssuranceState {
-                    governed_receipts: 1,
-                    runtime_assurance_receipts: 1,
-                    highest_tier: Some(
-                        crate::capability::runtime_attestation::RuntimeAssuranceTier::Verified,
-                    ),
-                    latest_schema: Some("chio.runtime-attestation.azure-maa.jwt.v1".to_string()),
-                    latest_verifier_family: Some(
-                        crate::appraisal::AttestationVerifierFamily::AzureMaa,
-                    ),
-                    latest_verifier: Some("verifier.chio".to_string()),
-                    latest_evidence_sha256: Some("sha256-runtime".to_string()),
-                    observed_verifier_families: vec![
-                        crate::appraisal::AttestationVerifierFamily::AzureMaa,
-                    ],
-                    stale: false,
-                }),
-                certification: crate::credit::CreditCertificationState {
-                    required: false,
-                    state: None,
-                    artifact_id: None,
-                    checked_at: None,
-                    published_at: None,
-                },
-                recent_loss_history: crate::credit::CreditRecentLossHistory {
-                    summary: crate::credit::CreditRecentLossSummary {
-                        matching_loss_events: 0,
-                        returned_loss_events: 0,
-                        failed_settlement_events: 0,
-                        provisional_loss_events: 0,
-                        recovered_events: 0,
-                    },
-                    entries: Vec::new(),
-                },
-                evidence_refs: Vec::new(),
-            },
-            &keypair,
-        ),
-        "sign risk package",
-    )
-}
-
-fn sign_export<T>(body: T) -> SignedExportEnvelope<T>
-where
-    T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
-{
-    let keypair = crate::crypto::Keypair::generate();
-    require_ok(SignedExportEnvelope::sign(body, &keypair), "sign export")
+            entries: Vec::new(),
+        },
+        evidence_refs: Vec::new(),
+    })
 }
 
 fn usd(units: u64) -> MonetaryAmount {
@@ -626,7 +602,7 @@ fn sample_credit_bond() -> crate::credit::SignedCreditBond {
     })
 }
 
-fn sample_credit_loss_lifecycle() -> crate::credit::SignedCreditLossLifecycle {
+pub(super) fn sample_credit_loss_lifecycle() -> crate::credit::SignedCreditLossLifecycle {
     sign_export(crate::credit::CreditLossLifecycleArtifact {
         schema: crate::credit::CREDIT_LOSS_LIFECYCLE_ARTIFACT_SCHEMA.to_string(),
         event_id: "loss-1".to_string(),
@@ -680,7 +656,6 @@ fn sample_credit_loss_lifecycle() -> crate::credit::SignedCreditLossLifecycle {
     })
 }
 
-#[derive(Clone)]
 struct MarketFixtures {
     quote_response: SignedLiabilityQuoteResponse,
     pricing_authority: SignedLiabilityPricingAuthority,
@@ -696,7 +671,12 @@ struct MarketFixtures {
     settlement_receipt: SignedLiabilityClaimSettlementReceipt,
 }
 
-fn sample_market_fixtures() -> MarketFixtures {
+fn sample_market_fixtures() -> &'static MarketFixtures {
+    static FIXTURES: OnceLock<MarketFixtures> = OnceLock::new();
+    FIXTURES.get_or_init(build_market_fixtures)
+}
+
+fn build_market_fixtures() -> MarketFixtures {
     let quote_request = sign_export(sample_quote_request_artifact());
     let quote_response = sign_export(sample_quote_response_artifact(quote_request.clone()));
     let capital_book = sample_capital_book();
@@ -823,7 +803,7 @@ fn sample_market_fixtures() -> MarketFixtures {
         counterparty_role: crate::credit::CapitalExecutionRole::AgentCounterparty,
         counterparty_id: "subject-1".to_string(),
         amount: Some(usd(6_000)),
-        authority_chain: Vec::new(),
+        authority_chain: authority_chain(1_700_010_840, 1_700_011_200),
         execution_window: crate::credit::CapitalExecutionWindow {
             not_before: 1_700_010_850,
             not_after: 1_700_011_200,
@@ -831,7 +811,7 @@ fn sample_market_fixtures() -> MarketFixtures {
         rail: crate::credit::CapitalExecutionRail {
             kind: crate::credit::CapitalExecutionRailKind::Api,
             rail_id: "rail-1".to_string(),
-            custody_provider_id: "custody-1".to_string(),
+            custody_provider_id: custodian_id(),
             source_account_ref: None,
             destination_account_ref: None,
             jurisdiction: Some("us-ny".to_string()),
@@ -867,10 +847,6 @@ fn sample_market_fixtures() -> MarketFixtures {
         },
         note: None,
     });
-    let facility_provider = crate::crypto::Keypair::generate();
-    let facility_provider_id = facility_provider.public_key().to_hex();
-    let custodian = crate::crypto::Keypair::generate();
-    let custodian_id = custodian.public_key().to_hex();
     let settlement_instruction = sign_export(LiabilityClaimSettlementInstructionArtifact {
         schema: LIABILITY_CLAIM_SETTLEMENT_INSTRUCTION_ARTIFACT_SCHEMA.to_string(),
         settlement_instruction_id: "csi-1".to_string(),
@@ -882,7 +858,7 @@ fn sample_market_fixtures() -> MarketFixtures {
         topology: LiabilityClaimSettlementRoleTopology {
             payer: LiabilityClaimSettlementRoleBinding {
                 role: crate::credit::CapitalExecutionRole::FacilityProvider,
-                party_id: facility_provider_id.clone(),
+                party_id: provider_id(),
                 jurisdiction: Some("us-ny".to_string()),
                 note: None,
             },
@@ -894,28 +870,7 @@ fn sample_market_fixtures() -> MarketFixtures {
             },
             beneficiary: None,
         },
-        authority_chain: vec![
-            require_ok(
-                crate::credit::CapitalExecutionAuthorityStep::signed(
-                    crate::credit::CapitalExecutionRole::FacilityProvider,
-                    &facility_provider,
-                    1_700_011_050,
-                    1_700_011_600,
-                    None,
-                ),
-                "facility-provider authority proof",
-            ),
-            require_ok(
-                crate::credit::CapitalExecutionAuthorityStep::signed(
-                    crate::credit::CapitalExecutionRole::Custodian,
-                    &custodian,
-                    1_700_011_050,
-                    1_700_011_600,
-                    None,
-                ),
-                "custodian authority proof",
-            ),
-        ],
+        authority_chain: authority_chain(1_700_011_050, 1_700_011_600),
         execution_window: crate::credit::CapitalExecutionWindow {
             not_before: 1_700_011_100,
             not_after: 1_700_011_500,
@@ -923,7 +878,7 @@ fn sample_market_fixtures() -> MarketFixtures {
         rail: crate::credit::CapitalExecutionRail {
             kind: crate::credit::CapitalExecutionRailKind::Ach,
             rail_id: "ach-1".to_string(),
-            custody_provider_id: custodian_id,
+            custody_provider_id: custodian_id(),
             source_account_ref: None,
             destination_account_ref: None,
             jurisdiction: Some("us-ny".to_string()),
@@ -943,7 +898,7 @@ fn sample_market_fixtures() -> MarketFixtures {
             external_reference_id: "settle-exec-1".to_string(),
             amount: usd(5_000),
         },
-        observed_payer_id: facility_provider_id,
+        observed_payer_id: provider_id(),
         observed_payee_id: "subject-1".to_string(),
         note: None,
     });
@@ -1028,7 +983,7 @@ fn liability_quote_request_rejects_currency_mismatch() {
         notes: None,
     };
 
-    let error = require_err(request.validate(), "currency mismatch rejected");
+    let error = require_err(request.validate(role_keys()), "currency mismatch rejected");
     assert!(error
         .detail()
         .contains("currency must match provider policy currency"));
@@ -1107,7 +1062,7 @@ fn liability_pricing_authority_envelope_requires_regulated_role() {
 #[test]
 fn liability_quote_response_validates_quoted_terms_path() {
     let fixtures = sample_market_fixtures();
-    assert!(fixtures.quote_response.body.validate().is_ok());
+    assert!(fixtures.quote_response.body.validate(role_keys()).is_ok());
 }
 
 #[test]
@@ -1115,19 +1070,28 @@ fn liability_quote_response_rejects_wrong_schema_and_empty_id() {
     let fixtures = sample_market_fixtures();
     let mut response = fixtures.quote_response.body.clone();
     response.schema = "chio.market.quote-response.v0".to_string();
-    let error = require_err(response.validate(), "wrong quote response schema rejected");
+    let error = require_err(
+        response.validate(role_keys()),
+        "wrong quote response schema rejected",
+    );
     assert!(error
         .detail()
         .contains("unsupported liability quote response schema"));
 
     let mut response = fixtures.quote_response.body.clone();
     response.quote_response_id = " ".to_string();
-    let error = require_err(response.validate(), "empty quote response id rejected");
+    let error = require_err(
+        response.validate(role_keys()),
+        "empty quote response id rejected",
+    );
     assert!(error.detail().contains("quote_response_id"));
 
     let mut response = fixtures.quote_response.body.clone();
     response.quote_response_id = " quote-1 ".to_string();
-    let error = require_err(response.validate(), "padded quote response id rejected");
+    let error = require_err(
+        response.validate(role_keys()),
+        "padded quote response id rejected",
+    );
     assert!(error.detail().contains("quote_response_id"));
 }
 
@@ -1138,7 +1102,7 @@ fn liability_quote_response_rejects_control_character_id() {
     response.quote_response_id = "quote-1\nquote-2".to_string();
 
     let error = require_err(
-        response.validate(),
+        response.validate(role_keys()),
         "control-character quote response id rejected",
     );
 
@@ -1154,7 +1118,10 @@ fn liability_quote_response_declined_requires_reason() {
     response.quoted_terms = None;
     response.decline_reason = Some("   ".to_string());
 
-    let error = require_err(response.validate(), "declined response requires reason");
+    let error = require_err(
+        response.validate(role_keys()),
+        "declined response requires reason",
+    );
     assert!(error
         .detail()
         .contains("declined quote responses require decline_reason"));
@@ -1163,7 +1130,11 @@ fn liability_quote_response_declined_requires_reason() {
 #[test]
 fn liability_pricing_authority_validates_happy_path() {
     let fixtures = sample_market_fixtures();
-    assert!(fixtures.pricing_authority.body.validate().is_ok());
+    assert!(fixtures
+        .pricing_authority
+        .body
+        .validate(role_keys())
+        .is_ok());
 }
 
 #[test]
@@ -1175,7 +1146,10 @@ fn liability_pricing_authority_rejects_auto_bind_without_claim_support() {
     authority.quote_request = sign_export(quote_request);
     authority.provider_policy = authority.quote_request.body.provider_policy.clone();
 
-    let error = require_err(authority.validate(), "auto-bind requires claim support");
+    let error = require_err(
+        authority.validate(role_keys()),
+        "auto-bind requires claim support",
+    );
     assert!(error.detail().contains("cannot enable auto_bind"));
 }
 
@@ -1190,7 +1164,7 @@ fn liability_placement_rejects_expired_quote() {
     .expires_at;
     placement.issued_at = expires_at;
 
-    let error = require_err(placement.validate(), "expired quote rejected");
+    let error = require_err(placement.validate(role_keys()), "expired quote rejected");
     assert!(error
         .detail()
         .contains("cannot be issued after the quote expires"));
@@ -1208,45 +1182,41 @@ fn liability_bound_coverage_rejects_provider_without_bound_coverage() {
     placement.quote_response = sign_export(quote_response);
     coverage.placement = sign_export(placement);
 
-    let error = require_err(coverage.validate(), "provider must support bound coverage");
+    let error = require_err(
+        coverage.validate(role_keys()),
+        "provider must support bound coverage",
+    );
     assert!(error.detail().contains("does not support bound coverage"));
+}
+
+fn sample_auto_bind_decision() -> LiabilityAutoBindDecisionArtifact {
+    let fixtures = sample_market_fixtures();
+    LiabilityAutoBindDecisionArtifact {
+        schema: LIABILITY_AUTO_BIND_DECISION_ARTIFACT_SCHEMA.to_string(),
+        decision_id: "abd-1".to_string(),
+        issued_at: 1_700_000_180,
+        authority: fixtures.pricing_authority.clone(),
+        quote_response: fixtures.quote_response.clone(),
+        disposition: LiabilityAutoBindDisposition::AutoBound,
+        findings: Vec::new(),
+        placement: Some(fixtures.placement.clone()),
+        bound_coverage: Some(fixtures.bound_coverage.clone()),
+    }
 }
 
 #[test]
 fn liability_auto_bind_decision_validates_auto_bound_flow() {
-    let fixtures = sample_market_fixtures();
-    let decision = LiabilityAutoBindDecisionArtifact {
-        schema: LIABILITY_AUTO_BIND_DECISION_ARTIFACT_SCHEMA.to_string(),
-        decision_id: "abd-1".to_string(),
-        issued_at: 1_700_000_180,
-        authority: fixtures.pricing_authority,
-        quote_response: fixtures.quote_response,
-        disposition: LiabilityAutoBindDisposition::AutoBound,
-        findings: Vec::new(),
-        placement: Some(fixtures.placement),
-        bound_coverage: Some(fixtures.bound_coverage),
-    };
-
-    assert!(decision.validate().is_ok());
+    let decision = sample_auto_bind_decision();
+    assert!(decision.validate(role_keys()).is_ok());
 }
 
 #[test]
 fn liability_auto_bind_decision_rejects_manual_review_with_embedded_artifacts() {
-    let fixtures = sample_market_fixtures();
-    let decision = LiabilityAutoBindDecisionArtifact {
-        schema: LIABILITY_AUTO_BIND_DECISION_ARTIFACT_SCHEMA.to_string(),
-        decision_id: "abd-1".to_string(),
-        issued_at: 1_700_000_180,
-        authority: fixtures.pricing_authority,
-        quote_response: fixtures.quote_response,
-        disposition: LiabilityAutoBindDisposition::ManualReview,
-        findings: Vec::new(),
-        placement: Some(fixtures.placement),
-        bound_coverage: Some(fixtures.bound_coverage),
-    };
+    let mut decision = sample_auto_bind_decision();
+    decision.disposition = LiabilityAutoBindDisposition::ManualReview;
 
     let error = require_err(
-        decision.validate(),
+        decision.validate(role_keys()),
         "manual review cannot embed issued artifacts",
     );
     assert!(error
@@ -1260,7 +1230,10 @@ fn liability_claim_package_rejects_duplicate_receipts() {
     let mut claim = fixtures.claim_package.body.clone();
     claim.receipt_ids = vec!["rcpt-1".to_string(), "rcpt-1".to_string()];
 
-    let error = require_err(claim.validate(), "duplicate receipt ids rejected");
+    let error = require_err(
+        claim.validate(role_keys()),
+        "duplicate receipt ids rejected",
+    );
     assert!(error.detail().contains("receipt references must be unique"));
 }
 
@@ -1270,7 +1243,7 @@ fn liability_claim_package_rejects_tampered_bound_coverage_signature() {
     let mut claim = fixtures.claim_package.body.clone();
     claim.bound_coverage.body.policy_number = "POL-forged".to_string();
 
-    let error = require_err(claim.validate(), "tampered coverage rejected");
+    let error = require_err(claim.validate(role_keys()), "tampered coverage rejected");
     assert!(error
         .detail()
         .contains("bound_coverage signature verification failed"));
@@ -1284,7 +1257,10 @@ fn liability_claim_response_rejects_denied_without_reason() {
     response.covered_amount = None;
     response.denial_reason = None;
 
-    let error = require_err(response.validate(), "denied responses require reason");
+    let error = require_err(
+        response.validate(role_keys()),
+        "denied responses require reason",
+    );
     assert!(error
         .detail()
         .contains("denied claim responses require denial_reason"));
@@ -1296,7 +1272,7 @@ fn liability_claim_response_rejects_tampered_nested_claim_signature() {
     let mut response = fixtures.claim_response.body.clone();
     response.claim.body.claim_amount = usd(1);
 
-    let error = require_err(response.validate(), "tampered claim rejected");
+    let error = require_err(response.validate(role_keys()), "tampered claim rejected");
     assert!(error
         .detail()
         .contains("claim response claim signature verification failed"));
@@ -1311,7 +1287,7 @@ fn liability_claim_dispute_rejects_fully_accepted_response() {
     dispute.provider_response = sign_export(provider_response);
 
     let error = require_err(
-        dispute.validate(),
+        dispute.validate(role_keys()),
         "fully accepted response cannot be disputed",
     );
     assert!(error.detail().contains("denied or partially accepted"));
@@ -1334,7 +1310,7 @@ fn liability_claim_adjudication_rejects_partial_settlement_at_full_amount() {
     );
 
     let error = require_err(
-        adjudication.validate(),
+        adjudication.validate(role_keys()),
         "partial settlement must be less than full claim",
     );
     assert!(error.detail().contains("must be less than claim_amount"));
@@ -1363,7 +1339,11 @@ fn liability_claim_workflow_query_normalizes_and_clamps_fields() {
 #[test]
 fn liability_claim_payout_instruction_validates_transfer_flow() {
     let fixtures = sample_market_fixtures();
-    assert!(fixtures.payout_instruction.body.validate().is_ok());
+    assert!(fixtures
+        .payout_instruction
+        .body
+        .validate(role_keys())
+        .is_ok());
 }
 
 #[test]
@@ -1380,7 +1360,7 @@ fn liability_claim_payout_instruction_rejects_observed_capital_instruction() {
     payout.capital_instruction = sign_export(capital_instruction);
 
     let error = require_err(
-        payout.validate(),
+        payout.validate(role_keys()),
         "observed capital instruction should be rejected",
     );
     assert!(error
@@ -1395,7 +1375,7 @@ fn liability_claim_payout_receipt_rejects_matched_amount_mismatch() {
     receipt.observed_execution.amount = usd(5_500);
 
     let error = require_err(
-        receipt.validate(),
+        receipt.validate(role_keys()),
         "matched payouts require identical amount",
     );
     assert!(error
@@ -1409,7 +1389,10 @@ fn liability_claim_payout_receipt_rejects_tampered_nested_instruction_signature(
     let mut receipt = fixtures.payout_receipt.body.clone();
     receipt.payout_instruction.body.payout_amount = usd(1);
 
-    let error = require_err(receipt.validate(), "tampered payout instruction rejected");
+    let error = require_err(
+        receipt.validate(role_keys()),
+        "tampered payout instruction rejected",
+    );
     assert!(error
         .detail()
         .contains("payout_instruction signature verification failed"));
@@ -1418,7 +1401,11 @@ fn liability_claim_payout_receipt_rejects_tampered_nested_instruction_signature(
 #[test]
 fn liability_claim_settlement_instruction_validates_topology_and_authority_chain() {
     let fixtures = sample_market_fixtures();
-    assert!(fixtures.settlement_instruction.body.validate().is_ok());
+    assert!(fixtures
+        .settlement_instruction
+        .body
+        .validate(role_keys())
+        .is_ok());
 }
 
 #[test]
@@ -1429,34 +1416,24 @@ fn liability_claim_settlement_instruction_rejects_missing_custodian_approval() {
         .authority_chain
         .retain(|step| step.role != crate::credit::CapitalExecutionRole::Custodian);
 
-    let error = require_err(instruction.validate(), "custodian approval required");
+    let error = require_err(
+        instruction.validate(role_keys()),
+        "custodian approval required",
+    );
     assert!(error
         .detail()
         .contains("missing the custody-provider execution step"));
-}
-
-fn settlement_chain_authority(
-    instruction: &LiabilityClaimSettlementInstructionArtifact,
-) -> crate::credit::TrustedCapitalAuthority {
-    require_ok(
-        crate::credit::TrustedCapitalAuthority::new(
-            instruction
-                .authority_chain
-                .iter()
-                .map(|step| step.authority_proof.signer_key.clone())
-                .collect(),
-        ),
-        "settlement chain authority",
-    )
 }
 
 #[test]
 fn liability_claim_settlement_instruction_accepts_pinned_capital_authority() {
     let fixtures = sample_market_fixtures();
     let instruction = &fixtures.settlement_instruction.body;
-    let trust = settlement_chain_authority(instruction);
+    let trust = capital_authority();
 
-    assert!(instruction.validate_with_capital_authority(&trust).is_ok());
+    assert!(instruction
+        .validate_with_capital_authority(&trust, role_keys())
+        .is_ok());
 }
 
 #[test]
@@ -1471,7 +1448,7 @@ fn liability_claim_settlement_instruction_rejects_foreign_capital_authority() {
     );
 
     let error = require_err(
-        instruction.validate_with_capital_authority(&trust),
+        instruction.validate_with_capital_authority(&trust, role_keys()),
         "foreign capital authority must reject",
     );
     assert_eq!(error.code(), crate::MarketErrorCode::AuthorityUntrusted);
@@ -1481,11 +1458,11 @@ fn liability_claim_settlement_instruction_rejects_foreign_capital_authority() {
 fn liability_claim_settlement_instruction_rejects_self_asserted_authority_role() {
     let fixtures = sample_market_fixtures();
     let mut instruction = fixtures.settlement_instruction.body.clone();
-    let trust = settlement_chain_authority(&instruction);
+    let trust = capital_authority();
     instruction.authority_chain[0].principal_id = "facility-provider-self-asserted".to_string();
 
     let error = require_err(
-        instruction.validate_with_capital_authority(&trust),
+        instruction.validate_with_capital_authority(&trust, role_keys()),
         "self-asserted settlement authority",
     );
     assert_eq!(error.code(), crate::MarketErrorCode::SignatureInvalid);
@@ -1500,877 +1477,10 @@ fn liability_claim_settlement_receipt_rejects_counterparty_match_in_mismatch_sta
         LiabilityClaimSettlementReconciliationState::CounterpartyMismatch;
 
     let error = require_err(
-        receipt.validate(),
+        receipt.validate(role_keys()),
         "counterparty mismatch requires differing counterparties",
     );
     assert!(error
         .detail()
         .contains("require at least one observed counterparty to differ"));
 }
-
-struct ParametricTestFixture {
-    bound_coverage: SignedLiabilityBoundCoverage,
-    policy_signer: crate::crypto::Keypair,
-    policy_signer_key: crate::crypto::PublicKey,
-    payout_rail: ParametricPayoutRail,
-    evaluator_authority: EvaluatorAuthorityRef,
-    pre_action_authority_digest: String,
-    policy: ParametricPolicy,
-}
-
-impl ParametricTestFixture {
-    fn context(&self) -> ParametricPolicyVerificationContext<'_> {
-        ParametricPolicyVerificationContext {
-            bound_coverage: &self.bound_coverage,
-            coverage_authority_id: "carrier-alpha",
-            coverage_authority_key: &self.bound_coverage.signer_key,
-            policy_signer_key: &self.policy_signer_key,
-            payer_id: "operator-treasury-1",
-            beneficiary_id: "subject-1",
-            funding_facility_id: "cfd-1",
-            pre_action_authority_digest: &self.pre_action_authority_digest,
-            payout_rail: &self.payout_rail,
-            evaluator_authority: &self.evaluator_authority,
-        }
-    }
-
-    fn signed_policy(&self) -> SignedParametricPolicy {
-        require_ok(
-            SignedParametricPolicy::sign(self.policy.clone(), &self.policy_signer),
-            "sign parametric policy",
-        )
-    }
-}
-
-fn digest<T: serde::Serialize>(value: &T) -> String {
-    let bytes = require_ok(
-        crate::crypto::canonical_json_bytes(value),
-        "canonicalize digest input",
-    );
-    crate::crypto::sha256_hex(&bytes)
-}
-
-fn validate_parametric_schema(name: &str, value: &impl serde::Serialize) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../spec/schemas/chio-parametric/v1")
-        .join(name);
-    let schema = require_ok(chio_spec_validate::load_json(&path), "load schema");
-    let instance = require_ok(serde_json::to_value(value), "serialize schema instance");
-    require_ok(
-        chio_spec_validate::validate_value(
-            &path,
-            &schema,
-            &std::path::PathBuf::from("<parametric-artifact>"),
-            &instance,
-        ),
-        "validate schema instance",
-    );
-}
-
-fn assert_parametric_schema_rejects(name: &str, value: &serde_json::Value) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../spec/schemas/chio-parametric/v1")
-        .join(name);
-    let schema = require_ok(chio_spec_validate::load_json(&path), "load schema");
-    assert!(
-        chio_spec_validate::validate_value(
-            &path,
-            &schema,
-            &std::path::PathBuf::from("<parametric-artifact>"),
-            value,
-        )
-        .is_err(),
-        "schema unexpectedly accepted malformed parametric artifact"
-    );
-}
-
-fn sample_parametric_fixture() -> ParametricTestFixture {
-    let bound_coverage = sample_market_fixtures().bound_coverage;
-    let policy_signer = crate::crypto::Keypair::from_seed(&[42; 32]);
-    let policy_signer_key = policy_signer.public_key();
-    let payout_rail = ParametricPayoutRail {
-        kind: crate::credit::CapitalExecutionRailKind::Web3,
-        rail_id: "web3-primary".to_string(),
-        destination_account_digest: "22".repeat(32),
-    };
-    let evaluator_authority = EvaluatorAuthorityRef {
-        authority_id: "evaluator-1".to_string(),
-        key_id: "evaluator-key-1".to_string(),
-        key_epoch: 3,
-    };
-    let pre_action_authority_digest = "33".repeat(32);
-    let policy = ParametricPolicy {
-        schema: PARAMETRIC_POLICY_SCHEMA.to_string(),
-        issued_at: bound_coverage.body.bound_at + 1,
-        subject_key: "subject-1".to_string(),
-        bound_coverage_body_digest: digest(&bound_coverage.body),
-        bound_coverage_envelope_digest: digest(&bound_coverage),
-        coverage_authority_id: "carrier-alpha".to_string(),
-        payer_id: "operator-treasury-1".to_string(),
-        beneficiary_id: "subject-1".to_string(),
-        funding_facility_id: "cfd-1".to_string(),
-        pre_action_authority_digest: pre_action_authority_digest.clone(),
-        coverage_amount: bound_coverage.body.coverage_amount.clone(),
-        effective_from: bound_coverage.body.effective_from,
-        effective_until: bound_coverage.body.effective_until,
-        window_anchor: bound_coverage.body.effective_from,
-        window_seconds: 1_000,
-        max_checkpoint_lag_seconds: 120,
-        predicate: TriggerPredicate::GuardDenialRate {
-            min_events: 2,
-            threshold_bps: 5_000,
-        },
-        payout_schedule: PayoutSchedule::Fixed { amount: usd(1_000) },
-        payout_mode: ParametricPayoutMode::Automatic,
-        payout_rail: payout_rail.clone(),
-        evaluator_authority: evaluator_authority.clone(),
-    };
-    ParametricTestFixture {
-        bound_coverage,
-        policy_signer,
-        policy_signer_key,
-        payout_rail,
-        evaluator_authority,
-        pre_action_authority_digest,
-        policy,
-    }
-}
-
-struct ParametricEvidenceFixture {
-    registry: TrustedEvidenceSourceRegistry,
-    proof: EvidenceCorpusProofV1,
-}
-
-fn sample_evidence_fixture(
-    window: &ParametricTriggerWindow,
-    anchor_epoch: u64,
-    signer_key_epoch: u64,
-    signer: &crate::crypto::Keypair,
-    selected_digest_byte: &str,
-) -> ParametricEvidenceFixture {
-    let members = [
-        EvidenceIndexMemberV1 {
-            sequence: 9,
-            subject_key: "subject-1".to_string(),
-            observed_at: window.start_at - 1,
-            artifact_digest: "39".repeat(32),
-            observation: EvidenceObservationV1::GuardDecision { denied: false },
-        },
-        EvidenceIndexMemberV1 {
-            sequence: 10,
-            subject_key: "subject-1".to_string(),
-            observed_at: window.start_at + 10,
-            artifact_digest: selected_digest_byte.repeat(32),
-            observation: EvidenceObservationV1::GuardDecision { denied: true },
-        },
-        EvidenceIndexMemberV1 {
-            sequence: 11,
-            subject_key: "subject-1".to_string(),
-            observed_at: window.start_at + 20,
-            artifact_digest: "41".repeat(32),
-            observation: EvidenceObservationV1::GuardDecision { denied: false },
-        },
-        EvidenceIndexMemberV1 {
-            sequence: 12,
-            subject_key: "subject-1".to_string(),
-            observed_at: window.end_at,
-            artifact_digest: "42".repeat(32),
-            observation: EvidenceObservationV1::GuardDecision { denied: false },
-        },
-    ];
-    evidence_fixture_from_members(
-        &members,
-        1..3,
-        12,
-        window,
-        anchor_epoch,
-        signer_key_epoch,
-        signer,
-    )
-}
-
-fn evidence_fixture_from_members(
-    members: &[EvidenceIndexMemberV1],
-    selected: std::ops::Range<usize>,
-    source_prefix_cutoff: u64,
-    window: &ParametricTriggerWindow,
-    anchor_epoch: u64,
-    signer_key_epoch: u64,
-    signer: &crate::crypto::Keypair,
-) -> ParametricEvidenceFixture {
-    let leaves = members
-        .iter()
-        .map(|member| {
-            require_ok(
-                crate::crypto::canonical_json_bytes(member),
-                "canonicalize evidence member",
-            )
-        })
-        .collect::<Vec<_>>();
-    let tree = require_ok(
-        chio_core_types::MerkleTree::from_leaves(&leaves),
-        "build evidence tree",
-    );
-    let proven = |index: usize| {
-        let proof = require_ok(tree.inclusion_proof(index), "build evidence proof");
-        ProvenEvidenceMemberV1 {
-            member: members[index].clone(),
-            proof: EvidenceMerkleProofV1 {
-                tree_size: u64::try_from(proof.tree_size)
-                    .unwrap_or_else(|error| panic!("convert tree size: {error:?}")),
-                leaf_index: u64::try_from(proof.leaf_index)
-                    .unwrap_or_else(|error| panic!("convert leaf index: {error:?}")),
-                audit_path: proof.audit_path.iter().map(|hash| hash.to_hex()).collect(),
-            },
-        }
-    };
-    let checkpoint = EvidenceSourceCheckpointV1 {
-        schema: EVIDENCE_SOURCE_CHECKPOINT_SCHEMA.to_string(),
-        signature_domain: EVIDENCE_SOURCE_CHECKPOINT_DOMAIN.to_string(),
-        source_kind: EvidenceSourceKind::ReceiptStore,
-        source_id: "kernel-receipts".to_string(),
-        index_namespace: "subject-time-sequence-v1".to_string(),
-        anchor_epoch,
-        signer_key_epoch,
-        checkpoint_id: format!("checkpoint-{anchor_epoch}-{signer_key_epoch}"),
-        checkpoint_at: window.end_at + 10,
-        source_prefix_cutoff,
-        query_tree_size: u64::try_from(tree.leaf_count())
-            .unwrap_or_else(|error| panic!("convert leaf count: {error:?}")),
-        query_index_root: tree.root().to_hex(),
-    };
-    let signed_checkpoint = require_ok(
-        SignedEvidenceSourceCheckpointV1::sign(checkpoint, signer),
-        "sign evidence checkpoint",
-    );
-    let predecessor = selected.start.checked_sub(1).map(&proven);
-    let successor = (selected.end < members.len()).then(|| proven(selected.end));
-    let selected_members = (selected.start..selected.end).map(&proven).collect();
-    let range = require_ok(
-        EvidenceSourceRangeProofV1::new(
-            signed_checkpoint,
-            selected_members,
-            predecessor,
-            successor,
-        ),
-        "build evidence range",
-    );
-    let trusted = require_ok(
-        TrustedEvidenceSource::new(
-            EvidenceSourceKind::ReceiptStore,
-            "kernel-receipts".to_string(),
-            "subject-time-sequence-v1".to_string(),
-            anchor_epoch,
-            signer_key_epoch,
-            EVIDENCE_SOURCE_CHECKPOINT_DOMAIN.to_string(),
-            signer.public_key(),
-        ),
-        "build trusted evidence source",
-    );
-    ParametricEvidenceFixture {
-        registry: require_ok(
-            TrustedEvidenceSourceRegistry::new(vec![trusted]),
-            "build evidence registry",
-        ),
-        proof: EvidenceCorpusProofV1 {
-            ranges: vec![range],
-        },
-    }
-}
-
-fn verify_sample_corpus(
-    policy: &VerifiedParametricPolicy,
-    window: &ParametricTriggerWindow,
-    evidence: &ParametricEvidenceFixture,
-) -> VerifiedEvidenceCorpusV1 {
-    require_ok(
-        policy.verify_evidence_corpus(window.clone(), evidence.proof.clone(), &evidence.registry),
-        "verify evidence corpus",
-    )
-}
-
-fn resign_evidence_checkpoint(proof: &mut EvidenceCorpusProofV1, signer: &crate::crypto::Keypair) {
-    let body = proof.ranges[0].checkpoint.body.clone();
-    proof.ranges[0].checkpoint = require_ok(
-        SignedEvidenceSourceCheckpointV1::sign(body, signer),
-        "resign evidence checkpoint",
-    );
-}
-
-fn evidence_verification_error(
-    policy: &VerifiedParametricPolicy,
-    window: &ParametricTriggerWindow,
-    proof: EvidenceCorpusProofV1,
-    registry: &TrustedEvidenceSourceRegistry,
-) -> ParametricContractError {
-    require_err(
-        policy.verify_evidence_corpus(window.clone(), proof, registry),
-        "reject evidence corpus",
-    )
-}
-
-#[test]
-fn parametric_policy_verification_binds_coverage_authority_and_beneficiary() {
-    let fixture = sample_parametric_fixture();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify parametric policy",
-    );
-    assert_eq!(verified.body(), &fixture.policy);
-
-    let mut wrong_beneficiary = fixture.policy.clone();
-    wrong_beneficiary.beneficiary_id = "attacker".to_string();
-    let signed = require_ok(
-        SignedParametricPolicy::sign(wrong_beneficiary, &fixture.policy_signer),
-        "sign beneficiary mutation",
-    );
-    assert_eq!(
-        require_err(
-            VerifiedParametricPolicy::verify(signed, &fixture.context()),
-            "beneficiary substitution",
-        ),
-        ParametricContractError::BindingMismatch("beneficiary_id")
-    );
-
-    let mut colluding_policy = fixture.policy.clone();
-    colluding_policy.beneficiary_id = "attacker".to_string();
-    let signed = require_ok(
-        SignedParametricPolicy::sign(colluding_policy, &fixture.policy_signer),
-        "sign colluding beneficiary mutation",
-    );
-    let mut colluding_context = fixture.context();
-    colluding_context.beneficiary_id = "attacker";
-    assert_eq!(
-        require_err(
-            VerifiedParametricPolicy::verify(signed, &colluding_context),
-            "coverage-bound beneficiary substitution",
-        ),
-        ParametricContractError::BindingMismatch("beneficiary_id")
-    );
-
-    let mut retroactive = fixture.policy.clone();
-    retroactive.issued_at = retroactive.effective_from + 1;
-    let signed = require_ok(
-        SignedParametricPolicy::sign(retroactive, &fixture.policy_signer),
-        "sign retroactive policy",
-    );
-    assert_eq!(
-        require_err(
-            VerifiedParametricPolicy::verify(signed, &fixture.context()),
-            "retroactive policy",
-        ),
-        ParametricContractError::BindingMismatch("issued_at")
-    );
-
-    let rogue_authority = crate::crypto::Keypair::from_seed(&[41; 32]).public_key();
-    let mut context = fixture.context();
-    context.coverage_authority_key = &rogue_authority;
-    assert_eq!(
-        require_err(
-            VerifiedParametricPolicy::verify(fixture.signed_policy(), &context),
-            "coverage authority substitution",
-        ),
-        ParametricContractError::UntrustedCoverageAuthority
-    );
-}
-
-#[test]
-fn parametric_artifacts_match_their_committed_schemas() {
-    let fixture = sample_parametric_fixture();
-    let signed = fixture.signed_policy();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(signed.clone(), &fixture.context()),
-        "verify parametric policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive policy window",
-    );
-    let signer = crate::crypto::Keypair::from_seed(&[51; 32]);
-    let evidence = sample_evidence_fixture(&window, 1, 1, &signer, "40");
-    let corpus = verify_sample_corpus(&verified, &window, &evidence);
-    let identity = require_ok(verified.claim_identity(&corpus), "derive claim identity");
-
-    validate_parametric_schema("policy.schema.json", &signed);
-    validate_parametric_schema("evidence-corpus-manifest.schema.json", corpus.manifest());
-    validate_parametric_schema("trigger-instance-key.schema.json", &identity.key);
-}
-
-#[test]
-fn parametric_policy_schema_rejects_missing_payout_mode() {
-    let fixture = sample_parametric_fixture();
-    let mut value = require_ok(
-        serde_json::to_value(fixture.signed_policy()),
-        "serialize parametric policy",
-    );
-    let body = require_some(
-        value
-            .get_mut("body")
-            .and_then(serde_json::Value::as_object_mut),
-        "parametric policy body",
-    );
-    assert!(body.remove("payoutMode").is_some());
-
-    assert_parametric_schema_rejects("policy.schema.json", &value);
-}
-
-#[test]
-fn parametric_policy_schema_rejects_unknown_payout_mode() {
-    let fixture = sample_parametric_fixture();
-    let mut value = require_ok(
-        serde_json::to_value(fixture.signed_policy()),
-        "serialize parametric policy",
-    );
-    let body = require_some(
-        value
-            .get_mut("body")
-            .and_then(serde_json::Value::as_object_mut),
-        "parametric policy body",
-    );
-    assert!(body
-        .insert(
-            "payoutMode".to_string(),
-            serde_json::json!({ "kind": "deferred" }),
-        )
-        .is_some());
-
-    assert_parametric_schema_rejects("policy.schema.json", &value);
-}
-
-#[test]
-fn parametric_claim_identity_survives_checkpoint_and_signer_rotation_within_anchor_epoch() {
-    let fixture = sample_parametric_fixture();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify parametric policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive policy window",
-    );
-    let first_signer = crate::crypto::Keypair::from_seed(&[51; 32]);
-    let rotated_signer = crate::crypto::Keypair::from_seed(&[52; 32]);
-    let first_evidence = sample_evidence_fixture(&window, 1, 7, &first_signer, "40");
-    let rotated_evidence = sample_evidence_fixture(&window, 1, 8, &rotated_signer, "40");
-    let first = verify_sample_corpus(&verified, &window, &first_evidence);
-    let rotated = verify_sample_corpus(&verified, &window, &rotated_evidence);
-
-    let first_identity = require_ok(
-        verified.claim_identity(&first),
-        "derive first claim identity",
-    );
-    let rotated_identity = require_ok(
-        verified.claim_identity(&rotated),
-        "derive rotated claim identity",
-    );
-    assert_eq!(first_identity, rotated_identity);
-
-    let mut advanced_evidence = first_evidence;
-    advanced_evidence.proof.ranges[0]
-        .checkpoint
-        .body
-        .source_prefix_cutoff += 1;
-    advanced_evidence.proof.ranges[0]
-        .checkpoint
-        .body
-        .checkpoint_id = "checkpoint-after-unrelated-append".to_string();
-    resign_evidence_checkpoint(&mut advanced_evidence.proof, &first_signer);
-    let advanced = verify_sample_corpus(&verified, &window, &advanced_evidence);
-    let advanced_identity = require_ok(
-        verified.claim_identity(&advanced),
-        "derive append-only checkpoint identity",
-    );
-    assert_eq!(first_identity, advanced_identity);
-
-    let changed_evidence = sample_evidence_fixture(&window, 1, 8, &rotated_signer, "bb");
-    let changed_member = verify_sample_corpus(&verified, &window, &changed_evidence);
-    let changed_identity = require_ok(
-        verified.claim_identity(&changed_member),
-        "derive changed evidence identity",
-    );
-    assert_ne!(changed_identity.claim_id, first_identity.claim_id);
-}
-
-#[test]
-fn parametric_claim_identity_survives_checkpoint_anchor_rotation() {
-    let fixture = sample_parametric_fixture();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify parametric policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive policy window",
-    );
-    let signer = crate::crypto::Keypair::from_seed(&[51; 32]);
-    let first_evidence = sample_evidence_fixture(&window, 1, 7, &signer, "40");
-    let rotated_evidence = sample_evidence_fixture(&window, 2, 7, &signer, "40");
-    let first = verify_sample_corpus(&verified, &window, &first_evidence);
-    let rotated = verify_sample_corpus(&verified, &window, &rotated_evidence);
-
-    let first_identity = require_ok(
-        verified.claim_identity(&first),
-        "derive first claim identity",
-    );
-    let rotated_identity = require_ok(
-        verified.claim_identity(&rotated),
-        "derive anchor-rotated claim identity",
-    );
-    assert_eq!(first_identity.claim_id, rotated_identity.claim_id);
-    assert_eq!(
-        first_identity.trigger_instance_id,
-        rotated_identity.trigger_instance_id
-    );
-}
-
-#[test]
-fn parametric_trigger_identity_covers_every_semantic_dimension() {
-    let fixture = sample_parametric_fixture();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify parametric policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive policy window",
-    );
-    let signer = crate::crypto::Keypair::from_seed(&[51; 32]);
-    let evidence = sample_evidence_fixture(&window, 1, 1, &signer, "40");
-    let corpus = verify_sample_corpus(&verified, &window, &evidence);
-    let identity = require_ok(verified.claim_identity(&corpus), "derive claim identity");
-    let baseline = identity.trigger_instance_id;
-    let mut variants = Vec::new();
-
-    let mut changed = identity.key.clone();
-    changed.parametric_policy_body_digest = "01".repeat(32);
-    variants.push(changed);
-    let mut changed = identity.key.clone();
-    changed.subject_key = "subject-2".to_string();
-    variants.push(changed);
-    let mut changed = identity.key.clone();
-    changed.window_start += 1;
-    variants.push(changed);
-    let mut changed = identity.key.clone();
-    changed.trigger_predicate_body_digest = "02".repeat(32);
-    variants.push(changed);
-    let mut changed = identity.key;
-    changed.evidence_range_digest = "03".repeat(32);
-    variants.push(changed);
-
-    for variant in variants {
-        assert_ne!(
-            require_ok(variant.trigger_instance_id(), "derive changed trigger id"),
-            baseline
-        );
-    }
-}
-
-#[test]
-fn parametric_schedule_validation_fails_closed() {
-    let schedule = PayoutSchedule::Linear {
-        base: usd(0),
-        per_unit_minor: u64::MAX,
-        magnitude_unit: TriggerMagnitudeUnit::Count,
-    };
-    assert_eq!(
-        schedule.evaluate(
-            &TriggerPredicate::DriftSeverity { min_critical: 1 },
-            &TriggerMagnitude::Count { value: 2 },
-            &usd(u64::MAX),
-        ),
-        Err(ParametricContractError::ScheduleOverflow)
-    );
-}
-
-#[test]
-fn parametric_evidence_verification_rejects_untrusted_source_epochs_and_authority() {
-    let fixture = sample_parametric_fixture();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify parametric policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive policy window",
-    );
-    let signer = crate::crypto::Keypair::from_seed(&[51; 32]);
-    let rogue = crate::crypto::Keypair::from_seed(&[52; 32]);
-    let evidence = sample_evidence_fixture(&window, 1, 7, &signer, "40");
-
-    let mut untrusted_source = evidence.proof.clone();
-    untrusted_source.ranges[0].checkpoint.body.source_id = "rogue-source".to_string();
-    resign_evidence_checkpoint(&mut untrusted_source, &signer);
-    assert_eq!(
-        evidence_verification_error(&verified, &window, untrusted_source, &evidence.registry,),
-        ParametricContractError::UntrustedEvidenceSource
-    );
-
-    let mut stale_anchor = evidence.proof.clone();
-    stale_anchor.ranges[0].checkpoint.body.anchor_epoch = 2;
-    resign_evidence_checkpoint(&mut stale_anchor, &signer);
-    assert_eq!(
-        evidence_verification_error(&verified, &window, stale_anchor, &evidence.registry,),
-        ParametricContractError::StaleEvidenceAnchorEpoch
-    );
-
-    let mut stale_signer = evidence.proof.clone();
-    stale_signer.ranges[0].checkpoint.body.signer_key_epoch = 8;
-    resign_evidence_checkpoint(&mut stale_signer, &signer);
-    assert_eq!(
-        evidence_verification_error(&verified, &window, stale_signer, &evidence.registry,),
-        ParametricContractError::StaleEvidenceSignerEpoch
-    );
-
-    let mut wrong_signer = evidence.proof.clone();
-    resign_evidence_checkpoint(&mut wrong_signer, &rogue);
-    assert_eq!(
-        evidence_verification_error(&verified, &window, wrong_signer, &evidence.registry,),
-        ParametricContractError::UntrustedEvidenceSigner
-    );
-
-    let mut wrong_domain = evidence.proof.clone();
-    wrong_domain.ranges[0].checkpoint.body.signature_domain = "wrong.domain".to_string();
-    resign_evidence_checkpoint(&mut wrong_domain, &signer);
-    assert_eq!(
-        evidence_verification_error(&verified, &window, wrong_domain, &evidence.registry,),
-        ParametricContractError::BindingMismatch("corpus.signature_domain")
-    );
-
-    let mut wrong_namespace = evidence.proof.clone();
-    wrong_namespace.ranges[0].checkpoint.body.index_namespace = "wrong-index".to_string();
-    resign_evidence_checkpoint(&mut wrong_namespace, &signer);
-    assert_eq!(
-        evidence_verification_error(&verified, &window, wrong_namespace, &evidence.registry,),
-        ParametricContractError::BindingMismatch("corpus.index_namespace")
-    );
-}
-
-#[test]
-fn parametric_evidence_verification_rejects_incomplete_and_tampered_range_proofs() {
-    let fixture = sample_parametric_fixture();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify parametric policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive policy window",
-    );
-    let signer = crate::crypto::Keypair::from_seed(&[51; 32]);
-    let evidence = sample_evidence_fixture(&window, 1, 7, &signer, "40");
-
-    let mut incomplete = evidence.proof.clone();
-    incomplete.ranges[0].predecessor = None;
-    assert_eq!(
-        evidence_verification_error(&verified, &window, incomplete, &evidence.registry),
-        ParametricContractError::IncompleteEvidenceBoundaries
-    );
-
-    let mut member_tamper = evidence.proof.clone();
-    member_tamper.ranges[0].members[0].member.artifact_digest = "aa".repeat(32);
-    assert_eq!(
-        evidence_verification_error(&verified, &window, member_tamper, &evidence.registry),
-        ParametricContractError::InvalidEvidenceRangeProof
-    );
-
-    let mut root_tamper = evidence.proof.clone();
-    root_tamper.ranges[0].selected_member_root = "bb".repeat(32);
-    assert_eq!(
-        evidence_verification_error(&verified, &window, root_tamper, &evidence.registry),
-        ParametricContractError::BindingMismatch("corpus.selected_member_root")
-    );
-
-    let mut count_tamper = evidence.proof.clone();
-    count_tamper.ranges[0].selected_count += 1;
-    assert_eq!(
-        evidence_verification_error(&verified, &window, count_tamper, &evidence.registry),
-        ParametricContractError::BindingMismatch("corpus.selected_count")
-    );
-}
-
-fn interleaved_evidence_fixture(
-    window: &ParametricTriggerWindow,
-    selected_sequences: [u64; 2],
-    signer: &crate::crypto::Keypair,
-) -> ParametricEvidenceFixture {
-    let members = [
-        EvidenceIndexMemberV1 {
-            sequence: 1,
-            subject_key: "subject-1".to_string(),
-            observed_at: window.start_at - 1,
-            artifact_digest: "39".repeat(32),
-            observation: EvidenceObservationV1::GuardDecision { denied: false },
-        },
-        EvidenceIndexMemberV1 {
-            sequence: selected_sequences[0],
-            subject_key: "subject-1".to_string(),
-            observed_at: window.start_at + 10,
-            artifact_digest: "40".repeat(32),
-            observation: EvidenceObservationV1::GuardDecision { denied: true },
-        },
-        EvidenceIndexMemberV1 {
-            sequence: selected_sequences[1],
-            subject_key: "subject-1".to_string(),
-            observed_at: window.start_at + 20,
-            artifact_digest: "41".repeat(32),
-            observation: EvidenceObservationV1::GuardDecision { denied: false },
-        },
-        EvidenceIndexMemberV1 {
-            sequence: 7,
-            subject_key: "subject-1".to_string(),
-            observed_at: window.end_at,
-            artifact_digest: "42".repeat(32),
-            observation: EvidenceObservationV1::GuardDecision { denied: false },
-        },
-        EvidenceIndexMemberV1 {
-            sequence: 2,
-            subject_key: "subject-2".to_string(),
-            observed_at: window.start_at + 5,
-            artifact_digest: "43".repeat(32),
-            observation: EvidenceObservationV1::GuardDecision { denied: true },
-        },
-        EvidenceIndexMemberV1 {
-            sequence: 4,
-            subject_key: "subject-2".to_string(),
-            observed_at: window.start_at + 15,
-            artifact_digest: "44".repeat(32),
-            observation: EvidenceObservationV1::GuardDecision { denied: true },
-        },
-    ];
-    evidence_fixture_from_members(&members, 1..3, 7, window, 1, 7, signer)
-}
-
-#[test]
-fn parametric_evidence_accepts_gapped_sequences_from_a_multi_subject_source() {
-    let fixture = sample_parametric_fixture();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify parametric policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive policy window",
-    );
-    let signer = crate::crypto::Keypair::from_seed(&[51; 32]);
-    let evidence = interleaved_evidence_fixture(&window, [3, 5], &signer);
-    let corpus = verify_sample_corpus(&verified, &window, &evidence);
-    match require_ok(verified.evaluate_trigger(&corpus), "evaluate trigger") {
-        VerifiedTriggerVerdictV1::Fired(_) => {}
-        VerifiedTriggerVerdictV1::NotFired => panic!("gapped corpus did not fire"),
-    }
-}
-
-#[test]
-fn parametric_evidence_accepts_source_sequences_independent_of_query_order() {
-    let fixture = sample_parametric_fixture();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify parametric policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive policy window",
-    );
-    let signer = crate::crypto::Keypair::from_seed(&[51; 32]);
-
-    let late_append = interleaved_evidence_fixture(&window, [5, 3], &signer);
-    let corpus = verify_sample_corpus(&verified, &window, &late_append);
-    let range = &corpus.manifest().ranges[0];
-    assert_eq!(
-        range.sequence_range,
-        Some(InclusiveSequenceRange { first: 3, last: 5 })
-    );
-    match require_ok(verified.evaluate_trigger(&corpus), "evaluate trigger") {
-        VerifiedTriggerVerdictV1::Fired(_) => {}
-        VerifiedTriggerVerdictV1::NotFired => panic!("late-append corpus did not fire"),
-    }
-}
-
-#[test]
-fn parametric_evidence_rejects_duplicate_source_sequences() {
-    let fixture = sample_parametric_fixture();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify parametric policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive policy window",
-    );
-    let signer = crate::crypto::Keypair::from_seed(&[51; 32]);
-
-    let duplicate = interleaved_evidence_fixture(&window, [3, 3], &signer);
-    assert_eq!(
-        evidence_verification_error(&verified, &window, duplicate.proof, &duplicate.registry),
-        ParametricContractError::InvalidField("corpus.expected_count")
-    );
-}
-
-#[test]
-fn verified_parametric_corpus_replays_and_is_the_only_fired_claim_input() {
-    let fixture = sample_parametric_fixture();
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify parametric policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive policy window",
-    );
-    let signer = crate::crypto::Keypair::from_seed(&[51; 32]);
-    let evidence = sample_evidence_fixture(&window, 1, 7, &signer, "40");
-    let first = verify_sample_corpus(&verified, &window, &evidence);
-    let replay = verify_sample_corpus(&verified, &window, &evidence);
-    assert_eq!(first, replay);
-
-    let trigger = match require_ok(verified.evaluate_trigger(&first), "evaluate trigger") {
-        VerifiedTriggerVerdictV1::Fired(trigger) => trigger,
-        VerifiedTriggerVerdictV1::NotFired => panic!("verified corpus did not fire"),
-    };
-    let claim = require_ok(
-        ParametricClaimRecordV1::open(&verified, &trigger, window.end_at),
-        "open verified claim",
-    );
-    assert_eq!(claim.claim_id(), trigger.identity().claim_id);
-    require_ok(
-        claim.verify_semantic_replay(&verified, &trigger),
-        "verify semantic replay",
-    );
-}
-
-fn sample_parametric_opening(
-    payout_mode: ParametricPayoutMode,
-) -> (
-    VerifiedParametricPolicy,
-    VerifiedEvidenceCorpusV1,
-    VerifiedFiredTriggerV1,
-    u64,
-) {
-    let mut fixture = sample_parametric_fixture();
-    fixture.policy.payout_mode = payout_mode;
-    let verified = require_ok(
-        VerifiedParametricPolicy::verify(fixture.signed_policy(), &fixture.context()),
-        "verify opening policy",
-    );
-    let window = require_ok(
-        verified.body().window_at(1_700_010_500),
-        "derive opening window",
-    );
-    let signer = crate::crypto::Keypair::from_seed(&[61; 32]);
-    let evidence = sample_evidence_fixture(&window, 1, 7, &signer, "40");
-    let corpus = verify_sample_corpus(&verified, &window, &evidence);
-    let trigger = match require_ok(
-        verified.evaluate_trigger(&corpus),
-        "evaluate opening trigger",
-    ) {
-        VerifiedTriggerVerdictV1::Fired(trigger) => trigger,
-        VerifiedTriggerVerdictV1::NotFired => panic!("opening trigger did not fire"),
-    };
-    (verified, corpus, *trigger, window.end_at)
-}
-
-#[path = "tests_parametric_replay.rs"]
-mod parametric_replay;
-
-#[path = "tests_parametric_input.rs"]
-mod parametric_input;

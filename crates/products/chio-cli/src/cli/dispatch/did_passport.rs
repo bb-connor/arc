@@ -46,6 +46,7 @@ pub(crate) fn dispatch_passport(
         ),
         PassportCommands::Create {
             subject_public_key,
+            trusted_kernel_keys,
             output,
             signing_seed_file,
             validity_days,
@@ -56,6 +57,7 @@ pub(crate) fn dispatch_passport(
             enterprise_identity,
         } => passport::cmd_passport_create(
             &subject_public_key,
+            &trusted_kernel_keys,
             &output,
             &signing_seed_file,
             validity_days,

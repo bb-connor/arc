@@ -1,7 +1,49 @@
 use super::*;
+use crate::admission_operation::AdmissionOperationId;
+use crate::kernel::authorities::{FrozenSignerIdentityV1, KernelAuthoritySnapshot};
+use crate::kernel::construction::federation::FederationAuthority;
 use crate::kernel::effect_obligation::publication::{ReceiptAppendFailure, ReceiptCommit};
+use crate::kernel::signing_task::sign_one;
 use chio_core::receipt::metadata::{ReceiptSessionAnchorV1, SESSION_ANCHOR_METADATA_KEY};
+use chio_core_types::crypto::{AuthorityRole, KeyId};
+use chio_kernel_core::VerifiedCapability;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+
+mod checked_delivery;
+mod outbox;
+use checked_delivery::PublicationCheck;
+#[cfg(test)]
+mod subject_tests;
+
+/// Check the caller's projection before deriving any receipt fields.
+/// Only the verified capability can supply the signed subject.
+fn validated_receipt_subject(
+    params: &ReceiptParams<'_>,
+    verified: Option<&VerifiedCapability>,
+) -> Result<Option<KeyId>, KernelError> {
+    match (verified, params.subject) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(KernelError::ReceiptSigningFailed(
+            "receipt subject supplied without verified admission".to_string(),
+        )),
+        (Some(_), None) => Err(KernelError::ReceiptSigningFailed(
+            "receipt subject missing for verified admission".to_string(),
+        )),
+        (Some(capability), Some(projected)) => {
+            if capability.id() != params.capability_id {
+                return Err(KernelError::ReceiptSigningFailed(
+                    "receipt capability ID differs from verified admission".to_string(),
+                ));
+            }
+            if capability.subject() != projected {
+                return Err(KernelError::ReceiptSigningFailed(
+                    "receipt subject differs from verified admission".to_string(),
+                ));
+            }
+            Ok(Some(capability.subject()))
+        }
+    }
+}
 
 fn require_receipt_body_fields_coupled(
     body: &ChioReceiptBody,
@@ -72,78 +114,48 @@ impl ChioKernel {
                 trust_level: chio_core::receipt::kinds::TrustLevel::Mediated,
                 tenant_id: mutation.tenant_id.clone(),
             },
-            &chio_core::crypto::Ed25519Backend::new(authority.clone()),
+            Arc::new(authority.clone()),
             None,
         )
     }
 
-    /// Build and sign a receipt from a `ReceiptParams` descriptor.
+    /// Use the selection retained at request entry. Only verified admission
+    /// supplies a subject. Pass None only for a genuinely unauthenticated
+    /// decision, never to recover from missing admission evidence.
     pub(crate) fn build_and_sign_receipt(
         &self,
-        params: ReceiptParams<'_>,
+        snapshot: &KernelAuthoritySnapshot,
+        verified: Option<&VerifiedCapability>,
+        mut params: ReceiptParams<'_>,
     ) -> Result<ChioReceipt, KernelError> {
-        self.build_and_sign_receipt_with_authority(
-            params,
-            self.signing_authority.backend.as_ref(),
-            None,
-        )
+        let receipt = snapshot
+            .authorities()
+            .freeze(AuthorityRole::Receipt)
+            .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
+        let canonical_content = std::mem::take(&mut params.canonical_content);
+        let body = self.prepare_receipt_body(params, receipt.key_id(), verified)?;
+        // The same boundary consumes the content preimage for direct and queued signing.
+        sign_one(snapshot, body, canonical_content)
     }
 
-    /// Pin the body to the admission-time key. The core primitive requires the
-    /// backend's atomic identity-bound signature, including after re-entrancy.
+    /// The caller must supply the original selection retained for this
+    /// operation. A verify-only key cannot authorize a replacement signature.
     pub(crate) fn build_and_sign_receipt_for_identity(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        verified: Option<&VerifiedCapability>,
         params: ReceiptParams<'_>,
-        key: &chio_core::PublicKey,
+        frozen: &FrozenSignerIdentityV1,
+        operation_id: &AdmissionOperationId,
     ) -> Result<ChioReceipt, KernelError> {
-        self.build_and_sign_receipt_with_authority(
-            params,
-            self.signing_authority.backend.as_ref(),
-            Some(key),
-        )
-    }
-
-    fn build_and_sign_receipt_with_authority(
-        &self,
-        mut params: ReceiptParams<'_>,
-        authority: &dyn chio_core::crypto::SigningBackend,
-        expected_key: Option<&chio_core::PublicKey>,
-    ) -> Result<ChioReceipt, KernelError> {
-        let authority_key = crate::kernel::signing_authority::signing_identity(authority)?;
-        if !self
-            .signing_authority
-            .floor
-            .allowed_signing_algorithms()
-            .contains(&authority_key.algorithm())
+        if frozen.role() != AuthorityRole::Receipt
+            || snapshot.authorities().require_frozen(frozen).is_err()
         {
-            return Err(KernelError::ReceiptSigningFailed(
-                "receipt authority does not satisfy the boot signing floor".into(),
-            ));
+            return Err(KernelError::OperationConflict {
+                operation_id: operation_id.as_str().to_owned(),
+            });
         }
-        let canonical_content = std::mem::take(&mut params.canonical_content);
-        let body =
-            self.prepare_receipt_body(params, expected_key.cloned().unwrap_or(authority_key))?;
-
-        // The signing handle binds the canonical content to body.content_hash.
-        // Body assembly and persistence are outside the portable signing boundary.
-        let handle = ReceiptSigningHandle::from_content_preimage(canonical_content);
-        chio_kernel_core::sign_receipt_with_handle(body, authority, handle).map_err(|error| {
-            use chio_kernel_core::ReceiptSigningError;
-            let message = match error {
-                ReceiptSigningError::KernelKeyMismatch => {
-                    "kernel signing key does not match receipt body kernel_key".to_string()
-                }
-                ReceiptSigningError::ContentHashMismatch {
-                    recomputed,
-                    claimed,
-                } => format!(
-                    "receipt content_hash mismatch: body claimed {claimed} but signer \
-                     recomputed {recomputed} over the canonical content (WYSIWYS refused)"
-                ),
-                ReceiptSigningError::SigningFailed(reason) => reason,
-            };
-            KernelError::ReceiptSigningFailed(message)
-        })
+        self.build_and_sign_receipt(snapshot, verified, params)
     }
 
     /// Prepare the exact unsigned body, including authenticated receipt scope.
@@ -152,8 +164,10 @@ impl ChioKernel {
     pub(in crate::kernel) fn prepare_receipt_body(
         &self,
         params: ReceiptParams<'_>,
-        expected_key: chio_core::PublicKey,
+        expected_key: KeyId,
+        verified: Option<&VerifiedCapability>,
     ) -> Result<ChioReceiptBody, KernelError> {
+        let subject = validated_receipt_subject(&params, verified)?;
         let expected_action = params.action.clone();
         let expected_decision = params.decision.clone();
         let expected_content_hash = params.content_hash.clone();
@@ -232,8 +246,8 @@ impl ChioKernel {
             metadata,
             trust_level: params.trust_level,
             tenant_id,
-            kernel_key: expected_key,
-            bbs_projection_version: None,
+            signer: expected_key,
+            subject,
         };
         let expected = ReceiptCouplingExpectation {
             capability_id: params.capability_id,
@@ -259,6 +273,7 @@ impl ChioKernel {
     /// receipt state is durable.
     pub(crate) fn record_chio_receipt_with_federation(
         &self,
+        original: &KernelAuthoritySnapshot,
         request: &crate::runtime::ToolCallRequest,
         receipt: &ChioReceipt,
     ) -> Result<(), KernelError> {
@@ -284,8 +299,9 @@ impl ChioKernel {
             false,
         )?;
         drop(trace_transition);
-        self.finish_record_chio_receipt(receipt, committed)?;
-        self.apply_federation_cosign_for_admitted_request_with_snapshot(
+        self.finish_record_chio_receipt(original, receipt, committed)?;
+        self.apply_federation_cosign(
+            FederationAuthority::request(original),
             request,
             receipt,
             request_admission.as_ref().or(thread_admission),
@@ -298,8 +314,9 @@ impl ChioKernel {
         Ok(())
     }
 
-    pub(crate) fn apply_federation_cosign_for_admitted_request(
+    pub(in crate::kernel) fn apply_federation_cosign_for_admitted_request(
         &self,
+        authority: FederationAuthority<'_>,
         request: &crate::runtime::ToolCallRequest,
         receipt: &ChioReceipt,
     ) -> Result<(), KernelError> {
@@ -307,42 +324,36 @@ impl ChioKernel {
             &request.request_id,
             request.federated_origin_kernel_id.as_deref(),
         );
-        let thread_admission = current_scoped_receipt_federation_admission();
-        let thread_admission = thread_admission.as_ref();
-        self.apply_federation_cosign_for_admitted_request_with_snapshot(
-            request,
-            receipt,
-            request_admission.as_ref().or(thread_admission),
-        )
-    }
-
-    fn apply_federation_cosign_for_admitted_request_with_snapshot(
-        &self,
-        request: &crate::runtime::ToolCallRequest,
-        receipt: &ChioReceipt,
-        admission: Option<&ReceiptFederationAdmission>,
-    ) -> Result<(), KernelError> {
-        self.apply_federation_cosign(request, receipt, admission)
+        // Durable recovery installs the retained context in this evaluation's
+        // scope. A missing record cannot borrow a different thread's treaty.
+        let admission = if authority.is_durable() {
+            request_admission
+        } else {
+            request_admission.or_else(current_scoped_receipt_federation_admission)
+        };
+        self.apply_federation_cosign(authority, request, receipt, admission.as_ref())
     }
 
     pub(super) fn record_chio_receipt_with_mode(
         &self,
+        original: &KernelAuthoritySnapshot,
         request: &crate::runtime::ToolCallRequest,
         receipt: &ChioReceipt,
         mode: ReceiptRecordMode,
     ) -> Result<(), KernelError> {
         match mode {
             ReceiptRecordMode::WithFederation => {
-                self.record_chio_receipt_with_federation(request, receipt)
+                self.record_chio_receipt_with_federation(original, request, receipt)
             }
             ReceiptRecordMode::LocalOnly => {
-                self.record_chio_receipt_for_admitted_request_local_only(request, receipt)
+                self.record_chio_receipt_for_admitted_request_local_only(original, request, receipt)
             }
         }
     }
 
     fn record_chio_receipt_for_admitted_request_local_only(
         &self,
+        original: &KernelAuthoritySnapshot,
         _request: &crate::runtime::ToolCallRequest,
         receipt: &ChioReceipt,
     ) -> Result<(), KernelError> {
@@ -351,10 +362,14 @@ impl ChioKernel {
         // runtime-admission deny path does not co-sign because the deny
         // decision is locally authoritative and may have been triggered
         // before any federation peer was contacted.
-        self.record_chio_receipt(receipt)
+        self.record_chio_receipt(original, receipt)
     }
 
-    pub(crate) fn record_chio_receipt(&self, receipt: &ChioReceipt) -> Result<(), KernelError> {
+    pub(crate) fn record_chio_receipt(
+        &self,
+        original: &KernelAuthoritySnapshot,
+        receipt: &ChioReceipt,
+    ) -> Result<(), KernelError> {
         let trace_transition = self.lock_receipt_publication(false)?;
         let committed = self.record_chio_receipt_during_trace_transition(
             receipt,
@@ -363,7 +378,7 @@ impl ChioKernel {
             false,
         )?;
         drop(trace_transition);
-        self.finish_record_chio_receipt(receipt, committed)
+        self.finish_record_chio_receipt(original, receipt, committed)
     }
 
     /// Persist an internal audit receipt without presenting it to the
@@ -381,7 +396,7 @@ impl ChioKernel {
             false,
         )?;
         drop(trace_transition);
-        self.finish_record_chio_receipt(receipt, committed)
+        self.finish_record_chio_receipt_without_settlement(receipt, committed)
     }
 
     /// Project an internal audit receipt once, using retained durable history
@@ -401,7 +416,7 @@ impl ChioKernel {
             true,
         )?;
         drop(trace_transition);
-        self.finish_record_chio_receipt(receipt, committed)
+        self.finish_record_chio_receipt_without_settlement(receipt, committed)
     }
 
     fn record_chio_receipt_during_trace_transition(
@@ -429,9 +444,26 @@ impl ChioKernel {
     pub(in crate::kernel) fn append_terminal_receipt_during_trace_transition(
         &self,
         receipt: &ChioReceipt,
+        trace_transition: &crate::kernel::publication_sync::PublicationGuard<'_>,
+        settlement_eligible: bool,
+        suppress_exact_durable_replay: bool,
+    ) -> Result<ReceiptCommit, ReceiptAppendFailure> {
+        self.append_checked_receipt_during_trace_transition(
+            receipt,
+            trace_transition,
+            settlement_eligible,
+            suppress_exact_durable_replay,
+            &mut PublicationCheck::Direct,
+        )
+    }
+
+    fn append_checked_receipt_during_trace_transition(
+        &self,
+        receipt: &ChioReceipt,
         _trace_transition: &crate::kernel::publication_sync::PublicationGuard<'_>,
         settlement_eligible: bool,
         suppress_exact_durable_replay: bool,
+        check: &mut PublicationCheck<'_>,
     ) -> Result<ReceiptCommit, ReceiptAppendFailure> {
         let settlement_visible_at_ms = if settlement_eligible {
             self.settlement_observer
@@ -462,6 +494,9 @@ impl ChioKernel {
                 }
             }
             if projected {
+                // Neither a wait for retained history nor the trusted settlement
+                // clock can carry an expired claim into the irreversible append.
+                check.recheck()?;
                 // Catch inside the publication fence and receipt barrier. Once the append is
                 // entered, a panic cannot establish that nothing committed.
                 let appended = catch_unwind(AssertUnwindSafe(|| match settlement_visible_at_ms {
@@ -490,7 +525,13 @@ impl ChioKernel {
         }
         // An ephemeral kernel's local append is the authoritative commit.
         if projected && self.receipt_store.is_none() {
-            self.append_chio_receipt_to_local_log(receipt.clone());
+            match check {
+                PublicationCheck::Direct => self.append_chio_receipt_to_local_log(receipt.clone()),
+                PublicationCheck::Outbox(_) => {
+                    check.recheck()?;
+                    self.append_unseen_local_outbox_receipt(receipt)?;
+                }
+            }
         }
         Ok(ReceiptCommit {
             receipt_id: receipt.id.clone(),
@@ -503,8 +544,23 @@ impl ChioKernel {
     pub(in crate::kernel) fn project_acknowledged_receipt_during_trace_transition(
         &self,
         receipt: &ChioReceipt,
+        committed: ReceiptCommit,
+        trace_transition: &crate::kernel::publication_sync::PublicationGuard<'_>,
+    ) -> ReceiptCommit {
+        self.project_checked_receipt_during_trace_transition(
+            receipt,
+            committed,
+            trace_transition,
+            &PublicationCheck::Direct,
+        )
+    }
+
+    fn project_checked_receipt_during_trace_transition(
+        &self,
+        receipt: &ChioReceipt,
         mut committed: ReceiptCommit,
         _trace_transition: &crate::kernel::publication_sync::PublicationGuard<'_>,
+        check: &PublicationCheck<'_>,
     ) -> ReceiptCommit {
         let _projection = match self.publication_sync.projection() {
             Ok(guard) => guard,
@@ -514,7 +570,21 @@ impl ChioKernel {
             }
         };
         if committed.projected && self.receipt_store.is_some() {
-            self.append_chio_receipt_to_local_log(receipt.clone());
+            match check {
+                PublicationCheck::Direct => self.append_chio_receipt_to_local_log(receipt.clone()),
+                PublicationCheck::Outbox(_) => {
+                    // Exclusive replay already serializes every projection.
+                    // A concurrent local reader must not extend the claim past
+                    // the final check or force a callback under either mutex.
+                    let Ok(mut log) = self.receipt_log.try_lock() else {
+                        committed.trace_source_sequence = Err(KernelError::Internal(
+                            "terminal outbox receipt mirror unavailable".into(),
+                        ));
+                        return committed;
+                    };
+                    log.append(receipt.clone());
+                }
+            }
         }
         // Allocate under the projection guard inside the publication fence.
         // Failure here is carried by an acknowledged commit.
@@ -525,85 +595,6 @@ impl ChioKernel {
                 Ok(None)
             };
         committed
-    }
-
-    pub(in crate::kernel) fn finish_record_chio_receipt(
-        &self,
-        receipt: &ChioReceipt,
-        committed: ReceiptCommit,
-    ) -> Result<(), KernelError> {
-        let ReceiptCommit {
-            receipt_id,
-            projected,
-            trace_source_sequence,
-            settlement_visible_at_ms,
-        } = committed;
-        if !projected {
-            return Ok(());
-        }
-        if let Some(source_sequence) =
-            trace_source_sequence.map_err(|source| KernelError::DeliveryFailedAfterReceipt {
-                receipt_id: receipt_id.clone(),
-                step: ReceiptDeliveryStep::Trace,
-                source: Box::new(source),
-            })?
-        {
-            crate::kernel::security_dispatch::receipt_delivery(
-                &receipt_id,
-                ReceiptDeliveryStep::Trace,
-                || {
-                    self.observe_runtime_trace(RuntimeTraceEvent::ReceiptAppended {
-                        source_sequence,
-                        receipt: Box::new(receipt.clone()),
-                    });
-                    Ok(())
-                },
-            )?;
-        }
-        crate::kernel::security_dispatch::receipt_delivery(
-            &receipt_id,
-            ReceiptDeliveryStep::Settlement,
-            || self.finish_receipt_settlement(receipt, settlement_visible_at_ms),
-        )
-    }
-
-    fn finish_receipt_settlement(
-        &self,
-        receipt: &ChioReceipt,
-        settlement_visible_at_ms: Option<u64>,
-    ) -> Result<(), KernelError> {
-        let Some(runtime) = self.settlement_observer.as_ref() else {
-            return Ok(());
-        };
-        let Some(next_visible_at_ms) = settlement_visible_at_ms else {
-            return Ok(());
-        };
-        let claim_now_ms = self.read_authority_time()?.get().max(next_visible_at_ms);
-        let claim = match runtime.claim_receipt(&receipt.id, receipt.timestamp, claim_now_ms) {
-            Ok(Some(claim)) => claim,
-            Ok(None) => {
-                // The attempt row this transaction seeded is already leased or in
-                // an unexpected state. It stays due for a later claim, so surface
-                // the miss rather than dropping it silently.
-                crate::settlement_routing::record_unresolved_claim_missed(&receipt.id);
-                return Ok(());
-            }
-            Err(error) => {
-                crate::settlement_routing::record_unresolved_claim_failure(&receipt.id, &error);
-                return Ok(());
-            }
-        };
-        let idempotency_key = chio_settle::SettlementIdempotencyKey {
-            receipt_id: claim.receipt_id.clone(),
-            row_version: claim.row_version,
-        };
-        let status = self.run_settlement_observer(receipt, &idempotency_key);
-        runtime.record_claimed_status(
-            &claim,
-            &status,
-            self.read_authority_time()?.get().max(claim_now_ms),
-        );
-        Ok(())
     }
 
     pub(crate) fn materialize_durable_admission_receipts(
@@ -743,12 +734,13 @@ impl ChioKernel {
     /// When the store is serving, persist durably as usual.
     pub(crate) fn record_failclosed_deny_receipt(
         &self,
+        original: &KernelAuthoritySnapshot,
         receipt: &ChioReceipt,
     ) -> Result<(), KernelError> {
         if self.receipt_store_serving_closed() {
             self.append_chio_receipt_to_local_log(receipt.clone());
             return Ok(());
         }
-        self.record_chio_receipt(receipt)
+        self.record_chio_receipt(original, receipt)
     }
 }

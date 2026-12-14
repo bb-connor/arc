@@ -4,6 +4,7 @@
 //! verdict helpers, and budget charge/reconcile helpers. Governed-admission
 //! validation lives in `governed_validation.rs`.
 
+use chio_core_types::crypto::{AuthorityRole, KeyId};
 use chio_log_redact::redacted;
 
 use super::*;
@@ -50,6 +51,12 @@ mod revocation_trace;
 #[path = "validation/tool_output.rs"]
 mod tool_output;
 
+/// The authority selection and trusted time supplied by admission for this decision.
+pub(crate) struct BudgetDecisionContext<'a> {
+    pub(crate) snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    pub(crate) trusted_now_unix_ms: u64,
+}
+
 pub(crate) struct ReservedPrepayment {
     pub(crate) authorization: PaymentAuthorization,
     pub(crate) payment_reference: Option<String>,
@@ -61,6 +68,8 @@ pub(crate) enum ReservedPrepaymentFailure {
     Denied {
         error: KernelError,
         ambiguity: Option<Box<serde_json::Value>>,
+        /// Authorization denied before capture still needs release.
+        held: Option<Box<PaymentAuthorization>>,
     },
     CaptureOutcomeUnknown(ReservedCaptureFailure),
 }
@@ -89,6 +98,7 @@ impl From<KernelError> for ReservedPrepaymentFailure {
         Self::Denied {
             error,
             ambiguity: None,
+            held: None,
         }
     }
 }
@@ -249,8 +259,9 @@ impl ChioKernel {
         self.with_session_mut(session_id, |session| Ok(session.take_late_events()))
     }
 
+    /// Number of configured external Capability issuers in the current installation.
     pub fn ca_count(&self) -> usize {
-        self.config.ca_public_keys.len()
+        self.authority_snapshot().external_capability_issuer_count()
     }
 
     /// Whether the registered tool server declares this tool free of side
@@ -314,20 +325,11 @@ impl ChioKernel {
         })
     }
 
-    /// Classical local capability authority. The ordinary receipt signer is
-    /// available separately through [`Self::receipt_signing_public_key`].
-    pub fn public_key(&self) -> chio_core::PublicKey {
-        self.config.keypair.public_key()
-    }
-
-    /// Set the configured capability-token crypto floor.
-    ///
-    /// Boot paths that load `policy.crypto_floor` must call this before
-    /// accepting traffic when they do not use [`Self::with_hybrid_signing_backend`].
-    /// This capability-only setter neither installs a receipt signer nor changes
-    /// its boot floor. Use the boot method to configure hybrid receipt signing.
-    pub fn set_capability_crypto_floor(&mut self, floor: KernelCryptoFloor) {
-        self.capability_crypto_floor = floor;
+    /// Query the currently installed local signing identity for a role.
+    /// In-flight requests must use the snapshot captured at admission.
+    #[must_use]
+    pub fn key_id(&self, role: AuthorityRole) -> Option<KeyId> {
+        self.authority_snapshot().authorities().key_id(role)
     }
 
     /// Spec: PROTOCOL.md requires production kernels to route every
@@ -335,11 +337,12 @@ impl ChioKernel {
     /// is the kernel-side enforcement of that MUST.
     pub(crate) fn verify_capability_full_pre_admit(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         cap: &CapabilityToken,
         remote_kernel_id: Option<&str>,
         now: u64,
-    ) -> Result<(), String> {
-        self.verify_capability_full_pre_admit_typed(cap, remote_kernel_id, now)
+    ) -> Result<chio_kernel_core::VerifiedCapability, String> {
+        self.verify_capability_full_pre_admit_typed(snapshot, cap, remote_kernel_id, now)
             .map_err(CapabilityPreAdmissionError::deny_reason)
     }
 
@@ -347,14 +350,16 @@ impl ChioKernel {
     /// refusal preserved.
     pub(super) fn verify_active_response_immutable_capability_pre_admit(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         cap: &CapabilityToken,
         recorded_at_unix_secs: u64,
-    ) -> Result<(), KernelError> {
+    ) -> Result<chio_kernel_core::VerifiedCapability, KernelError> {
         let authority_now = self
             .read_authority_time()
             .map_err(KernelError::Clock)?
             .as_secs();
         self.verify_capability_full_pre_admit_with_clock(
+            snapshot,
             cap,
             None,
             authority_now,
@@ -609,6 +614,8 @@ impl ChioKernel {
         chio_core::capability::attenuation::validate_delegation_chain(
             &cap.delegation_chain,
             Some(self.config.max_delegation_depth),
+            &cap.issuer,
+            cap.keys.as_ref(),
         )
         .map_err(|error| KernelError::DelegationInvalid(error.to_string()))?;
 
@@ -766,12 +773,21 @@ impl ChioKernel {
         self.validate_delegation_issuance_freeze(cap, &last_link.capability_id, &ancestor_snapshots)
     }
 
-    fn local_budget_event_authority(&self) -> BudgetEventAuthority {
-        BudgetEventAuthority {
-            authority_id: format!("kernel:{}", self.config.keypair.public_key().to_hex()),
+    fn local_budget_event_authority(
+        &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+    ) -> Result<BudgetEventAuthority, KernelError> {
+        // Single-node events identify the kernel by its admitted Receipt slot.
+        let receipt_key_id = snapshot
+            .authorities()
+            .freeze(AuthorityRole::Receipt)
+            .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?
+            .key_id();
+        Ok(BudgetEventAuthority {
+            authority_id: format!("kernel:{receipt_key_id}"),
             lease_id: "single-node".to_string(),
             lease_epoch: 1,
-        }
+        })
     }
 
     pub(crate) fn budget_backend_receipt_metadata(&self) -> Result<serde_json::Value, KernelError> {
@@ -1067,13 +1083,17 @@ impl ChioKernel {
     /// Returns the matched grant index and the exact pre-execution budget mutation.
     pub(crate) fn check_and_increment_budget(
         &self,
+        context: BudgetDecisionContext<'_>,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         matching_grants: &[MatchingGrant<'_>],
         nonce_preflight: bool,
         mut durable_admission: Option<&mut DurableToolAdmission>,
-        trusted_now_unix_ms: u64,
     ) -> Result<BudgetAdmissionOutcome, KernelError> {
+        let BudgetDecisionContext {
+            snapshot,
+            trusted_now_unix_ms,
+        } = context;
         let mut saw_exhausted_budget = false;
         let mut eligible_grant_seen = false;
 
@@ -1167,7 +1187,7 @@ impl ChioKernel {
                             budget_hold_id.clone(),
                             format!("{budget_hold_id}:authorize"),
                             None,
-                            self.local_budget_event_authority(),
+                            self.local_budget_event_authority(snapshot)?,
                         )
                     };
 
@@ -1213,6 +1233,7 @@ impl ChioKernel {
                     None
                 } else {
                     self.cumulative_approval_request_for_grant(
+                        snapshot,
                         request,
                         matching,
                         durable_admission.as_deref(),
@@ -1355,6 +1376,7 @@ impl ChioKernel {
                             )
                         })?;
                         let proposal = self.ensure_cumulative_approval_proposal(
+                            snapshot,
                             request,
                             &required,
                             admission,
@@ -1367,6 +1389,7 @@ impl ChioKernel {
                             });
                         }
                         let authorized = self.authorize_cumulative_approval(
+                            snapshot,
                             request,
                             matching.index,
                             &required,
@@ -1600,13 +1623,28 @@ impl ChioKernel {
         Ok(())
     }
 
+    /// Recheck the original payment deadline after external callbacks, only
+    /// before a new effect. Recording an observed rail result is unconditional
+    /// with respect to this deadline. Local quotes share the kernel clock.
+    pub(in crate::kernel) fn require_live_payment_authority(
+        &self,
+        request: &ToolCallRequest,
+        trusted_now_unix_ms: u64,
+    ) -> Result<u64, KernelError> {
+        let now = self.read_authority_time()?.get().max(trusted_now_unix_ms);
+        if now / 1_000 >= Self::payment_authority_expires_at(request) {
+            return Err(chio_security_types::clock::ClockError::Expired.into());
+        }
+        Ok(now)
+    }
+
     pub(crate) fn authorize_payment_if_needed(
         &self,
         request: &ToolCallRequest,
         charge_result: Option<&BudgetChargeResult>,
         durable_admission: Option<&DurableToolAdmission>,
         trusted_now_unix_ms: u64,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<Option<PaymentAuthorization>, PaymentError> {
         let (amount_units, currency) = if let Some(amount) = Self::mustprepay_quoted_amount(request)
         {
@@ -1625,27 +1663,24 @@ impl ChioKernel {
             }
             return Ok(None);
         };
-        let mut durable_journal = durable_admission
-            .filter(|_| charge_result.is_some())
-            .map(|admission| {
-                self.load_durable_payment_journal(admission)
-                    .map_err(|error| PaymentError::RailError(error.to_string()))
-            })
-            .transpose()?;
-        if let Some(journal) = durable_journal.as_ref() {
-            Self::validate_durable_payment_authorization_intent(
-                adapter.as_ref(),
-                journal,
-                amount_units,
-                &currency,
-            )?;
-            if let Some(authorization) =
-                crate::payment::replayed_payment_authorization(adapter.as_ref(), journal)?
-            {
-                return Ok(Some(authorization));
+        // Replay can invoke adapter callbacks and return a settled payment.
+        // Check the original admission before that boundary on both paths.
+        let verified_payee_binding =
+            validated.and_then(|admission| admission.verified_payee_binding.as_ref());
+        let evidence = ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)
+            .map_err(|error| PaymentError::RailError(error.to_string()))?;
+        let approval_token_id = match evidence.as_ref() {
+            Some(crate::runtime::ApprovalArtifactEvidence::Singular { .. }) => {
+                let token = request.approval_token.as_ref().ok_or_else(|| {
+                    PaymentError::RailError("verified payment approval token is absent".to_owned())
+                })?;
+                Some(token.id.clone())
             }
-        }
-
+            Some(crate::runtime::ApprovalArtifactEvidence::Threshold { retained, .. }) => {
+                Some(retained.proposal().body().proposal_id.clone())
+            }
+            None => None,
+        };
         let governed = request
             .governed_intent
             .as_ref()
@@ -1658,16 +1693,7 @@ impl ChioKernel {
                         purpose: intent.purpose.clone(),
                         server_id: intent.server_id.clone(),
                         tool_name: intent.tool_name.clone(),
-                        approval_token_id: request
-                            .approval_token
-                            .as_ref()
-                            .map(|token| token.id.clone())
-                            .or_else(|| {
-                                request
-                                    .threshold_approval_proposal
-                                    .as_ref()
-                                    .map(|proposal| proposal.body.proposal_id.clone())
-                            }),
+                        approval_token_id,
                     })
                     .map_err(|error| {
                         PaymentError::RailError(format!(
@@ -1689,7 +1715,7 @@ impl ChioKernel {
                 )
             })?;
             let approval_artifact_digest = request
-                .approval_artifact_digest()
+                .approval_artifact_digest(evidence.as_ref())
                 .map_err(|error| PaymentError::RailError(error.to_string()))?
                 .ok_or_else(|| {
                     PaymentError::RailError(
@@ -1733,6 +1759,37 @@ impl ChioKernel {
             |binding| binding.beneficiary_id().to_owned(),
         );
 
+        let require_payment_custody = || {
+            self.fresh_payment_authority(
+                durable_admission,
+                request,
+                evidence.as_ref(),
+                trusted_now_unix_ms,
+            )
+            .map_err(|error| PaymentError::RailError(error.to_string()))
+        };
+        let mut durable_journal = durable_admission
+            .filter(|_| charge_result.is_some())
+            .map(|admission| {
+                self.load_durable_payment_journal(admission)
+                    .map_err(|error| PaymentError::RailError(error.to_string()))
+            })
+            .transpose()?;
+        if let Some(journal) = durable_journal.as_ref() {
+            let _replay_fence = require_payment_custody()?;
+            Self::validate_durable_payment_authorization_intent(
+                adapter.as_ref(),
+                journal,
+                amount_units,
+                &currency,
+            )?;
+            if let Some(authorization) =
+                crate::payment::replayed_payment_authorization(adapter.as_ref(), journal)?
+            {
+                return Ok(Some(authorization));
+            }
+        }
+
         let authorization_request = PaymentAuthorizeRequest {
             amount_units,
             currency,
@@ -1749,14 +1806,31 @@ impl ChioKernel {
             reference_is_durable: durable_journal.is_some(),
         };
         if let (Some(admission), Some(journal)) = (durable_admission, durable_journal.as_ref()) {
-            durable_journal = Some(self.begin_durable_payment_authorization_attempt(
-                admission,
-                journal,
-                trusted_now_unix_ms,
-            )?);
+            let _begin_fence = require_payment_custody()?;
+            // Preserve the journal's existing uncertain-attempt error. Only
+            // NotStarted can lead to a new authorization attempt.
+            let begin_at = if journal.authorization_attempt
+                == Some(crate::payment::PaymentAuthorizationAttempt::NotStarted)
+            {
+                self.require_live_payment_authority(request, trusted_now_unix_ms)
+                    .map_err(|error| PaymentError::RailError(error.to_string()))?
+            } else {
+                trusted_now_unix_ms
+            };
+            durable_journal = Some(
+                self.begin_durable_payment_authorization_attempt(admission, journal, begin_at)?,
+            );
         }
-        let authorization = run_payment_adapter_operation("authorize", || {
-            adapter.authorize(&authorization_request)
+        // The journal callback may have crossed an authorization deadline.
+        // Keep this grant through the rail call and record any paid or
+        // uncertain outcome before considering subsequent authorization.
+        let _authorize_fence = require_payment_custody()?;
+        let (authorization, authorize_at) = run_payment_adapter_operation("authorize", || {
+            // Check after any runtime handoff, immediately before rail entry.
+            let authorize_at = self
+                .require_live_payment_authority(request, trusted_now_unix_ms)
+                .map_err(|error| PaymentError::RailError(error.to_string()))?;
+            Ok((adapter.authorize(&authorization_request)?, authorize_at))
         })?;
         validate_payment_adapter_identifier(&authorization.authorization_id, "authorization_id")?;
         if let (Some(admission), Some(journal)) = (durable_admission, durable_journal.as_ref()) {
@@ -1778,12 +1852,7 @@ impl ChioKernel {
                 }
             };
             let advanced = self
-                .advance_durable_payment_journal(
-                    admission,
-                    journal,
-                    &transition,
-                    trusted_now_unix_ms,
-                )
+                .advance_durable_payment_journal(admission, journal, &transition, authorize_at)
                 .map_err(|error| PaymentError::RailError(error.to_string()))?;
             if advanced.authorization_id.as_deref() != Some(&authorization.authorization_id) {
                 return Err(PaymentError::RailError(
@@ -1821,7 +1890,7 @@ impl ChioKernel {
         charge_result: Option<&BudgetChargeResult>,
         durable_admission: Option<&DurableToolAdmission>,
         trusted_now_unix_ms: u64,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<Option<ReservedPrepayment>, ReservedPrepaymentFailure> {
         if !Self::is_governed_mustprepay_request(request) {
             return Ok(None);
@@ -1832,9 +1901,10 @@ impl ChioKernel {
                 charge_result,
                 durable_admission,
                 trusted_now_unix_ms,
-                verified_payee_binding,
+                validated,
             )
             .map_err(|error| ReservedPrepaymentFailure::Denied {
+                held: None,
                 ambiguity: error.outcome_evidence().is_some().then(|| {
                     Box::new(ambiguous_payment_authorization_metadata(
                         &error,
@@ -1873,15 +1943,43 @@ impl ChioKernel {
                 "MustPrepay reservation omitted its payment adapter".to_string(),
             )
         })?;
+        // Authorization can cross a key retirement or vote deadline.
+        // Preserve the held rail reference for cleanup if capture is refused.
+        let deny_held = |error, authorization| ReservedPrepaymentFailure::Denied {
+            error,
+            ambiguity: None,
+            held: Some(Box::new(authorization)),
+        };
+        let _capture_fence =
+            match ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)
+                .and_then(|evidence| {
+                    self.fresh_payment_authority(
+                        durable_admission,
+                        request,
+                        evidence.as_ref(),
+                        trusted_now_unix_ms,
+                    )
+                }) {
+                Ok(fence) => fence,
+                Err(error) => return Err(deny_held(error, authorization)),
+            };
         let result = match run_payment_adapter_operation("capture", || {
-            adapter.capture(
-                &authorization.authorization_id,
-                amount_units,
-                &currency,
-                &request.request_id,
-            )
+            // Keep a definite pre-call denial distinct from an uncertain
+            // capture. Never reclassify a rail result after observing it.
+            if let Err(error) = self.require_live_payment_authority(request, trusted_now_unix_ms) {
+                return Ok(Err(error));
+            }
+            adapter
+                .capture(
+                    &authorization.authorization_id,
+                    amount_units,
+                    &currency,
+                    &request.request_id,
+                )
+                .map(Ok)
         }) {
-            Ok(result) => result,
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => return Err(deny_held(error, authorization)),
             Err(error) => {
                 return Err(ReservedPrepaymentFailure::CaptureOutcomeUnknown(
                     ReservedCaptureFailure {

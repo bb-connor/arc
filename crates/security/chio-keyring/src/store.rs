@@ -1,7 +1,7 @@
-use chio_core_types::Hash;
+use chio_core_types::{Hash, KeyId};
 use serde::{Deserialize, Serialize};
 
-use crate::{EventId, KeyId, SignedKeyLogCheckpoint};
+use crate::{EventId, SignedKeyLogCheckpoint};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SigningTopology {
@@ -45,7 +45,11 @@ pub struct StoredCheckpoint {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyLogHead {
+    /// The selector's key: active, or suspended when `suspended` is set.
     pub active_key_id: KeyId,
+    /// The recovery quorum has suspended the selector's key; nothing signs
+    /// until a sealed `Recover`.
+    pub suspended: bool,
     pub pending_key_id: Option<KeyId>,
     pub pending_event_id: Option<EventId>,
     pub signing_epoch: u64,

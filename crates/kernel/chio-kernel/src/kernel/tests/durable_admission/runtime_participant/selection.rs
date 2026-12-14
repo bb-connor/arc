@@ -45,8 +45,15 @@ impl RuntimeAdmissionHook for SelectionProbe {
 
 #[test]
 fn runtime_selection_panic_is_denied_before_original_admission() {
-    let (mut kernel, request, store, invocations) =
-        durable_admission_fixture("runtime-selection-begin");
+    // The failing hook is installed after enrollment. Selection must
+    // fail before a different authority profile can acquire an operation.
+    let RecoveryFixture {
+        mut kernel,
+        request,
+        store,
+        calls: invocations,
+        original,
+    } = plain("runtime-selection-begin").expect("enroll before selection failure");
     let calls = Arc::new(Calls::default());
     kernel.set_runtime_admission_hook(Arc::new(SelectionProbe {
         calls: calls.clone(),
@@ -61,7 +68,14 @@ fn runtime_selection_panic_is_denied_before_original_admission() {
     )
     .expect("matching grants");
     let result = catch_unwind(AssertUnwindSafe(|| {
-        kernel.begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+        kernel.begin_durable_tool_admission(
+            &original.snapshot,
+            &original.verified,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            current_unix_timestamp_ms(),
+        )
     }));
     assert!(
         result.is_ok(),
@@ -103,7 +117,12 @@ fn runtime_selection_panic_cannot_fall_back_to_evaluate_only_admission() {
 #[test]
 fn retained_runtime_release_does_not_depend_on_current_hook_selection() {
     for hook in [None, Some(false), Some(true)] {
-        let (mut kernel, store, invocations) = fixture();
+        let RecoveryFixture {
+            mut kernel,
+            store,
+            calls: invocations,
+            ..
+        } = fixture();
         let original = store.operation();
         let calls = Arc::new(Calls::default());
         if let Some(panic) = hook {

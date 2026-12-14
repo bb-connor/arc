@@ -86,7 +86,7 @@ impl ServedPeer {
         state: TrustServiceState,
         gate: Option<Arc<AuthorityGate>>,
     ) -> Self {
-        use axum::routing::get;
+        use axum::routing::{get, post};
         let held_gate = gate.clone();
         let snapshot_unavailable = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let served_snapshot_unavailable = snapshot_unavailable.clone();
@@ -148,19 +148,19 @@ impl ServedPeer {
             };
         let public = axum::Router::new().route(AUTHORITY_PATH, get(handle_authority_status));
         let internal = axum::Router::new()
-            .route(INTERNAL_CLUSTER_STATUS_PATH, get(cluster_status))
+            .route(INTERNAL_CLUSTER_STATUS_PATH, post(cluster_status))
             .route(
                 INTERNAL_AUTHORITY_STATUS_PATH,
-                get(handle_internal_authority_status),
+                post(handle_internal_authority_status),
             )
-            .route(INTERNAL_CLUSTER_SNAPSHOT_PATH, get(cluster_snapshot))
+            .route(INTERNAL_CLUSTER_SNAPSHOT_PATH, post(cluster_snapshot))
             .route(
                 INTERNAL_AUTHORITY_SNAPSHOT_PATH,
-                get(gated_authority_snapshot),
+                post(gated_authority_snapshot),
             )
             .route(
                 INTERNAL_REVOCATIONS_DELTA_PATH,
-                get(handle_internal_revocations_delta),
+                post(handle_internal_revocations_delta),
             );
         let router = with_route_table(&state, public, internal);
         listener.set_nonblocking(true).test_unwrap();

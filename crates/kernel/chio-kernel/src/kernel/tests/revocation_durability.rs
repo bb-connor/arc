@@ -41,6 +41,7 @@ fn revocation_gate_allows_an_installed_view_without_a_durable_store() {
 #[test]
 fn poisoned_runtime_trace_lock_does_not_disable_revocation_or_admission() {
     let kernel = make_kernel(make_config());
+    let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
     let capability = make_capability(
         &kernel,
@@ -68,9 +69,9 @@ fn poisoned_runtime_trace_lock_does_not_disable_revocation_or_admission() {
     };
 
     poison_transition_lock();
-    let receipt = make_signed_receipt(&kernel.config.keypair, "runtime-trace-poison-receipt");
+    let receipt = make_signed_receipt(&receipt_snapshot, "runtime-trace-poison-receipt");
     kernel
-        .record_chio_receipt(&receipt)
+        .record_chio_receipt(&receipt_snapshot, &receipt)
         .expect("receipt persistence should recover a poisoned ordering lock");
     assert!(!kernel.publication_sync.fence.is_poisoned());
     assert!(kernel

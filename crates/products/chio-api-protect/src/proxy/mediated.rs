@@ -551,7 +551,9 @@ pub(crate) async fn sidecar_evaluate_tool_call_mediated_handler(
         let reserved = if durable_reservation {
             kernel.reserve_caller_execution_blocking(&kernel_request)
         } else {
-            kernel.authorize_tool_call_reserving_blocking_with_metadata(&kernel_request, None)
+            // Keep the original enrollment in this kernel. A restarted
+            // standalone sidecar cannot reconstruct it from a bearer nonce.
+            kernel.reserve_local_mediated_call(&kernel_request)
         };
         match reserved {
             Ok(response) => response,

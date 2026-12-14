@@ -32,7 +32,6 @@ fn capability_refusal(error: CapabilityPreAdmissionError) -> KernelError {
         CapabilityPreAdmissionError::Verification(
             CapabilityError::UntrustedIssuer
             | CapabilityError::InvalidSignature
-            | CapabilityError::CryptoFloorRejected(_)
             | CapabilityError::NotYetValid
             | CapabilityError::Expired
             | CapabilityError::AttenuationViolation(_)
@@ -60,10 +59,13 @@ fn policy_hex(digest: &PolicyDigest) -> String {
 
 /// Every grant naming the permission, directly or by wildcard, must be the
 /// exact unconstrained `chio.recovery` invocation grant of that permission.
-fn recovery_grant_permits(capability: &CapabilityToken, permission: RecoveryPermission) -> bool {
+fn recovery_grant_permits(
+    capability: &chio_kernel_core::VerifiedCapability,
+    permission: RecoveryPermission,
+) -> bool {
     let wire = permission.wire_name();
     let mut matching = capability
-        .scope
+        .scope()
         .grants
         .iter()
         .filter(|grant| {
@@ -95,6 +97,7 @@ impl ChioKernel {
         capability: &CapabilityToken,
         permission: RecoveryPermission,
     ) -> Result<AuthenticatedRecoveryActor, KernelError> {
+        let snapshot = crate::kernel::authorities::publication::select_request(&self.authorities);
         let now = self.read_authority_time()?.as_secs();
         // Recovery control has its own durable quotas and no native invocation
         // or sender-proof admission, so it refuses tokens that require those
@@ -108,9 +111,10 @@ impl ChioKernel {
         {
             return Err(KernelError::RecoveryAuthorityDenied);
         }
-        self.verify_capability_full_pre_admit_typed(capability, None, now)
+        let verified = self
+            .verify_capability_full_pre_admit_typed(&snapshot, capability, None, now)
             .map_err(capability_refusal)?;
-        if self.is_capability_revoked(&capability.id)? {
+        if self.is_capability_revoked(verified.id())? {
             return Err(KernelError::RecoveryAuthorityDenied);
         }
         let (deployment, server) = self.current_recovery_deployment(scope)?;
@@ -119,11 +123,11 @@ impl ChioKernel {
             .as_slice()
             .iter()
             .find(|actor| {
-                actor.subject == capability.subject
+                actor.subject.id() == verified.subject()
                     && actor.permissions.as_slice().contains(&permission)
             })
             .ok_or(KernelError::RecoveryAuthorityDenied)?;
-        if !recovery_grant_permits(capability, permission) {
+        if !recovery_grant_permits(&verified, permission) {
             return Err(KernelError::RecoveryAuthorityDenied);
         }
         let digest = recovery_digest(RecoveryDigestDomain::Deployment, &deployment)
@@ -131,6 +135,7 @@ impl ChioKernel {
         Ok(AuthenticatedRecoveryActor {
             scope: scope.clone(),
             principal: assignment.principal.clone(),
+            // Retain the signed evidence for fresh authentication on revalidation.
             capability: capability.clone(),
             permission,
             deployment: DeploymentDigest::from_bytes(digest),

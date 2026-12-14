@@ -28,37 +28,52 @@ fn web3_checkpoint_verification_requires_valid_first_chain_root() {
     if let Some(chain_anchor) = missing.chain_anchor.as_mut() {
         chain_anchor.anchored_checkpoint_seq = 1;
     }
-    let body = checkpoint_statement_body(&missing.checkpoint_statement);
-    let signature = chio_core_types::CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| {
-            operator_keypair()
-                .sign_wrapped(crate::anchors::CHIO_CHECKPOINT_STATEMENT_SCHEMA, &canonical)
-        })
-        .unwrap();
-    missing.checkpoint_statement.signature = signature;
+    resign_checkpoint(&mut missing.checkpoint_statement, &checkpoint_keypair());
 
     assert!(matches!(
-        verify_anchor_inclusion_proof(&missing),
+        verify_anchor_inclusion_proof(&missing, &operator_pins(), &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message == "checkpoint 1 must carry chain_root"
     ));
 
     let mut incorrect = missing;
     incorrect.checkpoint_statement.chain_root = Some(Hash::zero());
-    let body = checkpoint_statement_body(&incorrect.checkpoint_statement);
-    let signature = chio_core_types::CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| {
-            operator_keypair()
-                .sign_wrapped(crate::anchors::CHIO_CHECKPOINT_STATEMENT_SCHEMA, &canonical)
-        })
-        .unwrap();
-    incorrect.checkpoint_statement.signature = signature;
+    resign_checkpoint(&mut incorrect.checkpoint_statement, &checkpoint_keypair());
 
     assert!(matches!(
-        verify_anchor_inclusion_proof(&incorrect),
+        verify_anchor_inclusion_proof(&incorrect, &operator_pins(), &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("does not commit its own chain leaf")
     ));
+}
+
+#[test]
+fn first_checkpoint_requires_the_domain_separated_chain_leaf() {
+    let mut proof = sample_anchor_inclusion_proof();
+    proof.receipt_inclusion.checkpoint_seq = 1;
+    proof.chain_anchor.as_mut().unwrap().anchored_checkpoint_seq = 1;
+    proof.checkpoint_statement.checkpoint_seq = 1;
+    let statement = &proof.checkpoint_statement;
+    let leaf = canonical_json_bytes(&json!({
+        "checkpoint_seq": 1,
+        "batch_start_seq": statement.batch_start_seq,
+        "batch_end_seq": statement.batch_end_seq,
+        "merkle_root": statement.merkle_root,
+    }))
+    .unwrap();
+
+    proof.checkpoint_statement.chain_root = Some(crate::merkle::leaf_hash(&leaf));
+    resign_checkpoint(&mut proof.checkpoint_statement, &checkpoint_keypair());
+    assert!(matches!(
+        verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys()),
+        Err(Web3ContractError::InvalidProof(reason))
+            if reason.contains("does not commit its own chain leaf")
+    ));
+    let mut preimage = b"chio.checkpoint-chain-leaf.v1\0".to_vec();
+    preimage.extend_from_slice(&leaf);
+    proof.checkpoint_statement.chain_root = Some(crate::merkle::leaf_hash(&preimage));
+    resign_checkpoint(&mut proof.checkpoint_statement, &checkpoint_keypair());
+    verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys()).unwrap();
 }
 
 #[test]
@@ -66,17 +81,10 @@ fn web3_checkpoint_verification_rejects_tree_size_outside_signed_batch_range() {
     let mut proof = sample_anchor_inclusion_proof();
     proof.checkpoint_statement.tree_size = 2;
     proof.receipt_inclusion.proof.tree_size = 2;
-    let body = checkpoint_statement_body(&proof.checkpoint_statement);
-    let signature = chio_core_types::CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| {
-            operator_keypair()
-                .sign_wrapped(crate::anchors::CHIO_CHECKPOINT_STATEMENT_SCHEMA, &canonical)
-        })
-        .unwrap();
-    proof.checkpoint_statement.signature = signature;
+    resign_checkpoint(&mut proof.checkpoint_statement, &checkpoint_keypair());
 
     assert!(matches!(
-        verify_anchor_inclusion_proof(&proof),
+        verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("tree_size 2 does not match covered entry count 1")
     ));

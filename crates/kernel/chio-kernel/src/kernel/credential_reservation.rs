@@ -292,6 +292,7 @@ impl ChioKernel {
     #[cfg(test)]
     pub(crate) fn reserve_dispatch_credentials(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         dpop_required: bool,
@@ -299,6 +300,7 @@ impl ChioKernel {
         durable_execution_nonce: bool,
     ) -> Result<DispatchCredentialReservation<'_>, KernelError> {
         self.prepare_dispatch_credentials(
+            snapshot,
             request,
             cap,
             dpop_required,
@@ -318,6 +320,7 @@ impl ChioKernel {
     #[cfg(test)]
     pub(crate) fn reserve_caller_authorization_credentials(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         dpop_required: bool,
@@ -325,6 +328,7 @@ impl ChioKernel {
         require_governed_approval: bool,
     ) -> Result<DispatchCredentialReservation<'_>, KernelError> {
         self.reserve_credentials(
+            snapshot,
             request,
             cap,
             dpop_required,
@@ -341,6 +345,7 @@ impl ChioKernel {
     #[cfg(test)]
     fn reserve_credentials(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         dpop_required: bool,
@@ -349,6 +354,7 @@ impl ChioKernel {
         require_governed_approval: bool,
     ) -> Result<DispatchCredentialReservation<'_>, KernelError> {
         self.prepare_credentials(CredentialPreparationInput {
+            snapshot,
             request,
             cap,
             dpop_required,

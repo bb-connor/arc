@@ -443,13 +443,81 @@ fn signed_finding_delivery_receipt(
             })),
             trust_level: Default::default(),
             tenant_id: None,
-            kernel_key: delivery_key.public_key(),
-            bbs_projection_version: None,
+            signer: delivery_key.public_key().id(),
+            subject: None,
         },
-        &delivery_key,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Receipt,
+            Arc::new(delivery_key.clone()),
+        ),
     )
     .expect("sign finding delivery receipt");
     (receipt, delivery_key)
+}
+
+#[test]
+fn finding_delivery_requires_the_configured_key_and_exact_signed_parent() {
+    let (parent, issuer) = signed_finding_delivery_receipt("status-feed/delivery");
+    let other = make_keypair().public_key();
+    let mut kernel = make_kernel(make_config());
+
+    assert!(kernel
+        .require_finding_delivery_parent(&parent.id, &parent)
+        .is_err());
+    kernel.set_finding_delivery_receipt_authorities(vec![other.clone()]);
+    assert!(kernel
+        .require_finding_delivery_parent(&parent.id, &parent)
+        .is_err());
+    kernel.set_finding_delivery_receipt_authorities(vec![other.clone(), issuer.public_key()]);
+    assert!(kernel
+        .require_finding_delivery_parent(&parent.id, &parent)
+        .is_ok());
+    assert!(kernel
+        .require_finding_delivery_parent("different-id", &parent)
+        .is_err());
+
+    // Changing a claimed id to another configured key still cannot substitute
+    // either the signed body or its issuer.
+    let mut relabeled = parent.clone();
+    relabeled.signer = other.id();
+    assert!(kernel
+        .require_finding_delivery_parent(&parent.id, &relabeled)
+        .is_err());
+    let mut changed = parent.clone();
+    changed.capability_id.push('x');
+    assert!(kernel
+        .require_finding_delivery_parent(&parent.id, &changed)
+        .is_err());
+    let (unrelated, _) = signed_finding_delivery_receipt("different-feed");
+    let mut swapped = parent.clone();
+    swapped.signature = unrelated.signature;
+    assert!(kernel
+        .require_finding_delivery_parent(&parent.id, &swapped)
+        .is_err());
+}
+
+#[test]
+fn even_a_valid_signed_denial_is_not_a_finding_delivery() {
+    let (parent, issuer) = signed_finding_delivery_receipt("status-feed/delivery");
+    let mut kernel = make_kernel(make_config());
+    kernel.set_finding_delivery_receipt_authorities(vec![issuer.public_key()]);
+    let mut body = parent.body();
+    body.decision = Some(Decision::Deny {
+        reason: "no delivery".to_owned(),
+        guard: "delivery".to_owned(),
+    });
+    let signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Receipt,
+        Arc::new(issuer.clone()),
+    );
+    let denied = chio_core::receipt::body::ChioReceipt::sign(body, &signer)
+        .expect("signed negative control");
+    assert!(denied
+        .verify_signature(&issuer.public_key())
+        .expect("signature"));
+    assert!(kernel
+        .require_finding_delivery_parent(&denied.id, &denied)
+        .is_err());
 }
 
 #[test]

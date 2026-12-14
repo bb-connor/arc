@@ -9,7 +9,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use chio_core_types::canonical_json_bytes;
+use chio_core_types::{canonical_json_bytes, Keypair};
 use chio_secret_broker::inherited_fd::PREPARED_BROKER_FD;
 use chio_secret_broker::protocol::{BrokerExecuteRequest, BrokerExecuteResponse};
 use chio_secret_broker::service::{
@@ -17,6 +17,10 @@ use chio_secret_broker::service::{
 };
 use chio_test_support::prelude::*;
 use serde_json::{json, Value};
+
+// Fixed SecretBroker completion key from xtask/src/broker_receipt_vectors.rs.
+// Select it independently of the response, including for the tampered case.
+const COMPLETION_RECEIPT_SEED: [u8; 32] = [43; 32];
 
 fn fixture<T: serde::de::DeserializeOwned>(name: &str) -> T {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -29,6 +33,9 @@ fn fixture<T: serde::de::DeserializeOwned>(name: &str) -> T {
 fn command(descriptor: &impl AsRawFd) -> Command {
     let executable = std::env::var_os("CHIO_BROKER_MCP_TOOL")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_chio-broker-mcp").into());
+    let receipt_signer = Keypair::from_seed(&COMPLETION_RECEIPT_SEED)
+        .public_key()
+        .to_text();
     let mut command = Command::new(executable);
     command
         .env_clear()
@@ -38,7 +45,7 @@ fn command(descriptor: &impl AsRawFd) -> Command {
             "--tool-name",
             "send",
             "--receipt-signer",
-            "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff",
+            &receipt_signer,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

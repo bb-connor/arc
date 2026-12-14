@@ -1,22 +1,28 @@
 //! Admission never treats a stale status cache as live issuer authority.
 use super::*;
 use chio_kernel::authority::lifecycle::issuer_is_live;
+use chio_kernel::authority::replication::{validate_enrolled_state, validate_state};
 use chio_kernel::KernelError;
+use std::collections::BTreeSet;
 
-pub(super) fn validate_status_lifecycle(status: &TrustAuthorityStatus) -> Result<(), CliError> {
+pub(super) fn validate_status_lifecycle(
+    status: &TrustAuthorityStatus,
+    current: KeyId,
+    published: &BTreeSet<KeyId>,
+) -> Result<(), CliError> {
     let Some(state) = &status.issuer_state else {
         return Ok(());
     };
-    chio_kernel::authority::replication::validate_state(state)?;
-    if status.public_key.as_deref() != Some(state.public_key_hex.as_str())
+    validate_state(state)?;
+    let history = state
+        .trusted_keys
+        .iter()
+        .map(|key| key.key_id)
+        .collect::<BTreeSet<_>>();
+    if current != state.key_id
         || status.generation != Some(state.generation)
         || status.rotated_at != Some(state.rotated_at)
-        || status.trusted_public_keys.iter().any(|public| {
-            !state
-                .trusted_keys
-                .iter()
-                .any(|key| &key.public_key_hex == public)
-        })
+        || !published.is_subset(&history)
     {
         return Err(CliError::cli_other_error(
             "authority status disagrees with its lifecycle state",
@@ -25,7 +31,78 @@ pub(super) fn validate_status_lifecycle(status: &TrustAuthorityStatus) -> Result
     Ok(())
 }
 
+impl CapabilityPins<'_> {
+    /// The operator enrolls the complete history. Expired or revoked pins stay
+    /// in that history but must be absent from the service's live projection.
+    pub(super) fn live_issuer_ids(
+        &self,
+        cache: &AuthorityKeyCache,
+        now: u64,
+    ) -> Result<BTreeSet<KeyId>, CliError> {
+        let Some(state) = &cache.issuer_state else {
+            if cache.generation.is_some() || cache.rotated_at.is_some() || self.trusted.len() != 1 {
+                return Err(CliError::cli_other_error(
+                    "remote capability authority is missing issuer lifecycle state",
+                ));
+            }
+            return Ok(BTreeSet::from([self.current.id()]));
+        };
+        validate_enrolled_state(state, &self.keys)?;
+        if state.key_id != self.current.id()
+            || state.trusted_keys.len() != self.trusted.len()
+            || cache.generation != Some(state.generation)
+            || cache.rotated_at != Some(state.rotated_at)
+        {
+            return Err(CliError::cli_other_error(
+                "remote capability authority history disagrees with its operator pins or generation",
+            ));
+        }
+        let mut live = BTreeSet::new();
+        for (index, key) in state.trusted_keys.iter().enumerate() {
+            if issuer_is_live(state, index, None, now)? {
+                live.insert(key.key_id);
+            }
+        }
+        Ok(live)
+    }
+}
+
 impl AuthorityKeyCache {
+    /// The independently enrolled head cannot rotate through a status refresh.
+    /// With that head fixed, a later generation may only retire or revoke
+    /// historical issuers. Even an omitted live key keeps its original history.
+    pub(super) fn ensure_history_not_rewritten(&self, installed: &Self) -> Result<(), CliError> {
+        use chio_kernel::authority::lifecycle::AuthorityKeyLifecycle::{
+            Retired, Revoked, VerificationOnly,
+        };
+        let (Some(next), Some(previous)) = (&self.issuer_state, &installed.issuer_state) else {
+            return Ok(());
+        };
+        if next.key_id != previous.key_id
+            || next.trusted_keys.len() != previous.trusted_keys.len()
+            || !previous
+                .trusted_keys
+                .iter()
+                .zip(&next.trusted_keys)
+                .all(|(old, new)| {
+                    old.key_id == new.key_id
+                        && old.generation == new.generation
+                        && old.activated_at == new.activated_at
+                        && (old.lifecycle == new.lifecycle
+                            || matches!(
+                                (&old.lifecycle, &new.lifecycle),
+                                (VerificationOnly { .. }, Retired { at } | Revoked { at })
+                                    | (Retired { .. }, Revoked { at }) if *at >= previous.rotated_at
+                            ))
+                })
+        {
+            return Err(CliError::cli_other_error(
+                "remote authority status rewrote issuer history",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn live_keys(&self, now: u64) -> Vec<PublicKey> {
         self.trusted
             .iter()
@@ -34,19 +111,22 @@ impl AuthorityKeyCache {
             .collect()
     }
 
-    fn permits(&self, issuer: &PublicKey, issued_at: Option<u64>, now: u64) -> bool {
-        if !self.trusted.contains(issuer) {
+    pub(super) fn permits(&self, issuer: &PublicKey, issued_at: Option<u64>, now: u64) -> bool {
+        if !self.trusted.iter().any(|pin| same_key(pin, issuer)) {
             return false;
         }
         let Some(state) = &self.issuer_state else {
             // Status without issuer lifecycle state (keyring and seed-file
             // backends): trust only the current key.
-            return self.current.as_ref() == Some(issuer);
+            return self
+                .current
+                .as_ref()
+                .is_some_and(|pin| same_key(pin, issuer));
         };
         state
             .trusted_keys
             .iter()
-            .position(|key| key.public_key_hex == issuer.to_hex())
+            .position(|key| key.key_id == issuer.id())
             .is_some_and(|index| matches!(issuer_is_live(state, index, issued_at, now), Ok(true)))
     }
 }
@@ -59,6 +139,10 @@ impl RemoteCapabilityAuthority {
         now: u64,
     ) -> Result<(), KernelError> {
         let observed = self.clock.unix_millis()?.as_secs();
+        let pins = self
+            .operator_pins()
+            .map_err(|_| KernelError::UntrustedIssuer)?;
+        let issuer = pins.resolve(issuer).ok_or(KernelError::UntrustedIssuer)?;
         // Retirement must be observed at fresh admission, including when a
         // diagnostic cache entry has not reached its refresh interval yet.
         self.refresh_status().map_err(|error| {
@@ -74,11 +158,11 @@ impl RemoteCapabilityAuthority {
         // Refresh and cache contention can cross a retirement deadline. Sample
         // under the final cache lock, retaining every earlier time floor.
         let after_refresh = self.clock.unix_millis()?.as_secs();
-        if cache.permits(
-            issuer,
-            Some(issued_at),
-            now.max(observed).max(after_refresh),
-        ) {
+        let now = now.max(observed).max(after_refresh);
+        if pins.validate(&cache, now).is_ok()
+            && cache.refreshed_at.elapsed() < AUTHORITY_CACHE_TTL
+            && cache.permits(&issuer, Some(issued_at), now)
+        {
             Ok(())
         } else {
             Err(KernelError::UntrustedIssuer)

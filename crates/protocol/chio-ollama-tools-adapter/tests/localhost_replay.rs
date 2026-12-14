@@ -56,7 +56,7 @@ fn adapter(transport: Arc<dyn transport::Transport>) -> OllamaAdapter {
             "ollama-1",
             "Ollama Chat",
             "0.1.0",
-            "deadbeef",
+            chio_core::Keypair::from_seed(&[61; 32]).public_key().id(),
             "local_chio_demo",
         ),
         transport,

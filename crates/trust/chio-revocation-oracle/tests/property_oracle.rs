@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use chio_revocation_oracle::{
-    Ed25519RootSigner, EpochNonce, InMemoryRevocationOracle, RevocationKey, RevocationOracle,
+    EpochNonce, EpochRootAuthority, InMemoryRevocationOracle, RevocationKey, RevocationOracle,
     SubjectId,
 };
 use proptest::collection::vec;
@@ -76,23 +76,24 @@ proptest! {
     fn root_signature_verification(subject in "[a-z0-9]{1,24}", nonce in 0_u64..10_000) {
         let mut oracle = InMemoryRevocationOracle::new();
         let key = key(subject, nonce);
-        let signer = Ed25519RootSigner::from_signing_key(
-            "property-oracle-root",
+        let signer = EpochRootAuthority::from_seed_text(
             "0404040404040404040404040404040404040404040404040404040404040404",
         )
         .map_err(|err| TestCaseError::fail(format!("signer init failed: {err}")))?;
-        let verifier = signer.verifier();
+        let verifier = chio_revocation_oracle::RevocationFeedPin::new(chio_core_types::Keypair::from_seed(&[4;32]).public_key());
         oracle
             .insert(key, 10)
             .map_err(|err| TestCaseError::fail(format!("insert failed: {err}")))?;
 
-        let mut signed = oracle
+        let signed = oracle
             .signed_epoch_root(&signer)
             .map_err(|err| TestCaseError::fail(format!("sign failed: {err}")))?;
 
-        prop_assert!(signed.verify(&verifier).is_ok());
-        signed.signature.signature_bytes.push(0);
-        prop_assert!(signed.verify(&verifier).is_err());
+        prop_assert!(chio_revocation_oracle::verify_epoch_root(&signed, &verifier).is_ok());
+        let mut wire = serde_json::to_value(signed).map_err(|e|TestCaseError::fail(e.to_string()))?;
+        let sig = wire["signature"]["signature"].as_str().ok_or_else(||TestCaseError::fail("missing signature"))?;
+        wire["signature"]["signature"] = format!("{sig}A").into();
+        prop_assert!(serde_json::from_value::<chio_revocation_oracle::SignedEpochRoot>(wire).is_err());
     }
 
     #[test]

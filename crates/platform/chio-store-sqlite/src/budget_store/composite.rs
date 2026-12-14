@@ -937,6 +937,7 @@ impl SqliteBudgetStore {
         let stored_operation = crate::admission_operation_store::load_operation_for_participant_tx(
             transaction,
             binding.operation.binding().operation_id(),
+            owner.original_authorities(),
         )
         .map_err(|error| map_credit_exposure_error(error, owner.fence.owner_epoch))?
         .ok_or_else(|| {

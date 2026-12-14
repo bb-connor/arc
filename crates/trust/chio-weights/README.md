@@ -1,63 +1,72 @@
 # chio-weights
 
-Model-card schema and attestation helpers for Chio provider binding.
-A card declares a SHA-256 weights digest, permitted capability scopes,
-banned tools, training-data class, issuer, and validity window. Sigstore
-verification and local lineage digest helpers accompany the typed card.
+A model card records the publisher's SHA-256 commitment to model weights,
+allowed capabilities, banned tools, training-data class and validity window.
+The crate verifies the publisher's signature against independently pinned
+keys. The consumer must then check the exact bytes it will use and enforce
+the card's restrictions.
 
-## Usage
+**Migration status.** Verification is blocked until the body freeze registers
+`chio.weights.model-card.v1` for `OperatorConfig`. The staged verifier returns
+`WeightsError::SchemaUnavailable` when registration is absent. Policy, CLI
+and kernel integration remain pending. This path is unreleased.
 
-Create a fixture card over explicit weights bytes and round-trip canonical JSON:
+## Verify a card and its weights
+
+Collect full publisher keys from trusted operator configuration before opening
+the card. The input is a single canonical JSON `SignedExportEnvelope<ModelCard>`
+with `body`, `signer` and `signature`. The signed `issuer` text conveys no
+authority. A separate cosign bundle cannot make an unsigned card acceptable.
+
+The following example shows the call order once the schema is registered.
+It reads at most one byte beyond the 1 MiB envelope limit so that the decoder
+can reject an oversized file. Use the returned weights for the model.
 
 ```rust
-use chio_weights::{weights_hash_of, ModelCard, StringSet};
-let issued = chrono::DateTime::parse_from_rfc3339("2026-04-30T12:00:00Z")?
-    .with_timezone(&chrono::Utc);
-let card = ModelCard::new(
-    weights_hash_of(b"fixture weights"), StringSet::new(["tool:read"]),
-    StringSet::new(["tool:exec"]), "public-internet", "https://example.com/issuer",
-    issued, issued + chrono::Duration::days(30),
-)?;
-let bytes = card.to_canonical_json()?;
-assert_eq!(ModelCard::from_canonical_json(&bytes)?, card);
-assert!(card.allowed_capability_set.covers(&StringSet::new(["tool:read"])));
-# Ok::<(), Box<dyn std::error::Error>>(())
+use chio_core_types::PublicKey;
+use chio_weights::{verify_signed_model_card, TrustedModelCardKeys, VerifiedModelCard};
+use std::{fs::File, io::Read, path::Path};
+
+fn verify_model_files(
+    publisher_keys: impl IntoIterator<Item = PublicKey>,
+    card_path: &Path,
+    load_weights: impl FnOnce() -> std::io::Result<Vec<u8>>,
+) -> Result<(VerifiedModelCard, Vec<u8>), Box<dyn std::error::Error>> {
+    let trusted = TrustedModelCardKeys::new(publisher_keys)?;
+    let mut envelope = Vec::new();
+    File::open(card_path)?
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut envelope)?;
+    let verified = verify_signed_model_card(&envelope, &trusted)?;
+    let weights = load_weights()?;
+    verified.verify_weights(&weights)?;
+    Ok((verified, weights))
+}
 ```
 
-Authenticate signed card bytes through `verify_model_card_bundle` with a
-trusted verifier, explicit certificate identity expectation, and current time.
+`verify_signed_model_card` reads the fallible `SystemClock`. Hosts with a
+trusted `DateTime<Utc>` reading can call
+`verify_signed_model_card_at(&envelope, &trusted, now)` instead. A card is
+live when `issued_at <= now < expires_at`. Before reusing a verified card,
+check the current pins with `trusted.require_signer(verified.signer())?`
+and the trusted time with `verified.require_live(now)?`.
+
+`verified.card()` exposes the authenticated `ModelCard` for scope and tool
+checks. `verified.signer()` identifies the pinned publisher key.
+`verified.body_digest()` identifies the canonical card body. The separate
+`weights_hash` field commits to the model bytes.
 
 ## Features
 
 | Feature | Default | Effect |
 | --- | --- | --- |
-| `default` | Yes | Empty; card, bundle, and lineage APIs are available. |
-| `smoke` | No | Enables captured cross-provider equivalence test cases. |
-| `kani` | No | Selects software SHA-256 and core Kani support; harnesses require `cfg(kani)`. |
+| `default` | Yes | No optional features enabled. |
+| `smoke` | No | Enables captured cross-provider equivalence cases. |
+| `kani` | No | Selects software SHA-256 and core Kani support. Harnesses require `cfg(kani)`. |
 | `kani-research` | No | Includes `kani` and opt-in unproved crypto research harnesses. |
-
-## Guarantees
-
-- `ModelCard::new` validates version, lowercase digest, set entries, required
-  text, and ordered validity window. Canonical decoding is bounded to 1 MiB.
-- `verify_model_card_bundle` delegates bundle authentication, requires the
-  card issuer to equal the verified certificate identity, then checks expiry.
-- `anchor_model_card` requires supplied bytes to decode to the verified card.
-  It emits an unsigned digest anchor; `is_signed` always returns false.
-- `verify_model_card_anchor` checks its projection and metadata and rejects
-  every imported signed state because no anchor signature verifier is wired.
-
-## Status
-
-Implemented schema, verifier adapter, and local digest anchors. Provider
-weights/scope/tool refusal lives in `chio-kernel`'s binding consumer.
-Sigstore results retain the shared verifier's transparency limitations.
-Unsigned lineage anchors authenticate no registry publisher or deployment.
 
 ## Related
 
-- [Architecture](ARCHITECTURE.md)
-- [Protocol contract](../../../spec/PROTOCOL.md#41-canonical-json)
-- [chio-attest-verify](../chio-attest-verify/README.md)
-
-[License](../../../LICENSE)
+- [Architecture, refusal cases and legacy lineage](ARCHITECTURE.md)
+- [Canonical JSON](../../../spec/PROTOCOL.md#41-canonical-json)
+- [License](../../../LICENSE)

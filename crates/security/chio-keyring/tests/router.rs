@@ -7,22 +7,22 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chio_core_types::crypto::{verify_wrapped_bytes, ExemptFormat, SigningMessage, SigningWrapper};
+use chio_core_types::crypto::{verify_wrapped_bytes, SigningMessage, SigningWrapper};
 use chio_core_types::{
-    CanonicalBytes, Ed25519Backend, Keypair, PublicKey, Signature, SigningBackend,
+    AuthorityRole, CanonicalBytes, Keypair, PublicKey, RoleSigner, Signer, SigningOutcome,
 };
 use chio_keyring::{
-    derive_key_id, AnchorId, ArtifactTimeAnchorKind, AuthorityId, BootstrapAuthorization, EventId,
-    EventReason, KeyLogAuthorizations, KeyLogEventBody, KeyLogOperation, KeyLogPolicy,
-    KeyLogPolicyConfig, KeyringSigningRouter, LogId, NewKeyProofOfPossession, OldKeyAuthorization,
-    RecoveryPolicyId, SignedArtifactTimeAnchor, SignedKeyLogEvent, SigningTopology,
-    SqliteKeyLogStore, SqlitePinnedKeyLogVerifier, WitnessId, WitnessRosterId, WitnessSignature,
-    WitnessedRotationRuntime, KEY_LOG_EVENT_SCHEMA,
+    AnchorId, ArtifactTimeAnchorKind, AuthorityId, BootstrapAuthorization, EventId, EventReason,
+    KeyLogAuthorizations, KeyLogEventBody, KeyLogOperation, KeyLogPolicy, KeyLogPolicyConfig,
+    KeyringSigningRouter, LogId, NewKeyProofOfPossession, OldKeyAuthorization, RecoveryPolicyId,
+    SignedArtifactTimeAnchor, SignedKeyLogEvent, SigningTopology, SqliteKeyLogStore,
+    SqlitePinnedKeyLogVerifier, WitnessId, WitnessRosterId, WitnessSignature,
+    WitnessedRotationRuntime, ARTIFACT_TIME_ANCHOR_SCHEMA, KEY_LOG_EVENT_SCHEMA,
 };
 
 mod support;
 
-use support::{private_tempdir, trusted_temp_path};
+use support::{cold_root, keypair, private_tempdir, role_signer, trusted_temp_path, LOG_ROLE};
 
 const ARTIFACT_SCHEMA: &str = "chio.receipt.v1";
 
@@ -32,10 +32,6 @@ fn artifact_body(label: &str) -> CanonicalBytes {
 
 fn artifact_wrapper(canonical: &CanonicalBytes) -> SigningWrapper {
     SigningWrapper::new(ARTIFACT_SCHEMA, canonical).test_unwrap()
-}
-
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
 }
 
 struct FixedClock(u64);
@@ -75,10 +71,10 @@ impl chio_keyring::KeyLogActivationGuard for AcceptingActivationGuard {
 
 struct ReadyLog {
     store: Arc<SqliteKeyLogStore>,
-    operator: Ed25519Backend,
-    old: Ed25519Backend,
-    new: Ed25519Backend,
-    artifact_time_signer: Ed25519Backend,
+    operator: Arc<RoleSigner>,
+    old: Arc<Keypair>,
+    new: Arc<Keypair>,
+    artifact_time_signer: Arc<RoleSigner>,
     artifact_time_anchor_id: AnchorId,
     rotation: SignedKeyLogEvent,
     checkpoint_hash: chio_core_types::Hash,
@@ -86,22 +82,24 @@ struct ReadyLog {
 }
 
 fn ready_log(path: &Path) -> ReadyLog {
-    let bootstrap = backend(1);
-    let operator = backend(10);
-    let old = backend(2);
-    let new = backend(3);
-    let witness_a = backend(20);
-    let witness_b = backend(21);
-    let witness_c = backend(22);
-    let artifact_time_signer = backend(70);
+    let bootstrap = keypair(1);
+    let operator = Arc::new(role_signer(AuthorityRole::KeyLogOperator, 10));
+    let old = keypair(2);
+    let new = keypair(3);
+    let witness_a = role_signer(AuthorityRole::KeyLogWitness, 20);
+    let witness_b = role_signer(AuthorityRole::KeyLogWitness, 21);
+    let witness_c = role_signer(AuthorityRole::KeyLogWitness, 22);
+    let artifact_time_signer = Arc::new(role_signer(AuthorityRole::KeyLogTimeAnchor, 70));
     let artifact_time_anchor_id = AnchorId::new("timestamp.router.v1").test_unwrap();
     let log_id = LogId::new("log.router.test").test_unwrap();
     let authority_id = AuthorityId::new("authority.router.test").test_unwrap();
     let roster_id = WitnessRosterId::new("roster.router.v1").test_unwrap();
     let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+        role: LOG_ROLE,
+        cold_root: cold_root(),
         log_id: log_id.clone(),
         authority_id: authority_id.clone(),
-        bootstrap_key: bootstrap.public_key().test_unwrap(),
+        bootstrap_key: bootstrap.public_key(),
         operator_key: operator.public_key().test_unwrap(),
         witness_roster_id: roster_id.clone(),
         witness_keys: BTreeMap::from([
@@ -136,13 +134,8 @@ fn ready_log(path: &Path) -> ReadyLog {
         event_id: EventId::new("event.genesis").test_unwrap(),
         previous_event_hash: None,
         authority_id: authority_id.clone(),
-        key_id: derive_key_id(
-            old.public_key().test_unwrap().algorithm(),
-            &old.public_key().test_unwrap(),
-        )
-        .test_unwrap(),
-        algorithm: old.public_key().test_unwrap().algorithm(),
-        public_key: old.public_key().test_unwrap(),
+        key_id: old.public_key().id(),
+        public_key: old.public_key(),
         operation: KeyLogOperation::Genesis,
         effective_at: 1_000,
         verify_until: None,
@@ -151,7 +144,7 @@ fn ready_log(path: &Path) -> ReadyLog {
     };
     let genesis = SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::bootstrap(
-            BootstrapAuthorization::sign(&genesis_body, &bootstrap).test_unwrap(),
+            BootstrapAuthorization::sign(&genesis_body, &*bootstrap).test_unwrap(),
         ),
         body: genesis_body,
     };
@@ -160,15 +153,10 @@ fn ready_log(path: &Path) -> ReadyLog {
         log_id,
         sequence: 1,
         event_id: EventId::new("event.rotation.1").test_unwrap(),
-        previous_event_hash: Some(genesis.envelope_hash().test_unwrap()),
+        previous_event_hash: Some(genesis.event_hash().test_unwrap()),
         authority_id,
-        key_id: derive_key_id(
-            new.public_key().test_unwrap().algorithm(),
-            &new.public_key().test_unwrap(),
-        )
-        .test_unwrap(),
-        algorithm: new.public_key().test_unwrap().algorithm(),
-        public_key: new.public_key().test_unwrap(),
+        key_id: new.public_key().id(),
+        public_key: new.public_key(),
         operation: KeyLogOperation::Rotate {
             previous_key_id: genesis.body.key_id,
             witness_roster_id: roster_id,
@@ -181,8 +169,8 @@ fn ready_log(path: &Path) -> ReadyLog {
     };
     let rotation = SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::rotation(
-            OldKeyAuthorization::sign(&rotation_body, &old).test_unwrap(),
-            NewKeyProofOfPossession::sign(&rotation_body, &new).test_unwrap(),
+            OldKeyAuthorization::sign(&rotation_body, &*old).test_unwrap(),
+            NewKeyProofOfPossession::sign(&rotation_body, &*new).test_unwrap(),
         ),
         body: rotation_body,
     };
@@ -230,29 +218,20 @@ fn router_persists_epoch_evidence_cuts_over_atomically_and_reopens_exact_selecto
     let directory = private_tempdir().test_unwrap();
     let path = trusted_temp_path(&directory, "router.sqlite");
     let ready = ready_log(&path);
-    let router = KeyringSigningRouter::open(Arc::clone(&ready.store), Box::new(ready.old.clone()))
-        .test_unwrap();
+    let router =
+        KeyringSigningRouter::open(Arc::clone(&ready.store), ready.old.clone()).test_unwrap();
     let staged = router
-        .stage_pending(
-            ready.rotation.body.event_id.clone(),
-            Box::new(ready.new.clone()),
-        )
+        .stage_pending(ready.rotation.body.event_id.clone(), ready.new.clone())
         .test_unwrap();
     assert!(router
-        .stage_pending(
-            ready.rotation.body.event_id.clone(),
-            Box::new(ready.new.clone()),
-        )
+        .stage_pending(ready.rotation.body.event_id.clone(), ready.new.clone(),)
         .is_err());
 
     // A failed request drops its volatile lease; durable pending state remains
     // resumable without restarting the authority or admitting two owners.
     drop(staged);
     let mut staged = router
-        .stage_pending(
-            ready.rotation.body.event_id.clone(),
-            Box::new(ready.new.clone()),
-        )
+        .stage_pending(ready.rotation.body.event_id.clone(), ready.new.clone())
         .test_unwrap();
 
     let first = router
@@ -263,24 +242,14 @@ fn router_persists_epoch_evidence_cuts_over_atomically_and_reopens_exact_selecto
         .test_unwrap();
     assert_eq!(first_retry, first);
     assert_eq!(first.signing_epoch, 0);
-    assert_eq!(
-        first.key_id,
-        derive_key_id(
-            ready.old.public_key().test_unwrap().algorithm(),
-            &ready.old.public_key().test_unwrap()
-        )
-        .test_unwrap()
-    );
+    assert_eq!(first.key_id, ready.old.public_key().id());
     let mut corrupted_evidence = first.clone();
     corrupted_evidence.artifact_signature = ready
         .old
-        .sign_bytes(SigningMessage::exempt(
-            ExemptFormat::JwsSigningInput,
-            b"corrupted evidence",
-        ))
+        .sign_wrapped(ARTIFACT_SCHEMA, &artifact_body("corrupted evidence"))
         .test_unwrap();
     assert!(matches!(
-        corrupted_evidence.verify(&ready.old.public_key().test_unwrap()),
+        corrupted_evidence.verify(&ready.old.public_key()),
         Err(chio_keyring::KeyringError::InvalidSignature)
     ));
     assert!(matches!(
@@ -306,14 +275,7 @@ fn router_persists_epoch_evidence_cuts_over_atomically_and_reopens_exact_selecto
         .sign_canonical(1, ARTIFACT_SCHEMA, &serde_json::json!({"artifact": 4}))
         .test_unwrap();
     assert_eq!(second.signing_epoch, 1);
-    assert_eq!(
-        second.key_id,
-        derive_key_id(
-            ready.new.public_key().test_unwrap().algorithm(),
-            &ready.new.public_key().test_unwrap()
-        )
-        .test_unwrap()
-    );
+    assert_eq!(second.key_id, ready.new.public_key().id());
     assert_eq!(
         ready.store.load_artifact_signatures().test_unwrap().len(),
         2
@@ -322,26 +284,26 @@ fn router_persists_epoch_evidence_cuts_over_atomically_and_reopens_exact_selecto
     drop(ready.store);
 
     let reopened_store = Arc::new(SqliteKeyLogStore::open(&path, ready.policy).test_unwrap());
-    assert!(KeyringSigningRouter::open(Arc::clone(&reopened_store), Box::new(ready.old)).is_err());
-    KeyringSigningRouter::open(reopened_store, Box::new(ready.new)).test_unwrap();
+    assert!(KeyringSigningRouter::open(Arc::clone(&reopened_store), ready.old).is_err());
+    KeyringSigningRouter::open(reopened_store, ready.new).test_unwrap();
 }
 
 /// Panics on an identity read once armed, while the selector write lock is held.
 struct PanicOnArmedIdentityBackend {
-    inner: Ed25519Backend,
+    inner: Arc<Keypair>,
     armed: Arc<AtomicBool>,
 }
 
-impl SigningBackend for PanicOnArmedIdentityBackend {
+impl Signer for PanicOnArmedIdentityBackend {
     fn public_key(&self) -> chio_core_types::Result<PublicKey> {
         if self.armed.load(Ordering::SeqCst) {
             panic!("staged identity read panicked");
         }
-        self.inner.public_key()
+        Ok(self.inner.public_key())
     }
 
-    fn sign_bytes(&self, message: SigningMessage<'_>) -> chio_core_types::Result<Signature> {
-        self.inner.sign_bytes(message)
+    fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+        Signer::sign(&*self.inner, message)
     }
 }
 
@@ -350,13 +312,13 @@ fn keyring_public_key_errors_when_selector_lock_is_poisoned() {
     let directory = private_tempdir().test_unwrap();
     let path = trusted_temp_path(&directory, "router.sqlite");
     let ready = ready_log(&path);
-    let router = KeyringSigningRouter::open(Arc::clone(&ready.store), Box::new(ready.old.clone()))
-        .test_unwrap();
+    let router =
+        KeyringSigningRouter::open(Arc::clone(&ready.store), ready.old.clone()).test_unwrap();
     let armed = Arc::new(AtomicBool::new(false));
     let mut staged = router
         .stage_pending(
             ready.rotation.body.event_id.clone(),
-            Box::new(PanicOnArmedIdentityBackend {
+            Arc::new(PanicOnArmedIdentityBackend {
                 inner: ready.new.clone(),
                 armed: Arc::clone(&armed),
             }),
@@ -375,23 +337,20 @@ fn keyring_public_key_errors_when_selector_lock_is_poisoned() {
         Err(chio_keyring::KeyringError::Synchronization)
     ));
     assert!(matches!(
-        router.sign_message_with_identity(SigningMessage::exempt(
-            ExemptFormat::JwsSigningInput,
-            b"m"
-        )),
+        router.sign_canonical(0, ARTIFACT_SCHEMA, &serde_json::json!({"poisoned": true})),
         Err(chio_keyring::KeyringError::Synchronization)
     ));
 }
 
-struct PanicOnDropBackend(Ed25519Backend);
+struct PanicOnDropBackend(Arc<Keypair>);
 
-impl SigningBackend for PanicOnDropBackend {
+impl Signer for PanicOnDropBackend {
     fn public_key(&self) -> chio_core_types::Result<PublicKey> {
-        self.0.public_key()
+        Ok(self.0.public_key())
     }
 
-    fn sign_bytes(&self, message: SigningMessage<'_>) -> chio_core_types::Result<Signature> {
-        self.0.sign_bytes(message)
+    fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+        Signer::sign(&*self.0, message)
     }
 }
 
@@ -408,14 +367,11 @@ fn retired_backend_drop_panic_leaves_the_selector_usable() {
     let ready = ready_log(&path);
     let router = KeyringSigningRouter::open(
         Arc::clone(&ready.store),
-        Box::new(PanicOnDropBackend(ready.old.clone())),
+        Arc::new(PanicOnDropBackend(ready.old.clone())),
     )
     .test_unwrap();
     let mut staged = router
-        .stage_pending(
-            ready.rotation.body.event_id.clone(),
-            Box::new(ready.new.clone()),
-        )
+        .stage_pending(ready.rotation.body.event_id.clone(), ready.new.clone())
         .test_unwrap();
 
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -426,7 +382,7 @@ fn retired_backend_drop_panic_leaves_the_selector_usable() {
 
     assert_eq!(
         router.active_public_key().test_unwrap(),
-        ready.new.public_key().test_unwrap()
+        ready.new.public_key()
     );
     let signed = router
         .sign_canonical(
@@ -436,14 +392,7 @@ fn retired_backend_drop_panic_leaves_the_selector_usable() {
         )
         .test_unwrap();
     assert_eq!(signed.signing_epoch, 1);
-    assert_eq!(
-        signed.key_id,
-        derive_key_id(
-            ready.new.public_key().test_unwrap().algorithm(),
-            &ready.new.public_key().test_unwrap()
-        )
-        .test_unwrap()
-    );
+    assert_eq!(signed.key_id, ready.new.public_key().id());
 }
 
 #[test]
@@ -451,8 +400,7 @@ fn concurrent_duplicate_signing_returns_one_durable_artifact() {
     let directory = private_tempdir().test_unwrap();
     let ready = ready_log(&trusted_temp_path(&directory, "duplicate.sqlite"));
     let router = Arc::new(
-        KeyringSigningRouter::open(Arc::clone(&ready.store), Box::new(ready.old.clone()))
-            .test_unwrap(),
+        KeyringSigningRouter::open(Arc::clone(&ready.store), ready.old.clone()).test_unwrap(),
     );
     let barrier = Arc::new(std::sync::Barrier::new(16));
     let handles = (0..16)
@@ -479,20 +427,20 @@ fn concurrent_duplicate_signing_returns_one_durable_artifact() {
 }
 
 struct BlockingBackend {
-    inner: Ed25519Backend,
+    inner: Arc<Keypair>,
     started: SyncSender<()>,
     release: Mutex<Receiver<()>>,
     blocked_once: AtomicBool,
 }
 
-impl SigningBackend for BlockingBackend {
+impl Signer for BlockingBackend {
     fn public_key(&self) -> chio_core_types::Result<PublicKey> {
-        self.inner.public_key()
+        Ok(self.inner.public_key())
     }
 
-    fn sign_bytes(&self, message: SigningMessage<'_>) -> chio_core_types::Result<Signature> {
+    fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
         if self.blocked_once.swap(true, Ordering::SeqCst) {
-            return self.inner.sign_bytes(message);
+            return Signer::sign(&*self.inner, message);
         }
         self.started
             .send(())
@@ -504,7 +452,7 @@ impl SigningBackend for BlockingBackend {
             })?
             .recv()
             .map_err(|error| chio_core_types::Error::InvalidSignature(error.to_string()))?;
-        self.inner.sign_bytes(message)
+        Signer::sign(&*self.inner, message)
     }
 }
 
@@ -521,13 +469,10 @@ fn activation_waits_until_inflight_signature_is_durably_anchored() {
         blocked_once: AtomicBool::new(false),
     };
     let router = Arc::new(
-        KeyringSigningRouter::open(Arc::clone(&ready.store), Box::new(blocking)).test_unwrap(),
+        KeyringSigningRouter::open(Arc::clone(&ready.store), Arc::new(blocking)).test_unwrap(),
     );
     let staged = router
-        .stage_pending(
-            ready.rotation.body.event_id.clone(),
-            Box::new(ready.new.clone()),
-        )
+        .stage_pending(ready.rotation.body.event_id.clone(), ready.new.clone())
         .test_unwrap();
 
     let signer = Arc::clone(&router);
@@ -571,8 +516,7 @@ fn failed_durable_anchor_never_returns_signature_evidence() {
     let directory = private_tempdir().test_unwrap();
     let path = trusted_temp_path(&directory, "failure.sqlite");
     let ready = ready_log(&path);
-    let router =
-        KeyringSigningRouter::open(Arc::clone(&ready.store), Box::new(ready.old)).test_unwrap();
+    let router = KeyringSigningRouter::open(Arc::clone(&ready.store), ready.old).test_unwrap();
     rusqlite::Connection::open(&path)
         .test_unwrap()
         .execute_batch(
@@ -595,12 +539,12 @@ fn failed_durable_anchor_never_returns_signature_evidence() {
 fn enterprise_router_returns_one_identity_epoch_signature_and_anchor_result() {
     let directory = private_tempdir().test_unwrap();
     let ready = ready_log(&trusted_temp_path(&directory, "atomic-result.sqlite"));
-    let expected_public_key = ready.old.public_key().test_unwrap();
+    let expected_public_key = ready.old.public_key();
     let router = KeyringSigningRouter::open_enterprise(
         Arc::clone(&ready.store),
-        Box::new(ready.old.clone()),
+        ready.old.clone(),
         ready.artifact_time_anchor_id.clone(),
-        Arc::new(ready.artifact_time_signer.clone()),
+        Arc::clone(&ready.artifact_time_signer),
     )
     .test_unwrap();
 
@@ -620,11 +564,7 @@ fn enterprise_router_returns_one_identity_epoch_signature_and_anchor_result() {
     .test_unwrap();
     assert!(result.time_anchor.is_some());
     assert!(matches!(
-        router.sign_wrapped_for_identity(
-            &ready.new.public_key().test_unwrap(),
-            ARTIFACT_SCHEMA,
-            &canonical
-        ),
+        router.sign_wrapped_for_identity(&ready.new.public_key(), ARTIFACT_SCHEMA, &canonical),
         Err(chio_keyring::KeyringError::StateInvariant(_))
     ));
 }
@@ -634,13 +574,13 @@ fn enterprise_time_anchor_keeps_pre_rotation_artifact_verifiable_after_reopen() 
     let directory = private_tempdir().test_unwrap();
     let path = trusted_temp_path(&directory, "historical-verification.sqlite");
     let ready = ready_log(&path);
-    let old_public_key = ready.old.public_key().test_unwrap();
+    let old_public_key = ready.old.public_key();
     let policy = ready.policy.clone();
     let router = KeyringSigningRouter::open_enterprise(
         Arc::clone(&ready.store),
-        Box::new(ready.old.clone()),
+        ready.old.clone(),
         ready.artifact_time_anchor_id.clone(),
-        Arc::new(ready.artifact_time_signer.clone()),
+        Arc::clone(&ready.artifact_time_signer),
     )
     .test_unwrap();
     let canonical = artifact_body("artifact issued before witnessed rotation");
@@ -668,17 +608,19 @@ fn enterprise_time_anchor_keeps_pre_rotation_artifact_verifiable_after_reopen() 
             .signing_epoch(),
         1
     );
-    ready
+    assert!(!ready
         .store
         .verify_artifact_with_trusted_time(artifact, &old_public_key, &signed.signature)
-        .test_unwrap();
+        .test_unwrap()
+        .is_key_status_archive_verified());
     drop(router);
     drop(ready.store);
 
     let reopened = SqliteKeyLogStore::open(&path, policy).test_unwrap();
-    reopened
+    let verification = reopened
         .verify_artifact_with_trusted_time(artifact, &old_public_key, &signed.signature)
         .test_unwrap();
+    assert_eq!(verification.key().record().public_key, old_public_key);
 }
 
 #[test]
@@ -688,16 +630,12 @@ fn remote_verifier_accepts_pre_activation_anchor_and_rejects_post_activation_or_
         &directory,
         "remote-artifact-source.sqlite",
     ));
-    let old_key_id = derive_key_id(
-        ready.old.public_key().test_unwrap().algorithm(),
-        &ready.old.public_key().test_unwrap(),
-    )
-    .test_unwrap();
+    let old_key_id = ready.old.public_key().id();
     let router = KeyringSigningRouter::open_enterprise(
         Arc::clone(&ready.store),
-        Box::new(ready.old.clone()),
+        ready.old.clone(),
         ready.artifact_time_anchor_id.clone(),
-        Arc::new(ready.artifact_time_signer.clone()),
+        Arc::clone(&ready.artifact_time_signer),
     )
     .test_unwrap();
     let canonical = artifact_body("issuance response finalized before activation");
@@ -731,10 +669,19 @@ fn remote_verifier_accepts_pre_activation_anchor_and_rejects_post_activation_or_
     verifier
         .apply_sync(&ready.store.synchronization_response(None).test_unwrap())
         .test_unwrap();
-    let record = verifier
-        .verify_artifact_signing_evidence(artifact, &signed.evidence, &pre_activation_anchor)
+    let verification = verifier
+        .verify_artifact_signing_evidence(
+            ARTIFACT_SCHEMA,
+            artifact,
+            &signed.evidence,
+            &pre_activation_anchor,
+        )
         .test_unwrap();
-    assert_eq!(record.public_key, ready.old.public_key().test_unwrap());
+    assert_eq!(
+        verification.key().record().public_key,
+        ready.old.public_key()
+    );
+    assert!(!verification.is_key_status_archive_verified());
 
     let mut post_activation_body = pre_activation_anchor.body.clone();
     post_activation_body.anchored_at = deactivated_at;
@@ -742,7 +689,12 @@ fn remote_verifier_accepts_pre_activation_anchor_and_rejects_post_activation_or_
         SignedArtifactTimeAnchor::sign(post_activation_body, &ready.artifact_time_signer)
             .test_unwrap();
     assert!(verifier
-        .verify_artifact_signing_evidence(artifact, &signed.evidence, &post_activation_anchor,)
+        .verify_artifact_signing_evidence(
+            ARTIFACT_SCHEMA,
+            artifact,
+            &signed.evidence,
+            &post_activation_anchor
+        )
         .is_err());
 
     let mut invented_context_body = pre_activation_anchor.body;
@@ -754,8 +706,88 @@ fn remote_verifier_accepts_pre_activation_anchor_and_rejects_post_activation_or_
         SignedArtifactTimeAnchor::sign(invented_context_body, &ready.artifact_time_signer)
             .test_unwrap();
     assert!(verifier
-        .verify_artifact_signing_evidence(artifact, &signed.evidence, &invented_context_anchor,)
+        .verify_artifact_signing_evidence(
+            ARTIFACT_SCHEMA,
+            artifact,
+            &signed.evidence,
+            &invented_context_anchor
+        )
         .is_err());
+}
+
+/// The `external` anchor kind is deleted. A stored anchor of that kind,
+/// signed by the configured time-anchor key, is refused by the production
+/// verifier (`verify_artifact_with_trusted_time`) and on reopen, because it
+/// no longer decodes. The remote verifier takes only a decoded
+/// `SignedArtifactTimeAnchor`, so the decode refusal covers it too.
+#[test]
+fn stored_external_time_anchor_is_refused_by_the_production_verifier() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "external-anchor.sqlite");
+    let ready = ready_log(&path);
+    let router = KeyringSigningRouter::open_enterprise(
+        Arc::clone(&ready.store),
+        ready.old.clone(),
+        ready.artifact_time_anchor_id.clone(),
+        Arc::clone(&ready.artifact_time_signer),
+    )
+    .test_unwrap();
+    let canonical = artifact_body("artifact whose anchor is replaced");
+    let wrapper = artifact_wrapper(&canonical);
+    let artifact = wrapper.as_bytes();
+    let signed = router
+        .sign_wrapped_with_identity(ARTIFACT_SCHEMA, &canonical)
+        .test_unwrap();
+    let old_public_key = ready.old.public_key();
+    let verification = ready
+        .store
+        .verify_artifact_with_trusted_time(artifact, &old_public_key, &signed.signature)
+        .test_unwrap();
+    assert_eq!(verification.key().record().public_key, old_public_key);
+    assert!(!verification.is_key_status_archive_verified());
+
+    // The same anchor with only its kind changed to `external`, re-signed
+    // by the trusted time-anchor key.
+    let genuine = signed.time_anchor.clone().test_unwrap();
+    let mut body = serde_json::to_value(&genuine.body).test_unwrap();
+    body["anchor"] = serde_json::json!({
+        "type": "external",
+        "commitment": chio_core_types::sha256(b"external commitment"),
+    });
+    let (outcome, _) = chio_core_types::sign_wrapped(
+        &*ready.artifact_time_signer,
+        ARTIFACT_TIME_ANCHOR_SCHEMA,
+        &body,
+    )
+    .test_unwrap();
+    let mut envelope = serde_json::to_value(&genuine).test_unwrap();
+    envelope["body"] = body;
+    envelope["signature"] = serde_json::to_value(&outcome.signature).test_unwrap();
+    let external = chio_core_types::canonical_json_bytes(&envelope).test_unwrap();
+    assert!(SignedArtifactTimeAnchor::from_canonical_bytes(&external).is_err());
+
+    // Storage written by something other than this store: the append-only
+    // trigger is dropped and the row replaced.
+    let connection = rusqlite::Connection::open(&path).test_unwrap();
+    connection
+        .execute_batch("DROP TRIGGER key_artifact_time_anchors_no_update;")
+        .test_unwrap();
+    let replaced = connection
+        .execute(
+            "UPDATE key_artifact_time_anchors SET canonical_anchor = ?1",
+            [external],
+        )
+        .test_unwrap();
+    assert_eq!(replaced, 1);
+    drop(connection);
+
+    assert!(ready
+        .store
+        .verify_artifact_with_trusted_time(artifact, &old_public_key, &signed.signature)
+        .is_err());
+    drop(router);
+    drop(ready.store);
+    assert!(SqliteKeyLogStore::open(&path, ready.policy).is_err());
 }
 
 #[test]
@@ -768,9 +800,9 @@ fn enterprise_router_rejects_unguarded_activation_and_standard_runtime() {
     let router = Arc::new(
         KeyringSigningRouter::open_enterprise(
             Arc::clone(&ready.store),
-            Box::new(ready.old.clone()),
+            ready.old.clone(),
             ready.artifact_time_anchor_id.clone(),
-            Arc::new(ready.artifact_time_signer.clone()),
+            Arc::clone(&ready.artifact_time_signer),
         )
         .test_unwrap(),
     );
@@ -778,15 +810,12 @@ fn enterprise_router_rejects_unguarded_activation_and_standard_runtime() {
     assert!(WitnessedRotationRuntime::new(
         Arc::clone(&ready.store),
         Arc::clone(&router),
-        Arc::new(ready.operator.clone()),
+        Arc::clone(&ready.operator),
     )
     .is_err());
 
     let mut staged = router
-        .stage_pending(
-            ready.rotation.body.event_id.clone(),
-            Box::new(ready.new.clone()),
-        )
+        .stage_pending(ready.rotation.body.event_id.clone(), ready.new.clone())
         .test_unwrap();
     assert!(router
         .activate_rotation(&mut staged, &ready.checkpoint_hash, &ready.operator)
@@ -794,7 +823,7 @@ fn enterprise_router_rejects_unguarded_activation_and_standard_runtime() {
     assert_eq!(router.signing_epoch().test_unwrap(), 0);
     assert_eq!(
         router.active_public_key().test_unwrap(),
-        ready.old.public_key().test_unwrap()
+        ready.old.public_key()
     );
 
     let standard_ready = ready_log(&trusted_temp_path(
@@ -804,14 +833,14 @@ fn enterprise_router_rejects_unguarded_activation_and_standard_runtime() {
     let standard_router = Arc::new(
         KeyringSigningRouter::open(
             Arc::clone(&standard_ready.store),
-            Box::new(standard_ready.old.clone()),
+            standard_ready.old.clone(),
         )
         .test_unwrap(),
     );
     assert!(WitnessedRotationRuntime::new_enterprise(
         Arc::clone(&standard_ready.store),
         standard_router,
-        Arc::new(standard_ready.operator),
+        standard_ready.operator,
         Arc::new(AcceptingEnterpriseReceiptSink),
         Arc::new(AcceptingActivationGuard),
     )
@@ -825,9 +854,9 @@ fn enterprise_anchor_insert_failure_rolls_back_the_artifact_signature() {
     let ready = ready_log(&path);
     let router = KeyringSigningRouter::open_enterprise(
         Arc::clone(&ready.store),
-        Box::new(ready.old.clone()),
+        ready.old.clone(),
         ready.artifact_time_anchor_id.clone(),
-        Arc::new(ready.artifact_time_signer.clone()),
+        Arc::clone(&ready.artifact_time_signer),
     )
     .test_unwrap();
     rusqlite::Connection::open(&path)
@@ -864,8 +893,8 @@ fn enterprise_anchor_insert_failure_rolls_back_the_artifact_signature() {
 fn enterprise_router_rejects_legacy_artifact_without_trusted_time() {
     let directory = private_tempdir().test_unwrap();
     let ready = ready_log(&trusted_temp_path(&directory, "legacy-artifact.sqlite"));
-    let legacy = KeyringSigningRouter::open(Arc::clone(&ready.store), Box::new(ready.old.clone()))
-        .test_unwrap();
+    let legacy =
+        KeyringSigningRouter::open(Arc::clone(&ready.store), ready.old.clone()).test_unwrap();
     legacy
         .sign_wrapped_with_identity(
             ARTIFACT_SCHEMA,
@@ -876,9 +905,9 @@ fn enterprise_router_rejects_legacy_artifact_without_trusted_time() {
 
     assert!(KeyringSigningRouter::open_enterprise(
         Arc::clone(&ready.store),
-        Box::new(ready.old.clone()),
+        ready.old.clone(),
         ready.artifact_time_anchor_id,
-        Arc::new(ready.artifact_time_signer),
+        ready.artifact_time_signer,
     )
     .is_err());
 }

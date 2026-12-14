@@ -40,7 +40,7 @@ fn native_join_sql_scope_cannot_mutate_another_operations_recovery_claim() -> Te
     assert_eq!(global_count(&connection)?, before);
     assert_eq!(connection.query_row("SELECT recovery_expires_at_unix_ms FROM admission_operations WHERE request_id = 'native-sql-scope-other'", [], |row| row.get::<_, i64>(0))?, i64::try_from(other_lease.expires_at_unix_ms())?);
     connection.execute_batch("DROP TRIGGER temp.native_test_join_other_claim")?;
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     fixture.store.join_security_participant_flow(
         &operation,
@@ -87,7 +87,7 @@ fn a_nested_delete_cannot_escape_the_monotone_join_contract() -> TestResult {
     assert!(connection.is_autocommit());
     assert_eq!(global_count(&connection)?, before);
     connection.execute_batch("DROP TRIGGER temp.native_test_delete_sequence")?;
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     fixture.store.join_security_participant_flow(
         &operation,
@@ -97,7 +97,10 @@ fn a_nested_delete_cannot_escape_the_monotone_join_contract() -> TestResult {
         &request,
         now_ms(),
     )?;
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -169,7 +172,7 @@ fn late_domain_failure_rolls_back_earlier_rows_and_disables_the_callback() -> Te
     assert_eq!(connection.query_row("SELECT COUNT(*) FROM security_participant_state_flow_sequences WHERE tenant_id = 'native-tenant'", [], |row| row.get::<_, i64>(0))?, 0);
     connection.execute_batch("DROP TRIGGER temp.native_test_reject_context")?;
     assert!(connection.execute("UPDATE security_participant_state_flow_sequences SET last_generation = last_generation + 1 WHERE security_authority_id = 'source'", []).is_err());
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     fixture.store.join_security_participant_flow(
         &operation,
@@ -184,11 +187,19 @@ fn late_domain_failure_rolls_back_earlier_rows_and_disables_the_callback() -> Te
 
 #[test]
 fn external_row_tampering_with_restored_catalog_is_rejected_on_reopen() -> TestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let source = imported(&fixture, "source")?;
     let initialized = hydrate(&fixture, &source)?;
     let (context, request) = request("native-join")?;
-    let (operation, lease) = setup(&fixture, "native-operation", &context)?;
+    let (operation, lease, _) = setup_selected_phase(
+        &fixture,
+        "native-operation",
+        &context,
+        now_ms(),
+        Some(initialized.admission_binding()?),
+        false,
+        Some(originals.as_ref()),
+    )?;
     fixture.store.join_security_participant_flow(
         &operation,
         &lease,
@@ -208,6 +219,7 @@ fn external_row_tampering_with_restored_catalog_is_rejected_on_reopen() -> TestR
     drop(store);
     drop(authority);
     let connection = Connection::open(&database)?;
+    native::verify_coverage(&connection, originals.as_ref())?;
     connection.execute_batch(
         "DROP TRIGGER security_participant_state_7_inactive_update;
         DROP TRIGGER security_participant_state_7_capture_update;
@@ -215,14 +227,17 @@ fn external_row_tampering_with_restored_catalog_is_rejected_on_reopen() -> TestR
         WHERE security_authority_id = 'source' AND tenant_id = 'native-tenant';",
     )?;
     connection.execute_batch(&native::schema::sql()?)?;
-    assert!(native::verify_all(&connection).is_err());
+    assert!(native::verify_all(&connection, originals.as_ref()).is_err());
     drop(connection);
-    assert!(SqliteAuthorityStore::open_serving_with_clock(
-        &database,
-        &lock_root,
-        chio_test_support::clock::clock()
-    )
-    .is_err());
+    assert!(
+        SqliteAuthorityStore::open_serving_with_original_authorities(
+            &database,
+            &lock_root,
+            chio_test_support::clock::clock(),
+            originals,
+        )
+        .is_err()
+    );
     Ok(())
 }
 
@@ -397,7 +412,7 @@ fn independent_process_abort_and_takeover_preserve_exact_mutation_custody() -> T
                 )?,
                 1
             );
-            native::verify_coverage(&*store.connection()?)?;
+            native::verify_coverage(&*store.connection()?, store.original_authorities())?;
         }
     }
     Ok(())

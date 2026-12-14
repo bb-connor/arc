@@ -23,8 +23,32 @@ use super::{
     ResponseExecutor, ResponsePlan, ResponsePlanKey, ResponsePlanRecord, ResponseState,
     ScheduledWork, SchedulerWorkKey, SecurityAlertPort, SecurityReceiptSink,
 };
+use chio_core_types::crypto::KeyId;
+use chio_core_types::receipt::security::active_defense_response_receipt_for_mutation;
+use chio_quarantine::ActiveResponseRecordEvidence;
+use chio_security_types::ports::{
+    AutomaticResponsePreparationClaimOutcome, AutomaticResponsePreparationClaimRequest,
+    OpaqueReceiptRef, PortResult, ResponseDispatchCommitRequest, ResponseReceiptCursor,
+};
+use chio_security_types::ResponseSnapshot;
+use fresh::DispatchMode;
+
+mod fresh;
+
+#[cfg(test)]
+mod fresh_tests;
+#[cfg(test)]
+mod retained_tests;
 
 const DISPATCH_ID_PREFIX: &str = "active_response_dispatch_";
+
+// The plan names the executor by KeyId. The configured authority supplies the key.
+fn matches_executor_subject(
+    encoded: &str,
+    identity: &ActiveResponseExecutorAuthorityIdentity,
+) -> bool {
+    KeyId::from_hex(encoded).is_ok_and(|subject| subject == identity.subject().id())
+}
 
 impl<
         S: ResponseDispatchStore + ?Sized,
@@ -71,7 +95,7 @@ impl<
         readiness("effect port", self.effects.ensure_effects_ready())?;
         readiness("receipt sink", self.receipts.ensure_receipts_ready())?;
         self.receipts
-            .ensure_active_response_receipt_proofs_ready()?;
+            .ensure_active_response_receipt_proofs_ready(self.identity.subject())?;
         readiness("alert port", self.alerts.ensure_alerts_ready())
     }
 
@@ -159,6 +183,23 @@ impl<
     }
 }
 
+// Readiness, proof and lookup waits precede the first sample. Normalizing
+// the Applying record can take time too, so sample again before committing.
+fn prepare_automatic_dispatch(
+    mut clock: impl FnMut() -> Result<u64, ActiveResponseExecutorError>,
+    prepare: impl FnOnce(u64) -> Result<ResponseDispatchCommitRequest, ActiveResponseExecutorError>,
+) -> Result<ResponseDispatchCommitRequest, ActiveResponseExecutorError> {
+    let before = clock()?;
+    let prepared = prepare(before)?;
+    let after = clock()?;
+    if after < before || after >= prepared.initial_lease.lease_expires_at_unix_ms {
+        return Err(ActiveResponseExecutorError::RejectedBeforeCommit(
+            "automatic dispatch window changed before commit".to_owned(),
+        ));
+    }
+    Ok(prepared)
+}
+
 struct ValidatedExecutionRequest {
     raw: RawActiveResponseExecutionRequest,
     authorization_capability_hash: Digest32,
@@ -178,13 +219,48 @@ impl<
         &self,
         source: &Q,
     ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        self.execute_checked(source, DispatchMode::Ordinary)
+    }
+
+    fn execute_checked<Q: ActiveResponseRequestSource + ?Sized>(
+        &self,
+        source: &Q,
+        mode: DispatchMode,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
         let request = self.validate_execution_request(source.raw_request())?;
+        let strict = mode.requires_new_dispatch(request.raw.origin, &request.approval)?;
+        if strict {
+            readiness("receipt sink", self.receipts.ensure_receipts_ready())?;
+        }
+        // Both direct execution and recovery can enter without a preceding
+        // readiness call. Check the configured key before touching dispatch.
+        self.receipts
+            .ensure_active_response_receipt_proofs_ready(self.identity.subject())?;
         let key = ResponseDispatchKey {
             tenant_id: request.raw.response_plan.tenant_id.clone(),
             dispatch_id: request.raw.dispatch_id.clone(),
         };
 
-        match self.store.load_dispatch(&key) {
+        let lookup = self.store.load_dispatch(&key);
+        if strict {
+            return fresh::dispatch(
+                lookup,
+                &request.approval,
+                || {
+                    if mode == DispatchMode::FreshAutomatic {
+                        prepare_automatic_dispatch(
+                            || self.execution_time_before_commit(),
+                            |now| self.prepare_fresh_dispatch_at(&request, source, now),
+                        )
+                    } else {
+                        self.prepare_fresh_dispatch(&request, source)
+                    }
+                },
+                |prepared| self.store.commit_dispatch(prepared),
+                |record| self.drive_fresh_dispatch(&request, record),
+            );
+        }
+        match lookup {
             Ok(ResponseDispatchLoadOutcome::Found(record)) => {
                 self.validate_existing_dispatch(&request, &record)?;
                 self.drive_loaded_dispatch(&request, &record, true)
@@ -217,12 +293,13 @@ impl<
             || raw.expires_at_unix_ms != raw.response_plan.expires_at_unix_ms
             || raw.authorized_at_unix_ms < raw.response_plan.created_at_unix_ms
             || raw.authorized_at_unix_ms >= raw.response_plan.expires_at_unix_ms
-            || raw
-                .response_plan
-                .operator_capability
-                .executor_subject
-                .as_str()
-                != self.identity.subject().to_hex()
+            || !matches_executor_subject(
+                raw.response_plan
+                    .operator_capability
+                    .executor_subject
+                    .as_str(),
+                &self.identity,
+            )
             || !valid_prefixed_digest_id(raw.dispatch_id.as_str(), DISPATCH_ID_PREFIX)
         {
             return Err(reject("active-response request binding is invalid"));
@@ -318,12 +395,20 @@ impl<
         })
     }
 
-    fn commit_fresh_dispatch<Q: ActiveResponseRequestSource + ?Sized>(
+    fn prepare_fresh_dispatch<Q: ActiveResponseRequestSource + ?Sized>(
         &self,
-        request: ValidatedExecutionRequest,
+        request: &ValidatedExecutionRequest,
         source: &Q,
-    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
-        let now_unix_ms = self.execution_time_before_commit()?;
+    ) -> Result<ResponseDispatchCommitRequest, ActiveResponseExecutorError> {
+        self.prepare_fresh_dispatch_at(request, source, self.execution_time_before_commit()?)
+    }
+
+    fn prepare_fresh_dispatch_at<Q: ActiveResponseRequestSource + ?Sized>(
+        &self,
+        request: &ValidatedExecutionRequest,
+        source: &Q,
+        now_unix_ms: u64,
+    ) -> Result<ResponseDispatchCommitRequest, ActiveResponseExecutorError> {
         let resumed_after_expiry = now_unix_ms >= request.raw.response_plan.expires_at_unix_ms;
         if now_unix_ms < request.raw.response_plan.created_at_unix_ms
             || request.raw.authorized_at_unix_ms > now_unix_ms
@@ -349,14 +434,21 @@ impl<
                     "active-response execution lease is invalid".to_string(),
                 )
             })?;
-        let prepared = source.prepare_dispatch(
+        source.prepare_dispatch(
             ResponseDispatchLease {
                 lease_owner_id: self.lease_owner_id.clone(),
                 lease_expires_at_unix_ms,
             },
             now_unix_ms,
-        )?;
+        )
+    }
 
+    fn commit_fresh_dispatch<Q: ActiveResponseRequestSource + ?Sized>(
+        &self,
+        request: ValidatedExecutionRequest,
+        source: &Q,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        let prepared = self.prepare_fresh_dispatch(&request, source)?;
         match self.store.commit_dispatch(&prepared) {
             Ok(ResponseDispatchCommitOutcome::Committed(record)) => {
                 self.drive_committed_dispatch(&request, &record, false)
@@ -467,13 +559,10 @@ impl<
         }
     }
 
-    fn drive_dispatch(
+    fn load_current_plan(
         &self,
         request: &ValidatedExecutionRequest,
-        dispatch: &ResponseDispatchRecord,
-        recovered: bool,
-    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
-        let now_unix_ms = self.execution_time_after_commit()?;
+    ) -> Result<ResponsePlanRecord, ActiveResponseExecutorError> {
         let key = ResponsePlanKey {
             tenant_id: request.raw.response_plan.tenant_id.clone(),
             action_id: request.raw.response_plan.action_id.clone(),
@@ -483,11 +572,42 @@ impl<
                 "active-response plan lookup failed after dispatch commitment: {error}"
             ))
         })?;
-        let current = current.ok_or_else(|| {
+        current.ok_or_else(|| {
             ActiveResponseExecutorError::OutcomeUnknown(
                 "active-response plan is missing after dispatch commitment".to_string(),
             )
-        })?;
+        })
+    }
+
+    fn drive_fresh_dispatch(
+        &self,
+        request: &ValidatedExecutionRequest,
+        dispatch: &ResponseDispatchRecord,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        self.validate_existing_dispatch(request, dispatch)?;
+        let current = self.load_current_plan(request)?;
+        let now_unix_ms = self.execution_time_after_commit()?;
+        // The ordinary driver can recover an expired lease or map a prior proof.
+        // Only the original, still-live Applying record can start fresh work.
+        fresh::require_current(dispatch, &current, now_unix_ms)?;
+        self.execute_work(
+            request,
+            dispatch,
+            &current,
+            &dispatch.initial_work,
+            now_unix_ms,
+            false,
+        )
+    }
+
+    fn drive_dispatch(
+        &self,
+        request: &ValidatedExecutionRequest,
+        dispatch: &ResponseDispatchRecord,
+        recovered: bool,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        let now_unix_ms = self.execution_time_after_commit()?;
+        let current = self.load_current_plan(request)?;
         let snapshot = decode_response_record(&current).map_err(|error| {
             ActiveResponseExecutorError::OutcomeUnknown(format!(
                 "active-response plan is invalid after dispatch commitment: {error}"
@@ -499,7 +619,7 @@ impl<
             ));
         }
         if has_durable_execution_proof(&snapshot) {
-            return self.map_active_evidence(request, dispatch, &current, recovered);
+            return self.persist_active_evidence(request, dispatch, &current, recovered);
         }
         if snapshot.state != ResponseState::Applying {
             return Err(ActiveResponseExecutorError::OutcomeUnknown(format!(
@@ -513,10 +633,22 @@ impl<
         } else {
             dispatch.initial_work.clone()
         };
-        self.validate_execution_work(&work)?;
+        self.execute_work(request, dispatch, &current, &work, now_unix_ms, recovered)
+    }
+
+    fn execute_work(
+        &self,
+        request: &ValidatedExecutionRequest,
+        dispatch: &ResponseDispatchRecord,
+        current: &ResponsePlanRecord,
+        work: &ScheduledWork,
+        now_unix_ms: u64,
+        recovered: bool,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        self.validate_execution_work(work)?;
         let completed = self
             .response_executor
-            .execute(&current, &work, now_unix_ms)
+            .execute(current, work, now_unix_ms)
             .map_err(|error| {
                 ActiveResponseExecutorError::OutcomeUnknown(format!(
                     "active-response execution did not produce a durable acknowledgement: {error}"
@@ -533,7 +665,7 @@ impl<
                 completed_snapshot.state
             )));
         }
-        self.map_active_evidence(request, dispatch, &completed, recovered)
+        self.persist_active_evidence(request, dispatch, &completed, recovered)
     }
 
     fn recover_work(
@@ -665,7 +797,8 @@ impl<
             })
     }
 
-    fn map_active_evidence(
+    // Reconciliation and receipt publication belong only to the execution path.
+    fn persist_active_evidence(
         &self,
         request: &ValidatedExecutionRequest,
         dispatch: &ResponseDispatchRecord,
@@ -693,6 +826,44 @@ impl<
                 "dispatch-bound completion proof returned a different evidence ID".to_string(),
             ));
         }
+        self.map_active_evidence(request, dispatch, evidence, recovered)
+    }
+
+    // A retained completion can be older than the latest response mutation.
+    // Check the current tip separately from the signed completion below.
+    fn require_retained_receipt_cursor(
+        &self,
+        snapshot: &ResponseSnapshot,
+    ) -> Result<(), ActiveResponseExecutorError> {
+        use ActiveResponseExecutorError::OutcomeUnknown;
+
+        let key = ResponsePlanKey {
+            tenant_id: snapshot.plan.tenant_id.clone(),
+            action_id: snapshot.plan.action_id.clone(),
+        };
+        let count = snapshot.mutations.len();
+        let tip = count
+            .checked_sub(1)
+            .ok_or_else(|| OutcomeUnknown("response has no retained mutations".to_owned()))?;
+        let expected = active_defense_response_receipt_for_mutation(snapshot, tip)
+            .and_then(|body| body.evidence_id())
+            .map_err(|error| OutcomeUnknown(format!("response receipt tip is invalid: {error}")))?;
+        validate_retained_cursor(
+            self.store.load_receipt_cursor(&key),
+            &key,
+            &snapshot.plan.plan_hash,
+            count,
+            &expected,
+        )
+    }
+
+    fn map_active_evidence(
+        &self,
+        request: &ValidatedExecutionRequest,
+        dispatch: &ResponseDispatchRecord,
+        evidence: ActiveResponseRecordEvidence,
+        recovered: bool,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
         let completion_receipt = self
             .receipts
             .load_signed_active_response_receipt(&evidence.completion_evidence_id)?
@@ -785,8 +956,10 @@ impl<
         ) || !matches!(&binding.approval, ResponseDispatchApproval::Automatic)
             || binding.executor_authority_id.as_str() != self.identity.authority_id()
             || binding.executor_authority_generation != self.identity.generation()
-            || response_plan.operator_capability.executor_subject.as_str()
-                != self.identity.subject().to_hex()
+            || !matches_executor_subject(
+                response_plan.operator_capability.executor_subject.as_str(),
+                &self.identity,
+            )
             || !valid_prefixed_digest_id(binding.dispatch_id.as_str(), DISPATCH_ID_PREFIX)
         {
             return Err(reject(
@@ -894,17 +1067,15 @@ impl<
         &self,
         response_plan: &ResponsePlan,
         candidate: &PreparedActiveResponseDispatchBinding,
-    ) -> Result<PreparedActiveResponseDispatchBinding, ActiveResponseExecutorError> {
+    ) -> Result<AutomaticResponsePreparationClaimOutcome, ActiveResponseExecutorError> {
         self.ensure_ready()?;
         self.validate_automatic_dispatch_fence_request(response_plan, candidate)?;
         let outcome = self
             .store
-            .claim_automatic_preparation(
-                &chio_security_types::ports::AutomaticResponsePreparationClaimRequest {
-                    response_plan: response_plan.clone(),
-                    prepared_dispatch_binding: candidate.clone(),
-                },
-            )
+            .claim_automatic_preparation(&AutomaticResponsePreparationClaimRequest {
+                response_plan: response_plan.clone(),
+                prepared_dispatch_binding: candidate.clone(),
+            })
             .map_err(|error| match error.kind() {
                 PortErrorKind::Unavailable => ActiveResponseExecutorError::NotReady(format!(
                     "canonical automatic preparation is unavailable: {error}"
@@ -916,14 +1087,7 @@ impl<
                     "canonical automatic preparation conflicts with its action: {error}"
                 )),
             })?;
-        match outcome {
-            chio_security_types::ports::AutomaticResponsePreparationClaimOutcome::Created(
-                binding,
-            )
-            | chio_security_types::ports::AutomaticResponsePreparationClaimOutcome::Existing(
-                binding,
-            ) => Ok(*binding),
-        }
+        fresh::checked_automatic_claim(candidate, outcome)
     }
 
     fn load_committed_active_response_dispatch(
@@ -976,12 +1140,142 @@ impl<
         }
     }
 
+    fn execute_fresh_governed_active_response(
+        &self,
+        request: &ActiveResponseExecutionRequest,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        self.execute_checked(request, DispatchMode::FreshGoverned)
+    }
+
+    fn execute_fresh_automatic_active_response(
+        &self,
+        request: &ActiveResponseExecutionRequest,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        if request.fresh_automatic_dispatch_window().is_none() {
+            return Err(ActiveResponseExecutorError::RejectedBeforeCommit(
+                "fresh automatic execution requires the original dispatch window".to_owned(),
+            ));
+        }
+        self.execute_checked(request, DispatchMode::FreshAutomatic)
+    }
+
+    fn read_completed_governed_active_response(
+        &self,
+        request: &ActiveResponseExecutionRequest,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        use ActiveResponseExecutorError::OutcomeUnknown;
+
+        let validated = self
+            .validate_execution_request(request.raw_request())
+            .map_err(|error| {
+                OutcomeUnknown(format!("committed response request is invalid: {error}"))
+            })?;
+        require_retained_governed(validated.raw.origin, &validated.approval)?;
+        self.receipts
+            .ensure_active_response_receipt_proofs_ready(self.identity.subject())?;
+        let key = ResponseDispatchKey {
+            tenant_id: validated.raw.response_plan.tenant_id.clone(),
+            dispatch_id: validated.raw.dispatch_id.clone(),
+        };
+        let dispatch = retained_dispatch(self.store.load_dispatch(&key))?;
+        self.validate_existing_dispatch(&validated, &dispatch)
+            .map_err(|error| {
+                OutcomeUnknown(format!("committed governed dispatch is invalid: {error}"))
+            })?;
+        let current = self.load_current_plan(&validated)?;
+        let snapshot = decode_response_record(&current).map_err(|error| {
+            OutcomeUnknown(format!("committed response plan is invalid: {error}"))
+        })?;
+        if snapshot.plan != validated.raw.response_plan || !has_durable_execution_proof(&snapshot) {
+            return Err(OutcomeUnknown(
+                "committed response has no exact durable completion".to_owned(),
+            ));
+        }
+        self.require_retained_receipt_cursor(&snapshot)?;
+        let evidence =
+            ActiveResponseRecordEvidence::from_retained_dispatch(&current, &dispatch.authorization)
+                .map_err(|error| {
+                    OutcomeUnknown(format!("retained completion proof is invalid: {error}"))
+                })?;
+        let mapped = self.map_active_evidence(&validated, &dispatch, evidence, true)?;
+        mapped.verify_completion_receipt(request)?;
+        Ok(mapped)
+    }
+
     fn execute_active_response(
         &self,
         request: &ActiveResponseExecutionRequest,
     ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        if request.origin() == ActiveResponseExecutionOrigin::Fresh
+            && matches!(
+                request.approval(),
+                ActiveResponseExecutionApproval::Automatic
+            )
+        {
+            return Err(ActiveResponseExecutorError::RejectedBeforeCommit(
+                "fresh automatic execution cannot use ordinary recovery".to_owned(),
+            ));
+        }
         self.execute_source(request)
     }
+}
+
+fn require_retained_governed(
+    origin: ActiveResponseExecutionOrigin,
+    approval: &ResponseDispatchApproval,
+) -> Result<(), ActiveResponseExecutorError> {
+    if !matches!(
+        origin,
+        ActiveResponseExecutionOrigin::CommittedDispatch
+            | ActiveResponseExecutionOrigin::CommittedAdmission
+    ) || !matches!(approval, ResponseDispatchApproval::Governed { .. })
+    {
+        return Err(ActiveResponseExecutorError::OutcomeUnknown(
+            "completion readback requires a committed governed request".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn retained_dispatch(
+    lookup: PortResult<ResponseDispatchLoadOutcome>,
+) -> Result<Box<ResponseDispatchRecord>, ActiveResponseExecutorError> {
+    use ActiveResponseExecutorError::OutcomeUnknown;
+
+    match lookup {
+        Ok(ResponseDispatchLoadOutcome::Found(record)) => Ok(record),
+        Ok(ResponseDispatchLoadOutcome::Missing) => Err(OutcomeUnknown(
+            "committed governed dispatch is missing".to_owned(),
+        )),
+        Err(error) => Err(OutcomeUnknown(format!(
+            "committed governed dispatch lookup failed: {error}"
+        ))),
+    }
+}
+
+fn validate_retained_cursor(
+    lookup: PortResult<Option<ResponseReceiptCursor>>,
+    key: &ResponsePlanKey,
+    plan_hash: &Digest32,
+    count: usize,
+    expected: &OpaqueReceiptRef,
+) -> Result<(), ActiveResponseExecutorError> {
+    use ActiveResponseExecutorError::OutcomeUnknown;
+
+    let cursor = lookup
+        .map_err(|error| OutcomeUnknown(format!("response receipt cursor lookup failed: {error}")))?
+        .ok_or_else(|| OutcomeUnknown("response receipt cursor is missing".to_owned()))?;
+    if cursor.tenant_id != key.tenant_id
+        || cursor.action_id != key.action_id
+        || &cursor.plan_hash != plan_hash
+        || usize::try_from(cursor.generation).ok() != Some(count)
+        || &cursor.current_evidence_id != expected
+    {
+        return Err(OutcomeUnknown(
+            "response receipt cursor does not cover the current plan".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn prepared_binding_from_dispatch_record(
@@ -1011,3 +1305,7 @@ mod expired_resume;
 #[cfg(test)]
 #[path = "executor/cross_binding_tests.rs"]
 mod cross_binding_tests;
+
+#[cfg(test)]
+#[path = "executor/subject_tests.rs"]
+mod subject_tests;

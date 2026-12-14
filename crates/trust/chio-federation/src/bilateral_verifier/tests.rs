@@ -5,6 +5,7 @@
 
 use super::support::{canonical_json_string, receipt_canonical_digest_hex};
 use super::*;
+use crate::bilateral_dsse::test_support::{dsse_signer, host_keys, receipt_key, receipt_signer};
 use crate::bilateral_dsse::{
     pae, receipt_subject_name, sign_chio_bilateral_dsse_envelope, sign_dsse_envelope_full,
     BilateralPredicateExtensions, CapabilityLeaseRef, GovernanceReceiptRef, HashRecord,
@@ -13,7 +14,7 @@ use crate::bilateral_dsse::{
 use crate::demo::DemoAllowAllRevocationOracle;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
-use chio_core_types::crypto::{sha256_hex, Ed25519Backend, Keypair, SigningBackend};
+use chio_core_types::crypto::{sha256_hex, Keypair};
 use chio_core_types::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
@@ -46,10 +47,10 @@ fn sample_receipt(kp_b: &Keypair) -> ChioReceipt {
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: kp_b.public_key(),
-        bbs_projection_version: None,
+        signer: kp_b.public_key().id(),
+        subject: None,
     };
-    ChioReceipt::sign(body, kp_b).unwrap()
+    ChioReceipt::sign(body, &receipt_signer(kp_b)).unwrap()
 }
 
 fn happy_path_extensions(now_ms: u64) -> BilateralPredicateExtensions {
@@ -145,6 +146,7 @@ fn insert_fresh_ladder_peers(peers: &mut PeerPinSet, kp_a: &Keypair, kp_b: &Keyp
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-a".to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: Some(crate::trust_establishment::LadderManifestRef {
             manifest_id: "ladder:org-a:v1".to_string(),
             sha256: "a".repeat(64),
@@ -155,6 +157,7 @@ fn insert_fresh_ladder_peers(peers: &mut PeerPinSet, kp_a: &Keypair, kp_b: &Keyp
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-b".to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: receipt_key().public_key(),
         ladder_manifest_ref: Some(crate::trust_establishment::LadderManifestRef {
             manifest_id: "ladder:org-b:v1".to_string(),
             sha256: "b".repeat(64),
@@ -179,8 +182,8 @@ fn fixture(
 ) {
     let envelope = sign_dsse_envelope_full(
         receipt,
-        kp_a,
-        kp_b,
+        &dsse_signer(kp_a),
+        host_keys(&dsse_signer(kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -207,11 +210,13 @@ fn fixture(
     peer_pin_set.insert(PinnedPeer {
         kernel_id: "did:chio:org-a".to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: None,
     });
     peer_pin_set.insert(PinnedPeer {
         kernel_id: "did:chio:org-b".to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: receipt_key().public_key(),
         ladder_manifest_ref: None,
     });
 
@@ -262,20 +267,12 @@ fn resign_envelope(
 ) {
     envelope.payload = BASE64_STANDARD.encode(statement_bytes);
     let pae_bytes = pae(PAYLOAD_TYPE_IN_TOTO, statement_bytes);
-    let sig_a = Ed25519Backend::new(kp_a.clone())
-        .sign_bytes(chio_core_types::crypto::SigningMessage::exempt(
-            chio_core_types::crypto::ExemptFormat::DssePae,
-            &pae_bytes,
-        ))
-        .unwrap();
-    let sig_b = Ed25519Backend::new(kp_b.clone())
-        .sign_bytes(chio_core_types::crypto::SigningMessage::exempt(
-            chio_core_types::crypto::ExemptFormat::DssePae,
-            &pae_bytes,
-        ))
-        .unwrap();
-    envelope.signatures[0].sig = BASE64_STANDARD.encode(sig_a.to_bytes());
-    envelope.signatures[1].sig = BASE64_STANDARD.encode(sig_b.to_bytes());
+    let sig_a =
+        crate::bilateral::sign_pae(&dsse_signer(kp_a), &kp_a.public_key(), &pae_bytes).unwrap();
+    let sig_b =
+        crate::bilateral::sign_pae(&dsse_signer(kp_b), &kp_b.public_key(), &pae_bytes).unwrap();
+    envelope.signatures[0].sig = BASE64_STANDARD.encode(sig_a.as_bytes());
+    envelope.signatures[1].sig = BASE64_STANDARD.encode(sig_b.as_bytes());
 }
 
 fn strict_chio_verifier_rejects_treaty_mutation(
@@ -283,7 +280,7 @@ fn strict_chio_verifier_rejects_treaty_mutation(
 ) -> VerifierError {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
     let governance_json = r#"{"governance":"receipt"}"#.to_string();
     let governance_digest = sha256_hex(governance_json.as_bytes());
@@ -297,8 +294,8 @@ fn strict_chio_verifier_rejects_treaty_mutation(
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
     let mut envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -329,7 +326,7 @@ fn strict_chio_verifier_rejects_treaty_mutation(
 fn happy_path_passes_partial_local_verifier() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (envelope, receipt_store, lease_registry, governance_store, oracle, peers) =
@@ -352,15 +349,15 @@ fn happy_path_passes_partial_local_verifier() {
 fn verify_chio_bilateral_invocation_accepts_unanimous_deny_for_audit() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (_slice_envelope, receipt_store, lease_registry, governance_store, oracle, mut peers) =
         fixture(&kp_a, &kp_b, &receipt, now_ms);
     let mut envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -399,15 +396,15 @@ fn verify_chio_bilateral_invocation_accepts_unanimous_deny_for_audit() {
 fn strict_chio_verifier_requires_fresh_ladder_refs() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (_slice_envelope, receipt_store, lease_registry, governance_store, oracle, mut peers) =
         fixture(&kp_a, &kp_b, &receipt, now_ms);
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -431,6 +428,7 @@ fn strict_chio_verifier_requires_fresh_ladder_refs() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-a".to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: Some(crate::trust_establishment::LadderManifestRef {
             manifest_id: "ladder:org-a:v1".to_string(),
             sha256: "a".repeat(64),
@@ -441,6 +439,7 @@ fn strict_chio_verifier_requires_fresh_ladder_refs() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-b".to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: receipt_key().public_key(),
         ladder_manifest_ref: Some(crate::trust_establishment::LadderManifestRef {
             manifest_id: "ladder:org-b:v1".to_string(),
             sha256: "b".repeat(64),
@@ -466,7 +465,7 @@ fn strict_chio_verifier_requires_fresh_ladder_refs() {
 fn strict_chio_verifier_rejects_signature_slice_profile() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (envelope, receipt_store, lease_registry, governance_store, oracle, mut peers) =
@@ -474,6 +473,7 @@ fn strict_chio_verifier_rejects_signature_slice_profile() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-a".to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: Some(crate::trust_establishment::LadderManifestRef {
             manifest_id: "ladder:org-a:v1".to_string(),
             sha256: "a".repeat(64),
@@ -484,6 +484,7 @@ fn strict_chio_verifier_rejects_signature_slice_profile() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-b".to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: receipt_key().public_key(),
         ladder_manifest_ref: Some(crate::trust_establishment::LadderManifestRef {
             manifest_id: "ladder:org-b:v1".to_string(),
             sha256: "b".repeat(64),
@@ -511,13 +512,13 @@ fn strict_chio_verifier_rejects_signature_slice_profile() {
 fn strict_chio_verifier_accepts_strict_predicate_profile() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -540,6 +541,7 @@ fn strict_chio_verifier_accepts_strict_predicate_profile() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-a".to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: Some(crate::trust_establishment::LadderManifestRef {
             manifest_id: "ladder:org-a:v1".to_string(),
             sha256: "a".repeat(64),
@@ -550,6 +552,7 @@ fn strict_chio_verifier_accepts_strict_predicate_profile() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-b".to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: receipt_key().public_key(),
         ladder_manifest_ref: Some(crate::trust_establishment::LadderManifestRef {
             manifest_id: "ladder:org-b:v1".to_string(),
             sha256: "b".repeat(64),
@@ -591,15 +594,15 @@ fn strict_chio_verifier_accepts_strict_predicate_profile() {
 fn strict_chio_verifier_requires_tool_args_hash() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (_slice_envelope, receipt_store, lease_registry, governance_store, oracle, mut peers) =
         fixture(&kp_a, &kp_b, &receipt, now_ms);
     let mut envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -615,6 +618,7 @@ fn strict_chio_verifier_requires_tool_args_hash() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-a".to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: Some(crate::trust_establishment::LadderManifestRef {
             manifest_id: "ladder:org-a:v1".to_string(),
             sha256: "a".repeat(64),
@@ -625,6 +629,7 @@ fn strict_chio_verifier_requires_tool_args_hash() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-b".to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: receipt_key().public_key(),
         ladder_manifest_ref: Some(crate::trust_establishment::LadderManifestRef {
             manifest_id: "ladder:org-b:v1".to_string(),
             sha256: "b".repeat(64),
@@ -652,7 +657,7 @@ fn strict_chio_verifier_requires_tool_args_hash() {
 fn strict_chio_verifier_binds_treaty_request_hash_to_tool_args() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
     let governance_json = r#"{"governance":"receipt"}"#.to_string();
     let governance_digest = sha256_hex(governance_json.as_bytes());
@@ -666,8 +671,8 @@ fn strict_chio_verifier_binds_treaty_request_hash_to_tool_args() {
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
     let mut envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -719,11 +724,11 @@ fn strict_chio_verifier_binds_treaty_outcome_hash_to_resolved_receipt() {
 }
 
 #[test]
-fn strict_chio_verifier_rejects_n_of_m_without_verified_frost_authorization() {
+fn strict_chio_verifier_rejects_n_of_m_without_verified_quorum_authorization() {
     let err = strict_chio_verifier_rejects_treaty_mutation(|statement| {
         statement.predicate.co_sign = "n_of_m".to_string();
         statement.predicate.consistency_model = "quorum-required".to_string();
-        statement.predicate.consistency_anchor = Some("frost-quorum".to_string());
+        statement.predicate.consistency_anchor = Some("quorum-certificate".to_string());
         statement
             .predicate
             .treaty_binding_ref
@@ -754,7 +759,7 @@ fn strict_chio_verifier_binds_treaty_remote_receipt_hash_to_resolved_receipt() {
 fn strict_chio_verifier_accepts_treaty_ordered_consistency() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
     let governance_json = r#"{"governance":"receipt"}"#.to_string();
     let governance_digest = sha256_hex(governance_json.as_bytes());
@@ -768,8 +773,8 @@ fn strict_chio_verifier_accepts_treaty_ordered_consistency() {
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -804,7 +809,7 @@ fn strict_chio_verifier_accepts_treaty_ordered_consistency() {
 fn strict_chio_verifier_resolves_treaty_governance_refs_for_routine_class() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
     let governance_digest = sha256_hex(br#"{"governance":"receipt"}"#);
     let (_slice_envelope, receipt_store, lease_registry, governance_store, oracle, mut peers) =
@@ -812,8 +817,8 @@ fn strict_chio_verifier_resolves_treaty_governance_refs_for_routine_class() {
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -842,13 +847,13 @@ fn strict_chio_verifier_resolves_treaty_governance_refs_for_routine_class() {
 fn strict_chio_treaty_review_binds_live_material() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
     let governance_digest = sha256_hex(br#"{"governance":"receipt"}"#);
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -1002,7 +1007,7 @@ fn strict_chio_treaty_review_binds_live_material() {
 fn strict_chio_verifier_binds_treaty_signers_to_authenticated_peers() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
     let governance_json = r#"{"governance":"receipt"}"#.to_string();
     let governance_digest = sha256_hex(governance_json.as_bytes());
@@ -1016,8 +1021,8 @@ fn strict_chio_verifier_binds_treaty_signers_to_authenticated_peers() {
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
     let mut envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -1056,7 +1061,7 @@ fn strict_chio_verifier_binds_treaty_signers_to_authenticated_peers() {
 fn strict_chio_verifier_rejects_treaty_without_ordered_anchor() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
     let governance_json = r#"{"governance":"receipt"}"#.to_string();
     let governance_digest = sha256_hex(governance_json.as_bytes());
@@ -1072,8 +1077,8 @@ fn strict_chio_verifier_rejects_treaty_without_ordered_anchor() {
     ext.consistency_anchor = None;
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -1103,7 +1108,7 @@ fn strict_chio_verifier_rejects_treaty_without_ordered_anchor() {
 fn step_7_missing_receipt_fails_closed_with_subject_digest_mismatch() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (envelope, _store, lease_registry, governance_store, oracle, peers) =
@@ -1129,7 +1134,7 @@ fn parseable_dsse_with_bad_statement_json_reports_statement_malformed() {
 
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (mut envelope, receipt_store, lease_registry, governance_store, oracle, peers) =
@@ -1162,7 +1167,7 @@ fn multi_subject_envelope_is_rejected_at_verifier_step_3() {
 
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (mut envelope, receipt_store, lease_registry, governance_store, oracle, peers) =
@@ -1201,7 +1206,7 @@ fn multi_subject_envelope_is_rejected_at_verifier_step_3() {
 fn step_14_expired_lease_fails_closed() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (envelope, store, lease_registry, governance_store, oracle, peers) =
@@ -1227,7 +1232,7 @@ fn step_14_expired_lease_fails_closed() {
 fn step_13_verdict_disagreement_fails_closed() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     // Build extensions where the verdicts disagree.
@@ -1238,8 +1243,8 @@ fn step_13_verdict_disagreement_fails_closed() {
     }
     let envelope = sign_dsse_envelope_full(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -1252,11 +1257,13 @@ fn step_13_verdict_disagreement_fails_closed() {
     peer_pin_set.insert(PinnedPeer {
         kernel_id: "did:chio:org-a".to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: None,
     });
     peer_pin_set.insert(PinnedPeer {
         kernel_id: "did:chio:org-b".to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: receipt_key().public_key(),
         ladder_manifest_ref: None,
     });
     let mut receipt_store = InMemoryReceiptStore::new();
@@ -1289,7 +1296,7 @@ fn step_13_verdict_disagreement_fails_closed() {
 fn step_15_receipt_backed_class_requires_governance_receipt() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (envelope, store, lease_registry, governance_store, oracle, peers) =
@@ -1316,7 +1323,7 @@ fn step_15_receipt_backed_class_requires_governance_receipt() {
 fn step_8_unpinned_peer_fails_closed() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (envelope, store, lease_registry, governance_store, oracle, _peers) =
@@ -1346,7 +1353,7 @@ fn step_15_unknown_action_class_rejected_under_strict_policy() {
     // `governance.unknown_action_class` diagnostic.
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (envelope, store, lease_registry, governance_store, oracle, peers) =
@@ -1381,7 +1388,7 @@ fn step_15_unknown_action_class_rejected_under_strict_policy() {
 fn resolved_receipt_signature_must_verify() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (envelope, _store, lease_registry, governance_store, oracle, peers) =
@@ -1408,7 +1415,7 @@ fn resolved_receipt_signature_must_verify() {
 fn predicate_tool_name_must_match_resolved_receipt() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (mut envelope, store, lease_registry, governance_store, oracle, peers) =
@@ -1439,7 +1446,7 @@ fn predicate_tool_name_must_match_resolved_receipt() {
 fn predicate_embedded_receipt_json_must_match_resolved_receipt() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let (mut envelope, store, lease_registry, governance_store, oracle, peers) =
@@ -1473,7 +1480,7 @@ fn predicate_embedded_receipt_json_must_match_resolved_receipt() {
 fn unsupported_policy_verdict_is_rejected() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let mut ext = happy_path_extensions(now_ms);
@@ -1484,8 +1491,8 @@ fn unsupported_policy_verdict_is_rejected() {
     }
     let envelope = sign_dsse_envelope_full(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -1508,11 +1515,13 @@ fn unsupported_policy_verdict_is_rejected() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-a".to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: None,
     });
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-b".to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: receipt_key().public_key(),
         ladder_manifest_ref: None,
     });
     let cfg = config(
@@ -1533,7 +1542,7 @@ fn unsupported_policy_verdict_is_rejected() {
 fn policy_provenance_fields_must_be_non_empty() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let mut ext = happy_path_extensions(now_ms);
@@ -1542,8 +1551,8 @@ fn policy_provenance_fields_must_be_non_empty() {
     }
     let envelope = sign_dsse_envelope_full(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -1572,21 +1581,21 @@ fn policy_provenance_fields_must_be_non_empty() {
 fn scope_digest_hash_record_must_be_sha256() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
     let scope_value = "a".repeat(64);
 
     let mut ext = happy_path_extensions(now_ms);
     if let Some(lease) = ext.capability_lease_ref.as_mut() {
         lease.scope_digest = Some(HashRecord {
-            alg: "sha512".to_string(),
+            alg: "sha256".to_string(),
             value: scope_value.clone(),
         });
     }
-    let envelope = sign_dsse_envelope_full(
+    let mut envelope = sign_dsse_envelope_full(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -1594,6 +1603,22 @@ fn scope_digest_hash_record_must_be_sha256() {
         ext,
     )
     .unwrap();
+    let (mut statement, _) = envelope.decode_statement().unwrap();
+    statement
+        .predicate
+        .capability_lease_ref
+        .as_mut()
+        .unwrap()
+        .scope_digest
+        .as_mut()
+        .unwrap()
+        .alg = "sha512".to_string();
+    resign_envelope(
+        &mut envelope,
+        &kp_a,
+        &kp_b,
+        &statement.canonical_bytes().unwrap(),
+    );
     let mut receipt_store = InMemoryReceiptStore::new();
     receipt_store.insert(receipt.clone());
     let mut lease_registry = InMemoryLeaseRegistry::new();
@@ -1609,11 +1634,13 @@ fn scope_digest_hash_record_must_be_sha256() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-a".to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: None,
     });
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-b".to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: receipt_key().public_key(),
         ladder_manifest_ref: None,
     });
     let cfg = config(
@@ -1634,7 +1661,7 @@ fn scope_digest_hash_record_must_be_sha256() {
 fn governance_digest_hash_record_must_be_sha256() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
     let governance_json = r#"{"governance":"receipt"}"#.to_string();
@@ -1644,14 +1671,14 @@ fn governance_digest_hash_record_must_be_sha256() {
         receipt_id: "gov-1".to_string(),
         kernel_id: "did:chio:governance".to_string(),
         digest: HashRecord {
-            alg: "blake3".to_string(),
+            alg: "sha256".to_string(),
             value: governance_digest,
         },
     });
-    let envelope = sign_dsse_envelope_full(
+    let mut envelope = sign_dsse_envelope_full(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &dsse_signer(&kp_a),
+        host_keys(&dsse_signer(&kp_b)),
         "did:chio:org-a",
         "did:chio:org-b",
         "file_read",
@@ -1659,6 +1686,20 @@ fn governance_digest_hash_record_must_be_sha256() {
         ext,
     )
     .unwrap();
+    let (mut statement, _) = envelope.decode_statement().unwrap();
+    statement
+        .predicate
+        .governance_receipt_ref
+        .as_mut()
+        .unwrap()
+        .digest
+        .alg = "blake3".to_string();
+    resign_envelope(
+        &mut envelope,
+        &kp_a,
+        &kp_b,
+        &statement.canonical_bytes().unwrap(),
+    );
     let mut receipt_store = InMemoryReceiptStore::new();
     receipt_store.insert(receipt.clone());
     let mut lease_registry = InMemoryLeaseRegistry::new();
@@ -1679,11 +1720,13 @@ fn governance_digest_hash_record_must_be_sha256() {
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-a".to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: None,
     });
     peers.insert(PinnedPeer {
         kernel_id: "did:chio:org-b".to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: receipt_key().public_key(),
         ladder_manifest_ref: None,
     });
     let mut cfg = config(
@@ -1700,4 +1743,136 @@ fn governance_digest_hash_record_must_be_sha256() {
     let err = verify_bilateral_cosign_invocation(&envelope, &cfg).unwrap_err();
     assert_eq!(err.code(), "governance.receipt_required_missing");
     assert!(err.to_string().contains("sha256"));
+}
+
+// Test the binding boundary separately from DSSE decoding. The signed
+// authorization comes from the quorum verifier's genuine test ceremony.
+fn bind_test_quorum_action(
+    mutate: impl FnOnce(&mut ExpectedQuorumAction<'_>),
+) -> Result<Option<crate::quorum_cert::QuorumAuthorizationRef>, VerifierError> {
+    use crate::bilateral_dsse::{build_chio_bilateral_invocation_predicate, KernelIdentity};
+    use crate::quorum_cert::{
+        verified_bilateral_test_authorization, Digest32, QuorumAuthorizationDomain,
+    };
+
+    let receipt = sample_receipt(receipt_key());
+    let kernel = |id: &str| KernelIdentity {
+        kernel_id: id.to_string(),
+        passport_key_fingerprint: Keypair::generate().public_key().id(),
+    };
+    let epoch = PinnedEpoch {
+        now_unix_ms: 120_000,
+        epoch_height: 1,
+    };
+    let mut predicate = build_chio_bilateral_invocation_predicate(
+        &receipt,
+        kernel("did:chio:org-a"),
+        kernel("did:chio:org-b"),
+        "file_read",
+        epoch.now_unix_ms,
+        treaty_bound_extensions(&receipt, epoch.now_unix_ms, "d".repeat(64)),
+    )
+    .unwrap();
+    predicate.co_sign = "n_of_m".to_string();
+    predicate.invocation_id = "invocation-1".to_string();
+    predicate.consistency_model = "quorum-required".to_string();
+    predicate.consistency_anchor = Some("quorum-certificate".to_string());
+    let treaty = predicate.treaty_binding_ref.as_mut().unwrap();
+    treaty.treaty_id = "treaty-1".to_string();
+    treaty.action_class_id = "clearing.round_finalize".to_string();
+    treaty.consistency_model = "quorum-required".to_string();
+
+    let mut expected = ExpectedQuorumAction {
+        treaty_id: "treaty-1",
+        invocation_id: "invocation-1",
+        request_sha256: Digest32::from_hex(&receipt.action.parameter_hash).unwrap(),
+        domain: QuorumAuthorizationDomain::ClearingRoundFinalize,
+        action_digest: Digest32::from_hex(
+            "44baa74fe20cf279f10b42cf40de23d8fd58664756ad112cd0439a4011e142b6",
+        )
+        .unwrap(),
+    };
+    mutate(&mut expected);
+    super::cosign::bind_quorum_authorization_to_predicate(
+        &predicate,
+        Some((verified_bilateral_test_authorization(), &expected)),
+        epoch,
+    )
+}
+
+#[test]
+fn n_of_m_records_only_a_reference_to_the_bound_authorization() {
+    let reference = bind_test_quorum_action(|_| {}).unwrap().unwrap();
+    assert_eq!(
+        reference.domain,
+        crate::quorum_cert::QuorumAuthorizationDomain::ClearingRoundFinalize
+    );
+}
+
+#[test]
+fn n_of_m_refuses_authorization_for_another_domain() {
+    let err = bind_test_quorum_action(|action| {
+        action.domain = crate::quorum_cert::QuorumAuthorizationDomain::ChannelClose;
+    })
+    .unwrap_err();
+    assert_eq!(err.code(), "predicate.schema_invalid");
+    assert!(err.to_string().contains("domain does not match"));
+}
+
+#[test]
+fn n_of_m_refuses_authorization_for_another_action_digest() {
+    let err = bind_test_quorum_action(|action| {
+        action.action_digest = crate::quorum_cert::Digest32::new([0; 32]);
+    })
+    .unwrap_err();
+    assert_eq!(err.code(), "predicate.schema_invalid");
+    assert!(err.to_string().contains("action digest does not match"));
+}
+
+#[test]
+fn n_of_m_refuses_an_independent_action_for_a_different_request() {
+    let err = bind_test_quorum_action(|action| {
+        action.request_sha256 = crate::quorum_cert::Digest32::new([0; 32]);
+    })
+    .unwrap_err();
+    assert_eq!(err.code(), "predicate.schema_invalid");
+    assert!(err
+        .to_string()
+        .contains("another invocation, treaty or request"));
+}
+
+#[test]
+fn an_active_dsse_key_cannot_cover_a_revoked_host_receipt_key() {
+    let a = Keypair::generate();
+    let b = Keypair::generate();
+    let receipt = sample_receipt(receipt_key());
+    let now = 1_734_000_000_000;
+    let (envelope, receipts, leases, governance, _, peers) = fixture(&a, &b, &receipt, now);
+    let check = |oracle: &DenyListRevocationOracle| {
+        let cfg = config(&peers, &receipts, &leases, &governance, oracle, now);
+        verify_bilateral_cosign_invocation(&envelope, &cfg)
+    };
+    let mut oracle = DenyListRevocationOracle::new();
+    check(&oracle).unwrap();
+    oracle.revoke(&receipt_key().public_key().id());
+    let err = check(&oracle).unwrap_err();
+    assert_eq!(err.code(), "peer.revoked_at_epoch");
+    assert!(err.to_string().contains("tool_server_b Receipt"));
+}
+
+#[test]
+fn a_host_dsse_pin_cannot_overlap_the_origin_receipt_pin() {
+    let a = Keypair::generate();
+    let b = Keypair::generate();
+    let receipt = sample_receipt(receipt_key());
+    let now = 1_734_000_000_000;
+    let (envelope, receipts, leases, governance, oracle, mut peers) =
+        fixture(&a, &b, &receipt, now);
+    let mut origin = peers.lookup("did:chio:org-a").unwrap().clone();
+    origin.receipt_public_key = b.public_key();
+    peers.insert(origin);
+    let cfg = config(&peers, &receipts, &leases, &governance, &oracle, now);
+    let err = verify_bilateral_cosign_invocation(&envelope, &cfg).unwrap_err();
+    assert_eq!(err.code(), "peer.unpinned_or_keyid_mismatch");
+    assert!(err.to_string().contains("overlaps a pinned Receipt key"));
 }

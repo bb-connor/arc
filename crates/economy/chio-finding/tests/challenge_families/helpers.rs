@@ -1,5 +1,5 @@
+use crate::support::Subject;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::Keypair;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_core_types::{canonical_json_bytes, canonical_json_string};
 use chio_finding::{
@@ -58,8 +58,8 @@ pub(crate) fn refusal<T, E: std::fmt::Debug>(result: Result<T, E>) -> E {
     }
 }
 
-pub(crate) fn keypair(seed: u8) -> Keypair {
-    Keypair::from_seed(&[seed; 32])
+pub(crate) fn keypair(seed: u8) -> Subject {
+    Subject::new(seed)
 }
 
 pub(crate) fn schema_path(family: &str) -> PathBuf {
@@ -104,11 +104,11 @@ pub(crate) fn usd(units: u64) -> MonetaryAmount {
     }
 }
 
-pub(crate) fn recipe_body(profile_envelope_sha256: &str) -> FindingReplayRecipeInput {
+pub(crate) fn recipe_body(profile_ref: &str) -> FindingReplayRecipeInput {
     FindingReplayRecipeInput {
         schema: FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1.to_string(),
         decision_rule_ref: "decision/replay-v1".to_string(),
-        verifier_profile_envelope_sha256: profile_envelope_sha256.to_string(),
+        verifier_profile_ref: crate::refs::reference(profile_ref),
         context_sha256: HEX64.to_string(),
         payload_sha256: HEX64.to_string(),
         runner_server: "finding-server".to_string(),
@@ -150,14 +150,14 @@ pub(crate) fn recipe_body(profile_envelope_sha256: &str) -> FindingReplayRecipeI
 
 pub(crate) fn observation_body(
     recipe_digest: &str,
-    profile_envelope_sha256: &str,
+    profile_ref: &str,
     phase: FindingRecipePhaseKind,
     run_id: &str,
 ) -> FindingReplayObservation {
     FindingReplayObservation {
         schema: FINDING_REPLAY_OBSERVATION_SCHEMA_V1.to_string(),
         recipe_digest: recipe_digest.to_string(),
-        verifier_profile_digest: profile_envelope_sha256.to_string(),
+        verifier_profile_ref: crate::refs::reference(profile_ref),
         phase_id: phase,
         runner_manifest_digest: HEX64.to_string(),
         resolved_input_bundle_digest: match phase {
@@ -202,15 +202,15 @@ pub(crate) fn checkpoint_ref() -> FindingCheckpointRef {
 }
 
 pub(crate) fn buyer_authorization(
-    challenger: &Keypair,
+    challenger: &Subject,
     standing: FindingChallengeStanding,
 ) -> FindingChallengeAuthorization {
     FindingChallengeAuthorization::BuyerSubmission(Box::new(FindingBuyerSubmission {
-        challenger: challenger.public_key(),
+        challenger: challenger.id(),
         dispute_fee_terminal: FindingDisputeFeeTerminal {
-            fee_schedule_envelope_sha256: HEX64.to_string(),
+            fee_schedule_ref: crate::refs::reference(HEX64),
             event: FindingDisputeFeeEvent::ChallengeFiling,
-            payer: challenger.public_key(),
+            payer: challenger.id(),
             amount: usd(2_500),
             beneficiary_pool_principal_id: "pool:challenge-administration".to_string(),
             rail_destination: "rail:venue-ledger:challenge-admin".to_string(),
@@ -218,7 +218,7 @@ pub(crate) fn buyer_authorization(
         dispute_lock_ref: FindingDisputeLockRef {
             lock_id: "dispute-lock-42".to_string(),
             class: FindingDisputeBondClass::Dispute,
-            fee_schedule_envelope_sha256: HEX64.to_string(),
+            fee_schedule_ref: crate::refs::reference(HEX64),
             amount: usd(10_000),
             expiry: 1_760_000_000,
         },
@@ -228,15 +228,15 @@ pub(crate) fn buyer_authorization(
 
 pub(crate) fn venue_authorization() -> FindingChallengeAuthorization {
     FindingChallengeAuthorization::VenueAudit(FindingVenueAuditAuthorization {
-        audit_epoch_envelope_sha256: HEX64.to_string(),
+        audit_epoch_ref: crate::refs::reference(HEX64),
         selection_digest: HEX64_ALT.to_string(),
-        authorization_digest: HEX64_THIRD.to_string(),
+        authorization_ref: crate::refs::reference(HEX64_THIRD),
     })
 }
 
 pub(crate) fn digest_mismatch_evidence() -> FindingChallengeEvidence {
     FindingChallengeEvidence::DigestMismatch {
-        failed_delivery_envelope_sha256: HEX64_THIRD.to_string(),
+        failed_delivery_ref: crate::refs::reference(HEX64_THIRD),
         deny_receipt_ref: receipt_ref("deny-receipt-42"),
         deny_checkpoint_ref: checkpoint_ref(),
     }
@@ -246,14 +246,14 @@ pub(crate) fn evidence_invalid_evidence() -> FindingChallengeEvidence {
     FindingChallengeEvidence::EvidenceInvalid {
         challenged_evidence_receipt_refs: vec![receipt_ref("evidence-receipt-1")],
         challenged_checkpoint_ref: checkpoint_ref(),
-        purchase_record_envelope_sha256: HEX64_ALT.to_string(),
+        purchase_record_ref: crate::refs::reference(HEX64_ALT),
     }
 }
 
 pub(crate) fn replay_evidence(
-    profile_envelope_sha256: &str,
+    profile_ref: &str,
 ) -> Result<FindingChallengeEvidence, Box<dyn Error>> {
-    let recipe = recipe_body(profile_envelope_sha256);
+    let recipe = recipe_body(profile_ref);
     let recipe_preimage = canonical_json_string(&recipe)?;
     let recipe_digest = recipe.canonical_sha256()?;
     let reproduction = vec![
@@ -262,7 +262,7 @@ pub(crate) fn replay_evidence(
             checkpoint_ref: checkpoint_ref(),
             observation_bytes: canonical_json_string(&observation_body(
                 &recipe_digest,
-                profile_envelope_sha256,
+                profile_ref,
                 FindingRecipePhaseKind::Baseline,
                 "replay-run-42",
             ))?,
@@ -272,7 +272,7 @@ pub(crate) fn replay_evidence(
             checkpoint_ref: checkpoint_ref(),
             observation_bytes: canonical_json_string(&observation_body(
                 &recipe_digest,
-                profile_envelope_sha256,
+                profile_ref,
                 FindingRecipePhaseKind::Candidate,
                 "replay-run-42",
             ))?,
@@ -281,7 +281,7 @@ pub(crate) fn replay_evidence(
     Ok(FindingChallengeEvidence::ReplayContradiction {
         reproduction,
         recipe_preimage,
-        purchase_record_envelope_sha256: HEX64_ALT.to_string(),
+        purchase_record_ref: crate::refs::reference(HEX64_ALT),
     })
 }
 
@@ -293,12 +293,12 @@ pub(crate) fn challenge_body(
         schema: FINDING_CHALLENGE_SCHEMA_V1.to_string(),
         challenge_id: String::new(),
         finding_id: HEX64.to_string(),
-        finding_artifact_sha256: HEX64_ALT.to_string(),
+        finding_artifact_ref: crate::refs::reference(HEX64_ALT),
         listing_id: "finding-listing-01".to_string(),
-        terms_envelope_sha256: HEX64.to_string(),
-        profile_envelope_sha256: HEX64_THIRD.to_string(),
-        venue_admission_envelope_sha256: HEX64.to_string(),
-        backing_envelope_sha256: HEX64_ALT.to_string(),
+        terms_ref: crate::refs::reference(HEX64),
+        profile_ref: crate::refs::reference(HEX64_THIRD),
+        venue_admission_ref: crate::refs::reference(HEX64),
+        backing_ref: crate::refs::reference(HEX64_ALT),
         filed_at: 1_750_000_000,
         affected_deliveries: vec![affected_delivery()],
         authorization,
@@ -311,19 +311,19 @@ pub(crate) fn challenge_body(
 pub(crate) fn failed_delivery_standing() -> FindingChallengeStanding {
     FindingChallengeStanding::FailedDelivery {
         failed_delivery_id: HEX64.to_string(),
-        failed_delivery_envelope_sha256: HEX64_THIRD.to_string(),
+        failed_delivery_ref: crate::refs::reference(HEX64_THIRD),
     }
 }
 
 pub(crate) fn purchase_standing() -> FindingChallengeStanding {
     FindingChallengeStanding::FinalizedPurchase {
         purchase_key: HEX64.to_string(),
-        purchase_record_envelope_sha256: HEX64_ALT.to_string(),
+        purchase_record_ref: crate::refs::reference(HEX64_ALT),
     }
 }
 
 pub(crate) fn buyer_digest_mismatch_challenge(
-    challenger: &Keypair,
+    challenger: &Subject,
 ) -> Result<FindingChallenge, FindingError> {
     challenge_body(
         buyer_authorization(challenger, failed_delivery_standing()),
@@ -337,7 +337,7 @@ pub(crate) fn venue_replay_challenge() -> Result<FindingChallenge, Box<dyn Error
 }
 
 pub(crate) fn outcome_body(
-    challenge_envelope_sha256: &str,
+    challenge_ref: &str,
     verdict: FindingChallengeVerdict,
     facet: FindingChallengeFacet,
 ) -> Result<FindingChallengeOutcome, FindingError> {
@@ -356,14 +356,14 @@ pub(crate) fn outcome_body(
     let mut outcome = FindingChallengeOutcome {
         schema: FINDING_CHALLENGE_OUTCOME_SCHEMA_V1.to_string(),
         outcome_id: String::new(),
-        challenge_envelope_sha256: challenge_envelope_sha256.to_string(),
+        challenge_ref: crate::refs::reference(challenge_ref),
         finding_id: HEX64.to_string(),
         listing_id: "finding-listing-01".to_string(),
         backing_allocation_id: HEX64_ALT.to_string(),
         authorization: FindingChallengeAuthorizationKind::BuyerSubmission,
-        audit_epoch_envelope_sha256: None,
+        audit_epoch_ref: None,
         evidence_kind,
-        verifier_profile_envelope_sha256: HEX64_THIRD.to_string(),
+        verifier_profile_ref: crate::refs::reference(HEX64_THIRD),
         evidence_bundle_digest: HEX64.to_string(),
         verdict,
         facet,
@@ -372,7 +372,7 @@ pub(crate) fn outcome_body(
         retry_deadline: None,
         penalty_calculation,
         evaluator_authority_id: "challenge-evaluator".to_string(),
-        evaluator_key: keypair(43).public_key(),
+        evaluator_key: keypair(43).id(),
         evaluator_key_epoch: 7,
         evaluator_valid_from: 1_700_000_000,
         evaluator_valid_until: 1_800_000_000,
@@ -423,9 +423,9 @@ pub(crate) fn enforcement_body() -> Result<FindingChallengeEnforcement, FindingE
         finding_id: HEX64_ALT.to_string(),
         listing_id: "finding-listing-01".to_string(),
         outcome_id: HEX64_THIRD.to_string(),
-        outcome_envelope_sha256: HEX64.to_string(),
-        penalty_envelope_sha256: HEX64_ALT.to_string(),
-        bond_snapshot_envelope_sha256: HEX64_THIRD.to_string(),
+        outcome_ref: crate::refs::reference(HEX64),
+        penalty_ref: crate::refs::reference(HEX64_ALT),
+        bond_snapshot_ref: crate::refs::reference(HEX64_THIRD),
         purchase_snapshot_digest: HEX64.to_string(),
         deterministic_allocation_digest: HEX64_ALT.to_string(),
         seller_allocation_id: HEX64_THIRD.to_string(),
@@ -460,13 +460,13 @@ pub(crate) fn enforcement_body() -> Result<FindingChallengeEnforcement, FindingE
             },
         ],
         penalty_authority_id: "market-penalty".to_owned(),
-        penalty_key: keypair(45).public_key(),
+        penalty_key: keypair(45).id(),
         penalty_key_epoch: 1,
         penalty_valid_from: 1,
         penalty_valid_until: 1_800_000_000,
         penalty_revocation_status_ref: "revocations/market-penalty".to_owned(),
         finalization_authority_id: "venue-finalization".to_owned(),
-        finalization_key: keypair(44).public_key(),
+        finalization_key: keypair(44).id(),
         finalization_key_epoch: 1,
         finalization_valid_from: 1,
         finalization_valid_until: 1_800_000_000,
@@ -478,7 +478,7 @@ pub(crate) fn enforcement_body() -> Result<FindingChallengeEnforcement, FindingE
 }
 
 pub(crate) fn bond_snapshot_body(
-    seller: &Keypair,
+    seller: &Subject,
 ) -> Result<FindingFinalizedBondSnapshot, FindingError> {
     let mut snapshot = FindingFinalizedBondSnapshot {
         schema: FINDING_FINALIZED_BOND_SNAPSHOT_SCHEMA_V1.to_string(),
@@ -486,7 +486,7 @@ pub(crate) fn bond_snapshot_body(
         chain_id: "eip155:8453".to_string(),
         vault_contract: "0x00000000000000000000000000000000000000bd".to_string(),
         vault_id: "vault-42".to_string(),
-        seller: seller.public_key(),
+        seller: seller.id(),
         allocation_id: HEX64.to_string(),
         locked_amount: 500_000,
         held_amount: 120_000,
@@ -496,9 +496,7 @@ pub(crate) fn bond_snapshot_body(
         block_hash: format!("0x{HEX64}"),
         finality_policy: "confirmations>=64".to_string(),
         observed_finality: FindingObservedFinality::Confirmations { depth: 96 },
-        identity_registry_record: "registry/operators/venue-42".to_string(),
-        operator_key_hash: HEX64_ALT.to_string(),
-        operator_key_epoch: 3,
+        operator_key_id: keypair(51).id(),
         observed_at: 1_750_090_000,
     };
     snapshot.snapshot_id = compute_snapshot_id(&snapshot)?;
@@ -515,48 +513,37 @@ pub(crate) fn audit_epoch_body() -> Result<FindingAuditEpoch, FindingError> {
         schema: FINDING_AUDIT_EPOCH_SCHEMA_V1.to_string(),
         audit_epoch_id: String::new(),
         epoch_index: 4,
-        audit_authority: audit_authority.public_key(),
+        audit_authority: audit_authority.id(),
         seed_witnessed_at,
         eligible_snapshot_at,
-        seed_witness: seed_witness.public_key(),
-        seed_witness_signature: sign_audit_seed_witness(
-            &seed_witness,
-            &audit_authority.public_key(),
-            4,
-            HEX64,
-            &seed_commitment,
-            eligible_snapshot_at,
-            seed_witnessed_at,
-        )?,
+        seed_witness: seed_witness.id(),
         eligible_snapshot_digest: HEX64.to_string(),
         eligible_listing_count: 128,
-        fee_schedule_envelope_sha256: HEX64_ALT.to_string(),
+        fee_schedule_ref: crate::refs::reference(HEX64_ALT),
         seed_commitment,
         selection_algorithm_id: "weighted-reservoir-v1".to_string(),
         published_rate_bps: 250,
         available_budget: usd(750_000),
-        authorization_digest: HEX64_THIRD.to_string(),
+        authorization_ref: crate::refs::reference(HEX64_THIRD),
         committed_at: 1_750_000_000,
     };
     epoch.audit_epoch_id = compute_audit_epoch_id(&epoch)?;
     Ok(epoch)
 }
 
-pub(crate) fn audit_report_body(
-    epoch_envelope_sha256: &str,
-) -> Result<FindingAuditReport, FindingError> {
+pub(crate) fn audit_report_body(epoch_ref: &str) -> Result<FindingAuditReport, FindingError> {
     let mut report = FindingAuditReport {
         schema: FINDING_AUDIT_REPORT_SCHEMA_V1.to_string(),
         audit_report_id: String::new(),
-        audit_epoch_envelope_sha256: epoch_envelope_sha256.to_string(),
+        audit_epoch_ref: crate::refs::reference(epoch_ref),
         revealed_seed: SEED.to_string(),
         selected_finding_ids: vec![HEX64.to_string(), HEX64_ALT.to_string()],
-        attempt_envelope_sha256s: vec![HEX64.to_string()],
+        attempt_refs: vec![crate::refs::reference(HEX64)],
         missed_attempts: vec![FindingMissedAudit {
             finding_id: HEX64_ALT.to_string(),
             reason: "retained replay inputs expired before the attempt".to_string(),
         }],
-        outcome_envelope_digests: vec![HEX64_THIRD.to_string()],
+        outcome_refs: vec![crate::refs::reference(HEX64_THIRD)],
         reported_at: 1_750_050_000,
     };
     report.audit_report_id = compute_audit_report_id(&report)?;
@@ -564,7 +551,10 @@ pub(crate) fn audit_report_body(
 }
 
 pub(crate) fn market_penalty_envelope() -> Result<Value, Box<dyn Error>> {
-    let authority = keypair(31);
+    let authority = chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::GovernanceAuthority,
+        std::sync::Arc::new(chio_core_types::crypto::Keypair::from_seed(&[31; 32])),
+    );
     let body = json!({
         "schema": "chio.registry.market-penalty.v1",
         "penaltyId": "market-penalty-42",
@@ -601,4 +591,23 @@ struct MarketPenaltyBody(Value);
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for MarketPenaltyBody {
     const SCHEMA_ID: &'static str = "chio.registry.market-penalty.v1";
+}
+
+pub(crate) fn signed_audit_epoch(
+    epoch: FindingAuditEpoch,
+    authority: &Subject,
+) -> Result<chio_finding::SignedFindingAuditEpoch, Box<dyn Error>> {
+    let seed_witness_signature = sign_audit_seed_witness(
+        &keypair(43),
+        &epoch.audit_authority,
+        epoch.epoch_index,
+        &epoch.eligible_snapshot_digest,
+        &epoch.seed_commitment,
+        epoch.eligible_snapshot_at,
+        epoch.seed_witnessed_at,
+    )?;
+    Ok(chio_finding::SignedFindingAuditEpoch {
+        statement: SignedExportEnvelope::sign(epoch, authority)?,
+        seed_witness_signature,
+    })
 }

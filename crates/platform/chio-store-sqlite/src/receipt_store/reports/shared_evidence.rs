@@ -2,6 +2,25 @@
 
 use super::*;
 
+// The local kernel enrollment applies only to local receipts. The federated
+// reader owns remote share validation. A lookup error cannot prove a local anchor.
+fn cached_share(
+    connection: &Connection,
+    cache: &mut BTreeMap<String, Option<FederatedEvidenceShareSummary>>,
+    capability_id: &str,
+) -> Result<Option<FederatedEvidenceShareSummary>, ReceiptStoreError> {
+    if let Some(cached) = cache.get(capability_id) {
+        return Ok(cached.clone());
+    }
+    let loaded = SqliteReceiptStore::get_federated_share_for_capability_on_connection(
+        connection,
+        capability_id,
+    )?
+    .map(|(share, _)| share);
+    cache.insert(capability_id.to_owned(), loaded.clone());
+    Ok(loaded)
+}
+
 impl SqliteReceiptStore {
     pub fn query_shared_evidence_report(
         &self,
@@ -24,65 +43,54 @@ impl SqliteReceiptStore {
         let issuer = query.issuer.as_deref();
         let partner = query.partner.as_deref();
 
-        let rows = self
-            .connection()?
-            .prepare(
-                r#"
-                SELECT r.receipt_id, r.timestamp, r.capability_id, r.decision_kind
-                FROM chio_tool_receipts r
-                LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
-                WHERE (?1 IS NULL OR r.capability_id = ?1)
-                  AND (?2 IS NULL OR r.tool_server = ?2)
-                  AND (?3 IS NULL OR r.tool_name = ?3)
-                  AND (?4 IS NULL OR r.timestamp >= ?4)
-                  AND (?5 IS NULL OR r.timestamp <= ?5)
-                  AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
-                ORDER BY r.seq ASC
-                "#,
-            )?
-            .query_map(
-                params![
-                    capability_id,
-                    tool_server,
-                    tool_name,
-                    since,
-                    until,
-                    agent_subject
-                ],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        u64::try_from(row.get::<_, i64>(1)?.max(0)).unwrap_or_default(),
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                    ))
-                },
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
-
+        let trusted = self.trusted_kernel_keys()?;
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction()?;
+        let mut statement = transaction.prepare(&format!(
+            r#"
+            SELECT r.seq, r.raw_json, {REPORT_COLUMNS}
+            FROM chio_tool_receipts r
+            LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
+            WHERE r.kernel_key_id IN (SELECT value FROM json_each(?7))
+              AND (?1 IS NULL OR r.capability_id = ?1)
+              AND (?2 IS NULL OR r.tool_server = ?2)
+              AND (?3 IS NULL OR r.tool_name = ?3)
+              AND (?4 IS NULL OR r.timestamp >= ?4)
+              AND (?5 IS NULL OR r.timestamp <= ?5)
+              AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
+            ORDER BY r.seq ASC
+            "#,
+        ))?;
+        let mut rows = statement.query(params![
+            capability_id,
+            tool_server,
+            tool_name,
+            since,
+            until,
+            agent_subject,
+            trusted.id_json_array(),
+        ])?;
         let mut share_cache = BTreeMap::<String, Option<FederatedEvidenceShareSummary>>::new();
         let mut references = BTreeMap::<(String, String), SharedEvidenceReferenceRow>::new();
         let mut matched_local_receipts = BTreeSet::<String>::new();
 
-        for (receipt_id, timestamp, local_capability_id, decision) in rows {
-            let chain = self.get_combined_delegation_chain(&local_capability_id)?;
+        while let Some(row) = rows.next()? {
+            let receipt = verified_report_receipt(row, &trusted)?;
+            let timestamp = receipt.timestamp;
+            let decision = receipt_decision_kind(&receipt);
+            let chain = Self::get_combined_delegation_chain_on_connection(
+                &transaction,
+                &receipt.capability_id,
+            )?;
             if chain.is_empty() {
                 continue;
             }
 
             let mut matched_this_receipt = false;
             for (index, snapshot) in chain.iter().enumerate() {
-                let share = match share_cache.get(&snapshot.capability_id) {
-                    Some(cached) => cached.clone(),
-                    None => {
-                        let loaded = self
-                            .get_federated_share_for_capability(&snapshot.capability_id)?
-                            .map(|(share, _)| share);
-                        share_cache.insert(snapshot.capability_id.clone(), loaded.clone());
-                        loaded
-                    }
-                };
-                let Some(share) = share else {
+                let Some(share) =
+                    cached_share(&transaction, &mut share_cache, &snapshot.capability_id)?
+                else {
                     continue;
                 };
                 if issuer.is_some_and(|expected| share.issuer != expected) {
@@ -92,25 +100,15 @@ impl SqliteReceiptStore {
                     continue;
                 }
 
-                let local_anchor_capability_id =
-                    chain.iter().skip(index + 1).find_map(|candidate| {
-                        match share_cache.get(&candidate.capability_id) {
-                            Some(Some(_)) => None,
-                            Some(None) => Some(candidate.capability_id.clone()),
-                            None => {
-                                let loaded = self
-                                    .get_federated_share_for_capability(&candidate.capability_id)
-                                    .ok()
-                                    .and_then(|value| value.map(|(share, _)| share));
-                                share_cache.insert(candidate.capability_id.clone(), loaded.clone());
-                                if loaded.is_some() {
-                                    None
-                                } else {
-                                    Some(candidate.capability_id.clone())
-                                }
-                            }
-                        }
-                    });
+                let mut local_anchor_capability_id = None;
+                for candidate in chain.iter().skip(index + 1) {
+                    if cached_share(&transaction, &mut share_cache, &candidate.capability_id)?
+                        .is_none()
+                    {
+                        local_anchor_capability_id = Some(candidate.capability_id.clone());
+                        break;
+                    }
+                }
 
                 let key = (share.share_id.clone(), snapshot.capability_id.clone());
                 let entry = references
@@ -150,7 +148,7 @@ impl SqliteReceiptStore {
                         .last_seen
                         .map_or(timestamp, |value| value.max(timestamp)),
                 );
-                match decision.as_str() {
+                match decision {
                     "allow" => {
                         entry.allow_count = entry.allow_count.checked_add(1).ok_or_else(|| {
                             ReceiptStoreError::Conflict("shared evidence count overflow".into())
@@ -178,9 +176,13 @@ impl SqliteReceiptStore {
             }
 
             if matched_this_receipt {
-                matched_local_receipts.insert(receipt_id);
+                matched_local_receipts.insert(receipt.id);
             }
         }
+
+        drop(rows);
+        drop(statement);
+        transaction.commit()?;
 
         let mut returned_references = references.into_values().collect::<Vec<_>>();
         returned_references.sort_by(|left, right| {

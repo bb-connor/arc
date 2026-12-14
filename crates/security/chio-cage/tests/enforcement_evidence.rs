@@ -1,20 +1,36 @@
 use chio_cage::{
-    persist_signed_cage_receipt, persist_signed_cage_receipt_with_trusted_key, sign_cage_receipt,
-    verify_signed_cage_receipt, verify_signed_cage_receipt_with_trusted_key,
-    CageEnforcementFailure, CageEnforcementFailureCode, CageEnforcementRecord,
-    CageEnforcementState, CageReceiptBindings, CageReceiptBody, CageReceiptError,
-    CageReceiptPersistenceError, CageReceiptSigningContext, EnforcementEvidenceError,
-    EnforcementPrepared, ExecTransitionObserved, ExecutionIdentity, FullyEnforcedEvidence,
-    ObservedRulesetStatus, ProcessExitEvidence, SandboxArchitecture, SeccompEnforcementStatus,
-    CAGE_ENFORCEMENT_RECORD_SCHEMA, ENFORCEMENT_PREPARED_SCHEMA, EXEC_TRANSITION_OBSERVED_SCHEMA,
-    NONO_PATCH_VERSION, PINNED_NONO_VERSION, PINNED_SECCOMPILER_VERSION,
+    persist_signed_cage_receipt_with_trusted_key, sign_cage_receipt,
+    verify_signed_cage_receipt_with_trusted_key, CageEnforcementFailure,
+    CageEnforcementFailureCode, CageEnforcementRecord, CageEnforcementState, CageReceiptBindings,
+    CageReceiptBody, CageReceiptError, CageReceiptPersistenceError, CageReceiptSigningContext,
+    EnforcementEvidenceError, EnforcementPrepared, ExecTransitionObserved, ExecutionIdentity,
+    FullyEnforcedEvidence, ObservedRulesetStatus, ProcessExitEvidence, SandboxArchitecture,
+    SeccompEnforcementStatus, CAGE_ENFORCEMENT_RECORD_SCHEMA, ENFORCEMENT_PREPARED_SCHEMA,
+    EXEC_TRANSITION_OBSERVED_SCHEMA, NONO_PATCH_VERSION, PINNED_NONO_VERSION,
+    PINNED_SECCOMPILER_VERSION,
 };
 use chio_cage::{
     render_tool_confinement, ConfinementBackendKind, ConfinementDisclosure, UnconfinedReason,
     NATIVE_LAUNCH_METADATA_KEY,
 };
-use chio_core::crypto::{Ed25519Backend, Keypair};
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
+use chio_core::receipt::{body::ChioReceipt, receipt_body_ref};
 use chio_test_support::prelude::*;
+use std::sync::Arc;
+
+struct ReceiptKey {
+    signer: RoleSigner,
+    pin: PublicKey,
+}
+
+fn receipt_key(seed: u8) -> ReceiptKey {
+    let key = Keypair::from_seed(&[seed; 32]);
+    let pin = key.public_key();
+    ReceiptKey {
+        signer: RoleSigner::new(AuthorityRole::Receipt, Arc::new(key)),
+        pin,
+    }
+}
 
 fn digest(byte: char) -> String {
     std::iter::repeat_n(byte, 64).collect()
@@ -259,30 +275,34 @@ fn fully_enforced_release_receipt_is_signed_verified_and_persistable() {
     let record = CageEnforcementRecord::fully_enforced(evidence()).test_expect("enforced record");
     let body = CageReceiptBody::new("attempt-1", None, record, 900, 1_001)
         .test_expect("truthful cage receipt body");
-    let keypair = Keypair::from_seed(&[91; 32]);
-    let backend = Ed25519Backend::new(keypair.clone());
-    let receipt = sign_cage_receipt(body.clone(), &signing_context(), &backend)
-        .test_expect("signed cage receipt");
+    let launcher = receipt_key(91);
+    let receipt = sign_cage_receipt(
+        body.clone(),
+        &signing_context(),
+        &launcher.signer,
+        &launcher.pin,
+    )
+    .test_expect("signed cage receipt");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&launcher.pin)
         .test_expect("signature verification"));
     assert_eq!(
-        verify_signed_cage_receipt(&receipt).test_expect("cage receipt verification"),
+        verify_signed_cage_receipt_with_trusted_key(&receipt, &launcher.pin)
+            .test_expect("cage receipt verification"),
         body
     );
 
     let mut persisted = Vec::new();
-    persist_signed_cage_receipt(&receipt, |verified| {
+    persist_signed_cage_receipt_with_trusted_key(&receipt, &launcher.pin, |verified| {
         persisted.push(verified.id.clone());
         Ok::<_, ()>(())
     })
     .test_expect("existing Chio receipt append boundary");
     assert_eq!(persisted, vec![receipt.id.clone()]);
 
-    let trusted_key = keypair.public_key();
-    verify_signed_cage_receipt_with_trusted_key(&receipt, &trusted_key)
+    verify_signed_cage_receipt_with_trusted_key(&receipt, &launcher.pin)
         .test_expect("configured signer verification");
-    persist_signed_cage_receipt_with_trusted_key(&receipt, &trusted_key, |_| Ok::<_, ()>(()))
+    persist_signed_cage_receipt_with_trusted_key(&receipt, &launcher.pin, |_| Ok::<_, ()>(()))
         .test_expect("trusted receipt persistence");
     let attacker_key = Keypair::from_seed(&[94; 32]).public_key();
     assert!(matches!(
@@ -304,8 +324,7 @@ fn fully_enforced_release_receipt_is_signed_verified_and_persistable() {
 
 #[test]
 fn rejection_bootstrap_and_exit_have_distinct_truthful_signed_receipts() {
-    let keypair = Keypair::from_seed(&[92; 32]);
-    let backend = Ed25519Backend::new(keypair);
+    let launcher = receipt_key(92);
     let rejection = CageEnforcementRecord::rejected(
         CageEnforcementFailure::new(CageEnforcementFailureCode::InvalidPlan, "admission")
             .test_expect("rejection"),
@@ -313,10 +332,15 @@ fn rejection_bootstrap_and_exit_have_distinct_truthful_signed_receipts() {
     .test_expect("rejection record");
     let rejection_body = CageReceiptBody::new("attempt-reject", None, rejection, 8_000, 9_000)
         .test_expect("rejection body");
-    let rejection_receipt = sign_cage_receipt(rejection_body, &signing_context(), &backend)
-        .test_expect("signed rejection");
+    let rejection_receipt = sign_cage_receipt(
+        rejection_body,
+        &signing_context(),
+        &launcher.signer,
+        &launcher.pin,
+    )
+    .test_expect("signed rejection");
     assert_eq!(
-        verify_signed_cage_receipt(&rejection_receipt)
+        verify_signed_cage_receipt_with_trusted_key(&rejection_receipt, &launcher.pin)
             .test_expect("verified rejection")
             .enforcement_record
             .state,
@@ -339,10 +363,15 @@ fn rejection_bootstrap_and_exit_have_distinct_truthful_signed_receipts() {
         9_000,
     )
     .test_expect("bootstrap body");
-    let bootstrap_receipt = sign_cage_receipt(bootstrap_body, &signing_context(), &backend)
-        .test_expect("signed bootstrap failure");
+    let bootstrap_receipt = sign_cage_receipt(
+        bootstrap_body,
+        &signing_context(),
+        &launcher.signer,
+        &launcher.pin,
+    )
+    .test_expect("signed bootstrap failure");
     assert_eq!(
-        verify_signed_cage_receipt(&bootstrap_receipt)
+        verify_signed_cage_receipt_with_trusted_key(&bootstrap_receipt, &launcher.pin)
             .test_expect("verified bootstrap failure")
             .enforcement_record
             .state,
@@ -358,10 +387,15 @@ fn rejection_bootstrap_and_exit_have_distinct_truthful_signed_receipts() {
     let exit_record = CageEnforcementRecord::exited(evidence(), exit).test_expect("exit record");
     let exit_body = CageReceiptBody::new("attempt-exit", None, exit_record, 900, 1_002)
         .test_expect("terminal body");
-    let exit_receipt =
-        sign_cage_receipt(exit_body, &signing_context(), &backend).test_expect("signed exit");
+    let exit_receipt = sign_cage_receipt(
+        exit_body,
+        &signing_context(),
+        &launcher.signer,
+        &launcher.pin,
+    )
+    .test_expect("signed exit");
     assert_eq!(
-        verify_signed_cage_receipt(&exit_receipt)
+        verify_signed_cage_receipt_with_trusted_key(&exit_receipt, &launcher.pin)
             .test_expect("verified exit")
             .enforcement_record
             .state,
@@ -416,14 +450,20 @@ fn cage_receipt_rejects_missing_or_forged_enforcement_bindings() {
     .test_unwrap();
     let body =
         CageReceiptBody::new("prepared-stdio", Some(bound), record, 900, 1_001).test_unwrap();
-    let backend = Ed25519Backend::new(Keypair::from_seed(&[94; 32]));
+    let launcher = receipt_key(94);
     assert!(matches!(
-        sign_cage_receipt(body.clone(), &signing_context(), &backend),
+        sign_cage_receipt(
+            body.clone(),
+            &signing_context(),
+            &launcher.signer,
+            &launcher.pin
+        ),
         Err(CageReceiptError::BindingMismatch)
     ));
-    let signed = sign_cage_receipt(body, &context, &backend).test_unwrap();
+    let signed = sign_cage_receipt(body, &context, &launcher.signer, &launcher.pin).test_unwrap();
     assert_eq!(signed.policy_hash, digest('a'));
-    let verified = verify_signed_cage_receipt(&signed).test_unwrap();
+    let verified =
+        verify_signed_cage_receipt_with_trusted_key(&signed, &launcher.pin).test_unwrap();
     assert_eq!(
         verified.admitted_policy_digest.as_deref(),
         Some(digest('e').as_str())
@@ -432,7 +472,7 @@ fn cage_receipt_rejects_missing_or_forged_enforcement_bindings() {
     tampered.metadata.as_mut().test_unwrap()["cage_receipt"]["admitted_policy_digest"] =
         serde_json::json!(digest('f'));
     assert!(matches!(
-        verify_signed_cage_receipt(&tampered),
+        verify_signed_cage_receipt_with_trusted_key(&tampered, &launcher.pin),
         Err(CageReceiptError::InvalidSignature)
     ));
     let wrong_context = context
@@ -440,7 +480,7 @@ fn cage_receipt_rejects_missing_or_forged_enforcement_bindings() {
         .with_admitted_policy_digest(digest('f'))
         .test_unwrap();
     assert!(matches!(
-        sign_cage_receipt(verified, &wrong_context, &backend),
+        sign_cage_receipt(verified, &wrong_context, &launcher.signer, &launcher.pin),
         Err(CageReceiptError::BindingMismatch)
     ));
     assert!(matches!(
@@ -475,12 +515,13 @@ fn cage_receipt_tampering_and_sink_failure_fail_closed() {
     let record = CageEnforcementRecord::fully_enforced(evidence()).test_expect("enforced record");
     let body = CageReceiptBody::new("attempt-tamper", None, record, 900, 1_001)
         .test_expect("receipt body");
-    let keypair = Keypair::from_seed(&[93; 32]);
-    let backend = Ed25519Backend::new(keypair);
-    let receipt =
-        sign_cage_receipt(body, &signing_context(), &backend).test_expect("signed cage receipt");
+    let launcher = receipt_key(93);
+    let receipt = sign_cage_receipt(body, &signing_context(), &launcher.signer, &launcher.pin)
+        .test_expect("signed cage receipt");
 
-    let result = persist_signed_cage_receipt(&receipt, |_| Err::<(), _>("offline"));
+    let result = persist_signed_cage_receipt_with_trusted_key(&receipt, &launcher.pin, |_| {
+        Err::<(), _>("offline")
+    });
     assert!(matches!(
         result,
         Err(CageReceiptPersistenceError::Sink("offline"))
@@ -490,11 +531,11 @@ fn cage_receipt_tampering_and_sink_failure_fail_closed() {
     tampered.metadata.as_mut().test_expect("cage metadata")["cage_receipt"]["stage"] =
         serde_json::json!("rejection");
     assert!(matches!(
-        verify_signed_cage_receipt(&tampered),
+        verify_signed_cage_receipt_with_trusted_key(&tampered, &launcher.pin),
         Err(CageReceiptError::InvalidSignature)
     ));
     let mut called = false;
-    let result = persist_signed_cage_receipt(&tampered, |_| {
+    let result = persist_signed_cage_receipt_with_trusted_key(&tampered, &launcher.pin, |_| {
         called = true;
         Ok::<_, ()>(())
     });
@@ -505,43 +546,36 @@ fn cage_receipt_tampering_and_sink_failure_fail_closed() {
     assert!(!called);
 }
 
-fn signed_launch(
-    record: CageEnforcementRecord,
-    signer: &Keypair,
-) -> chio_core::receipt::body::ChioReceipt {
+fn signed_launch(record: CageEnforcementRecord, launcher: &ReceiptKey) -> ChioReceipt {
     let bindings = (record.state == CageEnforcementState::BootstrapFailed)
         .then(|| CageReceiptBindings::from_prepared(&prepared()));
     let body = CageReceiptBody::new("attempt-dispatch", bindings, record, 900, 1_002)
         .test_expect("launch receipt body");
-    sign_cage_receipt(
-        body,
-        &signing_context(),
-        &Ed25519Backend::new(signer.clone()),
-    )
-    .test_expect("signed launch receipt")
+    sign_cage_receipt(body, &signing_context(), &launcher.signer, &launcher.pin)
+        .test_expect("signed launch receipt")
 }
 
-fn fully_enforced_launch(signer: &Keypair) -> chio_core::receipt::body::ChioReceipt {
+fn fully_enforced_launch(launcher: &ReceiptKey) -> ChioReceipt {
     signed_launch(
         CageEnforcementRecord::fully_enforced(evidence()).test_expect("enforced record"),
-        signer,
+        launcher,
     )
 }
 
-fn launch_reference(launch: &chio_core::receipt::body::ChioReceipt) -> serde_json::Value {
-    let bytes = chio_core::canonical_json_bytes(launch).test_expect("canonical launch");
+fn launch_reference(launch: &ChioReceipt) -> serde_json::Value {
+    let reference = receipt_body_ref(launch).test_expect("launch body reference");
     serde_json::json!({
         "receipt_id": launch.id,
-        "receipt_sha256": chio_core::sha256_hex(&bytes),
+        "receipt_sha256": reference.to_hex(),
     })
 }
 
 fn tool_receipt(
-    kernel: &Keypair,
+    kernel: &ReceiptKey,
     tool_server: &str,
     native_launch: Option<serde_json::Value>,
-) -> chio_core::receipt::body::ChioReceipt {
-    use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
+) -> ChioReceipt {
+    use chio_core::receipt::body::ChioReceiptBody;
     use chio_core::receipt::decision::{Decision, ToolCallAction};
     use chio_core::receipt::kinds::ToolOrigin;
     ChioReceipt::sign(
@@ -567,10 +601,10 @@ fn tool_receipt(
                 .map(|reference| serde_json::json!({ NATIVE_LAUNCH_METADATA_KEY: reference })),
             trust_level: Default::default(),
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.pin.id(),
+            subject: None,
         },
-        kernel,
+        &kernel.signer,
     )
     .test_expect("signed tool receipt")
 }
@@ -580,16 +614,11 @@ const UNCONFINED: ConfinementDisclosure =
 
 #[test]
 fn fully_enforced_launch_bound_at_dispatch_renders_confined() {
-    let kernel = Keypair::from_seed(&[101; 32]);
-    let launcher = Keypair::from_seed(&[102; 32]);
+    let kernel = receipt_key(101);
+    let launcher = receipt_key(102);
     let launch = fully_enforced_launch(&launcher);
     let receipt = tool_receipt(&kernel, "native-server", Some(launch_reference(&launch)));
-    let disclosure = render_tool_confinement(
-        &receipt,
-        Some(&launch),
-        &kernel.public_key(),
-        &launcher.public_key(),
-    );
+    let disclosure = render_tool_confinement(&receipt, Some(&launch), &kernel.pin, &launcher.pin);
     assert_eq!(
         disclosure,
         ConfinementDisclosure::Confined(ConfinementBackendKind::LinuxCage)
@@ -598,20 +627,136 @@ fn fully_enforced_launch_bound_at_dispatch_renders_confined() {
 }
 
 #[test]
+fn launch_reference_survives_resigning_but_never_replaces_signature_checks() {
+    let kernel = receipt_key(101);
+    let launcher = receipt_key(102);
+    let first = fully_enforced_launch(&launcher);
+    let second = fully_enforced_launch(&launcher);
+    for launch in [&first, &second] {
+        verify_signed_cage_receipt_with_trusted_key(launch, &launcher.pin)
+            .test_expect("valid launch signature");
+    }
+    assert_ne!(first.signature, second.signature);
+    assert_eq!(first.id, second.id);
+    assert_eq!(launch_reference(&first), launch_reference(&second));
+
+    let tool = tool_receipt(&kernel, "native-server", Some(launch_reference(&first)));
+    let render = |tool: &ChioReceipt, launch: &ChioReceipt| {
+        render_tool_confinement(tool, Some(launch), &kernel.pin, &launcher.pin)
+    };
+    assert_eq!(
+        render(&tool, &second),
+        ConfinementDisclosure::Confined(ConfinementBackendKind::LinuxCage)
+    );
+
+    let mut bad_launch = second;
+    bad_launch.signature = tool.signature.clone();
+    assert_eq!(launch_reference(&bad_launch), launch_reference(&first));
+    assert_eq!(render(&tool, &bad_launch), UNCONFINED);
+    let mut bad_tool = tool;
+    bad_tool.signature = first.signature.clone();
+    assert_eq!(render(&bad_tool, &first), UNCONFINED);
+}
+
+#[test]
+fn launch_and_kernel_pins_are_distinct_and_ordered() {
+    let kernel = receipt_key(101);
+    let launcher = receipt_key(102);
+    let launch = fully_enforced_launch(&launcher);
+    let tool = tool_receipt(&kernel, "native-server", Some(launch_reference(&launch)));
+    assert_eq!(
+        render_tool_confinement(&tool, Some(&launch), &launcher.pin, &kernel.pin),
+        UNCONFINED
+    );
+
+    // Both signatures verify under one key, so only separation can refuse it.
+    let shared = tool_receipt(&launcher, "native-server", Some(launch_reference(&launch)));
+    assert!(shared.verify_signature(&launcher.pin).test_unwrap());
+    verify_signed_cage_receipt_with_trusted_key(&launch, &launcher.pin).test_unwrap();
+    assert_eq!(
+        render_tool_confinement(&shared, Some(&launch), &launcher.pin, &launcher.pin),
+        UNCONFINED
+    );
+}
+
+#[test]
+fn only_the_exact_launch_id_and_lowercase_body_digest_are_accepted() {
+    let kernel = receipt_key(101);
+    let launcher = receipt_key(102);
+    let launch = fully_enforced_launch(&launcher);
+    let body_digest = receipt_body_ref(&launch).test_unwrap().to_hex();
+    let envelope = chio_core::canonical_json_bytes(&launch).test_unwrap();
+    let old_digest = chio_core::sha256_hex(&envelope);
+    assert_ne!(body_digest, old_digest);
+    let mut unknown = launch_reference(&launch);
+    unknown["receipt_id"] = serde_json::json!("unknown-launch");
+    let mut old = launch_reference(&launch);
+    old["receipt_sha256"] = serde_json::json!(old_digest);
+    let mut uppercase = launch_reference(&launch);
+    uppercase["receipt_sha256"] = serde_json::json!(body_digest.to_ascii_uppercase());
+    for reference in [unknown, old, uppercase] {
+        let tool = tool_receipt(&kernel, "native-server", Some(reference));
+        assert!(tool.verify_signature(&kernel.pin).test_unwrap());
+        assert_eq!(
+            render_tool_confinement(&tool, Some(&launch), &kernel.pin, &launcher.pin),
+            UNCONFINED
+        );
+    }
+}
+
+#[test]
+fn matching_references_do_not_authorize_altered_metadata_or_action_hashes() {
+    let kernel = receipt_key(101);
+    let launcher = receipt_key(102);
+    let launch = fully_enforced_launch(&launcher);
+    let mut altered = launch.clone();
+    altered.metadata.as_mut().test_unwrap()["cage_receipt"]["attempt_id"] =
+        serde_json::json!("changed-attempt");
+    assert_ne!(launch_reference(&altered), launch_reference(&launch));
+    let rebound = tool_receipt(&kernel, "native-server", Some(launch_reference(&altered)));
+    assert!(rebound.verify_signature(&kernel.pin).test_unwrap());
+    assert_eq!(
+        render_tool_confinement(&rebound, Some(&altered), &kernel.pin, &launcher.pin),
+        UNCONFINED
+    );
+
+    // A valid generic signature over a different attempt still disagrees
+    // with the cage content commitment and the original launch action.
+    let mut relabeled = altered.body();
+    relabeled.id.clear();
+    let relabeled = ChioReceipt::sign(relabeled, &launcher.signer).test_unwrap();
+    assert!(relabeled.verify_signature(&launcher.pin).test_unwrap());
+    assert!(matches!(
+        verify_signed_cage_receipt_with_trusted_key(&relabeled, &launcher.pin),
+        Err(CageReceiptError::ContentMismatch)
+    ));
+    let rebound = tool_receipt(&kernel, "native-server", Some(launch_reference(&relabeled)));
+    assert_eq!(
+        render_tool_confinement(&rebound, Some(&relabeled), &kernel.pin, &launcher.pin),
+        UNCONFINED
+    );
+
+    let mut body = tool_receipt(&kernel, "native-server", Some(launch_reference(&launch))).body();
+    body.id.clear();
+    body.action.parameter_hash = digest('f');
+    let inconsistent = ChioReceipt::sign(body, &kernel.signer).test_unwrap();
+    assert!(inconsistent.verify_signature(&kernel.pin).test_unwrap());
+    assert!(!inconsistent.action.verify_hash().test_unwrap());
+    assert_eq!(
+        render_tool_confinement(&inconsistent, Some(&launch), &kernel.pin, &launcher.pin),
+        UNCONFINED
+    );
+}
+
+#[test]
 fn missing_unverified_or_partial_launch_renders_unconfined() {
-    let kernel = Keypair::from_seed(&[103; 32]);
-    let launcher = Keypair::from_seed(&[104; 32]);
-    let attacker = Keypair::from_seed(&[105; 32]);
+    let kernel = receipt_key(103);
+    let launcher = receipt_key(104);
+    let attacker = receipt_key(105);
     let launch = fully_enforced_launch(&launcher);
     let bound = tool_receipt(&kernel, "native-server", Some(launch_reference(&launch)));
-    let render = |receipt: &chio_core::receipt::body::ChioReceipt,
-                  launch: Option<&chio_core::receipt::body::ChioReceipt>| {
-        render_tool_confinement(
-            receipt,
-            launch,
-            &kernel.public_key(),
-            &launcher.public_key(),
-        )
+    let render = |receipt: &ChioReceipt, launch: Option<&ChioReceipt>| {
+        render_tool_confinement(receipt, launch, &kernel.pin, &launcher.pin)
     };
 
     assert_eq!(render(&bound, None), UNCONFINED);
@@ -670,7 +815,12 @@ fn missing_unverified_or_partial_launch_renders_unconfined() {
         },
     )
     .test_expect("exit record");
-    for record in [partial, rejected, exited] {
+    let unsupported = CageEnforcementRecord::unsupported(
+        CageEnforcementFailure::new(CageEnforcementFailureCode::UnsupportedKernel, "kernel")
+            .test_expect("unsupported kernel failure"),
+    )
+    .test_expect("unsupported record");
+    for record in [partial, rejected, exited, unsupported] {
         let state = record.state;
         let launch = signed_launch(record, &launcher);
         let receipt = tool_receipt(&kernel, "native-server", Some(launch_reference(&launch)));

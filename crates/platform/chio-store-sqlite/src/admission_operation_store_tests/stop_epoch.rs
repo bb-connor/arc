@@ -226,26 +226,25 @@ fn a_tampered_stop_record_fails_closed() {
 }
 
 #[test]
-fn stopped_terminal_transaction_retains_finalizing_until_resume() {
-    let fixture = fixture();
+fn stopped_terminal_transaction_retains_finalizing_until_resume() -> AnchoredTestResult {
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "stopped-terminal",
         "stopped-terminal-capability",
         begun_at,
-    );
-    let projection = unknown_projection(
+    )?;
+    let projection = originals.unknown_projection(
         &fixture,
         &operation,
         "stopped-terminal-incident",
         'c',
         begun_at + 20,
-    );
+    )?;
     fixture
         .store
-        .append_stop_transition(&request(StopTransition::Stop, None), &fixture.fence)
-        .unwrap();
+        .append_stop_transition(&request(StopTransition::Stop, None), &fixture.fence)?;
     assert_eq!(
         fixture.store.commit_terminal_projection(&projection),
         Err(AdmissionOperationStoreError::KernelStopped)
@@ -253,30 +252,23 @@ fn stopped_terminal_transaction_retains_finalizing_until_resume() {
     assert_eq!(
         fixture
             .store
-            .load_by_operation_id(operation.binding().operation_id())
-            .unwrap(),
+            .load_by_operation_id(operation.binding().operation_id())?,
         Some(operation.clone())
     );
     assert_eq!(
         fixture
             .store
-            .load_terminal_replay(&operation.replay_key())
-            .unwrap(),
+            .load_terminal_replay(&operation.replay_key())?,
         None
     );
-    fixture
-        .store
-        .append_stop_transition(
-            &request(StopTransition::Resume, Some(EPOCH_ONE)),
-            &fixture.fence,
-        )
-        .unwrap();
-    let terminal = fixture
-        .store
-        .commit_terminal_projection(&projection)
-        .unwrap();
+    fixture.store.append_stop_transition(
+        &request(StopTransition::Resume, Some(EPOCH_ONE)),
+        &fixture.fence,
+    )?;
+    let terminal = fixture.store.commit_terminal_projection(&projection)?;
     assert_eq!(
         terminal.state,
         AdmissionOperationState::OutcomeUnknownAfterDispatch
     );
+    Ok(())
 }

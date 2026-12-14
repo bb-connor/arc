@@ -6,7 +6,7 @@ use super::evaluation_helpers::ExecutionNonceReservingResponse;
 use super::*;
 use crate::execution_nonce::SignedExecutionNonce;
 use crate::kernel::credential_reservation::DispatchCredentialReservation;
-use crate::kernel::responses::PreflightNonceSource;
+use crate::kernel::responses::{PreflightNonceSource, ResponseAuthority};
 use crate::ToolInvocationCost;
 
 /// A reservation or receipt is never execution permission. Only `Authorized`
@@ -48,8 +48,11 @@ pub struct CallerExecutionReport {
 
 /// The admitted state a caller reservation stops at, before any capture.
 pub(super) struct CallerReservation<'a, 'c> {
+    pub(super) verified: &'a chio_kernel_core::VerifiedCapability,
+    pub(super) authority: super::EvaluationAuthority<'a>,
     pub(super) request: &'a ToolCallRequest,
     pub(super) durable_admission: Option<&'a mut DurableToolAdmission>,
+    pub(super) validated_governed_admission: Option<&'a ValidatedGovernedAdmission>,
     pub(super) budget_mutation: &'a PreExecutionBudgetMutation,
     pub(super) credential_reservation: &'a mut DispatchCredentialReservation<'c>,
     pub(super) extra_metadata: Option<serde_json::Value>,
@@ -61,10 +64,11 @@ pub(super) struct CallerReservation<'a, 'c> {
 }
 
 impl ChioKernel {
-    /// Caller resumption uses the authenticated original namespace, selected by
-    /// exact physical nonce custody. Ordinary calls use current session identity.
+    /// Exact physical nonce custody corroborates the independently supplied
+    /// original namespace. It cannot select an authority for resumption.
     pub(super) fn resolve_evaluation_tenant(
         &self,
+        authority: super::EvaluationAuthority<'_>,
         mode: &DispatchMode,
         request: &ToolCallRequest,
         session: Option<&SessionId>,
@@ -74,9 +78,23 @@ impl ChioKernel {
             let nonce = request.execution_nonce.as_ref().ok_or_else(|| {
                 KernelError::DurableAdmission("caller resume requires its original nonce".into())
             })?;
-            self.caller_reserved_tenant_id(nonce, now_unix_ms)
+            let (_, retained) = self.caller_reserved_original(
+                authority.snapshot.as_ref(),
+                authority.tenant,
+                nonce,
+                now_unix_ms,
+            )?;
+            retained.validate_request_material(request).map_err(|_| {
+                KernelError::DurableAdmission("caller resume changed its admitted request".into())
+            })?;
+            Ok(match authority.tenant {
+                crate::kernel::receipt_identity::ReceiptTenant::Authenticated(id) => {
+                    Some(id.to_owned())
+                }
+                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem => None,
+            })
         } else {
-            Ok(self.resolve_tenant_id_for_session(session))
+            authority.checked_session_tenant(self, session)
         }
     }
 }
@@ -87,10 +105,15 @@ impl ChioKernel {
     /// this internal receipt and nonce are not permission to execute.
     pub(super) fn build_committed_caller_start_response(
         &self,
+        original_signing: (
+            &crate::kernel::authorities::KernelAuthoritySnapshot,
+            &chio_kernel_core::VerifiedCapability,
+        ),
         request: &ToolCallRequest,
         admission: Option<&DurableToolAdmission>,
         grant_index: usize,
         metadata: Option<serde_json::Value>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         let nonce = admission
             .filter(|admission| admission.operation().dispatch_commit().is_some())
@@ -99,6 +122,7 @@ impl ChioKernel {
                 KernelError::DurableAdmission("caller start lost its committed nonce".into())
             })?;
         self.build_execution_nonce_preflight_allow_response_with_metadata(
+            original_signing,
             request,
             self.read_authority_time()?.as_secs(),
             Some(grant_index),
@@ -106,6 +130,7 @@ impl ChioKernel {
             "caller dispatch committed; authenticated executor claim required",
             None,
             PreflightNonceSource::Durable(Box::new(nonce.clone())),
+            validated_governed_admission,
         )
     }
 
@@ -135,10 +160,12 @@ impl ChioKernel {
     /// they never renew permission or dispatch a registered tool server.
     pub fn start_caller_execution_blocking(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         nonce: &SignedExecutionNonce,
         arguments: &serde_json::Value,
     ) -> Result<CallerStartResponse, KernelError> {
         self.start_caller_execution_with_credentials_blocking(
+            original,
             nonce,
             arguments,
             CallerStartCredentials::default(),
@@ -150,36 +177,61 @@ impl ChioKernel {
     /// extend their validity; new starts run the shared live admission checks.
     pub fn start_caller_execution_with_credentials_blocking(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         nonce: &SignedExecutionNonce,
         arguments: &serde_json::Value,
         credentials: CallerStartCredentials,
     ) -> Result<CallerStartResponse, KernelError> {
-        self.start_caller_execution_inner(nonce, arguments, credentials, None)
+        self.start_caller_execution_inner(original, nonce, arguments, credentials, None)
     }
 
     /// A trusted embedding supplies native identity and isolation context for
     /// a fresh start. Caller-provided JSON cannot select this host context.
     pub fn start_caller_execution_blocking_with_security_context(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         nonce: &SignedExecutionNonce,
         arguments: &serde_json::Value,
         credentials: CallerStartCredentials,
         security_context: &SecurityInvocationContext,
     ) -> Result<CallerStartResponse, KernelError> {
-        self.start_caller_execution_inner(nonce, arguments, credentials, Some(security_context))
+        self.start_caller_execution_inner(
+            original,
+            nonce,
+            arguments,
+            credentials,
+            Some(security_context),
+        )
     }
 
     fn start_caller_execution_inner(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         nonce: &SignedExecutionNonce,
         arguments: &serde_json::Value,
         credentials: CallerStartCredentials,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<CallerStartResponse, KernelError> {
-        if let Some(authorization) = self.committed_caller_authorization(nonce, arguments)? {
+        let authority = original.for_start(self, nonce, arguments)?;
+        // Keep one immutable input across lookup, initial evaluation and
+        // publication. Credentials never select which operation to recover.
+        let (reserved, retained) = self.caller_reserved_original(
+            authority.snapshot.as_ref(),
+            authority.tenant,
+            nonce,
+            self.read_authority_time()?.get(),
+        )?;
+        if let Some(authorization) = self.committed_caller_authorization(
+            authority.snapshot.as_ref(),
+            authority.tenant,
+            nonce,
+            arguments,
+            (&reserved, &retained),
+            (Some(&credentials), security_context),
+        )? {
             return Ok(CallerStartResponse::Authorized(Box::new(authorization)));
         }
-        let mut request = self.caller_reserved_request(nonce, self.read_authority_time()?.get())?;
+        let mut request = retained.request_for_revalidation().clone();
         request.execution_nonce = Some(nonce.clone());
         request.dpop_proof = credentials.dpop_proof;
         request.approval_token = credentials.approval_token;
@@ -188,6 +240,7 @@ impl ChioKernel {
         request.declassification_grant = credentials.declassification_grant;
         let response =
             block_on_async_tool_dispatch(self.evaluate_tool_call_async_with_session_context(
+                authority,
                 &request,
                 None,
                 None,
@@ -199,7 +252,16 @@ impl ChioKernel {
             return Ok(CallerStartResponse::Denied(Box::new(response)));
         }
         let authorization = self
-            .committed_caller_authorization(nonce, arguments)?
+            .committed_caller_authorization(
+                authority.snapshot.as_ref(),
+                authority.tenant,
+                nonce,
+                arguments,
+                (&reserved, &retained),
+                // The first start already verified and consumed the presentation.
+                // Publication only corroborates the resulting commitment.
+                (None, security_context),
+            )?
             .ok_or_else(|| {
                 KernelError::DurableAdmission("caller start did not retain a commitment".into())
             })?;
@@ -252,8 +314,11 @@ impl ChioKernel {
         reservation: CallerReservation<'_, '_>,
     ) -> Result<ToolCallResponse, KernelError> {
         let CallerReservation {
+            verified,
+            authority,
             request,
             mut durable_admission,
+            validated_governed_admission,
             budget_mutation,
             credential_reservation,
             extra_metadata,
@@ -273,7 +338,26 @@ impl ChioKernel {
                 )
             })
             .and_then(|admission| {
-                self.reserve_durable_execution_nonce(admission, now_unix_ms)?;
+                // Check the authenticated operation before taking a lease or
+                // writing a reservation. Only the supplied authority can choose
+                // the tenant and Dispatch pin across the two evaluation steps.
+                let binding = admission.operation().binding().to_persisted();
+                let tenant = binding.authenticated_tenant_id.as_str();
+                let observed = (tenant != crate::admission_operation::LOCAL_SYSTEM_TENANT_ID)
+                    .then(|| tenant.to_owned());
+                let _ = authority.check_tenant(observed)?;
+                if request.execution_nonce.is_none()
+                    || request.execution_nonce.as_ref() != admission.issued_nonce()
+                {
+                    return Err(KernelError::DurableAdmission(
+                        "caller reservation nonce differs from its issued nonce".to_owned(),
+                    ));
+                }
+                self.reserve_durable_execution_nonce(
+                    authority.snapshot.as_ref(),
+                    admission,
+                    now_unix_ms,
+                )?;
                 admission.issued_nonce().cloned().ok_or_else(|| {
                     KernelError::DurableAdmission(
                         "caller execution reservation lost its issued nonce".to_owned(),
@@ -289,7 +373,8 @@ impl ChioKernel {
 
                 let denial = Denial::from_error(&error);
                 warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "caller execution reservation could not be confirmed");
-                return self.build_deny_response_with_metadata(
+                return self.build_deny_response_with_metadata_and_payee_binding(
+                    ResponseAuthority::authenticated(authority.snapshot.as_ref(), verified),
                     request,
                     &denial,
                     now,
@@ -298,6 +383,7 @@ impl ChioKernel {
                         self.retained_admission_receipt_metadata(budget_mutation, extra_metadata),
                         IdentityDisposition::Retained,
                     ),
+                    validated_governed_admission,
                 );
             }
         };
@@ -305,7 +391,9 @@ impl ChioKernel {
         self.with_pre_invocation_guard_output(pre_invocation_guard_output, || {
             self.build_execution_nonce_authorization_reserving_response(
                 ExecutionNonceReservingResponse {
+                    original_signing: (authority.snapshot.as_ref(), verified),
                     durable_admission: durable_admission.as_deref(),
+                    validated_governed_admission,
                     request,
                     timestamp: now,
                     matched_grant_index,
@@ -330,9 +418,10 @@ impl ChioKernel {
     /// custody; live-only security owners remain unsupported for external calls.
     pub fn reserve_caller_execution_blocking(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
     ) -> Result<ToolCallResponse, KernelError> {
-        self.reserve_caller_execution_inner(request, None)
+        self.reserve_caller_execution_inner(original, request, None)
     }
 
     /// Reserve against identity supplied by the trusted native host. The
@@ -343,20 +432,25 @@ impl ChioKernel {
     /// into current host authority by this convenience API.
     pub fn reserve_caller_execution_blocking_with_security_context(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
-        self.reserve_caller_execution_inner(request, Some(security_context))
+        self.reserve_caller_execution_inner(original, request, Some(security_context))
     }
 
     fn reserve_caller_execution_inner(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority =
+            original.for_request(self, request, super::EvaluationPurpose::CallerReservation)?;
         let mut execution = request.clone();
         if execution.execution_nonce.is_none() {
-            let preflight = self.reserve_caller_execution_step(&execution, security_context)?;
+            let preflight =
+                self.reserve_caller_execution_step(authority, &execution, security_context)?;
             if security_context.is_some() {
                 return Ok(preflight);
             }
@@ -365,15 +459,17 @@ impl ChioKernel {
             };
             execution.execution_nonce = Some(nonce.clone());
         }
-        self.reserve_caller_execution_step(&execution, security_context)
+        self.reserve_caller_execution_step(authority, &execution, security_context)
     }
 
     fn reserve_caller_execution_step(
         &self,
+        authority: super::EvaluationAuthority<'_>,
         request: &ToolCallRequest,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<ToolCallResponse, KernelError> {
         block_on_async_tool_dispatch(self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             None,

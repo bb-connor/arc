@@ -4,10 +4,18 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use dashmap::mapref::entry::Entry;
 
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::evaluation::EvaluationAuthority;
+use crate::kernel::receipt_identity::ReceiptTenant;
+use crate::request_matching::{
+    prompt_grant_matches_request, resource_grant_matches_request,
+    resource_grant_matches_subscription,
+};
 use crate::rng::OsEntropyRng;
 use crate::session::{PendingThresholdApproval, SessionAnchorSnapshot, SessionRequestStart};
 use chio_core::capability::governance::GovernedTransactionIntent;
 use chio_core_types::rng::Rng;
+use chio_kernel_core::VerifiedCapability;
 
 use super::*;
 
@@ -60,12 +68,9 @@ fn generate_random_session_id(rng: &dyn Rng) -> Result<SessionId, KernelError> {
     )))
 }
 
-fn map_session_persist_error(error: SessionPersistError<KernelError>) -> KernelError {
-    match error {
-        SessionPersistError::Session(error) => KernelError::Session(error),
-        SessionPersistError::Persist(error) => error,
-    }
-}
+#[path = "session_ops/anchor.rs"]
+mod anchor;
+pub(in crate::kernel) use anchor::SessionAnchorAttempt;
 
 fn parse_tool_call_operation_dpop(
     operation: &ToolCallOperation,
@@ -112,31 +117,7 @@ impl ChioKernel {
         issued_capabilities: Vec<CapabilityToken>,
     ) -> Result<SessionId, KernelError> {
         info!(session_id = %session_id, agent_id = %agent_id, "opening session");
-        let session = self.with_sessions_write(|sessions| {
-            let session = Arc::new(Session::new_with_clock(
-                session_id.clone(),
-                agent_id,
-                issued_capabilities,
-                Arc::clone(&self.clock),
-            )?);
-            match sessions.entry(session_id.clone()) {
-                Entry::Occupied(_) => Err(KernelError::SessionAlreadyExists(session_id.clone())),
-                Entry::Vacant(entry) => {
-                    entry.insert(Arc::clone(&session));
-                    Ok(session)
-                }
-            }
-        })?;
-        let session_snapshot = session.session_anchor_snapshot();
-        if let Err(error) = self.persist_session_anchor_snapshot(&session_snapshot, None) {
-            self.with_sessions_write(|sessions| {
-                sessions.remove(&session_id);
-                Ok(())
-            })?;
-            return Err(error);
-        }
-
-        Ok(session_id)
+        self.open_anchored_session(session_id, agent_id, issued_capabilities)
     }
 
     /// Transition a session into the `ready` state once setup is complete.
@@ -154,13 +135,7 @@ impl ChioKernel {
         session_id: &SessionId,
         auth_context: SessionAuthContext,
     ) -> Result<(), KernelError> {
-        self.with_session_mut(session_id, |session| {
-            session
-                .set_auth_context_persisted(auth_context, |session_snapshot, supersedes| {
-                    self.persist_session_anchor_snapshot(session_snapshot, supersedes)
-                })
-                .map_err(map_session_persist_error)
-        })
+        self.change_session_anchor(session_id, Some(auth_context))
     }
 
     /// Persist peer capabilities negotiated at the edge for a session.
@@ -293,10 +268,57 @@ impl ChioKernel {
 
     pub(crate) fn build_resource_read_deny_receipt(
         &self,
-        request_id: &str,
+        snapshot: &KernelAuthoritySnapshot,
+        verified: &VerifiedCapability,
+        entry: &SessionAnchorSnapshot,
+        context: &OperationContext,
         operation: &ReadResourceOperation,
         reason: &str,
     ) -> Result<ChioReceipt, KernelError> {
+        let request_id = context.request_id.as_str();
+        let tenant = extract_tenant_id_from_auth_context(&entry.auth_context)
+            .filter(|tenant| entry.auth_context.is_authenticated() && !tenant.trim().is_empty())
+            .ok_or_else(|| {
+                KernelError::GuardDenied(
+                    "resource refusal requires an authenticated session tenant".into(),
+                )
+            })?;
+        let corroborate = || {
+            self.with_session(&context.session_id, |session| {
+                session.validate_context(context)?;
+                let lineage = session
+                    .request_lineage(&context.request_id)
+                    .ok_or_else(|| {
+                        KernelError::GuardDenied("resource refusal has no request lineage".into())
+                    })?;
+                let current = session.session_anchor_snapshot();
+                if entry.session_id != context.session_id
+                    || entry.agent_id != context.agent_id
+                    || current.session_anchor != entry.session_anchor
+                    || !current.auth_context.is_authenticated()
+                    || extract_tenant_id_from_auth_context(&current.auth_context).as_ref()
+                        != Some(&tenant)
+                    || lineage.operation_kind != OperationKind::ReadResource
+                    || lineage.request_id != context.request_id
+                    || lineage.parent_request_id != context.parent_request_id
+                    || lineage.session_anchor_id != entry.session_anchor.id()
+                    || lineage.auth_epoch != entry.session_anchor.auth_epoch()
+                    || lineage.terminal_state.is_some()
+                    || self
+                        .receipt_tenant_id_for_request(Some(request_id))
+                        .as_ref()
+                        != Some(&tenant)
+                    || self.receipt_session_anchor_for_request(Some(request_id))
+                        != Some(entry.session_anchor.reference())
+                {
+                    return Err(KernelError::GuardDenied(
+                        "resource refusal does not match the original session binding".into(),
+                    ));
+                }
+                Ok(())
+            })
+        };
+        corroborate()?;
         let receipt_content = receipt_content_for_output(None, None)?;
         let action = ToolCallAction::from_parameters(serde_json::json!({
             "uri": &operation.uri,
@@ -307,9 +329,10 @@ impl ChioKernel {
             ))
         })?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
+        let params = ReceiptParams {
             request_id: Some(request_id),
             capability_id: &operation.capability.id,
+            subject: Some(verified.subject()),
             tool_name: "resources/read",
             server_id: "session",
             decision: Decision::Deny {
@@ -320,6 +343,8 @@ impl ChioKernel {
             content_hash: receipt_content.content_hash,
             canonical_content: receipt_content.canonical_content,
             metadata: self.prepare_refusal_receipt_metadata(
+                snapshot,
+                ReceiptTenant::Authenticated(&tenant),
                 request_id,
                 RefusalReceiptMetadata::new(
                     merge_metadata_objects(
@@ -335,10 +360,13 @@ impl ChioKernel {
             )?,
             timestamp: self.read_authority_time()?.as_secs(),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
+            tenant_id: Some(tenant.clone()),
+        };
+        // Namespace occupancy and clock callbacks can race an auth refresh.
+        corroborate()?;
+        let receipt = self.build_and_sign_receipt(snapshot, Some(verified), params)?;
 
-        self.record_chio_receipt(&receipt)?;
+        self.record_chio_receipt(snapshot, &receipt)?;
         Ok(receipt)
     }
 
@@ -351,9 +379,26 @@ impl ChioKernel {
         agent_id: &str,
         uri: &str,
     ) -> Result<(), KernelError> {
-        self.validate_non_tool_capability(capability, agent_id)?;
+        let snapshot = self.authority_snapshot();
+        self.verify_resource_subscription(&snapshot, capability, agent_id, uri)?;
+        Ok(())
+    }
 
-        if !capability_matches_resource_subscription(capability, uri)? {
+    fn verify_resource_subscription(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        capability: &CapabilityToken,
+        agent_id: &str,
+        uri: &str,
+    ) -> Result<VerifiedCapability, KernelError> {
+        let verified = self.validate_non_tool_capability(snapshot, capability, agent_id)?;
+
+        if !verified
+            .scope()
+            .resource_grants
+            .iter()
+            .any(|grant| resource_grant_matches_subscription(grant, uri))
+        {
             return Err(KernelError::OutOfScopeResource {
                 uri: uri.to_string(),
             });
@@ -362,7 +407,7 @@ impl ChioKernel {
         if !self.resource_exists(uri)? {
             return Err(KernelError::ResourceNotRegistered(uri.to_string()));
         }
-        Ok(())
+        Ok(verified)
     }
 
     /// Subscribe the session to update notifications for a concrete resource URI.
@@ -373,9 +418,17 @@ impl ChioKernel {
         agent_id: &str,
         uri: &str,
     ) -> Result<(), KernelError> {
-        self.check_resource_subscription_authority(capability, agent_id, uri)?;
+        let snapshot = self.authority_snapshot();
+        let verified = self.verify_resource_subscription(&snapshot, capability, agent_id, uri)?;
 
         self.with_session_mut(session_id, |session| {
+            let expected = verified.subject().to_hex();
+            if session.agent_id() != expected {
+                return Err(KernelError::SubjectMismatch {
+                    expected,
+                    actual: session.agent_id().to_owned(),
+                });
+            }
             session.subscribe_resource(uri.to_string());
             Ok(())
         })
@@ -415,13 +468,7 @@ impl ChioKernel {
 
     /// Close a session and clear transient session-scoped state.
     pub fn close_session(&self, session_id: &SessionId) -> Result<(), KernelError> {
-        self.with_session_mut(session_id, |session| {
-            session
-                .close_persisted(|session_snapshot, supersedes| {
-                    self.persist_session_anchor_snapshot(session_snapshot, supersedes)
-                })
-                .map_err(map_session_persist_error)
-        })
+        self.change_session_anchor(session_id, None)
     }
 
     /// Inspect an existing session.
@@ -599,64 +646,12 @@ impl ChioKernel {
         })
     }
 
-    fn signed_session_anchor_for_snapshot(
-        &self,
-        snapshot: &SessionAnchorSnapshot,
-    ) -> Result<chio_core::session::SessionAnchor, KernelError> {
-        let body = chio_core::session::SessionAnchorBody::new(
-            snapshot.session_anchor.id().to_string(),
-            chio_core::session::SessionAnchorContext::new(
-                snapshot.session_id.clone(),
-                snapshot.agent_id.clone(),
-                snapshot.auth_context.clone(),
-                chio_core::session::SessionProofBinding::from_auth_context(&snapshot.auth_context),
-            ),
-            snapshot.session_anchor.auth_epoch(),
-            snapshot.session_anchor.issued_at(),
-            self.config.keypair.public_key(),
-        )
-        .map_err(|error| {
-            KernelError::Internal(format!("failed to build session anchor body: {error}"))
-        })?;
-
-        chio_core::session::SessionAnchor::sign(body, &self.config.keypair).map_err(|error| {
-            KernelError::Internal(format!("failed to sign session anchor: {error}"))
-        })
-    }
-
-    fn persist_session_anchor_snapshot(
-        &self,
-        session: &SessionAnchorSnapshot,
-        supersedes_anchor_id: Option<&str>,
-    ) -> Result<(), KernelError> {
-        let anchor = self.signed_session_anchor_for_snapshot(session)?;
-        let anchor_json = serde_json::to_value(&anchor).map_err(|error| {
-            KernelError::Internal(format!("failed to serialize session anchor: {error}"))
-        })?;
-        self.with_receipt_store(|store| {
-            Ok(store.record_session_anchor(
-                session.session_id.as_str(),
-                &anchor.id,
-                &anchor.auth_context_hash,
-                anchor.issued_at,
-                supersedes_anchor_id,
-                &anchor_json,
-            )?)
-        })?;
-        Ok(())
-    }
-
     fn persist_request_lineage_snapshot(
         &self,
         start: &SessionRequestStart,
     ) -> Result<(), KernelError> {
         let local_lineage = &start.lineage;
-        let anchor = self.signed_session_anchor_for_snapshot(&start.session)?;
-        let anchor_reference = anchor.reference().map_err(|error| {
-            KernelError::Internal(format!(
-                "failed to derive session anchor reference: {error}"
-            ))
-        })?;
+        let anchor_reference = anchor::request_reference(start)?;
         let lineage_mode = if local_lineage.parent_request_id.is_some() {
             chio_core::session::RequestLineageMode::LocalChild
         } else {
@@ -683,7 +678,7 @@ impl ChioKernel {
                     .parent_request_id
                     .as_ref()
                     .map(|value| value.as_str()),
-                Some(anchor.id.as_str()),
+                Some(local_lineage.session_anchor_id.as_str()),
                 local_lineage.started_at,
                 None,
                 &lineage_json,
@@ -758,24 +753,59 @@ impl ChioKernel {
         context: &OperationContext,
         operation: &SessionOperation,
     ) -> Result<SessionOperationResponse, KernelError> {
+        // Select once, before acquiring a request claim or resolving its security context.
+        let snapshot = matches!(
+            operation,
+            SessionOperation::ToolCall(_)
+                | SessionOperation::ReadResource(_)
+                | SessionOperation::GetPrompt(_)
+                | SessionOperation::Complete(_)
+        )
+        .then(|| self.authority_snapshot());
         super::kernel_scopes::RECEIPT_EVALUATION_SCOPE_KEY
             .sync_scope(uuid::Uuid::new_v4().to_string(), || {
-                self.evaluate_session_operation_scoped(context, operation)
+                self.evaluate_session_operation_scoped(snapshot.as_ref(), context, operation)
             })
     }
 
     fn evaluate_session_operation_scoped(
         &self,
+        snapshot: Option<&Arc<KernelAuthoritySnapshot>>,
         context: &OperationContext,
         operation: &SessionOperation,
     ) -> Result<SessionOperationResponse, KernelError> {
-        if let SessionOperation::ToolCall(tool_call) = operation {
+        // Capture tenant and anchor together before the request is registered.
+        // A later lookup can corroborate this selection but cannot replace it.
+        let read_entry = if matches!(operation, SessionOperation::ReadResource(_)) {
+            Some(self.with_session(&context.session_id, |session| {
+                session.validate_context(context)?;
+                Ok(session.session_anchor_snapshot())
+            })?)
+        } else {
+            None
+        };
+        let (tool_anchor, tenant_id) = if let SessionOperation::ToolCall(tool_call) = operation {
             validate_caller_receipt_metadata(tool_call.extra_metadata.as_ref())?;
-        }
-        let tenant_id = self.resolve_tenant_id_for_session(Some(&context.session_id));
+            self.with_session(&context.session_id, |session| {
+                session.validate_context(context)?;
+                let entry = session.session_anchor_snapshot();
+                let tenant = extract_tenant_id_from_auth_context(&entry.auth_context);
+                Ok((Some(entry.session_anchor), tenant))
+            })?
+        } else if let Some(entry) = &read_entry {
+            (
+                None,
+                extract_tenant_id_from_auth_context(&entry.auth_context),
+            )
+        } else {
+            (
+                None,
+                self.resolve_tenant_id_for_session(Some(&context.session_id)),
+            )
+        };
         let _tenant_request_scope = self
             .scope_receipt_tenant_id_for_request(context.request_id.as_str(), tenant_id.clone());
-        let _tenant_scope = scope_receipt_tenant_id(tenant_id);
+        let _tenant_scope = scope_receipt_tenant_id(tenant_id.clone());
         let _session_anchor_scope = self.scope_receipt_session_anchor_for_request(
             context.request_id.as_str(),
             Some(&context.session_id),
@@ -784,9 +814,21 @@ impl ChioKernel {
         self.validate_web3_evidence_prerequisites()?;
         let operation_kind = operation.kind();
         if let SessionOperation::ToolCall(tool_call) = operation {
-            if let Some(response) =
-                self.reject_conflicting_session_authorization(context, tool_call)?
-            {
+            let selection = snapshot.ok_or_else(|| {
+                KernelError::Internal("missing session tool authority selection".into())
+            })?;
+            let anchor = tool_anchor
+                .as_ref()
+                .ok_or_else(|| KernelError::Internal("missing session tool anchor".into()))?;
+            if let Some(response) = self.reject_conflicting_session_authorization(
+                selection,
+                reports::ConflictEntry::Session {
+                    anchor,
+                    tenant: tenant_id.as_deref(),
+                },
+                context,
+                tool_call,
+            )? {
                 return Ok(SessionOperationResponse::ToolCall(response));
             }
         }
@@ -813,7 +855,7 @@ impl ChioKernel {
         let mut bound_threshold_intent = None;
         if should_track_inflight {
             if let SessionOperation::ToolCall(tool_call) = operation {
-                let claim = self.begin_or_resume_tool_request(
+                let claim = self.begin_fresh_session_tool_request(
                     context,
                     tool_call,
                     parsed_tool_call_execution_nonce.as_ref(),
@@ -831,6 +873,13 @@ impl ChioKernel {
             })?;
         }
 
+        // Resolve inside the evaluation result so a missing selection still
+        // runs the normal in-flight request cleanup below.
+        let non_tool_snapshot = || {
+            snapshot.map(Arc::as_ref).ok_or_else(|| {
+                KernelError::Internal("missing non-tool session authority selection".into())
+            })
+        };
         let evaluation = match operation {
             SessionOperation::ToolCall(tool_call) => {
                 let mut request = ToolCallRequest {
@@ -851,27 +900,50 @@ impl ChioKernel {
                     federated_origin_kernel_id: None,
                     declassification_grant: None,
                 };
-                self.prepare_session_threshold_intent(context, &mut request, retained_threshold)
-                    .and_then(|()| {
+                self.session_tool_request_tenant(context)
+                    .and_then(|tenant| {
+                        let authority = EvaluationAuthority {
+                            snapshot: snapshot.ok_or_else(|| {
+                                KernelError::Internal(
+                                    "missing session tool authority selection".into(),
+                                )
+                            })?,
+                            tenant: ReceiptTenant::Authenticated(&tenant),
+                        };
+                        let _checked_tenant = authority.check_tenant(tenant_id)?;
+                        self.prepare_session_threshold_intent(
+                            context,
+                            &mut request,
+                            retained_threshold,
+                        )?;
                         bound_threshold_intent = request.governed_intent.clone();
                         let session_roots = self
                             .session_enforceable_filesystem_root_paths_owned(&context.session_id)?;
                         let security_context =
                             self.resolve_security_invocation_context(context, tool_call)?;
 
-                        // Pass the session_id so the evaluate path can resolve
-                        // tenant_id from session.auth_context for every receipt
-                        // signed during this tool call.
                         let claim = request_claim.as_ref().ok_or_else(|| {
                             KernelError::Internal("session tool request claim is missing".into())
                         })?;
+                        let attempt = claim.guard_invocation_attempt()?;
+                        // A refresh during claim or context preparation invalidates even
+                        // a same-tenant request. Never rebind it to the new epoch.
+                        self.with_session(&context.session_id, |session| {
+                            if tool_anchor.as_ref() != Some(&session.session_anchor()) {
+                                return Err(KernelError::GuardDenied(
+                                    "session tool authority changed during preparation".into(),
+                                ));
+                            }
+                            Ok(())
+                        })?;
                         self.evaluate_tool_call_sync_with_session_guard_attempt(
+                            authority,
                             &request,
                             Some(session_roots.as_slice()),
                             tool_call.extra_metadata.clone(),
                             Some(&context.session_id),
                             security_context.as_ref(),
-                            Some(claim.guard_invocation_attempt()?),
+                            Some(attempt),
                         )
                         .map(SessionOperationResponse::ToolCall)
                     })
@@ -899,7 +971,12 @@ impl ChioKernel {
                 Ok(SessionOperationResponse::ResourceList { resources })
             }
             SessionOperation::ReadResource(resource_read) => {
-                self.evaluate_resource_read(context, resource_read)
+                non_tool_snapshot().and_then(|snapshot| {
+                    let entry = read_entry.as_ref().ok_or_else(|| {
+                        KernelError::Internal("missing resource session selection".into())
+                    })?;
+                    self.evaluate_resource_read(snapshot, entry, context, resource_read)
+                })
             }
             SessionOperation::ListResourceTemplates => {
                 let templates = self.list_resource_templates_for_session(&context.session_id)?;
@@ -909,11 +986,11 @@ impl ChioKernel {
                 let prompts = self.list_prompts_for_session(&context.session_id)?;
                 Ok(SessionOperationResponse::PromptList { prompts })
             }
-            SessionOperation::GetPrompt(prompt_get) => self
-                .evaluate_prompt_get(context, prompt_get)
+            SessionOperation::GetPrompt(prompt_get) => non_tool_snapshot()
+                .and_then(|snapshot| self.evaluate_prompt_get(snapshot, context, prompt_get))
                 .map(|prompt| SessionOperationResponse::PromptGet { prompt }),
-            SessionOperation::Complete(complete) => self
-                .evaluate_completion(context, complete)
+            SessionOperation::Complete(complete) => non_tool_snapshot()
+                .and_then(|snapshot| self.evaluate_completion(snapshot, context, complete))
                 .map(|completion| SessionOperationResponse::Completion { completion }),
             SessionOperation::ListCapabilities => {
                 let capabilities = self
@@ -1031,12 +1108,20 @@ impl ChioKernel {
 
     pub(crate) fn evaluate_resource_read(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        entry: &SessionAnchorSnapshot,
         context: &OperationContext,
         operation: &ReadResourceOperation,
     ) -> Result<SessionOperationResponse, KernelError> {
-        self.validate_non_tool_capability(&operation.capability, &context.agent_id)?;
+        let verified =
+            self.validate_non_tool_capability(snapshot, &operation.capability, &context.agent_id)?;
 
-        if !capability_matches_resource_request(&operation.capability, &operation.uri)? {
+        if !verified
+            .scope()
+            .resource_grants
+            .iter()
+            .any(|grant| resource_grant_matches_request(grant, &operation.uri))
+        {
             return Err(KernelError::OutOfScopeResource {
                 uri: operation.uri.clone(),
             });
@@ -1046,9 +1131,7 @@ impl ChioKernel {
             Ok(()) => {}
             Err(KernelError::ResourceRootDenied { reason, .. }) => {
                 let receipt = self.build_resource_read_deny_receipt(
-                    context.request_id.as_str(),
-                    operation,
-                    &reason,
+                    snapshot, &verified, entry, context, operation, &reason,
                 )?;
                 return Ok(SessionOperationResponse::ResourceReadDenied { receipt });
             }
@@ -1086,12 +1169,19 @@ impl ChioKernel {
 
     pub(crate) fn evaluate_prompt_get(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         context: &OperationContext,
         operation: &GetPromptOperation,
     ) -> Result<PromptResult, KernelError> {
-        self.validate_non_tool_capability(&operation.capability, &context.agent_id)?;
+        let verified =
+            self.validate_non_tool_capability(snapshot, &operation.capability, &context.agent_id)?;
 
-        if !capability_matches_prompt_request(&operation.capability, &operation.prompt_name)? {
+        if !verified
+            .scope()
+            .prompt_grants
+            .iter()
+            .any(|grant| prompt_grant_matches_request(grant, &operation.prompt_name))
+        {
             return Err(KernelError::OutOfScopePrompt {
                 prompt: operation.prompt_name.clone(),
             });
@@ -1112,14 +1202,21 @@ impl ChioKernel {
 
     pub(crate) fn evaluate_completion(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         context: &OperationContext,
         operation: &CompleteOperation,
     ) -> Result<CompletionResult, KernelError> {
-        self.validate_non_tool_capability(&operation.capability, &context.agent_id)?;
+        let verified =
+            self.validate_non_tool_capability(snapshot, &operation.capability, &context.agent_id)?;
 
         match &operation.reference {
             CompletionReference::Prompt { name } => {
-                if !capability_matches_prompt_request(&operation.capability, name)? {
+                if !verified
+                    .scope()
+                    .prompt_grants
+                    .iter()
+                    .any(|grant| prompt_grant_matches_request(grant, name))
+                {
                     return Err(KernelError::OutOfScopePrompt {
                         prompt: name.clone(),
                     });
@@ -1139,7 +1236,12 @@ impl ChioKernel {
                 Err(KernelError::PromptNotRegistered(name.clone()))
             }
             CompletionReference::Resource { uri } => {
-                if !capability_matches_resource_pattern(&operation.capability, uri)? {
+                if !verified
+                    .scope()
+                    .resource_grants
+                    .iter()
+                    .any(|grant| resource_grant_matches_request(grant, uri))
+                {
                     return Err(KernelError::OutOfScopeResource { uri: uri.clone() });
                 }
 

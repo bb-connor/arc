@@ -2,11 +2,14 @@
 //! a local cache, a caller-selected label, or a decoded migration snapshot.
 //! These types describe a profile; constructing them does not activate it.
 
-use chio_core::crypto::sha256_hex;
+use chio_core::crypto::{sha256_hex, RoleKeyResolver};
 use serde::{Deserialize, Serialize};
 
-use super::{canonical_json_bytes, validate_dpop_replay_identity, verify_dpop_bindings_at};
-use super::{CapabilityToken, DpopConfig, DpopError, DpopProof, KernelError, DPOP_SCHEMA};
+use super::proof::{validate_body, verify_bindings_at};
+use super::{
+    canonical_json_bytes, CapabilityToken, DpopConfig, DpopError, DpopProof, KernelError,
+    ProofReplayAuthority,
+};
 use crate::admission_operation::{AdmissionDigest, AdmissionIdentifier};
 
 pub const MAX_DURABLE_DPOP_TTL_SECS: u64 = 3600;
@@ -86,6 +89,41 @@ impl DpopReplayAuthority {
         self.max_clock_skew_secs
     }
 
+    /// Copy only the five signed fields into the portable wire record.
+    /// The record cannot activate or select a local replay store.
+    #[must_use]
+    pub fn proof_authority(&self) -> ProofReplayAuthority {
+        ProofReplayAuthority {
+            destination_store_uuid: self.destination_store_uuid.as_str().to_owned(),
+            dpop_authority_id: self.dpop_authority_id.as_str().to_owned(),
+            expectation_id: self.expectation_id.as_str().to_owned(),
+            proof_ttl_secs: self.proof_ttl_secs,
+            max_clock_skew_secs: self.max_clock_skew_secs,
+        }
+    }
+
+    // Signing checks the domain's syntax. Only verification compares the
+    // signed values with a separately activated domain.
+    pub(super) fn validate_proof_domain(domain: &ProofReplayAuthority) -> Result<(), KernelError> {
+        Self::new(DpopReplayAuthorityInput {
+            destination_store_uuid: AdmissionIdentifier::try_new(
+                "destination_store_uuid",
+                &domain.destination_store_uuid,
+            )
+            .map_err(invalid)?,
+            dpop_authority_id: AdmissionIdentifier::try_new(
+                "dpop_authority_id",
+                &domain.dpop_authority_id,
+            )
+            .map_err(invalid)?,
+            expectation_id: AdmissionDigest::try_new("expectation_id", &domain.expectation_id)
+                .map_err(invalid)?,
+            proof_ttl_secs: domain.proof_ttl_secs,
+            max_clock_skew_secs: domain.max_clock_skew_secs,
+        })?;
+        Ok(())
+    }
+
     fn verification_config(&self) -> DpopConfig {
         DpopConfig {
             proof_ttl_secs: self.proof_ttl_secs,
@@ -142,24 +180,28 @@ impl std::fmt::Debug for VerifiedDpopReplayProof {
     }
 }
 
+/// The invocation and role pins supplied by the verifier, independently of
+/// the proof. A successful proof check never authenticates the capability.
+pub struct DpopInvocation<'a> {
+    pub capability: &'a CapabilityToken,
+    pub subject_keys: &'a dyn RoleKeyResolver,
+    pub tool_server: &'a str,
+    pub tool_name: &'a str,
+    pub action_hash: &'a str,
+}
+
 /// Verify the signed proof against independently selected durable
 /// authority and a trusted observed clock. Never select authority from the proof
 /// itself. This operation does not establish activation or reserve a nonce.
 pub fn verify_dpop_proof_stateless(
     proof: &DpopProof,
-    capability: &CapabilityToken,
-    expected_tool_server: &str,
-    expected_tool_name: &str,
-    expected_action_hash: &str,
+    expected: DpopInvocation<'_>,
     expected_authority: &DpopReplayAuthority,
     authority_now_unix_secs: u64,
 ) -> Result<VerifiedDpopReplayProof, KernelError> {
-    validate_dpop_replay_identity(&proof.body.nonce, &proof.body.capability_id)?;
+    validate_body(&proof.body)?;
     expected_authority.validate()?;
-    if proof.body.schema != DPOP_SCHEMA {
-        return Err(DpopError::Schema.into());
-    }
-    if &proof.body.replay_authority != expected_authority {
+    if proof.body.replay_authority != expected_authority.proof_authority() {
         return Err(DpopError::AuthorityMismatch.into());
     }
     let valid_through = proof
@@ -171,12 +213,9 @@ pub fn verify_dpop_proof_stateless(
     if authority_now_unix_secs > MAX_UNIX_SECS {
         return Err(invalid("authority clock exceeds the durable clock range"));
     }
-    verify_dpop_bindings_at(
+    verify_bindings_at(
         proof,
-        capability,
-        expected_tool_server,
-        expected_tool_name,
-        expected_action_hash,
+        &expected,
         &expected_authority.verification_config(),
         authority_now_unix_secs,
     )?;
@@ -188,10 +227,10 @@ pub fn verify_dpop_proof_stateless(
         proof_digest: AdmissionDigest::try_new("dpop_proof", sha256_hex(&bytes))
             .map_err(invalid)?,
         invocation_digest: invocation_binding_digest(
-            capability,
-            expected_tool_server,
-            expected_tool_name,
-            expected_action_hash,
+            expected.capability,
+            expected.tool_server,
+            expected.tool_name,
+            expected.action_hash,
         )?,
         issued_at_unix_secs: proof.body.issued_at,
         valid_through_unix_secs: valid_through,

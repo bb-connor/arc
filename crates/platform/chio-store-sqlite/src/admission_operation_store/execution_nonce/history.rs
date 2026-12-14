@@ -103,7 +103,10 @@ pub(super) fn verify(
     ready: &AdmissionOperationV1,
     nonce: &AdmissionExecutionNonceReservationV1,
     reserved_at: u64,
+    authority: &OriginalAdmissionAuthority,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
+    authority.require_binding(operation.binding(), AdmissionAuthorityUse::Historical)?;
     let mut statement = connection
         .prepare(
             "SELECT CASE WHEN typeof(kind) = 'text' AND length(kind) <= 15 AND octet_length(kind) <= 60 AND instr(kind, char(0)) = 0 THEN kind END,
@@ -190,12 +193,16 @@ pub(super) fn verify(
             ));
         }
         if phase != Phase::Cancelled {
-            let verification_time = crate::admission_operation_store::threshold_approval::nonce_verification_time_unix_ms(connection, &snapshot, time)?;
-            AdmissionExecutionNonceReservationV1::from_canonical_bytes(
+            let verification_time = threshold_approval::nonce_verification_time_unix_ms(
+                connection,
+                &snapshot,
+                time,
+                authorities,
+            )?;
+            authority.verify_reservation(
                 nonce.canonical_bytes(),
                 &snapshot,
                 &original,
-                nonce.issuer(),
                 verification_time,
             )?;
         }

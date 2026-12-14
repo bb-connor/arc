@@ -2,7 +2,6 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use chio_appraisal::VerifiedRuntimeAttestationRecord;
-use chio_core::capability::governance::GovernedUpstreamCallChainProof;
 use chio_core::receipt::metadata::GuardEvidence;
 
 use crate::kernel::PreInvocationGuardOutput;
@@ -13,9 +12,6 @@ pub(crate) struct GovernedCallChainReceiptEvidence {
     pub(crate) local_parent_receipt_id: Option<String>,
     pub(crate) capability_delegator_subject: Option<String>,
     pub(crate) capability_origin_subject: Option<String>,
-    pub(crate) upstream_proof: Option<GovernedUpstreamCallChainProof>,
-    pub(crate) continuation_token_id: Option<String>,
-    pub(crate) session_anchor_id: Option<String>,
 }
 
 thread_local! {

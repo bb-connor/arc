@@ -28,16 +28,17 @@
 //! 1. Split the input bytes on `\n` into NDJSON lines (matching the
 //!    `tests/replay/src/golden_writer.rs` newline-terminated framing).
 //! 2. For each non-empty line, attempt `serde_json::from_slice::<ChioReceipt>`.
-//!    Errors are silently consumed (fail-closed: malformed lines are not part of the chain).
-//! 3. For each successfully decoded receipt, call
-//!    [`ChioReceipt::verify_integrity_embedded_key`]. The result is intentionally
-//!    discarded: the trust-boundary contract guarantees the only outcomes
-//!    are `Ok(true)` (signature verified), `Ok(false)` (signature mismatch),
-//!    `Err(_)` (decode error inside the canonical-JSON pipeline), or a panic
-//!    that libFuzzer surfaces as a crash.
+//!    Errors are silently consumed (fail-closed: malformed lines are not part
+//!    of the chain).
+//! 3. Verify each decoded receipt with [`ChioReceipt::verify_signature`]
+//!    under the key the caller pins, never under the key the receipt
+//!    carries. Only receipts that verify join the verified sequence; a
+//!    fuzzer cannot forge an ML-DSA-87 signature, so the corpus seeds are
+//!    signed under the pinned key. This crate holds no key seed: the fuzz
+//!    harness crate owns the fixture seed and passes the public key in.
 //! 4. Cross-receipt chain invariants are then checked over the verified
-//!    sequence: timestamp monotonicity (non-decreasing) and `kernel_key`
-//!    consistency (every receipt in a single log shares one signer). These
+//!    sequence: timestamp monotonicity (non-decreasing) and signer key id
+//!    consistency (every receipt in a single log names one signer). These
 //!    catch the reorder and chain-tamper class.
 //!
 //! As a fall-back interpretation, the entire input is also fed once through
@@ -45,13 +46,13 @@
 //! single-receipt decode path with arbitrary bytes that do not contain a
 //! newline. Every iteration drives both parsers from the same byte stream.
 //!
-//! No setup state is required: the verifier operates purely over its input
-//! arguments (no clocks, no key registries, no stores).
+//! The only setup state is the pinned public key: no clocks, no key
+//! registries, no stores, and no secret key material.
 
 use alloc::vec::Vec;
 
+use chio_core_types::crypto::{KeyId, PublicKey};
 use chio_core_types::receipt::body::ChioReceipt;
-use chio_core_types::PublicKey;
 
 /// Drive arbitrary bytes through the `chio-kernel-core` receipt-log replay
 /// trust boundary.
@@ -61,28 +62,28 @@ use chio_core_types::PublicKey;
 ///
 /// 1. As an NDJSON receipt log (one canonical-JSON [`ChioReceipt`] per line,
 ///    `\n`-terminated, matching `tests/replay/src/golden_writer.rs`). Each
-///    line is decoded; for each successfully decoded receipt
-///    [`ChioReceipt::verify_integrity_embedded_key`] is called and the result discarded.
-///    Cross-receipt chain invariants (timestamp monotonicity,
-///    `kernel_key` consistency) are then checked over the verified sequence.
+///    line is decoded and verified under `pinned`; only receipts
+///    that verify are kept. Cross-receipt chain invariants (timestamp
+///    monotonicity, signer key id consistency) are then checked over the
+///    verified sequence.
 /// 2. As a single canonical-JSON-encoded [`ChioReceipt`] (no NDJSON
-///    framing). Decoded once per iteration so libFuzzer reaches the
-///    single-receipt parse path with inputs that do not contain a newline.
+///    framing). Decoded and verified once per iteration so libFuzzer reaches
+///    the single-receipt parse path with inputs that do not contain a newline.
 ///
 /// Errors at every step are silently consumed: the trust-boundary contract
 /// guarantees the only outcomes are `Err(_)`, `Ok(true)`, `Ok(false)`, or a
 /// panic / abort (which libFuzzer surfaces as a crash). The goal is
 /// exercising the parse plus signature-verify plus chain-invariant paths,
 /// not asserting any post-condition on the success branch.
-pub fn fuzz_receipt_log_replay(data: &[u8]) {
-    drive_ndjson_log(data);
-    drive_single_receipt(data);
+pub fn fuzz_receipt_log_replay(data: &[u8], pinned: &PublicKey) {
+    drive_ndjson_log(data, pinned);
+    drive_single_receipt(data, pinned);
 }
 
 /// Interpret `data` as a `\n`-terminated NDJSON receipt log: decode each
-/// line, verify every successfully decoded receipt, then check cross-receipt
-/// chain invariants over the verified sequence.
-fn drive_ndjson_log(data: &[u8]) {
+/// line, keep every receipt that verifies under `pinned`, then check
+/// cross-receipt chain invariants over the verified sequence.
+fn drive_ndjson_log(data: &[u8], pinned: &PublicKey) {
     let mut verified: Vec<ChioReceipt> = Vec::new();
     for line in data.split(|byte| *byte == b'\n') {
         if line.is_empty() {
@@ -92,29 +93,29 @@ fn drive_ndjson_log(data: &[u8]) {
             Ok(receipt) => receipt,
             Err(_) => continue,
         };
-        // Per-receipt signature verify. Errors / `Ok(false)` are both
-        // dropped; the goal is to exercise the canonical-JSON canonicalization
-        // plus signature-verify pipeline, not to assert a verdict.
-        let _ = receipt.verify_integrity_embedded_key();
-        verified.push(receipt);
+        // Only `Ok(true)` admits the receipt; `Ok(false)` and every error
+        // leave it out of the verified sequence.
+        if matches!(receipt.verify_signature(pinned), Ok(true)) {
+            verified.push(receipt);
+        }
     }
     check_chain_invariants(&verified);
 }
 
 /// Interpret `data` as a single canonical-JSON-encoded receipt: decode it,
-/// then verify the signature. Reaches the single-receipt parse path even
-/// when `data` contains no newline.
-fn drive_single_receipt(data: &[u8]) {
+/// then verify the signature under `pinned`. Reaches the single-receipt
+/// parse path even when `data` contains no newline.
+fn drive_single_receipt(data: &[u8], pinned: &PublicKey) {
     let receipt: ChioReceipt = match serde_json::from_slice(data) {
         Ok(receipt) => receipt,
         Err(_) => return,
     };
-    let _ = receipt.verify_integrity_embedded_key();
+    let _ = receipt.verify_signature(pinned);
 }
 
-/// Check cross-receipt chain invariants over a sequence of decoded
+/// Check cross-receipt chain invariants over a sequence of verified
 /// receipts. Each invariant exercise is intentionally non-asserting: any
-/// panic in the comparison primitives ([`PublicKey`] equality, `u64`
+/// panic in the comparison primitives ([`KeyId`] equality, `u64`
 /// comparison) would surface through libFuzzer as a crash. The function's
 /// purpose is to traverse the chain in order, not to enforce policy.
 ///
@@ -124,12 +125,11 @@ fn drive_single_receipt(data: &[u8]) {
 ///   compared. Reordered or rewound receipts are visited but not rejected
 ///   (libFuzzer is the rejecter, via crashes). The comparison itself is the
 ///   load-bearing surface this target hardens.
-/// - `kernel_key` consistency: successive `kernel_key` values are compared
-///   against the first receipt's signer. Mixed-signer logs are visited but
-///   not rejected here.
+/// - Signer consistency: each receipt's signer key id is compared with the
+///   first receipt's. Mixed-signer logs are visited but not rejected here.
 fn check_chain_invariants(receipts: &[ChioReceipt]) {
     let mut prev_timestamp: Option<u64> = None;
-    let mut signer: Option<PublicKey> = None;
+    let mut signer: Option<KeyId> = None;
     for receipt in receipts {
         if let Some(prev) = prev_timestamp {
             // Read both sides; the boolean result is discarded.
@@ -137,12 +137,13 @@ fn check_chain_invariants(receipts: &[ChioReceipt]) {
         }
         prev_timestamp = Some(receipt.timestamp);
 
-        match &signer {
+        let receipt_signer = receipt.signer;
+        match signer {
             Some(first) => {
-                let _ = first == &receipt.kernel_key;
+                let _ = first == receipt_signer;
             }
             None => {
-                signer = Some(receipt.kernel_key.clone());
+                signer = Some(receipt_signer);
             }
         }
     }

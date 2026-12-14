@@ -30,8 +30,6 @@ pub mod identity_network;
 pub use chio_core_types::manifest;
 pub use chio_core_types::merkle;
 pub use chio_core_types::message;
-#[cfg(feature = "pq")]
-pub use chio_core_types::pq;
 pub use chio_core_types::receipt;
 pub use chio_core_types::rng;
 pub use chio_core_types::security_event;
@@ -170,13 +168,12 @@ pub use credit::{
     MAX_EXPOSURE_LEDGER_DECISION_LIMIT, MAX_EXPOSURE_LEDGER_RECEIPT_LIMIT,
 };
 pub use crypto::{
-    canonical_json_shared_bytes, sha256_hex, sign_shared_wrapped, sign_wrapped,
-    sign_wrapped_for_identity, verify_exempt, verify_wrapped, verify_wrapped_bytes, Ed25519Backend,
-    ExemptFormat, Keypair, PublicKey, SharedCanonicalBytes, Signature, SignedCanonicalPayload,
-    SigningAlgorithm, SigningBackend, SigningMessage, SigningWrapper,
+    canonical_json_shared_bytes, sha256_hex, sign_shared_wrapped, sign_wrapped, sign_wrapped_bytes,
+    sign_wrapped_for_identity, verify_exempt, verify_wrapped, verify_wrapped_bytes, AuthorityRole,
+    ExemptFormat, KeyId, KeyResolver, KeySet, Keypair, PublicKey, RoleKeyResolver, RoleSigner,
+    SharedCanonicalBytes, Signature, SignedCanonicalPayload, Signer, SigningMessage,
+    SigningWrapper,
 };
-#[cfg(feature = "pq")]
-pub use crypto::{HybridBackend, MlDsa65Backend};
 pub use error::Error;
 pub use extension::{
     negotiate_extension, validate_extension_inventory, validate_extension_manifest,
@@ -287,8 +284,7 @@ pub use market::{
 pub use merkle::{MerkleProof, MerkleTree};
 pub use message::{AgentMessage, KernelMessage, ToolCallError, ToolCallResult};
 pub use open_market::evaluation::{
-    evaluate_open_market_penalty, evaluate_open_market_penalty_with_trusted_signers,
-    OpenMarketPenaltyEvaluation, OpenMarketPenaltyEvaluationRequest,
+    evaluate_open_market_penalty, OpenMarketPenaltyEvaluation, OpenMarketPenaltyEvaluationRequest,
 };
 pub use open_market::evidence::{
     OpenMarketEvidenceKind, OpenMarketEvidenceReference, OpenMarketFinding, OpenMarketFindingCode,
@@ -300,11 +296,11 @@ pub use open_market::fee_schedule::{
     OPEN_MARKET_FEE_SCHEDULE_ARTIFACT_SCHEMA,
 };
 pub use open_market::penalty::{
-    build_open_market_penalty_artifact, build_open_market_penalty_artifact_with_trusted_signers,
-    OpenMarketAbuseClass, OpenMarketPenaltyAction, OpenMarketPenaltyArtifact,
-    OpenMarketPenaltyEffectiveState, OpenMarketPenaltyIssueRequest, OpenMarketPenaltyState,
-    SignedOpenMarketPenalty, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA,
+    build_open_market_penalty_artifact, OpenMarketAbuseClass, OpenMarketPenaltyAction,
+    OpenMarketPenaltyArtifact, OpenMarketPenaltyEffectiveState, OpenMarketPenaltyIssueRequest,
+    OpenMarketPenaltyState, SignedOpenMarketPenalty, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA,
 };
+pub use open_market::OpenMarketAuthority;
 pub use session::{
     ChioIdentityAssertion, CompleteOperation, CompletionArgument, CompletionReference,
     CompletionResult, CreateElicitationOperation, CreateElicitationResult, CreateMessageOperation,
@@ -348,10 +344,10 @@ pub use web3::anchors::{
     validate_anchor_inclusion_proof, validate_oracle_conversion_evidence,
     verify_anchor_inclusion_proof, verify_checkpoint_statement, AnchorInclusionProof,
     OracleConversionEvidence, Web3BitcoinAnchor, Web3ChainAnchorRecord, Web3CheckpointStatement,
-    Web3ReceiptInclusion, Web3SuperRootInclusion, CHIO_ANCHOR_CONTROL_STATE_SCHEMA,
-    CHIO_ANCHOR_CONTROL_TRACE_SCHEMA, CHIO_ANCHOR_INCLUSION_PROOF_SCHEMA,
-    CHIO_CHECKPOINT_STATEMENT_SCHEMA, CHIO_LINK_ORACLE_AUTHORITY,
-    CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA,
+    Web3OperatorPins, Web3ReceiptInclusion, Web3SuperRootInclusion,
+    CHIO_ANCHOR_CONTROL_STATE_SCHEMA, CHIO_ANCHOR_CONTROL_TRACE_SCHEMA,
+    CHIO_ANCHOR_INCLUSION_PROOF_SCHEMA, CHIO_CHECKPOINT_STATEMENT_SCHEMA,
+    CHIO_LINK_ORACLE_AUTHORITY, CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA,
 };
 pub use web3::chain::{
     validate_web3_chain_configuration, Web3ChainConfiguration, Web3ChainDeployment,
@@ -372,7 +368,6 @@ pub use web3::qualification::{
 };
 pub use web3::settlement::{
     validate_web3_settlement_dispatch, validate_web3_settlement_execution_receipt,
-    SignedWeb3SettlementDispatch, SignedWeb3SettlementExecutionReceipt,
     Web3SettlementDispatchArtifact, Web3SettlementExecutionReceiptArtifact,
     Web3SettlementLifecycleState, Web3SettlementSupportBoundary, CHIO_LINK_CONTROL_STATE_SCHEMA,
     CHIO_LINK_CONTROL_TRACE_SCHEMA, CHIO_SETTLE_CONTROL_STATE_SCHEMA,
@@ -392,12 +387,10 @@ pub use signed_artifact::{
     CHIO_CREDIT_FACILITY_BIND_V1_SCHEMA, CHIO_FACTOR_ASSIGNMENT_ACKNOWLEDGEMENT_V1_SCHEMA,
     CHIO_FACTOR_ASSIGNMENT_AGREEMENT_V1_SCHEMA,
     CHIO_FACTOR_ASSIGNMENT_BIND_AUTHORIZATION_V1_SCHEMA,
-    CHIO_FACTOR_ASSIGNMENT_NOT_APPLIED_V1_SCHEMA,
-    CHIO_FROST_AUTHORIZATION_SLOT_CHECKPOINT_V1_SCHEMA, CHIO_FROST_AUTHORIZATION_V1_SCHEMA,
-    CHIO_FROST_EPOCH_CHECKPOINT_V1_SCHEMA, CHIO_FROST_ROSTER_V1_SCHEMA,
-    CHIO_OUTCOME_CONTRACTUAL_ZERO_V1_SCHEMA, CHIO_OUTCOME_DELIVERY_ACKNOWLEDGEMENT_V1_SCHEMA,
-    CHIO_OUTCOME_DELIVERY_CHECKPOINT_V1_SCHEMA, CHIO_OUTCOME_DELIVERY_NONACCEPTANCE_V1_SCHEMA,
-    CHIO_OUTCOME_ELIGIBILITY_V1_SCHEMA, CHIO_OUTCOME_OUTPUT_PROVENANCE_V1_SCHEMA,
-    CHIO_OUTCOME_PREDICATE_V1_SCHEMA, CHIO_OUTCOME_PRICING_V1_SCHEMA, CHIO_OUTCOME_SLA_V1_SCHEMA,
+    CHIO_FACTOR_ASSIGNMENT_NOT_APPLIED_V1_SCHEMA, CHIO_OUTCOME_CONTRACTUAL_ZERO_V1_SCHEMA,
+    CHIO_OUTCOME_DELIVERY_ACKNOWLEDGEMENT_V1_SCHEMA, CHIO_OUTCOME_DELIVERY_CHECKPOINT_V1_SCHEMA,
+    CHIO_OUTCOME_DELIVERY_NONACCEPTANCE_V1_SCHEMA, CHIO_OUTCOME_ELIGIBILITY_V1_SCHEMA,
+    CHIO_OUTCOME_OUTPUT_PROVENANCE_V1_SCHEMA, CHIO_OUTCOME_PREDICATE_V1_SCHEMA,
+    CHIO_OUTCOME_PRICING_V1_SCHEMA, CHIO_OUTCOME_SLA_V1_SCHEMA,
     CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA, KNOWN_SIGNED_ARTIFACT_SCHEMAS,
 };

@@ -1,13 +1,15 @@
 use serde::{Deserialize, Serialize};
 
-use crate::canonical_json_bytes;
-use crate::crypto::sha256_hex;
 use crate::listing::{
     normalize_namespace, GenericListingActorKind, GenericRegistryPublisher, SignedGenericListing,
     SignedGenericTrustActivation,
 };
-use crate::receipt::lineage::SignedExportEnvelope;
 use crate::validation::{is_sha256_hex, validate_non_empty};
+use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::{
+    canonical_json_bytes,
+    crypto::{sha256_hex, AuthorityRole, RoleKeyResolver},
+};
 
 pub const GENERIC_GOVERNANCE_CHARTER_ARTIFACT_SCHEMA: &str = "chio.registry.governance-charter.v1";
 pub const GENERIC_GOVERNANCE_CASE_ARTIFACT_SCHEMA: &str = "chio.registry.governance-case.v1";
@@ -324,35 +326,52 @@ pub struct GenericGovernanceCaseIssueRequest {
     pub note: Option<String>,
 }
 
+pub fn verify_signed_charter(
+    charter: &SignedGenericGovernanceCharter,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), String> {
+    crate::verify_export(charter, AuthorityRole::GovernanceAuthority, keys)
+        .map_err(|_| "governance charter signature is invalid or untrusted".to_string())?;
+    charter.body.validate()
+}
+
+pub fn verify_signed_case(
+    case: &SignedGenericGovernanceCase,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), String> {
+    crate::verify_export(case, AuthorityRole::GovernanceAuthority, keys)
+        .map_err(|_| "governance case signature is invalid or untrusted".to_string())?;
+    case.body.validate()
+}
+
+pub(crate) fn verify_listing(
+    listing: &SignedGenericListing,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), String> {
+    crate::verify_export(listing, AuthorityRole::Subject, keys)
+        .map_err(|_| "governance case listing signature is invalid or untrusted".to_string())?;
+    if listing.signer != listing.body.namespace_ownership.signer {
+        return Err("listing signer differs from namespace owner".to_string());
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_activation(
+    activation: &SignedGenericTrustActivation,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), String> {
+    crate::verify_export(activation, AuthorityRole::GovernanceAuthority, keys)
+        .map_err(|_| "trust activation signature is invalid or untrusted".to_string())?;
+    activation.body.validate()
+}
+
 impl GenericGovernanceCaseIssueRequest {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), String> {
         self.listing.body.validate()?;
-        if !self
-            .listing
-            .verify_signature(&self.listing.signer_key)
-            .map_err(|error| error.to_string())?
-        {
-            return Err("governance case listing signature is invalid".to_string());
-        }
-        if !self
-            .charter
-            .verify_signature(&self.charter.signer_key)
-            .map_err(|error| error.to_string())?
-        {
-            return Err("governance charter signature is invalid".to_string());
-        }
-        self.charter.body.validate()?;
+        verify_listing(&self.listing, keys)?;
+        verify_signed_charter(&self.charter, keys)?;
         if let Some(activation) = self.activation.as_ref() {
-            if !activation
-                .verify_signature(&activation.signer_key)
-                .map_err(|error| error.to_string())?
-            {
-                return Err("trust activation signature is invalid".to_string());
-            }
-            activation
-                .body
-                .validate()
-                .map_err(|error| error.to_string())?;
+            verify_activation(activation, keys)?;
         }
         validate_non_empty(&self.issued_by, "issued_by")?;
         if self.evidence_refs.is_empty() {
@@ -453,9 +472,10 @@ pub fn build_generic_governance_charter_artifact(
 pub fn build_generic_governance_case_artifact(
     local_operator_id: &str,
     request: &GenericGovernanceCaseIssueRequest,
+    keys: &dyn RoleKeyResolver,
     issued_at: u64,
 ) -> Result<GenericGovernanceCaseArtifact, String> {
-    request.validate()?;
+    request.validate(keys)?;
     validate_non_empty(local_operator_id, "local_operator_id")?;
     if request.charter.body.governing_operator_id != local_operator_id {
         return Err("governance case must be issued by the charter governing operator".to_string());

@@ -4,8 +4,7 @@
 
 The crate owns operator-scoped charter and case artifacts plus verification
 helpers for capability leases and destructive workflow receipts.
-It re-exports `chio-listing` as `listing` and core canonical, crypto, and receipt
-namespaces for envelope construction.
+It re-exports `chio-listing` as `listing`.
 
 Evaluation returns evidence for local admission policy. It does not change a
 registry, persist case transitions, revoke a capability, or execute an action.
@@ -18,7 +17,7 @@ The caller supplies trusted signer policy and enforces accepted case results.
 | `generic` | Charter/case types, request validation, artifact builders, findings. |
 | `evaluation` | Signature and identity checks, effective state computation. |
 | `lease` | Capability lease contract and verification. |
-| `authorization` | Destructive governance receipt and step boundary helpers. |
+| `authorization` | Destructive governance receipt verification. |
 | `error` | Typed authorization errors. |
 | `validation` | Internal text and digest checks. |
 
@@ -41,7 +40,11 @@ blocking admission. Enforced freeze and sanction produce blocking results.
 
 ## Trust and invariants
 
-`SignedExportEnvelope` verifies canonical body bytes against its carried key.
+The caller supplies an independently pinned resolver scoped to this operator.
+The schema registry and local role checks require GovernanceAuthority for
+receipts, charters, current and prior cases, and activations. Listings require
+Subject and must name the namespace ownership signer. Capability leases use
+a separate Capability key. A signer ID alone grants no authority.
 These helpers do not pin that key to `issuer`, `authorizing_kernel`, or a registry
 operator. The caller establishes signer authority before using verified data.
 
@@ -50,10 +53,8 @@ only times strictly before expiration. Their digest checks accept 64 hex
 characters; matching compares the supplied strings exactly.
 
 `verify_destructive_authorization` binds lease ID, workflow ID, and step digest.
-`verify_step_governance_boundary` checks the presence, contract, signature, and
-lifetime of a receipt for destructive steps. It has no expected identity inputs
-and performs no lease, workflow, or step comparison. Non-destructive steps
-return success immediately.
+Destructive steps require the complete receipt check. Lease verification
+requires the caller's expected scope digest.
 
 Generic evaluation failures can be findings inside a successful Rust result.
 Such results use clear state and `blocks_admission: false`; admission must check
@@ -72,5 +73,5 @@ There are no crate-level Cargo features.
 Run `cargo test -p chio-governance` for enforced freezes, scope mismatch,
 activation authority, invalid signatures, appeal/supersession, lease expiration,
 and exact destructive receipt bindings.
-`tests/integration_smoke.rs` exercises the public authority-scope validator.
+`tests/integration_smoke.rs` exercises the public authority-scope validator and separate authority pins.
 The fixtures use local signed artifacts without network registry enforcement.

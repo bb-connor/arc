@@ -307,7 +307,7 @@ fn claim_retry_release_and_successor_have_exact_episode_ownership() -> TestResul
         .store
         .release_runtime_participants(&operation, &lease, &next_ref, now_ms())?;
     let connection = fixture.store.connection()?;
-    verify_admission_operation_invariants(&connection)?;
+    verify_admission_operation_invariants(&connection, fixture.store.original_authorities())?;
     Ok(())
 }
 

@@ -116,7 +116,7 @@ fn equal_request_ids_in_distinct_tenants_keep_separate_terminal_bindings() {
     let mut receipts = Vec::new();
     for tenant in ["tenant-a", "tenant-b"] {
         let session = kernel
-            .open_session(agent.public_key().to_hex(), vec![capability.clone()])
+            .open_session(agent.public_key().id().to_hex(), vec![capability.clone()])
             .unwrap();
         kernel
             .set_session_auth_context(
@@ -125,8 +125,11 @@ fn equal_request_ids_in_distinct_tenants_keep_separate_terminal_bindings() {
             )
             .unwrap();
         kernel.activate_session(&session).unwrap();
-        let context =
-            make_operation_context(&session, &request.request_id, &agent.public_key().to_hex());
+        let context = make_operation_context(
+            &session,
+            &request.request_id,
+            &agent.public_key().id().to_hex(),
+        );
         let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
             dpop_proof: None,
             capability: capability.clone(),
@@ -358,25 +361,45 @@ fn a_tool_publication_error_cannot_discharge_the_current_call() {
 }
 
 #[test]
-fn preparing_a_terminal_response_does_not_append_it() {
-    let (kernel, request, _) = fixture();
-    let prepared = kernel
-        .prepare_allow_response_with_metadata_and_payee_binding(
-            &request,
-            ToolCallOutput::Value(serde_json::json!({"prepared": true})),
-            current_unix_timestamp(),
-            Some(0),
-            None,
-            None,
-            crate::kernel::responses::AllowResponseNonce::Suppressed,
-        )
-        .unwrap();
+fn preparing_a_terminal_response_does_not_append_it() -> Result<(), Box<dyn std::error::Error>> {
+    use chio_core_types::crypto::AuthorityRole;
+
+    let kernel = make_kernel(make_config());
+    let agent_kp = make_keypair();
+    let scope = make_scope(vec![make_grant("receipt-test", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let (_, receipt_key) = snapshot
+        .authorities()
+        .slot_keys()
+        .find(|(role, _)| *role == AuthorityRole::Receipt)
+        .ok_or("missing Receipt slot")?;
+    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let request = make_request("post-effect-receipt", &cap, "read_file", "receipt-test");
+    let now = kernel.read_authority_time()?.as_secs();
+    let verified =
+        kernel.verify_capability_full_pre_admit(&snapshot, &request.capability, None, now)?;
+    assert_eq!(verified.subject(), agent_kp.public_key().id());
+    let authority =
+        crate::kernel::responses::ResponseAuthority::authenticated(&snapshot, &verified);
+    let prepared = kernel.prepare_allow_response_with_metadata_and_payee_binding(
+        authority,
+        &request,
+        ToolCallOutput::Value(serde_json::json!({"prepared": true})),
+        now,
+        Some(0),
+        None,
+        None,
+        crate::kernel::responses::AllowResponseNonce::Suppressed,
+    )?;
     assert!(kernel.receipt_log().is_empty());
-    let response = kernel
-        .publish_prepared_response(&request, prepared)
-        .unwrap();
+    let response = kernel.publish_prepared_response(authority, &request, prepared)?;
     assert_eq!(kernel.receipt_log().len(), 1);
     assert!(response.receipt.is_allowed());
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_key, &agent_kp.public_key().id())?);
+    Ok(())
 }
 
 #[test]
@@ -617,10 +640,29 @@ impl NestedFlowClient for PanickingRootsClient {
 
 #[test]
 fn a_panicking_child_client_retains_its_original_attempt() {
-    let kernel = make_kernel(make_config());
+    exercise_child_client(None);
+}
+
+#[test]
+fn a_child_rejects_an_unsigned_only_budget_before_entering_the_client() {
+    // Enough for the worst escaped unsigned diagnostic and its bookkeeping,
+    // too small once the signature is reserved.
+    exercise_child_client(std::num::NonZeroUsize::new(12 * 1024));
+}
+
+fn exercise_child_client(limit: Option<std::num::NonZeroUsize>) {
+    let mut kernel = make_kernel(make_config());
+    if let Some(bytes) = limit {
+        kernel
+            .set_post_effect_evidence_budget(Arc::new(
+                PostEffectEvidenceBudget::with_byte_limit(std::num::NonZeroUsize::MIN, bytes)
+                    .unwrap(),
+            ))
+            .unwrap();
+    }
     let agent = make_keypair();
     let session_id = kernel
-        .open_session(agent.public_key().to_hex(), Vec::new())
+        .open_session(agent.public_key().id().to_hex(), Vec::new())
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -646,7 +688,7 @@ fn a_panicking_child_client_retains_its_original_attempt() {
     let parent = make_operation_context(
         &session_id,
         "panicking-child-parent",
-        &agent.public_key().to_hex(),
+        &agent.public_key().id().to_hex(),
     );
     kernel
         .begin_session_request(&parent, OperationKind::ToolCall, true)
@@ -660,6 +702,7 @@ fn a_panicking_child_client_retains_its_original_attempt() {
     let mut slot = None;
     let observed = AtomicBool::new(false);
     {
+        let snapshot = kernel.authority_snapshot();
         let mut bridge = SessionNestedFlowBridge {
             clock: kernel.authority_clock(),
             sessions: &kernel.sessions,
@@ -674,9 +717,22 @@ fn a_panicking_child_client_retains_its_original_attempt() {
             allow_sampling_tool_use: false,
             allow_elicitation: false,
             policy_hash: &kernel.config.policy_hash,
-            kernel_keypair: &kernel.config.keypair,
+            snapshot: &snapshot,
+            started_at_ms: kernel.read_authority_time().unwrap().get(),
             client: &mut client,
         };
+        if limit.is_some() {
+            assert!(matches!(
+                bridge.list_roots(),
+                Err(KernelError::PostEffectEvidenceCapacity)
+            ));
+            assert_eq!(bridge.started_children, 0);
+            assert!(bridge.child_receipts.is_empty());
+            assert!(bridge.evidence_slot.is_none());
+            assert!(!observed.load(Ordering::SeqCst));
+            assert_eq!(actions.load(Ordering::SeqCst), 0);
+            return;
+        }
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bridge.list_roots()))
             .expect_err("child client must panic after its observable action");
         assert_eq!(
@@ -695,6 +751,7 @@ fn a_panicking_child_client_retains_its_original_attempt() {
     else {
         panic!("unknown child outcome must await supervised signing");
     };
+    let body = body.body();
     assert_eq!(body.parent_request_id, parent.request_id);
     assert_eq!(
         body.terminal_state,

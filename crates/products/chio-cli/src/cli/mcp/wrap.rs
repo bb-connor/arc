@@ -20,10 +20,12 @@
 
 use super::*;
 
-use super::cage_policy::load_native_mcp_launch;
+use super::cage_policy::{load_native_mcp_launch, load_strict_wrap_launch};
 use super::ide::IdeTarget;
 use super::manifest::load_manifest_allowlist;
-use super::payment_config::PaymentAdapterConfig;
+#[path = "wrap/authorities.rs"]
+mod authorities;
+use authorities::{load_local, StrictWrap};
 
 const MCP_WRAP_PROTOCOL_VERSION: &str = "2025-11-25";
 const MAX_MCP_WRAP_FRAME_BYTES: usize = 1024 * 1024;
@@ -128,8 +130,26 @@ pub(crate) struct McpWrapArgs {
 
     /// Execute allowed tool calls through a kernel path that mints and
     /// presents strict execution nonces before invoking the wrapped server.
-    #[arg(long, default_value_t = false)]
+    #[arg(
+        long,
+        default_value_t = false,
+        conflicts_with_all = ["print_scopes", "emit_config", "tools_fixture"]
+    )]
     pub(crate) strict_execution_nonce: bool,
+
+    /// Directory containing private receipt.seed, dispatch.seed and capability.seed
+    /// files. Required for strict execution.
+    #[arg(long, value_name = "DIR", requires = "strict_execution_nonce")]
+    pub(crate) kernel_seed_dir: Option<std::path::PathBuf>,
+
+    /// Independent Manifest public key in `pk1.` format. Required for strict
+    /// in-process fixtures.
+    #[arg(
+        long,
+        value_name = "PUBLIC_KEY",
+        requires_all = ["strict_execution_nonce", "e2e_fixture"]
+    )]
+    pub(crate) fixture_manifest_key: Option<String>,
 
     /// The wrapped MCP server command and its arguments. Required unless
     /// `--tools-fixture` is supplied (the test-only path).
@@ -141,6 +161,10 @@ pub(crate) struct McpWrapArgs {
 /// reads the user's promoted manifest from disk; if no manifest is
 /// supplied, every tool denies.
 pub(crate) fn cmd_mcp_wrap_run(args: &McpWrapArgs) -> Result<(), CliError> {
+    let authorities = args
+        .strict_execution_nonce
+        .then(|| load_local(args.kernel_seed_dir.as_deref()))
+        .transpose()?;
     let allowed = match args.manifest.as_ref() {
         Some(path) => load_manifest_allowlist(path, &args.server_id)?,
         None => std::collections::BTreeSet::new(),
@@ -161,19 +185,32 @@ pub(crate) fn cmd_mcp_wrap_run(args: &McpWrapArgs) -> Result<(), CliError> {
             "native MCP launch has no configured policy trust root".to_string(),
         )
     })?;
-    let launch = load_native_mcp_launch(
-        policy_path,
-        trusted_policy_signer,
-        &program,
-        &child_args_refs,
-        None,
-    )?;
+    let launch = match authorities.as_ref() {
+        Some(installed) => load_strict_wrap_launch(
+            policy_path,
+            trusted_policy_signer,
+            &program,
+            &child_args_refs,
+            &args.server_id,
+            installed,
+        )?,
+        None => load_native_mcp_launch(
+            policy_path,
+            trusted_policy_signer,
+            &program,
+            &child_args_refs,
+            None,
+        )?,
+    };
     if launch.server_id() != args.server_id {
         return Err(CliError::cli_other_error(
             "native MCP launch policy belongs to a different server".to_string(),
         ));
     }
     require_unprotected_wrap_compatible(launch.manifest_registry())?;
+    let strict = authorities
+        .map(|installed| StrictWrap::native(installed, &args.server_id, launch.manifest_registry()))
+        .transpose()?;
 
     let transport = std::sync::Arc::new(
         chio_mcp_adapter::transport::StdioMcpTransport::spawn(&program, &child_args_refs, launch)
@@ -188,11 +225,9 @@ pub(crate) fn cmd_mcp_wrap_run(args: &McpWrapArgs) -> Result<(), CliError> {
         Err(CliError::cli_other_error(
             "cage-required MCP launch returned no fully enforced evidence".to_string(),
         ))
-    } else if args.strict_execution_nonce {
+    } else if let Some(strict) = strict {
         match KernelMediatedMcpTransport::new(
-            &args.server_id,
-            args.display_name.as_deref().unwrap_or(&args.server_id),
-            env!("CARGO_PKG_VERSION"),
+            strict,
             Box::new(chio_mcp_adapter::adapter::SerializedMcpTransport::from_arc(
                 transport.clone(),
             )),
@@ -264,191 +299,7 @@ struct KernelMediatedMcpTransport {
     request_counter: std::sync::atomic::AtomicU64,
 }
 
-struct CachedToolListTransport {
-    inner: Box<dyn chio_mcp_adapter::edge::McpTransport>,
-    tools: Vec<chio_mcp_adapter::edge::McpToolInfo>,
-}
-
-impl chio_mcp_adapter::edge::McpTransport for CachedToolListTransport {
-    fn capabilities(&self) -> chio_mcp_adapter::edge::McpServerCapabilities {
-        self.inner.capabilities()
-    }
-
-    fn list_tools(
-        &self,
-    ) -> Result<Vec<chio_mcp_adapter::edge::McpToolInfo>, chio_mcp_adapter::edge::AdapterError>
-    {
-        Ok(self.tools.clone())
-    }
-
-    fn call_tool(
-        &self,
-        tool_name: &str,
-        arguments: serde_json::Value,
-    ) -> Result<chio_mcp_adapter::edge::McpToolResult, chio_mcp_adapter::edge::AdapterError> {
-        self.inner.call_tool(tool_name, arguments)
-    }
-
-    fn call_tool_with_nested_flow(
-        &self,
-        tool_name: &str,
-        arguments: serde_json::Value,
-        nested_flow_bridge: Option<&mut dyn chio_kernel::NestedFlowBridge>,
-    ) -> Result<chio_mcp_adapter::edge::McpToolResult, chio_mcp_adapter::edge::AdapterError> {
-        self.inner
-            .call_tool_with_nested_flow(tool_name, arguments, nested_flow_bridge)
-    }
-
-    fn list_resources(
-        &self,
-    ) -> Result<Vec<chio_core::ResourceDefinition>, chio_mcp_adapter::edge::AdapterError> {
-        self.inner.list_resources()
-    }
-
-    fn list_resource_templates(
-        &self,
-    ) -> Result<Vec<chio_core::ResourceTemplateDefinition>, chio_mcp_adapter::edge::AdapterError>
-    {
-        self.inner.list_resource_templates()
-    }
-
-    fn read_resource(
-        &self,
-        uri: &str,
-    ) -> Result<Option<Vec<chio_core::ResourceContent>>, chio_mcp_adapter::edge::AdapterError> {
-        self.inner.read_resource(uri)
-    }
-
-    fn list_prompts(
-        &self,
-    ) -> Result<Vec<chio_core::PromptDefinition>, chio_mcp_adapter::edge::AdapterError> {
-        self.inner.list_prompts()
-    }
-
-    fn get_prompt(
-        &self,
-        name: &str,
-        arguments: serde_json::Value,
-    ) -> Result<Option<chio_core::PromptResult>, chio_mcp_adapter::edge::AdapterError> {
-        self.inner.get_prompt(name, arguments)
-    }
-
-    fn complete_prompt_argument(
-        &self,
-        name: &str,
-        argument_name: &str,
-        value: &str,
-        context: &serde_json::Value,
-    ) -> Result<Option<chio_core::CompletionResult>, chio_mcp_adapter::edge::AdapterError> {
-        self.inner
-            .complete_prompt_argument(name, argument_name, value, context)
-    }
-
-    fn complete_resource_argument(
-        &self,
-        uri: &str,
-        argument_name: &str,
-        value: &str,
-        context: &serde_json::Value,
-    ) -> Result<Option<chio_core::CompletionResult>, chio_mcp_adapter::edge::AdapterError> {
-        self.inner
-            .complete_resource_argument(uri, argument_name, value, context)
-    }
-
-    fn drain_notifications(&self) -> Vec<serde_json::Value> {
-        self.inner.drain_notifications()
-    }
-}
-
 impl KernelMediatedMcpTransport {
-    fn new(
-        server_id: &str,
-        server_name: &str,
-        server_version: &str,
-        transport: Box<dyn chio_mcp_adapter::edge::McpTransport>,
-        allowed: &std::collections::BTreeSet<String>,
-    ) -> Result<Self, CliError> {
-        let tools = transport
-            .list_tools()
-            .map_err(|e| CliError::cli_other_error(format!("failed to list tools: {e}")))?;
-        let kernel_keypair = chio_core::Keypair::generate();
-        let policy_material = chio_core::canonical::canonical_json_bytes(&(
-            "chio.mcp-wrap-policy.v1",
-            "strict-execution-nonce",
-            chio_guards::default_runtime_guard_profile_identity()?,
-        ))?;
-        let mut kernel = chio_kernel::ChioKernel::new(chio_kernel::KernelConfig {
-            keypair: kernel_keypair.clone(),
-            ca_public_keys: vec![],
-            max_delegation_depth: 5,
-            policy_hash: chio_core::sha256_hex(&policy_material),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-            deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        });
-        let default_guard_profile = chio_guards::default_runtime_guard_profile();
-        for guard in default_guard_profile.pre_invocation_guards {
-            kernel.add_guard(guard);
-        }
-        kernel.set_post_invocation_pipeline(default_guard_profile.post_invocation_pipeline);
-        let payment_adapter_config = PaymentAdapterConfig::from_env()
-            .map_err(CliError::cli_other_error)?
-            .unwrap_or_else(PaymentAdapterConfig::default_safe);
-        payment_adapter_config
-            .validate()
-            .map_err(CliError::cli_other_error)?;
-        kernel.set_payment_adapter(payment_adapter_config.build_adapter());
-        let nonce_config = chio_kernel::ExecutionNonceConfig {
-            nonce_ttl_secs: chio_kernel::DEFAULT_EXECUTION_NONCE_TTL_SECS,
-            nonce_store_capacity: chio_kernel::DEFAULT_EXECUTION_NONCE_STORE_CAPACITY,
-            require_nonce: true,
-        };
-        kernel.set_execution_nonce_store(
-            nonce_config.clone(),
-            Box::new(chio_kernel::InMemoryExecutionNonceStore::from_config(
-                &nonce_config,
-            )),
-        );
-
-        let adapter = chio_mcp_adapter::adapter::McpAdapter::new(
-            chio_mcp_adapter::adapter::McpAdapterConfig {
-                server_id: server_id.to_string(),
-                server_name: server_name.to_string(),
-                server_version: server_version.to_string(),
-                public_key: kernel_keypair.public_key().to_hex(),
-            },
-            Box::new(CachedToolListTransport {
-                inner: transport,
-                tools: tools.clone(),
-            }),
-        );
-        let adapted = chio_mcp_adapter::server::AdaptedMcpServer::new(adapter).map_err(|e| {
-            CliError::cli_other_error(format!("failed to build strict MCP adapter: {e}"))
-        })?;
-        kernel.register_tool_server(Box::new(adapted));
-
-        let agent_keypair = chio_core::Keypair::generate();
-
-        Ok(Self {
-            kernel,
-            agent_id: agent_keypair.public_key().to_hex(),
-            agent_public_key: agent_keypair.public_key(),
-            allowed: allowed.clone(),
-            server_id: server_id.to_string(),
-            tools,
-            request_counter: std::sync::atomic::AtomicU64::new(0),
-        })
-    }
-
     fn issue_capability_for_tool(
         &self,
         tool_name: &str,
@@ -893,9 +744,20 @@ impl chio_mcp_adapter::edge::McpTransport for FixtureMcpTransport {
 /// }
 /// ```
 pub(crate) fn cmd_mcp_wrap_e2e_fixture(
-    _args: &McpWrapArgs,
+    args: &McpWrapArgs,
     path: &std::path::Path,
 ) -> Result<(), CliError> {
+    let strict = args
+        .strict_execution_nonce
+        .then(|| {
+            StrictWrap::fixture(
+                load_local(args.kernel_seed_dir.as_deref())?,
+                &args.server_id,
+                args.display_name.as_deref().unwrap_or(&args.server_id),
+                args.fixture_manifest_key.as_deref(),
+            )
+        })
+        .transpose()?;
     let raw = crate::input::read_text(path)
         .map_err(|e| CliError::cli_io_error(format!("failed to read e2e fixture {path:?}: {e}")))?;
     let value: serde_json::Value = crate::input::text(&raw).map_err(|e| {
@@ -933,14 +795,8 @@ pub(crate) fn cmd_mcp_wrap_e2e_fixture(
     let transport = FixtureMcpTransport { tools, responses };
     let gate = ManifestVerdictGate { allowed };
 
-    if _args.strict_execution_nonce {
-        let mediated = KernelMediatedMcpTransport::new(
-            &_args.server_id,
-            _args.display_name.as_deref().unwrap_or(&_args.server_id),
-            env!("CARGO_PKG_VERSION"),
-            Box::new(transport),
-            &gate.allowed,
-        )?;
+    if let Some(strict) = strict {
+        let mediated = KernelMediatedMcpTransport::new(strict, Box::new(transport), &gate.allowed)?;
         run_wrap_with_gate(
             &mediated,
             &gate,

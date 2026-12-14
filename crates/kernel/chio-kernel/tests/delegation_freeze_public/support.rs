@@ -215,12 +215,12 @@ impl Fixture {
             tenant_id: TENANT.into(),
             lineage_id: lineage.into(),
             session_id: SESSION.into(),
-            principal_id: subject.to_hex(),
+            principal_id: subject.id().to_hex(),
             isolation_epoch_id: "epoch-delegation".into(),
             context_generation: 1,
             workload_id: "workload-delegation".into(),
             server_id: SERVER.into(),
-            workload_signer_public_key: self.issuer.public_key().to_hex(),
+            workload_signer_public_key: self.issuer.public_key().to_text(),
         }
     }
 
@@ -323,7 +323,7 @@ impl Fixture {
     pub fn open_for(&self, token: &CapabilityToken) -> TestResult<SessionId> {
         let session = self.kernel.open_session_with_id(
             SessionId::new(SESSION),
-            token.subject.to_hex(),
+            token.subject.id().to_hex(),
             vec![token.clone()],
         )?;
         self.kernel.activate_session(&session)?;

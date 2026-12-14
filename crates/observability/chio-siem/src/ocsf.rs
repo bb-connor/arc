@@ -109,6 +109,7 @@ fn projection_to_ocsf(projection: &SiemSinkProjection) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::test_receipts as receipts;
     use chio_core::crypto::Keypair;
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -159,16 +160,17 @@ mod tests {
             metadata: None,
             trust_level: semantics.trust_level,
             tenant_id: None,
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer: kp.public_key().id(),
+            subject: None,
         };
         #[allow(clippy::unwrap_used)]
-        ChioReceipt::sign(body, &kp).test_unwrap()
+        ChioReceipt::sign(body, &receipts::signer(&kp)).test_unwrap()
     }
 
     #[test]
     fn raw_receipt_allow_without_trusted_signer_is_unverified() {
-        let ev = receipt_to_ocsf(&test_receipt("r-1", Decision::Allow));
+        let receipt = test_receipt("r-1", Decision::Allow);
+        let ev = receipt_to_ocsf(&receipt);
         assert_eq!(ev["class_uid"], 6003);
         assert_eq!(ev["category_uid"], 6);
         assert_eq!(ev["activity_id"], 99);
@@ -176,7 +178,12 @@ mod tests {
         assert_eq!(ev["status_id"], 99);
         assert_ne!(ev["status"], "Success");
         assert_eq!(ev["unmapped"]["chio"]["signer_trusted"], false);
+        assert_eq!(ev["unmapped"]["chio"]["authoritative"], false);
+        assert_eq!(ev["unmapped"]["chio"]["signature_valid"], false);
         assert_eq!(ev["unmapped"]["chio"]["authorized"], false);
+        let encoded = ev.to_string();
+        assert!(!encoded.contains(&receipt.signer.to_hex()));
+        assert!(!encoded.contains(&receipt.signature.to_text()));
     }
 
     #[test]

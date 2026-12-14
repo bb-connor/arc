@@ -12,6 +12,7 @@ use crate::kernel::{
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::Keypair;
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 use chio_security_types::ports::{
     ActionId, CanonicalBody, LeaseOwnerId, OpaqueReceiptRef, ResponseDispatchAuthorization,
     ResponseDispatchLease, ResponsePlanRecord, SessionId, TenantId,
@@ -20,8 +21,51 @@ use chio_security_types::{
     OperatorCapabilityBinding, ResponseApprovalRequirement, ResponseEffectKind, ResponseEffectSpec,
     ResponseExecutionBinding, ResponseExecutionMode, ResponsePlanInput, ResponseTarget,
 };
+use std::sync::Arc;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+// Enroll the executor before building either the plan or the receipt.
+// Anchor fields and signed evidence can only corroborate this selection.
+struct TestExecutor {
+    identity: ActiveResponseExecutorAuthorityIdentity,
+    signer: RoleSigner,
+}
+
+impl TestExecutor {
+    const ORIGINAL_SEED: u8 = 0x67;
+
+    fn enrolled(seed: u8, generation: u64) -> Result<Self, Box<dyn std::error::Error>> {
+        let key = Keypair::from_seed(&[seed; 32]);
+        Ok(Self {
+            identity: ActiveResponseExecutorAuthorityIdentity::new(key.public_key(), generation)?,
+            signer: RoleSigner::new(AuthorityRole::Receipt, Arc::new(key)),
+        })
+    }
+
+    fn original() -> Result<Self, Box<dyn std::error::Error>> {
+        Self::enrolled(Self::ORIGINAL_SEED, 1)
+    }
+
+    fn sign(&self, body: ChioReceiptBody) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
+        let receipt = ChioReceipt::sign(body, &self.signer)?;
+        assert_eq!(receipt.signer, self.identity.subject().id());
+        assert!(receipt.verify_signature(self.identity.subject())?);
+        Ok(receipt)
+    }
+
+    fn resign(&self, original: &ChioReceipt) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
+        // Reusing the content-addressed id as a caller nonce would change metadata.
+        let resigned = self.sign(ChioReceiptBody {
+            id: String::new(),
+            signer: self.identity.subject().id(),
+            ..original.body()
+        })?;
+        assert_ne!(resigned.signer, original.signer);
+        assert_eq!(resigned.metadata, original.metadata);
+        Ok(resigned)
+    }
+}
 
 fn id(value: &str) -> Result<RecordId, Box<dyn std::error::Error>> {
     Ok(RecordId::new(value)?)
@@ -29,6 +73,7 @@ fn id(value: &str) -> Result<RecordId, Box<dyn std::error::Error>> {
 
 fn fixture(
     artifact_byte: u8,
+    executor: &TestExecutor,
 ) -> Result<
     (
         ActiveResponseExecutionRequest,
@@ -37,8 +82,7 @@ fn fixture(
     ),
     Box<dyn std::error::Error>,
 > {
-    let key = Keypair::from_seed(&[0x67; 32]);
-    let identity = ActiveResponseExecutorAuthorityIdentity::new(key.public_key(), 1)?;
+    let identity = executor.identity.clone();
     let contribution = CanonicalBody::new(b"{\"posture_rank\":3}".to_vec())?;
     let plan = chio_response_model::state::build_response_plan(ResponsePlanInput {
         execution: ResponseExecutionBinding::new(ResponseExecutionMode::Live),
@@ -65,7 +109,7 @@ fn fixture(
             capability_id: id("proof-cross-binding-capability")?,
             capability_digest: Digest32::new([30; 32]),
             expires_at_unix_ms: 70_000,
-            executor_subject: id(&identity.subject().to_hex())?,
+            executor_subject: id(&identity.subject().id().to_hex())?,
         },
         approval_requirement: ResponseApprovalRequirement::Governed {
             policy_id: id("proof-cross-binding-governance")?,
@@ -119,33 +163,29 @@ fn fixture(
     let snapshot = chio_response_model::state::decode_response_record(&prepared.response_plan)?;
     let action =
         ToolCallAction::from_parameters(serde_json::json!({"serialization_control": true}))?;
-    let receipt = ChioReceipt::sign(
-        ChioReceiptBody {
-            id: "proof-cross-binding-receipt".to_owned(),
-            timestamp: 42,
-            capability_id: "proof-cross-binding-capability".to_owned(),
-            tool_server: "proof-cross-binding-server".to_owned(),
-            tool_name: "proof-cross-binding-tool".to_owned(),
-            content_hash: action.parameter_hash.clone(),
-            action,
-            decision: Some(Decision::Allow),
-            receipt_kind: Default::default(),
-            boundary_class: Default::default(),
-            observation_outcome: None,
-            tool_origin: Default::default(),
-            redaction_mode: Default::default(),
-            actor_chain: Vec::new(),
-            policy_hash: Hash::from_bytes([32; 32]).to_hex(),
-            evidence: Vec::new(),
-            metadata: None,
-            trust_level: Default::default(),
-            tenant_id: Some(plan.tenant_id.as_str().to_owned()),
-            kernel_key: key.public_key(),
-            bbs_projection_version: None,
-        },
-        &key,
-    )?;
-    assert!(receipt.verify_integrity_embedded_key()?);
+    let receipt = executor.sign(ChioReceiptBody {
+        id: "proof-cross-binding-receipt".to_owned(),
+        timestamp: 42,
+        capability_id: "proof-cross-binding-capability".to_owned(),
+        tool_server: "proof-cross-binding-server".to_owned(),
+        tool_name: "proof-cross-binding-tool".to_owned(),
+        content_hash: action.parameter_hash.clone(),
+        action,
+        decision: Some(Decision::Allow),
+        receipt_kind: Default::default(),
+        boundary_class: Default::default(),
+        observation_outcome: None,
+        tool_origin: Default::default(),
+        redaction_mode: Default::default(),
+        actor_chain: Vec::new(),
+        policy_hash: Hash::from_bytes([32; 32]).to_hex(),
+        evidence: Vec::new(),
+        metadata: None,
+        trust_level: Default::default(),
+        tenant_id: Some(plan.tenant_id.as_str().to_owned()),
+        signer: executor.identity.subject().id(),
+        subject: None,
+    })?;
     let evidence = make_evidence(
         &request,
         prepared.authorization,
@@ -193,7 +233,7 @@ fn make_evidence(
 
 #[test]
 fn proof_authorization_rejects_fingerprint_different_from_sealed_execution() -> TestResult {
-    let (request, original, snapshot) = fixture(35)?;
+    let (request, original, snapshot) = fixture(35, &TestExecutor::original()?)?;
     let expected =
         active_response_execution_dispatch_binding(&request, request.authorized_at_unix_ms())?;
     assert_eq!(snapshot.execution_dispatch.as_ref(), Some(&expected));
@@ -243,19 +283,18 @@ fn proof_authorization_rejects_fingerprint_different_from_sealed_execution() -> 
 #[test]
 fn completion_receipt_self_signed_by_a_non_executor_key_is_refused() -> TestResult {
     use crate::kernel::active_response_coordinator::verify_active_response_completion_receipt;
-    let (request, original, snapshot) = fixture(35)?;
+    let executor = TestExecutor::original()?;
+    let (request, original, snapshot) = fixture(35, &executor)?;
+    assert_eq!(executor.identity.subject(), request.executor_subject());
     assert_eq!(
-        &original.completion_receipt().kernel_key,
-        request.executor_subject()
+        original.completion_receipt().signer,
+        request.executor_subject().id()
     );
-    let outsider = Keypair::from_seed(&[96; 32]);
-    let resigned = ChioReceipt::sign(
-        ChioReceiptBody {
-            kernel_key: outsider.public_key(),
-            ..original.completion_receipt().body()
-        },
-        &outsider,
-    )?;
+    assert!(original
+        .completion_receipt()
+        .verify_signature(executor.identity.subject())?);
+    let outsider = TestExecutor::enrolled(96, 1)?;
+    let resigned = outsider.resign(original.completion_receipt())?;
     let alternate = make_evidence(
         &request,
         original.dispatch_authorization().clone(),
@@ -274,7 +313,7 @@ fn completion_receipt_self_signed_by_a_non_executor_key_is_refused() -> TestResu
 
 #[test]
 fn proof_authorization_accepts_coherent_bound_schema_one() -> TestResult {
-    let (request, evidence, snapshot) = fixture(35)?;
+    let (request, evidence, snapshot) = fixture(35, &TestExecutor::original()?)?;
     let expected =
         active_response_execution_dispatch_binding(&request, request.authorized_at_unix_ms())?;
     assert_eq!(expected.schema_version, 1);
@@ -293,16 +332,22 @@ fn proof_authorization_accepts_coherent_bound_schema_one() -> TestResult {
 // These exercise the private durable-consistency validator. They do not run
 // effects, persist a terminal outbox, or claim public end-to-end qualification.
 
+type TerminalBinding = (
+    crate::security_admission_operation::AdmissionOperation,
+    crate::kernel::active_response_operation_binding::ActiveResponseOperationAnchor,
+    ChioReceipt,
+);
+
 fn terminal_executor_binding_fixture(
     artifact_byte: u8,
-) -> Result<
-    (
-        crate::security_admission_operation::AdmissionOperation,
-        crate::kernel::active_response_operation_binding::ActiveResponseOperationAnchor,
-        ChioReceipt,
-    ),
-    Box<dyn std::error::Error>,
-> {
+) -> Result<TerminalBinding, Box<dyn std::error::Error>> {
+    terminal_binding_for(artifact_byte, &TestExecutor::original()?)
+}
+
+fn terminal_binding_for(
+    artifact_byte: u8,
+    executor: &TestExecutor,
+) -> Result<TerminalBinding, Box<dyn std::error::Error>> {
     use crate::kernel::active_response_operation_binding::{
         build_active_response_operation_anchor,
         derive_active_response_operation_request_binding_hash,
@@ -320,7 +365,7 @@ fn terminal_executor_binding_fixture(
     // Reuse the existing kernel proof carrier and its deterministic signing key.
     // The closed completion is a genuine signed validator fixture, without a
     // claim that an executor produced or stored its lifecycle/effect history.
-    let (request, applying_evidence, snapshot) = fixture(artifact_byte)?;
+    let (request, applying_evidence, snapshot) = fixture(artifact_byte, executor)?;
     let plan = request.response_plan();
     let fingerprint = request.admission_artifact_fingerprint();
     let approval_set_hash = match request.approval() {
@@ -376,7 +421,8 @@ fn terminal_executor_binding_fixture(
     let anchor = build_active_response_operation_anchor(
         crate::kernel::active_response_operation_binding::ActiveResponseOperationAnchorInput {
             response_plan: plan,
-            executor_authority: request.executor_authority(),
+            executor_authority_id: request.executor_authority().authority_id(),
+            executor_authority_generation: request.executor_authority().generation(),
             authorized_at_unix_ms: request.authorized_at_unix_ms(),
             authorization_capability_hash: request.authorization_capability_hash(),
             governed_intent_hash: request.governed_intent_hash(),
@@ -442,13 +488,19 @@ fn terminal_executor_binding_fixture(
         error_code: None,
         effects: ActiveDefenseEffectOutcomeCommitments::new(effects)?,
     });
-    let receipt = sign_terminal_executor_binding_body(&body)?;
-    assert_terminal_executor_original_predicates(&completed, &anchor, &receipt)?;
+    let receipt = sign_terminal_executor_binding_body(&body, executor)?;
+    assert_terminal_executor_original_predicates(
+        &completed,
+        &anchor,
+        &receipt,
+        &executor.identity,
+    )?;
     Ok((completed, anchor, receipt))
 }
 
 fn sign_terminal_executor_binding_body(
     body: &chio_core::receipt::security::ActiveDefenseReceiptBody,
+    executor: &TestExecutor,
 ) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
     use chio_core::receipt::kinds::{
         BoundaryClass, ObservationOutcome, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
@@ -465,39 +517,33 @@ fn sign_terminal_executor_binding_body(
         "kind": body.kind().as_str(),
         "transition_id": body.header().transition_id.as_str(),
     }))?;
-    let key = Keypair::from_seed(&[0x67; 32]);
-    let receipt = ChioReceipt::sign(
-        ChioReceiptBody {
-            id: String::new(),
-            timestamp: body.header().occurred_at_unix_ms / 1_000,
-            capability_id: "chio.active-defense.system".to_owned(),
-            tool_server: "chio.kernel".to_owned(),
-            tool_name: body.kind().as_str().to_owned(),
-            action,
-            decision: None,
-            receipt_kind: ReceiptKind::TraceObservation,
-            boundary_class: BoundaryClass::DetectOnly,
-            observation_outcome: Some(ObservationOutcome::Observed),
-            tool_origin: ToolOrigin::ChioInternal,
-            redaction_mode: RedactionMode::Redacted,
-            actor_chain: Vec::new(),
-            content_hash: Hash::from_bytes(*body.body_digest()?.as_bytes()).to_hex(),
-            policy_hash: Hash::from_bytes(*response.policy.policy_hash.as_bytes()).to_hex(),
-            evidence: Vec::new(),
-            metadata: Some(serde_json::json!({
-                "active_defense_body": body,
-                "active_defense_evidence_id": evidence_id.as_str(),
-                "occurred_at_unix_ms": body.header().occurred_at_unix_ms,
-            })),
-            trust_level: TrustLevel::Verified,
-            tenant_id: Some(body.header().tenant_id.as_str().to_owned()),
-            kernel_key: key.public_key(),
-            bbs_projection_version: None,
-        },
-        &key,
-    )?;
-    assert!(receipt.verify_integrity_embedded_key()?);
-    Ok(receipt)
+    executor.sign(ChioReceiptBody {
+        id: String::new(),
+        timestamp: body.header().occurred_at_unix_ms / 1_000,
+        capability_id: "chio.active-defense.system".to_owned(),
+        tool_server: "chio.kernel".to_owned(),
+        tool_name: body.kind().as_str().to_owned(),
+        action,
+        decision: None,
+        receipt_kind: ReceiptKind::TraceObservation,
+        boundary_class: BoundaryClass::DetectOnly,
+        observation_outcome: Some(ObservationOutcome::Observed),
+        tool_origin: ToolOrigin::ChioInternal,
+        redaction_mode: RedactionMode::Redacted,
+        actor_chain: Vec::new(),
+        content_hash: Hash::from_bytes(*body.body_digest()?.as_bytes()).to_hex(),
+        policy_hash: Hash::from_bytes(*response.policy.policy_hash.as_bytes()).to_hex(),
+        evidence: Vec::new(),
+        metadata: Some(serde_json::json!({
+            "active_defense_body": body,
+            "active_defense_evidence_id": evidence_id.as_str(),
+            "occurred_at_unix_ms": body.header().occurred_at_unix_ms,
+        })),
+        trust_level: TrustLevel::Verified,
+        tenant_id: Some(body.header().tenant_id.as_str().to_owned()),
+        signer: executor.identity.subject().id(),
+        subject: None,
+    })
 }
 
 // Setup diagnostics only. Negative cases still call the production validator
@@ -506,6 +552,7 @@ fn assert_terminal_executor_original_predicates(
     operation: &crate::security_admission_operation::AdmissionOperation,
     anchor: &crate::kernel::active_response_operation_binding::ActiveResponseOperationAnchor,
     receipt: &ChioReceipt,
+    identity: &ActiveResponseExecutorAuthorityIdentity,
 ) -> TestResult {
     use crate::security_admission_operation::{
         AdmissionDispatchState, AdmissionOperationKind, AdmissionOperationState,
@@ -536,10 +583,7 @@ fn assert_terminal_executor_original_predicates(
         ),
         _ => return Err("original fixture requires response completion".into()),
     };
-    let identity = ActiveResponseExecutorAuthorityIdentity::new(
-        receipt.kernel_key.clone(),
-        anchor.executor_authority_generation,
-    )?;
+    let wire = serde_json::to_value(receipt)?;
     let evidence_id = body.evidence_id()?;
     let digest = body.body_digest()?;
     let expected_action = ToolCallAction::from_parameters(serde_json::json!({
@@ -589,9 +633,20 @@ fn assert_terminal_executor_original_predicates(
         operation.dispatch_state(),
         AdmissionDispatchState::EffectCompleted
     );
+    setup_check!("receipt signer id", receipt.signer, identity.subject().id());
+    setup_check!(
+        "system receipt subject absent",
+        receipt.subject.is_none(),
+        true
+    );
+    setup_check!(
+        "identity vs anchor generation",
+        identity.generation(),
+        anchor.executor_authority_generation
+    );
     setup_check!(
         "genuine signature",
-        receipt.verify_integrity_embedded_key()?,
+        receipt.verify_signature(identity.subject())?,
         true
     );
     setup_check!(
@@ -748,12 +803,12 @@ fn assert_terminal_executor_original_predicates(
     setup_check!("receipt evidence empty", receipt.evidence.len(), 0);
     setup_check!(
         "receipt BBS projection absent",
-        receipt.bbs_projection_version.is_none(),
+        wire.get("bbs_projection_version").is_none(),
         true
     );
     setup_check!(
         "receipt BBS signature absent",
-        receipt.bbs_signature.is_none(),
+        wire.get("bbs_signature").is_none(),
         true
     );
     setup_check!(
@@ -815,8 +870,14 @@ fn reject_terminal_executor_artifact_mismatch(
 ) -> TestResult {
     use crate::kernel::active_response_coordinator::validate_active_response_terminal_executor_receipt;
     use chio_core::receipt::security::ActiveDefenseReceiptBody;
-    let (operation, anchor, original) = terminal_executor_binding_fixture(35)?;
-    validate_active_response_terminal_executor_receipt(&operation, &anchor, &original)?;
+    let executor = TestExecutor::original()?;
+    let (operation, anchor, original) = terminal_binding_for(35, &executor)?;
+    validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &original,
+        &executor.identity,
+    )?;
     let before = (
         operation.clone(),
         canonical_json_bytes(&anchor)?,
@@ -851,9 +912,13 @@ fn reject_terminal_executor_artifact_mismatch(
     );
     // Revalidate the closed native shape and re-sign the exact changed body.
     // The expected refusal belongs to the operation/anchor equality boundary.
-    let alternate = sign_terminal_executor_binding_body(&body)?;
-    let refused =
-        validate_active_response_terminal_executor_receipt(&operation, &anchor, &alternate);
+    let alternate = sign_terminal_executor_binding_body(&body, &executor)?;
+    let refused = validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &alternate,
+        &executor.identity,
+    );
     assert!(
         matches!(&refused, Err(KernelError::Internal(reason))
         if reason == "active-response admission failed: active-response terminal executor receipt binding is inconsistent"),
@@ -867,25 +932,34 @@ fn reject_terminal_executor_artifact_mismatch(
         ),
         before
     );
-    validate_active_response_terminal_executor_receipt(&operation, &anchor, &original)?;
+    validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &original,
+        &executor.identity,
+    )?;
     Ok(())
 }
 
 #[test]
 fn terminal_executor_refuses_a_receipt_self_signed_by_an_unanchored_key() -> TestResult {
     use crate::kernel::active_response_coordinator::validate_active_response_terminal_executor_receipt;
-    let (operation, anchor, original) = terminal_executor_binding_fixture(35)?;
-    validate_active_response_terminal_executor_receipt(&operation, &anchor, &original)?;
-    let unanchored = Keypair::from_seed(&[95; 32]);
-    let resigned = ChioReceipt::sign(
-        ChioReceiptBody {
-            kernel_key: unanchored.public_key(),
-            ..original.body()
-        },
-        &unanchored,
+    let executor = TestExecutor::original()?;
+    let (operation, anchor, original) = terminal_binding_for(35, &executor)?;
+    validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &original,
+        &executor.identity,
     )?;
-    let refused =
-        validate_active_response_terminal_executor_receipt(&operation, &anchor, &resigned);
+    let unanchored = TestExecutor::enrolled(95, 1)?;
+    let resigned = unanchored.resign(&original)?;
+    let refused = validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &resigned,
+        &executor.identity,
+    );
     assert!(
         matches!(&refused, Err(KernelError::Internal(reason))
         if reason == "active-response admission failed: active-response terminal executor signer is not the anchored executor authority"),
@@ -903,8 +977,14 @@ fn terminal_executor_rejects_other_signed_artifact_fingerprint() -> TestResult {
 fn terminal_executor_rejects_signed_other_original_dispatch_id() -> TestResult {
     use crate::kernel::active_response_coordinator::validate_active_response_terminal_executor_receipt;
     use chio_core::receipt::security::ActiveDefenseReceiptBody;
-    let (operation, anchor, original) = terminal_executor_binding_fixture(35)?;
-    validate_active_response_terminal_executor_receipt(&operation, &anchor, &original)?;
+    let executor = TestExecutor::original()?;
+    let (operation, anchor, original) = terminal_binding_for(35, &executor)?;
+    validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &original,
+        &executor.identity,
+    )?;
     let before = (
         operation.clone(),
         canonical_json_bytes(&anchor)?,
@@ -950,9 +1030,13 @@ fn terminal_executor_rejects_signed_other_original_dispatch_id() -> TestResult {
         anchor.admission_artifact_fingerprint
     );
     binding.dispatch_id = other_id;
-    let alternate = sign_terminal_executor_binding_body(&body)?;
-    let refused =
-        validate_active_response_terminal_executor_receipt(&operation, &anchor, &alternate);
+    let alternate = sign_terminal_executor_binding_body(&body, &executor)?;
+    let refused = validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &alternate,
+        &executor.identity,
+    );
     assert!(
         matches!(&refused, Err(KernelError::Internal(reason))
         if reason == "active-response admission failed: active-response terminal executor receipt binding is inconsistent"),
@@ -966,15 +1050,96 @@ fn terminal_executor_rejects_signed_other_original_dispatch_id() -> TestResult {
         ),
         before
     );
-    validate_active_response_terminal_executor_receipt(&operation, &anchor, &original)?;
+    validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &original,
+        &executor.identity,
+    )?;
     Ok(())
 }
 
 #[test]
 fn terminal_executor_accepts_exact_signed_bound_anchor() -> TestResult {
-    let (operation, anchor, receipt) = terminal_executor_binding_fixture(35)?;
+    let executor = TestExecutor::original()?;
+    let (operation, anchor, receipt) = terminal_binding_for(35, &executor)?;
     crate::kernel::active_response_coordinator::validate_active_response_terminal_executor_receipt(
-        &operation, &anchor, &receipt,
+        &operation,
+        &anchor,
+        &receipt,
+        &executor.identity,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn terminal_executor_requires_the_enrolled_key_and_generation() -> TestResult {
+    use crate::kernel::active_response_coordinator::validate_active_response_terminal_executor_receipt;
+    let executor = TestExecutor::original()?;
+    let other = TestExecutor::enrolled(95, 1)?;
+    let next = TestExecutor::enrolled(TestExecutor::ORIGINAL_SEED, 2)?;
+    let (operation, anchor, receipt) = terminal_binding_for(35, &executor)?;
+    assert_ne!(other.identity.subject().id(), receipt.signer);
+    assert_eq!(other.identity.generation(), executor.identity.generation());
+    assert_eq!(next.identity.subject().id(), receipt.signer);
+    assert!(receipt.verify_signature(next.identity.subject())?);
+    assert_ne!(next.identity.generation(), executor.identity.generation());
+    for wrong in [&other.identity, &next.identity] {
+        let refused = validate_active_response_terminal_executor_receipt(
+            &operation, &anchor, &receipt, wrong,
+        );
+        assert!(
+            matches!(&refused, Err(KernelError::Internal(reason))
+            if reason == "active-response admission failed: active-response terminal executor signer is not the anchored executor authority"),
+            "{refused:?}"
+        );
+    }
+    validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &receipt,
+        &executor.identity,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn terminal_executor_requires_receipt_role_and_absent_system_subject() -> TestResult {
+    use crate::kernel::active_response_coordinator::validate_active_response_terminal_executor_receipt;
+    let executor = TestExecutor::original()?;
+    let same_key = Keypair::from_seed(&[TestExecutor::ORIGINAL_SEED; 32]);
+    assert_eq!(same_key.public_key(), *executor.identity.subject());
+    let wrong_role = RoleSigner::new(AuthorityRole::Dispatch, Arc::new(same_key));
+    let (operation, anchor, receipt) = terminal_binding_for(35, &executor)?;
+    let mut body = receipt.body();
+    body.id.clear();
+    assert!(matches!(
+        ChioReceipt::sign(body.clone(), &wrong_role),
+        Err(chio_core_types::Error::RoleRefusedSchema {
+            role: AuthorityRole::Dispatch
+        })
+    ));
+
+    // Even a correctly signed system completion must have no capability subject.
+    body.subject = Some(Keypair::from_seed(&[94; 32]).public_key().id());
+    let bound = executor.sign(body)?;
+    assert_eq!(bound.metadata, receipt.metadata);
+    let refused = validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &bound,
+        &executor.identity,
+    );
+    assert!(
+        matches!(&refused, Err(KernelError::Internal(reason))
+        if reason == "active-response admission failed: active-response terminal executor receipt binding is inconsistent"),
+        "{refused:?}"
+    );
+    validate_active_response_terminal_executor_receipt(
+        &operation,
+        &anchor,
+        &receipt,
+        &executor.identity,
     )?;
     Ok(())
 }

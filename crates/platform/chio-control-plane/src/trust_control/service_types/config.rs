@@ -1,4 +1,5 @@
 use super::*;
+use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource, TrustedKernelKeys};
 
 #[derive(Clone)]
 pub struct TrustFiscalRuntimeConfig {
@@ -72,6 +73,15 @@ pub struct TrustServiceConfig {
     /// Caller credentials, the internal listener and the pinned cluster
     /// peers. Every route authenticates against this and nothing else.
     pub access: Arc<crate::trust_control::caller_credentials::TrustAccess>,
+    /// Read-only operator enrollment for receipt admission and replication.
+    /// The routes are mounted even without a local receipt database.
+    pub receipt_trust: ReceiptTrustSource,
+    /// Independently enrolled Capability custody for this service instance.
+    /// A metadata-only authority or a seed path cannot authorize issuance.
+    pub capability_issuance: Option<Arc<crate::issuance::CapabilityIssuanceSource>>,
+    /// External enrollment for this exact authority database. Observers retain
+    /// the same verification and clock policy without an issuance source.
+    pub sqlite_authority: Option<Arc<crate::issuance::SqliteAuthorityHost>>,
     pub receipt_db_path: Option<PathBuf>,
     /// Maximum private receipt query snapshot database bytes (at least 1 MiB).
     pub receipt_query_snapshot_quota_bytes: u64,
@@ -128,6 +138,109 @@ pub struct TrustServiceConfig {
 const MIN_RECEIPT_QUERY_SNAPSHOT_QUOTA_BYTES: u64 = 1024 * 1024;
 
 impl TrustServiceConfig {
+    /// Isolated configuration tests have no issuing kernel. Supply only a
+    /// fixed, separately enrolled Receipt key. Tests of live signed history
+    /// must use the pins of their own provisioned producer instead.
+    #[cfg(test)]
+    pub(crate) fn test_receipt_trust() -> ReceiptTrustSource {
+        use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+        use chio_test_support::prelude::*;
+
+        let key = chio_core::crypto::Keypair::from_seed(&[71; 32]).public_key();
+        let pins =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())]).test_unwrap();
+        ReceiptTrustSource::fixed(TrustedKernelKeys::new([key], &pins).test_unwrap())
+    }
+
+    /// SQLite observers and issuers both use the enrolled host's clock fence.
+    pub(crate) fn authority_clock(&self) -> Arc<dyn chio_security_types::clock::Clock> {
+        if let Some(host) = &self.sqlite_authority {
+            return host.clock();
+        }
+        match self.capability_issuance.as_ref() {
+            Some(source) => source.clock(),
+            None => Arc::new(chio_security_types::clock::SystemClock),
+        }
+    }
+
+    /// Check the operator's settings without opening the database or acquiring
+    /// a signer. Path equality here deliberately preserves every OS string byte.
+    fn validate_sqlite_settings(
+        &self,
+        host_path: &Path,
+        host_policy: chio_kernel::authority::replication::AuthorityEnvelopeClockPolicy,
+        is_issuer: bool,
+    ) -> Result<(), CliError> {
+        if self.authority_db_path.as_deref().map(Path::as_os_str) != Some(host_path.as_os_str())
+            || self.authority_replication_clock_policy()? != host_policy
+        {
+            return Err(CliError::cli_other_error(
+                "SQLite authority host must match --authority-db and the replication clock policy",
+            ));
+        }
+        if self.authority_seed_path.is_some()
+            || self.authority_keyring_config_path.is_some()
+            || self.authority_keyring_receipt_anchor_root.is_some()
+        {
+            return Err(CliError::cli_other_error(
+                "SQLite authority cannot share seed or keyring custody",
+            ));
+        }
+        if is_issuer != self.capability_issuance.is_some() {
+            return Err(CliError::cli_other_error(
+                "SQLite authority issuance must be configured exclusively for an issuing host",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_sqlite_authority(&self) -> Result<(), CliError> {
+        let Some(host) = &self.sqlite_authority else {
+            if self.authority_db_path.is_some()
+                || self
+                    .capability_issuance
+                    .as_ref()
+                    .is_some_and(|source| source.sqlite_host().is_some())
+            {
+                return Err(CliError::cli_other_error(
+                    "SQLite authority requires an independently enrolled host",
+                ));
+            }
+            return Ok(());
+        };
+        self.validate_sqlite_settings(host.path(), host.policy(), host.is_issuer())?;
+        if let Some(source) = &self.capability_issuance {
+            // An operation may rebind admission while retaining the original
+            // host. Matching database names or clock readings cannot prove it.
+            if !source
+                .sqlite_host()
+                .is_some_and(|original| host.same_host(original))
+                || !Arc::ptr_eq(&host.clock(), &source.clock())
+            {
+                return Err(CliError::cli_other_error(
+                    "SQLite authority issuance requires the same enrolled host and clock",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate the SQLite binding even for callers outside startup.
+    pub(crate) fn sqlite_authority_for(
+        &self,
+        path: &Path,
+    ) -> Result<&Arc<crate::issuance::SqliteAuthorityHost>, CliError> {
+        self.validate_sqlite_authority()?;
+        self.sqlite_authority
+            .as_ref()
+            .filter(|host| host.path().as_os_str() == path.as_os_str())
+            .ok_or_else(|| {
+                CliError::cli_other_error(
+                    "requested database has no matching SQLite authority host",
+                )
+            })
+    }
+
     /// Node ids of the pinned cluster peers, in order.
     #[must_use]
     pub fn peer_urls(&self) -> Vec<String> {
@@ -156,17 +269,53 @@ impl TrustServiceConfig {
     /// Operator startup validation. A keyring takes custody of the authority
     /// seed it is started with; startup then clears the seed from the serving
     /// configuration, so only this check requires it.
-    pub(crate) fn validate_bootstrap(&self) -> Result<(), CliError> {
+    pub(crate) fn validate_bootstrap(&self) -> Result<Arc<TrustedKernelKeys>, CliError> {
+        let selected = self
+            .receipt_trust
+            .snapshot()
+            .map_err(Self::receipt_trust_error)?;
         if self.authority_keyring_config_path.is_some() && self.authority_seed_path.is_none() {
             return Err(CliError::cli_other_error(
                 "authority keyring configuration requires --authority-seed-file".to_string(),
             ));
         }
-        self.validate()
+        self.validate_serving(&selected)?;
+        Ok(selected)
     }
 
     /// Serving invariants, which also hold once a keyring owns the seed.
     pub fn validate(&self) -> Result<(), CliError> {
+        let selected = self
+            .receipt_trust
+            .snapshot()
+            .map_err(Self::receipt_trust_error)?;
+        self.validate_serving(&selected)
+    }
+
+    pub(crate) fn receipt_trust_error(source: ReceiptTrustError) -> CliError {
+        let message = match &source {
+            ReceiptTrustError::TrustedKernelSetEmpty => {
+                "EmptyTrustSet: trust-control requires at least one explicitly enrolled Receipt key"
+            }
+            _ => "trust-control Receipt key enrollment is invalid or changed during startup",
+        };
+        CliError::with_public_source(
+            &chio_errors::_generated::error_codes::CLI_OTHER,
+            message,
+            source,
+        )
+    }
+
+    pub(crate) fn require_current_receipt_trust(
+        &self,
+        selected: &Arc<TrustedKernelKeys>,
+    ) -> Result<(), CliError> {
+        self.receipt_trust
+            .require_current(selected)
+            .map_err(Self::receipt_trust_error)
+    }
+
+    fn validate_serving(&self, selected: &Arc<TrustedKernelKeys>) -> Result<(), CliError> {
         self.transport
             .validate(self.listen)
             .map_err(std::io::Error::other)?;
@@ -306,7 +455,8 @@ impl TrustServiceConfig {
             }
         }
         crate::validate_distinct_database_paths(&database_paths)?;
-        Ok(())
+        self.validate_sqlite_authority()?;
+        self.require_current_receipt_trust(selected)
     }
 }
 
@@ -344,6 +494,9 @@ mod service_config_tests {
             transport: Default::default(),
             listen,
             access: crate::trust_control::caller_credentials::tests::test_access("token"),
+            receipt_trust: TrustServiceConfig::test_receipt_trust(),
+            capability_issuance: None,
+            sqlite_authority: None,
             receipt_db_path: None,
             receipt_query_snapshot_quota_bytes: 2_147_483_648,
             revocation_db_path: None,
@@ -377,6 +530,88 @@ mod service_config_tests {
             memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
             finding_market: None,
         }
+    }
+
+    #[test]
+    fn sqlite_database_path_alone_cannot_authorize_any_read() {
+        let mut config = base_config();
+        let path = Path::new("authority.sqlite3");
+        config.validate_sqlite_authority().test_unwrap();
+        assert!(config.sqlite_authority_for(path).is_err());
+
+        config.authority_db_path = Some(path.to_owned());
+        let error = config.validate().test_unwrap_err();
+        assert!(error.to_string().contains("independently enrolled host"));
+        assert!(config.validate_bootstrap().is_err());
+        assert!(config.sqlite_authority_for(path).is_err());
+    }
+
+    #[test]
+    fn sqlite_host_settings_bind_exact_path_policy_and_issuance_mode() {
+        let mut config = base_config();
+        let path = Path::new("state/authority.sqlite3");
+        let policy = config.authority_replication_clock_policy().test_unwrap();
+        assert!(config
+            .validate_sqlite_settings(path, policy, false)
+            .is_err());
+
+        config.authority_db_path = Some(path.to_owned());
+        config
+            .validate_sqlite_settings(path, policy, false)
+            .test_unwrap();
+        let alias = Path::new("state/./authority.sqlite3");
+        assert_eq!(path, alias);
+        assert!(config
+            .validate_sqlite_settings(alias, policy, false)
+            .is_err());
+        assert!(config.validate_sqlite_settings(path, policy, true).is_err());
+
+        config.authority_replication_max_future_skew_seconds = 1;
+        assert!(config
+            .validate_sqlite_settings(path, policy, false)
+            .is_err());
+    }
+
+    #[test]
+    fn sqlite_host_settings_refuse_each_foreign_custody_field() {
+        let mut config = base_config();
+        let path = Path::new("authority.sqlite3");
+        config.authority_db_path = Some(path.to_owned());
+        let policy = config.authority_replication_clock_policy().test_unwrap();
+        config.authority_seed_path = Some("authority.seed".into());
+        assert!(config
+            .validate_sqlite_settings(path, policy, false)
+            .is_err());
+
+        config.authority_seed_path = None;
+        config.authority_keyring_config_path = Some("keyring.yml".into());
+        assert!(config
+            .validate_sqlite_settings(path, policy, false)
+            .is_err());
+
+        config.authority_keyring_config_path = None;
+        config.authority_keyring_receipt_anchor_root = Some("anchors".into());
+        assert!(config
+            .validate_sqlite_settings(path, policy, false)
+            .is_err());
+    }
+
+    #[test]
+    fn sqlite_host_checks_preserve_existing_custody_and_path_errors() {
+        let mut config = base_config();
+        config.authority_db_path = Some("authority.sqlite3".into());
+        config.authority_seed_path = Some("authority.seed".into());
+        let error = config.validate().test_unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("use either --authority-seed-file or --authority-db"));
+
+        config.authority_seed_path = None;
+        config.receipt_db_path = config.authority_db_path.clone();
+        let error = config.validate().test_unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("receipt database must not alias capability authority database"));
     }
 
     #[test]
@@ -433,6 +668,45 @@ mod service_config_tests {
         assert!(error
             .to_string()
             .contains("fiscal runtime requires the joint authority database"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn seed_custody_refusal_never_exposes_the_path() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let directory = chio_test_support::private_tempdir()?;
+        let path = directory.path().join("operator-private.seed");
+        let mut config = base_config();
+        config.authority_seed_path = Some(path.clone());
+        for existing in [false, true] {
+            if existing {
+                std::fs::OpenOptions::new()
+                    .mode(0o600)
+                    .create_new(true)
+                    .write(true)
+                    .open(&path)?;
+            }
+            let result = crate::trust_control::report_validation::load_authority_status(&config);
+            let Err(response) = result else {
+                return Err("absent or malformed custody produced a status".into());
+            };
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::SERVICE_UNAVAILABLE
+            );
+            let bytes = axum::body::to_bytes(response.into_body(), 512).await?;
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&bytes)?,
+                serde_json::json!({"error": "Capability authority custody is unavailable"})
+            );
+            assert_eq!(path.try_exists()?, existing);
+            if existing {
+                assert_eq!(std::fs::metadata(&path)?.len(), 0);
+            }
+        }
+        Ok(())
     }
 
     #[test]

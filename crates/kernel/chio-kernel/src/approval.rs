@@ -5,6 +5,8 @@
 //! surface after a human responds. The design follows
 //! `docs/protocols/HUMAN-IN-THE-LOOP-PROTOCOL.md`.
 
+#[cfg(test)]
+mod classified_cancellation_tests;
 mod collector;
 mod tool_context;
 
@@ -158,14 +160,22 @@ impl ApprovalToken {
         }
     }
 
-    /// Verify the token's cryptographic signature and binding against
-    /// the original approval request. Returns `Err(KernelError::ApprovalRejected)`
-    /// when any check fails.
+    /// Verify a standalone decision against the original pending request.
+    /// The caller supplies trusted Unix time and a request whose approver
+    /// roster and subject key were pinned independently of the decision.
+    /// Returns `KernelError::ApprovalRejected` when any check fails.
     pub fn verify_against(
         &self,
         request: &ApprovalRequest,
         now: u64,
     ) -> Result<GovernedApprovalDecision, KernelError> {
+        use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver};
+
+        if now < request.created_at {
+            return Err(KernelError::ApprovalRejected(
+                "decision precedes approval request".into(),
+            ));
+        }
         if now >= request.expires_at || self.governed_token.expires_at > request.expires_at {
             return Err(KernelError::ApprovalRejected(
                 "approval request expired or token exceeds its deadline".into(),
@@ -184,7 +194,12 @@ impl ApprovalToken {
                 "approval token bound to a different parameter set".into(),
             ));
         }
-        if self.governed_token.approver != self.approver {
+        if self.governed_token.threshold_proposal_hash.is_some() {
+            return Err(KernelError::ApprovalRejected(
+                "threshold vote cannot satisfy a standalone approval request".into(),
+            ));
+        }
+        if self.governed_token.approver != self.approver.id() {
             return Err(KernelError::ApprovalRejected(
                 "approval token approver mismatch".into(),
             ));
@@ -194,24 +209,26 @@ impl ApprovalToken {
                 "approval request does not declare any trusted approvers".into(),
             ));
         }
-        if !request.trusted_approvers.contains(&self.approver) {
+        let roster = request.trusted_approvers.iter().cloned();
+        let pins = roster.map(|key| (AuthorityRole::Subject, key));
+        let approvers = DisjointRoleKeys::from_pins(pins).map_err(|_| {
+            KernelError::ApprovalRejected("duplicate key in trusted approver roster".into())
+        })?;
+        let pinned_approver = approvers
+            .resolve(AuthorityRole::Subject, &self.governed_token.approver)
+            .filter(|key| key == &self.approver)
+            .ok_or_else(|| {
+                KernelError::ApprovalRejected(
+                    "approval token approver is not trusted for this request".into(),
+                )
+            })?;
+        let expected_subject = request.subject_public_key.as_ref().ok_or_else(|| {
+            KernelError::ApprovalRejected("approval request is missing a subject binding".into())
+        })?;
+        if self.governed_token.subject != expected_subject.id() {
             return Err(KernelError::ApprovalRejected(
-                "approval token approver is not trusted for this request".into(),
+                "approval token subject does not match the request subject".into(),
             ));
-        }
-        match request.subject_public_key.as_ref() {
-            Some(expected_subject) if &self.governed_token.subject != expected_subject => {
-                return Err(KernelError::ApprovalRejected(
-                    "approval token subject does not match the request subject".into(),
-                ));
-            }
-            Some(_) => {}
-            None if self.governed_token.subject.to_hex() != request.subject_id => {
-                return Err(KernelError::ApprovalRejected(
-                    "approval request is missing a subject binding".into(),
-                ));
-            }
-            None => {}
         }
 
         // Lifetime cap: a token whose lifetime exceeds MAX_APPROVAL_TTL_SECS
@@ -244,7 +261,7 @@ impl ApprovalToken {
 
         let ok = self
             .governed_token
-            .verify_integrity_embedded_key()
+            .verify_signature_at(&pinned_approver.id(), now, &approvers)
             .map_err(|e| {
                 KernelError::ApprovalRejected(format!(
                     "approval token signature verification failed: {e}"
@@ -394,6 +411,55 @@ pub struct ApprovalReservation {
     operation_id: String,
     approval_set: ApprovalSetReservationInput,
     state: ReplayReservationState,
+}
+
+/// Only the transaction that inserted the complete reservation may return
+/// `Created`. An identical retry is `Existing`, including terminal tombstones.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub enum ApprovalReservationCreateOutcome {
+    Created(ApprovalReservation),
+    Existing(ApprovalReservation),
+}
+
+impl ApprovalReservationCreateOutcome {
+    /// Discard creation ownership only for idempotent reconciliation.
+    #[must_use]
+    pub fn into_reservation(self) -> ApprovalReservation {
+        match self {
+            Self::Created(row) | Self::Existing(row) => row,
+        }
+    }
+}
+
+/// `Applied` proves this call committed the exact reserved set. A previous
+/// commit is useful for reconciliation but cannot authorize fresh execution.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub enum ApprovalReservationCommitOutcome {
+    Applied(ApprovalReservation),
+    Existing(ApprovalReservation),
+}
+
+impl ApprovalReservationCommitOutcome {
+    /// Discard transition ownership only for idempotent reconciliation.
+    #[must_use]
+    pub fn into_reservation(self) -> ApprovalReservation {
+        match self {
+            Self::Applied(row) | Self::Existing(row) => row,
+        }
+    }
+}
+
+/// Only the transaction that changed the exact reservation from `Reserved`
+/// to `Cancelled` may return `Applied`. An identical cancelled tombstone
+/// proves the earlier decision for reconciliation only. It confers no
+/// ownership of a fresh cancellation or pre-dispatch denial.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub enum ApprovalReservationCancelOutcome {
+    Applied(ApprovalReservation),
+    Existing(ApprovalReservation),
 }
 
 impl ApprovalReservation {
@@ -593,25 +659,60 @@ pub trait ApprovalStore: Send + Sync {
 
     /// Fetch the resolution record for a previously resolved approval.
     fn get_resolution(&self, id: &str) -> Result<Option<ResolvedApproval>, ApprovalStoreError>;
+
+    /// Whether reserve and commit classify their own writes atomically.
+    /// A durability profile alone does not establish these semantics.
+    fn supports_classified_approval_reservations(&self) -> bool {
+        false
+    }
+
+    /// Whether exact cancellation is classified atomically against commit.
+    /// Neither durability nor classified reserve/commit implies this guarantee.
+    fn supports_classified_approval_cancellation(&self) -> bool {
+        false
+    }
+
     /// Atomically bind a normalized approval-token digest set to an operation.
-    /// The default fails closed so operation-owned callers never fall back to
-    /// the pending-request resolution ledger.
+    /// A failed or uncertain write never establishes creation ownership.
     fn reserve_approval_set(
         &self,
         _operation_id: &str,
         _approval_set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
         Err(ApprovalStoreError::Backend(
             "operation-owned approval reservations are unavailable".to_string(),
         ))
     }
 
+    /// Match the operation, digest, ordered members and deadline in the same
+    /// transaction as the state change, including on an idempotent retry.
     fn commit_approval_reservation(
         &self,
         _operation_id: &str,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
+        _approval_set: &ApprovalSetReservationInput,
+    ) -> Result<ApprovalReservationCommitOutcome, ApprovalStoreError> {
         Err(ApprovalStoreError::Backend(
             "operation-owned approval reservations are unavailable".to_string(),
+        ))
+    }
+
+    /// Match the operation ID, set hash, ordered token IDs and digests, and
+    /// proposal deadline in the same transaction as cancellation, including
+    /// on retry. Serialize against commit so at most one transition can win.
+    /// Return `Applied` only after durably changing `Reserved` to `Cancelled`,
+    /// and `Existing` only for an already exact `Cancelled` tombstone. Neither
+    /// commit nor a new reservation may revive the cancelled operation.
+    ///
+    /// Missing, committed, malformed or mismatched rows and uncertain writes
+    /// are errors. Never create a reservation, infer ownership from readback,
+    /// or delegate to cancellation by operation ID alone.
+    fn cancel_exact_approval_reservation(
+        &self,
+        _operation_id: &str,
+        _approval_set: &ApprovalSetReservationInput,
+    ) -> Result<ApprovalReservationCancelOutcome, ApprovalStoreError> {
+        Err(ApprovalStoreError::Backend(
+            "classified approval cancellation is unavailable".to_string(),
         ))
     }
 
@@ -885,7 +986,7 @@ impl ApprovalStore for InMemoryApprovalStore {
                 approval_id: id.to_string(),
                 outcome: decision.outcome.clone(),
                 resolved_at: decision.received_at,
-                approver_hex: decision.approver.to_hex(),
+                approver_hex: decision.approver.id().to_hex(),
                 token_id: decision.token.id.clone(),
                 request: pending.clone(),
                 token: decision.token.clone(),
@@ -940,17 +1041,21 @@ impl ApprovalStore for InMemoryApprovalStore {
 mod tests {
     use super::*;
     use chio_core::capability::governance::{GovernedApprovalDecision, GovernedApprovalTokenBody};
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+    use std::sync::Arc;
 
-    fn make_request(approval_id: &str, parameter_hash: &str) -> ApprovalRequest {
-        let subject = Keypair::generate();
-        let approver = Keypair::generate();
+    fn make_request(
+        approval_id: &str,
+        parameter_hash: &str,
+        approver: PublicKey,
+        subject: PublicKey,
+    ) -> ApprovalRequest {
         ApprovalRequest {
             approval_id: approval_id.to_string(),
             policy_id: "policy-1".into(),
             subject_id: "agent-1".into(),
             capability_id: "cap-1".into(),
-            subject_public_key: Some(subject.public_key()),
+            subject_public_key: Some(subject),
             tool_server: "srv".into(),
             tool_name: "invoke".into(),
             action: "invoke".into(),
@@ -960,9 +1065,13 @@ mod tests {
             created_at: 0,
             summary: String::new(),
             governed_intent: None,
-            trusted_approvers: vec![approver.public_key()],
+            trusted_approvers: vec![approver],
             triggered_by: vec![],
         }
+    }
+
+    fn approval_signer(key: &Keypair) -> RoleSigner {
+        RoleSigner::new(AuthorityRole::Subject, Arc::new(key.clone()))
     }
 
     fn make_token(
@@ -974,8 +1083,8 @@ mod tests {
     ) -> GovernedApprovalToken {
         let body = GovernedApprovalTokenBody {
             id: format!("tok-{approval_id}"),
-            approver: approver.public_key(),
-            subject: subject.public_key(),
+            approver: approver.public_key().id(),
+            subject: subject.public_key().id(),
             governed_intent_hash: parameter_hash.to_string(),
             request_id: approval_id.to_string(),
             threshold_proposal_hash: None,
@@ -983,7 +1092,7 @@ mod tests {
             expires_at: 100,
             decision,
         };
-        GovernedApprovalToken::sign(body, approver).unwrap()
+        GovernedApprovalToken::sign(body, &approval_signer(approver)).unwrap()
     }
 
     #[test]
@@ -991,9 +1100,7 @@ mod tests {
         let store = InMemoryApprovalStore::new();
         let approver = Keypair::generate();
         let subject = Keypair::generate();
-        let mut req = make_request("a-1", "h-1");
-        req.subject_public_key = Some(subject.public_key());
-        req.trusted_approvers = vec![approver.public_key()];
+        let req = make_request("a-1", "h-1", approver.public_key(), subject.public_key());
         store.store_pending(&req).unwrap();
 
         let token = make_token(
@@ -1022,9 +1129,7 @@ mod tests {
         let store = InMemoryApprovalStore::new();
         let approver = Keypair::generate();
         let subject = Keypair::generate();
-        let mut req = make_request("a-2", "h-2");
-        req.subject_public_key = Some(subject.public_key());
-        req.trusted_approvers = vec![approver.public_key()];
+        let req = make_request("a-2", "h-2", approver.public_key(), subject.public_key());
         store.store_pending(&req).unwrap();
 
         let token = make_token(
@@ -1058,9 +1163,7 @@ mod tests {
         let store = InMemoryApprovalStore::new();
         let approver = Keypair::generate();
         let subject = Keypair::generate();
-        let mut req = make_request("a-2b", "h-2b");
-        req.subject_public_key = Some(subject.public_key());
-        req.trusted_approvers = vec![approver.public_key()];
+        let req = make_request("a-2b", "h-2b", approver.public_key(), subject.public_key());
         store.store_pending(&req).unwrap();
 
         let token = make_token(
@@ -1093,6 +1196,12 @@ mod tests {
     fn verify_against_rejects_wrong_request_id() {
         let approver = Keypair::generate();
         let subject = Keypair::generate();
+        let req = make_request(
+            "a-other",
+            "h-X",
+            approver.public_key(),
+            subject.public_key(),
+        );
         let token = make_token(
             &approver,
             &subject,
@@ -1100,15 +1209,23 @@ mod tests {
             "h-X",
             GovernedApprovalDecision::Approved,
         );
-        let req = make_request("a-other", "h-X");
-        let approval_token = ApprovalToken {
+        let mut approval_token = ApprovalToken {
             approval_id: "a-X".into(),
             governed_token: token,
             approver: approver.public_key(),
         };
+        assert!(matches!(
+            approval_token.verify_against(&req, 50),
+            Err(KernelError::ApprovalRejected(reason))
+                if reason == "approval token bound to a different request"
+        ));
+        // Correcting just the envelope cannot change the signed request ID.
+        approval_token.approval_id.clone_from(&req.approval_id);
         let err = approval_token.verify_against(&req, 50).unwrap_err();
         match err {
-            KernelError::ApprovalRejected(_) => {}
+            KernelError::ApprovalRejected(reason) => {
+                assert_eq!(reason, "approval token bound to a different request");
+            }
             other => panic!("expected ApprovalRejected, got {other:?}"),
         }
     }
@@ -1118,6 +1235,12 @@ mod tests {
         let trusted_approver = Keypair::generate();
         let rogue_approver = Keypair::generate();
         let subject = Keypair::generate();
+        let req = make_request(
+            "a-1",
+            "h-1",
+            trusted_approver.public_key(),
+            subject.public_key(),
+        );
         let token = make_token(
             &rogue_approver,
             &subject,
@@ -1125,24 +1248,6 @@ mod tests {
             "h-1",
             GovernedApprovalDecision::Approved,
         );
-        let req = ApprovalRequest {
-            approval_id: "a-1".into(),
-            policy_id: "policy-1".into(),
-            subject_id: "agent-1".into(),
-            capability_id: "cap-1".into(),
-            subject_public_key: Some(subject.public_key()),
-            tool_server: "srv".into(),
-            tool_name: "invoke".into(),
-            action: "invoke".into(),
-            parameter_hash: "h-1".into(),
-            expires_at: 1_000_000,
-            callback_hint: None,
-            created_at: 0,
-            summary: String::new(),
-            governed_intent: None,
-            trusted_approvers: vec![trusted_approver.public_key()],
-            triggered_by: vec![],
-        };
         let approval_token = ApprovalToken {
             approval_id: "a-1".into(),
             governed_token: token,
@@ -1162,6 +1267,12 @@ mod tests {
         let approver = Keypair::generate();
         let expected_subject = Keypair::generate();
         let rogue_subject = Keypair::generate();
+        let req = make_request(
+            "a-1",
+            "h-1",
+            approver.public_key(),
+            expected_subject.public_key(),
+        );
         let token = make_token(
             &approver,
             &rogue_subject,
@@ -1169,24 +1280,6 @@ mod tests {
             "h-1",
             GovernedApprovalDecision::Approved,
         );
-        let req = ApprovalRequest {
-            approval_id: "a-1".into(),
-            policy_id: "policy-1".into(),
-            subject_id: "agent-1".into(),
-            capability_id: "cap-1".into(),
-            subject_public_key: Some(expected_subject.public_key()),
-            tool_server: "srv".into(),
-            tool_name: "invoke".into(),
-            action: "invoke".into(),
-            parameter_hash: "h-1".into(),
-            expires_at: 1_000_000,
-            callback_hint: None,
-            created_at: 0,
-            summary: String::new(),
-            governed_intent: None,
-            trusted_approvers: vec![approver.public_key()],
-            triggered_by: vec![],
-        };
         let approval_token = ApprovalToken {
             approval_id: "a-1".into(),
             governed_token: token,
@@ -1209,9 +1302,15 @@ mod tests {
             approval_id: "a-decode".into(),
             outcome: ApprovalOutcome::Approved,
             resolved_at: 50,
-            approver_hex: approver.public_key().to_hex(),
+            approver_hex: approver.public_key().id().to_hex(),
+
             token_id: "tok-a-decode".into(),
-            request: make_request("a-decode", "h-decode"),
+            request: make_request(
+                "a-decode",
+                "h-decode",
+                approver.public_key(),
+                subject.public_key(),
+            ),
             token: make_token(
                 &approver,
                 &subject,
@@ -1221,11 +1320,278 @@ mod tests {
             ),
         };
         let encoded = serde_json::to_value(&resolution).unwrap();
+        let decoded: ResolvedApproval = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(decoded.request, resolution.request);
+        assert_eq!(decoded.token, resolution.token);
         for field in ["request", "token"] {
             let mut missing = encoded.clone();
             missing.as_object_mut().unwrap().remove(field);
             let error = serde_json::from_value::<ResolvedApproval>(missing).unwrap_err();
             assert_eq!(error.to_string(), format!("missing field `{field}`"));
         }
+    }
+
+    #[test]
+    fn standalone_approval_requires_the_pinned_subject_and_unique_approver() {
+        let approver = Keypair::generate();
+        let subject = Keypair::generate();
+        let alternate = Keypair::generate();
+        let hash = sha256_hex(b"standalone intent");
+        let mut request = make_request("bound", &hash, approver.public_key(), subject.public_key());
+        request.trusted_approvers.insert(0, alternate.public_key());
+        let token = ApprovalToken {
+            approval_id: request.approval_id.clone(),
+            governed_token: make_token(
+                &approver,
+                &subject,
+                "bound",
+                &hash,
+                GovernedApprovalDecision::Approved,
+            ),
+            approver: approver.public_key(),
+        };
+        for now in [10, 99] {
+            assert_eq!(
+                token.verify_against(&request, now).unwrap(),
+                GovernedApprovalDecision::Approved
+            );
+        }
+        let rejected = |pending: &ApprovalRequest, now, expected: &str| {
+            assert!(
+                matches!(
+                    token.verify_against(pending, now),
+                    Err(KernelError::ApprovalRejected(reason)) if reason == expected
+                ),
+                "{expected}"
+            );
+        };
+        rejected(&request, 9, "approval token not yet valid");
+        rejected(&request, 100, "approval token has expired");
+        let mut early = request.clone();
+        early.created_at = 51;
+        rejected(&early, 50, "decision precedes approval request");
+        let mut short = request.clone();
+        short.expires_at = 99;
+        rejected(
+            &short,
+            50,
+            "approval request expired or token exceeds its deadline",
+        );
+        let mut changed = request.clone();
+        changed.parameter_hash = sha256_hex(b"another intent");
+        rejected(
+            &changed,
+            50,
+            "approval token bound to a different parameter set",
+        );
+        let mut missing = request.clone();
+        missing.subject_public_key = None;
+        missing.subject_id = subject.public_key().id().to_hex();
+        rejected(
+            &missing,
+            50,
+            "approval request is missing a subject binding",
+        );
+        let mut duplicate = request.clone();
+        duplicate.trusted_approvers.push(approver.public_key());
+        rejected(&duplicate, 50, "duplicate key in trusted approver roster");
+        let mut no_roster = request;
+        no_roster.trusted_approvers.clear();
+        rejected(
+            &no_roster,
+            50,
+            "approval request does not declare any trusted approvers",
+        );
+    }
+
+    #[test]
+    fn standalone_approval_signing_refuses_a_wrong_role_or_signer() {
+        let approver = Keypair::generate();
+        let subject = Keypair::generate();
+        let token = make_token(
+            &approver,
+            &subject,
+            "role",
+            &sha256_hex(b"role-bound intent"),
+            GovernedApprovalDecision::Approved,
+        );
+        let receipt = Keypair::generate();
+        let mut body = token.body();
+        body.approver = receipt.public_key().id();
+        let wrong_role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt));
+        assert!(matches!(
+            GovernedApprovalToken::sign(body.clone(), &wrong_role),
+            Err(chio_core_types::Error::RoleRefusedSchema {
+                role: AuthorityRole::Receipt
+            })
+        ));
+        assert!(matches!(
+            GovernedApprovalToken::sign(body, &approval_signer(&approver)),
+            Err(chio_core_types::Error::SignerKeyMismatch)
+        ));
+    }
+
+    fn assert_refused_before_resolution(
+        store: &InMemoryApprovalStore,
+        request: &ApprovalRequest,
+        decision: &ApprovalDecision,
+        expected: &str,
+    ) {
+        assert!(
+            matches!(
+                resume_with_decision(store, decision, decision.received_at),
+                Err(KernelError::ApprovalRejected(reason)) if reason == expected
+            ),
+            "{expected}"
+        );
+        assert!(matches!(
+            store.resolve(&request.approval_id, decision),
+            Err(ApprovalStoreError::Invalid(_))
+        ));
+        assert_eq!(
+            store.get_pending(&request.approval_id).unwrap().as_ref(),
+            Some(request)
+        );
+        assert!(store
+            .get_resolution(&request.approval_id)
+            .unwrap()
+            .is_none());
+        assert!(!store
+            .is_consumed(&decision.token.id, &request.parameter_hash)
+            .unwrap());
+        assert_eq!(
+            store
+                .count_approved(&request.subject_id, &request.policy_id)
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn standalone_resume_rejects_crossed_keys_and_a_signed_threshold_vote_before_consumption() {
+        let approver = Keypair::generate();
+        let alternate = Keypair::generate();
+        let subject = Keypair::generate();
+        let hash = sha256_hex(b"pending intent");
+        let mut request = make_request(
+            "pending",
+            &hash,
+            approver.public_key(),
+            subject.public_key(),
+        );
+        request.trusted_approvers.push(alternate.public_key());
+        let store = InMemoryApprovalStore::new();
+        store.store_pending(&request).unwrap();
+        let sign = |key| {
+            make_token(
+                key,
+                &subject,
+                "pending",
+                &hash,
+                GovernedApprovalDecision::Approved,
+            )
+        };
+        let decision = ApprovalDecision {
+            approval_id: request.approval_id.clone(),
+            outcome: ApprovalOutcome::Approved,
+            reason: None,
+            approver: approver.public_key(),
+            token: sign(&approver),
+            received_at: 50,
+        };
+        let mut crossed = decision.clone();
+        crossed.approver = alternate.public_key();
+        assert_refused_before_resolution(
+            &store,
+            &request,
+            &crossed,
+            "approval token approver mismatch",
+        );
+        let mut crossed_signature = decision.clone();
+        crossed_signature.token.signature = sign(&alternate).signature;
+        assert_refused_before_resolution(
+            &store,
+            &request,
+            &crossed_signature,
+            "approval token signature did not verify",
+        );
+
+        let mut vote = decision.clone();
+        let mut body = vote.token.body();
+        body.threshold_proposal_hash = Some(sha256_hex(b"separate threshold proposal"));
+        vote.token = GovernedApprovalToken::sign(body, &approval_signer(&approver)).unwrap();
+        let pins =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Subject, approver.public_key())]).unwrap();
+        assert!(vote
+            .token
+            .verify_signature_at(&approver.public_key().id(), vote.received_at, &pins)
+            .unwrap());
+        assert_refused_before_resolution(
+            &store,
+            &request,
+            &vote,
+            "threshold vote cannot satisfy a standalone approval request",
+        );
+        assert_eq!(
+            resume_with_decision(&store, &decision, 50).unwrap(),
+            ApprovalOutcome::Approved
+        );
+        assert!(store
+            .is_consumed(&decision.token.id, &request.parameter_hash)
+            .unwrap());
+        assert_eq!(
+            store
+                .count_approved(&request.subject_id, &request.policy_id)
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn standalone_signed_denial_cannot_be_relabelled_as_approved() {
+        let approver = Keypair::generate();
+        let subject = Keypair::generate();
+        let hash = sha256_hex(b"denied intent");
+        let request = make_request("denied", &hash, approver.public_key(), subject.public_key());
+        let store = InMemoryApprovalStore::new();
+        store.store_pending(&request).unwrap();
+        let mut decision = ApprovalDecision {
+            approval_id: request.approval_id.clone(),
+            outcome: ApprovalOutcome::Approved,
+            reason: None,
+            approver: approver.public_key(),
+            token: make_token(
+                &approver,
+                &subject,
+                "denied",
+                &hash,
+                GovernedApprovalDecision::Denied,
+            ),
+            received_at: 50,
+        };
+        assert_refused_before_resolution(
+            &store,
+            &request,
+            &decision,
+            "HTTP outcome disagrees with signed token decision",
+        );
+        decision.outcome = ApprovalOutcome::Denied;
+        assert_eq!(
+            resume_with_decision(&store, &decision, 50).unwrap(),
+            ApprovalOutcome::Denied
+        );
+        let resolved = store.get_resolution(&request.approval_id).unwrap().unwrap();
+        assert_eq!(resolved.outcome, ApprovalOutcome::Denied);
+        assert_eq!(resolved.request, request);
+        assert_eq!(resolved.token, decision.token);
+        assert!(store
+            .is_consumed(&decision.token.id, &request.parameter_hash)
+            .unwrap());
+        assert_eq!(
+            store
+                .count_approved(&request.subject_id, &request.policy_id)
+                .unwrap(),
+            0
+        );
     }
 }

@@ -7,14 +7,20 @@ Rust library artifacts.
 
 ## Usage
 
-The Rust entry point is available on a native host. Malformed input returns a
-structured error before capability evaluation:
+Construct a `PortableKernel` from the host's pinned configuration. Reuse that
+instance for every request in the replay domain. Read [the bindings guide](bindings/README.md)
+for the configuration and proof fields.
 
 ```rust
-use chio_kernel_mobile::{evaluate, ChioMobileError};
+use chio_kernel_mobile::{ChioMobileError, PortableKernel};
 
-let result = evaluate("{}".to_string());
-assert!(matches!(result, Err(ChioMobileError::InvalidJson { .. })));
+fn open(config_json: String) -> Result<PortableKernel, ChioMobileError> {
+    PortableKernel::new(config_json)
+}
+
+fn check(kernel: &PortableKernel, request_json: String) -> Result<String, ChioMobileError> {
+    kernel.evaluate(request_json)
+}
 ```
 
 Generate Swift or Kotlin bindings using the workspace-locked UniFFI example:
@@ -29,20 +35,26 @@ Android builds need the matching Rust target, Android NDK, and linker setup.
 The target-backed script covers `aarch64-apple-ios`,
 `aarch64-apple-ios-sim`, and `aarch64-linux-android` when provisioned.
 
-## Guarantees
+## Admission and signing
 
-- `evaluate` rejects unsupported authorization extensions, checks portable
-  capability admission, and converts kernel denials into JSON deny responses.
-- `sign_receipt` requires a content preimage in hex, rejects malformed or zero
-  seeds, and refuses mismatched content hashes or kernel keys through core signing.
-- `sign_receipt_relaying_trusted_body` trusts the upstream content hash.
-- `verify_passport` delegates pinned-issuer, signature, and time checks to core.
-- Platform evidence verification delegates to `chio-custody-hw` with production
-  App Attest settings and caller-supplied Play Integrity JWKS disabled.
+- `verify_capability` checks the issuer, signature and time window.
+  `verify_capability_with_context` also checks independent scope roots,
+  negotiated family evidence and delegated budget snapshots.
+- `evaluate` requires a fresh `chio.dpop_proof.v1` signed by the verified
+  subject for the capability ID, server, tool, arguments and replay domain.
+  Unsupported authorization extensions fail before proof consumption.
+  A grant requiring mediated enforcement still yields a deny verdict.
+- `sign_receipt` checks the supplied content bytes against the receipt hash.
+  `sign_receipt_relaying_trusted_body` requires a separately trusted body.
+  Neither API accepts a receipt with a supplied subject.
+- Pass a nonzero 32-byte seed as Swift `Data` or Kotlin `ByteArray`.
+  Rust wipes its copy. The host must wipe its own copies even on errors.
+- UniFFI reports an unwinding panic as an unexpected error. Discard an
+  instance with poisoned state. Later calls on it return `Internal`.
 
 ## Status
 
-Implemented FFI surface with Rust roundtrip and cross-FFI tests. Evaluation uses
+Evaluation uses
 an empty guard pipeline and a caller-seeded in-memory budget registry per call.
 The app owns revocation, durable accounting, transport, and receipt storage.
 `attest_app_attest` and `attest_play_integrity` produce challenge envelopes;

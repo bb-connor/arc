@@ -4,8 +4,7 @@
 An exempt call is `SigningMessage::exempt`, `Keypair::sign_exempt` or `verify_exempt`, in any
 spelling: fully qualified, imported, renamed on import, or method syntax. Each observed call is
 keyed by (file, enclosing fn, ExemptFormat) and counted; the multiset must equal ALLOWLIST. A call
-whose format cannot be resolved to an `ExemptFormat` variant fails. The gate also fails when the
-deterministic ML-DSA KAT signer is reachable from a production build.
+whose format cannot be resolved to an `ExemptFormat` variant fails.
 
 Usage: check-signing-exemptions.py [--root DIR] [--print]
 """
@@ -221,48 +220,6 @@ def scan(root):
     return observed, unresolved
 
 
-def check_gates(root):
-    errors = []
-    pq = root / "crates/core/chio-core-types/src/pq.rs"
-    if pq.exists():
-        text = pq.read_text()
-        m = re.search(r"((?:#\[[^\]]*\]\s*)*)pub fn sign_bytes_with_seed", text)
-        if not m or '#[cfg(any(test, feature = "pq-kat"))]' not in m.group(1):
-            errors.append("MlDsa65Backend::sign_bytes_with_seed must be gated by #[cfg(any(test, feature = \"pq-kat\"))]")
-    for manifest in sorted(root.glob("**/Cargo.toml")):
-        rel = manifest.relative_to(root).as_posix()
-        if "/target/" in f"/{rel}" or rel.startswith("target/"):
-            continue
-        section = ""
-        for raw in manifest.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = raw.strip()
-            if line.startswith("["):
-                section = line
-                continue
-            for feature in ("pq-kat",):
-                if f'"{feature}"' not in line and f"/{feature}" not in line:
-                    continue
-                if section == "[features]" and rel in (
-                    "crates/core/chio-core-types/Cargo.toml",
-                    "crates/core/chio-core/Cargo.toml",
-                ):
-                    continue
-                if section.startswith("[dev-dependencies") or section == "[[test]]":
-                    continue
-                errors.append(f"{rel} {section}: production build enables {feature}")
-    core = root / "crates/core/chio-core/Cargo.toml"
-    if core.exists():
-        text = core.read_text()
-        if re.search(r"^default\s*=\s*\[[^\]]*pq-kat", text, re.M):
-            errors.append("chio-core default features enable pq-kat")
-    types_manifest = root / "crates/core/chio-core-types/Cargo.toml"
-    if types_manifest.exists() and re.search(
-        r"^default\s*=\s*\[[^\]]*pq-kat", types_manifest.read_text(), re.M
-    ):
-        errors.append("chio-core-types default features enable pq-kat")
-    return errors
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=Path(__file__).resolve().parent.parent)
@@ -276,7 +233,7 @@ def main():
         for item in unresolved:
             print("UNRESOLVED", item)
         return 0
-    errors = list(unresolved) + check_gates(root)
+    errors = list(unresolved)
     expected = collections.Counter(ALLOWLIST)
     for key in sorted(set(observed) | set(expected)):
         if observed[key] != expected[key]:

@@ -2,7 +2,7 @@
 use chio_core::recovery::{
     semantic_content_digest, SignedSemanticDeploymentV1, SignedSemanticPackageV1,
 };
-use chio_core::PublicKey;
+use chio_core::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey};
 use chio_kernel::admission_operation::NativeSecurityAuthorityBindingV1;
 use chio_kernel::recovery::recovery_flow_key;
 use chio_kernel::SecurityInvocationContext;
@@ -11,7 +11,7 @@ use chio_security_types::recovery::{
 };
 use chio_security_types::work::VerificationBudget;
 use chio_semantic_contracts::{
-    compile_semantic_registry, CompiledSemanticRegistryV1, ExposedSemanticToolV1,
+    compile_semantic_registry, CompiledSemanticRegistryV1, ExposedSemanticToolV1, SemanticRoots,
 };
 use serde::{Deserialize, Serialize};
 
@@ -65,21 +65,69 @@ impl NativeSemanticInstallation {
         Ok(())
     }
 
-    pub(super) fn compile(
+    pub(in crate::admission_operation_store) fn compile(
         &self,
         expected_scope: &RecoveryScopeV1,
     ) -> Result<CompiledSemanticRegistryV1, AdmissionOperationStoreError> {
         let mut budget = VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)
             .map_err(|_| invariant("semantic verification budget refused"))?;
+        let publishers = self.publisher_roots.as_slice();
+        let keys = semantic_root_keys(&self.operator_root, publishers)?;
+        let publisher_ids: Vec<KeyId> = publishers.iter().map(PublicKey::id).collect();
         compile_semantic_registry(
             &self.deployment,
             expected_scope,
             self.packages.as_slice(),
-            &self.operator_root,
-            self.publisher_roots.as_slice(),
+            SemanticRoots {
+                operator: self.operator_root.id(),
+                publishers: &publisher_ids,
+                keys: &keys,
+            },
             self.exposed.as_slice(),
             &mut budget,
         )
         .map_err(|_| invariant("semantic deployment registry refused"))
     }
+}
+
+// Only host-selected roots are enrolled. Pass every entry to the resolver so
+// it rejects operator overlap and repeated publishers even if they are unused.
+fn semantic_root_keys(
+    operator: &PublicKey,
+    publishers: &[PublicKey],
+) -> Result<DisjointRoleKeys, AdmissionOperationStoreError> {
+    DisjointRoleKeys::from_pins(
+        std::iter::once(operator)
+            .chain(publishers)
+            .map(|key| (AuthorityRole::SemanticRootRecovery, key.clone())),
+    )
+    .map_err(|_| invariant("semantic deployment registry refused"))
+}
+
+#[cfg(test)]
+#[test]
+fn semantic_roots_require_distinct_pins_and_resolve_only_for_semantic_recovery(
+) -> Result<(), AdmissionOperationStoreError> {
+    use chio_core::{Keypair, RoleKeyResolver};
+
+    let operator = Keypair::from_seed(&[211; 32]).public_key();
+    let publisher = Keypair::from_seed(&[212; 32]).public_key();
+    let keys = semantic_root_keys(&operator, std::slice::from_ref(&publisher))?;
+    for key in [&operator, &publisher] {
+        assert_eq!(
+            keys.resolve(AuthorityRole::SemanticRootRecovery, &key.id())
+                .as_ref(),
+            Some(key)
+        );
+        assert!(keys
+            .resolve(AuthorityRole::FlowRecovery, &key.id())
+            .is_none());
+    }
+    for repeated in [&operator, &publisher] {
+        assert_eq!(
+            semantic_root_keys(&operator, &[publisher.clone(), repeated.clone()]).err(),
+            Some(invariant("semantic deployment registry refused"))
+        );
+    }
+    Ok(())
 }

@@ -103,6 +103,7 @@ fn prerequisite_dags_refuse_cycles_duplicates_missing_and_undeclared_future_inpu
     assert_eq!(
         (verify_semantic_invocation(
             &compiled(&f)?,
+            &f.keys()?,
             &f.invocation,
             &SemanticInvocationExpectationV1 {
                 server: "server-a",

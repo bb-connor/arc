@@ -1,18 +1,20 @@
-use super::super::super::caller_credentials::{
-    PeerRequestTarget, CLUSTER_AUTH_BODY_SHA256_HEADER, CLUSTER_AUTH_NONCE_HEADER,
-};
+use super::super::super::caller_credentials::PeerRequestTarget;
 use super::super::*;
 
 impl TrustControlClient {
-    /// A GET to a peer's internal listener, signed with this node's key for
-    /// that peer. `request_path` is the path and raw query exactly as sent.
-    pub(super) fn build_internal_get_request(
+    /// A POST to a peer's internal listener whose body is a peer envelope
+    /// sealed with this node's key for that peer. `request_path` is the path
+    /// and raw query exactly as sent; `inner_body` is the inner request
+    /// bytes the envelope carries. Returns the request and the envelope
+    /// bytes the caller sends as its body.
+    pub(super) fn build_internal_peer_request(
         &self,
         client: &Agent,
         url: &str,
         request_path: &str,
+        inner_body: &[u8],
         term: Option<u64>,
-    ) -> Result<ureq::Request, CliError> {
+    ) -> Result<(ureq::Request, Vec<u8>), CliError> {
         let cluster_peer_auth = self.cluster_peer_auth.as_ref().ok_or_else(|| {
             CliError::cli_other_error(
                 "internal trust-control routes require a cluster peer client".to_owned(),
@@ -27,14 +29,14 @@ impl TrustControlClient {
             CliError::cli_other_error(format!("cluster peer nonce generation failed: {error}"))
         })?;
         let target = PeerRequestTarget {
-            method: "GET",
+            method: "POST",
             path,
             query,
-            body: b"",
+            body: inner_body,
         };
-        let (node_id, signed) = cluster_peer_auth
+        let (node_id, envelope) = cluster_peer_auth
             .access
-            .sign_peer_request(
+            .seal_peer_request(
                 &cluster_peer_auth.recipient,
                 &target,
                 &nonce,
@@ -42,16 +44,10 @@ impl TrustControlClient {
                 term,
             )
             .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        let mut request = client
-            .get(url)
-            .set(CLUSTER_NODE_ID_HEADER, &node_id)
-            .set(CLUSTER_AUTH_ISSUED_AT_HEADER, &issued_at.to_string())
-            .set(CLUSTER_AUTH_SIGNATURE_HEADER, &signed.signature)
-            .set(CLUSTER_AUTH_NONCE_HEADER, &signed.nonce)
-            .set(CLUSTER_AUTH_BODY_SHA256_HEADER, &signed.body_sha256);
-        if let Some(term) = term {
-            request = request.set(CLUSTER_AUTH_TERM_HEADER, &term.to_string());
-        }
-        Ok(request)
+        let request = client
+            .post(url)
+            .set("content-type", "application/json")
+            .set(CLUSTER_NODE_ID_HEADER, &node_id);
+        Ok((request, envelope))
     }
 }

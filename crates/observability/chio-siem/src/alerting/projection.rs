@@ -1,9 +1,8 @@
 //! Notification payloads contain references, never the denied input or details.
 use super::*;
 
-pub(super) fn build_alert(event: &SiemEvent, trusted_pin: Option<&PublicKey>) -> Alert {
-    let projection =
-        crate::sink_projection::SiemSinkProjection::from_receipt(&event.receipt, trusted_pin);
+pub(super) fn build_alert(verified: &SourceVerification<'_>) -> Alert {
+    let projection = crate::sink_projection::SiemSinkProjection::from_verification(verified);
     let guard = projection
         .guard_sha256
         .as_ref()
@@ -33,7 +32,7 @@ pub(super) fn build_alert(event: &SiemEvent, trusted_pin: Option<&PublicKey>) ->
     });
     Alert {
         summary,
-        severity: derive_event_severity(event),
+        severity: descriptive_severity(verified),
         dedup_key,
         guard,
         tool_name,

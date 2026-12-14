@@ -17,7 +17,7 @@ fn edge_rejects_manifest_with_unsupported_schema_version() {
     for unsupported in ["chio.manifest.v0", "chio.manifest.v2"] {
         let mut manifest = test_manifest();
         manifest.schema = unsupported.to_string();
-        manifest.public_key = manifest_public_key(99);
+        manifest.signer = Keypair::from_seed(&[99; 32]).public_key().id();
 
         let Err(error) = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![manifest]) else {
             panic!("A2A edge must reject unsupported manifest schema versions");
@@ -28,6 +28,73 @@ fn edge_rejects_manifest_with_unsupported_schema_version() {
                 if schema == unsupported
         ));
     }
+}
+
+#[test]
+fn agent_card_fixture_verifies_the_registered_server_and_signer() {
+    let pin = Keypair::from_seed(&[1; 32]).public_key();
+    let edge = ChioA2aEdge::new_for_fixture(
+        A2aEdgeConfig::default(),
+        test_manifest(),
+        FixtureAuthority::Test,
+    )
+    .test_unwrap();
+    let registry = edge.manifest_registry().test_unwrap();
+    let signed = registry.verified_manifest("test-srv").test_unwrap();
+    assert_eq!(signed.manifest.server_id, "test-srv");
+    assert_eq!(signed.manifest.signer, pin.id());
+    chio_manifest::verify_manifest(signed, &pin).test_unwrap();
+}
+
+#[test]
+fn agent_card_fixture_rejects_another_server_with_the_registered_signer() {
+    let mut manifest = test_manifest();
+    manifest.server_id = "stream-srv".to_string();
+    assert!(matches!(
+        ChioA2aEdge::new_for_fixture(A2aEdgeConfig::default(), manifest, FixtureAuthority::Test),
+        Err(A2aEdgeError::InvalidRequest(message))
+            if message == "signed manifest server id mismatch: expected test-srv, found stream-srv"
+    ));
+}
+
+#[test]
+fn agent_card_fixture_rejects_a_substituted_signer_for_the_registered_server() {
+    for signer in [
+        mcp_target_manifest().signer,
+        Keypair::from_seed(&[99; 32]).public_key().id(),
+    ] {
+        let mut manifest = test_manifest();
+        assert_ne!(manifest.signer, signer);
+        manifest.signer = signer;
+        assert!(matches!(
+            ChioA2aEdge::new_for_fixture(
+                A2aEdgeConfig::default(),
+                manifest,
+                FixtureAuthority::Test
+            ),
+            Err(A2aEdgeError::Manifest(
+                chio_manifest::ManifestError::VerificationFailed
+            ))
+        ));
+    }
+}
+
+#[test]
+fn default_fixture_propagates_registration_failures() {
+    assert!(matches!(
+        ChioA2aEdge::new(A2aEdgeConfig::default(), vec![mcp_target_manifest()]),
+        Err(A2aEdgeError::Manifest(
+            chio_manifest::ManifestError::VerificationFailed
+        ))
+    ));
+    assert!(matches!(
+        ChioA2aEdge::new(
+            A2aEdgeConfig::default(),
+            vec![test_manifest(), test_manifest()],
+        ),
+        Err(A2aEdgeError::InvalidRequest(message))
+            if message == "manifest server is already registered: test-srv"
+    ));
 }
 
 #[test]
@@ -198,7 +265,12 @@ fn side_effect_tool_has_adapted_fidelity_with_permission_caveat() {
 
 #[test]
 fn approval_required_tool_is_not_auto_published() {
-    let edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![approval_manifest()]).test_unwrap();
+    let edge = ChioA2aEdge::new_for_fixture(
+        A2aEdgeConfig::default(),
+        approval_manifest(),
+        FixtureAuthority::Approval,
+    )
+    .test_unwrap();
     assert!(edge.skill("approve").is_none());
     assert_eq!(
         edge.bridge_fidelity("approve"),
@@ -210,8 +282,12 @@ fn approval_required_tool_is_not_auto_published() {
 
 #[test]
 fn cancellation_tool_is_adapted_with_truthful_caveats() {
-    let edge =
-        ChioA2aEdge::new(A2aEdgeConfig::default(), vec![cancellation_manifest()]).test_unwrap();
+    let edge = ChioA2aEdge::new_for_fixture(
+        A2aEdgeConfig::default(),
+        cancellation_manifest(),
+        FixtureAuthority::Cancel,
+    )
+    .test_unwrap();
     let skill = edge.skill("cancel_me").test_unwrap();
     let BridgeFidelity::Adapted { caveats } = &skill.bridge_fidelity else {
         panic!("expected adapted fidelity");
@@ -223,7 +299,12 @@ fn cancellation_tool_is_adapted_with_truthful_caveats() {
 
 #[test]
 fn hidden_tool_is_not_auto_published() {
-    let edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![hidden_manifest()]).test_unwrap();
+    let edge = ChioA2aEdge::new_for_fixture(
+        A2aEdgeConfig::default(),
+        hidden_manifest(),
+        FixtureAuthority::Hidden,
+    )
+    .test_unwrap();
     assert!(edge.skill("hidden").is_none());
     assert_eq!(
         edge.bridge_fidelity("hidden"),
@@ -235,7 +316,12 @@ fn hidden_tool_is_not_auto_published() {
 
 #[test]
 fn streaming_tool_is_adapted_with_truthful_caveats() {
-    let edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+    let edge = ChioA2aEdge::new_for_fixture(
+        A2aEdgeConfig::default(),
+        stream_manifest(),
+        FixtureAuthority::Stream,
+    )
+    .test_unwrap();
     let skill = edge.skill("stream").test_unwrap();
     let BridgeFidelity::Adapted { caveats } = &skill.bridge_fidelity else {
         panic!("expected adapted fidelity");

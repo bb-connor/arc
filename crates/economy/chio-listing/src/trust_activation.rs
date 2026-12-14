@@ -2,11 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::{sha256_hex, PublicKey};
+use crate::crypto::{sha256_hex, KeySet, RoleKeyResolver};
 use crate::receipt::lineage::SignedExportEnvelope;
 use crate::util::{
-    ensure_generic_listing_signed_by_namespace_owner, generic_listing_body_sha256,
-    normalize_namespace, validate_non_empty,
+    generic_listing_body_sha256, normalize_namespace, validate_non_empty, verify_listing,
 };
 use crate::{
     canonical_json_bytes, GenericListingActorKind, GenericListingFreshnessState,
@@ -217,11 +216,8 @@ pub struct GenericTrustActivationIssueRequest {
 }
 
 impl GenericTrustActivationIssueRequest {
-    pub fn validate(&self) -> Result<(), String> {
-        ensure_generic_listing_signed_by_namespace_owner(
-            &self.listing,
-            "trust activation listing",
-        )?;
+    pub fn validate(&self, side_keys: &KeySet) -> Result<(), String> {
+        verify_listing(&self.listing, side_keys)?;
         self.review_context.validate()?;
         self.eligibility.validate(self.admission_class)?;
         validate_non_empty(&self.requested_by, "requested_by")?;
@@ -284,12 +280,13 @@ pub struct GenericTrustActivationEvaluation {
 }
 
 pub fn build_generic_trust_activation_artifact(
+    side_keys: &KeySet,
     local_operator_id: &str,
     local_operator_name: Option<String>,
     request: &GenericTrustActivationIssueRequest,
     issued_at: u64,
 ) -> Result<GenericTrustActivationArtifact, String> {
-    request.validate()?;
+    request.validate(side_keys)?;
     validate_non_empty(local_operator_id, "local_operator_id")?;
     let requested_at = request.requested_at.unwrap_or(issued_at);
     let reviewed_at = request.reviewed_at.or(match request.disposition {
@@ -337,10 +334,12 @@ pub fn build_generic_trust_activation_artifact(
     Ok(artifact)
 }
 
+/// Supply only role pins authorized for this local operator.
 pub fn evaluate_generic_trust_activation(
+    side_keys: &KeySet,
     request: &GenericTrustActivationEvaluationRequest,
     now: u64,
-    trusted_local_operator_signer: &PublicKey,
+    local_operator_keys: &dyn RoleKeyResolver,
 ) -> Result<GenericTrustActivationEvaluation, String> {
     request.validate()?;
     let mut evaluation = GenericTrustActivationEvaluation {
@@ -354,10 +353,7 @@ pub fn evaluate_generic_trust_activation(
         findings: Vec::new(),
     };
 
-    if let Err(error) = ensure_generic_listing_signed_by_namespace_owner(
-        &request.listing,
-        "trust activation listing",
-    ) {
+    if let Err(error) = verify_listing(&request.listing, side_keys) {
         evaluation.findings.push(GenericTrustActivationFinding {
             code: GenericTrustActivationFindingCode::ListingUnverifiable,
             message: error,
@@ -374,20 +370,11 @@ pub fn evaluate_generic_trust_activation(
         return Ok(evaluation);
     };
 
-    if !activation
-        .verify_signature(&activation.signer_key)
-        .map_err(|error| error.to_string())?
-    {
+    if activation.clone().verify(local_operator_keys).is_err() {
         evaluation.findings.push(GenericTrustActivationFinding {
             code: GenericTrustActivationFindingCode::ActivationUnverifiable,
-            message: "trust activation signature is invalid".to_string(),
-        });
-        return Ok(evaluation);
-    }
-    if activation.signer_key != *trusted_local_operator_signer {
-        evaluation.findings.push(GenericTrustActivationFinding {
-            code: GenericTrustActivationFindingCode::ActivationUnverifiable,
-            message: "trust activation signer is not trusted by this local operator".to_string(),
+            message: "trust activation signature is invalid or signer is not locally authorized"
+                .to_string(),
         });
         return Ok(evaluation);
     }

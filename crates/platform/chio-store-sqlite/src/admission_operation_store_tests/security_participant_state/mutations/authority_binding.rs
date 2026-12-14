@@ -32,7 +32,10 @@ fn first_join_cannot_substitute_another_valid_native_authority() -> TestResult {
     )?;
     assert_eq!(joined.key, request.key);
     assert_eq!(count(&fixture)?, 1);
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -77,7 +80,10 @@ fn native_join_requires_original_store_source_digest_and_presence() -> TestResul
         );
         assert_eq!(count(&fixture)?, 0);
         assert_eq!(global_count(&*fixture.store.connection()?)?, commits);
-        native::verify_coverage(&*fixture.store.connection()?)?;
+        native::verify_coverage(
+            &*fixture.store.connection()?,
+            fixture.store.original_authorities(),
+        )?;
     }
     Ok(())
 }

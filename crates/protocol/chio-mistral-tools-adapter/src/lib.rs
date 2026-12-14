@@ -46,6 +46,7 @@ const PROVIDER_LABEL: &str = "Mistral";
 
 /// Configuration for the Mistral adapter.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct MistralAdapterConfig {
     /// Stable identifier for this adapter instance.
     pub server_id: String,
@@ -53,8 +54,10 @@ pub struct MistralAdapterConfig {
     pub server_name: String,
     /// Adapter version string (independent of the upstream API version).
     pub server_version: String,
-    /// Hex-encoded Ed25519 public key for receipt provenance.
-    pub public_key: String,
+    /// Manifest signer selected by the operator for this server.
+    pub signer: chio_core::KeyId,
+    /// Provider expected by the operator. The manifest does not supply it.
+    pub provider: ProviderId,
     /// Pinned upstream API version, always [`MISTRAL_API_VERSION`].
     pub api_version: String,
     /// Mistral project identifier that scopes tool calls on La Plateforme.
@@ -69,14 +72,15 @@ impl MistralAdapterConfig {
         server_id: impl Into<String>,
         server_name: impl Into<String>,
         server_version: impl Into<String>,
-        public_key: impl Into<String>,
+        signer: chio_core::KeyId,
         project_id: impl Into<String>,
     ) -> Self {
         Self {
             server_id: server_id.into(),
             server_name: server_name.into(),
             server_version: server_version.into(),
-            public_key: public_key.into(),
+            signer,
+            provider: ProviderId::Mistral,
             api_version: MISTRAL_API_VERSION.to_string(),
             project_id: project_id.into(),
         }
@@ -142,7 +146,14 @@ impl MistralChatRequest {
 pub struct MistralAdapter {
     config: MistralAdapterConfig,
     transport: Arc<dyn Transport>,
-    admitted_security: Option<BTreeMap<String, chio_manifest::BridgeSecurityMetadata>>,
+    admission: Option<ManifestAdmission>,
+}
+
+/// Keep registry-derived sidecars bound to the configuration that admitted them.
+#[derive(Clone)]
+struct ManifestAdmission {
+    config: MistralAdapterConfig,
+    security: BTreeMap<String, chio_manifest::BridgeSecurityMetadata>,
 }
 
 impl MistralAdapter {
@@ -155,7 +166,7 @@ impl MistralAdapter {
         Self {
             config,
             transport,
-            admitted_security: None,
+            admission: None,
         }
     }
 
@@ -171,9 +182,11 @@ impl MistralAdapter {
             .ok_or_else(|| MistralAdapterError::RegistryManifestUnavailable {
                 server_id: config.server_id.clone(),
             })?;
-        if manifest.name != config.server_name
+        if config.provider != ProviderId::Mistral
+            || manifest.server_id != config.server_id
+            || manifest.name != config.server_name
             || manifest.version != config.server_version
-            || manifest.public_key != config.public_key
+            || manifest.signer != config.signer
         {
             return Err(MistralAdapterError::ConfigManifestMismatch {
                 server_id: config.server_id.clone(),
@@ -193,9 +206,12 @@ impl MistralAdapter {
         }
 
         Ok(Self {
+            admission: Some(ManifestAdmission {
+                config: config.clone(),
+                security: admitted_security,
+            }),
             config,
             transport,
-            admitted_security: Some(admitted_security),
         })
     }
 
@@ -225,6 +241,16 @@ impl MistralAdapter {
                 "Mistral adapter supports only API version {MISTRAL_API_VERSION}; configured {}",
                 self.config.api_version
             )));
+        }
+        if self.config.provider != self.provider()
+            || self
+                .admission
+                .as_ref()
+                .is_some_and(|admitted| admitted.config != self.config)
+        {
+            return Err(ProviderError::Malformed(
+                "Mistral configuration does not match the provider or admitted manifest".into(),
+            ));
         }
         let transport_api_version = self.transport.api_version();
         if transport_api_version != MISTRAL_API_VERSION {
@@ -311,13 +337,15 @@ impl MistralAdapter {
                 "Mistral functionCall args failed canonical JSON encoding: {error}"
             ))
         })?;
-        let bridge_security = match &self.admitted_security {
-            Some(bindings) => Some(bindings.get(&call.name).cloned().ok_or_else(|| {
-                ProviderError::Malformed(format!(
-                    "admitted security sidecar is missing for Mistral tool `{}`",
-                    call.name
-                ))
-            })?),
+        let bridge_security = match &self.admission {
+            Some(admitted) => {
+                Some(admitted.security.get(&call.name).cloned().ok_or_else(|| {
+                    ProviderError::Malformed(format!(
+                        "admitted security sidecar is missing for Mistral tool `{}`",
+                        call.name
+                    ))
+                })?)
+            }
             None => None,
         };
 

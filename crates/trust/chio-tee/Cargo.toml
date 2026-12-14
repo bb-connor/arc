@@ -10,10 +10,6 @@ publish = false
 
 [features]
 default = []
-# FIPS smoke builds route Chio signing surfaces through chio-core-types'
-# aws-lc-rs backed FIPS feature without changing default builds. The
-# `chio-tee fips smoke` CI job builds `--features fips`.
-fips = ["chio-core/fips"]
 
 [lib]
 name = "chio_tee"
@@ -32,6 +28,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 arc-swap = { workspace = true }
 base64 = { workspace = true }
+rand_core = { workspace = true }
 chrono = { workspace = true }
 toml = "0.8"
 # Pinned to 1.8.x; the derive feature provides the `Zeroize` + `ZeroizeOnDrop`

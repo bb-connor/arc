@@ -113,16 +113,17 @@ fn setup_selected_at(
     AdmissionRecoveryLease,
     AdmissionRecoveryLease,
 )> {
-    setup_selected_phase(fixture, name, context, decision_at, selected, false)
+    setup_selected_phase(fixture, name, context, decision_at, selected, false, None)
 }
 
-fn setup_selected_phase(
+pub(super) fn setup_selected_phase(
     fixture: &Fixture,
     name: &str,
     context: &SecurityInvocationContext,
     decision_at: u64,
     selected: Option<chio_kernel::admission_operation::NativeSecurityAuthorityBindingV1>,
     nonce_preflight: bool,
+    originals: Option<&AnchoredOriginals>,
 ) -> TestResult<(
     AdmissionOperationV1,
     AdmissionRecoveryLease,
@@ -141,7 +142,7 @@ fn setup_selected_phase(
         decision_at,
         selected,
         requirements,
-        nonce_preflight,
+        originals,
     )
 }
 
@@ -149,6 +150,7 @@ fn setup_selected_phase(
 /// threshold approval, registered with its broker attempt.
 pub(super) fn setup_with_approval(
     fixture: &Fixture,
+    originals: &AnchoredOriginals,
     name: &str,
     context: &SecurityInvocationContext,
 ) -> TestResult<(AdmissionOperationV1, AdmissionRecoveryLease)> {
@@ -173,7 +175,7 @@ pub(super) fn setup_with_approval(
         now_ms(),
         Some(initialized.admission_binding()?),
         requirements,
-        false,
+        Some(originals),
     )?;
     Ok((operation, lease))
 }
@@ -185,17 +187,26 @@ fn setup_with_requirements(
     decision_at: u64,
     selected: Option<chio_kernel::admission_operation::NativeSecurityAuthorityBindingV1>,
     requirements: AdmissionParticipantRequirements,
-    nonce_preflight: bool,
+    originals: Option<&AnchoredOriginals>,
 ) -> TestResult<(
     AdmissionOperationV1,
     AdmissionRecoveryLease,
     AdmissionRecoveryLease,
 )> {
-    let (unbound, original) = super::super::retained_request::original_with_requirements(
-        &fixture.fence,
-        name,
-        requirements,
-    )?;
+    let (unbound, original) = match originals {
+        Some(originals) => super::super::execution_nonce::nonce_original(
+            fixture,
+            originals,
+            &super::super::retained_request::original_subject().public_key(),
+            name,
+            requirements,
+        )?,
+        None => super::super::retained_request::original_with_requirements(
+            &fixture.fence,
+            name,
+            requirements,
+        )?,
+    };
     let ctx = context.as_v1();
     let mut binding = serde_json::json!({
         "schema": "chio.admission-security-binding.v1", "context": {
@@ -237,15 +248,25 @@ fn setup_with_requirements(
         super::super::retained_request::authority_profile::prepare_with_profile(
             operation, retained, profile,
         )?;
+    // Only the final binding includes both the native selection and the
+    // authority profile. Enroll that exact binding before the first write.
+    let claimant = match originals {
+        Some(originals) => {
+            let coordinator = execution_nonce_coordinator_id(originals.snapshot.dispatch_key())?;
+            originals.enroll(&operation)?;
+            coordinator
+        }
+        None => identifier("claimant_id", name),
+    };
     fixture.store.begin_with_retained_tool_request(
         &operation,
         &retained,
         &fixture.fence,
         decision_at,
     )?;
-    let lease = claim(fixture, &operation, name, decision_at);
+    let lease = claim(fixture, &operation, claimant.as_str(), decision_at);
     let stale_lease = lease.clone();
-    if nonce_preflight {
+    if requirements.execution_nonce {
         return Ok((operation, lease, stale_lease));
     }
     let operation = fixture
@@ -263,7 +284,7 @@ fn setup_with_requirements(
             decision_at,
         )?
         .into_operation();
-    let lease = claim(fixture, &operation, name, decision_at);
+    let lease = claim(fixture, &operation, claimant.as_str(), decision_at);
     Ok((operation, lease, stale_lease))
 }
 
@@ -325,7 +346,7 @@ fn operation_owned_join_is_anchored_idempotent_and_keeps_other_authorities_uncha
     let connection = fixture.store.connection()?;
     assert_eq!(connection.query_row("SELECT COUNT(*) FROM security_participant_state_flow_contexts WHERE security_authority_id = 'other' AND tenant_id = 'native-tenant'", [], |row| row.get::<_, i64>(0))?, 0);
     assert!(connection.execute("UPDATE security_participant_state_flow_sequences SET last_generation = last_generation + 1 WHERE security_authority_id = 'source'", []).is_err());
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     Ok(())
 }
 
@@ -472,7 +493,10 @@ fn native_join_errors_rollback_or_recover_exactly_one_committed_record() -> Test
             now_ms(),
         )?;
         assert_eq!(count(&fixture)?, 1);
-        native::verify_coverage(&*fixture.store.connection()?)?;
+        native::verify_coverage(
+            &*fixture.store.connection()?,
+            fixture.store.original_authorities(),
+        )?;
     }
     Ok(())
 }

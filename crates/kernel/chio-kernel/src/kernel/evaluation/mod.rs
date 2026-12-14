@@ -10,6 +10,7 @@ use super::*;
 
 mod async_evaluation_core;
 mod async_nonce_preflight;
+mod authority;
 mod caller_execution;
 mod delivery_preparation;
 mod dispatch_commit_failure;
@@ -20,12 +21,18 @@ mod invocation_capture;
 mod native_capture_checkpoint;
 mod nested_flow_evaluation;
 mod nested_flow_grant_selection;
+mod original;
+pub(in crate::kernel) mod receipt_permit;
 mod return_recording;
 #[cfg(feature = "admission-test-support")]
 use native_capture_checkpoint::{NativeCaptureCheckpointContext, NativeCaptureCheckpointOutcome};
 mod sync_evaluation_wrapper;
 
+pub(in crate::kernel) use authority::EvaluationAuthority;
 pub use caller_execution::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
+use original::EvaluationPurpose;
+pub(in crate::kernel) use original::LocalToolCalls;
+pub use original::OriginalEvaluationAuthority;
 
 /// Disposition of the pre-execution budget hold when a strict-nonce preflight
 /// is reached (nonce required, no nonce presented on the request).

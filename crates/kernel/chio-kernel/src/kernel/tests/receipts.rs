@@ -1,4 +1,22 @@
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver, RoleSigner};
+use std::sync::Arc;
+
+// Select from the configured authority before evaluating the request. A
+// receipt can name the expected signer but cannot supply its verification key.
+fn selected_receipt_key(snapshot: &KernelAuthoritySnapshot) -> PublicKey {
+    let id = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Receipt)
+        .expect("installed Receipt slot");
+    let key = snapshot
+        .resolve(AuthorityRole::Receipt, &id)
+        .expect("selected Receipt pin");
+    assert_eq!(key.id(), id);
+    key
+}
+
 #[test]
 fn dead_commit_writer_denies_before_the_tool_executes() {
     let mut kernel = make_kernel(make_config());
@@ -14,6 +32,7 @@ fn dead_commit_writer_denies_before_the_tool_executes() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-dead-writer", &cap, "read_file", "srv-a");
 
@@ -53,6 +72,7 @@ fn serving_closed_store_deny_is_not_masked_by_its_own_receipt_append() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-rejecting-writer", &cap, "read_file", "srv-a");
 
@@ -96,17 +116,24 @@ fn serving_closed_store_denies_before_an_early_capability_rejection() {
     // sees the clean fail-closed persistence Deny.
     let rogue_kp = make_keypair();
     let agent_kp = make_keypair();
+    let rogue_pin = rogue_kp.public_key();
     let body = CapabilityTokenBody {
         id: "cap-rogue-serving-closed".to_string(),
-        issuer: rogue_kp.public_key(),
-        subject: agent_kp.public_key(),
+        issuer: rogue_pin.id(),
+        subject: agent_kp.public_key().id(),
         scope: make_scope(vec![make_grant("srv-a", "read_file")]),
         issued_at: current_unix_timestamp(),
         expires_at: current_unix_timestamp() + 300,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let cap = CapabilityToken::sign(body, &rogue_kp).unwrap();
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(rogue_kp));
+    let cap = CapabilityToken::sign(body, &signer).unwrap();
+    assert!(cap.verify_signature(&rogue_pin).unwrap());
+    assert!(kernel
+        .authority_snapshot()
+        .current_capability_issuer(&rogue_pin.id())
+        .is_none());
     let request = make_request("req-rogue-serving-closed", &cap, "read_file", "srv-a");
 
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
@@ -144,6 +171,7 @@ fn dead_commit_writer_denies_before_the_capability_lineage_write() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-dead-writer-lineage", &cap, "read_file", "srv-a");
 
@@ -176,6 +204,61 @@ fn dead_commit_writer_denies_before_the_capability_lineage_write() {
     );
 }
 
+/// These local echo fixtures select their pins after installing the single
+/// grant and before issuing the capability used by the store probes.
+struct LocalEchoSelection {
+    snapshot: Arc<KernelAuthoritySnapshot>,
+    tenant: crate::kernel::receipt_identity::ReceiptTenant<'static>,
+    subject: chio_core_types::crypto::KeyId,
+    receipt_key: PublicKey,
+}
+
+impl LocalEchoSelection {
+    fn capture(kernel: &ChioKernel, agent: &Keypair) -> Self {
+        let snapshot = kernel.authority_snapshot();
+        let subject = agent.public_key().id();
+        assert!(snapshot
+            .authorities()
+            .slot_keys()
+            .all(|(_, key)| key.id() != subject));
+        let receipt_key = selected_receipt_key(&snapshot);
+        Self {
+            snapshot,
+            tenant: crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            subject,
+            receipt_key,
+        }
+    }
+
+    fn evaluate(&self, kernel: &ChioKernel, request: &ToolCallRequest) -> crate::ToolCallResponse {
+        assert_eq!(request.server_id, "srv-a");
+        assert_eq!(request.tool_name, "read_file");
+        assert_eq!(request.agent_id, self.subject.to_hex());
+        assert_eq!(request.capability.subject, self.subject);
+        let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
+            kernel,
+            &self.snapshot,
+            request,
+            self.tenant,
+        )
+        .expect("verify the original local echo request");
+        let response = kernel
+            .evaluate_tool_call_blocking(original, request)
+            .unwrap();
+        assert!(response
+            .receipt
+            .verify_signature_for_subject(&self.receipt_key, &self.subject)
+            .unwrap());
+        assert_eq!(response.receipt.capability_id, request.capability.id);
+        assert_eq!(response.receipt.tool_server, request.server_id);
+        assert_eq!(response.receipt.tool_name, request.tool_name);
+        assert_eq!(response.receipt.action.parameters, request.arguments);
+        assert!(response.receipt.tenant_id.is_none());
+        assert!(response.receipt.is_allowed());
+        response
+    }
+}
+
 #[test]
 fn kernel_persists_tool_receipts_to_sqlite_store() {
     let path = unique_receipt_db_path("chio-kernel-tool-receipts");
@@ -187,10 +270,12 @@ fn kernel_persists_tool_receipts_to_sqlite_store() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let selection = LocalEchoSelection::capture(&kernel, &agent_kp);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-sqlite-1", &cap, "read_file", "srv-a");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let response = selection.evaluate(&kernel, &request);
     assert_eq!(
         response.verdict,
         Verdict::Allow,
@@ -293,20 +378,31 @@ fn all_calls_produce_verified_receipts() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
+
+    let snapshot = kernel.authority_snapshot();
+    let receipt_key = selected_receipt_key(&snapshot);
 
     // Allowed call.
     let req = make_request("req-1", &cap, "read_file", "srv-a");
-    let _ = kernel.evaluate_tool_call_blocking(&req).unwrap();
+    let allowed = kernel.evaluate_tool_call_blocking(&req).unwrap();
+    assert_eq!(allowed.verdict, Verdict::Allow);
 
     // Denied call (wrong tool).
     let req2 = make_request("req-2", &cap, "write_file", "srv-a");
-    let _ = kernel.evaluate_tool_call_blocking(&req2).unwrap();
+    let denied = kernel.evaluate_tool_call_blocking(&req2).unwrap();
+    assert_eq!(denied.verdict, Verdict::Deny);
 
     assert_eq!(kernel.receipt_log().len(), 2);
 
     for r in kernel.receipt_log().receipts() {
-        assert!(r.verify_integrity_embedded_key().unwrap());
+        assert_eq!(r.signer, receipt_key.id());
+        assert!(r.verify_signature(&receipt_key).unwrap());
+        assert!(matches!(
+            r.verify_signature(snapshot.dispatch_key()),
+            Err(chio_core_types::Error::SignerKeyMismatch)
+        ));
     }
 }
 
@@ -330,10 +426,12 @@ fn store_miss_falls_back_to_local_mirror() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let selection = LocalEchoSelection::capture(&kernel, &agent_kp);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-store-miss-mirror", &cap, "read_file", "srv-a");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let response = selection.evaluate(&kernel, &request);
     assert_eq!(response.verdict, Verdict::Allow);
 
     // The receipt is in the local mirror; AppendOnlyReceiptStore's load_* miss.
@@ -366,10 +464,12 @@ fn store_read_error_propagates_and_is_not_mirror_served() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let selection = LocalEchoSelection::capture(&kernel, &agent_kp);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-store-read-error", &cap, "read_file", "srv-a");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let response = selection.evaluate(&kernel, &request);
     assert_eq!(response.verdict, Verdict::Allow);
 
     let receipt_id = kernel.receipt_log().receipts()[0].id.clone();
@@ -400,30 +500,34 @@ fn point_load_store_resolves_parent_receipt_after_mirror_eviction() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let selection = LocalEchoSelection::capture(&kernel, &agent_kp);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
-    let first = kernel
-        .evaluate_tool_call_blocking(&make_request_with_arguments(
+    let first = selection.evaluate(
+        &kernel,
+        &make_request_with_arguments(
             "req-evict-1",
             &cap,
             "read_file",
             "srv-a",
             serde_json::json!({ "path": "/f-1" }),
-        ))
-        .unwrap();
+        ),
+    );
     let first_id = first.receipt.id.clone();
 
     // Push more receipts than the mirror cap so the first is evicted from it.
     for i in 2..=5 {
-        kernel
-            .evaluate_tool_call_blocking(&make_request_with_arguments(
+        selection.evaluate(
+            &kernel,
+            &make_request_with_arguments(
                 &format!("req-evict-{i}"),
                 &cap,
                 "read_file",
                 "srv-a",
                 serde_json::json!({ "path": format!("/f-{i}") }),
-            ))
-            .unwrap();
+            ),
+        );
     }
 
     assert!(
@@ -460,17 +564,20 @@ fn append_only_store_fails_closed_for_parent_receipt_after_mirror_eviction() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let selection = LocalEchoSelection::capture(&kernel, &agent_kp);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
-    let first = kernel
-        .evaluate_tool_call_blocking(&make_request_with_arguments(
+    let first = selection.evaluate(
+        &kernel,
+        &make_request_with_arguments(
             "req-ao-1",
             &cap,
             "read_file",
             "srv-a",
             serde_json::json!({ "path": "/f-1" }),
-        ))
-        .unwrap();
+        ),
+    );
     let first_id = first.receipt.id.clone();
 
     // While still in the mirror, the receipt resolves via the mirror fallback.
@@ -481,15 +588,16 @@ fn append_only_store_fails_closed_for_parent_receipt_after_mirror_eviction() {
 
     // Push more receipts than the mirror cap so the first is evicted.
     for i in 2..=5 {
-        kernel
-            .evaluate_tool_call_blocking(&make_request_with_arguments(
+        selection.evaluate(
+            &kernel,
+            &make_request_with_arguments(
                 &format!("req-ao-{i}"),
                 &cap,
                 "read_file",
                 "srv-a",
                 serde_json::json!({ "path": format!("/f-{i}") }),
-            ))
-            .unwrap();
+            ),
+        );
     }
 
     assert!(
@@ -538,13 +646,20 @@ fn receipt_log_ring_caps_and_reports_gauge() {
     // The mirror is a capacity-bounded ring reporting a live gauge; appends past
     // the cap evict the oldest, they never grow the Vec.
     let gauge = chio_bounded::SizeGauge::new();
-    let kp = make_keypair();
+    let config = make_config();
+    let receipt_snapshot = crate::kernel::authorities::KernelAuthoritySnapshot::new_with_roots(
+        config.authorities,
+        &config.verify_only_keys,
+        &config.capability_issuers,
+        &config.capability_trust_roots,
+    )
+    .expect("install the ring fixture's signing roles");
     let mut log = ReceiptLog::with_capacity(4, gauge.clone());
     // `ChioReceipt::sign` derives the receipt id (content hash), so capture the
     // ids in append order rather than assuming they equal the body label.
     let mut appended_ids: Vec<String> = Vec::new();
     for i in 0..10u32 {
-        let receipt = make_signed_receipt(&kp, &format!("r-{i}"));
+        let receipt = make_signed_receipt(&receipt_snapshot, &format!("r-{i}"));
         appended_ids.push(receipt.id.clone());
         log.append(receipt);
     }
@@ -557,7 +672,7 @@ fn receipt_log_ring_caps_and_reports_gauge() {
     // Capacity 0 disables the mirror entirely (store-authoritative default).
     let gauge_zero = chio_bounded::SizeGauge::new();
     let mut log_zero = ReceiptLog::with_capacity(0, gauge_zero.clone());
-    log_zero.append(make_signed_receipt(&kp, "r-zero"));
+    log_zero.append(make_signed_receipt(&receipt_snapshot, "r-zero"));
     assert_eq!(log_zero.len(), 0, "capacity 0 stores nothing");
     assert_eq!(gauge_zero.get(), 0);
 }
@@ -576,14 +691,14 @@ fn kernel_persists_child_receipts_to_sqlite_store() {
     }));
 
     let agent_kp = make_keypair();
-    let capability = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("nested", "sample_via_client")]),
-        300,
-    );
+    let scope = make_scope(vec![make_grant("nested", "sample_via_client")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let capability = make_capability(&kernel, &agent_kp, scope, 300);
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -628,7 +743,7 @@ fn kernel_persists_child_receipts_to_sqlite_store() {
     let context = make_operation_context(
         &session_id,
         "nested-tool-sqlite-1",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -688,14 +803,14 @@ fn nested_admission_denied_while_rss_shedding() {
     }));
 
     let agent_kp = make_keypair();
-    let capability = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("nested", "sample_via_client")]),
-        300,
-    );
+    let scope = make_scope(vec![make_grant("nested", "sample_via_client")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let capability = make_capability(&kernel, &agent_kp, scope, 300);
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -719,6 +834,7 @@ fn nested_admission_denied_while_rss_shedding() {
         )
         .unwrap();
 
+    let receipt_key = selected_receipt_key(&kernel.authority_snapshot());
     // Raise the RSS soft-ceiling shed flag, mirroring the sampler crossing the
     // configured limit.
     kernel.set_rss_shed_for_test(true);
@@ -741,7 +857,7 @@ fn nested_admission_denied_while_rss_shedding() {
     let context = make_operation_context(
         &session_id,
         "nested-rss-shed",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -781,8 +897,9 @@ fn nested_admission_denied_while_rss_shedding() {
             )
         })
         .expect("nested shed must persist a signed overload deny receipt");
+    assert_eq!(shed_receipt.signer, receipt_key.id());
     assert!(
-        shed_receipt.verify_integrity_embedded_key().unwrap(),
+        shed_receipt.verify_signature(&receipt_key).unwrap(),
         "nested shed deny receipt must verify"
     );
     match shed_receipt.decision.clone() {
@@ -805,8 +922,10 @@ fn rss_shed_persists_signed_overload_deny_receipt() {
     kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
+    let receipt_key = selected_receipt_key(&kernel.authority_snapshot());
     // Raise the RSS soft-ceiling shed flag, mirroring the sampler crossing the
     // configured limit.
     kernel.set_rss_shed_for_test(true);
@@ -827,8 +946,9 @@ fn rss_shed_persists_signed_overload_deny_receipt() {
         1,
         "shed must persist exactly one deny receipt"
     );
+    assert_eq!(receipts[0].signer, receipt_key.id());
     assert!(
-        receipts[0].verify_integrity_embedded_key().unwrap(),
+        receipts[0].verify_signature(&receipt_key).unwrap(),
         "shed deny receipt must verify"
     );
     match receipts[0].decision.clone() {
@@ -851,22 +971,35 @@ fn non_tool_admission_denied_while_rss_shedding() {
     // prompt completion must not allocate and execute while tool calls are being
     // shed, or the soft ceiling would not shed all new admissions. The helper must
     // shed uniformly (fail-closed Overloaded).
-    let kernel = make_kernel(make_config());
+    let mut config = make_config();
+    let issuer = config
+        .authorities
+        .key_id(chio_core_types::crypto::AuthorityRole::Capability)
+        .expect("configured Capability slot");
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    config
+        .capability_trust_roots
+        .insert(issuer, scope_hash(&scope).unwrap());
+    let kernel = make_kernel(config);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
 
     // Sanity: with shedding OFF the non-tool admission helper passes (valid cap).
-    kernel
-        .validate_non_tool_capability(&cap, &agent_id)
+    let snapshot = kernel.authority_snapshot();
+    let verified = kernel
+        .validate_non_tool_capability(&snapshot, &cap, &agent_id)
         .expect("non-tool admission should pass when not shedding");
+
+    assert_eq!(verified.id(), cap.id);
+    assert_eq!(verified.issuer(), issuer);
+    assert_eq!(verified.subject(), agent_kp.public_key().id());
 
     // Raise the RSS soft-ceiling shed flag, mirroring the sampler crossing the
     // configured limit.
     kernel.set_rss_shed_for_test(true);
 
-    let result = kernel.validate_non_tool_capability(&cap, &agent_id);
+    let result = kernel.validate_non_tool_capability(&snapshot, &cap, &agent_id);
     assert!(
         matches!(result, Err(KernelError::Overloaded { .. })),
         "non-tool admission must shed Overloaded while RSS-shedding, got {result:?}"
@@ -881,21 +1014,21 @@ fn session_tool_call_records_incomplete_terminal_state() {
     }));
 
     let agent_kp = make_keypair();
-    let capability = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("broken", "drop_stream")]),
-        300,
-    );
+    let scope = make_scope(vec![make_grant("broken", "drop_stream")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let capability = make_capability(&kernel, &agent_kp, scope, 300);
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let context = make_operation_context(
         &session_id,
         "incomplete-tool-call",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         dpop_proof: None,
@@ -954,12 +1087,9 @@ fn streamed_tool_receipt_records_chunk_hash_metadata() {
     }));
 
     let agent_kp = make_keypair();
-    let capability = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("stream", "stream_file")]),
-        300,
-    );
+    let scope = make_scope(vec![make_grant("stream", "stream_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let capability = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request_with_arguments(
         "stream-receipt",
         &capability,
@@ -1013,12 +1143,9 @@ fn streamed_tool_byte_limit_truncates_output_and_marks_receipt_incomplete() {
     }));
 
     let agent_kp = make_keypair();
-    let capability = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("stream", "stream_file")]),
-        300,
-    );
+    let scope = make_scope(vec![make_grant("stream", "stream_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let capability = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request_with_arguments(
         "stream-byte-limit",
         &capability,
@@ -1056,7 +1183,7 @@ fn streamed_tool_byte_limit_truncates_output_and_marks_receipt_incomplete() {
 }
 
 #[test]
-fn redaction_reapplies_stream_chunk_cap() {
+fn redaction_reapplies_stream_chunk_cap() -> Result<(), Box<dyn std::error::Error>> {
     // apply_stream_limits runs on the ORIGINAL tool output, before the
     // post-invocation pipeline. A Redact hook that emits a stream with more chunks
     // than `max_stream_chunks` would otherwise bypass the retained-chunk cap and
@@ -1083,6 +1210,7 @@ fn redaction_reapplies_stream_chunk_cap() {
         }
     }
 
+    let _clock = chio_test_support::clock::scope_unix_secs(100);
     let mut config = make_config();
     config.max_stream_total_bytes = 0; // unlimited bytes: isolate the chunk cap
     config.memory_budget.max_stream_chunks = 2;
@@ -1091,8 +1219,17 @@ fn redaction_reapplies_stream_chunk_cap() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let receipt_key = selected_receipt_key(&snapshot);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-redact-recap", &cap, "read_file", "srv-a");
+    let now = kernel.read_authority_time()?.as_secs();
+    let verified =
+        kernel.verify_capability_full_pre_admit(&snapshot, &request.capability, None, now)?;
+    assert_eq!(verified.subject(), agent_kp.public_key().id());
+    let authority =
+        crate::kernel::responses::ResponseAuthority::authenticated(&snapshot, &verified);
 
     // The ORIGINAL output is a small 1-chunk stream that passes the first cap pass.
     let output = ToolServerOutput::Stream(ToolServerStreamResult::Complete(ToolCallStream {
@@ -1101,21 +1238,24 @@ fn redaction_reapplies_stream_chunk_cap() {
         }],
     }));
 
-    let prepared = kernel
-        .prepare_tool_output_with_metadata_and_payee_binding(
-            &request,
-            output,
-            std::time::Duration::from_secs(0),
-            100,
-            0,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-    let response = kernel
-        .publish_prepared_response(&request, prepared)
-        .unwrap();
+    let prepared = kernel.prepare_tool_output_with_metadata_and_payee_binding(
+        authority,
+        &request,
+        output,
+        std::time::Duration::from_secs(0),
+        now,
+        0,
+        None,
+        None,
+        None,
+    )?;
+    assert!(kernel.receipt_log().is_empty());
+    let response = kernel.publish_prepared_response(authority, &request, prepared)?;
+    assert_eq!(kernel.receipt_log().len(), 1);
+    assert_eq!(response.verdict, Verdict::Deny);
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(&receipt_key, &agent_kp.public_key().id())?);
 
     // The redacted 5-chunk stream must be truncated to the 2-chunk cap and marked
     // incomplete, not signed and receipted verbatim.
@@ -1142,6 +1282,7 @@ fn redaction_reapplies_stream_chunk_cap() {
         .and_then(|metadata| metadata.get("stream"))
         .expect("stream metadata");
     assert_eq!(stream_metadata["chunks_received"].as_u64(), Some(2));
+    Ok(())
 }
 
 #[test]
@@ -1229,9 +1370,10 @@ fn checkpoint_triggers_at_100_receipts() {
     let store = SqliteReceiptStore::open(&path).unwrap();
     kernel.set_receipt_store(Box::new(store)).unwrap();
 
-    let grant = make_grant("srv", "echo");
+    let scope = make_scope(vec![make_grant("srv", "echo")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     for i in 0..10 {
@@ -1241,7 +1383,7 @@ fn checkpoint_triggers_at_100_receipts() {
                 capability: cap.clone(),
                 tool_name: "echo".to_string(),
                 server_id: "srv".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({}),
                 dpop_proof: None,
                 execution_nonce: None,
@@ -1291,12 +1433,13 @@ fn concurrent_receipt_checkpointing_keeps_contiguous_batches() {
     let store = SqliteReceiptStore::open(&path).unwrap();
     kernel.set_receipt_store(Box::new(store)).unwrap();
 
-    let grant = make_grant("srv", "echo");
+    let scope = make_scope(vec![make_grant("srv", "echo")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
     let kernel = std::sync::Arc::new(kernel);
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
 
     let handles = (0..12)
         .map(|i| {
@@ -1354,28 +1497,41 @@ fn concurrent_receipt_checkpointing_keeps_contiguous_batches() {
     let _ = std::fs::remove_file(&path);
 }
 
+// Both instances serve the same store and independently install the same
+// policy. Receipt, Checkpoint and Capability keep their separate signing slots.
+fn shared_checkpoint_configs(scope: &ChioScope, batch_size: u64) -> (KernelConfig, KernelConfig) {
+    let mut first = make_monetary_config();
+    let mut second = super::support_monetary::make_monetary_config_with_authorities(Arc::clone(
+        &first.authorities,
+    ));
+    for config in [&mut first, &mut second] {
+        let issuer = config
+            .authorities
+            .key_id(AuthorityRole::Capability)
+            .expect("installed Capability slot");
+        config
+            .capability_trust_roots
+            .insert(issuer, scope_hash(scope).unwrap());
+        config.checkpoint_batch_size = batch_size;
+    }
+    (first, second)
+}
+
 #[test]
 fn checkpoint_counters_restore_when_store_is_reattached() {
     let path = unique_receipt_db_path("chio-checkpoint-restart");
-    let kernel_kp = make_keypair();
-    let mut first_config = make_monetary_config();
-    first_config.keypair = kernel_kp.clone();
-    first_config.checkpoint_batch_size = 2;
-    let mut second_config = make_monetary_config();
-    second_config.keypair = kernel_kp;
-    second_config.checkpoint_batch_size = 2;
-
+    let scope = make_scope(vec![make_grant("srv", "echo")]);
+    let (first_config, second_config) = shared_checkpoint_configs(&scope, 2);
     let agent_kp = Keypair::generate();
-    let grant = make_grant("srv", "echo");
     let mut first_kernel = make_kernel(first_config);
     first_kernel.register_tool_server(Box::new(EchoServer::new("srv", vec!["echo"])));
     first_kernel
         .set_receipt_store(Box::new(SqliteReceiptStore::open(&path).unwrap()))
         .unwrap();
     let cap = first_kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
 
     for i in 0..2 {
         first_kernel
@@ -1469,16 +1625,9 @@ fn checkpoint_counters_restore_when_store_is_reattached() {
 #[test]
 fn checkpoint_counters_refresh_across_kernels_sharing_store() {
     let path = unique_receipt_db_path("chio-checkpoint-two-kernels");
-    let kernel_kp = make_keypair();
-    let mut first_config = make_monetary_config();
-    first_config.keypair = kernel_kp.clone();
-    first_config.checkpoint_batch_size = 1;
-    let mut second_config = make_monetary_config();
-    second_config.keypair = kernel_kp;
-    second_config.checkpoint_batch_size = 1;
-
+    let scope = make_scope(vec![make_grant("srv", "echo")]);
+    let (first_config, second_config) = shared_checkpoint_configs(&scope, 1);
     let agent_kp = Keypair::generate();
-    let grant = make_grant("srv", "echo");
     let mut first_kernel = make_kernel(first_config);
     let mut second_kernel = make_kernel(second_config);
     first_kernel.register_tool_server(Box::new(EchoServer::new("srv", vec!["echo"])));
@@ -1491,9 +1640,9 @@ fn checkpoint_counters_refresh_across_kernels_sharing_store() {
         .unwrap();
 
     let cap = first_kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
 
     first_kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1594,9 +1743,10 @@ fn inclusion_proof_verifies_against_stored_checkpoint() {
     let store = SqliteReceiptStore::open(&path).unwrap();
     kernel.set_receipt_store(Box::new(store)).unwrap();
 
-    let grant = make_grant("srv", "echo");
+    let scope = make_scope(vec![make_grant("srv", "echo")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     for i in 0..5 {
@@ -1606,7 +1756,7 @@ fn inclusion_proof_verifies_against_stored_checkpoint() {
                 capability: cap.clone(),
                 tool_name: "echo".to_string(),
                 server_id: "srv".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({}),
                 dpop_proof: None,
                 execution_nonce: None,
@@ -1662,9 +1812,10 @@ fn background_checkpoints_are_installed_at_store_attach_and_fire_off_the_request
         .set_receipt_store(Box::new(SqliteReceiptStore::open(&path).unwrap()))
         .unwrap();
 
-    let grant = make_grant("srv", "echo");
+    let scope = make_scope(vec![make_grant("srv", "echo")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
     for i in 0..2 {
         kernel
@@ -1673,7 +1824,7 @@ fn background_checkpoints_are_installed_at_store_attach_and_fire_off_the_request
                 capability: cap.clone(),
                 tool_name: "echo".to_string(),
                 server_id: "srv".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({ "i": i }),
                 dpop_proof: None,
                 execution_nonce: None,

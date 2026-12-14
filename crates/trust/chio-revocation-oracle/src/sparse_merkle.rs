@@ -1,12 +1,27 @@
 use std::collections::HashMap;
 
-use rs_merkle::{algorithms::Sha256, Hasher, MerkleProof};
+use rs_merkle::{Hasher, MerkleProof};
+use sha2::{Digest, Sha256};
+
+#[derive(Clone)]
+struct NodeHasher;
+
+impl Hasher for NodeHasher {
+    type Hash = [u8; 32];
+    fn hash(data: &[u8]) -> Self::Hash {
+        Sha256::new()
+            .chain_update([1])
+            .chain_update(data)
+            .finalize()
+            .into()
+    }
+}
 
 use crate::api::{
     EpochRoot, InclusionProof, NonInclusionProof, Result, RevocationKey, RevocationOracle,
     RevocationOracleError,
 };
-use crate::{EpochRootSigner, SignedEpochRoot};
+use crate::{EpochRootAuthority, SignedEpochRoot};
 
 #[derive(Debug, Clone)]
 struct LeafRecord {
@@ -58,13 +73,14 @@ impl InMemoryRevocationOracle {
             return Err(RevocationOracleError::InvalidProof);
         }
 
-        let parsed = MerkleProof::<Sha256>::from_bytes(&proof.proof_bytes)
+        let parsed = MerkleProof::<NodeHasher>::from_bytes(&proof.proof_bytes)
             .map_err(|_| RevocationOracleError::InvalidProof)?;
         let ok = parsed.verify(
             proof.epoch_root.root_hash,
             &[proof.leaf_index],
             &[leaf_hash],
-            proof.epoch_root.leaf_count,
+            usize::try_from(proof.epoch_root.leaf_count)
+                .map_err(|_| RevocationOracleError::InvalidProof)?,
         );
         if ok {
             Ok(())
@@ -73,9 +89,19 @@ impl InMemoryRevocationOracle {
         }
     }
 
+    /// Checks absence against this local state only.
     #[must_use]
     pub fn verify_non_inclusion(&self, proof: &NonInclusionProof) -> bool {
-        proof.epoch_root == self.epoch_root() && !self.contains(&proof.key)
+        proof.epoch_root == self.current_root() && !self.contains(&proof.key)
+    }
+
+    pub(crate) fn current_root(&self) -> EpochRoot {
+        EpochRoot {
+            epoch: self.epoch,
+            root_hash: self.current_root_hash(),
+            leaf_count: self.leaf_count() as u64,
+            issued_at_unix_ms: self.issued_at_unix_ms,
+        }
     }
 
     fn current_root_hash(&self) -> [u8; 32] {
@@ -89,11 +115,13 @@ impl InMemoryRevocationOracle {
     fn leaf_hash(key: &RevocationKey) -> Result<[u8; 32]> {
         Self::validate_key(key)?;
         let subject = key.subject_id.as_str().as_bytes();
-        let mut bytes = Vec::with_capacity(subject.len() + 16);
-        bytes.extend_from_slice(&Self::subject_len_prefix(subject)?);
-        bytes.extend_from_slice(subject);
-        bytes.extend_from_slice(&key.epoch_nonce.get().to_be_bytes());
-        Ok(Sha256::hash(&bytes))
+        Ok(Sha256::new()
+            .chain_update(b"\x00chio.revocation-oracle.leaf.v1\0")
+            .chain_update(Self::subject_len_prefix(subject)?)
+            .chain_update(subject)
+            .chain_update(key.epoch_nonce.get().to_be_bytes())
+            .finalize()
+            .into())
     }
 
     fn validate_key(key: &RevocationKey) -> Result<()> {
@@ -112,8 +140,8 @@ impl InMemoryRevocationOracle {
         Ok(length.to_be_bytes())
     }
 
-    pub fn signed_epoch_root(&self, signer: &impl EpochRootSigner) -> Result<SignedEpochRoot> {
-        SignedEpochRoot::sign(self.epoch_root(), signer)
+    pub fn signed_epoch_root(&self, signer: &EpochRootAuthority) -> Result<SignedEpochRoot> {
+        signer.sign(&self.current_root())
     }
 
     fn append_leaf(&mut self, hash: [u8; 32]) {
@@ -131,7 +159,7 @@ impl InMemoryRevocationOracle {
             let Some(left) = self.layers[level].get(left_index).copied() else {
                 break;
             };
-            let parent = Sha256::concat_and_hash(&left, self.layers[level].get(right_index));
+            let parent = NodeHasher::concat_and_hash(&left, self.layers[level].get(right_index));
             if self.layers.len() == level + 1 {
                 self.layers.push(Vec::new());
             }
@@ -188,20 +216,15 @@ impl RevocationOracle for InMemoryRevocationOracle {
         // a root issued strictly before the previous epoch as still
         // fresh. Fail-closed on the time field by taking the max.
         self.issued_at_unix_ms = self.issued_at_unix_ms.max(now_unix_ms);
-        Ok(self.epoch_root())
+        Ok(self.current_root())
     }
 
     fn contains(&self, key: &RevocationKey) -> bool {
         self.records.contains_key(key)
     }
 
-    fn epoch_root(&self) -> EpochRoot {
-        EpochRoot {
-            epoch: self.epoch,
-            root_hash: self.current_root_hash(),
-            leaf_count: self.leaf_count(),
-            issued_at_unix_ms: self.issued_at_unix_ms,
-        }
+    fn epoch_root(&self) -> Result<EpochRoot> {
+        Ok(self.current_root())
     }
 
     fn inclusion_proof(&self, key: &RevocationKey) -> Result<InclusionProof> {
@@ -212,7 +235,7 @@ impl RevocationOracle for InMemoryRevocationOracle {
             .ok_or(RevocationOracleError::NotRevoked)?;
         Ok(InclusionProof {
             key: key.clone(),
-            epoch_root: self.epoch_root(),
+            epoch_root: self.current_root(),
             leaf_index: record.index,
             leaf_hash: record.hash,
             proof_bytes: self.proof_bytes_for_index(record.index),
@@ -230,7 +253,7 @@ impl RevocationOracle for InMemoryRevocationOracle {
         }
         Ok(NonInclusionProof {
             key,
-            epoch_root: self.epoch_root(),
+            epoch_root: self.current_root(),
             checked_at_unix_ms: now_unix_ms,
         })
     }
@@ -240,6 +263,42 @@ impl RevocationOracle for InMemoryRevocationOracle {
 mod tests {
     use super::*;
     use crate::{EpochNonce, RevocationOracleError, SubjectId};
+
+    #[test]
+    fn leaf_hash_uses_its_domain_and_prefix() -> Result<()> {
+        let key = RevocationKey::new("a", EpochNonce::new(7));
+        let expected: [u8; 32] = Sha256::digest(
+            b"\x00chio.revocation-oracle.leaf.v1\0\0\0\0\0\0\0\0\x01a\0\0\0\0\0\0\0\x07",
+        )
+        .into();
+        assert_eq!(InMemoryRevocationOracle::leaf_hash(&key)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn interior_node_presented_as_a_leaf_fails_inclusion() -> Result<()> {
+        let mut oracle = InMemoryRevocationOracle::new();
+        let a = RevocationKey::new("a", EpochNonce::new(7));
+        let b = RevocationKey::new("b", EpochNonce::new(7));
+        oracle.insert(a.clone(), 1)?;
+        let root = oracle.insert(b.clone(), 2)?;
+        let expected: [u8; 32] = Sha256::new()
+            .chain_update([1])
+            .chain_update(InMemoryRevocationOracle::leaf_hash(&a)?)
+            .chain_update(InMemoryRevocationOracle::leaf_hash(&b)?)
+            .finalize()
+            .into();
+        assert_eq!(root.root_hash, expected);
+        let mut proof = oracle.inclusion_proof(&a)?;
+        proof.leaf_hash = expected;
+        proof.proof_bytes.clear();
+        proof.epoch_root.leaf_count = 1;
+        assert_eq!(
+            InMemoryRevocationOracle::verify_inclusion(&proof),
+            Err(RevocationOracleError::InvalidProof)
+        );
+        Ok(())
+    }
 
     #[test]
     fn subject_len_prefix_encodes_subject_length_big_endian() -> Result<()> {
@@ -306,14 +365,19 @@ mod tests {
         let mut oracle = InMemoryRevocationOracle::new();
         let key = RevocationKey::new(SubjectId::from("subject-a"), EpochNonce::new(7));
         oracle.insert(key, 10)?;
-        let signer = crate::Ed25519RootSigner::from_signing_key(
-            "m04-test",
+        let signer = crate::EpochRootAuthority::from_seed_text(
             "0303030303030303030303030303030303030303030303030303030303030303",
         )?;
 
         let signed = oracle.signed_epoch_root(&signer)?;
 
-        signed.verify(&signer.verifier())
+        crate::verify_epoch_root(
+            &signed,
+            &crate::RevocationFeedPin::new(
+                chio_core_types::Keypair::from_seed(&[3; 32]).public_key(),
+            ),
+        )
+        .map(|_| ())
     }
 
     /// Regression: clock skew backward across `insert` calls must not

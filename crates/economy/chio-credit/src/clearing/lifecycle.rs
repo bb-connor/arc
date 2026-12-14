@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use chio_core_types::economic_continuity::{
-    EconomicContentV1, EconomicEffectSlotV1, EconomicFrostBindingV1, EconomicRequestReplayV1,
+    EconomicContentV1, EconomicEffectSlotV1, EconomicQuorumBindingV1, EconomicRequestReplayV1,
     EconomicResourceHeadV1, EconomicResourceKeyV1, EconomicStateAnchorError, EconomicStateBatchV1,
     EconomicStateTransitionV1, EconomicTransitionAuthorizationV1, EconomicTransitionProofVerifier,
     VerifiedEconomicStateView, CHIO_ECONOMIC_RESOURCE_HEAD_SCHEMA, MAX_ECONOMIC_TRANSITIONS,
@@ -38,6 +38,23 @@ const ROUND_LIFECYCLE_GENESIS_DOMAIN: &[u8] = b"chio.clearing.round-lifecycle.ge
 const ROUND_TRANSITION_PROOF_DOMAIN: &[u8] = b"chio.clearing.round-transition-proof.digest.v1\0";
 const RESERVATION_HEAD_ROOT_DOMAIN: &[u8] = b"chio.clearing.reservation-head-root.v1\0";
 const INTENT_RECONCILIATION_CHAIN_DOMAIN: &[u8] = b"chio.clearing.intent-reconciliation-chain.v1\0";
+
+// Both exits from Finalizing bind the same quorum action. Require the
+// economic resource alphabet and the quorum byte limit before reserving.
+pub(crate) fn validate_clearing_identifier(
+    field: &'static str,
+    value: &str,
+) -> Result<(), ClearingError> {
+    validate_text(field, value)?;
+    if value.len() > 128
+        || !value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'/' | b'-')
+        })
+    {
+        return Err(ClearingError::InvalidField(field));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -272,6 +289,8 @@ pub struct ClearingRoundLifecycleRecordV1 {
 
 impl ClearingRoundLifecycleRecordV1 {
     pub fn reserved(core: &NettingRoundCoreV1) -> Result<Self, ClearingError> {
+        validate_clearing_identifier("round_id", &core.round_id)?;
+        validate_clearing_identifier("governance_scope_id", &core.governance_scope_id)?;
         validate_round_core(core)?;
         let record = Self {
             schema: CLEARING_ROUND_LIFECYCLE_SCHEMA.to_owned(),
@@ -301,8 +320,8 @@ impl ClearingRoundLifecycleRecordV1 {
         if self.schema != CLEARING_ROUND_LIFECYCLE_SCHEMA {
             return Err(ClearingError::InvalidField("round_lifecycle_schema"));
         }
-        validate_text("round_id", &self.round_id)?;
-        validate_text("governance_scope_id", &self.governance_scope_id)?;
+        validate_clearing_identifier("round_id", &self.round_id)?;
+        validate_clearing_identifier("governance_scope_id", &self.governance_scope_id)?;
         validate_digest("round_core_digest", &self.round_core_digest)?;
         validate_digest("input_manifest_digest", &self.input_manifest_digest)?;
         validate_digest("reservation_root", &self.reservation_root)?;
@@ -597,14 +616,14 @@ pub enum ClearingRoundTransitionV1 {
     },
     Finalize {
         finalization_digest: String,
-        frost: EconomicFrostBindingV1,
+        quorum: EconomicQuorumBindingV1,
     },
     BeginAbort {
         abort_digest: String,
         zero_dispatch_proof_digest: String,
         authority_digest: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        frost_burn_checkpoint_digest: Option<String>,
+        quorum_burn_checkpoint_digest: Option<String>,
     },
     Abort {
         abort_digest: String,
@@ -669,25 +688,25 @@ impl ClearingRoundTransitionV1 {
             }
             Self::Finalize {
                 finalization_digest,
-                frost,
+                quorum,
             } => {
                 validate_digest("finalization_digest", finalization_digest)?;
-                frost
+                quorum
                     .validate()
-                    .map_err(|_| ClearingError::InvalidField("frost_binding"))
+                    .map_err(|_| ClearingError::InvalidField("quorum_binding"))
             }
             Self::BeginAbort {
                 abort_digest,
                 zero_dispatch_proof_digest,
                 authority_digest,
-                frost_burn_checkpoint_digest,
+                quorum_burn_checkpoint_digest,
             } => {
                 validate_digest("abort_digest", abort_digest)?;
                 validate_digest("zero_dispatch_proof_digest", zero_dispatch_proof_digest)?;
                 validate_digest("abort_authority_digest", authority_digest)?;
                 validate_optional_digest(
-                    "frost_burn_checkpoint_digest",
-                    frost_burn_checkpoint_digest.as_deref(),
+                    "quorum_burn_checkpoint_digest",
+                    quorum_burn_checkpoint_digest.as_deref(),
                 )
             }
             Self::Abort {
@@ -775,14 +794,14 @@ impl ClearingRoundTransitionV1 {
             (
                 ClearingRoundLifecycleStateV1::Reserved | ClearingRoundLifecycleStateV1::Proposed,
                 Self::BeginAbort {
-                    frost_burn_checkpoint_digest: None,
+                    quorum_burn_checkpoint_digest: None,
                     ..
                 },
             ) => Ok(ClearingRoundLifecycleStateV1::Aborting),
             (
                 ClearingRoundLifecycleStateV1::Finalizing,
                 Self::BeginAbort {
-                    frost_burn_checkpoint_digest: Some(_),
+                    quorum_burn_checkpoint_digest: Some(_),
                     ..
                 },
             ) => Ok(ClearingRoundLifecycleStateV1::Aborting),
@@ -823,9 +842,9 @@ impl ClearingRoundTransitionV1 {
         }
     }
 
-    fn frost(&self) -> Option<&EconomicFrostBindingV1> {
+    fn quorum(&self) -> Option<&EconomicQuorumBindingV1> {
         match self {
-            Self::Finalize { frost, .. } => Some(frost),
+            Self::Finalize { quorum, .. } => Some(quorum),
             _ => None,
         }
     }
@@ -915,8 +934,8 @@ impl ClearingRoundTransitionProofV1 {
         if self.schema != CLEARING_ROUND_TRANSITION_PROOF_SCHEMA {
             return Err(ClearingError::InvalidField("round_transition_proof_schema"));
         }
-        validate_text("round_id", &self.round_id)?;
-        validate_text("governance_scope_id", &self.governance_scope_id)?;
+        validate_clearing_identifier("round_id", &self.round_id)?;
+        validate_clearing_identifier("governance_scope_id", &self.governance_scope_id)?;
         validate_digest("round_core_digest", &self.round_core_digest)?;
         validate_digest("input_manifest_digest", &self.input_manifest_digest)?;
         validate_digest("source_round_head_digest", &self.source_round_head_digest)?;
@@ -1033,6 +1052,26 @@ impl ClearingLifecycleProjectionV1 {
     }
 }
 
+/// Compose a live finalization while consuming the certificate verified by
+/// federation for this execution. A recorded transition is replay evidence only.
+pub fn compose_clearing_finalization_transition(
+    current_round_head: &EconomicResourceHeadV1,
+    reservations: &[AnchoredClearingObligationV1],
+    acceptances: &VerifiedClearingParticipantAcceptancesV1,
+    signed: &SignedClearingRoundFinalizationV1,
+    quorum: chio_federation::quorum_cert::VerifiedQuorumAuthorization,
+    trust: &ClearingAuthorityTrustV1,
+) -> Result<ClearingLifecycleProjectionV1, ClearingError> {
+    let verified =
+        verify_clearing_round_finalization(current_round_head, acceptances, signed, quorum, trust)?;
+    compose_lifecycle_transition(
+        current_round_head,
+        reservations,
+        verified.finalize_transition(),
+        trust.trusted_time_unix_ms,
+    )
+}
+
 pub fn compose_clearing_lifecycle_transition(
     current_round_head: &EconomicResourceHeadV1,
     reservations: &[AnchoredClearingObligationV1],
@@ -1041,7 +1080,8 @@ pub fn compose_clearing_lifecycle_transition(
 ) -> Result<ClearingLifecycleProjectionV1, ClearingError> {
     if matches!(
         transition,
-        ClearingRoundTransitionV1::BeginDispatch { .. }
+        ClearingRoundTransitionV1::Finalize { .. }
+            | ClearingRoundTransitionV1::BeginDispatch { .. }
             | ClearingRoundTransitionV1::BeginReconciliation { .. }
             | ClearingRoundTransitionV1::Satisfy { .. }
             | ClearingRoundTransitionV1::Incident { .. }
@@ -1150,7 +1190,7 @@ fn compose_lifecycle_transition_inner(
     } else {
         current_record.advance(&proof.transition, proof_digest.clone())?
     };
-    let frost = proof.transition.frost().cloned();
+    let quorum = proof.transition.quorum().cloned();
     let mut transitions = Vec::with_capacity(proof.reservations.len() + 1);
     transitions.push(EconomicStateTransitionV1 {
         resource_key: current_round_head.resource_key.clone(),
@@ -1158,7 +1198,7 @@ fn compose_lifecycle_transition_inner(
         next_head: next_round_head(
             current_round_head,
             &next_record,
-            frost.clone(),
+            quorum.clone(),
             trusted_clock_high_water,
         )?,
         transition_proof_digest: proof_digest.clone(),
@@ -1173,18 +1213,18 @@ fn compose_lifecycle_transition_inner(
             released_obligation_head(
                 current,
                 &proof.transition,
-                frost.clone(),
+                quorum.clone(),
                 trusted_clock_high_water,
             )?
         } else if proof.transition.satisfies_reservations() {
             satisfied_obligation_head(
                 current,
                 &proof.transition,
-                frost.clone(),
+                quorum.clone(),
                 trusted_clock_high_water,
             )?
         } else {
-            preserved_obligation_head(&current.head, frost.clone(), trusted_clock_high_water)?
+            preserved_obligation_head(&current.head, quorum.clone(), trusted_clock_high_water)?
         };
         transitions.push(EconomicStateTransitionV1 {
             resource_key: binding.resource_key.clone(),
@@ -1208,47 +1248,45 @@ pub trait ClearingLifecycleProofResolver: Send + Sync {
     fn resolve(&self, proof_digest: &str) -> Result<ClearingRoundTransitionProofV1, ClearingError>;
 }
 
+/// What the retained evidence establishes about a clearing transition.
+///
+/// Completion before rotation is a historical fact. A historical certificate
+/// cannot be used as the quorum for a new economic state advance.
+///
+/// ```compile_fail,E0308
+/// use chio_credit::clearing::ClearingReplayResultV1;
+/// use chio_core_types::economic_continuity::EconomicTransitionAuthorizationV1;
+/// fn promote(result: ClearingReplayResultV1) -> EconomicTransitionAuthorizationV1 {
+///     result
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClearingReplayResultV1 {
+    Direct,
+    HistoricalFinalization { quorum: EconomicQuorumBindingV1 },
+}
+
+impl ClearingReplayResultV1 {
+    fn direct_advance(&self) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
+        match self {
+            Self::Direct => Ok(EconomicTransitionAuthorizationV1::Direct),
+            Self::HistoricalFinalization { .. } => Err(ClearingError::AuthorityVerification),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearingLifecycleAuthorityVerificationV1 {
-    authorization: EconomicTransitionAuthorizationV1,
+    proof_digest: String,
+    result: ClearingReplayResultV1,
     expected_reconciliation_slot: Option<EconomicEffectSlotV1>,
     verified_zero_intent: bool,
 }
 
 impl ClearingLifecycleAuthorityVerificationV1 {
     #[must_use]
-    pub const fn direct(authorization: EconomicTransitionAuthorizationV1) -> Self {
-        Self {
-            authorization,
-            expected_reconciliation_slot: None,
-            verified_zero_intent: false,
-        }
-    }
-
-    #[must_use]
-    pub const fn zero_intent(authorization: EconomicTransitionAuthorizationV1) -> Self {
-        Self {
-            authorization,
-            expected_reconciliation_slot: None,
-            verified_zero_intent: true,
-        }
-    }
-
-    #[must_use]
-    pub const fn reconciled(
-        authorization: EconomicTransitionAuthorizationV1,
-        expected_reconciliation_slot: EconomicEffectSlotV1,
-    ) -> Self {
-        Self {
-            authorization,
-            expected_reconciliation_slot: Some(expected_reconciliation_slot),
-            verified_zero_intent: false,
-        }
-    }
-
-    #[must_use]
-    pub const fn authorization(&self) -> &EconomicTransitionAuthorizationV1 {
-        &self.authorization
+    pub const fn result(&self) -> &ClearingReplayResultV1 {
+        &self.result
     }
 
     #[must_use]
@@ -1318,6 +1356,11 @@ impl EconomicTransitionProofVerifier for ClearingLifecycleBatchVerifier {
             .authority_verifier
             .verify(&proof)
             .map_err(|_| rejected_batch(batch))?;
+        if verified.proof_digest != proof.digest().map_err(|_| rejected_batch(batch))?
+            || verified.proof_digest != round_transition.transition_proof_digest
+        {
+            return Err(rejected_batch(batch));
+        }
         let reconciliation = matches!(
             proof.transition,
             ClearingRoundTransitionV1::BeginReconciliation { .. }
@@ -1334,10 +1377,11 @@ impl EconomicTransitionProofVerifier for ClearingLifecycleBatchVerifier {
             verified.verified_zero_intent(),
         )
         .map_err(|_| rejected_batch(batch))?;
-        Ok(vec![
-            verified.authorization().clone();
-            batch.transitions.len()
-        ])
+        let direct = verified
+            .result()
+            .direct_advance()
+            .map_err(|_| rejected_batch(batch))?;
+        Ok(vec![direct; batch.transitions.len()])
     }
 }
 
@@ -1419,7 +1463,7 @@ fn reservation_binding(
 fn next_round_head(
     current: &EconomicResourceHeadV1,
     record: &ClearingRoundLifecycleRecordV1,
-    frost: Option<EconomicFrostBindingV1>,
+    quorum: Option<EconomicQuorumBindingV1>,
     trusted_clock_high_water: u64,
 ) -> Result<EconomicResourceHeadV1, ClearingError> {
     let state = inline_content(record)?;
@@ -1438,7 +1482,7 @@ fn next_round_head(
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost,
+        quorum,
         terminal_result: None,
         trusted_clock_high_water,
         predecessor_digest: Some(
@@ -1455,7 +1499,7 @@ fn next_round_head(
 
 fn preserved_obligation_head(
     current: &EconomicResourceHeadV1,
-    frost: Option<EconomicFrostBindingV1>,
+    quorum: Option<EconomicQuorumBindingV1>,
     trusted_clock_high_water: u64,
 ) -> Result<EconomicResourceHeadV1, ClearingError> {
     let mut next = current.clone();
@@ -1466,7 +1510,7 @@ fn preserved_obligation_head(
             .digest()
             .map_err(|_| ClearingError::InvalidField("obligation_head"))?,
     );
-    next.frost = frost;
+    next.quorum = quorum;
     next.trusted_clock_high_water = trusted_clock_high_water;
     current
         .validate_successor(&next)
@@ -1477,7 +1521,7 @@ fn preserved_obligation_head(
 fn released_obligation_head(
     current: &AnchoredClearingObligationV1,
     transition: &ClearingRoundTransitionV1,
-    frost: Option<EconomicFrostBindingV1>,
+    quorum: Option<EconomicQuorumBindingV1>,
     trusted_clock_high_water: u64,
 ) -> Result<EconomicResourceHeadV1, ClearingError> {
     let ClearingRoundTransitionV1::Abort {
@@ -1517,7 +1561,7 @@ fn released_obligation_head(
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost,
+        quorum,
         terminal_result: None,
         trusted_clock_high_water,
         predecessor_digest: Some(
@@ -1537,7 +1581,7 @@ fn released_obligation_head(
 fn satisfied_obligation_head(
     current: &AnchoredClearingObligationV1,
     transition: &ClearingRoundTransitionV1,
-    frost: Option<EconomicFrostBindingV1>,
+    quorum: Option<EconomicQuorumBindingV1>,
     trusted_clock_high_water: u64,
 ) -> Result<EconomicResourceHeadV1, ClearingError> {
     let ClearingRoundTransitionV1::Satisfy {
@@ -1575,7 +1619,7 @@ fn satisfied_obligation_head(
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost,
+        quorum,
         terminal_result: None,
         trusted_clock_high_water,
         predecessor_digest: Some(
@@ -1668,7 +1712,7 @@ fn verify_projection(
         || round_transition.expected_head_digest.as_deref()
             != Some(proof.source_round_head_digest.as_str())
         || validate_round_head(&round_transition.next_head, &actual_next).is_err()
-        || round_transition.next_head.frost.as_ref() != proof.transition.frost()
+        || round_transition.next_head.quorum.as_ref() != proof.transition.quorum()
     {
         return Err(ClearingError::IncompleteLifecycleProjection);
     }
@@ -1732,20 +1776,20 @@ fn verify_projection(
             released_obligation_head(
                 &expected,
                 &proof.transition,
-                proof.transition.frost().cloned(),
+                proof.transition.quorum().cloned(),
                 transition.next_head.trusted_clock_high_water,
             )?
         } else if proof.transition.satisfies_reservations() {
             satisfied_obligation_head(
                 &expected,
                 &proof.transition,
-                proof.transition.frost().cloned(),
+                proof.transition.quorum().cloned(),
                 transition.next_head.trusted_clock_high_water,
             )?
         } else {
             preserved_obligation_head(
                 current_head,
-                proof.transition.frost().cloned(),
+                proof.transition.quorum().cloned(),
                 transition.next_head.trusted_clock_high_water,
             )?
         };
@@ -1802,6 +1846,105 @@ fn rejected_batch(batch: &EconomicStateBatchV1) -> EconomicStateAnchorError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn boundary_core() -> NettingRoundCoreV1 {
+        NettingRoundCoreV1 {
+            schema: CLEARING_ROUND_CORE_SCHEMA.into(),
+            round_id: "r".repeat(128),
+            epoch: 1,
+            governance_scope_id: "s".repeat(128),
+            clearing_authority_id: "clearing".into(),
+            clearing_authority_key_epoch: 1,
+            currency: "USD".into(),
+            algorithm_version: CLEARING_ALGORITHM_V1.into(),
+            participant_snapshot_digest: "01".repeat(32),
+            input_manifest_digest: "02".repeat(32),
+            input_count: 1,
+            reservation_root: "03".repeat(32),
+            dispute_window_ends_at_unix_ms: 9_000,
+            generated_at_unix_ms: 8_000,
+        }
+    }
+
+    #[test]
+    fn clearing_round_rejects_unusable_identifiers_before_reservation() {
+        for invalid in [
+            "x".repeat(129),
+            "round?".into(),
+            "round 1".into(),
+            "é".into(),
+        ] {
+            let round = NettingRoundCoreV1 {
+                round_id: invalid.clone(),
+                ..boundary_core()
+            };
+            let scope = NettingRoundCoreV1 {
+                governance_scope_id: invalid,
+                ..boundary_core()
+            };
+            assert!(matches!(
+                ClearingRoundLifecycleRecordV1::reserved(&round),
+                Err(ClearingError::InvalidField("round_id"))
+            ));
+            assert!(matches!(
+                ClearingRoundLifecycleRecordV1::reserved(&scope),
+                Err(ClearingError::InvalidField("governance_scope_id"))
+            ));
+        }
+    }
+
+    #[test]
+    fn clearing_round_maximum_identifiers_preserve_both_finalizing_transitions(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let core = boundary_core();
+        EconomicResourceKeyV1 {
+            resource_family: CLEARING_ROUND_RESOURCE_FAMILY.into(),
+            scope_id: core.governance_scope_id.clone(),
+            resource_id: core.round_id.clone(),
+        }
+        .validate()?;
+        // Structural transitions only. Live execution still needs the sealed log.
+        let finalizing = ClearingRoundLifecycleRecordV1::reserved(&core)?
+            .advance(
+                &ClearingRoundTransitionV1::Propose {
+                    output_manifest_digest: "04".repeat(32),
+                    authority_digest: "05".repeat(32),
+                },
+                "06".repeat(32),
+            )?
+            .advance(
+                &ClearingRoundTransitionV1::BeginFinalization {
+                    acceptance_root: "07".repeat(32),
+                    acceptance_count: 1,
+                    authority_digest: "08".repeat(32),
+                },
+                "09".repeat(32),
+            )?;
+        let finalize = ClearingRoundTransitionV1::Finalize {
+            finalization_digest: "0a".repeat(32),
+            quorum: EconomicQuorumBindingV1 {
+                authorization_slot_id: "0b".repeat(32),
+                authorization_id: "0c".repeat(32),
+                action_digest: "0d".repeat(32),
+                signer_set_digest: "0e".repeat(32),
+            },
+        };
+        let abort = ClearingRoundTransitionV1::BeginAbort {
+            abort_digest: "0f".repeat(32),
+            zero_dispatch_proof_digest: "10".repeat(32),
+            authority_digest: "11".repeat(32),
+            quorum_burn_checkpoint_digest: Some("12".repeat(32)),
+        };
+        assert_eq!(
+            finalizing.advance(&finalize, "13".repeat(32))?.state(),
+            ClearingRoundLifecycleStateV1::Finalized
+        );
+        assert_eq!(
+            finalizing.advance(&abort, "14".repeat(32))?.state(),
+            ClearingRoundLifecycleStateV1::Aborting
+        );
+        Ok(())
+    }
 
     #[test]
     fn round_transition_count_rejects_input_padding_overflow() {

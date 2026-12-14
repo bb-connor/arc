@@ -6,7 +6,8 @@
 //! `(receipt_id, leaf_hash, inclusion_proof, root)` tuple shape as the
 //! differential anchored-root harness. The tests mutate a receipt byte, reverse
 //! odd-index sibling order, truncate a path, and pad a path. Rust and TypeScript
-//! must reject the same malformed tuples.
+//! must accept the valid controls and reject the same malformed tuples.
+//! The single-leaf replay uses the canary already pinned by `anchored_root.rs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,7 +23,9 @@ const EXPECTED_FIXTURE_COUNT: usize = 50;
 const FIXED_CLOCK_EPOCH_MS: u64 = 1_767_225_600_000;
 const CANARY_RECEIPT_ID: &str = "allow_simple/01_basic_capability";
 const CANARY_FIXTURE_PATH: &str = "tests/replay/fixtures/allow_simple/01_basic_capability.json";
+const CANARY_ROOT: &str = "0xe4b0ab524d5ed0a97dec2d92d0dceba4d1b8abb551acacfafff9df69a16436bb";
 const TYPESCRIPT_TAMPER_SCRIPT: &str = r#"
+let tamperFailure;
 try {
   const fixturesRoot = process.env.CHIO_REPLAY_FIXTURES_ROOT;
   const expectedCount = Number(process.env.CHIO_REPLAY_EXPECTED_COUNT);
@@ -40,6 +43,7 @@ try {
   const {
     ReplayScenarioError,
     leafHash,
+    runReplayScenario,
     runReplayScenarios,
     verifyInclusionProof,
   } = await import("./src/replay.ts");
@@ -47,6 +51,37 @@ try {
   const output = outputs.find((candidate) => candidate.scenario.name === receiptId);
   if (output == null) {
     throw new Error(`missing replay output for ${receiptId}`);
+  }
+
+  const expectedRoot = process.env.CHIO_REPLAY_EXPECTED_ROOT;
+  function matchesCanary({ receiptBytes, anchoredRoot }) {
+    const proof = anchoredRoot.inclusion_proof;
+    const computed = leafHash(receiptBytes);
+    return (
+      !!expectedRoot && anchoredRoot.receipt_id === receiptId &&
+      anchoredRoot.leaf_hash === computed && anchoredRoot.root === expectedRoot &&
+      proof.tree_size === 1 && proof.leaf_index === 0 &&
+      verifyInclusionProof(computed, proof, expectedRoot)
+    );
+  }
+  if (!matchesCanary(output)) {
+    throw new Error("replay canary does not match the pinned singleton root");
+  }
+
+  const replacement = runReplayScenario({
+    ...output.scenario,
+    manifest: { ...output.scenario.manifest, expected_verdict: "deny" },
+  });
+  const other = replacement.anchoredRoot;
+  if (
+    other.root === expectedRoot || other.receipt_id !== receiptId ||
+    other.leaf_hash !== leafHash(replacement.receiptBytes) ||
+    !verifyInclusionProof(other.leaf_hash, other.inclusion_proof, other.root)
+  ) {
+    throw new Error("invalid control for the alternate replay verdict");
+  }
+  if (matchesCanary(replacement)) {
+    throw new Error("replacement replay supplied its own root");
   }
 
   const tamperedLeafBytes = new Uint8Array(output.receiptBytes);
@@ -62,19 +97,18 @@ try {
   }
 
   const tamperedLeafHash = leafHash(tamperedLeafBytes);
-  if (verifyInclusionProof(
-    tamperedLeafHash,
-    output.anchoredRoot.inclusion_proof,
-    output.anchoredRoot.root,
-  )) {
+  if (verifyInclusionProof(tamperedLeafHash, output.anchoredRoot.inclusion_proof, expectedRoot)) {
     throw new Error("tampered TypeScript leaf unexpectedly verified");
   }
 
-  throw new ReplayScenarioError("receipt inclusion Merkle proof verification failed");
+  // The SDK returns a boolean. Only the harness creates this diagnostic.
+  tamperFailure = new ReplayScenarioError("receipt inclusion Merkle proof verification failed");
+  throw tamperFailure;
 } catch (error) {
   const name = error && error.name ? error.name : "Error";
   const message = error && error.message ? error.message : String(error);
   if (
+    error === tamperFailure &&
     name === "ReplayScenarioError" &&
     message.includes("receipt inclusion Merkle proof verification failed")
   ) {
@@ -122,12 +156,13 @@ mod formal {
         use chio_anchor::AnchorError;
 
         use crate::{
-            assert_proof_rejected_by_both, build_rust_anchored_root_path, byte_diff_count,
-            mutate_one_leaf_byte, require_bun, run_typescript_leaf_tamper,
-            verify_rust_anchored_root_path, CANARY_RECEIPT_ID,
+            assert_proof_accepted_by_both, assert_proof_rejected_by_both,
+            build_rust_anchored_root_path, byte_diff_count, mutate_one_leaf_byte, require_bun,
+            run_typescript_leaf_tamper, verify_canary_path, verify_rust_anchored_root_path,
+            CANARY_RECEIPT_ID,
         };
         use chio_core::hashing::Hash;
-        use chio_core::merkle::{node_hash, MerkleProof, MerkleTree};
+        use chio_core::merkle::{leaf_hash, node_hash, MerkleProof, MerkleTree};
 
         #[test]
         fn single_byte_flip_fails_closed_on_both() -> Result<(), String> {
@@ -155,11 +190,79 @@ mod formal {
                 typescript_error
                     .error_message
                     .contains("receipt inclusion Merkle proof verification failed"),
-                "tampered TypeScript leaf must fail closed with the replay verification error, got {}",
+                "the TypeScript harness must report the rejected proof, got {}",
                 typescript_error.error_message,
             );
 
             Ok(())
+        }
+
+        #[test]
+        fn coherent_replacement_cannot_supply_its_own_root() -> Result<(), String> {
+            let path = build_rust_anchored_root_path()?;
+            let mut receipt: serde_json::Value = serde_json::from_slice(&path.leaf_bytes)
+                .map_err(|error| format!("parse canary: {error}"))?;
+            assert_eq!(receipt["verdict"], "allow");
+            receipt["verdict"] = serde_json::json!("deny");
+            let replacement = chio_core::canonical::canonical_json_bytes(&receipt)
+                .map_err(|error| format!("canonicalize replacement: {error}"))?;
+            let other_root = leaf_hash(&replacement);
+            assert_ne!(other_root, path.root);
+
+            // Both singleton proofs are valid for their own roots.
+            assert_proof_accepted_by_both(leaf_hash(&path.leaf_bytes), &path.proof, path.root)?;
+            assert_proof_accepted_by_both(other_root, &path.proof, other_root)?;
+            assert!(matches!(
+                verify_canary_path(&replacement, &path.proof, &other_root),
+                Err(AnchorError::Verification(_))
+            ));
+            assert!(matches!(
+                verify_canary_path(&path.leaf_bytes, &path.proof, &other_root),
+                Err(AnchorError::Verification(_))
+            ));
+            assert!(matches!(
+                verify_canary_path(&replacement, &path.proof, &path.root),
+                Err(AnchorError::Verification(_))
+            ));
+            assert_proof_rejected_by_both(other_root, &path.proof, path.root)
+        }
+
+        #[test]
+        fn invalid_singleton_coordinates_fail_closed_on_both() -> Result<(), String> {
+            let path = build_rust_anchored_root_path()?;
+            let leaf = leaf_hash(&path.leaf_bytes);
+            assert_proof_accepted_by_both(leaf, &path.proof, path.root)?;
+            for (tree_size, leaf_index) in [(0, 0), (1, 1)] {
+                let invalid = MerkleProof {
+                    tree_size,
+                    leaf_index,
+                    audit_path: Vec::new(),
+                };
+                assert_proof_rejected_by_both(leaf, &invalid, path.root)?;
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn unbalanced_path_cannot_reverse_siblings_on_either_verifier() -> Result<(), String> {
+            let hashes: Vec<Hash> = (1..=7).map(|byte| Hash::from_bytes([byte; 32])).collect();
+            // Leaf 6 is promoted once. Its two left siblings cover 4..6 and 0..4.
+            let first_four = node_hash(
+                &node_hash(&hashes[0], &hashes[1]),
+                &node_hash(&hashes[2], &hashes[3]),
+            );
+            let pair = node_hash(&hashes[4], &hashes[5]);
+            let root = node_hash(&first_four, &node_hash(&pair, &hashes[6]));
+            let tree = MerkleTree::from_hashes(hashes.clone())
+                .map_err(|error| format!("build seven-leaf tree: {error}"))?;
+            let mut proof = tree
+                .inclusion_proof(6)
+                .map_err(|error| format!("build seven-leaf proof: {error}"))?;
+            assert_eq!(tree.root(), root);
+            assert_eq!(proof.audit_path, [pair, first_four]);
+            assert_proof_accepted_by_both(hashes[6], &proof, root)?;
+            proof.audit_path.reverse();
+            assert_proof_rejected_by_both(hashes[6], &proof, root)
         }
 
         #[test]
@@ -228,7 +331,7 @@ fn build_rust_anchored_root_path() -> Result<RustAnchoredRootPath, String> {
             "single-receipt root does not match leaf hash for {CANARY_RECEIPT_ID}",
         ));
     }
-    verify_rust_anchored_root_path(&leaf_bytes, &proof, &root)
+    verify_canary_path(&leaf_bytes, &proof, &root)
         .map_err(|error| format!("canary inclusion proof failed before tamper: {error}"))?;
 
     Ok(RustAnchoredRootPath {
@@ -236,6 +339,21 @@ fn build_rust_anchored_root_path() -> Result<RustAnchoredRootPath, String> {
         proof,
         root,
     })
+}
+
+fn verify_canary_path(
+    leaf_bytes: &[u8],
+    proof: &MerkleProof,
+    advertised_root: &Hash,
+) -> Result<(), AnchorError> {
+    let expected = Hash::from_hex(CANARY_ROOT)
+        .map_err(|error| AnchorError::Verification(format!("invalid canary root: {error}")))?;
+    if advertised_root != &expected || proof.tree_size != 1 || proof.leaf_index != 0 {
+        return Err(AnchorError::Verification(
+            "replay canary does not match the pinned singleton root".to_string(),
+        ));
+    }
+    verify_rust_anchored_root_path(leaf_bytes, proof, &expected)
 }
 
 fn verify_rust_anchored_root_path(
@@ -281,6 +399,7 @@ fn run_typescript_leaf_tamper(receipt_id: &str) -> Result<TypeScriptTamperError,
             EXPECTED_FIXTURE_COUNT.to_string(),
         )
         .env("CHIO_REPLAY_RECEIPT_ID", receipt_id)
+        .env("CHIO_REPLAY_EXPECTED_ROOT", CANARY_ROOT)
         .output()
         .map_err(|error| {
             format!(
@@ -316,6 +435,21 @@ fn run_typescript_leaf_tamper(receipt_id: &str) -> Result<TypeScriptTamperError,
         )?
         .to_string(),
     })
+}
+
+fn assert_proof_accepted_by_both(
+    leaf: Hash,
+    proof: &MerkleProof,
+    root: Hash,
+) -> Result<(), String> {
+    if !proof.verify_hash(leaf, &root) {
+        return Err("valid Rust inclusion proof was rejected".to_string());
+    }
+    require_bun()?;
+    if !run_typescript_proof(leaf, proof, root)?.verified {
+        return Err("valid TypeScript inclusion proof was rejected".to_string());
+    }
+    Ok(())
 }
 
 fn assert_proof_rejected_by_both(

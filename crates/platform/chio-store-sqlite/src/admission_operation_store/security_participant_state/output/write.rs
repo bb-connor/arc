@@ -26,8 +26,19 @@ impl SqliteAdmissionOperationStore {
                 "native output initialization changed destination history",
             ));
         }
-        contract::require_original(&tx, operation, &actual, intent, true)?;
-        if let Some(record) = load_operation(&tx, operation.binding().operation_id())? {
+        contract::require_original(
+            &tx,
+            operation,
+            &actual,
+            intent,
+            true,
+            self.original_authorities(),
+        )?;
+        if let Some(record) = load_operation(
+            &tx,
+            operation.binding().operation_id(),
+            self.original_authorities(),
+        )? {
             if record.intent != *intent {
                 return Err(invalid("native output retry replaced its original intent"));
             }
@@ -77,12 +88,20 @@ impl SqliteAdmissionOperationStore {
         let previous = if output_head == 0 {
             actual.digest.clone()
         } else {
-            load(&tx, actual.authority.as_str(), output_head)?
-                .ok_or_else(|| invalid("native output head absent"))?
-                .digest()?
+            load(
+                &tx,
+                actual.authority.as_str(),
+                output_head,
+                self.original_authorities(),
+            )?
+            .ok_or_else(|| invalid("native output head absent"))?
+            .digest()?
         };
-        let (mut current_rows, mut current_bytes) =
-            super::super::history::ordered::latest_totals(&tx, &actual)?;
+        let (mut current_rows, mut current_bytes) = super::super::history::ordered::latest_totals(
+            &tx,
+            &actual,
+            self.original_authorities(),
+        )?;
         // Read all inherited labels in this same write transaction. A current
         // lineage or principal may be more restrictive than the classified label.
         let request = crate::security_state::resolve_native_label_join(
@@ -159,7 +178,7 @@ impl SqliteAdmissionOperationStore {
             current_bytes,
             declassification,
         };
-        record.validate(&tx)?;
+        record.validate(&tx, self.original_authorities())?;
         record.insert(&tx)?;
         let mut expected = before;
         expected[3] = expected[3]
@@ -200,8 +219,16 @@ impl SqliteAdmissionOperationStore {
         }
         self.sync_after_write(&connection)?;
         checkpoint(&connection, 21)?;
-        let loaded = load_operation(&connection, operation.binding().operation_id())?
-            .ok_or_else(|| invalid("native output physical acknowledgement is absent"))?;
+        // Keep the acknowledged output and original caller evidence in one
+        // anchored snapshot, even if another writer runs after the commit.
+        let readback = self.begin_read(&mut connection)?;
+        verify_active_owner(&readback, &self.serving_owner, Some(lease.store_fence()))?;
+        let loaded = load_operation(
+            &readback,
+            operation.binding().operation_id(),
+            self.original_authorities(),
+        )?
+        .ok_or_else(|| invalid("native output physical acknowledgement is absent"))?;
         if loaded.bytes()? != record.bytes()? {
             return Err(invalid("native output physical acknowledgement differs"));
         }
@@ -235,12 +262,13 @@ impl SqliteAdmissionOperationStore {
         let tx = self.begin_read(&mut connection)?;
         verify_active_owner(&tx, &self.serving_owner, Some(fence))?;
         observed_time(&tx, now, &self.serving_owner)?;
-        super::super::verify_coverage(&tx).map_err(map_owner_error)?;
-        let Some(stored) = load_by_operation_id_tx(&tx, operation)? else {
+        super::super::verify_coverage(&tx, self.original_authorities()).map_err(map_owner_error)?;
+        let Some(stored) = load_by_operation_id_tx(&tx, operation, self.original_authorities())?
+        else {
             return Ok(None);
         };
         stored.verify_decision_time(now)?;
-        let history = load_operation(&tx, operation)?
+        let history = load_operation(&tx, operation, self.original_authorities())?
             .map(|record| {
                 let initialized =
                     super::super::records::load_metadata(&tx, record.authority.as_str())?

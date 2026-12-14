@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::GovernanceAuthorizationError;
-use crate::receipt::lineage::SignedExportEnvelope;
 use crate::validation::{validate_non_empty, validate_sha256_hex};
+use chio_core_types::{
+    crypto::{AuthorityRole, RoleKeyResolver},
+    receipt::lineage::SignedExportEnvelope,
+};
 
 pub const GOVERNANCE_RECEIPT_SCHEMA_V1: &str = "chio.governance-receipt.v1";
 
@@ -59,6 +62,7 @@ impl chio_core_types::receipt::lineage::SignedExportPayload for GovernanceReceip
 
 pub fn verify_destructive_authorization(
     receipt: &SignedGovernanceReceipt,
+    keys: &dyn RoleKeyResolver,
     expected_lease_id: &str,
     expected_workflow_id: &str,
     expected_step_sha256: &str,
@@ -66,12 +70,7 @@ pub fn verify_destructive_authorization(
 ) -> Result<(), GovernanceAuthorizationError> {
     receipt.body.validate()?;
     validate_sha256_hex(expected_step_sha256, "expected_step_sha256")?;
-    if !receipt
-        .verify_signature(&receipt.signer_key)
-        .map_err(|e| GovernanceAuthorizationError::Crypto(e.to_string()))?
-    {
-        return Err(GovernanceAuthorizationError::InvalidSignature);
-    }
+    crate::verify_export(receipt, AuthorityRole::GovernanceAuthority, keys)?;
     if receipt.body.issued_at_unix_ms > now_unix_ms {
         return Err(GovernanceAuthorizationError::GovernanceReceiptNotYetValid(
             receipt.body.receipt_id.clone(),
@@ -90,37 +89,6 @@ pub fn verify_destructive_authorization(
     }
     if receipt.body.step_sha256 != expected_step_sha256 {
         return Err(GovernanceAuthorizationError::StepHashMismatch);
-    }
-    Ok(())
-}
-
-pub fn verify_step_governance_boundary(
-    destructive: bool,
-    receipt: Option<&SignedGovernanceReceipt>,
-    now_unix_ms: u64,
-) -> Result<(), GovernanceAuthorizationError> {
-    if !destructive {
-        return Ok(());
-    }
-    let Some(receipt) = receipt else {
-        return Err(GovernanceAuthorizationError::GovernanceReceiptRequired);
-    };
-    receipt.body.validate()?;
-    if receipt.body.expires_at_unix_ms <= now_unix_ms {
-        return Err(GovernanceAuthorizationError::LeaseExpiredOrUnknown(
-            receipt.body.receipt_id.clone(),
-        ));
-    }
-    if !receipt
-        .verify_signature(&receipt.signer_key)
-        .map_err(|e| GovernanceAuthorizationError::Crypto(e.to_string()))?
-    {
-        return Err(GovernanceAuthorizationError::InvalidSignature);
-    }
-    if receipt.body.issued_at_unix_ms > now_unix_ms {
-        return Err(GovernanceAuthorizationError::GovernanceReceiptNotYetValid(
-            receipt.body.receipt_id.clone(),
-        ));
     }
     Ok(())
 }

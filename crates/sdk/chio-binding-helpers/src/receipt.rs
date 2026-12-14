@@ -1,6 +1,11 @@
 use chio_core::{
-    canonical::UntrustedJsonText, receipt::body::chio_receipt_id, receipt::body::ChioReceipt,
-    receipt::decision::Decision, PublicKey,
+    canonical::UntrustedJsonText,
+    crypto::{verify_wrapped, AuthorityRole, KeyId},
+    receipt::body::chio_receipt_id,
+    receipt::body::{ChioReceipt, CHIO_RECEIPT_SCHEMA},
+    receipt::decision::Decision,
+    receipt::signing::ChioReceiptSigningBody,
+    PublicKey,
 };
 use serde::{Deserialize, Serialize};
 
@@ -28,120 +33,87 @@ impl From<Option<&Decision>> for ReceiptDecisionKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Signature and body integrity only. No archive, replay or execution authority.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReceiptVerification {
-    pub signature_valid: bool,
-    pub parameter_hash_valid: bool,
-    pub receipt_id_valid: bool,
+    pub signer: KeyId,
     pub decision: ReceiptDecisionKind,
     pub receipt_kind: String,
     pub boundary_class: String,
     pub trust_level: String,
     pub result: String,
-    pub authorized: bool,
-    pub signer_key_hex: String,
-    pub signer_trusted: bool,
-    pub ok: bool,
 }
 
-/// Decodes receipt JSON with the signed-wire contract: a duplicate object
-/// key at any depth, or a number token that would change representation,
-/// fails with [`crate::ErrorCode::UntrustedInput`] before any field is read.
 pub fn parse_receipt_json(input: &str) -> Result<ChioReceipt> {
-    UntrustedJsonText::new(input)
-        .decode_signed()
+    UntrustedJsonText::from_wire(input.as_bytes(), crate::MAX_JSON_INPUT_BYTES)
+        .and_then(|text| text.decode_signed())
         .map_err(|error| chio_core::Error::UntrustedInput(error.into()).into())
 }
 
 pub fn receipt_body_canonical_json(receipt: &ChioReceipt) -> Result<String> {
-    Ok(chio_core::canonical_json_string(&receipt.body())?)
+    Ok(chio_core::canonical_json_string(
+        &ChioReceiptSigningBody::from(&receipt.body()),
+    )?)
 }
 
-pub fn verify_receipt(receipt: &ChioReceipt) -> Result<ReceiptVerification> {
-    verify_receipt_with_trusted_signers(receipt, &[])
-}
-
-pub fn verify_receipt_with_trusted_signers(
+pub fn verify_receipt(
     receipt: &ChioReceipt,
-    trusted_signers: &[PublicKey],
+    keys: &[(KeyId, PublicKey)],
+    trusted_signers: &[(AuthorityRole, KeyId)],
 ) -> Result<ReceiptVerification> {
-    let receipt_id_valid = chio_receipt_id(&receipt.body())? == receipt.id;
-    let semantics = receipt.semantic_fields();
-    let semantic_authorized = semantics.is_authorized(receipt.decision.as_ref());
-    let decision = ReceiptDecisionKind::from(receipt.decision.as_ref());
-    let receipt_kind = semantics.receipt_kind.as_str().to_string();
-    let boundary_class = semantics.boundary_class.as_str().to_string();
-    let signature_valid = receipt.verify_integrity_embedded_key()?;
-    let parameter_hash_valid = receipt.action.verify_hash()?;
-    let signer_trusted = !trusted_signers.is_empty()
-        && trusted_signers
-            .iter()
-            .any(|signer| signer == &receipt.kernel_key);
-    let authorized = semantic_authorized
-        && signature_valid
-        && parameter_hash_valid
-        && receipt_id_valid
-        && signer_trusted;
+    let resolver = crate::trusted_keys(keys, trusted_signers)?;
+    let key = crate::trust::resolve(
+        CHIO_RECEIPT_SCHEMA,
+        AuthorityRole::Receipt,
+        &receipt.signer,
+        &resolver,
+    )?;
+    let body = receipt.body();
+    verify_wrapped(
+        &key,
+        CHIO_RECEIPT_SCHEMA,
+        &ChioReceiptSigningBody::from(&body),
+        &receipt.signature,
+    )?;
+    body.validate_signable_semantics()?;
+    if !body.action.verify_hash()? || chio_receipt_id(&body)? != body.id {
+        return Err(chio_core::Error::SignatureVerificationFailed.into());
+    }
+    let semantics = body.semantic_fields();
     Ok(ReceiptVerification {
-        signature_valid,
-        parameter_hash_valid,
-        receipt_id_valid,
-        decision,
-        receipt_kind,
-        boundary_class,
-        trust_level: receipt.trust_level.as_str().to_string(),
-        result: semantics
-            .result_label(receipt.decision.as_ref())
-            .to_string(),
-        authorized,
-        signer_key_hex: receipt.kernel_key.to_hex(),
-        signer_trusted,
-        ok: signature_valid && parameter_hash_valid && receipt_id_valid && signer_trusted,
+        signer: body.signer,
+        decision: ReceiptDecisionKind::from(body.decision.as_ref()),
+        receipt_kind: semantics.receipt_kind.as_str().into(),
+        boundary_class: semantics.boundary_class.as_str().into(),
+        trust_level: body.trust_level.as_str().into(),
+        result: semantics.result_label(body.decision.as_ref()).into(),
     })
 }
 
-pub fn verify_receipt_with_trusted_signer_hex<S: AsRef<str>>(
-    receipt: &ChioReceipt,
-    trusted_signer_hex: &[S],
-) -> Result<ReceiptVerification> {
-    let trusted_signers = parse_trusted_signer_hex(trusted_signer_hex)?;
-    verify_receipt_with_trusted_signers(receipt, &trusted_signers)
-}
-
-pub fn verify_receipt_json(input: &str) -> Result<ReceiptVerification> {
-    let receipt = parse_receipt_json(input)?;
-    verify_receipt(&receipt)
-}
-
-pub fn verify_receipt_json_with_trusted_signer_hex<S: AsRef<str>>(
+pub fn verify_receipt_json(
     input: &str,
-    trusted_signer_hex: &[S],
+    keys: &[(KeyId, PublicKey)],
+    trusted_signers: &[(AuthorityRole, KeyId)],
 ) -> Result<ReceiptVerification> {
-    let receipt = parse_receipt_json(input)?;
-    verify_receipt_with_trusted_signer_hex(&receipt, trusted_signer_hex)
-}
-
-fn parse_trusted_signer_hex<S: AsRef<str>>(trusted_signer_hex: &[S]) -> Result<Vec<PublicKey>> {
-    trusted_signer_hex
-        .iter()
-        .map(|value| PublicKey::from_hex(value.as_ref()).map_err(Into::into))
-        .collect()
+    verify_receipt(&parse_receipt_json(input)?, keys, trusted_signers)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        verify_receipt, verify_receipt_json_with_trusted_signer_hex,
-        verify_receipt_with_trusted_signer_hex, ReceiptDecisionKind,
-    };
+    use super::*;
     use chio_core::{
-        receipt::body::ChioReceipt, receipt::body::ChioReceiptBody, receipt::decision::Decision,
-        receipt::decision::ToolCallAction, receipt::metadata::GuardEvidence, sha256_hex, Keypair,
+        crypto::{RoleSigner, Signer},
+        receipt::body::ChioReceiptBody,
+        receipt::decision::ToolCallAction,
+        receipt::metadata::GuardEvidence,
+        sha256_hex,
     };
 
-    fn sample_receipt() -> crate::Result<ChioReceipt> {
-        let seed = [7u8; 32];
-        let keypair = Keypair::from_seed(&seed);
+    fn sample_receipt(
+        signer: &RoleSigner,
+        decision: Decision,
+        subject: Option<KeyId>,
+    ) -> Result<ChioReceipt> {
         let action = ToolCallAction::from_parameters(serde_json::json!({
             "path": "/workspace/docs/roadmap.md",
             "mode": "read"
@@ -153,7 +125,7 @@ mod tests {
             tool_server: "srv-files".to_string(),
             tool_name: "file_read".to_string(),
             action,
-            decision: Some(Decision::Allow),
+            decision: Some(decision),
             receipt_kind: chio_core::receipt::kinds::ReceiptKind::MediatedDecision,
             boundary_class: chio_core::receipt::kinds::BoundaryClass::Prevent,
             observation_outcome: None,
@@ -172,92 +144,170 @@ mod tests {
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key()?.id(),
+            subject,
         };
-        Ok(ChioReceipt::sign(body, &keypair)?)
+        Ok(ChioReceipt::sign(body, signer)?)
     }
 
     #[test]
-    fn verify_valid_receipt() -> crate::Result<()> {
-        let receipt = sample_receipt()?;
-        let verification = verify_receipt(&receipt)?;
-        assert!(verification.signature_valid);
-        assert!(verification.parameter_hash_valid);
-        assert!(verification.receipt_id_valid);
-        assert_eq!(verification.decision, ReceiptDecisionKind::Allow);
-        assert_eq!(verification.receipt_kind, "mediated_decision");
-        assert_eq!(verification.boundary_class, "prevent");
-        assert_eq!(verification.trust_level, "mediated");
-        assert_eq!(verification.result, "Authorized");
-        assert!(!verification.authorized);
-        assert!(!verification.signer_trusted);
-        assert!(!verification.ok);
-        assert_eq!(verification.signer_key_hex, receipt.kernel_key.to_hex());
-        Ok(())
-    }
-
-    #[test]
-    fn verify_valid_receipt_with_trusted_signer_is_ok() -> crate::Result<()> {
-        let receipt = sample_receipt()?;
-        let verification = super::verify_receipt_with_trusted_signers(
-            &receipt,
-            std::slice::from_ref(&receipt.kernel_key),
+    fn receipt_denial_verifies_without_authorizing() -> Result<()> {
+        let role = AuthorityRole::Receipt;
+        let signer = crate::tests::signer(role, 7);
+        let pin = signer.public_key()?;
+        let receipt = sample_receipt(
+            &signer,
+            Decision::Deny {
+                reason: "denied".into(),
+                guard: "guard".into(),
+            },
+            None,
         )?;
-        assert!(verification.signer_trusted);
-        assert!(verification.ok);
-        assert!(verification.authorized);
-        Ok(())
-    }
-
-    #[test]
-    fn verify_valid_receipt_with_trusted_signer_hex_is_ok() -> crate::Result<()> {
-        let receipt = sample_receipt()?;
-        let trusted = vec![receipt.kernel_key.to_hex()];
-        let verification = verify_receipt_with_trusted_signer_hex(&receipt, &trusted)?;
-
-        assert!(verification.signer_trusted);
-        assert!(verification.ok);
-        assert!(verification.authorized);
-        Ok(())
-    }
-
-    #[test]
-    fn verify_receipt_json_with_trusted_signer_hex_is_ok() -> crate::Result<()> {
-        let receipt = sample_receipt()?;
-        let input = serde_json::to_string(&receipt)?;
-        let trusted = vec![receipt.kernel_key.to_hex()];
-        let verification = verify_receipt_json_with_trusted_signer_hex(&input, &trusted)?;
-
-        assert!(verification.signer_trusted);
-        assert!(verification.ok);
-        assert!(verification.authorized);
-        Ok(())
-    }
-
-    #[test]
-    fn invalid_trusted_signer_hex_fails_closed() -> crate::Result<()> {
-        let receipt = sample_receipt()?;
-        let error = match verify_receipt_with_trusted_signer_hex(&receipt, &["not-a-public-key"]) {
-            Ok(_) => panic!("invalid trusted signer hex must fail closed"),
-            Err(error) => error,
-        };
-
-        assert_eq!(error.code(), crate::ErrorCode::InvalidHex);
-        Ok(())
-    }
-
-    #[test]
-    fn verify_receipt_reports_mismatched_content_addressed_id() -> crate::Result<()> {
-        let mut receipt = sample_receipt()?;
-        receipt.id = "rcpt-symbolic-invalid".to_string();
-        let verification = super::verify_receipt_with_trusted_signers(
-            &receipt,
-            std::slice::from_ref(&receipt.kernel_key),
+        let evidence = crate::tests::policy_cases(
+            &serde_json::to_string(&receipt)?,
+            role,
+            pin.clone(),
+            verify_receipt_json,
         )?;
-        assert!(!verification.receipt_id_valid);
-        assert!(!verification.signature_valid);
-        assert!(!verification.ok);
+        assert_eq!(evidence.decision, ReceiptDecisionKind::Deny);
+        assert_eq!(evidence.result, "Denied");
+        assert_eq!(evidence.signer, pin.id());
+        assert_eq!(evidence.signer, receipt.signer);
+        Ok(())
+    }
+
+    #[test]
+    fn unsealed_receipt_cannot_claim_archive() -> Result<()> {
+        let role = AuthorityRole::Receipt;
+        let signer = crate::tests::signer(role, 7);
+        let pin = signer.public_key()?;
+        let mut receipt = sample_receipt(&signer, Decision::Allow, None)?;
+        let keys = [(pin.id(), pin.clone())];
+        let pins = [(role, pin.id())];
+        let evidence = verify_receipt(&receipt, &keys, &pins)?;
+        let from_json = crate::tests::policy_cases(
+            &serde_json::to_string(&receipt)?,
+            role,
+            pin,
+            verify_receipt_json,
+        )?;
+        assert_eq!(from_json, evidence);
+        let mut wire = serde_json::to_value(&receipt)?;
+        assert!(wire.get("subject").is_none());
+        wire["subject"] = serde_json::Value::Null;
+        assert!(matches!(
+            verify_receipt_json(&serde_json::to_string(&wire)?, &keys, &pins),
+            Err(crate::Error::Core(chio_core::Error::UntrustedInput(_)))
+        ));
+        assert_eq!(evidence.decision, ReceiptDecisionKind::Allow);
+        assert_eq!(evidence.receipt_kind, "mediated_decision");
+        assert_eq!(evidence.boundary_class, "prevent");
+        assert_eq!(evidence.trust_level, "mediated");
+        assert_eq!(evidence.result, "Authorized");
+        let report = serde_json::to_value(evidence)?;
+        for field in [
+            "archive_verified",
+            "authorized",
+            "presentation_verified",
+            "ok",
+        ] {
+            assert!(report.get(field).is_none());
+        }
+        receipt.id = "rcpt-symbolic-invalid".into();
+        assert!(matches!(
+            verify_receipt(&receipt, &keys, &pins),
+            Err(crate::Error::Core(chio_core::Error::SignatureRejected))
+        ));
+        Ok(())
+    }
+
+    // Sign the exact malformed body. ChioReceipt::sign would bind a new nonce
+    // and recompute the ID, removing the inconsistency under test.
+    fn assert_signed_inconsistency(
+        mut receipt: ChioReceipt,
+        signer: &RoleSigner,
+        pin: &PublicKey,
+    ) -> Result<()> {
+        let body = ChioReceiptSigningBody::from(&receipt.body());
+        let (outcome, _) = chio_core::crypto::sign_wrapped(signer, CHIO_RECEIPT_SCHEMA, &body)?;
+        receipt.signature = outcome.signature;
+        verify_wrapped(pin, CHIO_RECEIPT_SCHEMA, &body, &receipt.signature)?;
+
+        let keys = [(pin.id(), pin.clone())];
+        let pins = [(AuthorityRole::Receipt, pin.id())];
+        for result in [
+            verify_receipt(&receipt, &keys, &pins),
+            verify_receipt_json(&serde_json::to_string(&receipt)?, &keys, &pins),
+        ] {
+            assert!(matches!(
+                result,
+                Err(crate::Error::Core(
+                    chio_core::Error::SignatureVerificationFailed
+                ))
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn signed_but_inconsistent_receipt_is_refused() -> Result<()> {
+        let signer = crate::tests::signer(AuthorityRole::Receipt, 7);
+        let pin = signer.public_key()?;
+        let original = sample_receipt(&signer, Decision::Allow, None)?;
+        for change_hash in [false, true] {
+            let mut receipt = original.clone();
+            if change_hash {
+                receipt.action.parameter_hash = sha256_hex(b"unrelated");
+                receipt.id = chio_receipt_id(&receipt.body())?;
+            } else {
+                receipt.id = sha256_hex(b"unrelated");
+            }
+            assert_eq!(receipt.action.verify_hash()?, !change_hash);
+            assert_eq!(chio_receipt_id(&receipt.body())? == receipt.id, change_hash);
+            assert_signed_inconsistency(receipt, &signer, &pin)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn receipt_subject_is_bound_to_signature_and_id() -> Result<()> {
+        let signer = crate::tests::signer(AuthorityRole::Receipt, 7);
+        let pin = signer.public_key()?;
+        let subject = crate::tests::signer(AuthorityRole::Subject, 8)
+            .public_key()?
+            .id();
+        let other = crate::tests::signer(AuthorityRole::Subject, 9)
+            .public_key()?
+            .id();
+        let keys = [(pin.id(), pin.clone())];
+        let pins = [(AuthorityRole::Receipt, pin.id())];
+        let original = sample_receipt(&signer, Decision::Allow, Some(subject))?;
+        let json = serde_json::to_string(&original)?;
+        let parsed = parse_receipt_json(&json)?;
+        assert_eq!(parsed.subject, Some(subject));
+        assert_eq!(parsed.id, chio_receipt_id(&parsed.body())?);
+        assert_eq!(
+            verify_receipt_json(&json, &keys, &pins)?,
+            verify_receipt(&original, &keys, &pins)?
+        );
+        let signed: serde_json::Value =
+            serde_json::from_str(&receipt_body_canonical_json(&parsed)?)?;
+        assert_eq!(signed["body"]["subject"], serde_json::to_value(subject)?);
+        assert_eq!(
+            signed["body"]["metadata"]["chio_receipt_signing_nonce"],
+            "rcpt-bindings-allow"
+        );
+
+        for replacement in [None, Some(other)] {
+            let mut changed = original.clone();
+            changed.subject = replacement;
+            assert_ne!(chio_receipt_id(&changed.body())?, original.id);
+            assert!(matches!(
+                verify_receipt(&changed, &keys, &pins),
+                Err(crate::Error::Core(chio_core::Error::SignatureRejected))
+            ));
+            assert_signed_inconsistency(changed, &signer, &pin)?;
+        }
         Ok(())
     }
 }

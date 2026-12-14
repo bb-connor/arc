@@ -15,8 +15,6 @@ pub enum KeyringError {
     },
     #[error("unsupported schema `{0}`")]
     UnsupportedSchema(String),
-    #[error("key algorithm does not match public key or signature")]
-    AlgorithmMismatch,
     #[error("derived key identifier does not match event key")]
     KeyIdMismatch,
     #[error("event sequence mismatch: expected {expected}, received {actual}")]
@@ -31,8 +29,6 @@ pub enum KeyringError {
     InvalidAuthorizationSet,
     #[error("event authorization signature is invalid")]
     InvalidSignature,
-    #[error("public key is a weak or small-order Ed25519 point")]
-    WeakKey,
     #[error("duplicate event or key identifier")]
     DuplicateIdentifier,
     #[error("key-log state invariant failed: {0}")]
@@ -59,11 +55,27 @@ pub enum KeyringError {
     Io(#[from] std::io::Error),
     #[error("keyring synchronization primitive is unavailable")]
     Synchronization,
+    #[error("the current key is suspended until a sealed recovery")]
+    Suspended,
+    #[error("verification is signature-verified only; no sealed key-log head covers it")]
+    NotArchiveVerified,
+    #[error("key-log seal is invalid: {0}")]
+    SealRejected(&'static str),
+    #[error("no seal delegation id is registered; every key-log seal is refused")]
+    SealDelegationUnavailable,
+    #[error("authority role refused for this schema or signer")]
+    RoleRefused,
 }
 
 impl From<chio_core_types::Error> for KeyringError {
     fn from(error: chio_core_types::Error) -> Self {
-        Self::Canonical(error.to_string())
+        match error {
+            chio_core_types::Error::RoleRefusedSchema { .. }
+            | chio_core_types::Error::NotOwnCustodySchema { .. } => Self::RoleRefused,
+            chio_core_types::Error::SignatureRejected
+            | chio_core_types::Error::SignerKeyMismatch => Self::InvalidSignature,
+            other => Self::Canonical(other.to_string()),
+        }
     }
 }
 

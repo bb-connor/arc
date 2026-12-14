@@ -3,8 +3,9 @@
 use super::*;
 use crate::approval::{
     ApprovalDecision, ApprovalFilter, ApprovalRequest, ApprovalReservation,
-    ApprovalReservationMember, ApprovalSetReservationInput, ApprovalStore, ApprovalStoreError,
-    ApprovalStoreProfile, InMemoryApprovalStore, ResolvedApproval,
+    ApprovalReservationCommitOutcome, ApprovalReservationCreateOutcome, ApprovalReservationMember,
+    ApprovalSetReservationInput, ApprovalStore, ApprovalStoreError, ApprovalStoreProfile,
+    InMemoryApprovalStore, ResolvedApproval,
 };
 use crate::kernel::active_response_operation_binding::ActiveResponseOperationAnchor;
 use crate::security_admission_operation::{
@@ -147,17 +148,23 @@ impl AdmissionOperationStore for DurableOperations {
     }
 }
 
+#[derive(Default)]
 struct DurableApprovals {
     inner: InMemoryApprovalStore,
     reservations: std::sync::Mutex<BTreeMap<String, ApprovalReservation>>,
+}
+
+enum ApprovalTransition<'a> {
+    Commit(&'a ApprovalSetReservationInput),
+    Cancel,
 }
 
 impl DurableApprovals {
     fn transition(
         &self,
         operation_id: &str,
-        next: ReplayReservationState,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
+        transition: ApprovalTransition<'_>,
+    ) -> Result<(ReplayReservationState, ApprovalReservation), ApprovalStoreError> {
         let mut reservations = self
             .reservations
             .lock()
@@ -166,8 +173,24 @@ impl DurableApprovals {
             .get(operation_id)
             .cloned()
             .ok_or_else(|| ApprovalStoreError::NotFound(operation_id.into()))?;
+        if current.operation_id() != operation_id {
+            return Err(ApprovalStoreError::Conflict(
+                "reservation operation mismatch".into(),
+            ));
+        }
+        let next = match transition {
+            ApprovalTransition::Commit(approval_set) => {
+                if current.approval_set() != approval_set {
+                    return Err(ApprovalStoreError::Conflict(format!(
+                        "reservation {operation_id} is bound to another approval set"
+                    )));
+                }
+                ReplayReservationState::Committed
+            }
+            ApprovalTransition::Cancel => ReplayReservationState::Cancelled,
+        };
         if current.state() == next {
-            return Ok(current);
+            return Ok((current.state(), current));
         }
         if current.state() != ReplayReservationState::Reserved {
             return Err(ApprovalStoreError::Conflict(format!(
@@ -180,7 +203,7 @@ impl DurableApprovals {
             next,
         )?;
         reservations.insert(operation_id.into(), updated.clone());
-        Ok(updated)
+        Ok((current.state(), updated))
     }
 
     fn state(&self, operation_id: &str) -> TestResult<ReplayReservationState> {
@@ -219,22 +242,25 @@ impl ApprovalStore for DurableApprovals {
     fn get_resolution(&self, id: &str) -> Result<Option<ResolvedApproval>, ApprovalStoreError> {
         self.inner.get_resolution(id)
     }
+    fn supports_classified_approval_reservations(&self) -> bool {
+        true
+    }
     fn reserve_approval_set(
         &self,
         operation_id: &str,
         approval_set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
         let mut reservations = self
             .reservations
             .lock()
             .map_err(|_| ApprovalStoreError::Backend("reservation map poisoned".into()))?;
         if let Some(existing) = reservations.get(operation_id) {
-            if existing.approval_set() != approval_set {
+            if existing.operation_id() != operation_id || existing.approval_set() != approval_set {
                 return Err(ApprovalStoreError::Conflict(format!(
                     "reservation {operation_id} is bound to another approval set"
                 )));
             }
-            return Ok(existing.clone());
+            return Ok(ApprovalReservationCreateOutcome::Existing(existing.clone()));
         }
         let reserved = ApprovalReservation::from_persisted_parts(
             operation_id.into(),
@@ -242,19 +268,27 @@ impl ApprovalStore for DurableApprovals {
             ReplayReservationState::Reserved,
         )?;
         reservations.insert(operation_id.into(), reserved.clone());
-        Ok(reserved)
+        Ok(ApprovalReservationCreateOutcome::Created(reserved))
     }
     fn commit_approval_reservation(
         &self,
         operation_id: &str,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
-        self.transition(operation_id, ReplayReservationState::Committed)
+        approval_set: &ApprovalSetReservationInput,
+    ) -> Result<ApprovalReservationCommitOutcome, ApprovalStoreError> {
+        let (previous, committed) =
+            self.transition(operation_id, ApprovalTransition::Commit(approval_set))?;
+        Ok(if previous == ReplayReservationState::Reserved {
+            ApprovalReservationCommitOutcome::Applied(committed)
+        } else {
+            ApprovalReservationCommitOutcome::Existing(committed)
+        })
     }
     fn cancel_approval_reservation(
         &self,
         operation_id: &str,
     ) -> Result<ApprovalReservation, ApprovalStoreError> {
-        self.transition(operation_id, ReplayReservationState::Cancelled)
+        self.transition(operation_id, ApprovalTransition::Cancel)
+            .map(|(_, cancelled)| cancelled)
     }
     fn get_approval_reservation(
         &self,
@@ -267,6 +301,97 @@ impl ApprovalStore for DurableApprovals {
             .get(operation_id)
             .cloned())
     }
+}
+
+#[test]
+fn approval_retries_require_the_original_operation_and_exact_set() -> TestResult {
+    let approvals = DurableApprovals::default();
+    assert!(approvals.supports_classified_approval_reservations());
+    let id = sha256_hex(b"approval-operation");
+    let other_id = sha256_hex(b"other-operation");
+    let set = ApprovalSetReservationInput::new(
+        sha256_hex(b"approval-set"),
+        vec![ApprovalReservationMember::new(
+            "token".into(),
+            sha256_hex(b"token"),
+        )?],
+        300,
+    )?;
+    let substitutions = [
+        ApprovalSetReservationInput::new(
+            set.approval_set_hash().into(),
+            set.members().to_vec(),
+            301,
+        )?,
+        ApprovalSetReservationInput::new(
+            set.approval_set_hash().into(),
+            vec![ApprovalReservationMember::new(
+                "other-token".into(),
+                sha256_hex(b"token"),
+            )?],
+            set.proposal_deadline(),
+        )?,
+    ];
+    let reserved = ApprovalReservation::new(id.clone(), set.clone())?;
+    assert!(matches!(
+        approvals.reserve_approval_set(&id, &set)?,
+        ApprovalReservationCreateOutcome::Created(row) if row == reserved
+    ));
+    assert!(matches!(
+        approvals.reserve_approval_set(&id, &set)?,
+        ApprovalReservationCreateOutcome::Existing(row) if row == reserved
+    ));
+    for changed in &substitutions {
+        assert!(matches!(
+            approvals.reserve_approval_set(&id, changed),
+            Err(ApprovalStoreError::Conflict(_))
+        ));
+        assert!(matches!(
+            approvals.commit_approval_reservation(&id, changed),
+            Err(ApprovalStoreError::Conflict(_))
+        ));
+    }
+    assert_eq!(approvals.get_approval_reservation(&id)?, Some(reserved));
+
+    let committed = ApprovalReservation::from_persisted_parts(
+        id.clone(),
+        set.clone(),
+        ReplayReservationState::Committed,
+    )?;
+    assert!(matches!(
+        approvals.commit_approval_reservation(&id, &set)?,
+        ApprovalReservationCommitOutcome::Applied(row) if row == committed
+    ));
+    assert!(matches!(
+        approvals.reserve_approval_set(&id, &set)?,
+        ApprovalReservationCreateOutcome::Existing(row) if row == committed
+    ));
+    let recovery = CommittedApproval::new(&id, set.clone())?;
+    assert!(!recovery.supports_classified_approval_reservations());
+    assert!(recovery.reserve_approval_set(&id, &set).is_err());
+    let stores: [&dyn ApprovalStore; 2] = [&approvals, &recovery];
+    for store in stores {
+        assert!(matches!(
+            store.commit_approval_reservation(&other_id, &set),
+            Err(ApprovalStoreError::NotFound(_))
+        ));
+        for changed in &substitutions {
+            assert!(matches!(
+                store.commit_approval_reservation(&id, changed),
+                Err(ApprovalStoreError::Conflict(_))
+            ));
+        }
+        assert!(matches!(
+            store.commit_approval_reservation(&id, &set)?,
+            ApprovalReservationCommitOutcome::Existing(row) if row == committed
+        ));
+        assert_eq!(
+            store.get_approval_reservation(&id)?.as_ref(),
+            Some(&committed)
+        );
+        assert!(store.get_approval_reservation(&other_id)?.is_none());
+    }
+    Ok(())
 }
 
 struct IdleExecutor(crate::ActiveResponseExecutorAuthorityIdentity);
@@ -352,10 +477,7 @@ impl Harness {
             receipt_readback_fault: std::sync::Mutex::new(None),
             candidate_pages: AtomicUsize::new(0),
         });
-        let approvals = Arc::new(DurableApprovals {
-            inner: InMemoryApprovalStore::new(),
-            reservations: std::sync::Mutex::new(BTreeMap::new()),
-        });
+        let approvals = Arc::new(DurableApprovals::default());
         kernel.admission_operation_store = Some(operations.clone());
         kernel.approval_store = Some(approvals.clone());
         kernel.set_active_response_submission_authority(Keypair::generate().public_key())?;
@@ -443,6 +565,15 @@ impl Harness {
         authority_id: &str,
         request_id: &str,
     ) -> TestResult<AdmissionOperation> {
+        self.seed_reserved_with_set(authority_id, request_id)
+            .map(|(prepared, _)| prepared)
+    }
+
+    fn seed_reserved_with_set(
+        &self,
+        authority_id: &str,
+        request_id: &str,
+    ) -> TestResult<(AdmissionOperation, ApprovalSetReservationInput)> {
         let token = format!("{request_id}-approval-token");
         let approval_set = ApprovalSetReservationInput::new(
             sha256_hex(format!("{request_id}-approval-set").as_bytes()),
@@ -473,13 +604,21 @@ impl Harness {
         self.kernel
             .journal_active_response_operation_anchor(&prepared, anchor, &approval_set)
             .map_err(|_| "active-response anchor journal")?;
-        self.approvals
-            .reserve_approval_set(prepared.operation_id(), &approval_set)?;
-        Ok(prepared)
+        let ApprovalReservationCreateOutcome::Created(created) = self
+            .approvals
+            .reserve_approval_set(prepared.operation_id(), &approval_set)?
+        else {
+            return Err("expected a newly created approval reservation".into());
+        };
+        assert_eq!(created.operation_id(), prepared.operation_id());
+        assert_eq!(created.approval_set(), &approval_set);
+        assert_eq!(created.state(), ReplayReservationState::Reserved);
+        Ok((prepared, approval_set))
     }
 
     fn seed_committed(&self, request_id: &str) -> TestResult<AdmissionOperation> {
-        let prepared = self.seed_reserved(self.executor.authority_id(), request_id)?;
+        let (prepared, approval_set) =
+            self.seed_reserved_with_set(self.executor.authority_id(), request_id)?;
         let AdmissionOperationCasOutcome::Applied(reserved) =
             self.operations
                 .compare_and_swap(AdmissionOperationCompareAndSwap {
@@ -494,8 +633,16 @@ impl Harness {
         else {
             return Err("approval reservation transition".into());
         };
-        self.approvals
-            .commit_approval_reservation(reserved.operation_id())?;
+        assert_eq!(reserved.operation_id(), prepared.operation_id());
+        let ApprovalReservationCommitOutcome::Applied(committed) = self
+            .approvals
+            .commit_approval_reservation(prepared.operation_id(), &approval_set)?
+        else {
+            return Err("expected a newly applied approval commit".into());
+        };
+        assert_eq!(committed.operation_id(), prepared.operation_id());
+        assert_eq!(committed.approval_set(), &approval_set);
+        assert_eq!(committed.state(), ReplayReservationState::Committed);
         Ok(reserved)
     }
 

@@ -270,7 +270,7 @@ fn runtime_and_governed_authority_projection_coverage_and_pristine_are_independe
         let connection = fixture.store.connection()?;
         verify_runtime_source_projection_coverage(&connection)?;
         verify_governed_approval_authority_projection_coverage(&connection)?;
-        verify_admission_operation_invariants(&connection)?;
+        verify_admission_operation_invariants(&connection, fixture.store.original_authorities())?;
         assert!(
             matches!(verify_governed_approval_authority_pristine(&connection),
             Err(SqliteServingOwnerError::Invalid(detail))

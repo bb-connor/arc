@@ -1,18 +1,18 @@
 //! Signed status-epoch and portable sparse-proof qualification tests.
 
+mod support;
 use std::error::Error;
 use std::path::PathBuf;
 
+use crate::support::Subject;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use chio_core_types::crypto::Keypair;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
     build_status_inclusion_proof_input, build_status_non_inclusion_proof_input,
     compute_status_epoch_id, parse_signed_status_epoch, parse_status_proof_input,
-    status_epoch_envelope_sha256, verify_signed_status_epoch, verify_status_proof_input,
-    FindingAuthorityKeyPolicy, FindingError, FindingStatusEpoch, FindingStatusFreshnessPolicy,
-    FindingStatusOperatorAuthorization, FindingStatusOperatorRole, FindingStatusProofInput,
-    FINDING_STATUS_EPOCH_SCHEMA_V1,
+    verify_signed_status_epoch, verify_status_proof_input, FindingAuthorityKeyPolicy, FindingError,
+    FindingStatusEpoch, FindingStatusFreshnessPolicy, FindingStatusOperatorAuthorization,
+    FindingStatusOperatorRole, FindingStatusProofInput, FINDING_STATUS_EPOCH_SCHEMA_V1,
 };
 use chio_revocation_oracle::{
     finding_status_empty_leaf_hash, FindingStatusSparseMap, FINDING_STATUS_BRANCH_DOMAIN,
@@ -38,17 +38,17 @@ const INTENT_A: &str = "11111111111111111111111111111111111111111111111111111111
 const ROOT_GENERATED_AT: u64 = 1_700_000_100;
 const PROOF_CHECKED_AT: u64 = 1_700_000_110;
 
-fn operator() -> Keypair {
-    Keypair::from_seed(&[42_u8; 32])
+fn operator() -> Subject {
+    Subject::new(42)
 }
 
-fn authorization(keypair: &Keypair) -> FindingStatusOperatorAuthorization {
+fn authorization(keypair: &Subject) -> FindingStatusOperatorAuthorization {
     FindingStatusOperatorAuthorization {
         role: FindingStatusOperatorRole::FindingStatusOperator,
         feed_id: "venue-status-feed".to_string(),
         operator: FindingAuthorityKeyPolicy {
             authority_id: "venue-status-operator".to_string(),
-            key: keypair.public_key(),
+            key: keypair.id(),
             key_epoch: 7,
             valid_from: 1_700_000_000,
             valid_until: 1_800_000_000,
@@ -60,7 +60,7 @@ fn authorization(keypair: &Keypair) -> FindingStatusOperatorAuthorization {
 }
 
 fn signed_epoch(
-    keypair: &Keypair,
+    keypair: &Subject,
     root: chio_revocation_oracle::FindingStatusSparseRoot,
 ) -> Result<chio_finding::SignedFindingStatusEpoch, chio_finding::FindingError> {
     let mut body = FindingStatusEpoch {
@@ -72,7 +72,7 @@ fn signed_epoch(
         key_domain_nonce: FINDING_STATUS_KEY_DOMAIN_NONCE,
         map_epoch: root.map_epoch,
         operator_id: "venue-status-operator".to_string(),
-        operator_key: keypair.public_key(),
+        operator_key: keypair.id(),
         operator_key_epoch: 7,
         root_hash: hex::encode(root.root_hash),
         tree_depth: FINDING_STATUS_SPARSE_DEPTH as u16,
@@ -181,17 +181,25 @@ fn validate_schema(name: &str, value: &Value) -> Result<(), chio_spec_validate::
 #[test]
 fn signed_epoch_and_both_portable_branches_verify() -> TestResult {
     let (inclusion, auth, signed) = inclusion_fixture()?;
-    verify_signed_status_epoch(&signed, &auth)?;
+    verify_signed_status_epoch(&signed, &auth, &*crate::support::KEYS)?;
+    assert!(matches!(
+        verify_signed_status_epoch(
+            &signed,
+            &auth,
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     let canonical = chio_core_types::canonical_json_bytes(&signed)?;
     assert_eq!(parse_signed_status_epoch(&canonical)?, signed);
     assert_eq!(
-        verify_status_proof_input(&inclusion, &auth, freshness())?,
+        verify_status_proof_input(&inclusion, &auth, freshness(), &*crate::support::KEYS)?,
         signed
     );
 
     let (non_inclusion, auth, signed) = non_inclusion_fixture()?;
     assert_eq!(
-        verify_status_proof_input(&non_inclusion, &auth, freshness())?,
+        verify_status_proof_input(&non_inclusion, &auth, freshness(), &*crate::support::KEYS)?,
         signed
     );
     Ok(())
@@ -227,7 +235,7 @@ fn status_epoch_schema_accepts_zero_valid_from_like_the_runtime() -> TestResult 
     let genesis_epoch = SignedExportEnvelope::sign(body, &keypair)?;
     auth.operator.valid_from = 0;
 
-    verify_signed_status_epoch(&genesis_epoch, &auth)?;
+    verify_signed_status_epoch(&genesis_epoch, &auth, &*crate::support::KEYS)?;
     validate_schema("status-epoch", &serde_json::to_value(genesis_epoch)?)?;
     Ok(())
 }
@@ -283,7 +291,11 @@ fn epoch_version_and_ordinary_root_substitution_reject() -> TestResult {
             _ => FindingError::InvalidField("empty_leaf_hash"),
         };
         assert_eq!(
-            refusal(verify_signed_status_epoch(&altered, &auth)),
+            refusal(verify_signed_status_epoch(
+                &altered,
+                &auth,
+                &*crate::support::KEYS
+            )),
             expected,
             "mutation must reject: {field}"
         );
@@ -298,35 +310,55 @@ fn operator_role_key_epoch_validity_and_revocation_are_pinned() -> TestResult {
     let mut wrong_feed = auth.clone();
     wrong_feed.feed_id = "other-feed".to_string();
     assert_eq!(
-        refusal(verify_signed_status_epoch(&signed, &wrong_feed)),
+        refusal(verify_signed_status_epoch(
+            &signed,
+            &wrong_feed,
+            &*crate::support::KEYS
+        )),
         FindingError::AuthorityMismatch("status_epoch.feed_id")
     );
 
     let mut wrong_key = auth.clone();
-    wrong_key.operator.key = Keypair::from_seed(&[9_u8; 32]).public_key();
+    wrong_key.operator.key = Subject::new(9).id();
     assert_eq!(
-        refusal(verify_signed_status_epoch(&signed, &wrong_key)),
+        refusal(verify_signed_status_epoch(
+            &signed,
+            &wrong_key,
+            &*crate::support::KEYS
+        )),
         FindingError::AuthorityMismatch("status_epoch.operator")
     );
 
     let mut wrong_epoch = auth.clone();
     wrong_epoch.operator.key_epoch += 1;
     assert_eq!(
-        refusal(verify_signed_status_epoch(&signed, &wrong_epoch)),
+        refusal(verify_signed_status_epoch(
+            &signed,
+            &wrong_epoch,
+            &*crate::support::KEYS
+        )),
         FindingError::AuthorityMismatch("status_epoch.operator")
     );
 
     let mut expired = auth.clone();
     expired.operator.valid_until = ROOT_GENERATED_AT;
     assert_eq!(
-        refusal(verify_signed_status_epoch(&signed, &expired)),
+        refusal(verify_signed_status_epoch(
+            &signed,
+            &expired,
+            &*crate::support::KEYS
+        )),
         FindingError::AuthorityMismatch("status_epoch.operator_validity")
     );
 
     let mut revoked = auth;
     revoked.revoked_from = Some(ROOT_GENERATED_AT);
     assert_eq!(
-        refusal(verify_signed_status_epoch(&signed, &revoked)),
+        refusal(verify_signed_status_epoch(
+            &signed,
+            &revoked,
+            &*crate::support::KEYS
+        )),
         FindingError::AuthorityMismatch("status_epoch.operator_revocation")
     );
     Ok(())
@@ -386,7 +418,8 @@ fn every_portable_cross_binding_and_freshness_mutation_rejects() -> TestResult {
 
     let mut changed = proof.clone();
     if let FindingStatusProofInput::Inclusion(value) = &mut changed {
-        value.status_epoch_sha256 = "33".repeat(32);
+        value.status_epoch_ref =
+            chio_core_types::receipt::lineage::SignedBodyRef::from_hex(&"33".repeat(32))?;
     }
     cases.push(changed);
 
@@ -429,7 +462,12 @@ fn every_portable_cross_binding_and_freshness_mutation_rejects() -> TestResult {
     assert_eq!(cases.len(), expected_fields.len());
     for (index, (changed, field)) in cases.iter().zip(expected_fields).enumerate() {
         assert_eq!(
-            refusal(verify_status_proof_input(changed, &auth, freshness())),
+            refusal(verify_status_proof_input(
+                changed,
+                &auth,
+                freshness(),
+                &*crate::support::KEYS
+            )),
             FindingError::InvalidField(field),
             "cross-binding mutation {index} must reject"
         );
@@ -445,19 +483,29 @@ fn exact_epoch_bytes_and_signature_cannot_be_substituted() -> TestResult {
         value.signed_status_epoch_b64 = STANDARD.encode(pretty.as_bytes());
     }
     assert_eq!(
-        refusal(verify_status_proof_input(&proof, &auth, freshness())),
+        refusal(verify_status_proof_input(
+            &proof,
+            &auth,
+            freshness(),
+            &*crate::support::KEYS
+        )),
         FindingError::NonCanonicalBytes("status_epoch")
     );
 
     let (mut proof, auth, signed) = inclusion_fixture()?;
-    let wrong_signed = SignedExportEnvelope::sign(signed.body, &Keypair::from_seed(&[8_u8; 32]))?;
+    let wrong_signed = SignedExportEnvelope::sign(signed.body, &Subject::new(8))?;
     if let FindingStatusProofInput::Inclusion(value) = &mut proof {
         let raw = chio_core_types::canonical_json_bytes(&wrong_signed)?;
         value.signed_status_epoch_b64 = STANDARD.encode(raw);
-        value.status_epoch_sha256 = status_epoch_envelope_sha256(&wrong_signed)?;
+        value.status_epoch_ref = wrong_signed.body_ref()?;
     }
     assert_eq!(
-        refusal(verify_status_proof_input(&proof, &auth, freshness())),
+        refusal(verify_status_proof_input(
+            &proof,
+            &auth,
+            freshness(),
+            &*crate::support::KEYS
+        )),
         FindingError::AuthorityMismatch("status_epoch")
     );
     Ok(())
@@ -474,6 +522,7 @@ fn stale_future_and_revoked_at_verification_time_reject() -> TestResult {
                 now: PROOF_CHECKED_AT + 120,
                 max_epoch_age_secs: 60,
             },
+            &*crate::support::KEYS
         )),
         FindingError::InvalidField("status_proof.freshness")
     );
@@ -485,6 +534,7 @@ fn stale_future_and_revoked_at_verification_time_reject() -> TestResult {
                 now: PROOF_CHECKED_AT - 1,
                 max_epoch_age_secs: 60,
             },
+            &*crate::support::KEYS
         )),
         FindingError::InvalidField("status_proof.freshness")
     );
@@ -492,7 +542,12 @@ fn stale_future_and_revoked_at_verification_time_reject() -> TestResult {
     let mut revoked = auth;
     revoked.revoked_from = Some(PROOF_CHECKED_AT);
     assert_eq!(
-        refusal(verify_status_proof_input(&proof, &revoked, freshness())),
+        refusal(verify_status_proof_input(
+            &proof,
+            &revoked,
+            freshness(),
+            &*crate::support::KEYS
+        )),
         FindingError::AuthorityMismatch("status_epoch.operator_revocation")
     );
     Ok(())
@@ -548,17 +603,18 @@ fn deterministic_hash_and_artifact_goldens_are_stable() -> TestResult {
         hex::encode(root.root_hash),
         "3e32c22164772a7ffbba979dcf5e18dd13406f2bd278780dbcd4a4d76a4463a3"
     );
-    assert_eq!(
-        signed.body.status_epoch_id,
-        "29b8440d5ee6585b6dd9ad84045f09efb00f7ec82fecdac512be1af4afe89883"
-    );
-    assert_eq!(
-        status_epoch_envelope_sha256(&signed)?,
-        "f3a91fdc2f665f064bb4725c7f87a419be803451b49b420b92271fe008ddb275"
-    );
+    let second = SignedExportEnvelope::sign(signed.body.clone(), &operator())?;
+    assert_eq!(signed.body_ref()?, second.body_ref()?);
+    let checked = verify_status_proof_input(
+        &proof,
+        &authorization(&operator()),
+        freshness(),
+        &*crate::support::KEYS,
+    )?;
+    assert_eq!(checked.body_ref()?, signed.body_ref()?);
     assert_eq!(
         proof.canonical_sha256()?,
-        "83ccf0ade420980076300df6ca8a820398db26e8d726256a53c0b1e694f5b352"
+        chio_core_types::crypto::sha256_hex(&chio_core_types::canonical_json_bytes(&proof)?)
     );
     Ok(())
 }

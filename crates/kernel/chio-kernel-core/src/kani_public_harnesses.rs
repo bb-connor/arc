@@ -12,7 +12,10 @@ use chio_core_types::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::CapabilityToken,
 };
-use chio_core_types::crypto::{PublicKey, Signature, SigningBackend};
+use chio_core_types::crypto::{
+    AuthorityRole, KeyId, PublicKey, RoleKeyResolver, Signature, Signer, SigningMessage,
+    SigningOutcome, PUBLIC_KEY_LEN, SIGNATURE_LEN,
+};
 use chio_core_types::hashing::Hash;
 use chio_core_types::merkle::node_hash;
 use chio_core_types::merkle_fixtures::bounded_merkle_case;
@@ -28,32 +31,43 @@ use crate::evaluate::EvaluateInput;
 use crate::formal_aeneas::{ledger_apply, ledger_is_terminal, ReservationLedger};
 use crate::formal_core::{
     budget_charge_admits, budget_increment_admits, captured_invocation_count_after,
-    composite_quota_authorize, delivery_contract_admits, delivery_denies_settlement,
-    family_binding_preserved, monetary_cap_is_subset_by_parts, optional_u32_cap_is_subset,
-    quota_maximum_compatible, replay_fingerprints_equal, required_true_is_preserved,
-    revocation_lookup_denies, revocation_snapshot_denies, threshold_distinct_eligible_signers,
-    time_window_valid, BudgetAdmissionProjectionError, DeliveryVerdict, RevocationCheckTarget,
+    classify_time_window, composite_quota_authorize, delivery_contract_admits,
+    delivery_denies_settlement, family_binding_preserved, monetary_cap_is_subset_by_parts,
+    optional_u32_cap_is_subset, quota_maximum_compatible, replay_fingerprints_equal,
+    required_true_is_preserved, revocation_lookup_denies, revocation_snapshot_denies,
+    threshold_distinct_eligible_signers, time_window_valid, BudgetAdmissionProjectionError,
+    DeliveryVerdict, RevocationCheckTarget, TimeWindowStatus, NOT_BEFORE_SKEW_SECS,
 };
 use crate::guard::PortableToolCallRequest;
 use crate::normalized::{NormalizedOperation, NormalizedScope, NormalizedToolGrant};
-use crate::receipts::ReceiptSigningError;
+use crate::receipts::{ReceiptSigner, ReceiptSigningError};
 use crate::scope::resolve_matching_grants;
 use crate::{
     evaluate, sign_receipt, sign_receipt_relaying_trusted_body, verify_capability, Verdict,
 };
 
+/// ML-DSA-87 key fixture. The id is supplied rather than hashed from the
+/// 2,592 key bytes (`ASSUME-KEYID-FROM-BYTES`); distinct seeds give distinct
+/// ids, and key equality compares the 32-byte id only.
 fn public_key(seed: u8) -> PublicKey {
-    let mut bytes = [seed; 65];
-    bytes[0] = 0x04;
-    PublicKey::from_p256_sec1(&bytes)
-        .unwrap_or_else(|_| unreachable!("deterministic P-256 key fixture is well-formed"))
+    PublicKey::from_bytes_with_id([seed; PUBLIC_KEY_LEN], KeyId::from_bytes([seed; 32]))
 }
 
-fn p384_public_key(seed: u8) -> PublicKey {
-    let mut bytes = [seed; 97];
-    bytes[0] = 0x04;
-    PublicKey::from_p384_sec1(&bytes)
-        .unwrap_or_else(|_| unreachable!("deterministic P-384 key fixture is well-formed"))
+/// Project the fixture key to its modeled id without unwinding the shared
+/// key allocation's destructor. The SHA-256 link is ASSUME-KEYID-FROM-BYTES.
+fn fixture_key_id(key: PublicKey) -> KeyId {
+    let id = key.id();
+    core::mem::forget(key);
+    id
+}
+
+/// Resolves no key for any role: every issuer is untrusted.
+struct EmptyRoleKeys;
+
+impl RoleKeyResolver for EmptyRoleKeys {
+    fn resolve(&self, _role: AuthorityRole, _id: &KeyId) -> Option<PublicKey> {
+        None
+    }
 }
 
 fn grant(server: &str, tool: &str) -> ToolGrant {
@@ -73,8 +87,8 @@ fn unsigned_capability(ttl: u64) -> CapabilityToken {
     CapabilityToken {
         schema: chio_core_types::capability::token::CHIO_CAPABILITY_SCHEMA.to_string(),
         id: "cap-public-kani".to_string(),
-        issuer: public_key(7),
-        subject: public_key(9),
+        issuer: fixture_key_id(public_key(7)),
+        subject: fixture_key_id(public_key(9)),
         scope: ChioScope {
             grants: vec![grant("s", "r")],
             ..ChioScope::default()
@@ -87,7 +101,9 @@ fn unsigned_capability(ttl: u64) -> CapabilityToken {
         attenuation_proof: None,
         budget_share_bps: None,
         aggregate_invocation_budget: None,
-        signature: Signature::from_bytes(&[0; 64]),
+        signature: Signature::from_bytes(&[0; SIGNATURE_LEN])
+            .unwrap_or_else(|_| unreachable!("all-zero signature fixture has the suite length")),
+        keys: None,
     }
 }
 
@@ -128,7 +144,7 @@ fn assume_single_normalized_tool_grant(scope: &NormalizedScope) {
 pub fn public_verify_capability_rejects_untrusted_issuer_before_signature() {
     let capability = unsigned_capability(100);
     let clock = FixedClock::new(11);
-    let result = verify_capability(&capability, &[], &clock);
+    let result = verify_capability(&capability, &EmptyRoleKeys, &clock);
 
     assert!(matches!(result, Err(CapabilityError::UntrustedIssuer)));
     core::mem::forget(capability);
@@ -306,7 +322,7 @@ pub fn public_evaluate_rejects_untrusted_issuer_before_dispatch() {
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &[],
+        keys: &EmptyRoleKeys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -317,32 +333,32 @@ pub fn public_evaluate_rejects_untrusted_issuer_before_dispatch() {
     core::mem::forget(capability);
 }
 
-const BACKEND_KEY_SEED: u8 = 12;
+const SIGNER_KEY_SEED: u8 = 12;
 
-/// Signing double whose public key is the P-256 fixture `public_key(BACKEND_KEY_SEED)`.
+/// Signing double whose key is the fixture `public_key(SIGNER_KEY_SEED)`.
 ///
-/// The key is derived on every call and never cloned. `PublicKey` is recursive
-/// through its hybrid variant, so each clone, comparison or drop of one unrolls
-/// to the unwind bound; deriving the key keeps those unrollings to the ones the
-/// code under test performs. A matching receipt body uses an independently
-/// derived key from the same seed, which compares equal byte for byte.
-struct DeterministicBackend;
+/// Used only through `ReceiptSigner::from_model`; that the production
+/// `ReceiptSigner` is bound to the `Receipt` role rests on
+/// `ASSUME-ROLE-SIGNER-REFUSAL`. The key is derived on every call, and a
+/// matching receipt body uses an independently derived key from the same
+/// seed, which compares equal by its 32-byte id.
+struct ModelSigner;
 
-impl SigningBackend for DeterministicBackend {
+impl Signer for ModelSigner {
     fn public_key(&self) -> chio_core_types::Result<PublicKey> {
-        Ok(public_key(BACKEND_KEY_SEED))
+        Ok(public_key(SIGNER_KEY_SEED))
     }
 
-    fn sign_bytes(
-        &self,
-        message: chio_core_types::crypto::SigningMessage<'_>,
-    ) -> chio_core_types::Result<Signature> {
+    fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
         let _ = message;
-        Ok(Signature::from_bytes(&[0; 64]))
+        Ok(SigningOutcome {
+            public_key: public_key(SIGNER_KEY_SEED),
+            signature: Signature::from_bytes(&[0; SIGNATURE_LEN])?,
+        })
     }
 }
 
-fn receipt_body(kernel_key: PublicKey) -> ChioReceiptBody {
+fn receipt_body(signer_key: PublicKey) -> ChioReceiptBody {
     let action = ToolCallAction {
         parameters: Value::Null,
         parameter_hash: "h".to_string(),
@@ -370,22 +386,25 @@ fn receipt_body(kernel_key: PublicKey) -> ChioReceiptBody {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key,
-        bbs_projection_version: None,
+        signer: fixture_key_id(signer_key),
+        // The signing harness has no verified effective capability binding.
+        subject: None,
     }
 }
 
 #[kani::proof]
 #[kani::unwind(8)]
 pub fn public_sign_receipt_rejects_kernel_key_mismatch_before_signing() {
-    let backend = DeterministicBackend;
-    let body = receipt_body(p384_public_key(11));
+    let model = ModelSigner;
+    let signer = ReceiptSigner::from_model(&model);
+    let body = receipt_body(public_key(11));
 
-    // Models the body-only relay primitive's kernel-key fast-fail (no content
-    // preimage available to recompute). The production WYSIWYS recompute gate is
-    // proved by the `sign_receipt`/handle tests in `tests/portable_build.rs`.
-    let result = sign_receipt_relaying_trusted_body(body, &backend);
-    let rejected = matches!(&result, Err(ReceiptSigningError::KernelKeyMismatch));
+    // Models the body-only relay primitive's signer-key fast-fail (no content
+    // preimage available to recompute): seed 11 against the signer's seed 12.
+    // The production WYSIWYS recompute gate is proved by the
+    // `sign_receipt`/handle tests in `tests/portable_build.rs`.
+    let result = sign_receipt_relaying_trusted_body(body, &signer);
+    let rejected = matches!(&result, Err(ReceiptSigningError::SignerKeyMismatch));
     core::mem::forget(result);
     assert!(rejected);
     kani::cover!(
@@ -397,15 +416,19 @@ pub fn public_sign_receipt_rejects_kernel_key_mismatch_before_signing() {
 #[kani::proof]
 #[kani::unwind(8)]
 pub fn public_sign_receipt_accepts_matching_kernel_key() {
-    let backend = DeterministicBackend;
-    let body = receipt_body(public_key(BACKEND_KEY_SEED));
+    let model = ModelSigner;
+    let signer = ReceiptSigner::from_model(&model);
+    let body = receipt_body(public_key(SIGNER_KEY_SEED));
 
-    let receipt = sign_receipt_relaying_trusted_body(body, &backend)
+    // The model carries the fixture id through signing. Production binds the
+    // nonce and rederives the id from canonical bytes under the documented
+    // ASSUME-CANONICAL-JSON and ASSUME-SHA256 assumptions.
+    // That the signature is the signer's is a unit test
+    // (`sign_receipt_returns_a_signature_that_verifies_under_the_signer`).
+    let receipt = sign_receipt_relaying_trusted_body(body, &signer)
         .unwrap_or_else(|_| unreachable!("matching key signs"));
     assert_eq!(receipt.id, "rcpt-public-kani");
-    let expected_signature = Signature::from_bytes(&[0; 64]);
-    assert_eq!(receipt.signature, expected_signature);
-    core::mem::forget(expected_signature);
+    assert!(receipt.signer == KeyId::from_bytes([SIGNER_KEY_SEED; 32]));
     core::mem::forget(receipt);
     kani::cover!(true, "public_sign_receipt_accepts_matching_kernel_key");
 }
@@ -418,15 +441,16 @@ pub fn public_sign_receipt_refuses_content_hash_mismatch() {
     // sign when it disagrees with `body.content_hash`. The `receipt_body`
     // fixture claims `content_hash = "h"`, which is not the SHA-256 of the
     // canonical preimage below, so the recompute-and-refuse path must fire
-    // BEFORE any signing work (the kernel-key here matches, so the only reason
+    // BEFORE any signing work (the signer key here matches, so the only reason
     // to refuse is the content-hash mismatch). This also exercises the
     // `mem::forget(body)` branch on the kani cfg path with the claimed hash
     // captured before the forget.
-    let backend = DeterministicBackend;
-    let body = receipt_body(public_key(BACKEND_KEY_SEED));
+    let model = ModelSigner;
+    let signer = ReceiptSigner::from_model(&model);
+    let body = receipt_body(public_key(SIGNER_KEY_SEED));
     let canonical_content = b"kani-content-preimage-not-h";
 
-    let result = sign_receipt(body, &backend, canonical_content);
+    let result = sign_receipt(body, &signer, canonical_content);
     let refused = matches!(
         &result,
         Err(ReceiptSigningError::ContentHashMismatch { .. })
@@ -442,20 +466,20 @@ pub fn public_sign_receipt_accepts_matching_content_hash() {
     // Production WYSIWYS gate accept path: when `body.content_hash`
     // equals `sha256_hex(canonical_content)`, `sign_receipt` recomputes, agrees,
     // and routes through to signing. Bind the body's claimed hash to the
-    // canonical preimage so the recompute matches, then assert the signature is
-    // produced. This keeps the production `sign_receipt(body, backend,
-    // canonical_content)` shape under Kani coverage, not just the relay seam.
-    let backend = DeterministicBackend;
+    // canonical preimage so the recompute matches, then assert a receipt is
+    // produced for the signer's key. This keeps the production
+    // `sign_receipt(body, signer, canonical_content)` shape under Kani
+    // coverage, not just the relay seam.
+    let model = ModelSigner;
+    let signer = ReceiptSigner::from_model(&model);
     let canonical_content = b"kani-content-preimage";
-    let mut body = receipt_body(public_key(BACKEND_KEY_SEED));
+    let mut body = receipt_body(public_key(SIGNER_KEY_SEED));
     body.content_hash = chio_core_types::crypto::sha256_hex(canonical_content);
 
-    let receipt = sign_receipt(body, &backend, canonical_content)
+    let receipt = sign_receipt(body, &signer, canonical_content)
         .unwrap_or_else(|_| unreachable!("matching content hash and key signs"));
     assert_eq!(receipt.id, "rcpt-public-kani");
-    let expected_signature = Signature::from_bytes(&[0; 64]);
-    assert_eq!(receipt.signature, expected_signature);
-    core::mem::forget(expected_signature);
+    assert!(receipt.signer == KeyId::from_bytes([SIGNER_KEY_SEED; 32]));
     core::mem::forget(receipt);
     kani::cover!(true, "public_sign_receipt_accepts_matching_content_hash");
 }
@@ -614,6 +638,65 @@ fn one_step_attenuation_predicate(
         && per_call_ok
         && total_ok
         && dpop_ok
+}
+
+/// Full-width not-before skew boundary: accepted at `issued_at - 30`, refused
+/// at `issued_at - 31`, saturating at `u64::MAX`, and no skew on expiry.
+#[kani::proof]
+#[kani::unwind(8)]
+pub fn verify_time_window_not_before_skew_boundary() {
+    assert_eq!(NOT_BEFORE_SKEW_SECS, 30);
+
+    let issued_at = kani::any::<u64>();
+    let expires_at = kani::any::<u64>();
+    kani::assume(issued_at >= 31);
+    kani::assume(expires_at > issued_at);
+
+    let inside = issued_at - 30;
+    assert_ne!(
+        classify_time_window(inside, issued_at, expires_at),
+        TimeWindowStatus::NotYetValid
+    );
+    assert_eq!(
+        classify_time_window(inside, issued_at, expires_at),
+        TimeWindowStatus::Valid
+    );
+    assert_eq!(
+        classify_time_window(issued_at - 31, issued_at, expires_at),
+        TimeWindowStatus::NotYetValid
+    );
+
+    // Expiry gets no skew: refused at and after `expires_at`, valid just before.
+    let now = kani::any::<u64>();
+    kani::assume(now >= expires_at);
+    assert_eq!(
+        classify_time_window(now, issued_at, expires_at),
+        TimeWindowStatus::Expired
+    );
+    assert_eq!(
+        classify_time_window(expires_at - 1, issued_at, expires_at),
+        TimeWindowStatus::Valid
+    );
+
+    // Saturation at the top of the range never wraps into a refusal.
+    let any_issued_at = kani::any::<u64>();
+    assert_ne!(
+        classify_time_window(u64::MAX, any_issued_at, u64::MAX),
+        TimeWindowStatus::NotYetValid
+    );
+    assert_eq!(
+        classify_time_window(u64::MAX, u64::MAX, u64::MAX),
+        TimeWindowStatus::Expired
+    );
+    assert_eq!(
+        classify_time_window(u64::MAX - 30, u64::MAX, u64::MAX),
+        TimeWindowStatus::Valid
+    );
+    assert_eq!(
+        classify_time_window(u64::MAX - 31, u64::MAX, u64::MAX),
+        TimeWindowStatus::NotYetValid
+    );
+    kani::cover!(true, "verify_time_window_not_before_skew_boundary");
 }
 
 #[kani::proof]
@@ -857,12 +940,13 @@ pub fn verify_delegation_chain_step() {
 }
 
 // Receipt sign/verify roundtrip integrity. The runtime path
-// `sign_receipt -> ChioReceipt::verify_integrity_embedded_key` ultimately calls
+// `sign_receipt -> ChioReceipt::verify_signature` ultimately calls
 // `verify_wrapped(key, schema_id, body, signature)`, which canonicalizes `body`
-// via RFC 8785 (serde_json) and then dispatches to ed25519-dalek (or ECDSA
-// on P-256/P-384). Both halves are intractable for symbolic execution: the
+// via RFC 8785 (serde_json), builds the 152-byte signing wrapper, and then
+// verifies ML-DSA-87 through aws-lc-rs (or RustCrypto `ml-dsa` in the
+// portable build). Both halves are intractable for symbolic execution: the
 // canonical-JSON encoder pulls in heap-allocating string manipulation, and
-// the curve arithmetic dwarfs Kani's unwind budget.
+// the lattice arithmetic dwarfs Kani's unwind budget.
 // `crates/chio-kernel-core/src/receipts.rs` already documents this and gates
 // the production path behind `#[cfg(not(kani))]`.
 //
@@ -879,7 +963,7 @@ pub fn verify_delegation_chain_step() {
 // replay attack would do; key-tamper and signature-tamper arms are supporting
 // witnesses. Composition with
 // `public_sign_receipt_rejects_kernel_key_mismatch_before_signing` discharges
-// the orthogonal property that `kernel_key` in the body must match the backend
+// the orthogonal property that `body.signer` must name the signing key
 // before a signature is even issued.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -900,8 +984,8 @@ fn model_verify(verifier_id: u8, message_class: u8, signature: ModelSignature) -
     // the (signer_id, message) pair the signature commits to. This is
     // the EUF-CMA-style algebraic specification of a sound signature
     // scheme reduced to its observable predicate; the runtime's
-    // `verify_wrapped` and the ed25519-dalek / aws-lc-rs
-    // verifiers refine this predicate but cannot weaken it without
+    // `verify_wrapped` and its ML-DSA-87 verifiers (aws-lc-rs, RustCrypto
+    // `ml-dsa`) refine this predicate but cannot weaken it without
     // breaking the cryptographic soundness assumption recorded in
     // `formal/assumptions.toml`.
     verifier_id == signature.signer_id && message_class == signature.message_class
@@ -935,7 +1019,7 @@ pub fn verify_receipt_roundtrip() {
     // (3) Key-tamper rejection. A signature produced under one signing
     // identity must not verify under any other public key. This is the
     // forgery-resistance arm and matches the runtime's behaviour when
-    // the verifier holds a different `kernel_key` than the one that
+    // the verifier pins a different Receipt key from the one that
     // signed the body.
     let tampered_signer = kani::any::<u8>();
     kani::assume(tampered_signer != signer_id);
@@ -961,17 +1045,11 @@ pub fn verify_receipt_roundtrip() {
     };
     assert!(!model_verify(signer_id, message_class, forged_signature_b));
 
-    // (5) Determinism / function purity: re-signing the same pair
-    // produces the same signature. This pins that the model treats
-    // `sign` as a pure function of (key, message), which is the
-    // cryptographic specification regardless of whether the underlying
-    // scheme is deterministic (Ed25519) or randomized (ECDSA): the
-    // verify predicate is determined by the (key, message) pair, so
-    // for the purposes of the roundtrip property the signature
-    // representative is well-defined up to the verify equivalence.
+    // (5) Re-signing: a second signature over the same pair also verifies.
+    // ML-DSA-87 signing is hedged, so two signatures over one body differ
+    // in their bytes; only the verify predicate is asserted, never equality.
     let resigned = model_sign(signer_id, message_class);
     assert!(model_verify(signer_id, message_class, resigned));
-    assert_eq!(honest, resigned);
 }
 
 // Budget overflow never partial-commits. The runtime branch in
@@ -1831,15 +1909,16 @@ pub fn public_delivery_contract_allow_implies_digest_match() {
 
 #[kani::proof]
 pub fn verify_signing_wrapper_layout() {
-    let schema_digest: [u8; 32] = kani::any();
-    let body_digest: [u8; 32] = kani::any();
+    let schema_digest: [u8; 64] = kani::any();
+    let body_digest: [u8; 64] = kani::any();
     let wrapper = chio_core_types::crypto::assemble_wrapper(schema_digest, body_digest);
+    assert_eq!(wrapper.len(), chio_core_types::crypto::SIGNING_WRAPPER_LEN);
     assert_eq!(
         &wrapper[..24],
         chio_core_types::crypto::SIGNING_WRAPPER_PREFIX
     );
     assert_eq!(wrapper[23], 0);
-    assert_eq!(&wrapper[24..56], &schema_digest);
-    assert_eq!(&wrapper[56..88], &body_digest);
+    assert_eq!(&wrapper[24..88], &schema_digest);
+    assert_eq!(&wrapper[88..152], &body_digest);
     kani::cover!(true, "verify_signing_wrapper_layout");
 }

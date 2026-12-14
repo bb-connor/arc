@@ -5,8 +5,14 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::capability::scope::MonetaryAmount;
-use crate::credit::{SignedCreditBond, SignedCreditLossLifecycle, SignedExposureLedgerReport};
-use crate::receipt::lineage::SignedExportEnvelope;
+use crate::credit::{
+    validate_capital_execution_envelope, CreditLossLifecycleEventKind, SignedCreditBond,
+    SignedCreditLossLifecycle, SignedExposureLedgerReport,
+};
+use crate::crypto::RoleKeyResolver;
+use crate::quote::validate_declared_schema;
+use crate::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
+use crate::settlement::verify_capital_steps;
 
 use crate::error::MarketError;
 use crate::{validate_positive_money, verify_signed_artifact, SignedLiabilityBoundCoverage};
@@ -54,6 +60,63 @@ pub enum LiabilityClaimAdjudicationOutcome {
     PartialSettlement,
 }
 
+fn validate_loss_evidence(
+    artifact: &SignedCreditLossLifecycle,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), MarketError> {
+    verify_signed_artifact(artifact, "claim package loss_event", keys)?;
+    let loss = &artifact.body;
+    validate_declared_schema(
+        &loss.schema,
+        crate::credit::CREDIT_LOSS_LIFECYCLE_ARTIFACT_SCHEMA,
+        "claim loss event",
+    )?;
+    validate_declared_schema(
+        &loss.report.schema,
+        crate::credit::CREDIT_LOSS_LIFECYCLE_REPORT_SCHEMA,
+        "claim loss report",
+    )?;
+    if loss.report.query.bond_id != loss.bond_id
+        || loss.report.summary.bond_id != loss.bond_id
+        || loss.report.query.event_kind != loss.event_kind
+    {
+        return Err(MarketError::binding_mismatch(
+            "claim loss report must match the loss event and bond",
+        ));
+    }
+    match loss.event_kind {
+        CreditLossLifecycleEventKind::ReserveRelease
+        | CreditLossLifecycleEventKind::ReserveSlash => {
+            let (Some(window), Some(rail)) = (&loss.execution_window, &loss.rail) else {
+                return Err(MarketError::field_invalid(
+                    "claim reserve control requires an execution window and rail",
+                ));
+            };
+            verify_capital_steps(&loss.authority_chain, keys)?;
+            validate_capital_execution_envelope(
+                &loss.authority_chain,
+                window,
+                rail,
+                loss.issued_at,
+            )
+            .map_err(MarketError::field_invalid)?;
+        }
+        CreditLossLifecycleEventKind::Delinquency
+        | CreditLossLifecycleEventKind::Recovery
+        | CreditLossLifecycleEventKind::WriteOff => {
+            if !loss.authority_chain.is_empty()
+                || loss.execution_window.is_some()
+                || loss.rail.is_some()
+            {
+                return Err(MarketError::field_invalid(
+                    "only reserve controls may carry a capital execution envelope",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Claimant-signed claim over one bound coverage: the coverage, exposure,
 /// bond, and loss evidence plus the claimed amount and receipts.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -82,11 +145,30 @@ impl LiabilityClaimPackageArtifact {
     /// the claim amount must fit inside the bound coverage and its currency,
     /// the event must fall inside the coverage window, and every evidence
     /// artifact must bind the same coverage subject and bond.
-    pub fn validate(&self) -> Result<(), MarketError> {
-        verify_signed_artifact(&self.bound_coverage, "claim package bound_coverage")?;
-        verify_signed_artifact(&self.exposure, "claim package exposure")?;
-        verify_signed_artifact(&self.bond, "claim package bond")?;
-        verify_signed_artifact(&self.loss_event, "claim package loss_event")?;
+    /// This authenticates reserve-control evidence without granting capital
+    /// execution authority. Settlement requires the operator's capital pins.
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "claim package")?;
+        verify_signed_artifact(&self.bound_coverage, "claim package bound_coverage", keys)?;
+        verify_signed_artifact(&self.exposure, "claim package exposure", keys)?;
+        verify_signed_artifact(&self.bond, "claim package bond", keys)?;
+        validate_loss_evidence(&self.loss_event, keys)?;
+        self.bound_coverage.body.validate(keys)?;
+        validate_declared_schema(
+            &self.exposure.body.schema,
+            crate::credit::EXPOSURE_LEDGER_SCHEMA,
+            "claim exposure",
+        )?;
+        validate_declared_schema(
+            &self.bond.body.schema,
+            crate::credit::CREDIT_BOND_ARTIFACT_SCHEMA,
+            "claim bond",
+        )?;
+        validate_declared_schema(
+            &self.bond.body.report.schema,
+            crate::credit::CREDIT_BOND_REPORT_SCHEMA,
+            "claim bond report",
+        )?;
         if self.claimant.trim().is_empty() {
             return Err(MarketError::field_invalid(
                 "claim packages require a non-empty claimant",
@@ -226,9 +308,10 @@ impl LiabilityClaimResponseArtifact {
     /// Fail closed on the response shape: the embedded claim must verify,
     /// and the disposition fixes which of covered_amount and denial_reason
     /// must be present.
-    pub fn validate(&self) -> Result<(), MarketError> {
-        verify_signed_artifact(&self.claim, "claim response claim")?;
-        self.claim.body.validate()?;
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "claim response")?;
+        verify_signed_artifact(&self.claim, "claim response claim", keys)?;
+        self.claim.body.validate(keys)?;
         if self.provider_response_ref.trim().is_empty() {
             return Err(MarketError::field_invalid(
                 "claim responses require a non-empty provider_response_ref",
@@ -311,9 +394,14 @@ pub struct LiabilityClaimDisputeArtifact {
 impl LiabilityClaimDisputeArtifact {
     /// Fail closed on the dispute shape: the embedded response must verify
     /// and the dispute narrative must be non-empty.
-    pub fn validate(&self) -> Result<(), MarketError> {
-        verify_signed_artifact(&self.provider_response, "claim dispute provider_response")?;
-        self.provider_response.body.validate()?;
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "claim dispute")?;
+        verify_signed_artifact(
+            &self.provider_response,
+            "claim dispute provider_response",
+            keys,
+        )?;
+        self.provider_response.body.validate(keys)?;
         if self.opened_by.trim().is_empty() {
             return Err(MarketError::field_invalid(
                 "claim disputes require a non-empty opened_by",
@@ -382,9 +470,10 @@ impl LiabilityClaimAdjudicationArtifact {
     /// verify, the adjudicator must be named, and the awarded amount must
     /// respect the outcome (full award for upheld claims, a strictly
     /// smaller one for partial settlement, none for provider-upheld).
-    pub fn validate(&self) -> Result<(), MarketError> {
-        verify_signed_artifact(&self.dispute, "claim adjudication dispute")?;
-        self.dispute.body.validate()?;
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "claim adjudication")?;
+        verify_signed_artifact(&self.dispute, "claim adjudication dispute", keys)?;
+        self.dispute.body.validate(keys)?;
         if self.adjudicator.trim().is_empty() {
             return Err(MarketError::field_invalid(
                 "claim adjudications require a non-empty adjudicator",
@@ -475,7 +564,9 @@ impl LiabilityClaimAdjudicationArtifact {
         roster: &[String],
         allowed_decision_rules: &[String],
         roster_anchor: &str,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<(), MarketError> {
+        self.validate(keys)?;
         let adjudicator = self.adjudicator.trim();
         if !roster.iter().any(|entry| entry.trim() == adjudicator) {
             return Err(MarketError::binding_mismatch(format!(
@@ -532,4 +623,118 @@ impl chio_core_types::receipt::lineage::SignedExportPayload for LiabilityClaimPa
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for LiabilityClaimResponseArtifact {
     const SCHEMA_ID: &'static str = crate::LIABILITY_CLAIM_RESPONSE_ARTIFACT_SCHEMA;
+}
+
+#[cfg(test)]
+mod loss_proof_tests {
+    use super::*;
+    use crate::credit::{
+        CapitalExecutionAuthorityStep, CapitalExecutionRail, CapitalExecutionRailKind,
+        CapitalExecutionRole, CapitalExecutionWindow,
+    };
+    use crate::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer};
+    use crate::MarketErrorCode;
+    use std::sync::Arc;
+
+    #[test]
+    fn signed_loss_report_cannot_substitute_the_bond_or_drop_reserve_approvals(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let issuer = RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate()));
+        let keys =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.public_key()?)])?;
+        let loss = crate::tests::sample_credit_loss_lifecycle().body;
+        validate_loss_evidence(
+            &SignedCreditLossLifecycle::sign(loss.clone(), &issuer)?,
+            &keys,
+        )?;
+        let mut different = loss.clone();
+        different.report.summary.bond_id = "unrelated-bond".to_string();
+        assert!(matches!(
+            validate_loss_evidence(&SignedCreditLossLifecycle::sign(different, &issuer)?, &keys),
+            Err(error) if error.code() == MarketErrorCode::BindingMismatch
+        ));
+        for kind in [
+            CreditLossLifecycleEventKind::ReserveRelease,
+            CreditLossLifecycleEventKind::ReserveSlash,
+        ] {
+            let mut control = loss.clone();
+            control.event_kind = kind;
+            control.report.query.event_kind = kind;
+            assert!(matches!(
+                validate_loss_evidence(&SignedCreditLossLifecycle::sign(control, &issuer)?, &keys),
+                Err(error) if error.code() == MarketErrorCode::FieldInvalid
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn signed_reserve_control_requires_independently_enrolled_authority_steps(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let issuer = RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate()));
+        let provider = RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()));
+        let custodian = RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()));
+        let base_pins = [
+            (AuthorityRole::Capability, issuer.public_key()?),
+            (AuthorityRole::Subject, custodian.public_key()?),
+        ];
+        let missing_provider = DisjointRoleKeys::from_pins(base_pins.clone())?;
+        let enrolled = DisjointRoleKeys::from_pins(
+            base_pins
+                .into_iter()
+                .chain([(AuthorityRole::Subject, provider.public_key()?)]),
+        )?;
+        let mut loss = crate::tests::sample_credit_loss_lifecycle().body;
+        loss.event_kind = CreditLossLifecycleEventKind::ReserveRelease;
+        loss.report.query.event_kind = loss.event_kind;
+        loss.reserve_control_source_id = Some("reserve-1".to_string());
+        loss.report.summary.reserve_control_source_id = loss.reserve_control_source_id.clone();
+        loss.execution_window = Some(CapitalExecutionWindow {
+            not_before: loss.issued_at,
+            not_after: loss.issued_at + 60,
+        });
+        loss.rail = Some(CapitalExecutionRail {
+            kind: CapitalExecutionRailKind::Api,
+            rail_id: "rail-1".to_string(),
+            custody_provider_id: custodian.public_key()?.id().to_hex(),
+            source_account_ref: None,
+            destination_account_ref: None,
+            jurisdiction: None,
+        });
+        for (role, signer) in [
+            (CapitalExecutionRole::Custodian, &custodian),
+            (CapitalExecutionRole::FacilityProvider, &provider),
+        ] {
+            loss.authority_chain
+                .push(CapitalExecutionAuthorityStep::signed(
+                    role,
+                    &signer.public_key()?.id(),
+                    signer,
+                    loss.issued_at,
+                    loss.issued_at + 60,
+                    None,
+                )?);
+        }
+        let signed = SignedCreditLossLifecycle::sign(loss.clone(), &issuer)?;
+        validate_loss_evidence(&signed, &enrolled)?;
+        signed.clone().verify(&missing_provider)?;
+        assert!(matches!(
+            validate_loss_evidence(&signed, &missing_provider),
+            Err(error) if error.code() == MarketErrorCode::AuthorityUntrusted
+        ));
+        let step = loss
+            .authority_chain
+            .last_mut()
+            .ok_or("missing provider step")?;
+        // Keep the enclosing projection consistent. Only the inner signature
+        // is stale after the issuer signs the updated loss report.
+        step.approved_at = 1;
+        step.authority_proof.body.approved_at = step.approved_at;
+        let changed = SignedCreditLossLifecycle::sign(loss, &issuer)?;
+        assert!(matches!(
+            validate_loss_evidence(&changed, &enrolled),
+            Err(error) if error.code() == MarketErrorCode::SignatureInvalid
+        ));
+        Ok(())
+    }
 }

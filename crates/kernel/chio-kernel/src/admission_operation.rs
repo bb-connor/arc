@@ -1,4 +1,5 @@
 use chio_core::canonical::canonical_json_bytes;
+use chio_core::capability::threshold_approval::ThresholdApprovalRequirement;
 use chio_core::crypto::sha256_hex;
 pub use chio_core_types::provider_attempt::ProviderAttemptBindingV1;
 pub use chio_core_types::StoreMutationFence;
@@ -24,6 +25,7 @@ mod native_nonce_preflight;
 mod native_output_join;
 mod native_security_binding;
 mod nonce_preflight;
+mod original_authority;
 mod projection;
 pub mod recovery;
 mod remote_projection;
@@ -72,6 +74,12 @@ pub use native_security_binding::NativeSecurityAuthorityBindingV1;
 pub use nonce_preflight::{
     AdmissionNoncePreflightHoldDisposition, AdmissionNoncePreflightIdentityV1,
     AdmissionNoncePreflightRecoveryV1, NONCE_PREFLIGHT_BUDGET_PREFIX,
+};
+pub(crate) use original_authority::OriginalEnrollmentId;
+pub use original_authority::{
+    AdmissionAuthorityUse, OriginalAdmissionAuthorities, OriginalAdmissionAuthority,
+    OriginalThresholdAuthority, OriginalThresholdRoute, OriginalToolEnrollment,
+    OriginalToolRotationGuard, UnavailableOriginalAdmissionAuthorities,
 };
 pub use projection::*;
 pub use recovery::*;
@@ -187,6 +195,8 @@ pub enum AdmissionOperationError {
     ForbiddenAttachment { field: &'static str },
     #[error("stored threshold proposal does not match its bound digest")]
     ThresholdProposalMismatch,
+    #[error("stored threshold approval requirement does not match the proposal and operation")]
+    ThresholdApprovalRequirementMismatch,
     #[error("provider attempt does not match the immutable admission operation")]
     ProviderAttemptBindingMismatch,
     #[error("authorization artifact digests must be bounded, sorted, and unique")]
@@ -403,6 +413,8 @@ pub enum AdmissionAttachment {
     DpopReplayLedgerDigest(AdmissionDigest),
     NativeDispatchLedgerDigest(AdmissionDigest),
     DispatchLaunch(AdmissionDispatchLaunchV1),
+    /// The original policy resolution retained with the signed proposal.
+    ThresholdApprovalRequirement(Box<ThresholdApprovalRequirement>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -428,6 +440,7 @@ pub(crate) enum AdmissionAttachmentKind {
     DpopReplayLedger,
     NativeDispatchLedger,
     DispatchLaunch,
+    ThresholdApprovalRequirement,
 }
 
 impl AdmissionAttachment {
@@ -468,6 +481,9 @@ impl AdmissionAttachment {
             Self::DpopReplayLedgerDigest(_) => AdmissionAttachmentKind::DpopReplayLedger,
             Self::NativeDispatchLedgerDigest(_) => AdmissionAttachmentKind::NativeDispatchLedger,
             Self::DispatchLaunch(_) => AdmissionAttachmentKind::DispatchLaunch,
+            Self::ThresholdApprovalRequirement(_) => {
+                AdmissionAttachmentKind::ThresholdApprovalRequirement
+            }
         }
     }
 
@@ -498,6 +514,7 @@ impl AdmissionAttachment {
             Self::DpopReplayLedgerDigest(_) => "dpop_replay_ledger_digest",
             Self::NativeDispatchLedgerDigest(_) => "native_dispatch_ledger_digest",
             Self::DispatchLaunch(_) => "dispatch_launch",
+            Self::ThresholdApprovalRequirement(_) => "threshold_approval_requirement",
         }
     }
 }
@@ -526,6 +543,7 @@ impl AdmissionAttachmentKind {
             Self::DpopReplayLedger => 18,
             Self::NativeDispatchLedger => 19,
             Self::DispatchLaunch => 20,
+            Self::ThresholdApprovalRequirement => 21,
         }
     }
 }
@@ -784,6 +802,7 @@ impl AdmissionOperationV1 {
             self.state,
             &self.attachments,
         )?;
+        validate_threshold_binding(self)?;
         let expected_dispatch = dispatch_state_for(self.binding.kind, self.state)?;
         if expected_dispatch != self.dispatch_state {
             return Err(AdmissionOperationError::DispatchStateMismatch);
@@ -860,6 +879,18 @@ impl AdmissionOperationV1 {
     ) -> Option<&chio_core::capability::governance::ThresholdApprovalProposal> {
         match self.attachment(AdmissionAttachmentKind::ThresholdProposalBody) {
             Some(AdmissionAttachment::ThresholdProposal(proposal)) => Some(proposal.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// The exact requirement retained at the proposal transition. This is
+    /// evidence for revalidation, never an independent source of signing authority.
+    #[must_use]
+    pub fn threshold_approval_requirement(&self) -> Option<&ThresholdApprovalRequirement> {
+        match self.attachment(AdmissionAttachmentKind::ThresholdApprovalRequirement) {
+            Some(AdmissionAttachment::ThresholdApprovalRequirement(requirement)) => {
+                Some(requirement.as_ref())
+            }
             _ => None,
         }
     }

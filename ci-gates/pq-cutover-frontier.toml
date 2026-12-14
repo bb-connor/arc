@@ -3,3 +3,28 @@ schema = "chio.pq_cutover_frontier.v1"
 # One [[crate]] row per workspace package the cutover has finished.
 # A wave card adds its crates in the pull request that makes them green.
 # Rows are sorted by name. Nobody removes a row.
+
+[[crate]]
+name = "chio-lms"
+wave = "c1"
+commands = [
+    "cargo test -p chio-lms",
+    "cargo test -p chio-lms --no-default-features",
+    "cargo clippy -p chio-lms --all-targets -- -D warnings",
+]
+
+# c3: chio-settle, chio-web3 and chio-anchor call the deleted release ABI and have no row until wave 3 (chio-settle, chio-web3) and wave 4 (chio-anchor).
+# c3: the devnet scripts (contracts/scripts/qualify-devnet.mjs, start-runtime-devnet.mjs, smoke-base-sepolia.mjs) and scripts/check-web3-contract-parity.sh are stale from c3 until c6; pq-contracts.yml does not run them before c6.
+# c7: chio-anchor's EVM module does not compile from c7 until wave 4. chio-anchor has no row until then.
+[[crate]]
+name = "chio-web3-bindings"
+wave = "c3"
+commands = ["cargo check -p chio-web3-bindings"]
+
+[[crate]]
+name = "chio-web3-release"
+wave = "c4"
+commands = [
+    "cargo test -p chio-web3-release",
+    "cargo clippy -p chio-web3-release --all-targets -- -D warnings",
+]

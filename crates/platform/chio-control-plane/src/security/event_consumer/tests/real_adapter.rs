@@ -151,7 +151,10 @@ impl ActiveResponseExecutorAuthority for RealAdapterRecordingExecutor {
         &self,
         response_plan: &chio_security_types::ResponsePlan,
         binding: &PreparedActiveResponseDispatchBinding,
-    ) -> Result<PreparedActiveResponseDispatchBinding, ActiveResponseExecutorError> {
+    ) -> Result<
+        chio_security_types::ports::AutomaticResponsePreparationClaimOutcome,
+        ActiveResponseExecutorError,
+    > {
         self.inner
             .claim_automatic_preparation(response_plan, binding)
     }
@@ -473,6 +476,42 @@ fn real_adapter_submission_proof(
         .unwrap_or_else(|error| panic!("sign real adapter submission proof: {error}"))
 }
 
+// The operator capability names the executor by ID. This fixture enrolls
+// that executor only for Receipt signing, independently of the backend.
+fn real_adapter_executor_identity() -> ActiveResponseExecutorAuthorityIdentity {
+    let pinned = Keypair::from_seed(&[0x82; 32]).public_key();
+    ActiveResponseExecutorAuthorityIdentity::new(pinned, 1)
+        .unwrap_or_else(|error| panic!("real adapter executor identity: {error}"))
+}
+
+fn real_adapter_receipt_authority(
+    executor: &ActiveResponseExecutorAuthorityIdentity,
+    backend: &Keypair,
+) -> Result<Arc<crate::security::SecurityReceiptAuthority>, chio_core::Error> {
+    use chio_core::crypto::{AuthorityRole, RoleSigner};
+
+    let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(backend.clone()));
+    crate::security::SecurityReceiptAuthority::new(Arc::new(signer), executor.subject().clone())
+        .map(Arc::new)
+}
+
+#[test]
+fn native_receipts_require_the_installed_executor_key() -> Result<(), chio_core::Error> {
+    let executor = real_adapter_executor_identity();
+    let backend = Keypair::from_seed(&[0x82; 32]);
+    let authority = real_adapter_receipt_authority(&executor, &backend)?;
+    assert_eq!(executor.generation(), 1);
+    assert_eq!(authority.pinned().id(), executor.subject().id());
+    assert_eq!(authority.pinned().as_bytes(), executor.subject().as_bytes());
+
+    let unregistered = Keypair::from_seed(&[0x87; 32]);
+    assert!(matches!(
+        real_adapter_receipt_authority(&executor, &unregistered),
+        Err(chio_core::Error::SignerKeyMismatch)
+    ));
+    Ok(())
+}
+
 fn build_real_adapter_runtime(
     paths: &RealAdapterPaths,
     operator_authority: &Keypair,
@@ -537,17 +576,15 @@ fn build_real_adapter_runtime_with_options(
             .unwrap_or_else(|error| panic!("open real adapter receipt store: {error}")),
     );
     let receipt_index: Arc<dyn chio_kernel::IndexedSecurityEvidenceStore> = receipt_store;
-    let receipt_signer: Arc<dyn chio_core::SigningBackend> =
-        Arc::new(Ed25519Backend::new(executor_signer.clone()));
+    let executor_identity = real_adapter_executor_identity();
+    let receipt_authority = real_adapter_receipt_authority(&executor_identity, executor_signer)
+        .unwrap_or_else(|error| panic!("real adapter receipt enrollment: {error}"));
     let receipts = Arc::new(NativeSecurityReceiptSink::new(
         receipt_index,
-        receipt_signer,
+        receipt_authority,
     ));
     let effects = Arc::new(RealAdapterEffects::default());
     let alerts = Arc::new(RealAdapterAlerts);
-    let executor_identity =
-        ActiveResponseExecutorAuthorityIdentity::new(executor_signer.public_key(), 1)
-            .unwrap_or_else(|error| panic!("real adapter executor identity: {error}"));
     let durable_executor = DurableActiveResponseExecutor::new(
         executor_identity.clone(),
         LeaseOwnerId::new("real-adapter-executor")

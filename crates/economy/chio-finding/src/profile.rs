@@ -9,11 +9,10 @@
 //! Role keys named here are additionally pinned by deployment governance;
 //! appearing in the profile never self-authorizes a role.
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::report::FindingFacetKind;
 use crate::validate::{
     require_bounded_id, require_hex64, require_max_items, require_nonzero, require_window,
@@ -52,7 +51,7 @@ pub enum FindingPredicate {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct FindingAuthorityKeyPolicy {
     pub authority_id: String,
-    pub key: PublicKey,
+    pub key: KeyId,
     pub key_epoch: u64,
     pub valid_from: u64,
     pub valid_until: u64,
@@ -63,13 +62,26 @@ pub struct FindingAuthorityKeyPolicy {
 impl FindingAuthorityKeyPolicy {
     pub fn validate(&self, label: &'static str) -> Result<(), FindingError> {
         require_bounded_id(&self.authority_id, label)?;
-        require_ed25519(&self.key, label)?;
         require_window(self.valid_from, self.valid_until, label, label)?;
         require_nonzero(self.key_epoch, label)?;
         require_bounded_id(&self.rotation_policy_ref, label)?;
         require_bounded_id(&self.revocation_status_ref, label)?;
         Ok(())
     }
+}
+
+/// Each key needs its own authenticated status reading even if the
+/// deployment publishes both readings on the same revocation feed.
+pub(crate) fn validate_purchase_pins(
+    reservation: &FindingAuthorityKeyPolicy,
+    record: &FindingAuthorityKeyPolicy,
+) -> Result<(), FindingError> {
+    record.validate("purchase_authority")?;
+    reservation.validate("reservation_authority")?;
+    if reservation.key == record.key {
+        return Err(FindingError::InvalidField("reservation_authority"));
+    }
+    Ok(())
 }
 
 /// Receipt signer pinned by role.
@@ -90,18 +102,10 @@ pub struct FindingCheckpointLogPolicy {
     pub signer: FindingAuthorityKeyPolicy,
 }
 
-/// Deterministic checkpoint log identity used by the kernel for an
-/// Ed25519 signer. Profiles reject any caller-chosen alias so a pinned
-/// signer always resolves to the log its checkpoints actually inhabit.
-pub fn finding_checkpoint_log_id(signer: &PublicKey) -> Result<String, FindingError> {
-    Ok(format!(
-        "local-log-{}",
-        chio_core_types::crypto::sha256_hex(
-            signer
-                .ed25519_bytes()
-                .map_err(|_| FindingError::InvalidField("checkpoint signer algorithm"))?
-        )
-    ))
+/// Kernel checkpoint identity for a pinned signing key.
+#[must_use]
+pub fn finding_checkpoint_log_id(signer: &KeyId) -> String {
+    format!("local-log-{}", signer.to_hex())
 }
 
 /// Externally trusted BBS projection issuer pin. The registry reference
@@ -175,7 +179,7 @@ pub struct FindingChallengeVerifierProfile {
     pub profile_id: String,
     /// Governance root that must sign the enclosing envelope; the
     /// deployment pin must agree.
-    pub governance_authority: PublicKey,
+    pub governance_authority: KeyId,
     pub operator: String,
     pub receipt_signers: Vec<FindingReceiptSignerRole>,
     pub checkpoint_logs: Vec<FindingCheckpointLogPolicy>,
@@ -195,9 +199,9 @@ pub struct FindingChallengeVerifierProfile {
     /// requirements still apply; this list is the profile's own floor.
     pub required_facets: Vec<FindingFacetKind>,
     pub verifier_report_signer: FindingAuthorityKeyPolicy,
-    /// Purchase and failed-delivery authority roles, pinned before any
-    /// Finding is authored so admission can bind them ahead of the first
-    /// sale.
+    /// FindingPool reservation signer, independent of the Subject record signer.
+    pub reservation_authority: FindingAuthorityKeyPolicy,
+    /// Configured Subject purchase record authority. This pin conveys no buyer or payer consent.
     pub purchase_authority: FindingAuthorityKeyPolicy,
     pub failed_delivery_authority: FindingAuthorityKeyPolicy,
     pub issued_at: u64,
@@ -215,7 +219,6 @@ impl FindingChallengeVerifierProfile {
             return Err(FindingError::UnsupportedSchema(self.schema.clone()));
         }
         require_hex64(&self.profile_id, "profile_id")?;
-        require_ed25519(&self.governance_authority, "governance_authority")?;
         require_bounded_id(&self.operator, "operator")?;
         // Exactly one signer per role, all three roles present, so the
         // verifier never has to disambiguate role collisions.
@@ -256,7 +259,7 @@ impl FindingChallengeVerifierProfile {
         for log in &self.checkpoint_logs {
             require_bounded_id(&log.log_id, "checkpoint_logs[].log_id")?;
             log.signer.validate("checkpoint_logs[].signer")?;
-            if log.log_id != finding_checkpoint_log_id(&log.signer.key)? {
+            if log.log_id != finding_checkpoint_log_id(&log.signer.key) {
                 return Err(FindingError::InvalidField("checkpoint_logs[].log_id"));
             }
             if !log_ids.insert(log.log_id.as_str()) {
@@ -304,7 +307,7 @@ impl FindingChallengeVerifierProfile {
         }
         self.verifier_report_signer
             .validate("verifier_report_signer")?;
-        self.purchase_authority.validate("purchase_authority")?;
+        validate_purchase_pins(&self.reservation_authority, &self.purchase_authority)?;
         self.failed_delivery_authority
             .validate("failed_delivery_authority")?;
         require_window(self.issued_at, self.expires_at, "issued_at", "expires_at")?;
@@ -337,13 +340,14 @@ pub fn compute_profile_id(
 /// Verify a profile against the externally configured governance root.
 pub fn verify_signed_profile(
     signed: &SignedFindingChallengeVerifierProfile,
-    pinned_governance_authority: &PublicKey,
+    pinned_governance_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     if signed.body.governance_authority != *pinned_governance_authority {
         return Err(FindingError::AuthorityMismatch("profile"));
     }
-    crate::envelope::verify_pinned_envelope(signed, pinned_governance_authority, "profile")
+    crate::envelope::verify_pinned_envelope(signed, pinned_governance_authority, "profile", keys)
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingChallengeVerifierProfile {

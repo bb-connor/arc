@@ -16,7 +16,7 @@ use std::sync::Mutex;
 
 use chio_core::capability::scope::ChioScope;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
@@ -218,24 +218,25 @@ fn request_for(
     tool_name: &str,
 ) -> ToolCallRequest {
     let issuer = Keypair::from_seed(&[0x71; 32]);
+    let subject = Keypair::from_seed(&[0x74; 32]).public_key().id();
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: operation.binding().capability_id().as_str().to_owned(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject,
             scope: ChioScope::default(),
             issued_at: 1,
             expires_at: 2,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer)),
     )
     .unwrap();
     serde_json::from_value(json!({
         "request_id": operation.binding().request_id(),
         "capability": capability,
-        "agent_id": issuer.public_key().to_hex(),
+        "agent_id": subject.to_hex(),
         "arguments": {},
         "server_id": server_id,
         "tool_name": tool_name,
@@ -249,11 +250,9 @@ fn raw_context(request: &ToolCallRequest) -> RawInvocationContext<'_> {
         security_invocation_context: None,
         federation_context_json: None,
         security_release_required: false,
-        receipt_signing_identity: FrozenReceiptSigningIdentityV1::new(
-            Keypair::from_seed(&[0x72; 32]).public_key(),
-            chio_core::receipt::crypto_floor::ReceiptCryptoFloor::AllowClassical,
-        )
-        .unwrap(),
+        receipt_signing_identity: FrozenSignerIdentityV1::receipt_for_test(
+            &Keypair::from_seed(&[0x72; 32]).public_key(),
+        ),
         caller_delivery_evidence: None,
         original_security_dispatch_binding: None,
     }
@@ -461,6 +460,18 @@ pub(super) fn resolve(
 }
 
 #[test]
+fn retention_candidate_keeps_the_exact_ordinary_outcome() -> Result<(), ToolOutcomeError> {
+    let operation = committed_operation("ordinary-maintenance-value");
+    let raw = raw_for(&operation, json!({"returned": true}));
+    let blob = raw.canonical_blob()?;
+    assert_eq!(
+        RawInvocationOutcomeV1::decode_compaction_candidate(blob.bytes())?,
+        Some(raw)
+    );
+    Ok(())
+}
+
+#[test]
 fn raw_outcome_has_one_canonical_bounded_encoding() {
     let mut reverse = Map::new();
     reverse.insert("z".to_owned(), json!(2));
@@ -518,7 +529,7 @@ fn raw_outcome_has_one_canonical_bounded_encoding() {
             "\"pre_invocation_guard_output\":{{\"evidence\":[],\"witness\":null}},\"provider_attempt\":{{\"attempt_id\":\"attempt\",",
             "\"operation_id\":\"{operation_id}\",\"transport_id\":\"transport\",\"transport_key_epoch\":1}},",
             "\"receipt_metadata_snapshot\":null,\"receipt_signing_identity\":{{",
-            "\"crypto_floor\":\"allow_classical\",\"public_key\":\"{receipt_key}\"}},",
+            "\"key_id\":\"{receipt_key}\",\"role\":\"receipt\"}},",
             "\"reported_cost\":null,\"request_canonical_json\":{request_json},\"request_id\":\"req\",",
             "\"schema\":\"chio.raw-invocation-outcome.v1\",\"security_invocation_context\":null,",
             "\"security_release_required\":false,\"stream_limits\":{{\"max_chunks\":16,",
@@ -526,7 +537,7 @@ fn raw_outcome_has_one_canonical_bounded_encoding() {
             "\"tool_server\":\"server\",\"transport_terminal_evidence_digest\":\"{terminal_digest}\"}}"
         ),
         operation_id = operation_id.as_str(),
-        receipt_key = Keypair::from_seed(&[0x72; 32]).public_key().to_hex(),
+        receipt_key = Keypair::from_seed(&[0x72; 32]).public_key().id().to_hex(),
         request_json = serde_json::to_string(&request_canonical_json).unwrap(),
         terminal_digest = "a".repeat(64),
     );
@@ -574,57 +585,62 @@ fn raw_outcome_has_one_canonical_bounded_encoding() {
 
 #[test]
 fn raw_outcome_omits_transient_credentials_without_changing_request_material() {
-    use crate::dpop::{DpopProof, DpopProofBody, DPOP_SCHEMA};
+    use crate::dpop::{sign_dpop_proof, DpopProofBody, DPOP_SCHEMA};
     use chio_core::capability::governance::{
         GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     };
+    use std::sync::Arc;
 
     let operation = committed_operation("request-credential-retention");
     let issuer = Keypair::generate();
+    let agent = Keypair::generate();
+    let subject = agent.public_key().id();
+    let approver = Keypair::generate();
+    let arguments = json!({"retained_argument": "original"});
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-1".into(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject,
             scope: ChioScope::default(),
             issued_at: 1,
             expires_at: 2,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
     )
     .unwrap();
     let request = ToolCallRequest {
         request_id: "request-credential-retention".into(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: subject.to_hex(),
         capability,
         tool_name: "tool-1".into(),
         server_id: "server-1".into(),
-        arguments: json!({"retained_argument": "original"}),
         dpop_proof: Some(
-            DpopProof::sign(
+            sign_dpop_proof(
                 DpopProofBody {
                     schema: DPOP_SCHEMA.into(),
-                    replay_authority: crate::dpop::test_authority(),
+                    replay_authority: crate::dpop::test_authority().proof_authority(),
                     capability_id: "capability-1".into(),
                     tool_server: "server-1".into(),
                     tool_name: "tool-1".into(),
-                    action_hash: sha("arguments"),
+                    action_hash: sha256_hex(&canonical_json_bytes(&arguments).unwrap()),
                     nonce: "TRANSIENT_PROOF_CANARY".into(),
                     issued_at: 1,
-                    agent_key: issuer.public_key(),
+                    agent_key_id: subject,
                 },
-                &issuer,
+                &RoleSigner::new(AuthorityRole::Subject, Arc::new(agent)),
             )
             .unwrap(),
         ),
+        arguments,
         approval_token: Some(
             GovernedApprovalToken::sign(
                 GovernedApprovalTokenBody {
                     id: "TRANSIENT_APPROVAL_CANARY".into(),
-                    approver: issuer.public_key(),
-                    subject: issuer.public_key(),
+                    approver: approver.public_key().id(),
+                    subject,
                     governed_intent_hash: sha("intent"),
                     request_id: "request-credential-retention".into(),
                     threshold_proposal_hash: None,
@@ -632,7 +648,7 @@ fn raw_outcome_omits_transient_credentials_without_changing_request_material() {
                     expires_at: 2,
                     decision: GovernedApprovalDecision::Approved,
                 },
-                &issuer,
+                &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver)),
             )
             .unwrap(),
         ),
@@ -691,23 +707,24 @@ fn raw_outcome_omits_transient_credentials_without_changing_request_material() {
 fn raw_outcome_preserves_and_revalidates_authoritative_security_context() {
     let operation = committed_operation("request-security-context");
     let issuer = Keypair::generate();
+    let subject = Keypair::from_seed(&[0x74; 32]).public_key().id();
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-1".to_string(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject,
             scope: ChioScope::default(),
             issued_at: 1,
             expires_at: 2,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer)),
     )
     .unwrap();
     let request = ToolCallRequest {
         request_id: "request-security-context".to_string(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: subject.to_hex(),
         capability,
         tool_name: "tool-1".to_string(),
         server_id: "server-1".to_string(),
@@ -775,6 +792,11 @@ fn raw_outcome_preserves_and_revalidates_authoritative_security_context() {
         let blob = frozen.canonical_blob().unwrap();
         let decoded = RawInvocationOutcomeV1::from_canonical_bytes(blob.bytes()).unwrap();
         assert_eq!(decoded.requires_security_release().unwrap(), required);
+        assert!(
+            RawInvocationOutcomeV1::decode_compaction_candidate(blob.bytes())
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(decoded.federation_context_json(), None);
         assert_eq!(decoded.to_persisted().schema, RAW_INVOCATION_OUTCOME_SCHEMA);
     }
@@ -1322,6 +1344,28 @@ impl ToolOutcomeStore for MemoryOutcomeStore {
     ) -> Result<Option<CanonicalResolvedOutputBlobV1>, ToolOutcomeStoreError> {
         Ok(None)
     }
+}
+
+#[test]
+fn initial_return_cannot_import_a_later_outcome_disposition() -> Result<(), ToolOutcomeError> {
+    let operation = committed_operation("initial-return-disposition");
+    let (blob, original) = returned_with_blob(&operation, json!({"raw": true}));
+    original.validate_for_store_insert(&operation, &blob, &fence(), 900)?;
+    let (resolved, _) = resolve(
+        &operation,
+        &original,
+        SettlementDispositionV1::NotApplicable,
+    );
+    let reopened = ToolOutcomeRecordV1::from_persisted(resolved.to_persisted())?;
+    // Immutable output bytes survive resolution, but may not be submitted
+    // as an initial return already carrying a later decision.
+    assert!(original.same_immutable_outcome(&reopened));
+    reopened.validate_canonical_blob(&operation, &blob)?;
+    assert!(matches!(
+        reopened.validate_for_store_insert(&operation, &blob, &fence(), 900),
+        Err(ToolOutcomeError::Binding("outcome.initial_disposition"))
+    ));
+    Ok(())
 }
 
 #[test]

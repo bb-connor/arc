@@ -145,5 +145,5 @@ Do not execute this section before external assurance and an approved
   dust-value settlement only if explicitly approved.
 - Keep production settlement volume blocked until operations, monitoring, and
   incident response owners sign off.
-- Open a separate release gate before enabling Solana, Chainlink CCIP, or x402
+- Open a separate release gate before enabling Chainlink CCIP or x402
   production traffic.

@@ -33,7 +33,9 @@ PROTOCOL_HARNESSES = (
     "verify_family_binding_preservation",
     "verify_threshold_distinct_signers",
 )
+TIME_WINDOW_HARNESS = "verify_time_window_not_before_skew_boundary"
 REACHABLE_HARNESSES = (
+    TIME_WINDOW_HARNESS,
     "verify_family_binding_preservation",
     "verify_revocation_snapshot_timestamp_freshness",
     "public_sign_receipt_rejects_kernel_key_mismatch_before_signing",
@@ -236,6 +238,20 @@ def reachability_errors(
     for row in multi["harness"]:
         if set(row) - allowed_harness_keys:
             errors.append(f"multi-crate harness has unknown keys: {row.get('harness')}")
+        # TOML floats and booleans can compare equal to integer limits in
+        # Python. The runner only accepts positive, integer unwind counts.
+        for field in (
+            "default_unwind",
+            "memcmp_unwind",
+            "public_key_eq_unwind",
+            "public_key_hex_unwind",
+        ):
+            if field in row and (
+                type(row[field]) is not int or not 1 <= row[field] <= 2**32 - 1
+            ):
+                errors.append(
+                    f"{field} must be a positive u32 integer: {row.get('harness')}"
+                )
     for crate, names in TRUST_REACHABLE_HARNESSES.items():
         declarations = source_proof_declarations(trust_sources[crate])
         for name in names:
@@ -291,7 +307,7 @@ def reachability_errors(
             errors.append(
                 f"reachable proof must select the portable hash backend: {name}"
             )
-    expected_memcmp = {name: 66 for name in KEY_COMPARISON_HARNESSES}
+    expected_memcmp = {name: 33 for name in KEY_COMPARISON_HARNESSES}
     observed_memcmp = {
         name: row["memcmp_unwind"]
         for name, row in entries.items()
@@ -299,7 +315,7 @@ def reachability_errors(
     }
     if observed_memcmp != expected_memcmp:
         errors.append(
-            "key comparison loop bounds differ from the complete 65-byte contract"
+            "key comparison loop bounds must be 33 for the complete 32-byte KeyId"
         )
     hash_harnesses = (
         "public_sign_receipt_refuses_content_hash_mismatch",
@@ -316,6 +332,10 @@ def reachability_errors(
             "receipt hash proofs must retain the checked key recursion bound 8"
         )
     source = source_path.read_text(encoding="utf-8")
+    if entries.get(TIME_WINDOW_HARNESS, {}).get("default_unwind") != 8 or not re.search(
+        rf"(?m)^#\[kani::unwind\(8\)\]\s+pub fn {TIME_WINDOW_HARNESS}\(", source
+    ):
+        errors.append("time window harness must declare its ordinary bound 8")
     for name in hash_harnesses:
         if entries.get(name, {}).get("default_unwind") != 66 or not re.search(
             rf"(?m)^#\[kani::unwind\(66\)\]\s+pub fn {re.escape(name)}\(", source

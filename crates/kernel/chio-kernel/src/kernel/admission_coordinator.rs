@@ -9,6 +9,13 @@ use tracing::warn;
 
 #[path = "admission_coordinator/authority_profile.rs"]
 mod authority_profile;
+#[cfg(test)]
+#[path = "admission_coordinator/test_enrollment.rs"]
+mod test_enrollment;
+#[cfg(test)]
+pub(in crate::kernel) use test_enrollment::{
+    CumulativeEnrollment, CumulativeProfile, TestAdmissionEnrollment,
+};
 #[path = "admission_coordinator/dpop_acquisition.rs"]
 mod dpop_acquisition;
 #[path = "admission_coordinator/dpop_custody.rs"]
@@ -36,6 +43,8 @@ mod finalization_cutpoint;
 pub use finalization_cutpoint::DurableFinalizationCutpoint;
 #[cfg(feature = "admission-test-support")]
 pub use finalization_cutpoint::DurableFinalizationCutpointHook;
+#[path = "admission_coordinator/finding_caller.rs"]
+mod finding_caller;
 #[cfg(feature = "finding-market")]
 #[path = "admission_coordinator/finding_pool_recovery.rs"]
 mod finding_pool_recovery;
@@ -50,6 +59,11 @@ mod native_acquisition;
 mod native_egress;
 #[path = "admission_coordinator/native_output.rs"]
 mod native_output;
+#[path = "admission_coordinator/original_enrollment.rs"]
+mod original_enrollment;
+#[path = "admission_coordinator/original_tool_recovery.rs"]
+mod original_tool_recovery;
+pub use original_tool_recovery::{OriginalToolRecoveries, OriginalToolRecovery};
 #[path = "admission_coordinator/payment_compensation.rs"]
 mod payment_compensation;
 #[path = "admission_coordinator/payment_journal.rs"]
@@ -81,10 +95,14 @@ mod security_release;
 mod terminal;
 #[path = "admission_coordinator/terminal_recovery.rs"]
 mod terminal_recovery;
+#[path = "admission_coordinator/threshold_route.rs"]
+mod threshold_route;
 use security_release::DurableSecurityReleaseInput;
+pub(in crate::kernel) use terminal::DurableTerminalAttempt;
 pub(crate) use terminal::{DurableToolReturn, DurableToolReturnInput};
 #[path = "admission_coordinator/return_context.rs"]
 mod return_context;
+pub use return_context::OriginalCallerReconciliation;
 pub(crate) use return_context::{
     DurableDispatchCommitError, DurableToolReturnContext, DurableToolReturnContextInput,
 };
@@ -96,22 +114,24 @@ use start_failure::AdmissionStartFailure;
 mod refusal;
 pub(crate) use refusal::DurableRefusalResponse;
 
+use super::receipt_identity::ReceiptTenant;
 use super::*;
 use crate::admission_operation::{
     qualified_lease, verified_outcome_unknown_after_dispatch_projection,
     verified_released_pre_dispatch_compensation_projection, AdmissionAttachment,
-    AdmissionBeginResult, AdmissionCompensationStatus, AdmissionCompletedProjection,
-    AdmissionDigest, AdmissionDispatchState, AdmissionIdentifier, AdmissionMutationGuard,
-    AdmissionMutationSequencer, AdmissionOperationBindingInputV1, AdmissionOperationBindingV1,
-    AdmissionOperationCommand, AdmissionOperationKind, AdmissionOperationState,
-    AdmissionOperationV1, AdmissionParticipantRequirements, AdmissionProjectionContext,
-    AdmissionReceiptMetadataV1, AdmissionReceiptSchema, AdmissionRequestBindingV1,
-    AdmissionTerminalProjection, AdmissionTerminalReplay, AuthenticatedRequestNamespace,
-    ClaimedTransition, ObservationAttemptZero, PaymentTerminalEvidence, ProviderAttemptBindingV1,
-    QualifiedAdmissionOperationStore, QualifiedAdmissionOperationStoreExt,
-    QualifiedAdmissionTransitionExt, QualifiedChannelTerminalAuthority, RecoveryClaimRequest,
-    SideEffectClass, StoreMutationFence, VerifiedAdmissionReceipt, ADMISSION_RECEIPT_METADATA_KEY,
-    LOCAL_SYSTEM_TENANT_ID,
+    AdmissionAuthorityUse, AdmissionBeginResult, AdmissionCompensationStatus,
+    AdmissionCompletedProjection, AdmissionDigest, AdmissionDispatchState, AdmissionIdentifier,
+    AdmissionMutationGuard, AdmissionMutationSequencer, AdmissionOperationBindingInputV1,
+    AdmissionOperationBindingV1, AdmissionOperationCommand, AdmissionOperationKind,
+    AdmissionOperationState, AdmissionOperationV1, AdmissionParticipantRequirements,
+    AdmissionProjectionContext, AdmissionReceiptMetadataV1, AdmissionReceiptSchema,
+    AdmissionRequestBindingV1, AdmissionTerminalProjection, AdmissionTerminalReplay,
+    AuthenticatedRequestNamespace, ClaimedTransition, ObservationAttemptZero,
+    OriginalAdmissionAuthorities, OriginalAdmissionAuthority, PaymentTerminalEvidence,
+    ProviderAttemptBindingV1, QualifiedAdmissionOperationStore,
+    QualifiedAdmissionOperationStoreExt, QualifiedAdmissionTransitionExt,
+    QualifiedChannelTerminalAuthority, RecoveryClaimRequest, SideEffectClass, StoreMutationFence,
+    VerifiedAdmissionReceipt, ADMISSION_RECEIPT_METADATA_KEY, LOCAL_SYSTEM_TENANT_ID,
 };
 use crate::budget_store::{
     BudgetAdmissionBinding, BudgetCaptureInvocationRequest, BudgetEventAuthority,
@@ -146,10 +166,48 @@ pub(crate) struct DurableAdmissionRuntime {
     channel_terminal_authority: Option<Arc<dyn QualifiedChannelTerminalAuthority>>,
     fence: StoreMutationFence,
     claimant_id: AdmissionIdentifier,
+    installed_dispatch: chio_core_types::crypto::PublicKey,
+    original_authorities: Arc<dyn OriginalAdmissionAuthorities>,
+    original_tool_recoveries: Arc<dyn OriginalToolRecoveries>,
+    #[cfg(test)]
+    cumulative_observer: Option<Arc<TestAdmissionEnrollment>>,
     mutation_sequencer: AdmissionMutationSequencer,
     startup_reconciled: Arc<Mutex<bool>>,
     startup_reconciliation_running: Arc<std::sync::atomic::AtomicBool>,
     recovery_batch: Arc<Mutex<recovery::AdmissionRecoveryBatchState>>,
+}
+
+#[cfg(test)]
+impl ChioKernel {
+    /// A fixture may observe the first authenticated attempt at the boundary
+    /// where the production host would retain it. Both independent provider
+    /// slots must already name this very enrollment.
+    pub(in crate::kernel) fn install_test_cumulative_observer(
+        &mut self,
+        enrollment: Arc<TestAdmissionEnrollment>,
+    ) -> Result<(), KernelError> {
+        let runtime = self
+            .durable_admission_runtime
+            .as_mut()
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+        let authorities: Arc<dyn OriginalAdmissionAuthorities> = enrollment.clone();
+        let recoveries: Arc<dyn OriginalToolRecoveries> = enrollment.clone();
+        if runtime.cumulative_observer.is_some()
+            || !Arc::ptr_eq(&runtime.original_authorities, &authorities)
+            || !Arc::ptr_eq(&runtime.original_tool_recoveries, &recoveries)
+        {
+            return Err(DurableAdmissionRuntime::authority_mismatch());
+        }
+        runtime.cumulative_observer = Some(enrollment);
+        Ok(())
+    }
+
+    pub(in crate::kernel) fn test_cumulative_observer(&self) -> Option<&TestAdmissionEnrollment> {
+        self.durable_admission_runtime
+            .as_ref()?
+            .cumulative_observer
+            .as_deref()
+    }
 }
 
 impl fmt::Debug for DurableAdmissionRuntime {
@@ -171,9 +229,13 @@ impl DurableAdmissionRuntime {
         store: Arc<dyn QualifiedAdmissionProjectionStore>,
         outcome_store: Arc<dyn QualifiedToolOutcomeStore>,
         fence: StoreMutationFence,
-        claimant_id: AdmissionIdentifier,
+        original: &super::authorities::KernelAuthoritySnapshot,
         clock: Arc<dyn chio_security_types::clock::Clock>,
         clock_fence: Arc<Mutex<chio_security_types::clock::ClockFence>>,
+        (original_authorities, original_tool_recoveries): (
+            Arc<dyn OriginalAdmissionAuthorities>,
+            Arc<dyn OriginalToolRecoveries>,
+        ),
     ) -> Result<Self, crate::admission_operation::AdmissionOperationError> {
         AdmissionIdentifier::try_new("store_uuid", fence.store_uuid.clone())?;
         AdmissionIdentifier::try_new("store_lease_id", fence.lease_id.clone())?;
@@ -191,8 +253,51 @@ impl DurableAdmissionRuntime {
             startup_reconciliation_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             recovery_batch: Arc::new(Mutex::new(recovery::AdmissionRecoveryBatchState::default())),
             fence,
-            claimant_id,
+            claimant_id: super::construction::durable_admission_claimant(original)?,
+            installed_dispatch: original.dispatch_key().clone(),
+            original_authorities,
+            #[cfg(test)]
+            cumulative_observer: None,
+            original_tool_recoveries,
         })
+    }
+
+    // The installation pin constrains claims. Only the independent provider
+    // can attest to the original role keys for a specific operation.
+    fn original_authority(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+        usage: AdmissionAuthorityUse,
+    ) -> Result<OriginalAdmissionAuthority, KernelError> {
+        binding.validate()?;
+        let authority = self
+            .original_authorities
+            .resolve(binding, usage)
+            .map_err(durable_store_error)?;
+        authority
+            .require_binding(binding, usage)
+            .map_err(durable_store_error)?;
+        let dispatch = authority.dispatch_key();
+        let receipt = authority.receipt_key();
+        if dispatch.id() == receipt.id() || dispatch.as_bytes() == receipt.as_bytes() {
+            return Err(Self::authority_mismatch());
+        }
+        if matches!(usage, AdmissionAuthorityUse::Fresh)
+            && (dispatch != &self.installed_dispatch
+                || dispatch.as_bytes() != self.installed_dispatch.as_bytes()
+                || crate::admission_operation::execution_nonce_coordinator_id(dispatch)?
+                    != self.claimant_id)
+        {
+            return Err(Self::authority_mismatch());
+        }
+        Ok(authority)
+    }
+
+    fn authority_mismatch() -> KernelError {
+        recovery::failure::item_failure(
+            crate::admission_operation::AdmissionRecoveryFailureKind::ContractChanged,
+            "durable admission signing identity changed",
+        )
     }
 
     fn lock_mutations(&self) -> Result<AdmissionMutationGuard<'_>, KernelError> {
@@ -316,6 +421,7 @@ impl<'r> ExternalCallLock<'r> {
             KernelError::DurableAdmission("external call lease readback callback panicked".into())
         })?
         .map_err(durable_store_error)?;
+        runtime.original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
         Ok(output)
     }
 }
@@ -487,7 +593,7 @@ fn immutable_tool_admission_request_hash(
     post_return_plan: &DurablePostReturnPlan,
     security_binding: Option<&crate::admission_operation::AdmissionSecurityBindingV1>,
     authority_profile: &crate::admission_operation::AdmissionAuthorityProfileV1,
-    signing_identity: &crate::tool_outcome::FrozenReceiptSigningIdentityV1,
+    signing_identity: &crate::FrozenSignerIdentityV1,
     admitted_receipt_metadata: Option<&crate::admission_operation::AdmittedReceiptMetadata>,
 ) -> Result<AdmissionDigest, KernelError> {
     crate::admission_operation::immutable_tool_request_hash(
@@ -560,11 +666,17 @@ impl ChioKernel {
     #[cfg(test)]
     pub(crate) fn begin_durable_tool_admission(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+        verified: &chio_kernel_core::VerifiedCapability,
+        tenant: ReceiptTenant<'_>,
         request: &ToolCallRequest,
         matching_grants: &[MatchingGrant<'_>],
         trusted_now_unix_ms: u64,
     ) -> Result<Option<DurableToolAdmission>, AdmissionStartFailure> {
         self.begin_durable_tool_admission_for_transport(
+            snapshot,
+            verified,
+            tenant,
             request,
             matching_grants,
             None,
@@ -576,6 +688,9 @@ impl ChioKernel {
 
     pub(crate) fn begin_durable_tool_admission_for_transport(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+        verified: &chio_kernel_core::VerifiedCapability,
+        tenant: ReceiptTenant<'_>,
         request: &ToolCallRequest,
         matching_grants: &[MatchingGrant<'_>],
         security_context: Option<&SecurityInvocationContext>,
@@ -585,6 +700,9 @@ impl ChioKernel {
     ) -> Result<Option<DurableToolAdmission>, AdmissionStartFailure> {
         let mut receipt_disposition = Some(IdentityDisposition::Reusable);
         let result = (|| -> Result<_, KernelError> {
+            if !verified.matches_verified_token_body(&request.capability) {
+                return Err(DurableAdmissionRuntime::authority_mismatch());
+            }
             let admitted_receipt_metadata = admitted_receipt_metadata
                 .map(|metadata| {
                     metadata.as_object().ok_or_else(|| {
@@ -600,10 +718,18 @@ impl ChioKernel {
                     admitted_receipt_metadata,
                 )
                 .map_err(|error| KernelError::InvalidReceiptMetadata(error.to_string()))?;
-            self.validate_security_invocation_context_binding(request, security_context, None)?;
+            self.validate_security_invocation_context_binding(
+                request,
+                security_context,
+                None,
+                snapshot,
+            )?;
             let security_binding = self.admission_security_binding(security_context)?;
-            let aggregate_quota =
-                self.verify_aggregate_quota_for_admission(request, trusted_now_unix_ms / 1_000)?;
+            let aggregate_quota = self.verify_aggregate_quota_for_admission(
+                snapshot,
+                request,
+                trusted_now_unix_ms / 1_000,
+            )?;
             let cumulative_matching_grant_count = matching_grants
                 .iter()
                 .filter(|matching| {
@@ -741,7 +867,7 @@ impl ChioKernel {
             }
             let projection_capabilities = runtime.store.admission_projection_capabilities();
             let nonce_participant =
-                self.durable_nonce_participant_required(&projection_capabilities)?;
+                self.durable_nonce_participant_required(snapshot, &projection_capabilities)?;
             let observer_required = self.settlement_observer.is_some();
             if !projection_capabilities.operation_terminal
                 || !projection_capabilities.tool_outcome
@@ -764,13 +890,19 @@ impl ChioKernel {
                     )
                 });
             receipt_disposition = None;
-            let signing_identity = self.freeze_receipt_signing_identity()?;
-            let namespace = self.authenticated_receipt_namespace(&request.request_id)?;
+            let signing_identity = snapshot
+                .authorities()
+                .freeze(chio_core_types::crypto::AuthorityRole::Receipt)
+                .map_err(|_| DurableAdmissionRuntime::authority_mismatch())?;
+            let receipt_key = signing_identity
+                .original_receipt_key(snapshot.authorities())
+                .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+            let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
             let replay_key = crate::admission_operation::AdmissionReplayKey {
                 request_namespace_digest: namespace.digest().clone(),
                 request_id: AdmissionIdentifier::try_new("request_id", request.request_id.clone())?,
             };
-            let (signing_identity, authority_profile) = {
+            let (signing_identity, authority_profile, first_request) = {
                 let _mutation_guard = runtime.lock_mutations()?;
                 match runtime
                     .store
@@ -792,16 +924,17 @@ impl ChioKernel {
                             let original =
                                 self.terminal_refusal_original(&operation, trusted_now_unix_ms)?;
                             (
-                                original.frozen_receipt_signing_identity().clone(),
+                                *original.frozen_receipt_signing_identity(),
                                 original.authority_profile().clone(),
+                                false,
                             )
                         } else {
-                            (signing_identity, authority_profile)
+                            (signing_identity, authority_profile, false)
                         }
                     }
                     None => {
                         receipt_disposition = Some(IdentityDisposition::Reusable);
-                        (signing_identity, authority_profile)
+                        (signing_identity, authority_profile, true)
                     }
                 }
             };
@@ -897,19 +1030,61 @@ impl ChioKernel {
                 })?;
             let mutation_guard = runtime.lock_mutations()?;
             let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
+            let retained = retained_request
+                .as_ref()
+                .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+            let pending = if first_request
+                && !requires_structured_admission
+                && matches!(transport, DispatchTransport::KernelToolServer)
+                && OriginalToolRecovery::supports_plain_enrollment(
+                    prepared.binding(),
+                    request,
+                    retained,
+                ) {
+                Some(self.retain_before_first_write(
+                    &mutation_guard,
+                    runtime,
+                    &prepared,
+                    snapshot,
+                    verified,
+                    request,
+                    retained,
+                )?)
+            } else {
+                None
+            };
+            let authority =
+                runtime.original_authority(prepared.binding(), AdmissionAuthorityUse::Fresh)?;
+            if authority.dispatch_key() != snapshot.dispatch_key()
+                || authority.dispatch_key().as_bytes() != snapshot.dispatch_key().as_bytes()
+                || authority.receipt_key() != receipt_key
+                || authority.receipt_key().as_bytes() != receipt_key.as_bytes()
+                || authority.frozen_receipt().map_err(durable_store_error)? != signing_identity
+            {
+                return Err(DurableAdmissionRuntime::authority_mismatch());
+            }
+            let original_use = pending
+                .as_ref()
+                .map(|entry| entry.corroborate(runtime, &prepared, &authority, request))
+                .transpose()?;
+            let trusted_now_unix_ms = if pending.is_some() {
+                runtime.refresh_trusted_time(trusted_now_unix_ms)?
+            } else {
+                trusted_now_unix_ms
+            };
             let begun = runtime
                 .store
                 .begin_with_retained_tool_request(
                     &prepared,
-                    retained_request.as_ref().ok_or_else(|| {
-                        KernelError::DurableAdmission(
-                            "terminal refusal original request is absent".into(),
-                        )
-                    })?,
+                    retained,
                     &runtime.fence,
                     trusted_now_unix_ms,
                 )
                 .map_err(durable_store_error)?;
+            if let Some(entry) = pending {
+                entry.confirm(&prepared, &begun)?;
+            }
+            drop(original_use);
             let replayed = matches!(begun, AdmissionBeginResult::ExactReplay { .. });
             let operation = match begun {
                 AdmissionBeginResult::Created(operation) => operation,
@@ -946,10 +1121,13 @@ impl ChioKernel {
                     });
                 }
             };
+            authority
+                .require_binding(operation.binding(), AdmissionAuthorityUse::Fresh)
+                .map_err(durable_store_error)?;
             // A replay continues under the request retained at admission,
             // including the launch evidence of the admitting attempt.
             let retained_request = if replayed {
-                let (_, stored) = runtime
+                let (loaded, stored) = runtime
                     .store
                     .load_retained_tool_request(
                         operation.binding().operation_id(),
@@ -962,6 +1140,18 @@ impl ChioKernel {
                             "replayed admission lost its retained request".into(),
                         )
                     })?;
+                authority
+                    .require_binding(loaded.binding(), AdmissionAuthorityUse::Fresh)
+                    .map_err(durable_store_error)?;
+                stored
+                    .validate_binding(operation.binding())
+                    .map_err(durable_store_error)?;
+                if !stored
+                    .frozen_receipt_signing_identity()
+                    .matches_receipt_key(authority.receipt_key())
+                {
+                    return Err(DurableAdmissionRuntime::authority_mismatch());
+                }
                 Some(stored)
             } else {
                 retained_request
@@ -1003,8 +1193,10 @@ impl ChioKernel {
             // execution request that presents the issued nonce.
             let issued_nonce = if nonce_participant {
                 self.route_durable_nonce_admission(
+                    snapshot,
                     &operation,
                     request.execution_nonce.as_ref(),
+                    request.threshold_approval_proposal.as_ref(),
                     trusted_now_unix_ms,
                 )?
             } else {
@@ -1129,11 +1321,16 @@ impl ChioKernel {
             drop(mutation_guard);
             if operation.state() == AdmissionOperationState::ApprovalRequired {
                 if let Err(error) = self.revalidate_pending_threshold_proposal(
+                    snapshot,
                     request,
                     &operation,
                     trusted_now_unix_ms / 1_000,
                 ) {
-                    if self.retire_expired_parked_admission(&operation, trusted_now_unix_ms)? {
+                    if self.retire_expired_parked_admission(
+                        &operation,
+                        trusted_now_unix_ms,
+                        (snapshot, verified),
+                    )? {
                         let operation = runtime
                             .store
                             .load_by_operation_id(operation.binding().operation_id())
@@ -1330,6 +1527,7 @@ impl ChioKernel {
 
     fn verify_aggregate_quota_for_admission(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         now: u64,
     ) -> Result<Option<BudgetInvocationQuota>, KernelError> {
@@ -1337,26 +1535,30 @@ impl ChioKernel {
             verify_aggregate_invocation_budget, AggregateInvocationScope,
         };
 
-        if request.capability.aggregate_invocation_budget.is_none() {
+        let cap = &request.capability;
+        if cap.aggregate_invocation_budget.is_none() {
             return Ok(None);
         }
         let peer = self
             .capability_negotiation_for_remote(request.federated_origin_kernel_id.as_deref(), now)
             .map_err(KernelError::DurableAdmission)?;
         let direct_root = self
-            .negotiated_capability_root(&request.capability, &peer)
+            .negotiated_capability_root(cap, &peer)
             .map_err(KernelError::DurableAdmission)?;
-        let verified = verify_aggregate_invocation_budget(
-            &request.capability,
-            &self.trusted_issuer_keys(),
-            direct_root.as_ref(),
-        )
-        .map_err(|error| KernelError::DurableAdmission(error.to_string()))?
-        .ok_or_else(|| {
-            KernelError::DurableAdmission(
-                "aggregate invocation budget did not produce a verified quota".to_string(),
-            )
-        })?;
+        let verified = snapshot
+            .current_capability_issuer(&cap.issuer)
+            .ok_or_else(|| chio_core_types::Error::AttenuationViolation {
+                reason: "aggregate capability issuer is not trusted".to_owned(),
+            })
+            .and_then(|issuer| {
+                verify_aggregate_invocation_budget(cap, &[issuer], direct_root.as_ref())
+            })
+            .map_err(|error| KernelError::DurableAdmission(error.to_string()))?
+            .ok_or_else(|| {
+                KernelError::DurableAdmission(
+                    "aggregate invocation budget did not produce a verified quota".to_string(),
+                )
+            })?;
         let profile = match verified.scope {
             AggregateInvocationScope::Capability => {
                 BudgetQuotaProfile::AggregateCapabilityInvocation
@@ -1459,8 +1661,12 @@ impl ChioKernel {
         payment_journal: Option<crate::payment::PaymentJournalRecord>,
         trusted_now_unix_ms: u64,
     ) -> Result<crate::budget_store::BudgetAuthorizeHoldDecision, KernelError> {
-        self.register_supplemental_admission(admission, &request, trusted_now_unix_ms)?;
         let runtime = self.durable_runtime()?;
+        if self.supplemental_admission_participant.is_some() {
+            runtime
+                .original_authority(admission.operation.binding(), AdmissionAuthorityUse::Fresh)?;
+        }
+        self.register_supplemental_admission(admission, &request, trusted_now_unix_ms)?;
         let _mutation_guard = runtime.lock_mutations()?;
         let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
         let expected = admission.operation.clone();
@@ -1540,6 +1746,8 @@ impl ChioKernel {
         &self,
         admission: &mut DurableToolAdmission,
         verified: &VerifiedApprovalReservation,
+        #[cfg(test)] validated: &ValidatedGovernedAdmission,
+        request: &ToolCallRequest,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
         let proposal_hash = AdmissionDigest::try_new(
@@ -1548,8 +1756,40 @@ impl ChioKernel {
         )?;
         let approval_set_hash =
             AdmissionDigest::try_new("approval_set_hash", verified.approval_set_hash.clone())?;
+        let operation = &admission.operation;
+        // A direct reservation installs its original evidence atomically.
+        // A parked operation must already have both authenticated objects.
+        // Never repair a partial or hash-only reservation on a retry.
+        let retained = match (
+            operation.threshold_proposal(),
+            operation.threshold_approval_requirement(),
+        ) {
+            (Some(stored), Some(requirement))
+                if operation.threshold_proposal_hash() == Some(&proposal_hash) =>
+            {
+                verified.require_parked_approval(stored, requirement)?;
+                true
+            }
+            (None, None)
+                if verified.threshold_replay.is_none() && proposal_hash == approval_set_hash =>
+            {
+                false
+            }
+            (None, None)
+                if verified.threshold_replay.is_some()
+                    && operation.threshold_proposal_hash().is_none()
+                    && operation.approval_set_hash().is_none() =>
+            {
+                false
+            }
+            _ => {
+                return Err(KernelError::DurableAdmission(
+                    "retained approval evidence does not match the verified reservation".into(),
+                ))
+            }
+        };
         if matches!(
-            admission.operation.state(),
+            operation.state(),
             AdmissionOperationState::ApprovalReserved
                 | AdmissionOperationState::ReadyToDispatch
                 | AdmissionOperationState::CapturePending
@@ -1557,10 +1797,18 @@ impl ChioKernel {
                 | AdmissionOperationState::Finalizing
                 | AdmissionOperationState::Completed
         ) {
-            let proposal_matches =
-                admission.operation.threshold_proposal_hash() == Some(&proposal_hash);
+            let proposal_matches = operation.threshold_proposal_hash() == Some(&proposal_hash);
             let set_matches = admission.operation.approval_set_hash() == Some(&approval_set_hash);
             if proposal_matches && set_matches {
+                if let Some(replay) = &verified.threshold_replay {
+                    self.require_original_threshold_set(
+                        operation,
+                        AdmissionAuthorityUse::Historical,
+                        replay,
+                        request,
+                        Some(trusted_now_unix_ms),
+                    )?;
+                }
                 return Ok(());
             }
             return Err(KernelError::DurableAdmission(
@@ -1583,30 +1831,56 @@ impl ChioKernel {
                 admission.operation.state()
             )));
         }
-        let runtime = self.durable_runtime()?;
-        let _mutation_guard = runtime.lock_mutations()?;
-        let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
-        let attachments = vec![
+        if operation.approval_set_hash().is_some()
+            || (!retained && operation.threshold_proposal_hash().is_some())
+        {
+            return Err(KernelError::DurableAdmission(
+                "approval reservation cannot overwrite an existing commitment".into(),
+            ));
+        }
+        let mut attachments = vec![
             AdmissionAttachment::ThresholdProposalHash(proposal_hash),
             AdmissionAttachment::ApprovalSetHash(approval_set_hash),
         ];
+        if let Some(replay) = verified.threshold_replay.as_ref().filter(|_| !retained) {
+            attachments.push(AdmissionAttachment::ThresholdProposal(Box::new(
+                replay.proposal().clone(),
+            )));
+            attachments.push(AdmissionAttachment::ThresholdApprovalRequirement(Box::new(
+                replay.requirement().clone(),
+            )));
+        }
+        let runtime = self.durable_runtime()?;
+        let _mutation_guard = runtime.lock_mutations()?;
+        let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
         admission.operation = if let Some(replay) = verified.threshold_replay.as_ref() {
-            let expires_at_unix_ms = trusted_now_unix_ms
-                .checked_add(RECOVERY_LEASE_DURATION_MS)
-                .ok_or_else(|| {
-                    KernelError::DurableAdmission("recovery lease expiration overflowed".to_owned())
-                })?;
-            let lease = runtime
-                .store
-                .claim_recovery(
-                    admission.operation.binding().operation_id(),
-                    admission.operation.version(),
-                    &runtime.claimant_id,
-                    trusted_now_unix_ms,
-                    expires_at_unix_ms,
-                    &runtime.fence,
-                )
-                .map_err(durable_store_error)?;
+            let (_threshold_fence, physical) = self.require_original_threshold_set(
+                &admission.operation,
+                AdmissionAuthorityUse::Fresh,
+                replay,
+                request,
+                Some(trusted_now_unix_ms),
+            )?;
+            let _original = runtime
+                .original_authority(admission.operation.binding(), AdmissionAuthorityUse::Fresh)?;
+            #[cfg(test)]
+            let tentative = if let Some(observer) = self.test_cumulative_observer() {
+                if !validated
+                    .approval_reservation
+                    .as_ref()
+                    .is_some_and(|v| std::ptr::eq(v, verified))
+                {
+                    return Err(DurableAdmissionRuntime::authority_mismatch());
+                }
+                Some(observer.prepare_cumulative_reservation(
+                    admission.operation.binding(),
+                    request,
+                    validated,
+                )?)
+            } else {
+                None
+            };
+            let lease = self.claim_admission_recovery(&admission.operation, trusted_now_unix_ms)?;
             let command = AdmissionOperationCommand::new(
                 admission.operation.binding().operation_id().clone(),
                 admission.operation.version(),
@@ -1616,15 +1890,28 @@ impl ChioKernel {
                 None,
                 None,
             )?;
-            runtime
+            #[cfg(test)]
+            let pending = if let Some(attempt) = tentative {
+                let expected = admission
+                    .operation
+                    .apply_command(&command, trusted_now_unix_ms)?;
+                Some((attempt, expected))
+            } else {
+                None
+            };
+            let result = runtime
                 .store
                 .reserve_threshold_approval_and_commit_admission(
                     &command,
-                    replay,
+                    &physical,
                     trusted_now_unix_ms,
                 )
-                .map(|result| result.into_operation())
-                .map_err(durable_store_error)?
+                .map_err(durable_store_error)?;
+            #[cfg(test)]
+            if let Some((attempt, expected)) = pending {
+                attempt.acknowledge(&expected, &result)?;
+            }
+            result.into_operation()
         } else {
             self.apply_admission_command(
                 admission.operation.clone(),
@@ -1636,17 +1923,80 @@ impl ChioKernel {
         Ok(())
     }
 
+    /// The original request selects the tenant. Neither a session lookup
+    /// nor a persisted local-system marker can establish that provenance.
+    pub(super) fn finding_pool_claim_tenant<'a>(
+        &self,
+        authority: super::evaluation::EvaluationAuthority<'a>,
+        verified: &chio_kernel_core::VerifiedCapability,
+        admission: &DurableToolAdmission,
+        request: &ToolCallRequest,
+        session: Option<&crate::SessionId>,
+    ) -> Result<Option<&'a str>, KernelError> {
+        let mismatch = || {
+            KernelError::DurableAdmission(
+                "finding pool claim differs from the authenticated admission".into(),
+            )
+        };
+        let runtime = self.durable_runtime()?;
+        let operation = admission.operation();
+        let binding = operation.binding();
+        if operation.state() != AdmissionOperationState::CapturePending
+            || operation.dispatch_state() != AdmissionDispatchState::CapturePending
+            || binding.request_id().as_str() != request.request_id.as_str()
+            || binding.coordinator_authority_id().as_str() != runtime.fence.store_uuid.as_str()
+        {
+            return Err(mismatch());
+        }
+        // This shared check resolves the operation's original keys with
+        // Fresh usage and compares the retained request, full verified
+        // capability, frozen Receipt and both selected snapshot slots.
+        runtime.terminal_authority(
+            authority.snapshot.as_ref(),
+            verified,
+            admission,
+            request,
+            AdmissionAuthorityUse::Fresh,
+        )?;
+        let namespace =
+            self.receipt_namespace_for_tenant(authority.snapshot.as_ref(), authority.tenant)?;
+        if namespace.digest() != binding.request_namespace_digest() {
+            return Err(mismatch());
+        }
+        let persisted = binding.to_persisted();
+        let bound = persisted.authenticated_tenant_id.as_str();
+        let tenant = match authority.tenant {
+            ReceiptTenant::Authenticated(id) if id != LOCAL_SYSTEM_TENANT_ID && id == bound => {
+                Some(id)
+            }
+            ReceiptTenant::LocalSystem if bound == LOCAL_SYSTEM_TENANT_ID => None,
+            _ => return Err(mismatch()),
+        };
+        if let Some(id) = session {
+            if authority.checked_session_tenant(self, Some(id))?.as_deref() != tenant {
+                return Err(mismatch());
+            }
+        }
+        Ok(tenant)
+    }
+
     pub(crate) fn mark_durable_capture_pending(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         admission: &mut DurableToolAdmission,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
         if admission.requires_execution_nonce() {
-            return self.mark_durable_nonce_capture_pending(admission, trusted_now_unix_ms);
+            return self.mark_durable_nonce_capture_pending(
+                snapshot,
+                admission,
+                trusted_now_unix_ms,
+            );
         }
         let runtime = self.durable_runtime()?;
         let _mutation_guard = runtime.lock_mutations()?;
         let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
+        let _threshold_fence = self.check_threshold_dispatch(admission, trusted_now_unix_ms)?;
         if matches!(
             admission.operation.state(),
             AdmissionOperationState::BudgetAuthorized | AdmissionOperationState::ApprovalReserved
@@ -1686,6 +2036,7 @@ impl ChioKernel {
         if admission.operation.state() == AdmissionOperationState::DispatchCommitted {
             return Ok(());
         }
+        let _threshold_fence = self.check_threshold_dispatch(admission, trusted_now_unix_ms)?;
         if admission.operation.binding().kind() == AdmissionOperationKind::GovernedActiveResponse
             && admission.operation.state() == AdmissionOperationState::ApprovalReserved
         {
@@ -1751,6 +2102,8 @@ impl ChioKernel {
         };
         match admission.operation.state() {
             AdmissionOperationState::CapturePending => {
+                let _threshold_fence =
+                    self.check_threshold_dispatch(admission, trusted_now_unix_ms)?;
                 let caller_capture = caller_context
                     .map(|context| {
                         self.claim_admission_recovery(&admission.operation, trusted_now_unix_ms)

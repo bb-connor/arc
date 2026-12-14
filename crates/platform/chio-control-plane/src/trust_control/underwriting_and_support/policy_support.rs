@@ -1,4 +1,5 @@
 use super::*;
+use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource, TrustedKernelKeys};
 
 pub(crate) fn build_underwriting_policy_input(
     receipt_store: &SqliteReceiptStore,
@@ -6,8 +7,9 @@ pub(crate) fn build_underwriting_policy_input(
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     read_context: chio_kernel::ReceiptReadContext,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<UnderwritingPolicyInput, TrustHttpError> {
+    let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let clock_now = unix_timestamp_now()?;
     let normalized_query = query.normalized();
     if let Err(message) = normalized_query.validate() {
@@ -44,7 +46,7 @@ pub(crate) fn build_underwriting_policy_input(
                 normalized_query.since,
                 normalized_query.until,
                 generated_at,
-                trusted_kernel_keys,
+                receipt_trust,
             )
             .map(underwriting_reputation_from_behavioral_summary)
             .map_err(|error| TrustHttpError::internal(error.to_string()))?,
@@ -99,6 +101,7 @@ pub(crate) fn build_underwriting_policy_input(
         runtime_assurance.as_ref(),
     );
 
+    enrollment.current()?;
     Ok(UnderwritingPolicyInput {
         schema: UNDERWRITING_POLICY_INPUT_SCHEMA.to_string(),
         generated_at,
@@ -685,28 +688,64 @@ pub(crate) fn load_behavioral_feed_signing_keypair(
     }
 }
 
-/// Derive a trusted-kernel-key list from a trust service's configured authority
-/// material. Returns the local kernel's public key when an authority source is
-/// configured and loadable, or `Ok(None)` when neither a seed file nor
-/// authority db is present. Returns `Err(..)` when an authority source IS
-/// configured but cannot be loaded (missing file, malformed YAML, unreadable
-/// sqlite, etc.) so that operators see misconfigured trust roots at startup
-/// rather than discovering them later as silently-empty reputation scores.
-///
-/// Plumbing this into reputation scoring prevents an empty trust set from
-/// silently filtering out every locally signed receipt (see
-/// `chio-reputation::receipt_integrity_valid`).
-pub(crate) fn trusted_kernel_keys_from_service_config(
-    config: &TrustServiceConfig,
-) -> Result<Option<Vec<String>>, CliError> {
-    let seed = config.authority_seed_path.as_deref();
-    let db = config.authority_db_path.as_deref();
-    match (seed, db) {
-        (None, None) => Ok(None),
-        (Some(_), Some(_)) | (Some(_), None) | (None, Some(_)) => {
-            let keypair = load_behavioral_feed_signing_keypair(seed, db)?;
-            Ok(Some(vec![keypair.public_key().to_hex()]))
-        }
+/// One immutable Receipt enrollment shared by the operator and the store.
+/// Comparing publications also catches a rotation back to the original keys.
+pub(crate) struct ReportReceiptTrust<'a> {
+    store: &'a SqliteReceiptStore,
+    source: &'a ReceiptTrustSource,
+    selected: Arc<TrustedKernelKeys>,
+}
+
+impl<'a> ReportReceiptTrust<'a> {
+    pub(crate) fn select(
+        receipt_store: &'a SqliteReceiptStore,
+        receipt_trust: &'a ReceiptTrustSource,
+    ) -> Result<Self, TrustHttpError> {
+        let selected = receipt_trust.snapshot().map_err(Self::unavailable)?;
+        let enrollment = Self {
+            store: receipt_store,
+            source: receipt_trust,
+            selected,
+        };
+        enrollment.current()?;
+        Ok(enrollment)
+    }
+
+    pub(crate) fn current(&self) -> Result<(), TrustHttpError> {
+        self.source
+            .require_current(&self.selected)
+            .map_err(Self::unavailable)?;
+        self.store
+            .require_current_receipt_trust(&self.selected)
+            .map_err(|error| match error {
+                ReceiptStoreError::ReceiptTrust(error) => Self::unavailable(error),
+                _ => TrustHttpError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "report store cannot confirm receipt enrollment",
+                ),
+            })
+    }
+
+    /// Check immediately before signing and again before releasing its result.
+    /// The caller holds the separate authority for the artifact's own purpose.
+    pub(crate) fn checked<T, E: From<TrustHttpError>>(
+        &self,
+        sign: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.current()?;
+        let signed = sign()?;
+        self.current()?;
+        Ok(signed)
+    }
+
+    fn unavailable(error: ReceiptTrustError) -> TrustHttpError {
+        let message = match error {
+            ReceiptTrustError::TrustedKernelSetEmpty => {
+                "TrustedKernelSetEmpty: receipt enrollment is required"
+            }
+            _ => "receipt enrollment changed or does not match the report store",
+        };
+        TrustHttpError::new(StatusCode::SERVICE_UNAVAILABLE, message)
     }
 }
 

@@ -1,6 +1,7 @@
 //! Kernel nonce configuration, validation and replay-store mediation.
 
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 impl ChioKernel {
     /// Install an execution-nonce config and replay store.
@@ -48,15 +49,17 @@ impl ChioKernel {
     /// receipt so the verify-time check is always comparing apples to apples.
     pub(crate) fn mint_execution_nonce_for_allow(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         receipt: &ChioReceipt,
     ) -> Result<Option<Box<crate::execution_nonce::SignedExecutionNonce>>, KernelError> {
-        self.mint_execution_nonce_for_allow_reserving(request, cap, receipt, None)
+        self.mint_execution_nonce_for_allow_reserving(snapshot, request, cap, receipt, None)
     }
 
     pub(crate) fn mint_execution_nonce_for_allow_reserving(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         receipt: &ChioReceipt,
@@ -80,6 +83,7 @@ impl ChioKernel {
         };
         let reserving_request_id = reserved_hold_id.map(|_| request.request_id.clone());
         let signed = self.sign_execution_nonce(
+            snapshot,
             binding,
             reserved_hold_id.map(str::to_string),
             reserving_request_id,
@@ -89,10 +93,10 @@ impl ChioKernel {
         Ok(Some(Box::new(signed)))
     }
 
-    /// Sign an execution nonce with the receipt signing backend, so the nonce
-    /// meets the same boot floor as the receipt that links it.
+    /// Sign with the Dispatch authority selected at request admission.
     pub(crate) fn sign_execution_nonce(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         binding: crate::execution_nonce::NonceBinding,
         reserved_hold_id: Option<String>,
         reserving_request_id: Option<String>,
@@ -100,7 +104,7 @@ impl ChioKernel {
         now: i64,
     ) -> Result<crate::execution_nonce::SignedExecutionNonce, KernelError> {
         crate::execution_nonce::mint_execution_nonce_with_reservation(
-            self.receipt_signing_backend()?,
+            snapshot,
             binding,
             reserved_hold_id,
             reserving_request_id,
@@ -112,12 +116,22 @@ impl ChioKernel {
     /// Verify a caller-presented execution nonce against the
     /// expected binding, consuming it in the replay store on success.
     ///
-    /// Returns `Ok(())` when the nonce is fresh, correctly bound, signed
-    /// by this kernel's receipt signing key, and has not been consumed. Returns an error
-    /// wrapping `ExecutionNonceError` on any failure (expired, tampered,
-    /// replayed, binding mismatch, store unreachable).
+    /// This standalone call selects the kernel's Dispatch authority once.
+    /// Verification rejects stale, misbound, tampered or replayed nonces
+    /// and fails if the replay store is unavailable.
     pub fn verify_presented_execution_nonce(
         &self,
+        presented: &crate::execution_nonce::SignedExecutionNonce,
+        expected: &crate::execution_nonce::NonceBinding,
+    ) -> Result<(), crate::execution_nonce::ExecutionNonceError> {
+        let snapshot = crate::kernel::authorities::publication::select_request(&self.authorities);
+        self.verify_presented_execution_nonce_with_snapshot(&snapshot, presented, expected)
+    }
+
+    /// Verify within an existing request using its admission snapshot.
+    pub(crate) fn verify_presented_execution_nonce_with_snapshot(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
         presented: &crate::execution_nonce::SignedExecutionNonce,
         expected: &crate::execution_nonce::NonceBinding,
     ) -> Result<(), crate::execution_nonce::ExecutionNonceError> {
@@ -138,13 +152,10 @@ impl ChioKernel {
                 chio_security_types::clock::ClockError::Overflow,
             )
         })?;
-        let signer = self
-            .receipt_signing_public_key()
-            .map_err(crate::execution_nonce::ExecutionNonceError::from_store)?;
-        crate::execution_nonce::verify_execution_nonce(presented, &signer, expected, now, store)
+        crate::execution_nonce::verify_execution_nonce(presented, snapshot, expected, now, store)
     }
 
-    /// Execution-nonce dispatch gate.
+    /// Standalone dispatch gate using the kernel's selected Dispatch authority.
     ///
     /// Denies fail-closed when strict mode is configured and the request
     /// lacks a nonce. When strict mode is disabled, nonce presentation follows the configured
@@ -163,15 +174,18 @@ impl ChioKernel {
         request: &ToolCallRequest,
         cap: &CapabilityToken,
     ) -> Result<(), KernelError> {
-        self.reserve_presented_execution_nonce(request, cap)
+        let snapshot = crate::kernel::authorities::publication::select_request(&self.authorities);
+        self.reserve_presented_execution_nonce(&snapshot, request, cap)
     }
 
     pub(crate) fn validate_required_execution_nonce(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
     ) -> Result<(), KernelError> {
         self.validate_execution_nonce_non_consuming(
+            snapshot,
             request,
             cap,
             self.trusted_now_millis()?.as_secs(),
@@ -185,6 +199,7 @@ impl ChioKernel {
     /// judges every other request.
     pub(crate) fn validate_required_execution_nonce_for_admission(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         durable_admission: Option<&DurableToolAdmission>,
@@ -200,16 +215,18 @@ impl ChioKernel {
                 }
                 Ok(())
             }
-            _ => self.validate_required_execution_nonce(request, cap),
+            _ => self.validate_required_execution_nonce(snapshot, request, cap),
         }
     }
 
     pub(crate) fn reserve_presented_execution_nonce(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
     ) -> Result<(), KernelError> {
         let Some(validated) = self.validate_execution_nonce_non_consuming(
+            snapshot,
             request,
             cap,
             self.trusted_now_millis()?.as_secs(),
@@ -240,6 +257,7 @@ impl ChioKernel {
 
     pub(crate) fn validate_execution_nonce_non_consuming<'a>(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &'a ToolCallRequest,
         cap: &CapabilityToken,
         now: u64,
@@ -269,7 +287,7 @@ impl ChioKernel {
         };
         crate::execution_nonce::validate_execution_nonce(
             presented,
-            &self.receipt_signing_public_key()?,
+            snapshot,
             &expected,
             i64::try_from(now).map_err(|_| chio_security_types::clock::ClockError::Overflow)?,
         )

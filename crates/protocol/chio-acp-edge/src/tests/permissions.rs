@@ -227,7 +227,7 @@ fn permission_with_capability_denies_sender_bound_scope_with_mismatched_dpop() {
     );
     let execution = AcpKernelExecutionContext {
         capability,
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: Some(mismatched_proof),
         execution_nonce: None,
         governed_intent: None,
@@ -283,7 +283,7 @@ fn permission_preview_accepts_valid_dpop_without_consuming_invocation_nonce() {
     );
     let execution = AcpKernelExecutionContext {
         capability,
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: Some(proof),
         execution_nonce: None,
         governed_intent: None,
@@ -340,10 +340,11 @@ fn jsonrpc_permission_preview_uses_kernel_dpop_config() {
     )
     .body;
     stale_body.issued_at = current_unix_timestamp().saturating_sub(60);
-    let stale_under_kernel_config = dpop::DpopProof::sign(stale_body, &subject).test_unwrap();
+    let stale_under_kernel_config =
+        dpop::sign_dpop_proof(stale_body, &dpop_subject_signer(&subject)).test_unwrap();
     let execution = AcpKernelExecutionContext {
         capability,
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: Some(stale_under_kernel_config),
         execution_nonce: None,
         governed_intent: None,

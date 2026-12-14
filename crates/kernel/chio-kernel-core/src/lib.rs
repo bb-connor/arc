@@ -33,15 +33,26 @@
 //!   and returns `Ok(Verdict::Allow)` or `Ok(Verdict::Deny { reason })`. No
 //!   I/O, no budget mutation, no revocation lookup.
 //! - [`verify_capability`] -- offline capability verification used by tools
-//!   that only need to inspect a token (no scope, no revocation).
-//! - [`sign_receipt`] -- WYSIWYS signing: recompute `content_hash` over the
-//!   supplied canonical content inside the trust boundary and refuse on
-//!   mismatch (fail-closed). The production signing primitive.
-//! - [`sign_receipt_with_handle`] -- WYSIWYS signing bound to a one-time,
-//!   move-only signing handle (the strongest API; cannot be replayed).
-//! - [`sign_receipt_relaying_trusted_body`] -- body-only relay that trusts the
-//!   caller `content_hash`; for transport adapters that cannot hold the content
-//!   preimage (mobile/browser/cpp-ffi). Explicit, auditable trust seam.
+//!   that only need to inspect a token (no scope, no revocation). The issuer
+//!   key is resolved under the `Capability` role through a
+//!   `RoleKeyResolver`, and the signature is verified under that resolved
+//!   key, never under the key the token carries.
+//! - [`ReceiptSigner`] -- a signer bound to the `Receipt` role; the only
+//!   signer the receipt entry points accept.
+//! - [`evaluate_for_receipt`] captures a [`ReceiptAdmission`] only for an
+//!   allowed invocation. Its signing methods bind the verified subject to the
+//!   operation and tenant before computing the receipt id.
+//! - [`NativeCancellationReturnSigner`] consumes a live transport cancellation.
+//! - [`NativeCancellationSigner`] records an ordinary post-dispatch
+//!   cancellation under the original verified subject and Receipt slot.
+//! - [`NativeCleanupSigner`] consumes a host fault and verifies the
+//!   original grant for a pre-dispatch observation. It cannot issue a
+//!   decision or a financial receipt.
+//! - [`sign_receipt`] and [`sign_receipt_with_handle`] recompute `content_hash`
+//!   for subjectless records. The handle is consumed by the signing attempt.
+//! - [`sign_receipt_relaying_trusted_body`] trusts the upstream content hash
+//!   for subjectless records. A relay naming a subject also needs an
+//!   independent expected id and [`ReceiptAdmission::sign_relayed`].
 //! - [`Clock`] -- abstract trait boundary for time so adapters on
 //!   wasm/mobile can inject platform clocks. Entropy comes through
 //!   `chio_core_types::rng::Rng`.
@@ -93,11 +104,27 @@ pub mod formal_core;
 pub mod fuzz;
 pub mod guard;
 pub mod normalized;
-pub mod passport_verify;
+pub mod portable_config;
 pub mod receipts;
 #[cfg(feature = "revocation-view")]
 pub mod revocation_view;
 pub mod scope;
+pub mod subject_proof;
+#[cfg(test)]
+mod test_keys;
+
+/// A build without the `fuzz` feature exports no fuzz surface. The receipt
+/// replay entry point exists only under that feature, and it takes the
+/// pinned key as an argument: no key seed lives in this crate. The fixture
+/// seed belongs to the fuzz harness crate. Check the exported signature
+/// when fuzzing is enabled and the missing import otherwise.
+#[cfg_attr(not(feature = "fuzz"), doc = "```compile_fail,E0432")]
+#[cfg_attr(feature = "fuzz", doc = "```")]
+/// use chio_kernel_core::fuzz::fuzz_receipt_log_replay;
+/// let _: fn(&[u8], &chio_core_types::crypto::PublicKey) = fuzz_receipt_log_replay;
+/// ```
+#[cfg(doctest)]
+pub struct DefaultBuildExportsNoFuzzSurface;
 
 pub use budget_split::{
     BudgetRegistry, BudgetSplit, BudgetSplitError, InMemoryBudgetRegistry, NoopBudgetRegistry,
@@ -106,17 +133,19 @@ pub use budget_split::{
 };
 pub use capability_verify::{
     verify_capability, verify_capability_full, verify_capability_full_with_evidence,
-    verify_capability_full_with_root, verify_capability_with_floor,
-    verify_capability_with_floor_and_resolver, verify_capability_with_floor_and_trust_root,
-    verify_capability_with_negotiated_floor, CapabilityError, CapabilityEvidenceContext,
+    verify_capability_full_with_root, verify_capability_with_budgets,
+    verify_capability_with_negotiation, verify_capability_with_resolver,
+    verify_capability_with_trust_root, CapabilityError, CapabilityEvidenceContext,
     CapabilityFeatureContext, TrustRootResolver, VerifiedCapability,
 };
 pub use chio_core_types::receipt::metadata::{EvidenceDisclosure, GuardEvidenceDeclaration};
 pub use clock::{Clock, FixedClock};
 pub use evaluate::{
-    evaluate, evaluate_with_crypto_floor, evaluate_with_crypto_floor_and_budgets,
-    evaluate_with_full_floor, evaluate_with_full_floor_and_evidence,
-    evaluate_with_full_floor_and_root, EvaluateInput, EvaluationVerdict, KernelCoreError,
+    evaluate, evaluate_full, evaluate_full_with_evidence, evaluate_full_with_root,
+    evaluate_with_budgets, EvaluateInput, EvaluationVerdict, KernelCoreError,
+};
+pub use evidence_verify::{
+    CheckpointSigner, IntegrityOnlyCheckpoint, SealedCheckpoint, SignatureVerifiedCheckpoint,
 };
 pub use formal_core::{
     budget_charge_admits, budget_commit, budget_increment_admits, budget_precheck,
@@ -125,7 +154,7 @@ pub use formal_core::{
     guard_step_admits, nonce_admits, quota_maximum_compatible, receipt_fields_coupled,
     revocation_lookup_denies, revocation_snapshot_denies, threshold_distinct_eligible_signers,
     BudgetAdmissionProjectionError, BudgetCommitResult, CompositeQuotaResult, GuardStep,
-    RevocationCheckTarget,
+    RevocationCheckTarget, NOT_BEFORE_SKEW_SECS,
 };
 pub use guard::{Guard, GuardContext, PortableToolCallRequest};
 pub use normalized::{
@@ -134,12 +163,13 @@ pub use normalized::{
     NormalizedResourceGrant, NormalizedRuntimeAssuranceTier, NormalizedScope, NormalizedToolGrant,
     NormalizedVerdict, NormalizedVerifiedCapability,
 };
-pub use passport_verify::{
-    verify_parsed_passport, verify_passport, PortablePassportBody, PortablePassportEnvelope,
-    VerifiedPassport, VerifyError, PORTABLE_PASSPORT_SCHEMA,
-};
 pub use receipts::{
-    sign_receipt, sign_receipt_relaying_trusted_body, sign_receipt_with_handle, ReceiptSigningError,
+    evaluate_for_receipt, sign_receipt, sign_receipt_relaying_trusted_body,
+    sign_receipt_with_handle, DurableTerminalBinding, DurableTerminalSigner,
+    NativeCancellationAdmission, NativeCancellationBinding, NativeCancellationPayment,
+    NativeCancellationReturn, NativeCancellationReturnSigner, NativeCancellationSigner,
+    NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding, NativeReceiptSigner,
+    ReceiptAdmission, ReceiptOperation, ReceiptSigner, ReceiptSigningError,
 };
 #[cfg(feature = "revocation-view")]
 pub use revocation_view::{
@@ -147,6 +177,9 @@ pub use revocation_view::{
     RevocationViewSubject,
 };
 pub use scope::{MatchedGrant, ScopeMatchError};
+pub use subject_proof::{
+    verify_subject_proof, PortableNonceStore, ProvenSubject, SubjectProofError, SubjectProofPolicy,
+};
 
 #[cfg(kani)]
 mod kani_harnesses;

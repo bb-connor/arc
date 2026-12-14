@@ -1,6 +1,6 @@
 //! Return authorities cannot substitute disclosure signatures for endorsement.
 use super::authority::{invalid, signed_authority};
-use crate::{canonical_json_bytes, Keypair, PublicKey, Result, Signature, SigningBackend};
+use crate::{canonical_json_bytes, PublicKey, Result, Signature};
 use alloc::vec::Vec;
 use chio_security_types::confinement::*;
 use serde::{Deserialize, Serialize};

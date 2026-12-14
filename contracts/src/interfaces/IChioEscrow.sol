@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.20;
 
-import {ChioMerkle} from "../lib/ChioMerkle.sol";
-
 interface IChioEscrow {
+    /// @dev The depositor verifies the signed offer before funding. The ID
+    /// commits to the offer digest and the exact one-time verification key.
     struct EscrowTerms {
         bytes32 capabilityId;
         address depositor;
@@ -11,8 +11,10 @@ interface IChioEscrow {
         address token;
         uint256 maxAmount;
         uint256 deadline;
-        address operator;
-        bytes32 operatorKeyHash;
+        bytes32 operatorKeyId;
+        bytes16 releaseKeyIdentifier;
+        bytes32 releaseKey;
+        bytes32 releaseKeyOfferDigest;
     }
 
     event EscrowCreated(
@@ -23,17 +25,15 @@ interface IChioEscrow {
         address token,
         uint256 maxAmount,
         uint256 deadline,
-        address operator
+        bytes32 operatorKeyId,
+        bytes16 releaseKeyIdentifier,
+        bytes32 releaseKey,
+        bytes32 releaseKeyOfferDigest
     );
 
-    event EscrowReleased(bytes32 indexed escrowId, uint256 amount, bytes32 receiptHash);
+    event EscrowSettled(bytes32 indexed escrowId, bytes32 indexed receiptHash, uint256 amount, uint256 remainder);
 
-    event EscrowPartialRelease(
-        bytes32 indexed escrowId,
-        uint256 amount,
-        uint256 remaining,
-        bytes32 receiptHash
-    );
+    event EscrowClaimed(bytes32 indexed escrowId, address indexed beneficiary, uint256 amount);
 
     event EscrowRefunded(bytes32 indexed escrowId, uint256 amount);
 
@@ -63,62 +63,22 @@ interface IChioEscrow {
 
     function deriveEscrowId(EscrowTerms calldata terms) external view returns (bytes32 escrowId);
 
+    /// @notice The one-time key signs the 32 bytes of this digest with q = 0.
+    function releaseDigest(bytes32 escrowId, bytes32 receiptHash, uint256 amount) external view returns (bytes32);
+
     function createEscrow(EscrowTerms calldata terms) external returns (bytes32 escrowId);
 
-    function createEscrowWithPermit(
-        EscrowTerms calldata terms,
-        uint256 permitDeadline,
-        uint8 v,
-        bytes32 r,
-        bytes32 s
-    ) external returns (bytes32 escrowId);
+    /// @notice Fix both payees' entitlements in a single settlement. No tokens move here.
+    function release(bytes32 escrowId, bytes32 receiptHash, uint256 amount, bytes calldata signature) external;
 
-    function releaseWithProof(
-        bytes32 escrowId,
-        bytes32[] calldata proof,
-        bytes32 root,
-        bytes32 receiptHash,
-        uint256 settledAmount
-    ) external;
+    /// @notice Pay the beneficiary its settled amount, even after the deadline.
+    function claim(bytes32 escrowId) external;
 
-    function releaseWithProofDetailed(
-        bytes32 escrowId,
-        ChioMerkle.Proof calldata proof,
-        bytes32 root,
-        bytes32 receiptHash,
-        uint256 settledAmount
-    ) external;
-
-    function releaseWithSignature(
-        bytes32 escrowId,
-        bytes32 receiptHash,
-        uint256 settledAmount,
-        uint64 operatorEpoch,
-        uint8 v,
-        bytes32 r,
-        bytes32 s
-    ) external;
-
-    function partialReleaseWithProof(
-        bytes32 escrowId,
-        bytes32[] calldata proof,
-        bytes32 root,
-        bytes32 receiptHash,
-        uint256 amount
-    ) external;
-
-    function partialReleaseWithProofDetailed(
-        bytes32 escrowId,
-        ChioMerkle.Proof calldata proof,
-        bytes32 root,
-        bytes32 receiptHash,
-        uint256 amount
-    ) external;
-
+    /// @notice Pay the depositor the remainder, or the full deposit after an unsettled escrow expires.
     function refund(bytes32 escrowId) external;
 
     function getEscrow(bytes32 escrowId)
         external
         view
-        returns (EscrowTerms memory terms, uint256 deposited, uint256 released, bool refunded);
+        returns (EscrowTerms memory terms, uint256 deposited, uint256 released, bool settled, bool claimed, bool refunded);
 }

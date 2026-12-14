@@ -141,8 +141,15 @@ fn side_effecting_mode_exempts_only_explicitly_read_only_tools() {
     )
     .expect("matching read-only grant");
 
+    let snapshot = kernel.authority_snapshot();
     assert!(kernel
-        .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            current_unix_timestamp_ms()
+        )
         .expect("read-only classification")
         .is_none());
 }
@@ -177,12 +184,17 @@ fn finding_memory_lineage_requires_a_durable_terminal_projection() {
     )
     .expect("matching Finding memory grant");
 
-    let error =
-        match kernel.begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
-        {
-            Ok(_) => panic!("Finding memory lineage used an ephemeral terminal"),
-            Err(error) => error,
-        };
+    let snapshot = kernel.authority_snapshot();
+    let error = match kernel.begin_durable_tool_admission(
+        &snapshot,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+        &request,
+        &matching,
+        current_unix_timestamp_ms(),
+    ) {
+        Ok(_) => panic!("Finding memory lineage used an ephemeral terminal"),
+        Err(error) => error,
+    };
     assert!(error
         .to_string()
         .contains("no qualified admission operation store"));

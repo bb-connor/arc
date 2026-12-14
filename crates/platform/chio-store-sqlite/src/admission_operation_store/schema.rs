@@ -1,4 +1,5 @@
 use super::*;
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 
 mod clock;
 
@@ -35,6 +36,7 @@ pub(crate) fn admission_operation_schema_sql() -> Result<String, AdmissionOperat
 
 pub(crate) fn initialize_admission_operation_schema(
     schema: &crate::schema_version::SchemaTransaction<'_>,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> std::result::Result<(), AdmissionOperationStoreError> {
     let transaction = schema.connection();
     crate::security_state::deny_native_mutations(transaction).map_err(sqlite_error)?;
@@ -47,7 +49,7 @@ pub(crate) fn initialize_admission_operation_schema(
             .stamp(ADMISSION_OPERATION_SCHEMA_KEY)
             .map_err(|error| invariant(error.to_string()))?;
     }
-    verify_admission_operation_invariants(transaction)
+    verify_admission_operation_invariants(transaction, authorities)
 }
 
 fn table_exists(
@@ -70,12 +72,13 @@ fn table_exists(
 
 pub(crate) fn verify_admission_operation_invariants(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
     verify_admission_operation_schema(connection)?;
     super::recovery_records::verify_local_history(connection)?;
     super::recovery_deployment::verify_planning_allocations(connection)?;
 
-    verify_operation_data(connection)?;
+    verify_operation_data(connection, authorities)?;
     super::caller_budget::verify_ownership(connection)?;
     super::runtime_participant::verify_all(connection)?;
     super::governed_approval_claim::verify_all(connection)?;
@@ -95,10 +98,10 @@ pub(crate) fn verify_admission_operation_invariants(
     super::security_participant_state::checkpoint::verify_catalog(connection)?;
     super::security_participant_state::checkpoint::verify_all(connection)?;
     if table_exists(connection, "authority_global_commits")? {
-        super::security_participant_state::verify_archive_coverage(connection)
+        super::security_participant_state::verify_archive_coverage(connection, authorities)
             .map_err(map_owner_error)?;
     }
-    super::security_participant_state::verify_all(connection).map(|_| ())
+    super::security_participant_state::verify_all(connection, authorities).map(|_| ())
 }
 
 fn verify_admission_operation_schema(
@@ -265,11 +268,15 @@ pub(super) fn verify_admission_commit_chronology(
     Ok(())
 }
 
-fn verify_operation_data(connection: &Connection) -> Result<(), AdmissionOperationStoreError> {
+fn verify_operation_data(
+    connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<(), AdmissionOperationStoreError> {
     verify_admission_commit_chronology(connection)?;
     let history = CheckedHistoryScope::from_verified_chain(
         connection,
         verify_admission_commit_chain(connection)?,
+        authorities,
     );
 
     let mut statement = connection
@@ -290,7 +297,11 @@ fn verify_operation_data(connection: &Connection) -> Result<(), AdmissionOperati
     while let Some(row) = rows.next().map_err(sqlite_error)? {
         let stored = decode_row(read_raw_row(row).map_err(sqlite_error)?)?;
         verify_latest_commit(connection, &stored)?;
-        super::execution_nonce::verify_reservation(connection, &stored.operation)?;
+        super::execution_nonce::verify_reservation(
+            connection,
+            &stored.operation,
+            history.original_authorities(),
+        )?;
         let retained =
             super::retained_request::load_retained_request_tx(connection, &stored.operation)?;
         super::caller_budget::verify_indexed(connection, &stored.operation, retained.as_ref())?;

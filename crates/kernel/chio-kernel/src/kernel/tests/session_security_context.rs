@@ -51,14 +51,14 @@ fn session_tool_call_uses_context_authority_and_final_security_fence() {
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let context = make_operation_context(
         &session_id,
         "req-session-security-fence",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         dpop_proof: None,

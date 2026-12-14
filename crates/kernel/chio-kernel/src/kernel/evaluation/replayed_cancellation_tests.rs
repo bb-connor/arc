@@ -2,15 +2,44 @@ use super::*;
 use crate::admission_operation::AdmissionOperationState;
 use crate::budget_store::{BudgetHoldCleanupCustody, BudgetHoldDispositionView};
 use crate::kernel::tests::durable_admission_fixture;
+use chio_core_types::capability::attenuation::scope_hash;
+use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core_types::crypto::{AuthorityRole, Keypair};
 
 #[test]
 fn cancelled_replayed_invocation_preserves_original_saga() -> Result<(), Box<dyn std::error::Error>>
 {
     let (kernel, mut request, store, invocations) =
         durable_admission_fixture("cancelled-replayed-invocation");
-    let mut body = request.capability.body();
-    body.scope.grants[0].max_invocations = Some(3);
-    request.capability = CapabilityToken::sign(body, &kernel.config.keypair)?;
+    // The shared fixture supplies the durable participants. Install this
+    // test's independent invocation policy before issuing its capability.
+    let policy = ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "durable-server".into(),
+            tool_name: "mutate".into(),
+            operations: vec![Operation::Invoke],
+            constraints: vec![],
+            max_invocations: Some(3),
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    };
+    let issuer = kernel
+        .authority_snapshot()
+        .authorities()
+        .slot_keys()
+        .find_map(|(role, key)| (role == AuthorityRole::Capability).then(|| key.clone()))
+        .ok_or("missing Capability slot")?;
+    let root = scope_hash(&policy)?;
+    let _previous = kernel.set_capability_trust_root(issuer.clone(), root.clone())?;
+    let snapshot = kernel.authority_snapshot();
+    assert_eq!(snapshot.trusted_scope_hash(&issuer.id()), Some(root));
+    let subject = Keypair::generate().public_key();
+    request.capability = kernel.issue_capability(&subject, policy, 300)?;
+    request.agent_id = subject.id().to_hex();
+    assert_eq!(request.capability.issuer, issuer.id());
     let matching = resolve_required_matching_grants(
         &request.capability,
         &request.tool_name,
@@ -19,17 +48,33 @@ fn cancelled_replayed_invocation_preserves_original_saga() -> Result<(), Box<dyn
         request.model_metadata.as_ref(),
     )?;
     let now = kernel.read_authority_time()?.get();
+    let verified = kernel.verify_capability_full_pre_admit(
+        &snapshot,
+        &request.capability,
+        request.federated_origin_kernel_id.as_deref(),
+        now / 1_000,
+    )?;
     let mut admission = kernel
-        .begin_durable_tool_admission(&request, &matching, now)?
+        .begin_durable_tool_admission(
+            &snapshot,
+            &verified,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now,
+        )?
         .ok_or("durable admission missing")?;
     let (_, first) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             &request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
     assert_eq!(
@@ -41,12 +86,15 @@ fn cancelled_replayed_invocation_preserves_original_saga() -> Result<(), Box<dyn
     );
     let (grant_index, replayed) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             &request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
     let PreExecutionBudgetMutation::InvocationHold(charge) = &replayed else {
@@ -98,7 +146,8 @@ fn cancelled_replayed_invocation_preserves_original_saga() -> Result<(), Box<dyn
             payment_authorization: None,
             durable_operation: Some(&operation_before),
             runtime_admission_metadata: None,
-            verified_payee_binding: None,
+            validated_governed_admission: None,
+            original_signing: (&snapshot, &verified),
             budget_lease_acquired: false,
         },
         true,

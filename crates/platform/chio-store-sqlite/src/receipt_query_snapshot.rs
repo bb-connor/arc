@@ -5,6 +5,8 @@
 //! is authenticated once into owned storage, extended by authenticating only
 //! what was appended, and recertified on a schedule; payload bytes are re-read
 //! from the store and accepted only when they match the authenticated leaf.
+#[path = "receipt_query_snapshot/boundary.rs"]
+mod boundary;
 #[path = "receipt_query_snapshot/db.rs"]
 mod db;
 #[path = "receipt_query_snapshot/export.rs"]

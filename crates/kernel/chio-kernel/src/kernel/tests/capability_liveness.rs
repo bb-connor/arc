@@ -1,28 +1,51 @@
 use super::*;
 use chio_core::canonical::canonical_json_bytes;
+use chio_core_types::capability::attenuation::{delegate, DelegationParent};
+use chio_core_types::crypto::{AuthorityRole, KeySet, RoleSigner};
+use chio_core_types::delegation_receipt::ScopeAttenuation;
+
+fn liveness_kernel(policy: &ChioScope) -> (ChioKernel, PublicKey) {
+    let mut config = make_config();
+    let pin = config
+        .authorities
+        .slot_keys()
+        .find(|(role, _)| *role == AuthorityRole::Capability)
+        .expect("configured Capability slot")
+        .1
+        .clone();
+    config.capability_trust_roots.insert(
+        pin.id(),
+        scope_hash(policy).expect("independent policy scope"),
+    );
+    (make_kernel(config), pin)
+}
 
 #[test]
 fn retained_capability_liveness_revalidates_signed_subject_time_and_current_authority(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let now = current_unix_timestamp();
-    let issuer = make_keypair();
     let subject = make_keypair().public_key();
-    let mut config = make_config();
-    config.keypair = issuer.clone();
-    let mut kernel = make_kernel(config);
+    let other_subject = make_keypair().public_key();
+    assert_ne!(other_subject.id(), subject.id());
+    let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    let (mut kernel, pin) = liveness_kernel(&scope);
+    let original = kernel.authority_snapshot();
+    let issuer = original.authorities().capability();
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "retained-liveness-parent".into(),
-            issuer: issuer.public_key(),
-            subject: subject.clone(),
-            scope: make_scope(vec![make_grant("srv-a", "read_file")]),
+            issuer: pin.id(),
+            subject: subject.id(),
+            scope,
             issued_at: now.saturating_sub(1),
             expires_at: now.saturating_add(300),
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        issuer,
     )?;
+    assert!(token.verify_signature(&pin)?);
+    assert_eq!(token.subject, subject.id());
     assert!(kernel
         .verify_retained_capability_liveness(&token.id, &subject)
         .is_err());
@@ -38,7 +61,7 @@ fn retained_capability_liveness_revalidates_signed_subject_time_and_current_auth
         .verify_retained_capability_liveness("absent", &subject)
         .is_err());
     assert!(kernel
-        .verify_retained_capability_liveness(&token.id, &make_keypair().public_key())
+        .verify_retained_capability_liveness(&token.id, &other_subject)
         .is_err());
     for mutation in [
         "UPDATE capability_lineage SET signed_capability_json = NULL",
@@ -57,23 +80,27 @@ fn retained_capability_liveness_revalidates_signed_subject_time_and_current_auth
     let mut expired = token.body();
     expired.issued_at = now.saturating_sub(200);
     expired.expires_at = now.saturating_sub(100);
-    store.record_capability_snapshot(&CapabilityToken::sign(expired, &issuer)?, None)?;
+    let expired = CapabilityToken::sign(expired, issuer)?;
+    assert!(expired.verify_signature(&pin)?);
+    store.record_capability_snapshot(&expired, None)?;
     assert!(kernel
         .verify_retained_capability_liveness(&token.id, &subject)
         .is_err());
     let foreign = make_keypair();
     let mut untrusted = token.body();
-    untrusted.issuer = foreign.public_key();
-    store.record_capability_snapshot(&CapabilityToken::sign(untrusted, &foreign)?, None)?;
+    let foreign_pin = foreign.public_key();
+    assert!(original
+        .current_capability_issuer(&foreign_pin.id())
+        .is_none());
+    untrusted.issuer = foreign_pin.id();
+    let foreign = RoleSigner::new(AuthorityRole::Capability, Arc::new(foreign));
+    let untrusted = CapabilityToken::sign(untrusted, &foreign)?;
+    assert!(untrusted.verify_signature(&foreign_pin)?);
+    store.record_capability_snapshot(&untrusted, None)?;
     assert!(kernel
         .verify_retained_capability_liveness(&token.id, &subject)
         .is_err());
     store.record_capability_snapshot(&token, None)?;
-    kernel.set_capability_crypto_floor(KernelCryptoFloor::PqRequired);
-    assert!(kernel
-        .verify_retained_capability_liveness(&token.id, &subject)
-        .is_err());
-    kernel.set_capability_crypto_floor(KernelCryptoFloor::AllowClassical);
     assert_eq!(
         canonical_json_bytes(&kernel.verify_retained_capability_liveness(&token.id, &subject)?)?,
         canonical_json_bytes(&token)?
@@ -89,57 +116,90 @@ fn retained_capability_liveness_revalidates_signed_subject_time_and_current_auth
 fn retained_capability_liveness_rejects_revoked_delegation_ancestors(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let now = current_unix_timestamp();
-    let issuer = make_keypair();
     let parent_subject = make_keypair();
     let child_subject = make_keypair().public_key();
-    let mut config = make_config();
-    config.keypair = issuer.clone();
-    let mut kernel = make_kernel(config);
     let mut grant = make_grant("srv-a", "read_file");
     grant.operations.push(Operation::Delegate);
+    let policy = make_scope(vec![grant]);
+    let (mut kernel, pin) = liveness_kernel(&policy);
+    let original = kernel.authority_snapshot();
+    let issuer = original.authorities().capability();
+    let trusted_scope_hash = original
+        .trusted_scope_hash(&pin.id())
+        .expect("configured policy");
+    let parent_pin = parent_subject.public_key();
+    assert_ne!(parent_pin.id(), child_subject.id());
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_subject));
     let root = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "retained-liveness-root".into(),
-            issuer: issuer.public_key(),
-            subject: parent_subject.public_key(),
-            scope: make_scope(vec![grant]),
+            issuer: pin.id(),
+            subject: parent_pin.id(),
+            scope: policy.clone(),
             issued_at: now.saturating_sub(1),
             expires_at: now.saturating_add(300),
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        issuer,
     )?;
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let link = chio_core::capability::attenuation::delegate(
-        &root,
+    assert!(root.verify_signature(&pin)?);
+    let expires_at = now.saturating_add(200);
+    let delegated = delegate(
+        DelegationParent {
+            token: &root,
+            issuer_key: &pin,
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &scope,
-        &parent_subject,
+        &delegator,
         &child_subject,
-        chio_core_types::ScopeAttenuation::empty(),
+        ScopeAttenuation {
+            steps: vec![],
+            child_expires_at: Some(expires_at),
+            budget_share_bps: None,
+        },
         now,
         [21; 16],
     )?;
-    let child = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "retained-liveness-child".into(),
-            issuer: issuer.public_key(),
-            subject: child_subject.clone(),
-            scope,
-            issued_at: now,
-            expires_at: now.saturating_add(200),
-            delegation_chain: link.complete_chain(),
-            aggregate_invocation_budget: None,
+    assert!(delegated.link.verify_signature(&parent_pin)?);
+    let proof = AttenuationProof {
+        parent_scope_hash: trusted_scope_hash,
+        child_scope_hash: scope_hash(&scope)?,
+        normalized_subset_proof: compute_attenuation_witness(&policy, &scope)?,
+    };
+    let child = CapabilityToken::sign_attenuated_with_keys(
+        CapabilityTokenAttenuationBody {
+            body: CapabilityTokenBody {
+                id: "retained-liveness-child".into(),
+                issuer: pin.id(),
+                subject: child_subject.id(),
+                scope,
+                issued_at: now,
+                expires_at,
+                delegation_chain: vec![delegated.link],
+                aggregate_invocation_budget: None,
+            },
+            caveats: Vec::new(),
+            scope_attenuations: Vec::new(),
+            attenuation_proof: proof,
+            budget_share_bps: None,
         },
-        &issuer,
+        KeySet::from_untrusted_keys([parent_pin.clone()])?,
+        issuer,
     )?;
+    assert!(child.verify_signature(&pin)?);
+    assert_eq!(child.subject, child_subject.id());
     let store = Arc::new(SqliteReceiptStore::open(unique_receipt_db_path(
         "chio-retained-liveness-ancestor",
     ))?);
     store.record_capability_snapshot(&root, None)?;
     store.record_capability_snapshot(&child, Some(&root.id))?;
     kernel.set_receipt_store_handle(store)?;
-    set_capability_trust_root_for_scope(&kernel, &root.scope);
+    assert!(kernel
+        .verify_retained_capability_liveness(&child.id, &parent_pin)
+        .is_err());
     assert_eq!(
         canonical_json_bytes(
             &kernel.verify_retained_capability_liveness(&child.id, &child_subject)?

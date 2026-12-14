@@ -24,6 +24,9 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+#[path = "support/wrap_authorities.rs"]
+mod wrap_authorities;
+
 fn chio_bin() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_BIN_EXE_chio"))
 }
@@ -136,9 +139,9 @@ fn e2e_wrap_round_trip_content_and_verdict_gate() {
     assert_eq!(chio_code, "urn:chio:error:capability:scope-exceeded");
 }
 
-#[test]
-fn e2e_wrap_strict_execution_nonce_allows_call_through_kernel_path() {
-    let mut child = Command::new(chio_bin())
+fn strict_fixture(path: &std::path::Path) -> Command {
+    let mut command = Command::new(chio_bin());
+    command
         .args([
             "mcp",
             "wrap",
@@ -147,7 +150,20 @@ fn e2e_wrap_strict_execution_nonce_allows_call_through_kernel_path() {
             "--strict-execution-nonce",
             "--e2e-fixture",
         ])
-        .arg(fixture_path())
+        .arg(path);
+    command
+}
+
+#[cfg(unix)]
+#[test]
+fn e2e_wrap_strict_execution_nonce_allows_call_through_kernel_path() {
+    let custody = chio_test_support::private_tempdir().expect("private Local directory");
+    wrap_authorities::install_local(custody.path(), None).expect("provision Local slots");
+    let mut child = strict_fixture(&fixture_path())
+        .arg("--kernel-seed-dir")
+        .arg(custody.path())
+        .arg("--fixture-manifest-key")
+        .arg(wrap_authorities::manifest_pin())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -213,4 +229,103 @@ fn e2e_wrap_strict_execution_nonce_allows_call_through_kernel_path() {
             .and_then(serde_json::Value::as_str),
         Some("echoed: hello")
     );
+}
+
+fn assert_before_fixture(command: &mut Command, expected: &str) {
+    let output = command.output().expect("invoke strict wrap");
+    assert!(
+        !output.status.success(),
+        "strict wrap accepted missing custody"
+    );
+    assert!(output.stdout.is_empty(), "unexpected MCP output");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains(expected),
+        "expected {expected:?}, got {error}"
+    );
+}
+
+#[test]
+fn mcp_wrap_without_seed_refuses() {
+    let empty = chio_test_support::private_tempdir().expect("empty Local directory");
+    // A fixture read before custody validation would surface a different error.
+    let absent = empty.path().join("absent.json");
+    let mut command = strict_fixture(&absent);
+    command
+        .arg("--fixture-manifest-key")
+        .arg(wrap_authorities::manifest_pin());
+    assert_before_fixture(
+        &mut command,
+        "--strict-execution-nonce requires --kernel-seed-dir",
+    );
+    command.arg("--kernel-seed-dir").arg(empty.path());
+    #[cfg(unix)]
+    assert_missing_slot(&mut command, empty.path(), "receipt");
+    #[cfg(not(unix))]
+    assert_before_fixture(&mut command, "seed source unavailable for receipt");
+    assert_eq!(
+        empty
+            .path()
+            .read_dir()
+            .expect("inspect empty directory")
+            .count(),
+        0
+    );
+}
+
+#[cfg(unix)]
+fn assert_missing_slot(command: &mut Command, directory: &std::path::Path, role: &str) {
+    let slot = directory.join(format!("{role}.seed"));
+    let path = slot.display();
+    assert_before_fixture(
+        command,
+        &format!(
+            "no seed file at {path}; create it with: chio key generate --role {role} --out {path}"
+        ),
+    );
+    assert!(!slot.exists(), "wrap created a missing slot");
+}
+
+#[cfg(unix)]
+#[test]
+fn strict_wrap_requires_each_local_slot_before_reading_fixture() -> std::io::Result<()> {
+    use chio_core::crypto::AuthorityRole;
+
+    for role in [
+        AuthorityRole::Receipt,
+        AuthorityRole::Dispatch,
+        AuthorityRole::Capability,
+    ] {
+        let custody = chio_test_support::private_tempdir()?;
+        wrap_authorities::install_local(custody.path(), Some(role))?;
+        let mut command = strict_fixture(&custody.path().join("absent.json"));
+        command
+            .arg("--kernel-seed-dir")
+            .arg(custody.path())
+            .arg("--fixture-manifest-key")
+            .arg(wrap_authorities::manifest_pin());
+        assert_missing_slot(&mut command, custody.path(), role.as_str());
+        assert_eq!(custody.path().read_dir()?.count(), 2);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn strict_wrap_requires_an_independent_fixture_manifest_key() -> std::io::Result<()> {
+    let custody = chio_test_support::private_tempdir()?;
+    wrap_authorities::install_local(custody.path(), None)?;
+    let mut command = strict_fixture(&custody.path().join("absent.json"));
+    command.arg("--kernel-seed-dir").arg(custody.path());
+    assert_before_fixture(
+        &mut command,
+        "strict --e2e-fixture requires --fixture-manifest-key",
+    );
+    let receipt = chio_core::Keypair::from_seed(&[0x11; 32]).public_key();
+    command.arg("--fixture-manifest-key").arg(receipt.to_text());
+    assert_before_fixture(
+        &mut command,
+        "strict MCP Manifest key duplicates the kernel receipt key",
+    );
+    Ok(())
 }

@@ -106,8 +106,13 @@ impl ConformanceRuntimeState {
         let auth_server_seed_path = runtime_root.join("auth-server.seed");
         let session_db_path = runtime_root.join("mcp-session.sqlite3");
         let resume_hmac_keyring_path = runtime_root.join("resume-hmac-keyring.json");
-        let resume_hmac_key =
-            Base64UrlUnpadded::encode_string(&chio_core::Keypair::generate().seed_bytes());
+        let mut resume_hmac_key_bytes = [0u8; 32];
+        chio_core::rng::Rng::fill_bytes(
+            &chio_kernel::rng::OsEntropyRng,
+            &mut resume_hmac_key_bytes,
+        )
+        .map_err(std::io::Error::other)?;
+        let resume_hmac_key = Base64UrlUnpadded::encode_string(&resume_hmac_key_bytes);
         let resume_hmac_keyring = format!(
             "{{\"schema\":\"chio.remote-mcp.resume-hmac-keyring.v1\",\"current\":{{\"keyId\":\"conformance-only\",\"version\":1,\"keyBase64\":\"{resume_hmac_key}\"}},\"previous\":[]}}"
         );

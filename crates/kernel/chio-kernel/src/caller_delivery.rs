@@ -6,25 +6,34 @@
 //! Kernel start publication and executor-ledger integration are separate ports.
 
 use chio_core::canonical::CanonicalBytes;
-use chio_core::crypto::{sha256_hex, verify_wrapped_bytes, Keypair, PublicKey, Signature};
+use chio_core::crypto::{
+    ensure_schema_role, sha256_hex, sign_wrapped_bytes, verify_wrapped_bytes, AuthorityRole, KeyId,
+    PublicKey, RoleSigner, Signature, Signer,
+};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::admission_operation::{
-    AdmissionDigest, AdmissionDispatchCommitBindingV1, AdmissionIdentifier, AdmissionOperationId,
+    AdmissionAuthorityUse, AdmissionDigest, AdmissionDispatchCommitBindingV1, AdmissionIdentifier,
+    AdmissionOperationBindingV1, AdmissionOperationId, OriginalAdmissionAuthority,
 };
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 pub const CALLER_DISPATCH_AUTHORIZATION_SCHEMA: &str = "chio.caller-dispatch-authorization.v1";
 pub const CALLER_DELIVERY_REPORT_SCHEMA: &str = "chio.caller-delivery-report.v1";
+const CALLER_AUTHORIZATION_DIGEST_DOMAIN: &[u8] = b"chio.caller-authorization-digest.v2\0";
 const MAX_AUTHORIZATION_BYTES: usize = 32 * 1024;
 const MAX_REPORT_BYTES: usize = 1024 * 1024;
 const MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
 mod retained;
+pub use retained::CallerDeliveryHistory;
+mod verified;
+pub(crate) use verified::VerifiedCallerDelivery;
 
 /// Private retained delivery evidence. This belongs in the authority's raw
 /// return record, never in public receipt metadata or agent-visible output.
 /// Decoding this value does not establish either key's independent trust pin.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CallerDeliveryEvidenceV1 {
     pub authorization: SignedCallerDispatchAuthorizationV1,
@@ -44,9 +53,6 @@ pub struct CallerExecutorIdentityV1 {
 impl CallerExecutorIdentityV1 {
     pub(crate) fn validate(&self) -> Result<(), CallerDeliveryError> {
         require_time(self.key_epoch)?;
-        if self.public_key.is_weak_ed25519() {
-            return Err(CallerDeliveryError::Shape);
-        }
         Ok(())
     }
 }
@@ -80,7 +86,7 @@ pub struct CallerCommittedDispatchV1 {
 #[serde(deny_unknown_fields)]
 pub struct CallerDispatchAuthorizationBodyV1 {
     pub schema: String,
-    pub kernel_public_key: PublicKey,
+    pub signer: KeyId,
     pub executor: CallerExecutorIdentityV1,
     pub invocation: CallerInvocationBindingV1,
     pub committed: CallerCommittedDispatchV1,
@@ -125,27 +131,50 @@ impl VerifiedCallerDispatchAuthorization<'_> {
     }
 }
 
+// The operation owner supplies its original selection. Snapshot construction
+// resolves only the selected Dispatch slot, excluding verify-only history.
+fn selected_dispatch(
+    snapshot: &KernelAuthoritySnapshot,
+    signer: KeyId,
+) -> Result<&PublicKey, CallerDeliveryError> {
+    ensure_schema_role(
+        CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
+        AuthorityRole::Dispatch,
+    )
+    .map_err(|_| CallerDeliveryError::Binding)?;
+    let key = snapshot.dispatch_key();
+    if snapshot.authorities().dispatch().role() != AuthorityRole::Dispatch
+        || snapshot.authorities().key_id(AuthorityRole::Dispatch) != Some(signer)
+        || snapshot.dispatch_id() != signer
+        || key.id() != signer
+    {
+        return Err(CallerDeliveryError::Binding);
+    }
+    Ok(key)
+}
+
 impl SignedCallerDispatchAuthorizationV1 {
     /// Trusted authorizer primitive. The caller must already own the actual
     /// committed kernel context; signing arbitrary DTOs does not establish it.
     /// This method alone does not qualify a kernel start route.
     pub fn sign(
         body: CallerDispatchAuthorizationBodyV1,
-        key: &Keypair,
+        snapshot: &KernelAuthoritySnapshot,
     ) -> Result<Self, CallerDeliveryError> {
-        if body.kernel_public_key != key.public_key() {
+        let selected = selected_dispatch(snapshot, body.signer)?;
+        validate_authorization(&body)?;
+        let outcome = sign_wrapped_bytes(
+            snapshot.authorities().dispatch(),
+            CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
+            &bounded_body(&body, MAX_AUTHORIZATION_BYTES)?,
+        )
+        .map_err(|_| CallerDeliveryError::Signature)?;
+        if &outcome.public_key != selected {
             return Err(CallerDeliveryError::Binding);
         }
-        validate_authorization(&body)?;
-        let signature = key
-            .sign_wrapped(
-                CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
-                &bounded_body(&body, MAX_AUTHORIZATION_BYTES)?,
-            )
-            .map_err(|_| CallerDeliveryError::Signature)?;
         let signed = Self {
             authorization: body,
-            signature,
+            signature: outcome.signature,
         };
         signed.canonical_bytes()?;
         Ok(signed)
@@ -166,40 +195,57 @@ impl SignedCallerDispatchAuthorizationV1 {
     /// current-expiry check and grants no authority for a new execution.
     pub fn verify_historical(
         &self,
-        trusted_kernel: &PublicKey,
+        snapshot: &KernelAuthoritySnapshot,
         expected_executor: &CallerExecutorIdentityV1,
         expected_invocation: &CallerInvocationBindingV1,
     ) -> Result<AdmissionDigest, CallerDeliveryError> {
-        let bytes = self.canonical_bytes()?;
-        if &self.authorization.kernel_public_key != trusted_kernel
+        let selected = selected_dispatch(snapshot, self.authorization.signer)?;
+        self.verify_original_dispatch(selected, expected_executor, expected_invocation)
+    }
+
+    // Only a selected snapshot or an independently authenticated original
+    // operation may supply this key. This path never issues a claim.
+    fn verify_original_dispatch(
+        &self,
+        selected: &PublicKey,
+        expected_executor: &CallerExecutorIdentityV1,
+        expected_invocation: &CallerInvocationBindingV1,
+    ) -> Result<AdmissionDigest, CallerDeliveryError> {
+        self.canonical_bytes()?;
+        ensure_schema_role(
+            CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
+            AuthorityRole::Dispatch,
+        )
+        .map_err(|_| CallerDeliveryError::Binding)?;
+        if selected.id() != self.authorization.signer
             || &self.authorization.executor != expected_executor
             || &self.authorization.invocation != expected_invocation
         {
             return Err(CallerDeliveryError::Binding);
         }
-        if verify_wrapped_bytes(
-            trusted_kernel,
+        let body = bounded_body(&self.authorization, MAX_AUTHORIZATION_BYTES)?;
+        verify_wrapped_bytes(
+            selected,
             CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
-            &bounded_body(&self.authorization, MAX_AUTHORIZATION_BYTES)?,
+            &body,
             &self.signature,
         )
-        .is_err()
-        {
-            return Err(CallerDeliveryError::Signature);
-        }
-        AdmissionDigest::try_new("caller_authorization_digest", sha256_hex(&bytes))
+        .map_err(|_| CallerDeliveryError::Signature)?;
+        let input = [CALLER_AUTHORIZATION_DIGEST_DOMAIN, body.as_bytes()].concat();
+        AdmissionDigest::try_new("caller_authorization_digest", sha256_hex(&input))
             .map_err(|_| CallerDeliveryError::Shape)
     }
 
+    /// The host must establish that the original operation's Dispatch selection
+    /// is still active before supplying this snapshot for a new claim.
     pub fn verify_for_claim(
         &self,
-        trusted_kernel: &PublicKey,
+        snapshot: &KernelAuthoritySnapshot,
         expected_executor: &CallerExecutorIdentityV1,
         expected_invocation: &CallerInvocationBindingV1,
         now_unix_ms: u64,
     ) -> Result<VerifiedCallerDispatchAuthorization<'_>, CallerDeliveryError> {
-        let digest =
-            self.verify_historical(trusted_kernel, expected_executor, expected_invocation)?;
+        let digest = self.verify_historical(snapshot, expected_executor, expected_invocation)?;
         let verified = VerifiedCallerDispatchAuthorization {
             signed: self,
             digest,
@@ -243,21 +289,29 @@ impl SignedCallerDeliveryReportV1 {
     /// before publishing it. Signing alone is not evidence of a durable claim.
     pub fn sign(
         body: CallerDeliveryReportBodyV1,
-        key: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<Self, CallerDeliveryError> {
-        if body.executor.public_key != key.public_key() {
+        if signer.role() != AuthorityRole::Subject
+            || signer
+                .public_key()
+                .map_err(|_| CallerDeliveryError::Signature)?
+                != body.executor.public_key
+        {
             return Err(CallerDeliveryError::Binding);
         }
         validate_report(&body)?;
-        let signature = key
-            .sign_wrapped(
-                CALLER_DELIVERY_REPORT_SCHEMA,
-                &bounded_body(&body, MAX_REPORT_BYTES)?,
-            )
-            .map_err(|_| CallerDeliveryError::Signature)?;
+        let outcome = sign_wrapped_bytes(
+            signer,
+            CALLER_DELIVERY_REPORT_SCHEMA,
+            &bounded_body(&body, MAX_REPORT_BYTES)?,
+        )
+        .map_err(|_| CallerDeliveryError::Signature)?;
+        if outcome.public_key != body.executor.public_key {
+            return Err(CallerDeliveryError::Binding);
+        }
         let signed = Self {
             report: body,
-            signature,
+            signature: outcome.signature,
         };
         signed.canonical_bytes()?;
         Ok(signed)
@@ -279,16 +333,55 @@ impl SignedCallerDeliveryReportV1 {
     pub fn verify(
         &self,
         authorization: &SignedCallerDispatchAuthorizationV1,
-        trusted_kernel: &PublicKey,
+        snapshot: &KernelAuthoritySnapshot,
         expected_executor: &CallerExecutorIdentityV1,
         expected_invocation: &CallerInvocationBindingV1,
     ) -> Result<(), CallerDeliveryError> {
         self.canonical_bytes()?;
-        let digest = authorization.verify_historical(
-            trusted_kernel,
+        let digest =
+            authorization.verify_historical(snapshot, expected_executor, expected_invocation)?;
+        self.verify_report_binding(authorization, expected_executor, digest)
+    }
+
+    // Retained evidence carries no authority to start another invocation.
+    // Verify all fields common to the operation before checking either signature.
+    fn verify_retained(
+        &self,
+        authorization: &SignedCallerDispatchAuthorizationV1,
+        authority: &OriginalAdmissionAuthority,
+        binding: &AdmissionOperationBindingV1,
+        expected_executor: &CallerExecutorIdentityV1,
+        expected_invocation: &CallerInvocationBindingV1,
+    ) -> Result<(), CallerDeliveryError> {
+        authority
+            .require_binding(binding, AdmissionAuthorityUse::Historical)
+            .map_err(|_| CallerDeliveryError::Binding)?;
+        let dispatch = authority.dispatch_key();
+        if dispatch.id() == authority.receipt_key().id()
+            || dispatch.as_bytes() == authority.receipt_key().as_bytes()
+            || &expected_invocation.operation_id != binding.operation_id()
+            || &expected_invocation.request_id != binding.request_id()
+            || &expected_invocation.request_binding_hash != binding.request_binding_hash()
+            || &expected_invocation.capability_id != binding.capability_id()
+            || &expected_invocation.parameters_digest != binding.action_parameter_hash()
+        {
+            return Err(CallerDeliveryError::Binding);
+        }
+        self.canonical_bytes()?;
+        let digest = authorization.verify_original_dispatch(
+            dispatch,
             expected_executor,
             expected_invocation,
         )?;
+        self.verify_report_binding(authorization, expected_executor, digest)
+    }
+
+    fn verify_report_binding(
+        &self,
+        authorization: &SignedCallerDispatchAuthorizationV1,
+        expected_executor: &CallerExecutorIdentityV1,
+        digest: AdmissionDigest,
+    ) -> Result<(), CallerDeliveryError> {
         if self.report.authorization_digest != digest
             || &self.report.executor != expected_executor
             || self.report.execution_started_at_unix_ms
@@ -298,6 +391,8 @@ impl SignedCallerDeliveryReportV1 {
         {
             return Err(CallerDeliveryError::Binding);
         }
+        ensure_schema_role(CALLER_DELIVERY_REPORT_SCHEMA, AuthorityRole::Subject)
+            .map_err(|_| CallerDeliveryError::Binding)?;
         if verify_wrapped_bytes(
             &expected_executor.public_key,
             CALLER_DELIVERY_REPORT_SCHEMA,
@@ -332,8 +427,6 @@ fn validate_authorization(
     require_time(body.executor.key_epoch)?;
     if body.schema != CALLER_DISPATCH_AUTHORIZATION_SCHEMA
         || body.not_before_unix_ms >= body.expires_at_unix_ms
-        || body.kernel_public_key.is_weak_ed25519()
-        || body.executor.public_key.is_weak_ed25519()
     {
         return Err(CallerDeliveryError::Shape);
     }
@@ -372,7 +465,6 @@ fn validate_report(body: &CallerDeliveryReportBodyV1) -> Result<(), CallerDelive
     require_time(body.executor.key_epoch)?;
     if body.schema != CALLER_DELIVERY_REPORT_SCHEMA
         || body.completed_at_unix_ms < body.execution_started_at_unix_ms
-        || body.executor.public_key.is_weak_ed25519()
         || body.realized_cost.as_ref().is_some_and(|cost| {
             cost.units > MAX_SAFE_INTEGER || cost.currency.is_empty() || cost.currency.len() > 64
         })

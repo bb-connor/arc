@@ -1,8 +1,9 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::Arc;
 
-use chio_core_types::Keypair;
+use chio_core_types::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_secret_broker::daemon_runtime::BrokerDaemonMigrationConfig;
 use chio_secret_broker::migration::production_broker_migration_posture_digest;
 use chio_security_types::ports::{Digest32, RecordId};
@@ -30,13 +31,15 @@ pub fn enforced_broker_migration(
 ) -> BrokerDaemonMigrationConfig {
     let directory = fs::canonicalize(directory).test_expect("canonical migration directory");
     let state_database_path = directory.join("enterprise-migration.sqlite3");
-    let signer = Keypair::from_seed(&[159; 32]);
-    let store = SqliteEnterpriseMigrationStateStore::open(
-        &state_database_path,
-        SqliteEnterpriseMigrationOpenPolicy::new(vec![signer.public_key()], Vec::new())
-            .test_expect("migration open policy"),
-    )
-    .test_expect("open migration ledger");
+    let key = Keypair::from_seed(&[159; 32]);
+    let pin = key.public_key();
+    let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::OperatorConfig, pin.clone())])
+        .test_expect("enroll broker migration operator");
+    let signer = RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(key));
+    let policy = SqliteEnterpriseMigrationOpenPolicy::new(vec![pin.clone()], Vec::new(), &enrolled)
+        .test_expect("migration open policy");
+    let store = SqliteEnterpriseMigrationStateStore::open(&state_database_path, policy.clone())
+        .test_expect("open migration ledger");
     let deployment_id = RecordId::new(deployment_id).test_expect("migration deployment identifier");
     let credential_provider =
         RecordId::new(credential_provider).test_expect("migration provider identifier");
@@ -63,10 +66,10 @@ pub fn enforced_broker_migration(
             Digest32::new([seed.saturating_add(1); 32]),
             Digest32::new([seed.saturating_add(2); 32]),
             1,
-            signer.public_key().to_hex(),
+            pin.to_text(),
         )
         .test_expect("migration registration");
-        let registration = sign_enterprise_migration_transition(registration, &signer)
+        let registration = sign_enterprise_migration_transition(registration, &signer, &policy)
             .test_expect("sign migration registration");
         let _ = store
             .register(&registration)
@@ -85,7 +88,7 @@ pub fn enforced_broker_migration(
         state_database_path,
         deployment_id,
         credential_provider,
-        trusted_transition_signers: vec![signer.public_key()],
+        trusted_transition_signers: vec![pin],
         heads,
     }
 }

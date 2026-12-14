@@ -49,12 +49,25 @@ fn changed_runtime_selection_is_not_an_exact_retry(authority: &str, generation: 
     )
     .expect("matching grants");
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let original = kernel
-        .begin_durable_tool_admission(&request, &matching, now)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now,
+        )
         .expect("original admission")
         .expect("durable operation");
     select(&mut kernel, authority, generation);
-    let retry = kernel.begin_durable_tool_admission(&request, &matching, now);
+    let retry = kernel.begin_durable_tool_admission(
+        &snapshot,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+        &request,
+        &matching,
+        now,
+    );
     assert!(
         retry.is_err(),
         "changed runtime selection reused the original operation"
@@ -127,8 +140,15 @@ fn prepared_credentials_cannot_rebind_the_original_authority_profile() {
     )
     .expect("matching");
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let admission = kernel
-        .begin_durable_tool_admission(&request, &matching, now)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now,
+        )
         .expect("begin")
         .expect("durable");
     let original = store
@@ -162,8 +182,13 @@ fn immutable_request_commits_to_every_original_profile_selection(
     use crate::admission_operation::{
         immutable_tool_request_hash, AdmissionAuthorityProfileV1, RetainedToolAdmissionRequestV1,
     };
-    let (kernel, request, _, _) = durable_admission_fixture("profile-hash-contract");
-    let signer = kernel.freeze_receipt_signing_identity()?;
+    let ((_kernel, request, _, _), origin) = durable_approval_fixture(
+        "profile-hash-contract",
+        vec![make_grant("durable-server", "mutate")],
+    );
+    let signer = origin
+        .authorities
+        .freeze(chio_core_types::crypto::AuthorityRole::Receipt)?;
     let matching = resolve_required_matching_grants(
         &request.capability,
         &request.tool_name,
@@ -275,7 +300,13 @@ fn retained_current_profile_rejects_downgrades_duplicates_and_aliases(
     use crate::admission_operation::{
         AdmissionAuthorityProfileV1, AdmissionOperationStoreError, RetainedToolAdmissionRequestV1,
     };
-    let (kernel, mut request, _, _) = durable_admission_fixture("retained-current-contract");
+    let ((_kernel, mut request, _, _), origin) = durable_approval_fixture(
+        "retained-current-contract",
+        vec![make_grant("durable-server", "mutate")],
+    );
+    let signer = origin
+        .authorities
+        .freeze(chio_core_types::crypto::AuthorityRole::Receipt)?;
     request.arguments = serde_json::json!({"private_sentinel": {"count": 1}});
     let matching = resolve_required_matching_grants(
         &request.capability,
@@ -290,7 +321,7 @@ fn retained_current_profile_rejects_downgrades_duplicates_and_aliases(
         &[],
         None,
         &AdmissionAuthorityProfileV1::unconfigured_for_test()?,
-        &kernel.freeze_receipt_signing_identity()?,
+        &signer,
         None,
     )?;
     let bytes = retained.canonical_bytes();

@@ -1,15 +1,18 @@
 //! Strict verification of a treaty-bound bilateral DSSE envelope.
 
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_core_types::crypto::{
+    canonical_json_bytes, sha256_hex, AuthorityRole, Keypair, RoleSigner,
+};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
 use chio_core_types::receipt::kinds::TrustLevel;
 use chio_federation::bilateral_dsse::{
     sign_chio_bilateral_dsse_envelope, verify_chio_bilateral_dsse_envelope,
     BilateralPredicateExtensions, CapabilityLeaseRef, GovernanceReceiptRef, HashRecord,
-    PolicyEvaluationSummary, PolicyVerdict, TreatyBindingRef,
+    PolicyEvaluationSummary, PolicyVerdict, ToolHostSigningKeys, TreatyBindingRef,
 };
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use std::sync::Arc;
 
 fn receipt_metadata() -> serde_json::Value {
     let package: serde_json::Value = match serde_json::from_str(include_str!(
@@ -58,10 +61,11 @@ fn signed_receipt(keypair: &Keypair) -> ChioReceipt {
         metadata: Some(receipt_metadata()),
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
-    match ChioReceipt::sign(body, keypair) {
+    let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone()));
+    match ChioReceipt::sign(body, &signer) {
         Ok(receipt) => receipt,
         Err(error) => panic!("failed to sign bilateral benchmark receipt: {error}"),
     }
@@ -131,11 +135,15 @@ fn extensions(receipt: &ChioReceipt) -> BilateralPredicateExtensions {
 pub fn bench(c: &mut Criterion) {
     let buyer_key = Keypair::from_seed(&[11_u8; 32]);
     let vendor_key = Keypair::from_seed(&[12_u8; 32]);
-    let receipt = signed_receipt(&vendor_key);
+    let receipt_key = Keypair::from_seed(&[13_u8; 32]);
+    let receipt = signed_receipt(&receipt_key);
     let envelope = match sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &buyer_key,
-        &vendor_key,
+        &RoleSigner::new(AuthorityRole::ExemptDsse, Arc::new(buyer_key.clone())),
+        ToolHostSigningKeys {
+            dsse: &RoleSigner::new(AuthorityRole::ExemptDsse, Arc::new(vendor_key.clone())),
+            receipt: &receipt_key.public_key(),
+        },
         "did:chio:buyer-kernel",
         "did:chio:vendor-a",
         "read_refund_case",

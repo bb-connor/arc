@@ -4,12 +4,15 @@
 //! token byte identity, reservation state) belongs to the surfaces that
 //! consume these types and is covered there.
 
+#[path = "support/reference.rs"]
+mod refs;
+mod support;
 use std::error::Error;
 use std::path::PathBuf;
 
+use crate::support::Subject;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::Keypair;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_core_types::{canonical_json_bytes, canonical_json_string};
 use chio_finding::{
@@ -27,8 +30,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 const HEX64: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const HEX64_ALT: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 
-fn keypair(seed: u8) -> Keypair {
-    Keypair::from_seed(&[seed; 32])
+fn keypair(seed: u8) -> Subject {
+    Subject::new(seed)
 }
 
 fn schema_path(family: &str) -> PathBuf {
@@ -92,23 +95,20 @@ fn purchase_context() -> Result<FindingPurchaseContext, Box<dyn Error>> {
     })
 }
 
-fn purchase_record_body(buyer: &Keypair, payer: &Keypair) -> FindingPurchaseRecord {
-    let accepted_bid_envelope_sha256 = HEX64.to_string();
+fn purchase_record_body(buyer: &Subject, payer: &Subject) -> FindingPurchaseRecord {
+    let accepted_bid_ref = crate::refs::reference(HEX64);
     let authoritative_payment_operation_id = "payment-operation-42".to_string();
     FindingPurchaseRecord {
         schema: FINDING_PURCHASE_RECORD_SCHEMA_V1.to_string(),
-        purchase_key: derive_purchase_key(
-            &accepted_bid_envelope_sha256,
-            &authoritative_payment_operation_id,
-        ),
+        purchase_key: derive_purchase_key(&accepted_bid_ref, &authoritative_payment_operation_id),
         purchase_intent_id: "purchase-intent-42".to_string(),
         authoritative_payment_operation_id,
-        buyer: buyer.public_key(),
-        payer: payer.public_key(),
+        buyer: buyer.id(),
+        payer: payer.id(),
         finding_id: HEX64.to_string(),
         listing_id: "finding-listing-01".to_string(),
-        accepted_bid_envelope_sha256,
-        venue_admission_envelope_sha256: HEX64_ALT.to_string(),
+        accepted_bid_ref,
+        venue_admission_ref: crate::refs::reference(HEX64_ALT),
         accepted_price: MonetaryAmount {
             units: 450,
             currency: "USD".to_string(),
@@ -117,7 +117,7 @@ fn purchase_record_body(buyer: &Keypair, payer: &Keypair) -> FindingPurchaseReco
             units: 450,
             currency: "USD".to_string(),
         },
-        seller_backing_envelope_sha256: HEX64.to_string(),
+        seller_backing_ref: crate::refs::reference(HEX64),
         encumbrance_id: "encumbrance-42".to_string(),
         delivery_receipt_id: "delivery-receipt-42".to_string(),
         payment_reference: "rail:venue-ledger:payment-42".to_string(),
@@ -126,16 +126,16 @@ fn purchase_record_body(buyer: &Keypair, payer: &Keypair) -> FindingPurchaseReco
     }
 }
 
-fn failed_delivery_body(buyer: &Keypair) -> Result<FindingFailedDelivery, FindingError> {
+fn failed_delivery_body(buyer: &Subject) -> Result<FindingFailedDelivery, FindingError> {
     let mut failed_delivery = FindingFailedDelivery {
         schema: FINDING_FAILED_DELIVERY_SCHEMA_V1.to_string(),
         failed_delivery_id: String::new(),
-        buyer: buyer.public_key(),
+        buyer: buyer.id(),
         finding_id: HEX64.to_string(),
         listing_id: "finding-listing-01".to_string(),
-        accepted_bid_envelope_sha256: HEX64.to_string(),
-        venue_admission_envelope_sha256: HEX64_ALT.to_string(),
-        seller_backing_envelope_sha256: HEX64.to_string(),
+        accepted_bid_ref: crate::refs::reference(HEX64),
+        venue_admission_ref: crate::refs::reference(HEX64_ALT),
+        seller_backing_ref: crate::refs::reference(HEX64),
         reservation_id: "reservation-42".to_string(),
         purchase_intent_id: "purchase-intent-42".to_string(),
         authoritative_payment_operation_id: "payment-operation-42".to_string(),
@@ -299,19 +299,21 @@ fn purchase_context_conforms_to_its_schema() -> TestResult {
 
 #[test]
 fn purchase_key_derivation_is_stable_and_pair_specific() -> TestResult {
-    let first = derive_purchase_key(HEX64, "payment-operation-42");
-    assert_eq!(first, derive_purchase_key(HEX64, "payment-operation-42"));
+    let first = derive_purchase_key(&crate::refs::reference(HEX64), "payment-operation-42");
+    assert_eq!(
+        first,
+        derive_purchase_key(&crate::refs::reference(HEX64), "payment-operation-42")
+    );
     assert_eq!(first.len(), 64);
-    assert_ne!(first, derive_purchase_key(HEX64, "payment-operation-43"));
     assert_ne!(
         first,
-        derive_purchase_key(HEX64_ALT, "payment-operation-42")
+        derive_purchase_key(&crate::refs::reference(HEX64), "payment-operation-43")
     );
-    // The NUL separator keeps the two members from sliding into each other.
     assert_ne!(
-        derive_purchase_key("ab", "cd"),
-        derive_purchase_key("a", "bcd")
+        first,
+        derive_purchase_key(&crate::refs::reference(HEX64_ALT), "payment-operation-42")
     );
+    assert!(chio_core_types::receipt::lineage::SignedBodyRef::from_hex("ab").is_err());
     Ok(())
 }
 
@@ -323,7 +325,7 @@ fn purchase_record_validates_and_detects_tampering() -> TestResult {
     (record.validate())?;
 
     let mut tampered = purchase_record_body(&buyer, &payer);
-    tampered.accepted_bid_envelope_sha256 = HEX64_ALT.to_string();
+    tampered.accepted_bid_ref = crate::refs::reference(HEX64_ALT);
     assert_eq!(
         tampered.validate(),
         Err(FindingError::ArtifactIdMismatch("purchase_key"))
@@ -418,15 +420,23 @@ fn purchase_record_signs_and_verifies_under_its_pinned_authority() -> TestResult
     let interloper = keypair(9);
 
     let signed = SignedExportEnvelope::sign(purchase_record_body(&buyer, &payer), &authority)?;
-    (verify_signed_purchase_record(&signed, &authority.public_key()))?;
+    (verify_signed_purchase_record(&signed, &authority.id(), &*crate::support::KEYS))?;
+    assert!(matches!(
+        verify_signed_purchase_record(
+            &signed,
+            &authority.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     assert_eq!(
-        verify_signed_purchase_record(&signed, &interloper.public_key()),
+        verify_signed_purchase_record(&signed, &interloper.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("purchase_record"))
     );
 
     let forged = SignedExportEnvelope::sign(purchase_record_body(&buyer, &payer), &interloper)?;
     assert_eq!(
-        verify_signed_purchase_record(&forged, &authority.public_key()),
+        verify_signed_purchase_record(&forged, &authority.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("purchase_record"))
     );
     Ok(())
@@ -510,15 +520,23 @@ fn failed_delivery_signs_and_verifies_under_its_pinned_authority() -> TestResult
     let interloper = keypair(9);
 
     let signed = SignedExportEnvelope::sign(failed_delivery_body(&buyer)?, &authority)?;
-    (verify_signed_failed_delivery(&signed, &authority.public_key()))?;
+    (verify_signed_failed_delivery(&signed, &authority.id(), &*crate::support::KEYS))?;
+    assert!(matches!(
+        verify_signed_failed_delivery(
+            &signed,
+            &authority.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     assert_eq!(
-        verify_signed_failed_delivery(&signed, &interloper.public_key()),
+        verify_signed_failed_delivery(&signed, &interloper.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("failed_delivery"))
     );
 
     let forged = SignedExportEnvelope::sign(failed_delivery_body(&buyer)?, &interloper)?;
     assert_eq!(
-        verify_signed_failed_delivery(&forged, &authority.public_key()),
+        verify_signed_failed_delivery(&forged, &authority.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("failed_delivery"))
     );
     Ok(())
@@ -551,5 +569,31 @@ fn failed_delivery_conforms_to_its_schema() -> TestResult {
     let mut unknown_terminal = value;
     unknown_terminal["body"]["release_terminal"] = json!("refunded");
     assert_family_schema_rejects("failed-delivery", &unknown_terminal, "unknown terminal")?;
+    Ok(())
+}
+
+#[test]
+fn purchase_record_requires_the_configured_subject_not_a_party_or_pool_key() -> TestResult {
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+    let buyer = keypair(21);
+    let payer = keypair(22);
+    let record = purchase_record_body(&buyer, &payer);
+    let authority = keypair(16);
+    for party in [&buyer, &payer] {
+        let signed = SignedExportEnvelope::sign(record.clone(), party)?;
+        assert_eq!(
+            verify_signed_purchase_record(&signed, &authority.id(), &*crate::support::KEYS),
+            Err(FindingError::AuthorityMismatch("purchase_record"))
+        );
+    }
+    let pool = Keypair::from_seed(&[18; 32]);
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::FindingPool, pool.public_key())])?;
+    let signer = RoleSigner::new(AuthorityRole::FindingPool, std::sync::Arc::new(pool));
+    assert!(SignedExportEnvelope::sign(record.clone(), &signer).is_err());
+    let substituted = SignedExportEnvelope::sign(record, &keypair(18))?;
+    assert_eq!(
+        verify_signed_purchase_record(&substituted, &keypair(18).id(), &keys),
+        Err(FindingError::UnresolvedSigner("purchase_record"))
+    );
     Ok(())
 }

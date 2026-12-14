@@ -4,12 +4,21 @@
 //! `chio_kernel::Guard`. The full kernel trait also exposes dispatch
 //! revalidation hooks for guards with mutable state:
 //!
-//! ```ignore
-//! pub trait Guard: Send + Sync {
-//!     fn name(&self) -> &str;
-//!     fn evidence_declaration(&self) -> GuardEvidenceDeclaration;
-//!     fn evaluate(&self, ctx: &GuardContext) -> Result<Verdict, KernelCoreError>;
+//! ```
+//! use chio_kernel_core::{Guard, GuardContext, GuardEvidenceDeclaration, KernelCoreError, Verdict};
+//!
+//! struct Allow;
+//! impl Guard for Allow {
+//!     fn name(&self) -> &str { "allow" }
+//!     fn evidence_declaration(&self) -> GuardEvidenceDeclaration {
+//!         GuardEvidenceDeclaration::SAFE
+//!     }
+//!     fn evaluate(&self, _: &GuardContext<'_>) -> Result<Verdict, KernelCoreError> {
+//!         Ok(Verdict::Allow)
+//!     }
 //! }
+//! let guard: &dyn Guard = &Allow;
+//! assert_eq!(guard.name(), "allow");
 //! ```
 //!
 //! The error type is [`crate::evaluate::KernelCoreError`] instead of

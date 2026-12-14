@@ -93,12 +93,10 @@ async fn invocation_context_binds_capability_and_route_on_value_cost_and_stream_
             stream,
         }));
         let agent = make_keypair();
-        let cap = make_capability(
-            &kernel,
-            &agent,
-            make_scope(vec![make_grant("caller-context", "work")]),
-            300,
-        );
+        let scope = make_scope(vec![make_grant("caller-context", "work")]);
+        set_capability_trust_root_for_scope(&kernel, &scope);
+        let snapshot = kernel.authority_snapshot();
+        let cap = make_capability(&kernel, &agent, scope, 300);
         let request = make_request_with_arguments(
             "context-call",
             &cap,
@@ -108,7 +106,14 @@ async fn invocation_context_binds_capability_and_route_on_value_cost_and_stream_
                 "parent_id": "someone-else", "capability_id": "forged", "subject_key": "forged", "request_id": "forged",
             }),
         );
-        let response = kernel.evaluate_tool_call(&request).await?;
+        assert_eq!(request.agent_id, agent.public_key().id().to_hex());
+        let original = OriginalEvaluationAuthority::for_test_evaluation(
+            &kernel,
+            &snapshot,
+            &request,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+        )?;
+        let response = kernel.evaluate_tool_call(original, &request).await?;
         assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
         let expected_hash = chio_core_types::crypto::sha256_hex(
             &chio_core_types::crypto::canonical_json_bytes(&cap)?,
@@ -121,7 +126,7 @@ async fn invocation_context_binds_capability_and_route_on_value_cost_and_stream_
                 assert_eq!(context.server_id(), "caller-context");
                 assert_eq!(context.tool_name(), "work");
                 assert_eq!(context.capability_id(), cap.id);
-                assert_eq!(context.subject_key(), agent.public_key().to_hex());
+                assert_eq!(context.subject_key(), agent.public_key().id().to_hex());
                 assert_eq!(context.capability_hash(), expected_hash);
                 assert!(!nested);
             }
@@ -182,9 +187,13 @@ fn invocation_context_reaches_nested_flow_dispatch_without_a_wire_capability(
         make_scope(vec![make_grant("caller-context", "work")]),
         300,
     );
-    let session = kernel.open_session(agent.public_key().to_hex(), vec![cap.clone()])?;
+    let session = kernel.open_session(agent.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session)?;
-    let context = make_operation_context(&session, "nested-context", &agent.public_key().to_hex());
+    let context = make_operation_context(
+        &session,
+        "nested-context",
+        &agent.public_key().id().to_hex(),
+    );
     let operation = ToolCallOperation {
         dpop_proof: None,
         capability: cap.clone(),
@@ -212,7 +221,7 @@ fn invocation_context_reaches_nested_flow_dispatch_without_a_wire_capability(
         assert!(*nested);
         assert_eq!(binding.request_id(), "nested-context");
         assert_eq!(binding.capability_id(), cap.id);
-        assert_eq!(binding.subject_key(), agent.public_key().to_hex());
+        assert_eq!(binding.subject_key(), agent.public_key().id().to_hex());
     }
     Ok(())
 }

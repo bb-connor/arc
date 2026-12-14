@@ -52,23 +52,30 @@ async fn defaults_admit_more_than_256_real_pending_nondurable_calls() {
         release: Arc::clone(&release),
         invocations: Arc::clone(&invocations),
     }));
-    let capability = make_capability(
-        &kernel,
-        &make_keypair(),
-        make_scope(vec![make_grant("ordinary-pending-server", "pending")]),
-        300,
-    );
+    let scope = make_scope(vec![make_grant("ordinary-pending-server", "pending")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let capability = make_capability(&kernel, &make_keypair(), scope, 300);
     let kernel = Arc::new(kernel);
     let mut calls = tokio::task::JoinSet::new();
     for index in 0..CALLS {
         let kernel = Arc::clone(&kernel);
+        let snapshot = Arc::clone(&snapshot);
         let request = make_request(
             &format!("ordinary-pending-{index}"),
             &capability,
             "pending",
             "ordinary-pending-server",
         );
-        calls.spawn(async move { kernel.evaluate_tool_call(&request).await });
+        calls.spawn(async move {
+            let original = crate::kernel::OriginalEvaluationAuthority::for_test_evaluation(
+                &kernel,
+                &snapshot,
+                &request,
+                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            )?;
+            kernel.evaluate_tool_call(original, &request).await
+        });
     }
     let admitted = tokio::time::timeout(
         Duration::from_secs(10),
@@ -420,7 +427,7 @@ fn durable_child_after_latch(host_slots: usize, expected_children: u64) {
     }));
     let read_invocations = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(ReadOnlyServer(Arc::clone(&read_invocations))));
-    let agent_id = request.capability.subject.to_hex();
+    let agent_id = request.capability.subject.id().to_hex();
     let session = kernel
         .open_session(agent_id.clone(), vec![request.capability.clone()])
         .expect("parent session");

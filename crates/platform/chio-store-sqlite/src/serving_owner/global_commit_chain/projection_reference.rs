@@ -7,6 +7,7 @@ pub(super) fn projection_reference_digest(
     kind: &str,
     key: &str,
     sequence: u64,
+    authorities: &dyn chio_kernel::admission_operation::OriginalAdmissionAuthorities,
 ) -> Result<String, SqliteServingOwnerError> {
     match kind {
         "recovery" => {
@@ -35,7 +36,7 @@ pub(super) fn projection_reference_digest(
         }
         "security_participant_output" => {
             crate::admission_operation_store::security_participant_output_projection_reference(
-                connection, key, sequence,
+                connection, key, sequence, authorities,
             )
         }
         "security_participant_egress" => {

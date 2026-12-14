@@ -12,7 +12,7 @@
 //! ## Wire envelope
 //!
 //! [`RevocationRootGossip`] wraps a single signed epoch root with the
-//! signer identity, signer-id-pinning, and a millisecond timestamp the
+//! signer key id and a millisecond timestamp the
 //! receiver can use for freshness gating. The on-the-wire schema is
 //! [`REVOCATION_ROOT_GOSSIP_SCHEMA`].
 //!
@@ -32,6 +32,7 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Mutex, PoisonError};
 
+use chio_core_types::crypto::KeyId;
 use chio_revocation_oracle::{EpochRoot, RootSignature, SignedEpochRoot};
 use serde::{Deserialize, Serialize};
 
@@ -41,11 +42,10 @@ pub const REVOCATION_ROOT_GOSSIP_SCHEMA: &str = "chio.federation-revocation-root
 /// A single signed revocation-oracle epoch root, gossiped from one bilateral
 /// peer to another.
 ///
-/// Receivers MUST verify [`Self::signed_root`] against a pinned signer key
-/// before merging the carried [`EpochRoot`] into any local cache. The
-/// `signer_id` field SHOULD agree with [`RootSignature::signer_id`] inside
-/// the contained signature; mismatches MUST be treated fail-closed (drop
-/// the frame, never accept the root).
+/// Receivers MUST validate the envelope and verify [`Self::signed_root`]
+/// against an independently pinned Revocation key before merging the
+/// carried [`EpochRoot`] into any local cache. A matching signer id alone
+/// establishes only that the two fields agree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RevocationRootGossip {
@@ -59,9 +59,9 @@ pub struct RevocationRootGossip {
     /// The signed epoch root produced by the local revocation oracle. Carries
     /// both the [`EpochRoot`] body and the [`RootSignature`].
     pub signed_root: SignedEpochRoot,
-    /// Pinned signer identity for the broadcasting kernel/oracle. MUST match
-    /// the inner [`RootSignature::signer_id`].
-    pub signer_id: String,
+    /// Routing identity of the broadcasting oracle. MUST match
+    /// the inner [`RootSignature::signer`].
+    pub signer_id: KeyId,
     /// Unix milliseconds at which the sender emitted this gossip frame.
     /// Receivers use this for freshness gating and to age-out stalled feeds.
     pub ts_unix_ms: u64,
@@ -71,12 +71,12 @@ impl RevocationRootGossip {
     /// Build a gossip frame from a freshly-signed epoch root.
     ///
     /// The carried [`EpochRoot::epoch`] is mirrored into the top-level
-    /// `epoch` field for cheap routing; the signer-id pin is taken from the
-    /// inner [`RootSignature`] so the two cannot drift.
+    /// `epoch` field for cheap routing. The signer id mirrors the inner
+    /// [`RootSignature`] so the two cannot drift.
     #[must_use]
     pub fn from_signed(signed_root: SignedEpochRoot, ts_unix_ms: u64) -> Self {
         let epoch = signed_root.root.epoch;
-        let signer_id = signed_root.signature.signer_id.clone();
+        let signer_id = signed_root.signature.signer;
         Self {
             schema: REVOCATION_ROOT_GOSSIP_SCHEMA.to_string(),
             epoch,
@@ -103,12 +103,11 @@ impl RevocationRootGossip {
     /// Returns `Err` when:
     /// * the schema tag is not [`REVOCATION_ROOT_GOSSIP_SCHEMA`],
     /// * the top-level `epoch` disagrees with `signed_root.root.epoch`,
-    /// * the top-level `signer_id` disagrees with the embedded signature's
-    ///   `signer_id`.
+    /// * the top-level `signer_id` disagrees with [`RootSignature::signer`].
     ///
-    /// This check is purely structural: it does NOT verify the cryptographic
-    /// signature. Callers MUST still run [`SignedEpochRoot::verify`] against
-    /// a pinned signer before trusting the carried root.
+    /// This check is purely structural. Callers MUST still run
+    /// [`chio_revocation_oracle::verify_epoch_root`] against the pinned
+    /// Revocation key before trusting the carried root.
     pub fn validate_envelope(&self) -> Result<(), RevocationGossipError> {
         if self.schema != REVOCATION_ROOT_GOSSIP_SCHEMA {
             return Err(RevocationGossipError::UnsupportedSchema(
@@ -121,10 +120,10 @@ impl RevocationRootGossip {
                 signed: self.signed_root.root.epoch,
             });
         }
-        if self.signer_id != self.signed_root.signature.signer_id {
+        if self.signer_id != self.signed_root.signature.signer {
             return Err(RevocationGossipError::SignerIdMismatch {
-                envelope: self.signer_id.clone(),
-                signed: self.signed_root.signature.signer_id.clone(),
+                envelope: self.signer_id,
+                signed: self.signed_root.signature.signer,
             });
         }
         Ok(())
@@ -143,7 +142,7 @@ pub enum RevocationGossipError {
     EpochMismatch { envelope: u64, signed: u64 },
 
     #[error("envelope signer_id `{envelope}` disagrees with signed-root signer_id `{signed}`")]
-    SignerIdMismatch { envelope: String, signed: String },
+    SignerIdMismatch { envelope: KeyId, signed: KeyId },
 
     #[error("peer {0} is not subscribed to revocation-root gossip")]
     UnknownPeer(String),
@@ -544,41 +543,52 @@ pub fn respond_to_catchup<H: RevocationCatchupHistory>(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use chio_revocation_oracle::{Ed25519RootSigner, EpochRoot, SignedEpochRoot};
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+    use chio_revocation_oracle::{
+        verify_epoch_root, EpochRootAuthority, RevocationFeedPin, RevocationOracleError,
+    };
+    use std::sync::Arc;
 
-    fn signed_root(signer_id: &str, epoch: u64) -> SignedEpochRoot {
-        let signer =
-            Ed25519RootSigner::from_signing_key(signer_id, "generate").expect("unit test signer");
+    fn feed_key() -> Keypair {
+        Keypair::from_seed(&[31; 32])
+    }
+
+    fn signed_root(epoch: u64) -> SignedEpochRoot {
+        let authority = EpochRootAuthority::new(RoleSigner::new(
+            AuthorityRole::Revocation,
+            Arc::new(feed_key()),
+        ))
+        .expect("enroll Revocation signer");
         let root = EpochRoot {
             epoch,
             root_hash: [0xAB; 32],
             leaf_count: 1,
             issued_at_unix_ms: 1_700_000_000_000,
         };
-        SignedEpochRoot::sign(root, &signer).expect("digest signer never fails")
+        authority.sign(&root).expect("sign epoch root")
     }
 
     #[test]
     fn from_signed_mirrors_epoch_and_signer() {
-        let signed = signed_root("oracle-a", 7);
+        let signed = signed_root(7);
         let gossip = RevocationRootGossip::from_signed(signed.clone(), 1_700_000_000_500);
         assert_eq!(gossip.schema, REVOCATION_ROOT_GOSSIP_SCHEMA);
         assert_eq!(gossip.epoch, 7);
-        assert_eq!(gossip.signer_id, "oracle-a");
+        assert_eq!(gossip.signer_id, feed_key().public_key().id());
         assert_eq!(gossip.signed_root, signed);
         assert_eq!(gossip.ts_unix_ms, 1_700_000_000_500);
     }
 
     #[test]
     fn validate_envelope_accepts_well_formed_frame() {
-        let signed = signed_root("oracle-a", 12);
+        let signed = signed_root(12);
         let gossip = RevocationRootGossip::from_signed(signed, 1_700_000_001_000);
         assert!(gossip.validate_envelope().is_ok());
     }
 
     #[test]
     fn validate_envelope_rejects_bad_schema() {
-        let signed = signed_root("oracle-a", 1);
+        let signed = signed_root(1);
         let mut gossip = RevocationRootGossip::from_signed(signed, 0);
         gossip.schema = "chio.federation-something-else.v9".to_string();
         let err = gossip
@@ -594,7 +604,7 @@ mod tests {
 
     #[test]
     fn validate_envelope_rejects_epoch_mismatch() {
-        let signed = signed_root("oracle-a", 3);
+        let signed = signed_root(3);
         let mut gossip = RevocationRootGossip::from_signed(signed, 0);
         gossip.epoch = 99;
         let err = gossip
@@ -611,24 +621,68 @@ mod tests {
 
     #[test]
     fn validate_envelope_rejects_signer_id_mismatch() {
-        let signed = signed_root("oracle-a", 4);
+        let signed = signed_root(4);
         let mut gossip = RevocationRootGossip::from_signed(signed, 0);
-        gossip.signer_id = "oracle-impostor".to_string();
+        let impostor = Keypair::from_seed(&[32; 32]).public_key().id();
+        gossip.signer_id = impostor;
         let err = gossip
             .validate_envelope()
             .expect_err("signer-id tampering must fail closed");
         match err {
             RevocationGossipError::SignerIdMismatch { envelope, signed } => {
-                assert_eq!(envelope, "oracle-impostor");
-                assert_eq!(signed, "oracle-a");
+                assert_eq!(envelope, impostor);
+                assert_eq!(signed, feed_key().public_key().id());
             }
             other => panic!("unexpected variant: {other:?}"),
         }
     }
 
     #[test]
+    fn envelope_signer_id_requires_a_canonical_key_id() {
+        let gossip = RevocationRootGossip::from_signed(signed_root(9), 0);
+        let key = feed_key().public_key();
+        let value = serde_json::to_value(&gossip).expect("encode frame");
+        let id = key.id().to_hex();
+        for path in ["/signerId", "/signedRoot/signature/signer"] {
+            assert_eq!(
+                value.pointer(path).and_then(serde_json::Value::as_str),
+                Some(id.as_str())
+            );
+            for invalid in ["oracle-a".to_owned(), key.to_text(), "A".repeat(64)] {
+                let mut altered = value.clone();
+                *altered.pointer_mut(path).expect("signer id") = serde_json::Value::String(invalid);
+                assert!(serde_json::from_value::<RevocationRootGossip>(altered).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn structural_agreement_does_not_authorize_the_signer_or_root() {
+        let key = feed_key().public_key();
+        let pin = RevocationFeedPin::new(key.clone());
+        let wrong_role = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, key)])
+            .expect("enroll matching key for a different role");
+        let mut gossip = RevocationRootGossip::from_signed(signed_root(9), 0);
+        gossip.validate_envelope().expect("matching envelope");
+        let verified = verify_epoch_root(&gossip.signed_root, &pin).expect("enrolled feed");
+        assert_eq!(verified.signer(), gossip.signer_id);
+        assert_eq!(
+            verify_epoch_root(&gossip.signed_root, &wrong_role),
+            Err(RevocationOracleError::UnknownSigner)
+        );
+        gossip.signed_root.root.root_hash = [0xCD; 32];
+        gossip
+            .validate_envelope()
+            .expect("structural fields still agree");
+        assert_eq!(
+            verify_epoch_root(&gossip.signed_root, &pin),
+            Err(RevocationOracleError::SignatureVerificationFailed)
+        );
+    }
+
+    #[test]
     fn round_trip_serde_preserves_fields() {
-        let signed = signed_root("oracle-a", 11);
+        let signed = signed_root(11);
         let gossip = RevocationRootGossip::from_signed(signed, 1_700_000_002_000);
         let encoded = serde_json::to_vec(&gossip).expect("serialize");
         let decoded: RevocationRootGossip = serde_json::from_slice(&encoded).expect("deserialize");
@@ -643,7 +697,7 @@ mod tests {
         // envelope level. We round-trip a real gossip frame, splice an
         // extra top-level field into the JSON object, and confirm that the
         // re-parse fails closed.
-        let signed = signed_root("oracle-a", 5);
+        let signed = signed_root(5);
         let gossip = RevocationRootGossip::from_signed(signed, 1_700_000_003_000);
         let mut value: serde_json::Value = serde_json::to_value(&gossip).expect("serialize gossip");
         let map = value
@@ -693,7 +747,7 @@ mod tests {
         let queue = RevocationGossipPushQueue::new(8).unwrap();
         queue.subscribe("peer-b").unwrap();
         queue.subscribe("peer-c").unwrap();
-        let signed = signed_root("oracle-a", 1);
+        let signed = signed_root(1);
         let delivered = queue.enqueue_signed_root(signed.clone()).unwrap();
         assert_eq!(delivered, 2);
         assert_eq!(queue.pending_for("peer-b").unwrap(), Some(1));
@@ -705,20 +759,12 @@ mod tests {
     fn push_queue_coalesces_lower_epochs() {
         let queue = RevocationGossipPushQueue::new(8).unwrap();
         queue.subscribe("peer-b").unwrap();
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 1))
-            .unwrap();
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 2))
-            .unwrap();
+        queue.enqueue_signed_root(signed_root(1)).unwrap();
+        queue.enqueue_signed_root(signed_root(2)).unwrap();
         // Replace same epoch with newer signed-root.
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 2))
-            .unwrap();
+        queue.enqueue_signed_root(signed_root(2)).unwrap();
         // Strictly higher epoch evicts every prior queued root.
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 3))
-            .unwrap();
+        queue.enqueue_signed_root(signed_root(3)).unwrap();
         assert_eq!(queue.pending_for("peer-b").unwrap(), Some(1));
         let batches = queue.flush_batches_at(1_700_000_010_000).unwrap();
         assert_eq!(batches.len(), 1);
@@ -731,9 +777,7 @@ mod tests {
         let queue = RevocationGossipPushQueue::new(8).unwrap();
         queue.subscribe("peer-b").unwrap();
         queue.subscribe("peer-c").unwrap();
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 5))
-            .unwrap();
+        queue.enqueue_signed_root(signed_root(5)).unwrap();
         // Drain peer-b explicitly by removing it before flush; peer-c keeps
         // its entry. Only peer-c should produce a batch.
         let _ = queue.unsubscribe("peer-b").unwrap();
@@ -755,17 +799,11 @@ mod tests {
         // the newer enqueue must evict via the capacity bound).
         let queue = RevocationGossipPushQueue::new(1).unwrap();
         queue.subscribe("peer-b").unwrap();
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 5))
-            .unwrap();
+        queue.enqueue_signed_root(signed_root(5)).unwrap();
         // Lower epoch: coalesce drops it (epoch 5 already in queue).
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 4))
-            .unwrap();
+        queue.enqueue_signed_root(signed_root(4)).unwrap();
         // Same epoch with refreshed signature replaces.
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 5))
-            .unwrap();
+        queue.enqueue_signed_root(signed_root(5)).unwrap();
         assert_eq!(queue.pending_for("peer-b").unwrap(), Some(1));
         let batches = queue.flush_batches_at(0).unwrap();
         assert_eq!(batches[0].frames[0].epoch, 5);
@@ -775,18 +813,8 @@ mod tests {
     fn push_queue_drops_stale_epochs_per_peer() {
         let queue = RevocationGossipPushQueue::new(8).unwrap();
         queue.subscribe("peer-b").unwrap();
-        assert_eq!(
-            queue
-                .enqueue_signed_root(signed_root("oracle-a", 8))
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            queue
-                .enqueue_signed_root(signed_root("oracle-a", 7))
-                .unwrap(),
-            0
-        );
+        assert_eq!(queue.enqueue_signed_root(signed_root(8)).unwrap(), 1);
+        assert_eq!(queue.enqueue_signed_root(signed_root(7)).unwrap(), 0);
         assert_eq!(queue.pending_for("peer-b").unwrap(), Some(1));
         let batches = queue.flush_batches_at(0).unwrap();
         assert_eq!(batches.len(), 1);
@@ -798,9 +826,7 @@ mod tests {
     fn push_queue_flush_stamps_now_into_envelope() {
         let queue = RevocationGossipPushQueue::new(8).unwrap();
         queue.subscribe("peer-b").unwrap();
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 9))
-            .unwrap();
+        queue.enqueue_signed_root(signed_root(9)).unwrap();
         let batches = queue.flush_batches_at(1_700_000_020_000).unwrap();
         let frame = &batches[0].frames[0];
         assert_eq!(frame.ts_unix_ms, 1_700_000_020_000);
@@ -813,9 +839,7 @@ mod tests {
     fn batch_envelope_rejects_bad_inner_frame() {
         let queue = RevocationGossipPushQueue::new(8).unwrap();
         queue.subscribe("peer-b").unwrap();
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 1))
-            .unwrap();
+        queue.enqueue_signed_root(signed_root(1)).unwrap();
         let mut batches = queue.flush_batches_at(0).unwrap();
         // Tamper with the inner frame's epoch hint to simulate a corrupted
         // batch on the wire; validate_envelope must surface the inner error.
@@ -836,9 +860,7 @@ mod tests {
     fn batch_envelope_rejects_bad_schema() {
         let queue = RevocationGossipPushQueue::new(8).unwrap();
         queue.subscribe("peer-b").unwrap();
-        queue
-            .enqueue_signed_root(signed_root("oracle-a", 1))
-            .unwrap();
+        queue.enqueue_signed_root(signed_root(1)).unwrap();
         let mut batches = queue.flush_batches_at(0).unwrap();
         batches[0].schema = "chio.federation-bogus.v1".to_string();
         let err = batches[0]
@@ -858,10 +880,10 @@ mod tests {
     }
 
     impl InMemoryHistory {
-        fn from_range(signer_id: &str, range: std::ops::RangeInclusive<u64>) -> Self {
+        fn from_range(range: std::ops::RangeInclusive<u64>) -> Self {
             let mut roots = std::collections::HashMap::new();
             for epoch in range {
-                roots.insert(epoch, signed_root(signer_id, epoch));
+                roots.insert(epoch, signed_root(epoch));
             }
             Self { roots }
         }
@@ -918,7 +940,7 @@ mod tests {
 
     #[test]
     fn catchup_responder_emits_full_range_in_order() {
-        let history = InMemoryHistory::from_range("oracle-a", 5..=8);
+        let history = InMemoryHistory::from_range(5..=8);
         let req = RevocationCatchupRequest::new("peer-a", 5, 8, 0).unwrap();
         let resp = respond_to_catchup(&req, "oracle-a-host", &history, 1_700_000_030_000).unwrap();
         assert_eq!(resp.frames.len(), 4);
@@ -932,7 +954,7 @@ mod tests {
     #[test]
     fn catchup_responder_skips_pre_history_then_serves_suffix() {
         // Responder retained 7..=10 only; requester asks for 4..=10.
-        let history = InMemoryHistory::from_range("oracle-a", 7..=10);
+        let history = InMemoryHistory::from_range(7..=10);
         let req = RevocationCatchupRequest::new("peer-a", 4, 10, 0).unwrap();
         let resp = respond_to_catchup(&req, "oracle-a-host", &history, 0).unwrap();
         let epochs: Vec<u64> = resp.frames.iter().map(|f| f.epoch).collect();
@@ -943,7 +965,7 @@ mod tests {
     fn catchup_responder_stops_at_internal_gap() {
         // Responder has 5,6,7,9,10 but requester asks 5..=10. The walk must
         // stop at the gap so the response stays strictly monotone.
-        let mut history = InMemoryHistory::from_range("oracle-a", 5..=10);
+        let mut history = InMemoryHistory::from_range(5..=10);
         history.roots.remove(&8);
         let req = RevocationCatchupRequest::new("peer-a", 5, 10, 0).unwrap();
         let resp = respond_to_catchup(&req, "oracle-a-host", &history, 0).unwrap();
@@ -954,7 +976,7 @@ mod tests {
 
     #[test]
     fn catchup_responder_emits_empty_response_when_history_missing() {
-        let history = InMemoryHistory::from_range("oracle-a", 100..=110);
+        let history = InMemoryHistory::from_range(100..=110);
         let req = RevocationCatchupRequest::new("peer-a", 5, 8, 0).unwrap();
         let resp = respond_to_catchup(&req, "oracle-a-host", &history, 0).unwrap();
         assert!(resp.frames.is_empty());
@@ -963,11 +985,11 @@ mod tests {
 
     #[test]
     fn catchup_response_validate_detects_internal_gap() {
-        let history = InMemoryHistory::from_range("oracle-a", 1..=3);
+        let history = InMemoryHistory::from_range(1..=3);
         let req = RevocationCatchupRequest::new("peer-a", 1, 3, 0).unwrap();
         let mut resp = respond_to_catchup(&req, "oracle-a-host", &history, 0).unwrap();
         // Splice an out-of-order frame to simulate corrupted-on-the-wire.
-        resp.frames[1] = RevocationRootGossip::from_signed(signed_root("oracle-a", 99), 0);
+        resp.frames[1] = RevocationRootGossip::from_signed(signed_root(99), 0);
         let err = resp
             .validate_response()
             .expect_err("monotone violation must fail closed");
@@ -982,7 +1004,7 @@ mod tests {
 
     #[test]
     fn catchup_response_validate_rejects_bad_schema() {
-        let history = InMemoryHistory::from_range("oracle-a", 1..=2);
+        let history = InMemoryHistory::from_range(1..=2);
         let req = RevocationCatchupRequest::new("peer-a", 1, 2, 0).unwrap();
         let mut resp = respond_to_catchup(&req, "oracle-a-host", &history, 0).unwrap();
         resp.schema = "chio.federation-bogus.v1".to_string();
@@ -997,7 +1019,7 @@ mod tests {
 
     #[test]
     fn catchup_responder_propagates_request_validation_failure() {
-        let history = InMemoryHistory::from_range("oracle-a", 1..=2);
+        let history = InMemoryHistory::from_range(1..=2);
         let bogus = RevocationCatchupRequest {
             schema: REVOCATION_CATCHUP_REQUEST_SCHEMA.to_string(),
             requester_kernel_id: "peer-a".to_string(),

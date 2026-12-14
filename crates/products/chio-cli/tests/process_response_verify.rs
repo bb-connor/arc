@@ -1,9 +1,10 @@
 //! Real signature verification with valid receipts paired with altered wire/context fields.
 
 use std::process::{Command, Output};
+use std::sync::Arc;
 
 use chio_core::{
-    crypto::{canonical_json_bytes, sha256_hex, Keypair},
+    crypto::{canonical_json_bytes, sha256_hex, AuthorityRole, Keypair, PublicKey, RoleSigner},
     receipt::{
         body::{ChioReceipt, ChioReceiptBody},
         decision::{Decision, ToolCallAction},
@@ -15,7 +16,8 @@ type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 struct Fixture {
     directory: tempfile::TempDir,
-    key: Keypair,
+    signer: RoleSigner,
+    pin: PublicKey,
     request: Value,
     context: Value,
     body: ChioReceiptBody,
@@ -24,7 +26,9 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Result<Self> {
-        let key = Keypair::generate();
+        let pair = Keypair::generate();
+        let pin = pair.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(pair));
         let request_id = format!(
             "process:{}",
             sha256_hex(&canonical_json_bytes(&json!([
@@ -60,18 +64,26 @@ impl Fixture {
             })),
             trust_level: Default::default(),
             tenant_id: None,
-            kernel_key: key.public_key(),
-            bbs_projection_version: None,
+            signer: pin.id(),
+            subject: None,
         };
         Ok(Self {
             directory: tempfile::tempdir()?,
-            key,
+            signer,
+            pin,
             body,
             request_id,
             request: json!({"operation_key": "assign-one", "server_id": "resource",
                 "tool_name": "assign", "arguments": {"owner": "λ"}, "known_outcome_only": true}),
             context: json!({"runtime_id": "runtime-one", "process_id": "operator", "capability_id": "operator-cap"}),
         })
+    }
+
+    fn signed_receipt_json(&self) -> Result<String> {
+        let receipt = ChioReceipt::sign(self.body.clone(), &self.signer)?;
+        assert_eq!(receipt.signer, self.pin.id());
+        assert!(receipt.verify_signature(&self.pin)?);
+        Ok(serde_json::to_string(&receipt)?)
     }
 
     fn response(
@@ -84,7 +96,7 @@ impl Fixture {
         Ok(json!({
             "request_id": self.request_id, "verdict": verdict, "output": output,
             "reason": reason, "terminal_state": terminal, "execution_nonce_json": null,
-            "receipt_json": serde_json::to_string(&ChioReceipt::sign(self.body.clone(), &self.key)?)?,
+            "receipt_json": self.signed_receipt_json()?,
         }))
     }
 
@@ -103,7 +115,7 @@ impl Fixture {
             serde_json::to_vec(&self.context)?,
         )?;
         std::fs::write(root.join("response.json"), response)?;
-        std::fs::write(root.join("kernel.pub"), self.key.public_key().to_hex())?;
+        std::fs::write(root.join("kernel.pub"), self.pin.to_text())?;
         Ok(Command::new(env!("CARGO_BIN_EXE_chio"))
             .args(["--json", "receipt", "verify-process-response", "--request"])
             .arg(root.join("request.json"))
@@ -124,6 +136,7 @@ impl Fixture {
             String::from_utf8_lossy(&output.stderr)
         );
         let report: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(report["receipt_verified"], true);
         assert_eq!(report["response_bound"], true);
         assert_eq!(report["unchecked_fields"], json!(["execution_nonce_json"]));
         Ok(())
@@ -293,6 +306,12 @@ fn valid_signature_does_not_authorize_a_substituted_response_or_request() -> Res
         json!({"state": "completed"}),
     )?;
     fixture.accepts(&response)?;
+    let wrong_pin = Keypair::generate().public_key();
+    assert_ne!(wrong_pin.id(), fixture.pin.id());
+    let original_pin = std::mem::replace(&mut fixture.pin, wrong_pin);
+    fixture.rejects(&response)?;
+    fixture.pin = original_pin;
+    fixture.accepts(&response)?;
     for (field, replacement) in [
         (
             "output",
@@ -347,10 +366,7 @@ fn valid_signature_does_not_authorize_a_substituted_response_or_request() -> Res
         fixture.body.metadata = Some(metadata);
         // This substituted receipt has a valid signature from the same pinned key.
         let mut changed = response.clone();
-        changed["receipt_json"] = json!(serde_json::to_string(&ChioReceipt::sign(
-            fixture.body.clone(),
-            &fixture.key
-        )?)?);
+        changed["receipt_json"] = json!(fixture.signed_receipt_json()?);
         fixture.rejects(&changed)?;
     }
     fixture.body.metadata = original;

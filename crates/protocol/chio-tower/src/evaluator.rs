@@ -284,39 +284,37 @@ impl ChioEvaluator {
     /// With no durable sink attached the append is a no-op: an ephemeral or
     /// store-less evaluator keeps its receipts best-effort.
     ///
-    /// Only a receipt that converts into a verifiable core receipt may enter the
-    /// durable audit log; the store rejects anything it cannot re-verify. An
-    /// HTTP receipt that cannot be represented as a verifiable core receipt
-    /// (for example one whose embedded kernel key does not match the durable sink
-    /// keypair, so no well-formed signed receipt can be produced) is skipped
-    /// rather than failing the request closed or writing a record the store could
-    /// never verify. A record that IS verifiable but that the store then fails to
-    /// persist still propagates the error so the caller can fail the request
-    /// closed, matching durable-by-default: a protected effect must not complete
-    /// while a valid audit record is silently dropped.
+    /// With a durable sink, conversion and append must both succeed. A decision
+    /// receipt failure prevents dispatch. A later failure still propagates even
+    /// though the inner service may already have performed its effect.
     pub(crate) fn persist_http_receipt(&self, receipt: &HttpReceipt) -> Result<(), ChioTowerError> {
         let Some(sink) = &self.receipt_sink else {
             return Ok(());
         };
-        let chio_receipt = match receipt.to_chio_receipt_with_keypair(&sink.keypair) {
-            Ok(chio_receipt) => chio_receipt,
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    receipt_id = %receipt.id,
-                    "skipping durable persistence of an HTTP receipt that cannot be converted into a verifiable core receipt"
-                );
-                return Ok(());
-            }
-        };
-        sink.store
-            .append_chio_receipt(&chio_receipt)
-            .map_err(|error| {
-                ChioTowerError::ReceiptPersist(format!(
-                    "failed to append HTTP receipt to durable receipt store: {error}"
-                ))
+        // The receipt has no committed identity on either failure path. Keep
+        // identifiers and arbitrary backend error text out of the response.
+        let chio_receipt = receipt
+            .to_chio_receipt_with_keypair(&sink.keypair)
+            .map_err(|_| {
+                ChioTowerError::ReceiptPersist(
+                    "failed to convert HTTP receipt for durable storage".into(),
+                )
             })?;
-        Ok(())
+        sink.store.append_chio_receipt(&chio_receipt).map_err(|_| {
+            ChioTowerError::ReceiptPersist(
+                "failed to append HTTP receipt to durable receipt store".into(),
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+impl ChioEvaluator {
+    pub(crate) fn replace_receipt_sink_key_for_test(&mut self, keypair: Keypair) {
+        let Some(sink) = &mut self.receipt_sink else {
+            panic!("test requires a durable receipt sink");
+        };
+        sink.keypair = std::sync::Arc::new(keypair);
     }
 }
 
@@ -757,14 +755,9 @@ mod tests {
     }
 
     #[test]
-    fn skips_an_http_receipt_that_cannot_convert_to_a_verifiable_record(
+    fn refuses_an_http_receipt_that_cannot_convert_to_a_verifiable_record(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        // A receipt whose embedded kernel key does not match the durable sink
-        // keypair cannot be re-signed into a well-formed core receipt. It must be
-        // skipped, never appended, and must not fail the request closed: the
-        // durable audit log only ever receives verifiable records, and a record
-        // that cannot be made verifiable is dropped rather than forcing a
-        // fail-closed on every request.
+        // Explicit ephemeral opt-in cannot override a configured durable sink.
         let store = std::sync::Arc::new(CountingReceiptStore::default());
         let sink_store: std::sync::Arc<dyn chio_kernel::ReceiptStore> = store.clone();
         let evaluator = ChioEvaluator::builder(Keypair::generate(), "durable-policy".to_string())
@@ -786,7 +779,12 @@ mod tests {
             &http::HeaderMap::new(),
         )?;
 
-        evaluator.persist_http_receipt(&foreign.receipt)?;
+        let result = evaluator.persist_http_receipt(&foreign.receipt);
+        assert!(matches!(
+            result,
+            Err(ChioTowerError::ReceiptPersist(ref message))
+                if message.contains("convert") && !message.contains(&foreign.receipt.id)
+        ));
         assert_eq!(
             store.append_count(),
             0,

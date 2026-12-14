@@ -157,7 +157,7 @@ pub(super) fn migration_config(
     directory: &Path,
     policy: &KeyLogPolicy,
 ) -> TestResult<serde_json::Value> {
-    let signer = Keypair::from_seed(&[234; 32]);
+    let (pin, enrolled, signer) = crate::migration::test_operator::enroll(234)?;
     let key = EnterpriseMigrationKey {
         deployment_id: RecordId::new("deployment.native.keyring")?,
         scope_kind: EnterpriseMigrationScopeKind::Deployment,
@@ -171,10 +171,9 @@ pub(super) fn migration_config(
     )?;
     let digest = Digest32::new(Sha256::digest(b"native keyring fixture provisioning").into());
     let path = directory.join("migration.sqlite3");
-    let store = SqliteEnterpriseMigrationStateStore::open(
-        &path,
-        SqliteEnterpriseMigrationOpenPolicy::new(vec![signer.public_key()], Vec::new())?,
-    )?;
+    let ledger_policy =
+        SqliteEnterpriseMigrationOpenPolicy::new(vec![pin.clone()], Vec::new(), &enrolled)?;
+    let store = SqliteEnterpriseMigrationStateStore::open(&path, ledger_policy.clone())?;
     let registration = EnterpriseMigrationTransitionBody::enforced(
         key.clone(),
         posture,
@@ -182,18 +181,19 @@ pub(super) fn migration_config(
         digest,
         digest,
         1,
-        signer.public_key().to_hex(),
+        pin.to_text(),
     )?;
     store.register(&sign_enterprise_migration_transition(
         registration,
         &signer,
+        &ledger_policy,
     )?)?;
     let state = store
         .load(&key)?
         .ok_or("key-log migration registration absent")?;
     Ok(serde_json::json!({
         "state_database_path": path, "deployment_id": key.deployment_id,
-        "trusted_transition_signers": [signer.public_key().to_hex()],
+        "trusted_transition_signers": [pin.to_text()],
         "heads": [state.head()],
     }))
 }

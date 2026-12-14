@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::KeyId;
 use chio_core_types::receipt::body::ChioReceipt;
 use serde::{Deserialize, Serialize};
 
@@ -30,8 +30,10 @@ pub struct HostedDomainMutation {
     pub expected_revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_event_sha256: Option<String>,
+    /// A wire claim to compare against the authenticated signer. Verification
+    /// still requires independent enrollment for the artifact's role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artifact_signer_key: Option<PublicKey>,
+    pub artifact_signer: Option<KeyId>,
     /// Authority identity resolved by the edge from the authenticated
     /// principal, never from the wire payload.
     #[serde(skip)]
@@ -135,3 +137,6 @@ pub trait HostedMarketBackend: Send + Sync {
         finding_ids: &[String],
     ) -> Result<BTreeSet<String>, HostedMarketBackendError>;
 }
+
+#[cfg(test)]
+mod tests;

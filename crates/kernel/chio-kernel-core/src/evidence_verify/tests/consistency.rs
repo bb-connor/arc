@@ -13,7 +13,7 @@ fn checkpoint_consistency_proof_verifies_chain_growth() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, core::slice::from_ref(&first.body.kernel_key))
+            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -26,7 +26,7 @@ fn checkpoint_consistency_proof_verifies_chain_growth() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&second, core::slice::from_ref(&second.body.kernel_key))
+            &validate_checkpoint(&second, &trusting([&second.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first, &second]),
@@ -38,7 +38,7 @@ fn checkpoint_consistency_proof_verifies_chain_growth() {
         &first,
         &second,
         &leaves[..2],
-        std::slice::from_ref(&first.body.kernel_key),
+        &trusting([&first.body.kernel_key]),
     )
     .expect("proof");
     assert_eq!(proof.schema, CHECKPOINT_CONSISTENCY_PROOF_SCHEMA);
@@ -54,7 +54,7 @@ fn checkpoint_consistency_proof_verifies_chain_growth() {
             &first,
             &second,
             &proof,
-            std::slice::from_ref(&first.body.kernel_key)
+            &trusting([&first.body.kernel_key])
         )
         .expect("verify proof"),
         "chain-growth proof should verify"
@@ -64,7 +64,7 @@ fn checkpoint_consistency_proof_verifies_chain_growth() {
         &second,
         &third,
         &leaves,
-        std::slice::from_ref(&second.body.kernel_key),
+        &trusting([&second.body.kernel_key]),
     )
     .expect("later");
     assert!(
@@ -77,7 +77,7 @@ fn checkpoint_consistency_proof_verifies_chain_growth() {
             &third,
             &later,
             CheckpointConsistencyAnchor::ChainPrefix(&leaves[..2]),
-            std::slice::from_ref(&second.body.kernel_key),
+            &trusting([&second.body.kernel_key]),
         )
         .expect("verify later"),
         "second chain-growth proof should verify against the verified prefix"
@@ -90,7 +90,7 @@ fn checkpoint_consistency_proof_verifies_chain_growth() {
             CheckpointConsistencyAnchor::VerifiedChainRoot(
                 second.body.chain_root.expect("second chain root")
             ),
-            std::slice::from_ref(&second.body.kernel_key),
+            &trusting([&second.body.kernel_key]),
         )
         .expect("verify later against a pinned root"),
         "a previously verified chain root anchors the same proof"
@@ -133,7 +133,7 @@ fn consistency_proof_rejects_maximum_untrusted_leaf_index_without_panicking() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, core::slice::from_ref(&first.body.kernel_key))
+            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -143,7 +143,7 @@ fn consistency_proof_rejects_maximum_untrusted_leaf_index_without_panicking() {
         &first,
         &second,
         &chain_leaves(&[&first, &second]),
-        std::slice::from_ref(&first.body.kernel_key),
+        &trusting([&first.body.kernel_key]),
     )
     .expect("proof");
     proof.from_leaf_inclusion.leaf_index = usize::MAX;
@@ -153,7 +153,7 @@ fn consistency_proof_rejects_maximum_untrusted_leaf_index_without_panicking() {
             &first,
             &second,
             &proof,
-            std::slice::from_ref(&first.body.kernel_key)
+            &trusting([&first.body.kernel_key])
         )
         .expect("malformed proof is denied"),
         "an overflowing leaf index must fail closed"
@@ -173,7 +173,7 @@ fn transparency_preserves_post_rotation_consistency_proofs() {
         &make_receipt_bytes(3),
         &rotated_key,
         Some(
-            &validate_checkpoint(&first, core::slice::from_ref(&first.body.kernel_key))
+            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -186,7 +186,7 @@ fn transparency_preserves_post_rotation_consistency_proofs() {
         &make_receipt_bytes(3),
         &rotated_key,
         Some(
-            &validate_checkpoint(&second, core::slice::from_ref(&second.body.kernel_key))
+            &validate_checkpoint(&second, &trusting([&second.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first, &second]),
@@ -195,7 +195,7 @@ fn transparency_preserves_post_rotation_consistency_proofs() {
 
     let transparency = build_checkpoint_transparency(
         &[first.clone(), second, third],
-        &[first_key.public_key(), rotated_key.public_key()],
+        &trusting([&first_key.public_key(), &rotated_key.public_key()]),
     )
     .expect("transparency");
     assert_eq!(transparency.consistency_proofs.len(), 1);
@@ -216,7 +216,7 @@ fn transparency_rejects_divergent_chain_root_at_key_rotation() {
         &make_receipt_bytes(3),
         &rotated_key,
         Some(
-            &validate_checkpoint(&first, core::slice::from_ref(&first.body.kernel_key))
+            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -228,7 +228,7 @@ fn transparency_rejects_divergent_chain_root_at_key_rotation() {
 
     let error = build_checkpoint_transparency(
         &[first.clone(), second],
-        &[first_key.public_key(), rotated_key.public_key()],
+        &trusting([&first_key.public_key(), &rotated_key.public_key()]),
     )
     .expect_err("key rotation must not bypass the global chain commitment");
     assert!(
@@ -250,7 +250,7 @@ fn checkpoint_consistency_proof_rejects_unrelated_chain_root() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, core::slice::from_ref(&first.body.kernel_key))
+            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -261,7 +261,7 @@ fn checkpoint_consistency_proof_rejects_unrelated_chain_root() {
         &first,
         &second,
         &leaves,
-        std::slice::from_ref(&first.body.kernel_key),
+        &trusting([&first.body.kernel_key]),
     )
     .expect("proof");
 
@@ -283,7 +283,7 @@ fn checkpoint_consistency_proof_rejects_unrelated_chain_root() {
             &first,
             &rewritten,
             &forged,
-            std::slice::from_ref(&first.body.kernel_key)
+            &trusting([&first.body.kernel_key])
         )
         .expect("verify forged"),
         "a chain root with no append-only relation must not verify"
@@ -297,7 +297,7 @@ fn checkpoint_consistency_proof_rejects_unrelated_chain_root() {
             &first,
             &second,
             &tampered,
-            std::slice::from_ref(&first.body.kernel_key)
+            &trusting([&first.body.kernel_key])
         )
         .expect("verify tampered"),
         "a tampered to_chain_root must not verify"
@@ -309,7 +309,7 @@ fn checkpoint_consistency_proof_rejects_unrelated_chain_root() {
             &first,
             &second,
             &truncated,
-            std::slice::from_ref(&first.body.kernel_key)
+            &trusting([&first.body.kernel_key])
         )
         .expect("verify extended"),
         "an extended proof path must not verify"
@@ -327,7 +327,7 @@ fn checkpoint_consistency_proof_requires_the_committed_chain_to_end_in_this_chec
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, core::slice::from_ref(&first.body.kernel_key))
+            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -338,7 +338,7 @@ fn checkpoint_consistency_proof_requires_the_committed_chain_to_end_in_this_chec
         &first,
         &second,
         &leaves,
-        std::slice::from_ref(&first.body.kernel_key),
+        &trusting([&first.body.kernel_key]),
     )
     .expect("proof");
 
@@ -364,7 +364,7 @@ fn checkpoint_consistency_proof_requires_the_committed_chain_to_end_in_this_chec
             &first,
             &smuggled,
             &smuggled_proof,
-            std::slice::from_ref(&first.body.kernel_key)
+            &trusting([&first.body.kernel_key])
         )
         .expect("verify smuggled chain"),
         "a chain whose last leaf is not this checkpoint must not verify"
@@ -377,7 +377,7 @@ fn checkpoint_consistency_proof_requires_the_committed_chain_to_end_in_this_chec
             &first,
             &second,
             &wrong_index,
-            std::slice::from_ref(&first.body.kernel_key)
+            &trusting([&first.body.kernel_key])
         )
         .expect("verify wrong index"),
         "the checkpoint leaf must be proven at the last position"
@@ -400,7 +400,7 @@ fn checkpoint_consistency_proof_binds_the_earlier_endpoint_too() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, core::slice::from_ref(&first.body.kernel_key))
+            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -413,7 +413,7 @@ fn checkpoint_consistency_proof_binds_the_earlier_endpoint_too() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&second, core::slice::from_ref(&second.body.kernel_key))
+            &validate_checkpoint(&second, &trusting([&second.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first, &second]),
@@ -424,7 +424,7 @@ fn checkpoint_consistency_proof_binds_the_earlier_endpoint_too() {
         &second,
         &third,
         &honest_leaves,
-        std::slice::from_ref(&second.body.kernel_key),
+        &trusting([&second.body.kernel_key]),
     )
     .expect("honest");
 
@@ -478,7 +478,7 @@ fn checkpoint_consistency_proof_binds_the_earlier_endpoint_too() {
             &forged_third,
             &forged,
             CheckpointConsistencyAnchor::VerifiedChainRoot(forged_from_tree.root()),
-            std::slice::from_ref(&forged_second.body.kernel_key),
+            &trusting([&forged_second.body.kernel_key]),
         )
         .expect("verify forged mid-chain pair"),
         "an earlier root that does not commit the earlier body must not verify"
@@ -500,7 +500,7 @@ fn mid_chain_consistency_proof_requires_an_anchored_prefix() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, core::slice::from_ref(&first.body.kernel_key))
+            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -513,7 +513,7 @@ fn mid_chain_consistency_proof_requires_an_anchored_prefix() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&second, core::slice::from_ref(&second.body.kernel_key))
+            &validate_checkpoint(&second, &trusting([&second.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first, &second]),
@@ -524,7 +524,7 @@ fn mid_chain_consistency_proof_requires_an_anchored_prefix() {
         &second,
         &third,
         &honest_leaves,
-        std::slice::from_ref(&second.body.kernel_key),
+        &trusting([&second.body.kernel_key]),
     )
     .expect("honest");
 
@@ -563,7 +563,7 @@ fn mid_chain_consistency_proof_requires_an_anchored_prefix() {
         &forged_second,
         &forged_third,
         &forged,
-        std::slice::from_ref(&forged_second.body.kernel_key),
+        &trusting([&forged_second.body.kernel_key]),
     )
     .expect_err("a mid-chain pair is not genesis-anchored");
     assert!(
@@ -577,7 +577,7 @@ fn mid_chain_consistency_proof_requires_an_anchored_prefix() {
             &forged_third,
             &forged,
             CheckpointConsistencyAnchor::ChainPrefix(&honest_leaves[..2]),
-            std::slice::from_ref(&forged_second.body.kernel_key),
+            &trusting([&forged_second.body.kernel_key]),
         )
         .expect("verify forged prefix"),
         "a fabricated pre-pair history must not verify against the real prefix"
@@ -589,7 +589,7 @@ fn mid_chain_consistency_proof_requires_an_anchored_prefix() {
             &third,
             &honest,
             CheckpointConsistencyAnchor::ChainPrefix(&honest_leaves[..2]),
-            std::slice::from_ref(&second.body.kernel_key),
+            &trusting([&second.body.kernel_key]),
         )
         .expect("verify honest prefix"),
         "the honest pair still verifies against the real prefix"
@@ -607,7 +607,7 @@ fn checkpoint_consistency_proof_requires_chain_commitment() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, core::slice::from_ref(&first.body.kernel_key))
+            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -618,7 +618,7 @@ fn checkpoint_consistency_proof_requires_chain_commitment() {
         &first,
         &second,
         &leaves,
-        std::slice::from_ref(&first.body.kernel_key),
+        &trusting([&first.body.kernel_key]),
     )
     .expect("proof");
 
@@ -630,7 +630,7 @@ fn checkpoint_consistency_proof_requires_chain_commitment() {
         &first,
         &rootless_second,
         &proof,
-        std::slice::from_ref(&first.body.kernel_key),
+        &trusting([&first.body.kernel_key]),
     )
     .expect_err("a rootless endpoint cannot carry a consistency proof");
     assert!(

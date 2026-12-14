@@ -20,7 +20,8 @@
 pub use chio_agent_web_interop as agent_web;
 use chio_core::capability::threshold_approval::ThresholdApprovalRequirement;
 use chio_core::crypto::Keypair;
-use chio_kernel::{ChioKernel, KernelConfig};
+use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource};
+use chio_kernel::{ChioKernel, ReceiptStoreError};
 use std::fs;
 #[cfg(not(unix))]
 use std::fs::OpenOptions;
@@ -111,153 +112,18 @@ pub enum JwtProviderProfile {
     AzureAd,
 }
 
-pub fn build_kernel(loaded_policy: policy::LoadedPolicy, kernel_kp: &Keypair) -> ChioKernel {
-    build_kernel_with_clock(
-        loaded_policy,
-        kernel_kp,
-        Arc::new(chio_security_types::clock::SystemClock),
-    )
-}
+mod kernel_builder;
+pub use kernel_builder::{
+    build_kernel, build_kernel_with_active_defense, build_kernel_with_clock, KernelAuthorityInputs,
+    KernelStartupError,
+};
 
-/// Build a kernel using the same clock as the enclosing service authority owners.
-pub fn build_kernel_with_clock(
-    loaded_policy: policy::LoadedPolicy,
-    kernel_kp: &Keypair,
-    clock: Arc<dyn chio_security_types::clock::Clock>,
-) -> ChioKernel {
-    build_kernel_components(loaded_policy, kernel_kp, None, clock)
-}
-
-/// Build a kernel with the complete fail-closed active-defense adapter set.
-///
-/// The runtime is checked before any kernel is returned. Security guards are
-/// installed before the default and configured guards, the raw-output
-/// tripwire runs before existing post-invocation hooks, and the flow join runs
-/// after them against the final representation.
-pub fn build_kernel_with_active_defense(
-    loaded_policy: policy::LoadedPolicy,
-    kernel_kp: &Keypair,
-    runtime: security::ActiveDefenseRuntime,
-) -> Result<ChioKernel, security::ActiveDefenseInstallError> {
-    runtime.ensure_ready()?;
-    let mut kernel = build_kernel_components(
-        loaded_policy,
-        kernel_kp,
-        Some(&runtime),
-        Arc::new(chio_security_types::clock::SystemClock),
-    );
-    runtime.install_dispatch_and_issuance(&mut kernel)?;
-    Ok(kernel)
-}
-
-fn build_kernel_components(
-    loaded_policy: policy::LoadedPolicy,
-    kernel_kp: &Keypair,
-    active_defense: Option<&security::ActiveDefenseRuntime>,
-    clock: Arc<dyn chio_security_types::clock::Clock>,
-) -> ChioKernel {
-    let policy::LoadedPolicy {
-        identity,
-        kernel: kernel_policy,
-        guard_pipeline,
-        post_invocation_pipeline: policy_post_invocation_pipeline,
-        runtime_assurance_policy,
-        threshold_approval,
-        ..
-    } = loaded_policy;
-
-    let config = KernelConfig {
-        keypair: kernel_kp.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: kernel_policy.delegation_depth_limit,
-        policy_hash: identity.runtime_hash,
-        allow_sampling: kernel_policy.allow_sampling,
-        allow_sampling_tool_use: kernel_policy.allow_sampling_tool_use,
-        allow_elicitation: kernel_policy.allow_elicitation,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: kernel_policy.require_web3_evidence,
-        allow_ephemeral_receipt_log: kernel_policy.allow_ephemeral_receipt_log,
-        allow_ephemeral_revocation_store: kernel_policy.allow_ephemeral_revocation_store,
-        checkpoint_batch_size: kernel_policy.checkpoint_batch_size,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-
-    let mut kernel = ChioKernel::new_with_clock(config, clock);
-    if kernel_policy.require_swarm_admission {
-        kernel.require_swarm_admission();
-    }
-    if kernel
-        .configure_durable_admission(
-            kernel_policy.durable_admission_mode,
-            kernel_policy.allow_unsafe_durable_admission_off,
-        )
-        .is_err()
-    {
-        tracing::error!("invalid durable admission configuration; retaining side-effecting mode");
-    }
-
-    if let Some(runtime) = active_defense {
-        runtime.install_pre_invocation(&mut kernel);
-    }
-
-    let default_guard_profile = chio_guards::default_runtime_guard_profile();
-    if !default_guard_profile.pre_invocation_guards.is_empty() {
-        tracing::info!(
-            guard_count = default_guard_profile.pre_invocation_guards.len(),
-            "registering default runtime guard profile"
-        );
-        for guard in default_guard_profile.pre_invocation_guards {
-            kernel.add_guard(guard);
-        }
-    }
-
-    if !guard_pipeline.is_empty() {
-        tracing::info!(
-            guard_count = guard_pipeline.len(),
-            "registering guard pipeline"
-        );
-        kernel.add_guard(Box::new(guard_pipeline));
-    }
-
-    let mut post_invocation_pipeline = active_defense
-        .map_or_else(chio_kernel::PostInvocationPipeline::new, |runtime| {
-            runtime.raw_output_pipeline()
-        });
-    post_invocation_pipeline.append(policy_post_invocation_pipeline);
-    post_invocation_pipeline.append(default_guard_profile.post_invocation_pipeline);
-    if let Some(runtime) = active_defense {
-        runtime.append_flow_post_invocation(&mut post_invocation_pipeline);
-    }
-
-    if !post_invocation_pipeline.is_empty() {
-        tracing::info!(
-            hook_count = post_invocation_pipeline.len(),
-            "registering post-invocation pipeline"
-        );
-        kernel.set_post_invocation_pipeline(post_invocation_pipeline);
-    }
-
-    if let Some(attestation_trust_policy) =
-        runtime_assurance_policy.and_then(|policy| policy.attestation_trust_policy)
-    {
-        kernel.set_attestation_trust_policy(attestation_trust_policy);
-    }
-
-    if let Some(requirement) = threshold_approval {
-        kernel.set_threshold_approval_requirement_resolver(Arc::new(
-            LoadedThresholdApprovalResolver(requirement),
-        ));
-    }
-
-    kernel
-}
-
+/// Local persistence requires the host's explicit Receipt enrollment. Remote
+/// persistence uses the service's own enrollment at the admission boundary.
 pub fn configure_receipt_store(
     kernel: &mut ChioKernel,
     receipt_db_path: Option<&Path>,
+    receipt_trust: Option<&ReceiptTrustSource>,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -289,11 +155,17 @@ pub fn configure_receipt_store(
                         .to_string(),
                 ));
             }
+            let source = receipt_trust.ok_or(ReceiptStoreError::from(
+                ReceiptTrustError::TrustedKernelSetEmpty,
+            ))?;
+            let selected = source.snapshot().map_err(ReceiptStoreError::from)?;
             let store = chio_store_sqlite::SqliteReceiptStore::open_with_clock(
                 path,
                 kernel.authority_clock(),
+                source.clone(),
             )?;
             store.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
+            store.require_current_receipt_trust(&selected)?;
             kernel.set_receipt_store(Box::new(store))?;
         }
         (None, Some(url)) => {
@@ -344,12 +216,15 @@ pub fn configure_revocation_store(
     Ok(())
 }
 
+/// Pass the same reader as local receipt persistence. Capability authority
+/// selection does not enroll Receipt keys.
 pub fn configure_capability_authority(
     kernel: &mut ChioKernel,
     default_authority_keypair: &Keypair,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     receipt_db_path: Option<&Path>,
+    receipt_trust: Option<&ReceiptTrustSource>,
     budget_db_path: Option<&Path>,
     control_url: Option<&str>,
     control_token: Option<&str>,
@@ -376,60 +251,46 @@ pub fn configure_capability_authority(
         return Ok(());
     }
 
-    match (authority_seed_path, authority_db_path) {
-        (Some(_), Some(_)) => {
-            return Err(CliError::cli_other_error(
-                "use either --authority-seed-file or --authority-db, not both".to_string(),
-            ));
-        }
-        (Some(path), None) => {
-            let keypair = load_or_create_authority_keypair(path)?;
-            kernel.set_capability_authority(issuance::wrap_capability_authority_with_clock(
-                Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-                    keypair,
-                    kernel.authority_clock(),
-                )),
-                issuance_policy,
-                runtime_assurance_policy,
-                receipt_db_path,
-                budget_db_path,
-                kernel.authority_clock(),
-            ));
-        }
-        (None, Some(path)) => {
-            kernel.set_capability_authority(issuance::wrap_capability_authority_with_clock(
-                Box::new(
-                    chio_store_sqlite::SqliteCapabilityAuthority::open_with_clock(
-                        path,
-                        kernel.authority_clock(),
-                    )?,
-                ),
-                issuance_policy,
-                runtime_assurance_policy,
-                receipt_db_path,
-                budget_db_path,
-                kernel.authority_clock(),
-            ));
-        }
-        (None, None) => {
-            if issuance_policy.is_some()
-                || runtime_assurance_policy.is_some()
-                || receipt_db_path.is_some()
-            {
-                kernel.set_capability_authority(issuance::wrap_capability_authority_with_clock(
-                    Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-                        default_authority_keypair.clone(),
-                        kernel.authority_clock(),
-                    )),
-                    issuance_policy,
-                    runtime_assurance_policy,
-                    receipt_db_path,
-                    budget_db_path,
-                    kernel.authority_clock(),
+    let needs_receipts = issuance_policy.is_some() || receipt_db_path.is_some();
+    if needs_receipts {
+        receipt_trust
+            .ok_or(ReceiptTrustError::TrustedKernelSetEmpty)
+            .and_then(ReceiptTrustSource::snapshot)
+            .map_err(ReceiptStoreError::from)?;
+    }
+
+    let authority: Box<dyn chio_kernel::CapabilityAuthority> =
+        match (authority_seed_path, authority_db_path) {
+            (Some(_), Some(_)) => {
+                return Err(CliError::cli_other_error(
+                    "use either --authority-seed-file or --authority-db, not both".to_string(),
                 ));
             }
-        }
-    }
+            (Some(path), None) => Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
+                load_or_create_authority_keypair(path)?,
+                kernel.authority_clock(),
+            )),
+            (None, Some(path)) => Box::new(
+                chio_store_sqlite::SqliteCapabilityAuthority::open_with_clock(
+                    path,
+                    kernel.authority_clock(),
+                )?,
+            ),
+            (None, None) if !needs_receipts && runtime_assurance_policy.is_none() => return Ok(()),
+            (None, None) => Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
+                default_authority_keypair.clone(),
+                kernel.authority_clock(),
+            )),
+        };
+    kernel.set_capability_authority(issuance::wrap_capability_authority_with_clock(
+        authority,
+        issuance_policy,
+        runtime_assurance_policy,
+        receipt_db_path,
+        receipt_trust,
+        budget_db_path,
+        kernel.authority_clock(),
+    ));
     Ok(())
 }
 
@@ -498,9 +359,14 @@ pub fn load_or_create_authority_keypair(path: &Path) -> Result<Keypair, CliError
     }
 }
 
+mod role_seed_source;
 pub mod server_transport;
+pub use chio_keyring::seed_file::SeedBinding;
+pub use role_seed_source::RoleSeedDirectory;
 mod signing_custody;
-pub use signing_custody::{load_existing_authority_keypair, read_private_signing_custody};
+pub use signing_custody::{
+    load_existing_authority_keypair, load_role_seed, read_private_signing_custody,
+};
 
 pub fn issue_default_capabilities(
     kernel: &ChioKernel,
@@ -542,15 +408,19 @@ mod tests {
     };
     use chio_errors::ErrorCodeSpec;
     use chio_guards::PostInvocationPipeline;
+    use chio_kernel::KernelConfig;
 
     fn make_kernel(require_web3_evidence: bool) -> ChioKernel {
         make_kernel_with_key(require_web3_evidence, Keypair::generate())
     }
 
     fn make_kernel_with_key(require_web3_evidence: bool, keypair: Keypair) -> ChioKernel {
+        let inputs = kernel_builder::tests::inputs(keypair).expect("distinct test authorities");
         ChioKernel::new(KernelConfig {
-            keypair,
-            ca_public_keys: vec![],
+            authorities: inputs.authorities,
+            verify_only_keys: inputs.verify_only_keys,
+            capability_issuers: inputs.capability_issuers,
+            capability_trust_roots: inputs.capability_trust_roots,
             max_delegation_depth: 5,
             policy_hash: "control-plane-test-policy".to_string(),
             allow_sampling: false,
@@ -566,6 +436,7 @@ mod tests {
             allow_ephemeral_receipt_log: true,
             allow_ephemeral_revocation_store: true,
         })
+        .expect("valid explicit kernel installation")
     }
 
     fn unique_receipt_db_path(prefix: &str) -> std::path::PathBuf {
@@ -895,7 +766,11 @@ mod tests {
             threshold_approval: None,
         };
 
-        let kernel = build_kernel(loaded_policy, &keypair);
+        let kernel = build_kernel(
+            loaded_policy,
+            kernel_builder::tests::inputs(keypair).expect("distinct test authorities"),
+        )
+        .expect("test kernel");
         assert_eq!(kernel.post_invocation_hook_count(), 2);
     }
 
@@ -917,7 +792,11 @@ mod tests {
             threshold_approval: None,
         };
 
-        let kernel = build_kernel(loaded_policy, &keypair);
+        let kernel = build_kernel(
+            loaded_policy,
+            kernel_builder::tests::inputs(keypair).expect("distinct test authorities"),
+        )
+        .expect("test kernel");
 
         assert!(kernel.guard_count() >= 2);
         assert!(kernel.post_invocation_hook_count() >= 1);
@@ -940,7 +819,11 @@ mod tests {
             threshold_approval: None,
         };
 
-        let kernel = build_kernel(loaded_policy, &keypair);
+        let kernel = build_kernel(
+            loaded_policy,
+            kernel_builder::tests::inputs(keypair).expect("distinct test authorities"),
+        )
+        .expect("test kernel");
 
         let agent = Keypair::generate();
         let capability = kernel
@@ -950,15 +833,20 @@ mod tests {
                 300,
             )
             .unwrap();
-        let proof = chio_kernel::DpopProof::sign(
+        let authority: chio_kernel::dpop::authority::DpopReplayAuthority =
+            serde_json::from_str::<serde_json::Value>(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../tests/bindings/fixtures/dpop-authority-v1.json"
+            )))
+            .and_then(|vector| serde_json::from_value(vector["authority"].clone()))
+            .unwrap();
+        let agent_key_id = agent.public_key().id();
+        let subject_signer =
+            chio_core::RoleSigner::new(chio_core::AuthorityRole::Subject, Arc::new(agent));
+        let proof = chio_kernel::dpop::sign_dpop_proof(
             chio_kernel::DpopProofBody {
                 schema: chio_kernel::DPOP_SCHEMA.into(),
-                replay_authority: serde_json::from_str::<serde_json::Value>(include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../../tests/bindings/fixtures/dpop-authority-v1.json"
-                )))
-                .and_then(|vector| serde_json::from_value(vector["authority"].clone()))
-                .unwrap(),
+                replay_authority: authority.proof_authority(),
                 capability_id: capability.id.clone(),
                 tool_server: "proof-srv".into(),
                 tool_name: "read".into(),
@@ -969,9 +857,9 @@ mod tests {
                     .unwrap()
                     .unix_millis()
                     .as_secs(),
-                agent_key: agent.public_key(),
+                agent_key_id,
             },
-            &agent,
+            &subject_signer,
         )
         .unwrap();
         assert!(matches!(

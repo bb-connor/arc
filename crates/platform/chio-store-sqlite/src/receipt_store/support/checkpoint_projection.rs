@@ -1,4 +1,12 @@
 use super::*;
+use chio_kernel::receipt_store::TrustedKernelKeys;
+
+#[path = "checkpoint_projection/verified_range.rs"]
+mod verified_range;
+pub(crate) use verified_range::{
+    load_attached_checkpoint_claim_tree_canonical_bytes_range,
+    load_checkpoint_claim_tree_canonical_bytes_range, load_claim_tree_canonical_bytes_range,
+};
 
 const TRANSPARENCY_PROJECTION_GUARDS_SQL: &str = r#"
 CREATE TRIGGER IF NOT EXISTS chio_tool_receipts_reject_update
@@ -510,6 +518,7 @@ pub(crate) fn validate_adopted_claim_log_delta(
     connection: &Connection,
     floor_entry_seq: u64,
     max_entry_seq: u64,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     // `trusted_retention_watermark` opens the archive and re-hashes every
     // covered checkpoint, so calling it on every append would make steady-state
@@ -521,7 +530,7 @@ pub(crate) fn validate_adopted_claim_log_delta(
     // cannot move it, and the hot path skips the archive entirely.
     let raw_watermark = retention_watermark(connection)?.unwrap_or(0);
     let effective_floor = if raw_watermark > floor_entry_seq {
-        floor_entry_seq.max(trusted_retention_watermark(connection)?)
+        floor_entry_seq.max(trusted_retention_watermark(connection, trusted)?)
     } else {
         floor_entry_seq
     };
@@ -626,161 +635,6 @@ pub(crate) fn validate_adopted_claim_log_delta(
         }
     }
     Ok(())
-}
-
-fn verified_bytes_and_signer_from_claim_log_row(
-    receipt_kind: &str,
-    raw_json: &str,
-    entry_seq: u64,
-) -> Result<(Vec<u8>, chio_core::crypto::PublicKey), ReceiptStoreError> {
-    match receipt_kind {
-        "tool_receipt" => {
-            let receipt =
-                decode_verified_chio_receipt(raw_json, "claim-log tool receipt", Some(entry_seq))?;
-            let bytes = chio_core::canonical::canonical_json_bytes(&receipt)
-                .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?;
-            Ok((bytes, receipt.kernel_key))
-        }
-        "child_receipt" => {
-            let receipt = decode_verified_child_receipt(
-                raw_json,
-                "claim-log child receipt",
-                Some(entry_seq),
-            )?;
-            let bytes = chio_core::canonical::canonical_json_bytes(&receipt)
-                .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?;
-            Ok((bytes, receipt.kernel_key))
-        }
-        other => Err(ReceiptStoreError::Conflict(format!(
-            "unsupported claim receipt kind `{other}` in claim tree"
-        ))),
-    }
-}
-
-pub(crate) fn load_claim_tree_canonical_bytes_range(
-    connection: &Connection,
-    start_entry_seq: u64,
-    end_entry_seq: u64,
-) -> Result<Vec<(u64, Vec<u8>)>, ReceiptStoreError> {
-    load_verified_claim_tree_range(
-        connection,
-        start_entry_seq,
-        end_entry_seq,
-        "range",
-        |_, _, _| Ok(()),
-    )
-}
-
-/// Bind signer and Merkle bytes to the same verified row. A second SELECT
-/// could observe a replacement signed by another kernel after signer checks.
-pub(crate) fn load_checkpoint_claim_tree_canonical_bytes_range(
-    connection: &Connection,
-    checkpoint: &KernelCheckpoint,
-) -> Result<Vec<(u64, Vec<u8>)>, ReceiptStoreError> {
-    let mut range_signer: Option<chio_core::crypto::PublicKey> = None;
-    let rows = load_verified_claim_tree_range(
-        connection,
-        checkpoint.body.batch_start_seq,
-        checkpoint.body.batch_end_seq,
-        "checkpoint signer binding",
-        |receipt_kind, entry_seq, key| {
-            if let Some(expected_key) = range_signer.as_ref() {
-                if expected_key != key {
-                    return Err(ReceiptStoreError::Conflict(format!(
-                        "checkpoint {} covers mixed receipt signer range: {receipt_kind} entry {entry_seq} uses kernel key {}, expected {}",
-                        checkpoint.body.checkpoint_seq,
-                        key.to_hex(),
-                        expected_key.to_hex(),
-                    )));
-                }
-            } else {
-                range_signer = Some(key.clone());
-            }
-            Ok(())
-        },
-    )?;
-    match range_signer {
-        Some(key) if key == checkpoint.body.kernel_key => Ok(rows),
-        Some(key) => Err(ReceiptStoreError::Conflict(format!(
-            "checkpoint {} kernel key {} does not match receipt signer key {} for claim receipt log range {}..={}",
-            checkpoint.body.checkpoint_seq,
-            checkpoint.body.kernel_key.to_hex(),
-            key.to_hex(),
-            checkpoint.body.batch_start_seq,
-            checkpoint.body.batch_end_seq,
-        ))),
-        None => Err(ReceiptStoreError::Conflict(format!(
-            "checkpoint {} covers no receipt signer keys in claim receipt log range {}..={}",
-            checkpoint.body.checkpoint_seq,
-            checkpoint.body.batch_start_seq,
-            checkpoint.body.batch_end_seq,
-        ))),
-    }
-}
-
-fn load_verified_claim_tree_range(
-    connection: &Connection,
-    start_entry_seq: u64,
-    end_entry_seq: u64,
-    context: &str,
-    mut verify_signer: impl FnMut(
-        &str,
-        u64,
-        &chio_core::crypto::PublicKey,
-    ) -> Result<(), ReceiptStoreError>,
-) -> Result<Vec<(u64, Vec<u8>)>, ReceiptStoreError> {
-    if end_entry_seq < start_entry_seq {
-        return Err(ReceiptStoreError::Conflict(format!(
-            "claim receipt log {context} end {end_entry_seq} is before start {start_entry_seq}"
-        )));
-    }
-    let gap = || {
-        ReceiptStoreError::Conflict(format!(
-            "claim receipt log has a gap in {context} {start_entry_seq}..={end_entry_seq}"
-        ))
-    };
-    let mut statement = connection.prepare(
-        r#"
-        SELECT entry_seq, receipt_kind, raw_json
-        FROM claim_receipt_log_entries
-        WHERE entry_seq >= ?1 AND entry_seq <= ?2
-        ORDER BY entry_seq ASC
-        "#,
-    )?;
-    let rows = statement.query_map(
-        params![
-            sqlite_i64(start_entry_seq, "claim tree start_entry_seq")?,
-            sqlite_i64(end_entry_seq, "claim tree end_entry_seq")?,
-        ],
-        |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        },
-    )?;
-    // Count and continuity belong to this same SELECT as the verified bytes.
-    // A separate count query would leave another snapshot substitution window.
-    let mut expected_seq = start_entry_seq;
-    let mut result = Vec::new();
-    for row in rows {
-        let (entry_seq, receipt_kind, raw_json) = row?;
-        let entry_seq = sqlite_positive_u64(entry_seq, "claim tree entry_seq")?;
-        if entry_seq != expected_seq {
-            return Err(gap());
-        }
-        let (bytes, signer) =
-            verified_bytes_and_signer_from_claim_log_row(&receipt_kind, &raw_json, entry_seq)?;
-        verify_signer(&receipt_kind, entry_seq, &signer)?;
-        result.push((entry_seq, bytes));
-        expected_seq += 1;
-    }
-    // Both bounds were checked against SQLite's signed range before the query.
-    if expected_seq != end_entry_seq + 1 {
-        return Err(gap());
-    }
-    Ok(result)
 }
 
 pub(crate) fn load_checkpoint_tree_head_projection_row(
@@ -1096,7 +950,7 @@ pub(crate) fn validate_checkpoint_transparency_projections(
             publication_schema: publication.schema,
             merkle_root: publication.merkle_root.to_hex(),
             published_at: publication.published_at,
-            kernel_key: publication.kernel_key.to_hex(),
+            kernel_key: publication.kernel_key.to_text(),
             log_tree_size: publication.log_tree_size,
             entry_start_seq: publication.entry_start_seq,
             entry_end_seq: publication.entry_end_seq,

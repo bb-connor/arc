@@ -1,14 +1,13 @@
 use alloc::collections::BTreeMap;
 
 use crate::canonical::canonical_json_bytes;
-use crate::crypto::{Keypair, PublicKey, SigningBackend};
+use crate::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, Keypair, PublicKey, RoleSigner};
 use crate::error::{Error, Result};
 use crate::runtime_attestation::AttestationVerifierFamily;
-use crate::session::SessionAnchorReference;
+use alloc::sync::Arc;
 
 use super::attenuation::*;
 use super::caveat::GrantSubsetRelation;
-use super::crypto_floor::*;
 use super::features;
 use super::features::*;
 use super::governance::*;
@@ -24,6 +23,18 @@ mod governed_intents;
 mod governed_provenance;
 #[path = "tests/token_signing_input.rs"]
 mod token_signing_input;
+
+pub(super) fn capability_signer(key: &Arc<Keypair>) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Capability, key.clone())
+}
+
+pub(super) fn subject_signer(key: &Arc<Keypair>) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, key.clone())
+}
+
+pub(super) fn delegator_keys(keys: &[PublicKey]) -> KeySet {
+    KeySet::from_untrusted_keys(keys.iter().cloned()).unwrap()
+}
 
 fn make_grant(server: &str, tool: &str, ops: Vec<Operation>) -> ToolGrant {
     ToolGrant {
@@ -47,11 +58,11 @@ fn make_scope(grants: Vec<ToolGrant>) -> ChioScope {
 
 #[test]
 fn capability_token_serde_roundtrip() {
-    let kp = Keypair::generate();
+    let kp = Arc::new(Keypair::generate());
     let body = CapabilityTokenBody {
         id: "cap-001".to_string(),
-        issuer: kp.public_key(),
-        subject: Keypair::generate().public_key(),
+        issuer: kp.public_key().id(),
+        subject: Keypair::generate().public_key().id(),
         scope: make_scope(vec![make_grant(
             "srv-a",
             "file_read",
@@ -62,7 +73,7 @@ fn capability_token_serde_roundtrip() {
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let token = CapabilityToken::sign(body, &kp).unwrap();
+    let token = CapabilityToken::sign(body, &capability_signer(&kp)).unwrap();
 
     let json = serde_json::to_string_pretty(&token).unwrap();
     let restored: CapabilityToken = serde_json::from_str(&json).unwrap();
@@ -72,16 +83,16 @@ fn capability_token_serde_roundtrip() {
     assert_eq!(token.subject, restored.subject);
     assert_eq!(token.issued_at, restored.issued_at);
     assert_eq!(token.expires_at, restored.expires_at);
-    assert_eq!(token.signature.to_hex(), restored.signature.to_hex());
+    assert_eq!(token.signature.to_text(), restored.signature.to_text());
 }
 
 #[test]
 fn capability_token_signature_verification() {
-    let kp = Keypair::generate();
+    let kp = Arc::new(Keypair::generate());
     let body = CapabilityTokenBody {
         id: "cap-002".to_string(),
-        issuer: kp.public_key(),
-        subject: Keypair::generate().public_key(),
+        issuer: kp.public_key().id(),
+        subject: Keypair::generate().public_key().id(),
         scope: make_scope(vec![make_grant(
             "srv-a",
             "shell_exec",
@@ -92,44 +103,48 @@ fn capability_token_signature_verification() {
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let token = CapabilityToken::sign(body, &kp).unwrap();
-    assert!(token.verify_integrity_embedded_key().unwrap());
+    let token = CapabilityToken::sign(body, &capability_signer(&kp)).unwrap();
+    assert!(token.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]
 fn wrong_key_signature_fails() {
-    let kp = Keypair::generate();
+    let kp = Arc::new(Keypair::generate());
     let other_kp = Keypair::generate();
     let body = CapabilityTokenBody {
         id: "cap-003".to_string(),
-        issuer: kp.public_key(),
-        subject: Keypair::generate().public_key(),
+        issuer: kp.public_key().id(),
+        subject: Keypair::generate().public_key().id(),
         scope: make_scope(vec![]),
         issued_at: 1000,
         expires_at: 2000,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let mut token = CapabilityToken::sign(body, &kp).unwrap();
-    token.issuer = other_kp.public_key();
-    // Tampering the embedded verifier key after signing should fail.
-    assert!(!token.verify_integrity_embedded_key().unwrap());
+    let mut token = CapabilityToken::sign(body, &capability_signer(&kp)).unwrap();
+    token.issuer = other_kp.public_key().id();
+    // The original pin no longer matches. The substituted key cannot verify the signature.
+    assert!(matches!(
+        token.verify_signature(&kp.public_key()),
+        Err(Error::SignerKeyMismatch)
+    ));
+    assert!(!token.verify_signature(&other_kp.public_key()).unwrap());
 }
 
 #[test]
 fn time_validation() {
-    let kp = Keypair::generate();
+    let kp = Arc::new(Keypair::generate());
     let body = CapabilityTokenBody {
         id: "cap-time".to_string(),
-        issuer: kp.public_key(),
-        subject: kp.public_key(),
+        issuer: kp.public_key().id(),
+        subject: kp.public_key().id(),
         scope: make_scope(vec![]),
         issued_at: 1000,
         expires_at: 2000,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let token = CapabilityToken::sign(body, &kp).unwrap();
+    let token = CapabilityToken::sign(body, &capability_signer(&kp)).unwrap();
 
     assert!(token.is_valid_at(1000));
     assert!(token.is_valid_at(1500));
@@ -306,7 +321,7 @@ fn validate_attenuation_escalation_fails() {
 
 #[test]
 fn attenuated_capability_schema_and_budget_fail_closed() {
-    let issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let parent = make_scope(vec![make_grant(
         "srv",
@@ -322,8 +337,8 @@ fn attenuated_capability_schema_and_budget_fail_closed() {
     };
     let body = CapabilityTokenBody {
         id: "cap-attenuated".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: child,
         issued_at: 10,
         expires_at: 20,
@@ -342,15 +357,15 @@ fn attenuated_capability_schema_and_budget_fail_closed() {
             attenuation_proof: proof.clone(),
             budget_share_bps: Some(5_000),
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
     assert_eq!(token.schema, CHIO_CAPABILITY_SCHEMA);
-    assert!(token.verify_integrity_embedded_key().unwrap());
+    assert!(token.verify_signature(&issuer.public_key()).unwrap());
 
     let mut bad_schema = token.clone();
     bad_schema.schema = "chio.capability.v999".to_string();
-    assert!(bad_schema.verify_integrity_embedded_key().is_err());
+    assert!(bad_schema.verify_signature(&issuer.public_key()).is_err());
 
     let bad_budget = CapabilityToken::sign_attenuated(
         CapabilityTokenAttenuationBody {
@@ -360,14 +375,14 @@ fn attenuated_capability_schema_and_budget_fail_closed() {
             attenuation_proof: proof,
             budget_share_bps: Some(10_001),
         },
-        &issuer,
+        &capability_signer(&issuer),
     );
     assert!(bad_budget.is_err());
 }
 
 #[test]
 fn attenuated_capability_chain_binding_feature_disabled_fails_closed() {
-    let issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let scope = ChioScope::default();
     let proof = AttenuationProof {
@@ -377,8 +392,8 @@ fn attenuated_capability_chain_binding_feature_disabled_fails_closed() {
     };
     let body = CapabilityTokenBody {
         id: "cap-attenuated-disabled-chain-binding".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope,
         issued_at: 10,
         expires_at: 20,
@@ -393,7 +408,7 @@ fn attenuated_capability_chain_binding_feature_disabled_fails_closed() {
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
     let mut negotiated = CapabilityNegotiation::t1_default();
@@ -412,7 +427,7 @@ fn attenuated_capability_chain_binding_feature_disabled_fails_closed() {
 
 #[test]
 fn attenuated_capability_requires_attenuation_proof() -> Result<()> {
-    let issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let parent = make_scope(vec![make_grant(
         "srv",
@@ -427,8 +442,8 @@ fn attenuated_capability_requires_attenuation_proof() -> Result<()> {
     };
     let body = CapabilityTokenBody {
         id: "cap-attenuated".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: child,
         issued_at: 10,
         expires_at: 20,
@@ -443,17 +458,17 @@ fn attenuated_capability_requires_attenuation_proof() -> Result<()> {
             attenuation_proof: proof,
             budget_share_bps: Some(10_000),
         },
-        &issuer,
+        &capability_signer(&issuer),
     )?;
     token.attenuation_proof = None;
 
-    assert!(token.verify_integrity_embedded_key().is_err());
+    assert!(token.verify_signature(&issuer.public_key()).is_err());
     Ok(())
 }
 
 #[test]
 fn empty_child_scope_attenuation_proof_survives_serialization() -> Result<()> {
-    let issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let parent = make_scope(vec![make_grant(
         "srv",
@@ -468,8 +483,8 @@ fn empty_child_scope_attenuation_proof_survives_serialization() -> Result<()> {
     };
     let body = CapabilityTokenBody {
         id: "cap-empty-child".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: child,
         issued_at: 10,
         expires_at: 20,
@@ -484,7 +499,7 @@ fn empty_child_scope_attenuation_proof_survives_serialization() -> Result<()> {
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )?;
 
     let value = serde_json::to_value(&token)?;
@@ -550,20 +565,20 @@ fn capability_negotiation_preserves_explicit_disabled_features() {
 
 #[test]
 fn chain_binding_disabled_does_not_reject_v1_tokens() {
-    let issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-v1".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 10,
             expires_at: 20,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
     let mut negotiated = CapabilityNegotiation::t1_default();
@@ -577,6 +592,64 @@ fn chain_binding_disabled_does_not_reject_v1_tokens() {
             &negotiated,
         )
         .unwrap();
+}
+
+fn plain_delegation_scope() -> ChioScope {
+    make_scope(vec![make_grant(
+        "srv",
+        "tool",
+        vec![Operation::Invoke, Operation::Delegate],
+    )])
+}
+
+fn sign_plain_delegation(
+    issuer: &Arc<Keypair>,
+    subject: &PublicKey,
+    scope: ChioScope,
+) -> Result<CapabilityToken> {
+    let delegator = Arc::new(Keypair::generate());
+    let parent_link = DelegationLink::sign(
+        DelegationLinkBody {
+            capability_id: "cap-parent".to_string(),
+            delegator: delegator.public_key().id(),
+            delegatee: subject.id(),
+            attenuations: vec![],
+            timestamp: 100,
+            scope_hash: scope_hash(&scope).unwrap(),
+            aggregate_budget: None,
+            cumulative_approval: None,
+        },
+        &subject_signer(&delegator),
+    )
+    .unwrap();
+
+    CapabilityToken::sign_with_keys(
+        CapabilityTokenBody {
+            id: "cap-delegated-passthrough".to_string(),
+            issuer: issuer.public_key().id(),
+            subject: subject.id(),
+            scope,
+            issued_at: 100,
+            expires_at: 200,
+            delegation_chain: vec![parent_link],
+            aggregate_invocation_budget: None,
+        },
+        delegator_keys(&[delegator.public_key()]),
+        &capability_signer(issuer),
+    )
+}
+
+#[test]
+fn plain_delegation_rejects_an_empty_scope() {
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Keypair::generate();
+    let err =
+        sign_plain_delegation(&issuer, &subject.public_key(), ChioScope::default()).unwrap_err();
+    assert!(matches!(
+        err,
+        Error::AttenuationViolation { reason }
+            if reason == "parent capability scope does not authorize delegation"
+    ));
 }
 
 #[test]
@@ -588,38 +661,13 @@ fn plain_delegated_token_without_attenuation_proof_verifies_and_skips_chain_bind
     // hold via `validate_delegation_chain`. Requiring an
     // `attenuation_proof` in this shape would make every plain mobile/
     // context delegation flow unverifiable while adding no soundness.
-    let issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
 
-    let parent_link = DelegationLink::sign(
-        DelegationLinkBody {
-            capability_id: "cap-parent".to_string(),
-            delegator: issuer.public_key(),
-            delegatee: subject.public_key(),
-            attenuations: vec![],
-            timestamp: 100,
-            scope_hash: None,
-            aggregate_budget: None,
-            cumulative_approval: None,
-        },
-        &issuer,
-    )
-    .unwrap();
-
-    let token = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "cap-delegated-passthrough".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
-            scope: ChioScope::default(),
-            issued_at: 100,
-            expires_at: 200,
-            delegation_chain: vec![parent_link],
-            aggregate_invocation_budget: None,
-        },
-        &issuer,
-    )
-    .unwrap();
+    let scope = plain_delegation_scope();
+    let trusted_scope_hash = scope_hash(&scope).unwrap();
+    let token = sign_plain_delegation(&issuer, &subject.public_key(), scope).unwrap();
+    assert!(token.attenuation_proof.is_none());
 
     // A plain pass-through delegation should not require chain binding.
     assert!(
@@ -629,13 +677,17 @@ fn plain_delegated_token_without_attenuation_proof_verifies_and_skips_chain_bind
 
     // The leaf-token signature still verifies and the chain links still
     // validate independently.
-    assert!(token.verify_integrity_embedded_key().unwrap());
-    assert!(validate_delegation_chain(&token.delegation_chain, None).is_ok());
+    assert!(token.verify_signature(&issuer.public_key()).unwrap());
+    validate_delegation_chain(
+        &token.delegation_chain,
+        None,
+        &issuer.public_key().id(),
+        token.keys.as_ref(),
+    )
+    .unwrap();
 
     // The chain-binding entry point is a no-op for non-attenuated tokens.
-    token
-        .validate_chain_binding(&scope_hash(&ChioScope::default()).unwrap())
-        .unwrap();
+    token.validate_chain_binding(&trusted_scope_hash).unwrap();
 
     // Even when the peer disables `delegation_chain_binding`, a plain
     // pass-through delegation must still verify: there is no attenuation
@@ -645,10 +697,7 @@ fn plain_delegated_token_without_attenuation_proof_verifies_and_skips_chain_bind
         .features
         .insert(features::DELEGATION_CHAIN_BINDING.to_string(), false);
     token
-        .validate_chain_binding_with_features(
-            &scope_hash(&ChioScope::default()).unwrap(),
-            &negotiated,
-        )
+        .validate_chain_binding_with_features(&trusted_scope_hash, &negotiated)
         .unwrap();
 }
 
@@ -659,41 +708,30 @@ fn requires_chain_binding_tracks_only_new_attenuation() {
     // does NOT introduce narrowing; an explicit `attenuation_proof`,
     // non-empty `scope_attenuations`, or a `budget_share_bps` value
     // do.
-    let issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
 
     let plain_token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-plain".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 100,
             expires_at: 200,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
     assert!(!plain_token.requires_chain_binding());
 
-    let parent_link = DelegationLink::sign(
-        DelegationLinkBody {
-            capability_id: "cap-parent".to_string(),
-            delegator: issuer.public_key(),
-            delegatee: subject.public_key(),
-            attenuations: vec![],
-            timestamp: 100,
-            scope_hash: None,
-            aggregate_budget: None,
-            cumulative_approval: None,
-        },
-        &issuer,
-    )
-    .unwrap();
-    let mut delegated_token = plain_token.clone();
-    delegated_token.delegation_chain = vec![parent_link];
+    let delegated_token =
+        sign_plain_delegation(&issuer, &subject.public_key(), plain_delegation_scope()).unwrap();
+    assert!(delegated_token
+        .verify_signature(&issuer.public_key())
+        .unwrap());
     assert!(
         !delegated_token.requires_chain_binding(),
         "pass-through delegation does not introduce new attenuation"
@@ -714,94 +752,105 @@ fn requires_chain_binding_tracks_only_new_attenuation() {
 
 fn make_signed_link(
     capability_id: &str,
-    delegator_kp: &Keypair,
+    delegator_kp: &Arc<Keypair>,
     delegatee: &PublicKey,
     timestamp: u64,
 ) -> DelegationLink {
     let body = DelegationLinkBody {
         capability_id: capability_id.to_string(),
-        delegator: delegator_kp.public_key(),
-        delegatee: delegatee.clone(),
+        delegator: delegator_kp.public_key().id(),
+        delegatee: delegatee.id(),
         attenuations: vec![],
         timestamp,
-        scope_hash: None,
+        scope_hash: scope_hash(&ChioScope::default()).unwrap(),
         aggregate_budget: None,
         cumulative_approval: None,
     };
-    DelegationLink::sign(body, delegator_kp).unwrap()
+    DelegationLink::sign(body, &subject_signer(delegator_kp)).unwrap()
 }
 
 #[test]
 fn delegation_chain_valid() {
-    let kp_a = Keypair::generate();
-    let kp_b = Keypair::generate();
+    let kp_a = Arc::new(Keypair::generate());
+    let kp_b = Arc::new(Keypair::generate());
     let kp_c = Keypair::generate();
 
     let link1 = make_signed_link("cap-a", &kp_a, &kp_b.public_key(), 100);
     let link2 = make_signed_link("cap-b", &kp_b, &kp_c.public_key(), 200);
 
-    assert!(validate_delegation_chain(&[link1, link2], None).is_ok());
+    let issuer = Keypair::generate().public_key().id();
+    let keys = delegator_keys(&[kp_a.public_key(), kp_b.public_key()]);
+    assert!(validate_delegation_chain(&[link1, link2], None, &issuer, Some(&keys)).is_ok());
 }
 
 #[test]
 fn delegation_chain_broken_connectivity() {
-    let kp_a = Keypair::generate();
-    let kp_b = Keypair::generate();
-    let kp_c = Keypair::generate();
+    let kp_a = Arc::new(Keypair::generate());
+    let kp_b = Arc::new(Keypair::generate());
+    let kp_c = Arc::new(Keypair::generate());
     let kp_d = Keypair::generate();
 
     // link1: A -> B, link2: C -> D (not connected)
     let link1 = make_signed_link("cap-a", &kp_a, &kp_b.public_key(), 100);
     let link2 = make_signed_link("cap-c", &kp_c, &kp_d.public_key(), 200);
 
-    let err = validate_delegation_chain(&[link1, link2], None).unwrap_err();
+    let issuer = Keypair::generate().public_key().id();
+    let keys = delegator_keys(&[kp_a.public_key(), kp_c.public_key()]);
+    let err = validate_delegation_chain(&[link1, link2], None, &issuer, Some(&keys)).unwrap_err();
     assert!(err.to_string().contains("does not match"));
 }
 
 #[test]
 fn delegation_chain_non_monotonic_timestamps() {
-    let kp_a = Keypair::generate();
-    let kp_b = Keypair::generate();
+    let kp_a = Arc::new(Keypair::generate());
+    let kp_b = Arc::new(Keypair::generate());
     let kp_c = Keypair::generate();
 
     let link1 = make_signed_link("cap-a", &kp_a, &kp_b.public_key(), 200);
     let link2 = make_signed_link("cap-b", &kp_b, &kp_c.public_key(), 100); // earlier!
 
-    let err = validate_delegation_chain(&[link1, link2], None).unwrap_err();
+    let issuer = Keypair::generate().public_key().id();
+    let keys = delegator_keys(&[kp_a.public_key(), kp_b.public_key()]);
+    let err = validate_delegation_chain(&[link1, link2], None, &issuer, Some(&keys)).unwrap_err();
     assert!(err.to_string().contains("precedes"));
 }
 
 #[test]
 fn delegation_chain_exceeds_depth() {
-    let kp_a = Keypair::generate();
-    let kp_b = Keypair::generate();
+    let kp_a = Arc::new(Keypair::generate());
+    let kp_b = Arc::new(Keypair::generate());
     let kp_c = Keypair::generate();
 
     let link1 = make_signed_link("cap-a", &kp_a, &kp_b.public_key(), 100);
     let link2 = make_signed_link("cap-b", &kp_b, &kp_c.public_key(), 200);
 
-    let err = validate_delegation_chain(&[link1, link2], Some(1)).unwrap_err();
+    let issuer = Keypair::generate().public_key().id();
+    let keys = delegator_keys(&[kp_a.public_key(), kp_b.public_key()]);
+    let err =
+        validate_delegation_chain(&[link1, link2], Some(1), &issuer, Some(&keys)).unwrap_err();
     assert!(err.to_string().contains("exceeds maximum"));
 }
 
 #[test]
 fn delegation_chain_invalid_signature() {
-    let kp_a = Keypair::generate();
-    let kp_b = Keypair::generate();
+    let kp_a = Arc::new(Keypair::generate());
+    let kp_b = Arc::new(Keypair::generate());
     let kp_c = Keypair::generate();
 
     let mut link1 = make_signed_link("cap-a", &kp_a, &kp_b.public_key(), 100);
     // Tamper: change the delegatee after signing
-    link1.delegatee = kp_c.public_key();
+    link1.delegatee = kp_c.public_key().id();
 
-    let err = validate_delegation_chain(&[link1], None).unwrap_err();
+    let issuer = Keypair::generate().public_key().id();
+    let keys = delegator_keys(&[kp_a.public_key()]);
+    let err = validate_delegation_chain(&[link1], None, &issuer, Some(&keys)).unwrap_err();
     assert!(err.to_string().contains("signature invalid"));
 }
 
 #[test]
 fn delegation_link_serde_roundtrip() {
-    let kp_a = Keypair::generate();
-    let kp_b = Keypair::generate();
+    let kp_a = Arc::new(Keypair::generate());
+    let kp_b = Arc::new(Keypair::generate());
     let link = make_signed_link("cap-a", &kp_a, &kp_b.public_key(), 12345);
 
     let json = serde_json::to_string_pretty(&link).unwrap();
@@ -811,7 +860,7 @@ fn delegation_link_serde_roundtrip() {
     assert_eq!(link.delegator, restored.delegator);
     assert_eq!(link.delegatee, restored.delegatee);
     assert_eq!(link.timestamp, restored.timestamp);
-    assert_eq!(link.signature.to_hex(), restored.signature.to_hex());
+    assert_eq!(link.signature.to_text(), restored.signature.to_text());
 }
 
 #[test]
@@ -916,12 +965,12 @@ fn metered_billing_quote_validity_window_respects_optional_expiry() {
 
 #[test]
 fn governed_approval_token_signature_roundtrip() {
-    let approver = Keypair::generate();
+    let approver = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let body = GovernedApprovalTokenBody {
         id: "approval-1".to_string(),
-        approver: approver.public_key(),
-        subject: subject.public_key(),
+        approver: approver.public_key().id(),
+        subject: subject.public_key().id(),
         governed_intent_hash: "intent-hash".to_string(),
         request_id: "req-1".to_string(),
         threshold_proposal_hash: None,
@@ -930,38 +979,24 @@ fn governed_approval_token_signature_roundtrip() {
         decision: GovernedApprovalDecision::Approved,
     };
 
-    let token = GovernedApprovalToken::sign(body, &approver).unwrap();
+    let token = GovernedApprovalToken::sign(body, &subject_signer(&approver)).unwrap();
     let artifact_digest = token.artifact_digest().unwrap();
     let mut changed_token = token.clone();
     changed_token.request_id = "req-2".to_string();
 
-    assert!(token.verify_integrity_embedded_key().unwrap());
+    let pin = approver.public_key().id();
+    let keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, approver.public_key())]).unwrap();
+    assert!(token.verify_signature(&pin, &keys).unwrap());
+    assert!(!changed_token.verify_signature(&pin, &keys).unwrap());
     assert!(token.is_valid_at(1500));
     assert!(!token.is_valid_at(2000));
-    assert_eq!(token.subject, subject.public_key());
+    assert_eq!(token.subject, subject.public_key().id());
     assert_ne!(artifact_digest, changed_token.artifact_digest().unwrap());
 }
 
-#[test]
-fn governed_upstream_call_chain_proof_roundtrip_and_context_extraction() {
-    let signer = Keypair::generate();
-    let subject = Keypair::generate();
-    let proof = GovernedUpstreamCallChainProof::sign(
-        GovernedUpstreamCallChainProofBody {
-            signer: signer.public_key(),
-            subject: subject.public_key(),
-            chain_id: "chain-proof-1".to_string(),
-            parent_request_id: "req-parent-proof-1".to_string(),
-            parent_receipt_id: Some("rc-parent-proof-1".to_string()),
-            origin_subject: "origin-subject".to_string(),
-            delegator_subject: "delegator-subject".to_string(),
-            issued_at: 1000,
-            expires_at: 2000,
-        },
-        &signer,
-    )
-    .unwrap();
-    let intent = GovernedTransactionIntent {
+fn governed_intent_with_context() -> GovernedTransactionIntent {
+    GovernedTransactionIntent {
         id: "intent-proof-1".to_string(),
         server_id: "srv-pay".to_string(),
         tool_name: "charge".to_string(),
@@ -978,88 +1013,63 @@ fn governed_upstream_call_chain_proof_roundtrip_and_context_extraction() {
             delegator_subject: "delegator-subject".to_string(),
         }),
         autonomy: None,
-        context: Some(serde_json::json!({
-            GOVERNED_CALL_CHAIN_UPSTREAM_PROOF_CONTEXT_KEY: proof.clone(),
-            "note": "preserve-other-context"
-        })),
+        context: Some(serde_json::json!({"note": "preserve-other-context"})),
         body: GovernedTransactionIntentBody::ToolInvocation,
-    };
-
-    assert!(proof.verify_integrity_embedded_key().unwrap());
-    assert!(proof.is_valid_at(1500));
-    assert!(!proof.is_valid_at(2000));
-    assert!(proof.matches_context(intent.call_chain.as_ref().unwrap()));
-    assert_eq!(intent.upstream_call_chain_proof().unwrap(), Some(proof));
+    }
 }
 
 #[test]
-fn call_chain_continuation_token_roundtrip_and_matching_helpers() {
-    let signer = Keypair::generate();
-    let subject = Keypair::generate();
-    let session_anchor = SessionAnchorReference::new("anchor-1", "anchor-hash-1");
-    let call_chain = GovernedCallChainContext {
-        chain_id: "chain-cont-1".to_string(),
-        parent_request_id: "req-parent-cont-1".to_string(),
-        parent_receipt_id: Some("rc-parent-cont-1".to_string()),
-        origin_subject: "origin-subject".to_string(),
-        delegator_subject: "delegator-subject".to_string(),
-    };
-    let token = CallChainContinuationToken::sign(
-        CallChainContinuationTokenBody {
-            schema: CHIO_CALL_CHAIN_CONTINUATION_SCHEMA.to_string(),
-            token_id: "continuation-1".to_string(),
-            signer: signer.public_key(),
-            subject: subject.public_key(),
-            chain_id: call_chain.chain_id.clone(),
-            parent_request_id: call_chain.parent_request_id.clone(),
-            parent_receipt_id: call_chain.parent_receipt_id.clone(),
-            parent_receipt_hash: Some("receipt-hash-1".to_string()),
-            parent_session_anchor: Some(session_anchor.clone()),
-            current_subject: subject.public_key().to_hex(),
-            delegator_subject: call_chain.delegator_subject.clone(),
-            origin_subject: call_chain.origin_subject.clone(),
-            parent_capability_id: Some("cap-parent-1".to_string()),
-            delegation_link_hash: Some("delegation-link-hash-1".to_string()),
-            governed_intent_hash: Some("intent-hash-1".to_string()),
-            audience: Some(CallChainContinuationAudience {
-                server_id: "srv-pay".to_string(),
-                tool_name: "charge".to_string(),
-            }),
-            nonce: Some("nonce-1".to_string()),
-            issued_at: 1000,
-            expires_at: 2000,
-        },
-        &signer,
-    )
-    .unwrap();
-    let intent = GovernedTransactionIntent {
-        id: "intent-cont-1".to_string(),
-        server_id: "srv-pay".to_string(),
-        tool_name: "charge".to_string(),
-        purpose: "pay supplier".to_string(),
-        max_amount: None,
-        commerce: None,
-        metered_billing: None,
-        runtime_attestation: None,
-        call_chain: Some(call_chain.clone()),
-        autonomy: None,
-        context: Some(serde_json::json!({
-            GOVERNED_CALL_CHAIN_CONTINUATION_CONTEXT_KEY: token.clone()
-        })),
-        body: GovernedTransactionIntentBody::ToolInvocation,
-    };
+fn governed_intent_retains_and_binds_unrelated_context() {
+    let intent = governed_intent_with_context();
+    let hash = intent.binding_hash().unwrap();
+    let wire = serde_json::to_string(&intent).unwrap();
+    let mut restored: GovernedTransactionIntent = serde_json::from_str(&wire).unwrap();
+    assert_eq!(restored, intent);
+    assert_eq!(restored.binding_hash().unwrap(), hash);
+    restored.context.as_mut().unwrap()["note"] = serde_json::json!("changed");
+    assert_ne!(restored.binding_hash().unwrap(), hash);
+}
 
-    assert!(token.verify_integrity_embedded_key().unwrap());
-    assert!(token.matches_context(&call_chain));
-    assert!(token.matches_session_anchor(&session_anchor));
-    assert!(token.matches_target("srv-pay", "charge"));
-    assert!(token.matches_intent_hash("intent-hash-1"));
-    assert!(token.matches_subject(&subject.public_key()));
-    assert_eq!(
-        intent.explicit_continuation_token().unwrap(),
-        Some(token.clone())
-    );
-    assert_eq!(intent.continuation_token().unwrap(), Some(token));
+#[test]
+fn governed_intent_refuses_retired_call_chain_context_before_binding_and_on_wire() {
+    const REFUSAL: &str = "retired call-chain evidence in governed intent context";
+    for (field, evidence) in [
+        (
+            "callChainContinuation",
+            serde_json::json!({"tokenId": "continuation-1"}),
+        ),
+        (
+            "callChainUpstreamProof",
+            serde_json::json!({"chainId": "chain-proof-1"}),
+        ),
+    ] {
+        for has_call_chain in [true, false] {
+            for value in [serde_json::Value::Null, evidence.clone()] {
+                let mut intent = governed_intent_with_context();
+                if !has_call_chain {
+                    intent.call_chain = None;
+                }
+                // Seed the wire independently in case serialization also rejects the retired keys.
+                let mut wire = serde_json::to_value(&intent).unwrap();
+                wire["context"][field] = value.clone();
+                intent.context.as_mut().unwrap()[field] = value;
+                assert!(
+                    matches!(
+                        intent.binding_hash(),
+                        Err(Error::CanonicalJson(reason)) if reason == REFUSAL
+                    ),
+                    "{field}"
+                );
+                let raw = serde_json::to_string(&wire).unwrap();
+                for err in [
+                    serde_json::from_str::<GovernedTransactionIntent>(&raw).unwrap_err(),
+                    serde_json::from_value::<GovernedTransactionIntent>(wire).unwrap_err(),
+                ] {
+                    assert!(err.to_string().contains(REFUSAL), "{field}: {err}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -1643,143 +1653,10 @@ fn attenuation_serde_roundtrip() {
     assert_eq!(attenuations, restored);
 }
 
-#[test]
-fn ed25519_capability_token_is_byte_identical_without_algorithm_field() {
-    // Pre-existing Ed25519 tokens must serialize without any `algorithm`
-    // envelope field, so captured on-disk receipts and capability
-    // artifacts continue to round-trip through the schema validators.
-    let kp = Keypair::generate();
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-compat".to_string(),
-        issuer: kp.public_key(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let token = CapabilityToken::sign(body, &kp).unwrap();
-    let json = serde_json::to_value(&token).unwrap();
-    assert!(
-        json.get("algorithm").is_none(),
-        "Ed25519 tokens must omit the `algorithm` envelope field"
-    );
-    assert!(token.verify_integrity_embedded_key().unwrap());
-}
-
-#[test]
-fn capability_token_backend_signing_with_ed25519_verifies() {
-    let backend = crate::crypto::Ed25519Backend::generate();
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-backend".to_string(),
-        issuer: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let token = CapabilityToken::sign_with_backend(body, &backend).unwrap();
-    assert!(token.verify_integrity_embedded_key().unwrap());
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn capability_token_p256_round_trip() {
-    // A capability token signed with P-256 verifies when reconstructed
-    // through the exact same API path the kernel uses
-    // (`verify_signature` -> `verify_wrapped`).
-    let backend = crate::crypto::P256Backend::generate().expect("p256 backend");
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-p256".to_string(),
-        issuer: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let token = CapabilityToken::sign_with_backend(body, &backend).unwrap();
-    assert!(token.verify_integrity_embedded_key().unwrap());
-
-    // Round-trip through JSON (the wire format the kernel receives).
-    let wire = serde_json::to_string(&token).unwrap();
-    assert!(wire.contains("\"p256:"));
-    assert!(!wire.contains("\"algorithm\""));
-    let restored: CapabilityToken = serde_json::from_str(&wire).unwrap();
-    assert!(restored.verify_integrity_embedded_key().unwrap());
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn capability_token_p384_round_trip() {
-    let backend = crate::crypto::P384Backend::generate().expect("p384 backend");
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-p384".to_string(),
-        issuer: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let token = CapabilityToken::sign_with_backend(body, &backend).unwrap();
-    assert!(token.verify_integrity_embedded_key().unwrap());
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn capability_token_p256_tampered_body_fails() {
-    let backend = crate::crypto::P256Backend::generate().expect("p256 backend");
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-tamper".to_string(),
-        issuer: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let mut token = CapabilityToken::sign_with_backend(body, &backend).unwrap();
-    token.id = "cap-tampered".to_string();
-    assert!(!token.verify_integrity_embedded_key().unwrap());
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn governed_approval_token_p256_verifies() {
-    let backend = crate::crypto::P256Backend::generate().expect("p256 backend");
-    let subject = Keypair::generate();
-    let body = GovernedApprovalTokenBody {
-        id: "approval-p256".to_string(),
-        approver: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        governed_intent_hash: "hash-xyz".to_string(),
-        request_id: "req-1".to_string(),
-        threshold_proposal_hash: None,
-        issued_at: 1000,
-        expires_at: 2000,
-        decision: GovernedApprovalDecision::Approved,
-    };
-    let token = GovernedApprovalToken::sign_with_backend(body, &backend).unwrap();
-    assert!(token.verify_integrity_embedded_key().unwrap());
-}
-
 // ----- `delegate` mint helper -----------------------------------
 
-#[cfg(feature = "delegation")]
 fn delegate_parent_token(
-    parent_kp: &Keypair,
+    parent_kp: &Arc<Keypair>,
     subject_kp: &Keypair,
     scope: ChioScope,
     issued_at: u64,
@@ -1787,15 +1664,186 @@ fn delegate_parent_token(
 ) -> CapabilityToken {
     let body = CapabilityTokenBody {
         id: "cap-parent".to_string(),
-        issuer: parent_kp.public_key(),
-        subject: subject_kp.public_key(),
+        issuer: parent_kp.public_key().id(),
+        subject: subject_kp.public_key().id(),
         scope,
         issued_at,
         expires_at,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, parent_kp).unwrap()
+    CapabilityToken::sign(body, &capability_signer(parent_kp)).unwrap()
+}
+
+// Authenticate deliberately inconsistent inputs without relying on the
+// issuance API, which refuses to mint them.
+fn resign_and_verify_capability_body(
+    issuer: &Arc<Keypair>,
+    token: &mut CapabilityToken,
+) -> Result<()> {
+    use crate::crypto::{sign_wrapped_for_identity, verify_wrapped};
+
+    let pin = issuer.public_key();
+    let body = token.signing_body();
+    let (outcome, _) = sign_wrapped_for_identity(
+        &capability_signer(issuer),
+        &pin,
+        CHIO_CAPABILITY_SCHEMA,
+        &body,
+    )?;
+    token.signature = outcome.signature;
+    verify_wrapped(&pin, CHIO_CAPABILITY_SCHEMA, &body, &token.signature)
+}
+
+#[test]
+fn signed_header_checks_follow_signature_verification() -> Result<()> {
+    let (issuer, original) = bac573_capability_token(100, 200);
+    let pin = issuer.public_key();
+    assert!(original.verify_signature_at(&pin, 150)?);
+    for (id, issued_at, expires_at, expected) in [
+        ("", 100, 200, "capability id must not be empty"),
+        (
+            original.id.as_str(),
+            160,
+            160,
+            "capability issuance must precede expiry",
+        ),
+        (
+            original.id.as_str(),
+            160,
+            155,
+            "capability issuance must precede expiry",
+        ),
+    ] {
+        let mut token = original.clone();
+        token.id = id.to_string();
+        token.issued_at = issued_at;
+        token.expires_at = expires_at;
+        assert!(!token.verify_signature(&pin)?);
+        assert!(!token.verify_signature_at(&pin, 150)?);
+
+        resign_and_verify_capability_body(&issuer, &mut token)?;
+        assert!(matches!(
+            token.validate_ordinary_delegation(),
+            Err(Error::AttenuationViolation { reason }) if reason == expected
+        ));
+        for result in [
+            token.verify_signature(&pin),
+            token.verify_signature_at(&pin, 150),
+        ] {
+            assert!(
+                matches!(result, Err(Error::AttenuationViolation { reason }) if reason == expected)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ordinary_scope_requires_the_independent_pin_for_direct_and_plain_linked_tokens() -> Result<()> {
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Keypair::generate();
+    let authorized = plain_delegation_scope();
+    let pin = scope_hash(&authorized)?;
+    let other = scope_hash(&ChioScope::default())?;
+    let direct = delegate_parent_token(&issuer, &subject, authorized.clone(), 100, 200);
+    let linked = sign_plain_delegation(&issuer, &subject.public_key(), authorized)?;
+    assert!(matches!(
+        direct.validate_hop_declarations(&direct),
+        Err(Error::DelegationChainBroken { reason }) if reason == "a signed transition requires a delegation link"
+    ));
+    for token in [direct, linked] {
+        assert!(token.verify_signature(&issuer.public_key())?);
+        token.validate_ordinary_scope(&pin)?;
+        assert!(matches!(
+            token.validate_ordinary_scope(&other),
+            Err(Error::AttenuationViolation { reason }) if reason.contains("pinned issuer scope")
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn signed_hop_checks_both_expiry_declarations_against_parent_and_child() -> Result<()> {
+    let issuer = Arc::new(Keypair::generate());
+    let delegator = Arc::new(Keypair::generate());
+    let subject = Keypair::generate().public_key().id();
+    let authorized = plain_delegation_scope();
+    let pin = scope_hash(&authorized)?;
+    let parent = delegate_parent_token(&issuer, &delegator, authorized, 100, 200);
+    assert!(parent.verify_signature(&issuer.public_key())?);
+    parent.validate_ordinary_scope(&pin)?;
+    let scope = make_scope(vec![make_grant("srv", "tool", vec![Operation::Invoke])]);
+    let proof = AttenuationProof {
+        parent_scope_hash: pin.clone(),
+        child_scope_hash: scope_hash(&scope)?,
+        normalized_subset_proof: compute_attenuation_witness(&parent.scope, &scope)?,
+    };
+    let steps = |new_expires_at| vec![Attenuation::ShortenExpiry { new_expires_at }];
+    let link = |bound| {
+        DelegationLink::sign(
+            DelegationLinkBody {
+                capability_id: parent.id.clone(),
+                delegator: parent.subject,
+                delegatee: subject,
+                attenuations: steps(bound),
+                timestamp: 120,
+                scope_hash: pin.clone(),
+                aggregate_budget: None,
+                cumulative_approval: None,
+            },
+            &subject_signer(&delegator),
+        )
+    };
+    let child = CapabilityToken::sign_attenuated_with_keys(
+        CapabilityTokenAttenuationBody {
+            body: CapabilityTokenBody {
+                id: "cap-child".to_string(),
+                issuer: parent.issuer,
+                subject,
+                scope,
+                issued_at: 120,
+                expires_at: 180,
+                delegation_chain: vec![link(180)?],
+                aggregate_invocation_budget: None,
+            },
+            caveats: vec![],
+            scope_attenuations: steps(200),
+            attenuation_proof: proof,
+            budget_share_bps: None,
+        },
+        delegator_keys(&[delegator.public_key()]),
+        &capability_signer(&issuer),
+    )?;
+    assert!(child.verify_signature(&issuer.public_key())?);
+    child.validate_ordinary_scope(&pin)?;
+    assert!(matches!(
+        child.validate_ordinary_scope(&scope_hash(&child.scope)?),
+        Err(Error::DelegationChainBroken { reason }) if reason.contains("scope_hash does not match trust root")
+    ));
+    child.validate_hop_declarations(&parent)?;
+
+    // One party's valid declaration cannot excuse the other party's
+    // bound below the signed child expiry or above the parent expiry.
+    for (bound, expected) in [
+        (179, "declared ShortenExpiry step"),
+        (201, "attenuation step extends expiry"),
+    ] {
+        for (link_bound, leaf_bound) in [(bound, 180), (200, bound)] {
+            let mut candidate = child.clone();
+            let signed_link = link(link_bound)?;
+            assert!(signed_link.verify_signature(&delegator.public_key())?);
+            candidate.delegation_chain = vec![signed_link];
+            candidate.scope_attenuations = Some(steps(leaf_bound));
+            resign_and_verify_capability_body(&issuer, &mut candidate)?;
+            assert!(candidate.verify_signature(&issuer.public_key())?);
+            assert!(matches!(
+                candidate.validate_hop_declarations(&parent),
+                Err(Error::AttenuationViolation { reason }) if reason.contains(expected)
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "delegation")]
@@ -1803,21 +1851,26 @@ fn delegate_parent_token(
 fn delegate_mints_signed_link_for_subset_scope() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
     let parent_scope = make_scope(vec![make_grant(
         "srv-a",
         "tool-x",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope.clone(), 1000, 2000);
     let child_scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
 
     let receipt = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         1500,
@@ -1825,11 +1878,11 @@ fn delegate_mints_signed_link_for_subset_scope() {
     )
     .unwrap();
 
-    assert!(receipt.link.verify_integrity_embedded_key().unwrap());
-    assert_eq!(
-        receipt.link.scope_hash,
-        Some(scope_hash(&parent_scope).unwrap())
-    );
+    assert!(receipt
+        .link
+        .verify_signature(&subject.public_key())
+        .unwrap());
+    assert_eq!(receipt.link.scope_hash, scope_hash(&parent_scope).unwrap());
 }
 
 #[cfg(feature = "delegation")]
@@ -1837,14 +1890,15 @@ fn delegate_mints_signed_link_for_subset_scope() {
 fn delegate_rejects_widening_scope() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
     let parent_scope = make_scope(vec![make_grant(
         "srv-a",
         "tool-x",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     // Child tries to add a non-parent operation, widening the parent.
     let widened = make_scope(vec![make_grant(
@@ -1854,9 +1908,13 @@ fn delegate_rejects_widening_scope() {
     )]);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &widened,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         1500,
@@ -1871,16 +1929,21 @@ fn delegate_rejects_widening_scope() {
 fn delegate_rejects_parent_without_delegate_operation() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
     let parent_scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope.clone(), 1000, 2000);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &parent_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         1500,
@@ -1895,8 +1958,8 @@ fn delegate_rejects_parent_without_delegate_operation() {
 fn delegate_rejects_extending_expiry() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
     let parent_scope = make_scope(vec![make_grant(
         "srv-a",
@@ -1904,6 +1967,7 @@ fn delegate_rejects_extending_expiry() {
         vec![Operation::Invoke, Operation::Delegate],
     )]);
     let scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     let attenuation = crate::delegation_receipt::ScopeAttenuation {
@@ -1912,9 +1976,13 @@ fn delegate_rejects_extending_expiry() {
         budget_share_bps: None,
     };
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
@@ -1925,9 +1993,13 @@ fn delegate_rejects_extending_expiry() {
 
     // sanity: at-or-below parent expiry is accepted.
     let ok = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         ScopeAttenuation {
             steps: vec![],
@@ -1945,9 +2017,9 @@ fn delegate_rejects_extending_expiry() {
 fn delegate_rejects_wrong_delegator_key() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
-    let imposter = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
+    let imposter = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
     let parent_scope = make_scope(vec![make_grant(
         "srv-a",
@@ -1955,12 +2027,17 @@ fn delegate_rejects_wrong_delegator_key() {
         vec![Operation::Invoke, Operation::Delegate],
     )]);
     let scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &scope,
-        &imposter, // not parent.subject
+        &subject_signer(&imposter), // not parent.subject
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         1500,
@@ -1975,8 +2052,8 @@ fn delegate_rejects_wrong_delegator_key() {
 fn delegate_rejects_tampered_parent_signature() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
     let parent_scope = make_scope(vec![make_grant(
         "srv-a",
@@ -1984,13 +2061,18 @@ fn delegate_rejects_tampered_parent_signature() {
         vec![Operation::Invoke, Operation::Delegate],
     )]);
     let scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let mut parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     parent.id = "cap-parent-tampered".to_string();
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         1500,
@@ -2006,8 +2088,8 @@ fn delegate_rejects_tampered_parent_signature() {
 fn delegate_rejects_parent_before_issued_at() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
     let parent_scope = make_scope(vec![make_grant(
         "srv-a",
@@ -2015,12 +2097,17 @@ fn delegate_rejects_parent_before_issued_at() {
         vec![Operation::Invoke, Operation::Delegate],
     )]);
     let scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         999,
@@ -2039,8 +2126,8 @@ fn delegate_rejects_parent_before_issued_at() {
 fn delegate_rejects_signed_at_at_or_after_parent_expiry() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
     let parent_scope = make_scope(vec![make_grant(
         "srv-a",
@@ -2048,12 +2135,17 @@ fn delegate_rejects_signed_at_at_or_after_parent_expiry() {
         vec![Operation::Invoke, Operation::Delegate],
     )]);
     let scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         2000, // == parent.expires_at
@@ -2069,12 +2161,12 @@ fn delegate_rejects_signed_at_at_or_after_parent_expiry() {
 // "unexpired". Each checked entry point is fail-closed and signature-first.
 // ---------------------------------------------------------------------------
 
-fn bac573_capability_token(issued_at: u64, expires_at: u64) -> (Keypair, CapabilityToken) {
-    let kp = Keypair::generate();
+fn bac573_capability_token(issued_at: u64, expires_at: u64) -> (Arc<Keypair>, CapabilityToken) {
+    let kp = Arc::new(Keypair::generate());
     let body = CapabilityTokenBody {
         id: "bac573-cap".to_string(),
-        issuer: kp.public_key(),
-        subject: Keypair::generate().public_key(),
+        issuer: kp.public_key().id(),
+        subject: Keypair::generate().public_key().id(),
         scope: make_scope(vec![make_grant(
             "srv-a",
             "file_read",
@@ -2085,37 +2177,37 @@ fn bac573_capability_token(issued_at: u64, expires_at: u64) -> (Keypair, Capabil
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let token = CapabilityToken::sign(body, &kp).unwrap();
+    let token = CapabilityToken::sign(body, &capability_signer(&kp)).unwrap();
     (kp, token)
 }
 
 #[test]
 fn bac573_capability_token_verify_at_within_window_passes() {
-    let (_kp, token) = bac573_capability_token(1000, 2000);
-    assert!(token.verify_integrity_embedded_key_at(1500).unwrap());
+    let (kp, token) = bac573_capability_token(1000, 2000);
+    assert!(token.verify_signature_at(&kp.public_key(), 1500).unwrap());
     // Boundaries: issued_at is inclusive, expires_at is exclusive.
-    assert!(token.verify_integrity_embedded_key_at(1000).unwrap());
+    assert!(token.verify_signature_at(&kp.public_key(), 1000).unwrap());
 }
 
 #[test]
 fn bac573_capability_token_verify_at_expired_is_rejected() {
-    let (_kp, token) = bac573_capability_token(1000, 2000);
+    let (kp, token) = bac573_capability_token(1000, 2000);
     // now == expires_at and now > expires_at both reject (fail-closed).
     assert!(matches!(
-        token.verify_integrity_embedded_key_at(2000),
+        token.verify_signature_at(&kp.public_key(), 2000),
         Err(Error::CapabilityExpired { expires_at: 2000 })
     ));
     assert!(matches!(
-        token.verify_integrity_embedded_key_at(9999),
+        token.verify_signature_at(&kp.public_key(), 9999),
         Err(Error::CapabilityExpired { expires_at: 2000 })
     ));
 }
 
 #[test]
 fn bac573_capability_token_verify_at_not_yet_valid_is_rejected() {
-    let (_kp, token) = bac573_capability_token(1000, 2000);
+    let (kp, token) = bac573_capability_token(1000, 2000);
     assert!(matches!(
-        token.verify_integrity_embedded_key_at(999),
+        token.verify_signature_at(&kp.public_key(), 999),
         Err(Error::CapabilityNotYetValid { not_before: 1000 })
     ));
 }
@@ -2125,73 +2217,26 @@ fn bac573_capability_token_verify_at_bad_signature_fails_before_time_check() {
     // An expired token whose signature is ALSO invalid must report the
     // signature failure (Ok(false)), not the time error: signature is checked
     // first, so the time window cannot leak through a forged token.
-    let (_kp, mut token) = bac573_capability_token(1000, 2000);
-    token.subject = Keypair::generate().public_key(); // breaks the signature
-    assert!(!token.verify_integrity_embedded_key_at(9999).unwrap());
+    let (kp, mut token) = bac573_capability_token(1000, 2000);
+    token.subject = Keypair::generate().public_key().id(); // breaks the signature
+    assert!(!token.verify_signature_at(&kp.public_key(), 9999).unwrap());
     // And in-window with a broken signature is still a plain rejection.
-    assert!(!token.verify_integrity_embedded_key_at(1500).unwrap());
+    assert!(!token.verify_signature_at(&kp.public_key(), 1500).unwrap());
 }
 
-#[test]
-fn bac573_capability_token_verify_with_floor_at_folds_time_and_floor() {
-    let (_kp, token) = bac573_capability_token(1000, 2000);
-    // In-window + allowed floor verifies.
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor_at(
-            CapabilityCryptoFloor::AllowClassical,
-            1500
-        ),
-        Ok(true)
-    ));
-    // In-window but floor rejects classical: floor error, not a time error.
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor_at(CapabilityCryptoFloor::PqRequired, 1500),
-        Err(CapabilityFloorVerifyError::RejectedByCryptoFloor { .. })
-    ));
-    // Floor + signature pass but expired: surfaced as Crypto(CapabilityExpired).
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor_at(
-            CapabilityCryptoFloor::AllowClassical,
-            2000
-        ),
-        Err(CapabilityFloorVerifyError::Crypto(
-            Error::CapabilityExpired { expires_at: 2000 }
-        ))
-    ));
-    // Not yet valid: surfaced as Crypto(CapabilityNotYetValid).
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor_at(
-            CapabilityCryptoFloor::AllowClassical,
-            999
-        ),
-        Err(CapabilityFloorVerifyError::Crypto(
-            Error::CapabilityNotYetValid { not_before: 1000 }
-        ))
-    ));
-}
-
-#[test]
-fn bac573_capability_token_verify_with_floor_at_bad_signature_fails_first() {
-    let (_kp, mut token) = bac573_capability_token(1000, 2000);
-    // Break the signature, then verify an expired window.
-    token.subject = Keypair::generate().public_key();
-    // Expired AND broken signature: floor ok, signature fails -> Ok(false),
-    // never the time error.
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor_at(
-            CapabilityCryptoFloor::AllowClassical,
-            9999
-        ),
-        Ok(false)
-    ));
-}
-
-fn bac573_approval_token(issued_at: u64, expires_at: u64) -> (Keypair, GovernedApprovalToken) {
-    let approver = Keypair::generate();
+fn bac573_approval_token(
+    issued_at: u64,
+    expires_at: u64,
+) -> (
+    crate::crypto::KeyId,
+    DisjointRoleKeys,
+    GovernedApprovalToken,
+) {
+    let approver = Arc::new(Keypair::generate());
     let body = GovernedApprovalTokenBody {
         id: "bac573-approval".to_string(),
-        approver: approver.public_key(),
-        subject: Keypair::generate().public_key(),
+        approver: approver.public_key().id(),
+        subject: Keypair::generate().public_key().id(),
         governed_intent_hash: "intent-hash".to_string(),
         request_id: "req-1".to_string(),
         threshold_proposal_hash: None,
@@ -2199,129 +2244,32 @@ fn bac573_approval_token(issued_at: u64, expires_at: u64) -> (Keypair, GovernedA
         expires_at,
         decision: GovernedApprovalDecision::Approved,
     };
-    let token = GovernedApprovalToken::sign(body, &approver).unwrap();
-    (approver, token)
+    let token = GovernedApprovalToken::sign(body, &subject_signer(&approver)).unwrap();
+    let keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, approver.public_key())]).unwrap();
+    (approver.public_key().id(), keys, token)
 }
 
 #[test]
 fn bac573_approval_token_verify_at_window_enforced() {
-    let (_approver, token) = bac573_approval_token(1000, 2000);
-    assert!(token.verify_integrity_embedded_key_at(1500).unwrap());
+    let (pin, keys, token) = bac573_approval_token(1000, 2000);
+    assert!(token.verify_signature_at(&pin, 1500, &keys).unwrap());
     assert!(matches!(
-        token.verify_integrity_embedded_key_at(2000),
+        token.verify_signature_at(&pin, 2000, &keys),
         Err(Error::CapabilityExpired { expires_at: 2000 })
     ));
     assert!(matches!(
-        token.verify_integrity_embedded_key_at(999),
+        token.verify_signature_at(&pin, 999, &keys),
         Err(Error::CapabilityNotYetValid { not_before: 1000 })
     ));
 }
 
 #[test]
 fn bac573_approval_token_verify_at_bad_signature_fails_first() {
-    let (_approver, mut token) = bac573_approval_token(1000, 2000);
+    let (pin, keys, mut token) = bac573_approval_token(1000, 2000);
     // Break the signature; expired and forged -> signature failure first.
-    token.subject = Keypair::generate().public_key();
-    assert!(!token.verify_integrity_embedded_key_at(9999).unwrap());
-}
-
-fn bac573_upstream_proof(
-    issued_at: u64,
-    expires_at: u64,
-) -> (Keypair, GovernedUpstreamCallChainProof) {
-    let signer = Keypair::generate();
-    let proof = GovernedUpstreamCallChainProof::sign(
-        GovernedUpstreamCallChainProofBody {
-            signer: signer.public_key(),
-            subject: Keypair::generate().public_key(),
-            chain_id: "chain-1".to_string(),
-            parent_request_id: "req-parent-1".to_string(),
-            parent_receipt_id: Some("rc-parent-1".to_string()),
-            origin_subject: "origin-subject".to_string(),
-            delegator_subject: "delegator-subject".to_string(),
-            issued_at,
-            expires_at,
-        },
-        &signer,
-    )
-    .unwrap();
-    (signer, proof)
-}
-
-#[test]
-fn bac573_upstream_proof_verify_at_window_enforced() {
-    let (_signer, proof) = bac573_upstream_proof(1000, 2000);
-    assert!(proof.verify_integrity_embedded_key_at(1500).unwrap());
-    assert!(matches!(
-        proof.verify_integrity_embedded_key_at(2000),
-        Err(Error::CapabilityExpired { expires_at: 2000 })
-    ));
-    assert!(matches!(
-        proof.verify_integrity_embedded_key_at(999),
-        Err(Error::CapabilityNotYetValid { not_before: 1000 })
-    ));
-}
-
-#[test]
-fn bac573_upstream_proof_verify_at_bad_signature_fails_first() {
-    let (_signer, mut proof) = bac573_upstream_proof(1000, 2000);
-    proof.subject = Keypair::generate().public_key(); // breaks the signature
-    assert!(!proof.verify_integrity_embedded_key_at(9999).unwrap());
-}
-
-fn bac573_continuation_token(
-    issued_at: u64,
-    expires_at: u64,
-) -> (Keypair, CallChainContinuationToken) {
-    let signer = Keypair::generate();
-    let subject = Keypair::generate();
-    let token = CallChainContinuationToken::sign(
-        CallChainContinuationTokenBody {
-            schema: CHIO_CALL_CHAIN_CONTINUATION_SCHEMA.to_string(),
-            token_id: "continuation-1".to_string(),
-            signer: signer.public_key(),
-            subject: subject.public_key(),
-            chain_id: "chain-1".to_string(),
-            parent_request_id: "req-parent-1".to_string(),
-            parent_receipt_id: Some("rc-parent-1".to_string()),
-            parent_receipt_hash: Some("receipt-hash-1".to_string()),
-            parent_session_anchor: None,
-            current_subject: subject.public_key().to_hex(),
-            delegator_subject: "delegator-subject".to_string(),
-            origin_subject: "origin-subject".to_string(),
-            parent_capability_id: Some("cap-parent-1".to_string()),
-            delegation_link_hash: Some("delegation-link-hash-1".to_string()),
-            governed_intent_hash: Some("intent-hash-1".to_string()),
-            audience: None,
-            nonce: Some("nonce-1".to_string()),
-            issued_at,
-            expires_at,
-        },
-        &signer,
-    )
-    .unwrap();
-    (signer, token)
-}
-
-#[test]
-fn bac573_continuation_token_verify_at_window_enforced() {
-    let (_signer, token) = bac573_continuation_token(1000, 2000);
-    assert!(token.verify_integrity_embedded_key_at(1500).unwrap());
-    assert!(matches!(
-        token.verify_integrity_embedded_key_at(2000),
-        Err(Error::CapabilityExpired { expires_at: 2000 })
-    ));
-    assert!(matches!(
-        token.verify_integrity_embedded_key_at(999),
-        Err(Error::CapabilityNotYetValid { not_before: 1000 })
-    ));
-}
-
-#[test]
-fn bac573_continuation_token_verify_at_bad_signature_fails_first() {
-    let (_signer, mut token) = bac573_continuation_token(1000, 2000);
-    token.subject = Keypair::generate().public_key(); // breaks the signature
-    assert!(!token.verify_integrity_embedded_key_at(9999).unwrap());
+    token.subject = Keypair::generate().public_key().id();
+    assert!(!token.verify_signature_at(&pin, 9999, &keys).unwrap());
 }
 
 // ---------------------------------------------------------------------------
@@ -2355,8 +2303,8 @@ fn capped_grant(
 fn delegate_accepts_valid_narrowing_step() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     let parent_scope = make_scope(vec![capped_grant(
@@ -2366,6 +2314,7 @@ fn delegate_accepts_valid_narrowing_step() {
         Some(10),
         None,
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child scope narrows max_invocations 10 -> 4; the step mirrors that.
@@ -2383,16 +2332,23 @@ fn delegate_accepts_valid_narrowing_step() {
     }]);
 
     let receipt = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
         [9_u8; 16],
     )
     .unwrap();
-    assert!(receipt.link.verify_integrity_embedded_key().unwrap());
+    assert!(receipt
+        .link
+        .verify_signature(&subject.public_key())
+        .unwrap());
     assert_eq!(receipt.link.attenuations.len(), 1);
 }
 
@@ -2403,8 +2359,8 @@ fn delegate_accepts_valid_narrowing_step() {
 fn delegate_rejects_widening_step() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     let parent_scope = make_scope(vec![capped_grant(
@@ -2414,6 +2370,7 @@ fn delegate_rejects_widening_step() {
         Some(10),
         None,
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child scope is a valid subset (max 5 <= 10), so subset validation passes,
@@ -2432,9 +2389,13 @@ fn delegate_rejects_widening_step() {
     }]);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
@@ -2450,8 +2411,8 @@ fn delegate_rejects_widening_step() {
 fn delegate_rejects_step_for_unknown_tool() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     let parent_scope = make_scope(vec![make_grant(
@@ -2459,6 +2420,7 @@ fn delegate_rejects_step_for_unknown_tool() {
         "tool-x",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     let child_scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
 
@@ -2469,9 +2431,13 @@ fn delegate_rejects_step_for_unknown_tool() {
     }]);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
@@ -2488,8 +2454,8 @@ fn delegate_rejects_step_for_unknown_tool() {
 fn delegate_rejects_cost_step_currency_switch() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     let parent_scope = make_scope(vec![capped_grant(
@@ -2502,6 +2468,7 @@ fn delegate_rejects_cost_step_currency_switch() {
             currency: "USD".to_string(),
         }),
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     let child_scope = make_scope(vec![capped_grant(
         "srv-a",
@@ -2525,9 +2492,13 @@ fn delegate_rejects_cost_step_currency_switch() {
     }]);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
@@ -2544,8 +2515,8 @@ fn delegate_rejects_cost_step_currency_switch() {
 fn delegate_enforces_parent_relative_budget_share() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     let parent_scope = make_scope(vec![make_grant(
@@ -2555,6 +2526,7 @@ fn delegate_enforces_parent_relative_budget_share() {
     )]);
     // Parent only holds 30% of the budget; re-sign as an attenuated token so the
     // budget_share_bps is covered by the signature and verify_signature() passes.
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let plain = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     let attenuated_parent = CapabilityToken::sign_attenuated(
         CapabilityTokenAttenuationBody {
@@ -2569,10 +2541,12 @@ fn delegate_enforces_parent_relative_budget_share() {
             },
             budget_share_bps: Some(3_000),
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
-    assert!(attenuated_parent.verify_integrity_embedded_key().unwrap());
+    assert!(attenuated_parent
+        .verify_signature(&issuer.public_key())
+        .unwrap());
     let child_scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
 
     // A child claiming 50% exceeds the parent's 30% -> reject.
@@ -2582,9 +2556,13 @@ fn delegate_enforces_parent_relative_budget_share() {
         budget_share_bps: Some(5_000),
     };
     let err = delegate(
-        &attenuated_parent,
+        DelegationParent {
+            token: &attenuated_parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         over,
         1500,
@@ -2600,9 +2578,13 @@ fn delegate_enforces_parent_relative_budget_share() {
         budget_share_bps: Some(2_000),
     };
     let ok = delegate(
-        &attenuated_parent,
+        DelegationParent {
+            token: &attenuated_parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         within,
         1500,
@@ -2621,8 +2603,8 @@ fn delegate_enforces_parent_relative_budget_share() {
 fn delegate_requires_child_share_under_attenuated_parent() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     let parent_scope = make_scope(vec![make_grant(
@@ -2632,6 +2614,7 @@ fn delegate_requires_child_share_under_attenuated_parent() {
     )]);
     // Parent only holds 30% of the budget; re-sign as an attenuated token so the
     // budget_share_bps is covered by the signature and verify_signature() passes.
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let plain = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     let attenuated_parent = CapabilityToken::sign_attenuated(
         CapabilityTokenAttenuationBody {
@@ -2646,10 +2629,12 @@ fn delegate_requires_child_share_under_attenuated_parent() {
             },
             budget_share_bps: Some(3_000),
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
-    assert!(attenuated_parent.verify_integrity_embedded_key().unwrap());
+    assert!(attenuated_parent
+        .verify_signature(&issuer.public_key())
+        .unwrap());
     let child_scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
 
     // Child OMITS budget_share_bps while the parent holds a reduced 30% share ->
@@ -2660,9 +2645,13 @@ fn delegate_requires_child_share_under_attenuated_parent() {
         budget_share_bps: None,
     };
     let err = delegate(
-        &attenuated_parent,
+        DelegationParent {
+            token: &attenuated_parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         omitted,
         1500,
@@ -2678,9 +2667,13 @@ fn delegate_requires_child_share_under_attenuated_parent() {
         budget_share_bps: Some(2_500),
     };
     let ok = delegate(
-        &attenuated_parent,
+        DelegationParent {
+            token: &attenuated_parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         within,
         1500,
@@ -2698,8 +2691,8 @@ fn delegate_requires_child_share_under_attenuated_parent() {
 fn delegate_honors_wildcard_parent_grant_in_step_validation() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     // Parent grants every server and tool via `*:*` and authorizes delegation.
@@ -2708,6 +2701,7 @@ fn delegate_honors_wildcard_parent_grant_in_step_validation() {
         "*",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child narrows to a single concrete tool; the step targets that concrete
@@ -2731,16 +2725,23 @@ fn delegate_honors_wildcard_parent_grant_in_step_validation() {
     }]);
 
     let receipt = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
         [3_u8; 16],
     )
     .unwrap();
-    assert!(receipt.link.verify_integrity_embedded_key().unwrap());
+    assert!(receipt
+        .link
+        .verify_signature(&subject.public_key())
+        .unwrap());
     assert_eq!(receipt.link.attenuations.len(), 1);
 }
 
@@ -2748,7 +2749,7 @@ fn delegate_honors_wildcard_parent_grant_in_step_validation() {
 /// `budget_share_bps`, so the share is covered by the signature.
 #[cfg(feature = "delegation")]
 fn attenuated_share_parent(
-    issuer: &Keypair,
+    issuer: &Arc<Keypair>,
     plain: &CapabilityToken,
     budget_share_bps: u16,
 ) -> CapabilityToken {
@@ -2765,7 +2766,7 @@ fn attenuated_share_parent(
             },
             budget_share_bps: Some(budget_share_bps),
         },
-        issuer,
+        &capability_signer(issuer),
     )
     .unwrap()
 }
@@ -2780,8 +2781,8 @@ fn attenuated_share_parent(
 fn delegate_allows_omitted_share_for_full_share_parent() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     let parent_scope = make_scope(vec![make_grant(
@@ -2789,9 +2790,12 @@ fn delegate_allows_omitted_share_for_full_share_parent() {
         "tool-x",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let plain = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     let full_share_parent = attenuated_share_parent(&issuer, &plain, 10_000);
-    assert!(full_share_parent.verify_integrity_embedded_key().unwrap());
+    assert!(full_share_parent
+        .verify_signature(&issuer.public_key())
+        .unwrap());
     let child_scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
 
     // Child OMITS budget_share_bps; the parent holds the full 100% share, so the
@@ -2802,9 +2806,13 @@ fn delegate_allows_omitted_share_for_full_share_parent() {
         budget_share_bps: None,
     };
     let ok = delegate(
-        &full_share_parent,
+        DelegationParent {
+            token: &full_share_parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         omitted,
         1500,
@@ -2823,8 +2831,8 @@ fn delegate_allows_omitted_share_for_full_share_parent() {
 fn delegate_searches_all_matching_grants_for_step_narrowing() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     // Parent has a broad `*:*` grant (Invoke + Delegate only) FIRST, then a
@@ -2842,6 +2850,7 @@ fn delegate_searches_all_matching_grants_for_step_narrowing() {
             ],
         ),
     ]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child drops ReadResult (keeps Invoke); the declared RemoveOperation step is
@@ -2854,16 +2863,23 @@ fn delegate_searches_all_matching_grants_for_step_narrowing() {
     }]);
 
     let receipt = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
         [8_u8; 16],
     )
     .unwrap();
-    assert!(receipt.link.verify_integrity_embedded_key().unwrap());
+    assert!(receipt
+        .link
+        .verify_signature(&subject.public_key())
+        .unwrap());
     assert_eq!(receipt.link.attenuations.len(), 1);
 }
 
@@ -2876,8 +2892,8 @@ fn delegate_searches_all_matching_grants_for_step_narrowing() {
 fn delegate_rejects_step_not_reflected_in_child() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     let parent_scope = make_scope(vec![make_grant(
@@ -2885,6 +2901,7 @@ fn delegate_rejects_step_not_reflected_in_child() {
         "tool-x",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child has NO constraint, but the step declares AddConstraint -> the
@@ -2897,9 +2914,13 @@ fn delegate_rejects_step_not_reflected_in_child() {
     }]);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
@@ -2924,8 +2945,8 @@ fn delegate_rejects_step_not_reflected_in_child() {
 fn delegate_rejects_wildcard_remove_operation_step_not_reflected_in_concrete_child() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     // Parent grants every server and tool via `*:*` and authorizes delegation.
@@ -2934,6 +2955,7 @@ fn delegate_rejects_wildcard_remove_operation_step_not_reflected_in_concrete_chi
         "*",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child is concrete and STILL holds Invoke on srv-a:tool-x.
@@ -2948,9 +2970,13 @@ fn delegate_rejects_wildcard_remove_operation_step_not_reflected_in_concrete_chi
     }]);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
@@ -2971,8 +2997,8 @@ fn delegate_rejects_wildcard_remove_operation_step_not_reflected_in_concrete_chi
 fn delegate_accepts_wildcard_remove_operation_step_reflected_in_concrete_child() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     let parent_scope = make_scope(vec![make_grant(
@@ -2984,6 +3010,7 @@ fn delegate_accepts_wildcard_remove_operation_step_reflected_in_concrete_child()
             Operation::ReadResult,
         ],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Concrete child keeps Invoke but drops ReadResult, so the wildcard removal
@@ -2996,16 +3023,23 @@ fn delegate_accepts_wildcard_remove_operation_step_reflected_in_concrete_child()
     }]);
 
     let receipt = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
         [10_u8; 16],
     )
     .unwrap();
-    assert!(receipt.link.verify_integrity_embedded_key().unwrap());
+    assert!(receipt
+        .link
+        .verify_signature(&subject.public_key())
+        .unwrap());
     assert_eq!(receipt.link.attenuations.len(), 1);
 }
 
@@ -3029,8 +3063,8 @@ fn delegate_accepts_wildcard_remove_operation_step_reflected_in_concrete_child()
 fn delegate_rejects_concrete_remove_operation_step_not_reflected_in_wildcard_child() {
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
 
     let parent_scope = make_scope(vec![make_grant(
@@ -3038,6 +3072,7 @@ fn delegate_rejects_concrete_remove_operation_step_not_reflected_in_wildcard_chi
         "*",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child is wildcard and STILL holds Invoke on srv-a:tool-x via its asterisk.
@@ -3056,9 +3091,13 @@ fn delegate_rejects_concrete_remove_operation_step_not_reflected_in_wildcard_chi
     }]);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         attenuation,
         1500,
@@ -3074,7 +3113,6 @@ mod authority_readers;
 fn capability_token_pinned_verify_refuses_another_issuer_key() {
     let (kp, token) = bac573_capability_token(1000, 2000);
     let other = Keypair::from_seed(&[0x5a; 32]).public_key();
-    let floor = CapabilityCryptoFloor::AllowClassical;
 
     assert!(matches!(
         token.verify_signature(&other),
@@ -3084,20 +3122,8 @@ fn capability_token_pinned_verify_refuses_another_issuer_key() {
         token.verify_signature_at(&other, 1500),
         Err(Error::SignerKeyMismatch)
     ));
-    assert!(matches!(
-        token.verify_signature_with_floor(&other, floor),
-        Err(CapabilityFloorVerifyError::Crypto(Error::SignerKeyMismatch))
-    ));
-    assert!(matches!(
-        token.verify_signature_with_floor_at(&other, floor, 1500),
-        Err(CapabilityFloorVerifyError::Crypto(Error::SignerKeyMismatch))
-    ));
 
     let issuer = kp.public_key();
     assert!(token.verify_signature(&issuer).unwrap());
     assert!(token.verify_signature_at(&issuer, 1500).unwrap());
-    assert!(token.verify_signature_with_floor(&issuer, floor).unwrap());
-    assert!(token
-        .verify_signature_with_floor_at(&issuer, floor, 1500)
-        .unwrap());
 }

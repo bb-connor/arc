@@ -1,5 +1,3 @@
-#![allow(deprecated)]
-
 use super::*;
 use crate::admission_operation::{
     AdmissionAttachment, AdmissionBeginResult, AdmissionCaptureError, AdmissionCommandResult,
@@ -41,12 +39,9 @@ use chio_core::capability::{
         DelegationLinkBody,
     },
     governance::{
-        CallChainContinuationAudience, CallChainContinuationToken, CallChainContinuationTokenBody,
         GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
         GovernedAutonomyContext, GovernedAutonomyTier, GovernedCallChainContext,
-        GovernedTransactionIntent, GovernedUpstreamCallChainProof,
-        GovernedUpstreamCallChainProofBody, GOVERNED_CALL_CHAIN_CONTINUATION_CONTEXT_KEY,
-        GOVERNED_CALL_CHAIN_UPSTREAM_PROOF_CONTEXT_KEY,
+        GovernedTransactionIntent,
     },
     scope::{
         ChioScope, Constraint, MonetaryAmount, Operation, PromptGrant, ResourceGrant, ToolGrant,
@@ -152,21 +147,19 @@ use support::budget_store_impls::{
     delegate_authority_fenced_budget_methods, reject_authority_fenced_budget_methods,
 };
 use support_monetary::{
-    attach_governed_call_chain_continuation_token, attach_governed_upstream_call_chain_proof,
     make_attestation_trust_policy, make_attested_attestation_trust_policy, make_credit_bond,
     make_dpop_kernel_and_cap, make_dpop_proof, make_governed_acp_intent,
     make_governed_acp_monetary_grant, make_governed_approval_token, make_governed_autonomy_context,
-    make_governed_call_chain_context, make_governed_call_chain_continuation_token,
-    make_governed_intent, make_governed_monetary_grant, make_governed_upstream_call_chain_proof,
+    make_governed_call_chain_context, make_governed_intent, make_governed_monetary_grant,
     make_invocation_limited_grant, make_metered_billing_context, make_monetary_config,
     make_monetary_grant, make_runtime_attestation, make_sibling_sum_invocation_fixture,
     make_sibling_sum_monetary_fixture, make_trusted_azure_runtime_attestation,
     make_trusted_google_runtime_attestation, make_trusted_nitro_runtime_attestation,
     spawn_bound_acp_test_server, with_minimum_autonomy_tier, with_minimum_runtime_assurance,
     CountingMonetaryServer, CreditBondFixture, FailingMonetaryServer, GovernedAcpIntentFixture,
-    GovernedCallChainContinuationTokenFixture, MonetaryCostServer, PendingMonetaryServer,
-    ReverseFailingBudgetStore, SiblingSumInvocationFixture, SiblingSumMonetaryFixture,
-    StaticPriceOracle, TrackingPaymentAdapter, UnmeasuredCostServer,
+    MonetaryCostServer, PendingMonetaryServer, ReverseFailingBudgetStore,
+    SiblingSumInvocationFixture, SiblingSumMonetaryFixture, StaticPriceOracle,
+    TrackingPaymentAdapter, UnmeasuredCostServer,
 };
 use support_tool_approval::bind_test_tool_approval;
 #[path = "tests/capability_liveness.rs"]
@@ -179,6 +172,8 @@ mod decision_model_witness;
 mod guard_pipeline;
 #[path = "tests/hot_path_deadlines.rs"]
 mod hot_path_deadlines;
+#[path = "tests/settlement_rotation.rs"]
+mod settlement_rotation;
 #[path = "tests/settlement_routing.rs"]
 mod settlement_routing;
 use hot_path_deadlines::HangingToolServer;
@@ -220,6 +215,7 @@ mod session;
 mod session_sampling_elicitation;
 #[path = "tests/session_security_context.rs"]
 mod session_security_context;
+pub(in crate::kernel) use approval_flow::SingularRefusal;
 use approval_flow::{hitl_make_request, hitl_sign_token, CoreKeypair, FixedThresholdRequirement};
 #[path = "tests/approval_deadlines.rs"]
 mod approval_deadlines;
@@ -232,10 +228,10 @@ mod session_reports;
 
 #[path = "tests/protocol_refusal.rs"]
 mod protocol_refusal;
-#[path = "tests/threshold_crypto_floor.rs"]
-mod threshold_crypto_floor;
 #[path = "tests/threshold_issuance.rs"]
 mod threshold_issuance;
+#[path = "tests/threshold_verifiers.rs"]
+mod threshold_verifiers;
 use execution_nonce_support::{binding_for_request, kernel_with_nonce, mint_nonce_for_request};
 #[path = "tests/execution_nonce.rs"]
 mod execution_nonce;
@@ -342,3 +338,10 @@ mod receipt_namespace;
 mod evidence_recovery;
 #[path = "tests/obligation_capacity.rs"]
 mod obligation_capacity;
+
+#[path = "key_resolver/tests.rs"]
+mod key_resolver_tests;
+
+pub(crate) fn settlement_test_config() -> KernelConfig {
+    make_config()
+}

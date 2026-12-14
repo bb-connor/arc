@@ -263,12 +263,16 @@ fn financial_receipt_carries_hold_lineage_and_guarantee_level() {
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         &keypair,
     )
     .expect("sign receipt");
+    assert_eq!(receipt.subject, None);
+    assert!(receipt
+        .verify_signature(&keypair.public_key())
+        .expect("verify receipt with the original key"));
 
     let extracted_financial = receipt
         .financial_metadata()

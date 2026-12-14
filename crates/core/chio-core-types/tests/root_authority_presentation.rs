@@ -5,12 +5,17 @@ use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::root_authority::{chain_digest, CapabilityPresentation, Sha256Digest};
 use serde_json::{json, Value};
 
+#[path = "support/pq_example_keys.rs"]
+mod pq_example_keys;
+
 const VALID: &str = include_str!(
     "../../../../spec/schemas/chio-wire/v1/root_authority/examples/valid/presentation.json"
 );
 
 fn valid() -> Value {
-    serde_json::from_str(VALID).unwrap()
+    let mut value = serde_json::from_str(VALID).unwrap();
+    pq_example_keys::with_pq_keys(&mut value);
+    value
 }
 
 fn decode(value: Value) -> Result<CapabilityPresentation, String> {
@@ -120,4 +125,45 @@ fn chain_digest_of_a_lone_root_covers_one_token() {
         &canonical_json_bytes(&json!([root])).unwrap(),
     );
     assert_eq!(presented.chain_digest().unwrap(), expected);
+}
+
+#[test]
+fn example_adapter_distinguishes_capability_ids_from_public_keys() {
+    use chio_core_types::Keypair;
+
+    let mut example: Value = serde_json::from_str(VALID).unwrap();
+    let issuer = Keypair::from_seed(&[0x11; 32]).public_key();
+    let subject = Keypair::from_seed(&[0x22; 32]).public_key();
+    example["leaf"]["issuer"] = json!("11".repeat(32));
+    example["leaf"]["subject"] = json!("22".repeat(32));
+    example["ancestors"] = json!([example["leaf"]]);
+    example["delegation_context"]["exchange"]["exchange_key"] = json!("11".repeat(32));
+    let anchor = example["delegation_context"]["anchor"].clone();
+
+    pq_example_keys::with_pq_keys(&mut example);
+    for token in [&example["leaf"], &example["ancestors"][0]] {
+        assert_eq!(token["issuer"], issuer.id().to_hex());
+        assert_eq!(token["subject"], subject.id().to_hex());
+        assert_eq!(token["signature"], pq_example_keys::zero_signature());
+    }
+    assert_eq!(
+        example["delegation_context"]["exchange"]["exchange_key"],
+        issuer.to_text()
+    );
+    assert_eq!(example["delegation_context"]["anchor"], anchor);
+    let adapted = example.clone();
+    pq_example_keys::with_pq_keys(&mut example);
+    assert_eq!(example, adapted);
+    decode(example).unwrap();
+}
+
+#[test]
+fn example_adapter_leaves_unrelated_hex_identities_untouched() {
+    let mut example: Value = serde_json::from_str(VALID).unwrap();
+    let legacy_id = example["leaf"]["issuer"].clone();
+    example["other"] = example["leaf"].clone();
+    example["leaf"]["schema"] = json!("chio.capability.v2");
+    pq_example_keys::with_pq_keys(&mut example);
+    assert_eq!(example["other"]["issuer"], legacy_id);
+    assert_eq!(example["leaf"]["issuer"], legacy_id);
 }

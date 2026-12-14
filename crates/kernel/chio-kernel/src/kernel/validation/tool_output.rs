@@ -4,7 +4,7 @@ use super::payment_outcome::{
     release_unsettled_payment_metadata, retained_payment_capture_metadata,
 };
 use super::*;
-use crate::kernel::responses::AllowResponseNonce;
+use crate::kernel::responses::{AllowResponseNonce, ResponseAuthority};
 
 impl ChioKernel {
     pub(crate) fn tool_server_measures_realized_cost(&self, server_id: &str) -> bool {
@@ -19,22 +19,23 @@ impl ChioKernel {
     )]
     fn prepare_unmeasured_cost_provisional_allow(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         output: ToolServerOutput,
         elapsed: Duration,
         timestamp: u64,
         charge: &BudgetChargeResult,
         extra_metadata: Option<serde_json::Value>,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         mut fault_progress: Option<
             &mut crate::kernel::effect_obligation::recovery::PreparedFaultReceipt,
         >,
     ) -> Result<crate::kernel::responses::PreparedResponse, KernelError> {
-        let cap = &request.capability;
+        let verified = authority.require_verified(request)?;
         let reverse = if charge.invocation_capture.is_some() {
-            self.cancel_captured_monetary_before_dispatch(&cap.id, charge)?
+            self.cancel_captured_monetary_before_dispatch(verified.id(), charge)?
         } else {
-            self.reverse_budget_charge(&cap.id, charge)?
+            self.reverse_budget_charge(verified.id(), charge)?
         };
         if let Some(progress) = fault_progress.as_deref_mut() {
             progress.observe_economics(Some(&self.budget_execution_receipt_metadata(
@@ -56,10 +57,10 @@ impl ChioKernel {
             )?,
             budget_total: charge.budget_total,
             delegation_depth: crate::receipt_support::checked_receipt_count(
-                cap.delegation_chain.len(),
+                request.capability.delegation_chain.len(),
                 "delegation depth",
             )?,
-            root_budget_holder: cap.issuer.to_hex(),
+            root_budget_holder: verified.issuer().to_hex(),
             payment_reference: None,
             settlement_status: SettlementStatus::Pending,
             cost_breakdown: None,
@@ -88,16 +89,18 @@ impl ChioKernel {
             ToolServerOutput::Value(_)
             | ToolServerOutput::Stream(ToolServerStreamResult::Complete(_)) => self
                 .prepare_allow_response_with_metadata_and_payee_binding(
+                    authority,
                     request,
                     tool_call_output,
                     timestamp,
                     Some(charge.grant_index),
                     metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                     AllowResponseNonce::Suppressed,
                 ),
             ToolServerOutput::Stream(ToolServerStreamResult::Incomplete { reason, .. }) => self
                 .prepare_incomplete_response_with_output_metadata_and_payee_binding(
+                    authority,
                     request,
                     Some(tool_call_output),
                     &reason,
@@ -107,7 +110,7 @@ impl ChioKernel {
                         self.mark_runtime_admission_reservations_retained_fail_closed(metadata),
                         IdentityDisposition::Terminal,
                     ),
-                    verified_payee_binding,
+                    validated_governed_admission,
                 ),
         }
     }
@@ -118,6 +121,7 @@ impl ChioKernel {
     )]
     pub(in crate::kernel) fn prepare_budgeted_tool_output_with_cost_and_metadata(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         output: ToolServerOutput,
         elapsed: Duration,
@@ -125,14 +129,15 @@ impl ChioKernel {
         matched_grant_index: usize,
         cost_context: crate::kernel::responses::PrepareToolOutputCostContext<'_>,
         mut extra_metadata: Option<serde_json::Value>,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<crate::kernel::responses::PreparedResponse, KernelError> {
+        // Bind the request before capture, release, or budget reconciliation.
+        let verified = authority.require_verified(request)?;
         let crate::kernel::responses::PrepareToolOutputCostContext {
             charge_result,
             reported_cost,
             payment_authorization,
-            cap,
             mut fault_progress,
         } = cost_context;
         let Some(charge) = charge_result else {
@@ -183,7 +188,8 @@ impl ChioKernel {
                             if let Some(progress) = fault_progress.as_deref_mut() {
                                 progress.observe_economics(metadata.as_ref());
                             }
-                            return self.prepare_deny_response_with_metadata(
+                            return self.prepare_deny_response_with_metadata_and_payee_binding(
+                                authority,
                                 request,
                                 &Denial::new(
                                     ClientDenialCode::PaymentUnavailable,
@@ -197,6 +203,7 @@ impl ChioKernel {
                                 RefusalReceiptMetadata::new(self.mark_runtime_admission_reservations_retained_fail_closed(
                                     metadata,
                                 ), IdentityDisposition::Terminal),
+                                validated_governed_admission,
                             );
                         }
                     };
@@ -220,7 +227,8 @@ impl ChioKernel {
                     progress.observe_economics(extra_metadata.as_ref());
                 }
                 if settlement.settlement_status != SettlementStatus::Settled {
-                    return self.prepare_deny_response_with_metadata(
+                    return self.prepare_deny_response_with_metadata_and_payee_binding(
+                        authority,
                         request,
                         &Denial::new(
                             ClientDenialCode::PaymentUnavailable,
@@ -229,6 +237,7 @@ impl ChioKernel {
                         timestamp,
                         Some(matched_grant_index),
                         RefusalReceiptMetadata::new(extra_metadata, IdentityDisposition::Terminal),
+                        validated_governed_admission,
                     );
                 }
                 let (payment_reference, settlement_status) = settlement.into_receipt_parts();
@@ -242,10 +251,10 @@ impl ChioKernel {
                     budget_remaining: None,
                     budget_total: None,
                     delegation_depth: crate::receipt_support::checked_receipt_count(
-                        cap.delegation_chain.len(),
+                        request.capability.delegation_chain.len(),
                         "delegation depth",
                     )?,
-                    root_budget_holder: cap.issuer.to_hex(),
+                    root_budget_holder: verified.issuer().to_hex(),
                     payment_reference,
                     settlement_status,
                     cost_breakdown: None,
@@ -260,24 +269,26 @@ impl ChioKernel {
                     progress.observe_economics(metadata.as_ref());
                 }
                 return self.prepare_tool_output_with_metadata_and_payee_binding(
+                    authority,
                     request,
                     output,
                     elapsed,
                     timestamp,
                     matched_grant_index,
                     metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                     security_context,
                 );
             }
             return self.prepare_tool_output_with_metadata_and_payee_binding(
+                authority,
                 request,
                 output,
                 elapsed,
                 timestamp,
                 matched_grant_index,
                 extra_metadata,
-                verified_payee_binding,
+                validated_governed_admission,
                 security_context,
             );
         };
@@ -286,13 +297,14 @@ impl ChioKernel {
             && !self.tool_server_measures_realized_cost(&request.server_id)
         {
             return self.prepare_unmeasured_cost_provisional_allow(
+                authority,
                 request,
                 output,
                 elapsed,
                 timestamp,
                 charge,
                 extra_metadata,
-                verified_payee_binding,
+                validated_governed_admission,
                 fault_progress,
             );
         }
@@ -369,7 +381,8 @@ impl ChioKernel {
             } else {
                 actual_cost.min(charge.cost_charged)
             };
-        let reconcile = self.reconcile_budget_charge(&cap.id, charge, realized_budget_units)?;
+        let reconcile =
+            self.reconcile_budget_charge(verified.id(), charge, realized_budget_units)?;
         if let Some(progress) = fault_progress.as_deref_mut() {
             progress.observe_economics(Some(&self.budget_execution_receipt_metadata(
                 charge,
@@ -495,10 +508,10 @@ impl ChioKernel {
         let budget_remaining =
             financial_budget_remaining(charge.budget_total, running_committed_cost_units)?;
         let delegation_depth = crate::receipt_support::checked_receipt_count(
-            cap.delegation_chain.len(),
+            request.capability.delegation_chain.len(),
             "delegation depth",
         )?;
-        let root_budget_holder = cap.issuer.to_hex();
+        let root_budget_holder = verified.issuer().to_hex();
         let (payment_reference, settlement_status) = settlement.into_receipt_parts();
         let payment_breakdown = payment_authorization.as_ref().map(|authorization| {
             serde_json::json!({
@@ -561,14 +574,15 @@ impl ChioKernel {
                 let now = i64::try_from(self.trusted_now_millis()?.as_secs())
                     .map_err(|_| chio_security_types::clock::ClockError::Overflow)?;
                 let binding = crate::execution_nonce::NonceBinding {
-                    subject_id: cap.subject.to_hex(),
+                    subject_id: verified.subject().to_hex(),
                     request_id: request.request_id.clone(),
-                    capability_id: cap.id.clone(),
+                    capability_id: verified.id().to_owned(),
                     tool_server: request.server_id.clone(),
                     tool_name: request.tool_name.clone(),
                     parameter_hash: action.parameter_hash,
                 };
                 Some(Box::new(self.sign_execution_nonce(
+                    authority.snapshot(),
                     binding,
                     None,
                     None,
@@ -604,12 +618,13 @@ impl ChioKernel {
                     self.merge_budget_receipt_metadata(extra_metadata, budget_metadata),
                 );
                 self.prepare_allow_response_with_metadata_and_payee_binding(
+                    authority,
                     request,
                     tool_call_output,
                     timestamp,
                     Some(charge.grant_index),
                     merged_extra_metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                     match preminted_execution_nonce {
                         Some(nonce) => AllowResponseNonce::Preminted(nonce),
                         None => AllowResponseNonce::MintForAllow,
@@ -627,6 +642,7 @@ impl ChioKernel {
                     self.merge_budget_receipt_metadata(extra_metadata, budget_metadata),
                 );
                 self.prepare_incomplete_response_with_output_metadata_and_payee_binding(
+                    authority,
                     request,
                     Some(tool_call_output),
                     &reason,
@@ -640,7 +656,7 @@ impl ChioKernel {
                         ),
                         IdentityDisposition::Terminal,
                     ),
-                    verified_payee_binding,
+                    validated_governed_admission,
                 )
             }
         }

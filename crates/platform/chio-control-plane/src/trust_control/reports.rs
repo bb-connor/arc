@@ -5,6 +5,7 @@ use chio_appraisal::{
 };
 use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_kernel::operator_report::ComptrollerSurfaceReport;
+use chio_kernel::receipt_store::ReceiptTrustSource;
 
 pub type SignedComptrollerSurfaceReport = SignedExportEnvelope<ComptrollerSurfaceReport>;
 
@@ -106,16 +107,13 @@ pub fn build_signed_behavioral_feed(
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     query: &BehavioralFeedQuery,
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedBehavioralFeed, CliError> {
-    // Load the signing keypair up front so its public key anchors the
-    // reputation scoring trust set (chio-reputation::receipt_integrity_valid
-    // fails closed on an empty set).
+    let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
-    let report =
-        build_behavioral_feed_report(receipt_store, budget_db_path, query, &trusted_kernel_keys)
-            .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
-    SignedBehavioralFeed::sign(report, &keypair).map_err(Into::into)
+    let report = build_behavioral_feed_report(receipt_store, budget_db_path, query, receipt_trust)
+        .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
+    enrollment.checked(|| SignedBehavioralFeed::sign(report, &keypair).map_err(Into::into))
 }
 
 pub fn build_signed_runtime_attestation_appraisal_report(
@@ -215,7 +213,7 @@ fn build_behavioral_feed_report(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
     query: &BehavioralFeedQuery,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<BehavioralFeedReport, Response> {
     let clock_now = unix_timestamp_now()
         .map_err(|error| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, error.code()))?;
@@ -243,7 +241,7 @@ fn build_behavioral_feed_report(
                 normalized_query.since,
                 normalized_query.until,
                 generated_at,
-                trusted_kernel_keys,
+                receipt_trust,
             )
             .map_err(|error| {
                 plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
@@ -489,20 +487,14 @@ pub fn build_signed_credit_scorecard_report(
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     query: &ExposureLedgerQuery,
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCreditScorecardReport, CliError> {
-    // Load the signing keypair up front so its public key anchors the
-    // reputation scoring trust set.
+    let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
-    let report = build_credit_scorecard_report(
-        receipt_store,
-        budget_db_path,
-        None,
-        query,
-        &trusted_kernel_keys,
-    )
-    .map_err(CliError::from)?;
-    SignedCreditScorecardReport::sign(report, &keypair).map_err(Into::into)
+    let report =
+        build_credit_scorecard_report(receipt_store, budget_db_path, None, query, receipt_trust)
+            .map_err(CliError::from)?;
+    enrollment.checked(|| SignedCreditScorecardReport::sign(report, &keypair).map_err(Into::into))
 }
 
 pub fn build_signed_capital_book_report(
@@ -559,6 +551,7 @@ pub fn issue_signed_capital_allocation_decision(
     certification_registry_file: Option<&Path>,
     request: &CapitalAllocationDecisionRequest,
     capital_authority: &TrustedCapitalAuthority,
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCapitalAllocationDecision, CliError> {
     issue_signed_capital_allocation_decision_detailed(
         receipt_store,
@@ -568,6 +561,7 @@ pub fn issue_signed_capital_allocation_decision(
         certification_registry_file,
         request,
         capital_authority,
+        receipt_trust,
     )
     .map_err(CliError::from)
 }
@@ -580,22 +574,23 @@ pub(crate) fn issue_signed_capital_allocation_decision_detailed(
     certification_registry_file: Option<&Path>,
     request: &CapitalAllocationDecisionRequest,
     capital_authority: &TrustedCapitalAuthority,
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCapitalAllocationDecision, TrustHttpError> {
-    // Load the signing keypair up front so its public key anchors the
-    // reputation scoring trust set, then reuse it to sign the artifact.
+    let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
     let artifact = build_capital_allocation_decision_artifact_from_store(
         receipt_store,
         budget_db_path,
         certification_registry_file,
         request,
-        &trusted_kernel_keys,
+        receipt_trust,
         capital_authority,
     )?;
-    SignedCapitalAllocationDecision::sign(artifact, &keypair)
-        .map_err(|error| TrustHttpError::internal(error.to_string()))
+    enrollment.checked(|| {
+        SignedCapitalAllocationDecision::sign(artifact, &keypair)
+            .map_err(|error| TrustHttpError::internal(error.to_string()))
+    })
 }
 
 #[allow(
@@ -607,7 +602,7 @@ fn build_capital_allocation_decision_artifact_from_store(
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     request: &CapitalAllocationDecisionRequest,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
     capital_authority: &TrustedCapitalAuthority,
 ) -> Result<CapitalAllocationDecisionArtifact, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
@@ -674,7 +669,7 @@ fn build_capital_allocation_decision_artifact_from_store(
             certification_registry_file,
             None,
             &normalized_query.exposure_query(),
-            trusted_kernel_keys,
+            receipt_trust,
         )?)
     } else {
         None

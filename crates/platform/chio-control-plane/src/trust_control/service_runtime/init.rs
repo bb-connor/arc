@@ -6,6 +6,7 @@ use chio_http_serve::{
     apply_server_hygiene, run_until_drained, MaxConnListener, ServeHygieneConfig,
     ShutdownController,
 };
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -66,17 +67,25 @@ async fn serve_async_inner(
         Arc<dyn super::super::finding_challenge_handlers::FindingChallengeSubmissionExecutor>,
     >,
 ) -> Result<(), CliError> {
-    config.validate_bootstrap()?;
+    let selected = config.validate_bootstrap()?;
     let payload_maintenance_config = crate::TerminalPayloadMaintenanceConfig::from_env()?;
     payload_maintenance::validate_requested_authority(
         config.joint_authority_db_path.as_deref(),
         payload_maintenance_config,
     )?;
+    config.require_current_receipt_trust(&selected)?;
     let transport = crate::server_transport::prepare(&config.transport, config.listen)?;
     let internal_listen = config.access.config().internal_listen;
     let internal_transport = crate::server_transport::prepare(&config.transport, internal_listen)?;
+    let finding_challenge_clock = config.authority_clock();
+    // Validate existing custody before any store opens for serving. Keep
+    // observers on the existing-only path even without an issuing host.
+    config.require_current_receipt_trust(&selected)?;
+    check_keyring_enrollment(&config)?;
+    provision_service_authority(&config, finding_challenge_clock.clone())?;
     // Co-located startup stores may need the space held by abandoned snapshots.
     // Reclaim one bounded window before any of those stores opens or writes.
+    config.require_current_receipt_trust(&selected)?;
     if let Some(receipt_path) = config.receipt_db_path.as_deref() {
         chio_store_sqlite::receipt_query_snapshot::reclaim_abandoned_snapshots(receipt_path);
     }
@@ -93,9 +102,11 @@ async fn serve_async_inner(
         config.authority_keyring_receipt_anchor_root.as_deref(),
     ) {
         (Some(keyring_config), Some(seed_path), Some(receipt_path), Some(anchor_root)) => {
+            config.require_current_receipt_trust(&selected)?;
             let receipt_store = Arc::new(SqliteReceiptStore::open_for_finding_pool(
                 receipt_path,
                 anchor_root,
+                config.receipt_trust.clone(),
             )?);
             receipt_store.join_writer_on_reaper();
             // Keyring custody writes through this store, so it waits for the
@@ -110,12 +121,15 @@ async fn serve_async_inner(
                     "trust-control receipt writer readiness task failed: {error}"
                 ))
             })??;
+            config.require_current_receipt_trust(&selected)?;
             let keyring_receipts: Arc<dyn chio_kernel::ReceiptStore> = receipt_store.clone();
-            let (_, composition) = crate::load_keyring_runtime_from_authority_seed(
+            let (_, composition) = crate::load_keyring_runtime_from_authority_seed_with_clock(
                 keyring_config,
                 seed_path,
                 keyring_receipts,
+                finding_challenge_clock.clone(),
             )?;
+            check_witnessed_head(&config, &composition)?;
             (Some(composition), Some(receipt_store))
         }
         (None, None, _, None) => (None, None),
@@ -141,6 +155,7 @@ async fn serve_async_inner(
         "trust_control",
     )?;
     validate_verifier_policy_registry(config.verifier_policies_file.as_deref(), "trust_control")?;
+    config.require_current_receipt_trust(&selected)?;
     let joint_authority_store = match injected_joint_authority_store {
         Some(store) => {
             validate_injected_joint_authority_store(&config, &store)?;
@@ -166,14 +181,18 @@ async fn serve_async_inner(
         joint_authority_store.as_ref(),
         config.fiscal_runtime.as_ref(),
     )?;
+    config.require_current_receipt_trust(&selected)?;
     let payload_maintenance_owner = payload_maintenance::start_on_existing_authority(
         joint_authority_store.as_ref(),
         payload_maintenance_config,
     )?;
+    config.require_current_receipt_trust(&selected)?;
     let listener = transport.bind(config.listen).await?;
     let local_addr = listener.local_addr()?;
+    config.require_current_receipt_trust(&selected)?;
     let internal_listener = internal_transport.bind(internal_listen).await?;
     let internal_addr = internal_listener.local_addr()?;
+    config.require_current_receipt_trust(&selected)?;
     let budget_store = config
         .budget_db_path
         .as_deref()
@@ -202,9 +221,7 @@ async fn serve_async_inner(
         .map(crate::passport_revocation::open_passport_revocation_oracle)
         .transpose()?
         .map(Arc::new);
-    let finding_challenge_clock: Arc<dyn chio_security_types::clock::Clock> =
-        Arc::new(chio_security_types::clock::SystemClock);
-    provision_service_authority(&config, finding_challenge_clock.clone())?;
+    config.require_current_receipt_trust(&selected)?;
     let cluster = build_cluster_state(&config, local_addr, finding_challenge_clock.clone())?;
     let peer_nonces = super::super::route_authorization::open_peer_nonce_cache(
         &config,
@@ -214,15 +231,20 @@ async fn serve_async_inner(
         Some(store) => Some(store),
         None => {
             let path = config.receipt_db_path.clone();
-            tokio::task::spawn_blocking(move || open_service_receipt_store(path.as_deref()))
-                .await
-                .map_err(|error| {
-                    CliError::cli_other_error(format!(
-                        "trust-control receipt store startup task failed: {error}"
-                    ))
-                })??
+            let receipt_trust = config.receipt_trust.clone();
+            let selected = Arc::clone(&selected);
+            tokio::task::spawn_blocking(move || {
+                open_service_receipt_store(path.as_deref(), receipt_trust, &selected)
+            })
+            .await
+            .map_err(|error| {
+                CliError::cli_other_error(format!(
+                    "trust-control receipt store startup task failed: {error}"
+                ))
+            })??
         }
     };
+    config.require_current_receipt_trust(&selected)?;
     let receipt_store_owner = receipt_store.clone();
     let receipt_query_snapshots = receipt_store
         .as_ref()
@@ -295,6 +317,16 @@ async fn serve_async_inner(
         finding_authority_status_resolver,
         finding_challenge_executor,
     };
+    // A replacement, even with identical key material, invalidates startup.
+    // Check before spawning replication or accepting either listener.
+    if let Some(keyring) = state.authority_keyring.as_ref() {
+        check_witnessed_head(&state.config, keyring)?;
+    } else if state.config.authority_db_path.is_some() || state.config.capability_issuance.is_some()
+    {
+        provision_service_authority(&state.config, state.finding_challenge_clock.clone())?;
+    }
+    state.config.require_current_receipt_trust(&selected)?;
+    drop(selected);
     let controller = Arc::new(ShutdownController::install());
     let cluster_sync_task = state
         .cluster
@@ -464,18 +496,29 @@ enum ReceiptWriterStartup {
 /// started for it.
 pub(crate) fn open_service_receipt_store(
     path: Option<&Path>,
+    receipt_trust: ReceiptTrustSource,
+    selected: &Arc<TrustedKernelKeys>,
 ) -> Result<Option<Arc<SqliteReceiptStore>>, CliError> {
+    // Queued startup work must still have the caller's exact enrollment.
+    let require_current = || {
+        receipt_trust
+            .require_current(selected)
+            .map_err(TrustServiceConfig::receipt_trust_error)
+    };
+    require_current()?;
     let Some(path) = path else {
         return Ok(None);
     };
     chio_store_sqlite::receipt_query_snapshot::reclaim_abandoned_snapshots(path);
-    let store = SqliteReceiptStore::open(path).map_err(|error| {
+    require_current()?;
+    let store = SqliteReceiptStore::open(path, receipt_trust.clone()).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to open trust-control receipt store: {error}"
         ))
     })?;
     store.join_writer_on_reaper();
     await_receipt_writer(&store, RECEIPT_WRITER_READY_WAIT)?;
+    require_current()?;
     Ok(Some(Arc::new(store)))
 }
 
@@ -584,6 +627,9 @@ mod windows_authority_tests {
             transport: Default::default(),
             listen: SocketAddr::from(([127, 0, 0, 1], 0)),
             access: crate::trust_control::caller_credentials::tests::test_access("service-token"),
+            receipt_trust: TrustServiceConfig::test_receipt_trust(),
+            capability_issuance: None,
+            sqlite_authority: None,
             receipt_db_path: None,
             receipt_query_snapshot_quota_bytes: 2_147_483_648,
             revocation_db_path: None,
@@ -635,22 +681,99 @@ mod windows_authority_tests {
     }
 }
 
-/// The authenticated service owner provisions its database with the same clock
-/// and receiver policy used by runtime inspections and replication.
+/// Validate the independently installed key before opening keyring-backed
+/// receipt storage. The keyring is the only owner of pending handoffs.
+fn check_keyring_enrollment(config: &TrustServiceConfig) -> Result<(), CliError> {
+    if config.authority_keyring_config_path.is_none() {
+        return Ok(());
+    }
+    let missing =
+        || CliError::cli_other_error("keyring issuance requires enrolled Capability custody");
+    let source = config.capability_issuance.as_ref().ok_or_else(missing)?;
+    let path = config.authority_seed_path.as_deref().ok_or_else(missing)?;
+    source.with_current_head(|_, enrolled| {
+        let seed = crate::load_role_seed(
+            path,
+            crate::SeedBinding::Role(chio_core::crypto::AuthorityRole::Capability),
+        )?;
+        let loaded = seed.public_key();
+        if loaded.id() != enrolled.id() || loaded.as_bytes() != enrolled.as_bytes() {
+            return Err(missing());
+        }
+        Ok(())
+    })?
+}
+
+/// A witnessed rotation may have completed during startup. Do not expose a
+/// signing service if its published head differs from external enrollment.
+fn check_witnessed_head(
+    config: &TrustServiceConfig,
+    keyring: &crate::KeyringRuntimeComposition,
+) -> Result<(), CliError> {
+    let unavailable =
+        || CliError::cli_other_error("witnessed Capability head does not match active enrollment");
+    let source = config
+        .capability_issuance
+        .as_ref()
+        .ok_or_else(unavailable)?;
+    source.with_current_head(|generation, enrolled| {
+        let status = keyring.authority_status().map_err(|_| unavailable())?;
+        if status.signing_epoch.checked_add(1) != Some(generation.get())
+            || status.public_key.id() != enrolled.id()
+            || status.public_key.as_bytes() != enrolled.as_bytes()
+            || !status
+                .witnessed_verification_keys
+                .iter()
+                .any(|key| key.id() == enrolled.id() && key.as_bytes() == enrolled.as_bytes())
+        {
+            return Err(unavailable());
+        }
+        Ok(())
+    })?
+}
+
+/// Reopen only an existing authority. Observers may refresh the local time
+/// floor without a signer. An issuing service must also match the independently
+/// held generation and key before the store can advance that floor.
 pub(super) fn provision_service_authority(
     config: &TrustServiceConfig,
     clock: Arc<dyn chio_security_types::clock::Clock>,
 ) -> Result<(), CliError> {
-    if config.authority_keyring_config_path.is_none() {
-        if let Some(path) = config.authority_db_path.as_deref() {
-            SqliteCapabilityAuthority::open_with_clock_and_replication_policy(
+    config.validate_sqlite_authority()?;
+    if config.authority_keyring_config_path.is_some() {
+        // Keyring startup alone owns its handoff file. Never reopen the seed
+        // from this general service path.
+        return Ok(());
+    }
+    if let Some(path) = config.authority_db_path.as_deref() {
+        let host = config.sqlite_authority_for(path)?;
+        if !Arc::ptr_eq(&clock, &host.clock()) {
+            return Err(CliError::cli_other_error(
+                "SQLite startup clock differs from enrollment",
+            ));
+        }
+        if let Some(source) = &config.capability_issuance {
+            source.observe_sqlite_startup()?;
+        } else {
+            SqliteCapabilityAuthority::observe_existing_startup(
                 path,
                 clock,
-                config.authority_replication_clock_policy()?,
+                host.policy(),
+                None,
+                host.enrollment(),
             )?;
-        } else if let Some(path) = config.authority_seed_path.as_deref() {
-            load_or_create_authority_keypair(path)?;
         }
+    } else if config.capability_issuance.is_some() {
+        return Err(CliError::cli_other_error(
+            "Capability issuance requires a published authority generation",
+        ));
+    } else if let Some(path) = config.authority_seed_path.as_deref() {
+        // The single-key status route has no authenticated generation. Check
+        // the file's explicit role and discard custody without enabling issue.
+        crate::load_role_seed(
+            path,
+            crate::SeedBinding::Role(chio_core::crypto::AuthorityRole::Capability),
+        )?;
     }
     Ok(())
 }

@@ -1,6 +1,7 @@
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
+use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_credit::factor::{
     verify_assignment_agreement, verify_assignment_bind_authorization, AssignmentAgreementBodyV1,
     AssignmentAgreementTrustV1, AssignmentAgreementVerificationV1,
@@ -13,6 +14,7 @@ use chio_credit::factor::{
     VerifiedAssignmentBindAuthorizationV1,
 };
 use chio_credit::obligation::derive_obligation_payee_binding_digest;
+use std::sync::Arc;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -51,6 +53,10 @@ struct Fixture {
     buyer: Keypair,
 }
 
+fn subject(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, Arc::new(key.clone()))
+}
+
 fn fixture() -> Result<Fixture, FactorError> {
     let claim = ReceivableClaimV1::new(ReceivableClaimInputV1 {
         obligation_id: digest("obligation"),
@@ -59,10 +65,10 @@ fn fixture() -> Result<Fixture, FactorError> {
         receipt_id: "receipt-1".to_owned(),
         receipt_digest: digest("receipt"),
         iou_id: "iou-1".to_owned(),
-        iou_digest: digest("iou"),
+        iou_ref: chio_core_types::receipt::lineage::SignedBodyRef::from_hex(&digest("iou"))
+            .map_err(|_| FactorError::InvalidField("iou_ref"))?,
         payee_binding_digest: derive_obligation_payee_binding_digest(SELLER_ID, "acct:seller")
             .map_err(|_| FactorError::InvalidField("payee_binding_digest"))?,
-        status_proof_digest: digest("status-proof"),
         face_value: MonetaryAmount {
             units: 1_001,
             currency: "USD".to_owned(),
@@ -97,9 +103,9 @@ fn fixture() -> Result<Fixture, FactorError> {
         claim,
         offer,
         request,
-        authority: Keypair::from_seed(&[81; 32]),
-        seller: Keypair::from_seed(&[82; 32]),
-        buyer: Keypair::from_seed(&[83; 32]),
+        authority: Keypair::generate(),
+        seller: Keypair::generate(),
+        buyer: Keypair::generate(),
     })
 }
 
@@ -120,7 +126,7 @@ fn bind_bytes(fixture: &Fixture, expires_at_unix_ms: u64) -> Result<Vec<u8>, Fac
             authority_id: AUTHORITY_ID.to_owned(),
             authority_key_epoch: 7,
         })?,
-        &fixture.authority,
+        &subject(&fixture.authority),
     )?
     .canonical_bytes()
 }
@@ -168,8 +174,9 @@ fn agreement_bytes(
         &fixture.claim,
         &fixture.offer,
         bind,
+        &agreement_trust(fixture)?,
     )?;
-    SignedAssignmentAgreementV1::sign(body, 11, &fixture.seller, 12, &fixture.buyer)?
+    SignedAssignmentAgreementV1::sign(body, &subject(&fixture.seller), &subject(&fixture.buyer))?
         .canonical_bytes()
 }
 
@@ -195,7 +202,7 @@ fn verify_agreement(
         &AssignmentAgreementVerificationV1 {
             operation_id: &fixture.operation_id,
             normalized_request_digest: &fixture.request_digest,
-            assignment_authority_digest: bind.envelope_digest(),
+            assignment_authority_ref: bind.body_ref(),
             trust: &trust,
         },
     )
@@ -210,7 +217,11 @@ fn bind_authorization_requires_exact_canonical_bytes_and_configured_authority() 
 
     let verified = verify_bind(&fixture, &bytes)?;
     assert_eq!(verified.canonical_bytes(), bytes);
-    assert_eq!(verified.envelope_digest(), sha256_hex(&bytes));
+    assert_eq!(verified.signer(), &fixture.authority.public_key().id());
+    assert_eq!(
+        verified.body_ref(),
+        verify_bind(&fixture, &bind_bytes(&fixture, 1_100)?)?.body_ref()
+    );
     assert_eq!(verified.body_digest().len(), 64);
 
     let mut noncanonical = vec![b' '];
@@ -221,7 +232,7 @@ fn bind_authorization_requires_exact_canonical_bytes_and_configured_authority() 
             if source.code() == "urn:chio:error:attest:signed-json-noncanonical"
     ));
 
-    let rogue = Keypair::from_seed(&[84; 32]);
+    let rogue = Keypair::generate();
     let rogue_trust = AssignmentBindAuthorizationTrustV1::new(
         AUTHORITY_ID.to_owned(),
         rogue.public_key(),
@@ -280,22 +291,25 @@ fn bilateral_agreement_and_composite_set_pin_both_parties() -> TestResult {
 
     let verified = verify_agreement(&fixture, &bind, &bytes)?;
     assert_eq!(verified.canonical_bytes(), bytes);
-    assert_eq!(verified.artifact_digest(), sha256_hex(&bytes));
-    assert_ne!(
-        verified.seller_signature_digest(),
-        verified.buyer_signature_digest()
-    );
+    assert_eq!(verified.seller_key(), &fixture.seller.public_key().id());
+    assert_eq!(verified.buyer_key(), &fixture.buyer.public_key().id());
+    assert_ne!(verified.seller_ref(), verified.buyer_ref());
+    let repeated = verify_agreement(&fixture, &bind, &agreement_bytes(&fixture, &bind)?)?;
+    assert_eq!(verified.artifact_digest(), repeated.artifact_digest());
     let set = VerifiedAssignmentAuthorizationSetV1::new(bind.clone(), verified.clone())?;
     assert_eq!(set.digest().len(), 64);
     assert_eq!(set.agreement().body_digest(), verified.body_digest());
-    assert_eq!(fixture.claim.status_proof_digest(), digest("status-proof"));
+    assert_eq!(
+        set.digest(),
+        VerifiedAssignmentAuthorizationSetV1::new(bind.clone(), repeated)?.digest()
+    );
     set.validate_submission_binding(&fixture.request, &fixture.claim, &fixture.offer)?;
     assert_eq!(
         set.validate_submission(&fixture.request, &fixture.claim, &fixture.offer, 1_100),
         Err(FactorError::NotCurrent)
     );
 
-    let wrong_buyer = Keypair::from_seed(&[85; 32]);
+    let wrong_buyer = Keypair::generate();
     let wrong_trust = AssignmentAgreementTrustV1::new(
         SELLER_ID.to_owned(),
         fixture.seller.public_key(),
@@ -310,7 +324,7 @@ fn bilateral_agreement_and_composite_set_pin_both_parties() -> TestResult {
             &AssignmentAgreementVerificationV1 {
                 operation_id: &fixture.operation_id,
                 normalized_request_digest: &fixture.request_digest,
-                assignment_authority_digest: bind.envelope_digest(),
+                assignment_authority_ref: bind.body_ref(),
                 trust: &wrong_trust,
             },
         ),
@@ -324,9 +338,14 @@ fn bilateral_agreement_and_composite_set_pin_both_parties() -> TestResult {
         &fixture.claim,
         &fixture.offer,
         &bind,
+        &agreement_trust(&fixture)?,
     )?;
     assert_eq!(
-        SignedAssignmentAgreementV1::sign(body, 11, &fixture.seller, 12, &fixture.seller),
+        SignedAssignmentAgreementV1::sign(
+            body,
+            &subject(&fixture.seller),
+            &subject(&fixture.seller)
+        ),
         Err(FactorError::InvalidField("agreement_party_keys"))
     );
 
@@ -364,6 +383,75 @@ fn agreement_rejects_noncanonical_tampered_and_unknown_artifacts() -> TestResult
     assert_eq!(
         verify_agreement(&fixture, &bind, &canonical_json_bytes(&unknown)?),
         Err(FactorError::InvalidField("agreement_schema"))
+    );
+    Ok(())
+}
+
+#[test]
+fn assignment_agreement_cosigner_outside_the_pinned_parties_is_refused() -> TestResult {
+    let fixture = fixture()?;
+    let bind = verify_bind(&fixture, &bind_bytes(&fixture, 1_100)?)?;
+    let bytes = agreement_bytes(&fixture, &bind)?;
+    let agreed = verify_agreement(&fixture, &bind, &bytes)?;
+    let outsider = subject(&Keypair::generate());
+    let rogue = SignedExportEnvelope::sign(agreed.body().clone(), &outsider)?;
+    for party in ["sellerSignature", "buyerSignature"] {
+        let mut wire: serde_json::Value = serde_json::from_slice(&bytes)?;
+        wire[party]["signature"] = serde_json::to_value(&rogue.signature)?;
+        assert_eq!(
+            verify_agreement(&fixture, &bind, &canonical_json_bytes(&wire)?),
+            Err(FactorError::AuthorityVerification)
+        );
+        wire[party]["signer"] = serde_json::to_value(rogue.signer)?;
+        assert_eq!(
+            verify_agreement(&fixture, &bind, &canonical_json_bytes(&wire)?),
+            Err(FactorError::BindingMismatch)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn seller_and_buyer_with_the_same_key_id_are_refused() -> TestResult {
+    let fixture = fixture()?;
+    assert!(matches!(
+        AssignmentAgreementTrustV1::new(
+            SELLER_ID.to_owned(),
+            fixture.seller.public_key(),
+            11,
+            BUYER_ID.to_owned(),
+            fixture.seller.public_key(),
+            12,
+        ),
+        Err(FactorError::InvalidField("trusted_agreement_parties"))
+    ));
+    let bind = verify_bind(&fixture, &bind_bytes(&fixture, 1_100)?)?;
+    let mut wire: serde_json::Value = serde_json::from_slice(&agreement_bytes(&fixture, &bind)?)?;
+    wire["buyerSignature"] = wire["sellerSignature"].clone();
+    assert_eq!(
+        verify_agreement(&fixture, &bind, &canonical_json_bytes(&wire)?),
+        Err(FactorError::BindingMismatch)
+    );
+    Ok(())
+}
+
+#[test]
+fn agreement_and_bind_signers_require_subject_role() -> TestResult {
+    let fixture = fixture()?;
+    let bind = verify_bind(&fixture, &bind_bytes(&fixture, 1_100)?)?;
+    let wrong = |key: &Keypair| RoleSigner::new(AuthorityRole::Receipt, Arc::new(key.clone()));
+    assert_eq!(
+        SignedAssignmentBindAuthorizationV1::sign(bind.body().clone(), &wrong(&fixture.authority)),
+        Err(FactorError::AuthorityVerification)
+    );
+    let agreement = verify_agreement(&fixture, &bind, &agreement_bytes(&fixture, &bind)?)?;
+    assert_eq!(
+        SignedAssignmentAgreementV1::sign(
+            agreement.body().clone(),
+            &subject(&fixture.seller),
+            &wrong(&fixture.buyer)
+        ),
+        Err(FactorError::AuthorityVerification)
     );
     Ok(())
 }

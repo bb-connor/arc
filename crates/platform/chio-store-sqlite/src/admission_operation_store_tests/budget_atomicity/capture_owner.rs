@@ -219,6 +219,7 @@ fn missing_committed_admission_cannot_be_reclassified_as_a_budget_only_reference
             &transaction,
             &capture.hold_id,
             None,
+            fixture.store.original_authorities(),
         )
         .err()
         .ok_or("missing admission was treated as a budget-only reference")?;

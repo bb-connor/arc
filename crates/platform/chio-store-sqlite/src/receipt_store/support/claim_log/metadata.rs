@@ -1,4 +1,10 @@
 use super::*;
+use chio_core::canonical::JsonObject;
+use chio_core::capability::governance::GovernedProvenanceEvidenceClass;
+use chio_core::receipt::metadata::GOVERNED_TRANSACTION_METADATA_KEY;
+use chio_kernel::operator_report::GovernedTransactionDiagnostics;
+use serde::Deserialize;
+use serde_json::Value;
 
 pub(crate) fn parse_settlement_status(value: &str) -> Result<SettlementStatus, ReceiptStoreError> {
     serde_json::from_value(serde_json::Value::String(value.to_owned()))
@@ -177,22 +183,110 @@ pub(crate) fn extract_financial_metadata(
         .and_then(|value| serde_json::from_value::<FinancialReceiptMetadata>(value).ok())
 }
 
-pub(crate) fn extract_governed_transaction_metadata(
-    receipt: &ChioReceipt,
-) -> Option<GovernedTransactionReceiptMetadata> {
-    receipt
-        .metadata
-        .as_ref()
-        .and_then(|metadata| metadata.get("governed_transaction"))
-        .cloned()
-        .and_then(|value| serde_json::from_value::<GovernedTransactionReceiptMetadata>(value).ok())
+pub(crate) struct StoredGovernedTransaction {
+    pub(crate) transaction: GovernedTransactionReceiptMetadata,
+    pub(crate) diagnostics: Option<GovernedTransactionDiagnostics>,
 }
 
-pub(crate) fn extract_economic_authorization_metadata(
-    receipt: &ChioReceipt,
-) -> Option<chio_core::receipt::economics::EconomicAuthorizationReceiptMetadata> {
-    extract_governed_transaction_metadata(receipt)
-        .and_then(|governed| governed.economic_authorization)
+fn invalid_governed_metadata() -> ReceiptStoreError {
+    ReceiptStoreError::Canonical("invalid stored governed transaction metadata".into())
+}
+
+fn invalid_governed_diagnostics() -> ReceiptStoreError {
+    ReceiptStoreError::Canonical("invalid stored governed transaction diagnostics".into())
+}
+
+fn extract_governed_transaction_diagnostics(
+    value: &Value,
+) -> Result<GovernedTransactionDiagnostics, ReceiptStoreError> {
+    let JsonObject(diagnostics) = JsonObject::<GovernedTransactionDiagnostics>::deserialize(value)
+        .map_err(|_| invalid_governed_diagnostics())?;
+    // Diagnostics carry assertions only. They must never upgrade a sender binding.
+    if value.get("assertedCallChain").is_some()
+        && diagnostics
+            .asserted_call_chain
+            .as_ref()
+            .is_none_or(|chain| chain.evidence_class != GovernedProvenanceEvidenceClass::Asserted)
+    {
+        return Err(invalid_governed_diagnostics());
+    }
+    if value.as_object().is_some_and(|object| {
+        object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "assertedCallChain" | "lineageReferences"))
+    }) {
+        return Err(invalid_governed_diagnostics());
+    }
+    if let Some(references) = value.get("lineageReferences") {
+        let references = references
+            .as_object()
+            .ok_or_else(invalid_governed_diagnostics)?;
+        if references.iter().any(|(key, value)| {
+            !matches!(
+                key.as_str(),
+                "sessionAnchorId" | "requestLineageId" | "receiptLineageStatementId"
+            ) || value.as_str().is_none_or(|id| id.trim().is_empty())
+        }) {
+            return Err(invalid_governed_diagnostics());
+        }
+    }
+    Ok(diagnostics)
+}
+
+/// Decode both blocks before any projection, including callers that only need
+/// the transaction. A missing block is distinct from a failed typed decode.
+pub(crate) fn extract_governed_transaction_metadata(
+    metadata: Option<&Value>,
+) -> Result<Option<StoredGovernedTransaction>, ReceiptStoreError> {
+    let Some(metadata) = metadata else {
+        return Ok(None);
+    };
+    let metadata = metadata.as_object().ok_or_else(invalid_governed_metadata)?;
+    let diagnostics = metadata
+        .get("governed_transaction_diagnostics")
+        .map(extract_governed_transaction_diagnostics)
+        .transpose()?;
+    let Some(value) = metadata.get(GOVERNED_TRANSACTION_METADATA_KEY) else {
+        if diagnostics.is_some() {
+            return Err(invalid_governed_diagnostics());
+        }
+        return Ok(None);
+    };
+    // SQL projections distinguish an absent key from null and require object
+    // evidence. Serde alone may map null to None or accept a positional struct.
+    // Never let a report count evidence that its typed view would discard.
+    for (key, field) in value.as_object().ok_or_else(invalid_governed_metadata)? {
+        match key.as_str() {
+            "intent_id" | "intent_hash" | "purpose" | "server_id" | "tool_name" => {}
+            "max_amount"
+            | "commerce"
+            | "metered_billing"
+            | "approval"
+            | "runtime_assurance"
+            | "call_chain"
+            | "autonomy"
+            | "economic_authorization"
+                if field.is_object() => {}
+            _ => return Err(invalid_governed_metadata()),
+        }
+    }
+    let JsonObject(transaction) =
+        JsonObject::<GovernedTransactionReceiptMetadata>::deserialize(value)
+            .map_err(|_| invalid_governed_metadata())?;
+    if let (Some(chain), Some(asserted)) = (
+        transaction.call_chain.as_ref(),
+        diagnostics
+            .as_ref()
+            .and_then(|d| d.asserted_call_chain.as_ref()),
+    ) {
+        if chain.evidence_class == GovernedProvenanceEvidenceClass::Asserted && chain != asserted {
+            return Err(invalid_governed_diagnostics());
+        }
+    }
+    Ok(Some(StoredGovernedTransaction {
+        transaction,
+        diagnostics,
+    }))
 }
 
 pub(crate) fn authorization_details_from_governed_metadata(
@@ -280,5 +374,67 @@ pub(crate) fn authorization_transaction_context_from_governed_metadata(
             .map(|value| value.evidence_sha256.clone()),
         call_chain: governed.call_chain.clone(),
         identity_assertion: None,
+    }
+}
+
+#[cfg(test)]
+mod governed_evidence_shapes {
+    use super::*;
+    use serde_json::json;
+
+    fn with_evidence(name: &str, evidence: Value) -> Value {
+        json!({"governed_transaction": {
+            "intent_id": "i", "intent_hash": "h", "purpose": "audit",
+            "server_id": "s", "tool_name": "t", (name): evidence
+        }})
+    }
+
+    #[test]
+    fn present_evidence_blocks_require_objects() {
+        for name in [
+            "approval",
+            "metered_billing",
+            "economic_authorization",
+            "max_amount",
+            "commerce",
+            "call_chain",
+            "autonomy",
+            "runtime_assurance",
+        ] {
+            for evidence in [Value::Null, json!([]), json!("untrusted text")] {
+                let stored = with_evidence(name, evidence);
+                assert!(
+                    matches!(
+                        extract_governed_transaction_metadata(Some(&stored)),
+                        Err(ReceiptStoreError::Canonical(reason))
+                            if reason == "invalid stored governed transaction metadata"
+                    ),
+                    "expected refusal for {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn approval_projection_requires_named_fields() -> Result<(), ReceiptStoreError> {
+        let key = "a".repeat(64);
+        let named = with_evidence(
+            "approval",
+            json!({
+                "token_id": "token", "approver_key": key, "approved": false
+            }),
+        );
+        let approval = extract_governed_transaction_metadata(Some(&named))?
+            .and_then(|stored| stored.transaction.approval)
+            .ok_or_else(|| ReceiptStoreError::Canonical("missing approval".into()))?;
+        assert!(!approval.approved);
+        assert_eq!(approval.approver_key, key);
+        assert_eq!(approval.token_id, "token");
+        let positional = with_evidence("approval", json!(["token", key, null, false]));
+        assert!(matches!(
+            extract_governed_transaction_metadata(Some(&positional)),
+            Err(ReceiptStoreError::Canonical(_))
+        ));
+        Ok(())
     }
 }

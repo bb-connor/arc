@@ -1,8 +1,13 @@
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
+use std::path::Path;
 use std::process::ExitCode;
 
+use chio_core_types::crypto::{
+    AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver, PUBLIC_KEY_TEXT_LEN,
+};
 use chio_eval_receipt::{verify_bundle, verify_fixture_bundle, BundleError, VerifiedBundle};
 use sha2::{Digest, Sha256};
 
@@ -80,12 +85,13 @@ fn verify_fixture_bundle_path(bundle_path: &str) -> Result<String, String> {
 
 fn verify_bundle_path_with(
     bundle_path: &str,
-    verifier: fn(&str) -> Result<VerifiedBundle, BundleError>,
+    verifier: fn(&str, &dyn RoleKeyResolver) -> Result<VerifiedBundle, BundleError>,
 ) -> Result<String, String> {
     let bundle_json = String::from_utf8(read_bounded(bundle_path, MAX_BUNDLE_BYTES)?)
         .map_err(|err| format!("failed to read {bundle_path}: {err}"))?;
-    let verified =
-        verifier(&bundle_json).map_err(|err| format!("failed to verify {bundle_path}: {err}"))?;
+    let keys = receipt_keys(env::var_os("CHIO_RECEIPT_PIN_FILE").as_deref())?;
+    let verified = verifier(&bundle_json, &keys)
+        .map_err(|err| format!("failed to verify {bundle_path}: {err}"))?;
     Ok(format!(
         "verified {} receipts={} signatures={} corpus_sha256={}",
         verified.bundle_id,
@@ -93,6 +99,23 @@ fn verify_bundle_path_with(
         verified.signature_count,
         verified.corpus_sha256
     ))
+}
+
+fn receipt_keys(pin_file: Option<&OsStr>) -> Result<DisjointRoleKeys, String> {
+    let pin = pin_file
+        .map(|path| {
+            // Reject special files before open can block. The bounded reader
+            // checks the opened handle again and detects a growing file.
+            if !fs::metadata(path).map_err(|err| err.to_string())?.is_file() {
+                return Err("receipt pin is not a regular file".to_owned());
+            }
+            let bytes = read_bounded(path, PUBLIC_KEY_TEXT_LEN as u64)?;
+            let text = std::str::from_utf8(&bytes).map_err(|err| err.to_string())?;
+            PublicKey::from_text(text).map_err(|err| err.to_string())
+        })
+        .transpose()?;
+    DisjointRoleKeys::from_pins(pin.into_iter().map(|key| (AuthorityRole::Receipt, key)))
+        .map_err(|err| err.to_string())
 }
 
 fn verify_memo_path(memo_path: &str, sig_path: &str) -> Result<String, String> {
@@ -128,8 +151,10 @@ fn verify_memo_path(memo_path: &str, sig_path: &str) -> Result<String, String> {
     ))
 }
 
-fn read_bounded(path: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let file = fs::File::open(path).map_err(|err| format!("failed to read {path}: {err}"))?;
+fn read_bounded(input: impl AsRef<Path>, limit: u64) -> Result<Vec<u8>, String> {
+    let input = input.as_ref();
+    let path = input.display();
+    let file = fs::File::open(input).map_err(|err| format!("failed to read {path}: {err}"))?;
     let metadata = file
         .metadata()
         .map_err(|err| format!("failed to read {path}: {err}"))?;
@@ -211,8 +236,9 @@ fn sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        memo_signature, read_bounded, sha256_hex, verify_bundle_path, verify_memo_path,
-        MAX_BUNDLE_BYTES, MAX_MEMO_BYTES, MAX_SIGNATURE_BYTES, SYNTHETIC_TEST_SAMPLE,
+        memo_signature, read_bounded, receipt_keys, sha256_hex, verify_bundle_path,
+        verify_memo_path, AuthorityRole, PublicKey, RoleKeyResolver, MAX_BUNDLE_BYTES,
+        MAX_MEMO_BYTES, MAX_SIGNATURE_BYTES, PUBLIC_KEY_TEXT_LEN, SYNTHETIC_TEST_SAMPLE,
     };
     use std::fs;
     use std::io::Write;
@@ -236,6 +262,80 @@ mod tests {
 
     fn path_str(path: &Path) -> Result<&str, String> {
         path.to_str().ok_or_else(|| "non-utf8 temp path".to_owned())
+    }
+
+    #[test]
+    fn receipt_pin_resolves_only_the_selected_receipt_key() -> Result<(), String> {
+        let key = PublicKey::from_bytes(&[7; chio_core_types::PUBLIC_KEY_LEN])
+            .map_err(|err| err.to_string())?;
+        let text = key.to_text();
+        assert_eq!(text.len(), PUBLIC_KEY_TEXT_LEN);
+        let path = write_temp("receipt.pk1", text.as_bytes())?;
+        let result = receipt_keys(Some(path.as_os_str()));
+        let _ = fs::remove_file(&path);
+        let keys = result?;
+        assert_eq!(
+            keys.resolve(AuthorityRole::Receipt, &key.id()).as_ref(),
+            Some(&key)
+        );
+        assert!(keys.resolve(AuthorityRole::Capability, &key.id()).is_none());
+        assert!(receipt_keys(None)?
+            .resolve(AuthorityRole::Receipt, &key.id())
+            .is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn receipt_pin_rejects_non_files_extra_bytes_and_invalid_text() -> Result<(), String> {
+        assert!(receipt_keys(Some(std::env::temp_dir().as_os_str())).is_err());
+        let key = PublicKey::from_bytes(&[9; chio_core_types::PUBLIC_KEY_LEN])
+            .map_err(|err| err.to_string())?;
+        let mut bytes = key.to_text().into_bytes();
+        bytes.push(b'\n');
+        let path = write_temp("receipt-newline.pk1", &bytes)?;
+        let oversized = receipt_keys(Some(path.as_os_str()));
+        let _ = fs::remove_file(&path);
+        assert_eq!(
+            oversized.err(),
+            Some(oversize_error(&path, PUBLIC_KEY_TEXT_LEN as u64)?)
+        );
+
+        for malformed in [
+            b"pk1.".to_vec(),
+            vec![b'x'; PUBLIC_KEY_TEXT_LEN],
+            vec![0xff; PUBLIC_KEY_TEXT_LEN],
+        ] {
+            let path = write_temp("invalid-receipt.pk1", &malformed)?;
+            let rejected = receipt_keys(Some(path.as_os_str()));
+            let _ = fs::remove_file(path);
+            assert!(rejected.is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn receipt_pin_preserves_native_paths() -> Result<(), String> {
+        // APFS requires valid Unicode. Exercise raw, non-UTF-8 bytes on Linux.
+        #[cfg(target_os = "linux")]
+        let extension = {
+            use std::os::unix::ffi::OsStringExt;
+            std::ffi::OsString::from_vec(vec![0xff])
+        };
+        #[cfg(not(target_os = "linux"))]
+        let extension = "受領.pk1";
+
+        let key = PublicKey::from_bytes(&[11; chio_core_types::PUBLIC_KEY_LEN])
+            .map_err(|err| err.to_string())?;
+        let temp = write_temp("os-receipt.pk1", key.to_text().as_bytes())?;
+        let path = temp.with_extension(extension);
+        fs::rename(&temp, &path).map_err(|err| err.to_string())?;
+        let result = receipt_keys(Some(path.as_os_str()));
+        let _ = fs::remove_file(path);
+        assert_eq!(
+            result?.resolve(AuthorityRole::Receipt, &key.id()),
+            Some(key)
+        );
+        Ok(())
     }
 
     #[test]

@@ -164,6 +164,13 @@ async fn mediated_governed_context_accepts_producer_numbers_but_not_signed_alias
         ),
         (r#"{"n":1,"n":2}"#, StatusCode::BAD_REQUEST),
         (
+            r#"{"callChainUpstreamProof":null}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        (r#"{"callChainContinuation":null}"#, StatusCode::BAD_REQUEST),
+        (r#"{"callChainUpstreamProof":{}}"#, StatusCode::BAD_REQUEST),
+        (r#"{"callChainContinuation":{}}"#, StatusCode::BAD_REQUEST),
+        (
             r#"{"callChainUpstreamProof":{"signed_number":0.50}}"#,
             StatusCode::BAD_REQUEST,
         ),

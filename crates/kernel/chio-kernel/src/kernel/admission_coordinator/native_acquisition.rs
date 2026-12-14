@@ -265,13 +265,10 @@ impl ChioKernel {
             original.ok_or_else(|| invalid("native preparation requires original request"))?;
         let context =
             context.ok_or_else(|| invalid("native preparation requires trusted context"))?;
-        let caller_resume = match admission.operation.state() {
-            AdmissionOperationState::ReadyToDispatch => true,
-            AdmissionOperationState::ApprovalRequired => {
-                resumes_parked_approval(admission, request)
-            }
-            _ => false,
-        } && admission
+        let caller_resume = matches!(
+            admission.operation.state(),
+            AdmissionOperationState::ReadyToDispatch | AdmissionOperationState::ApprovalRequired
+        ) && admission
             .operation
             .provider_attempt()
             .is_some_and(ProviderAttemptBindingV1::is_native_caller_report)
@@ -289,6 +286,30 @@ impl ChioKernel {
             .validate_request_material(request)
             .and_then(|()| original.validate_native_security_context(context))
             .map_err(durable_store_error)?;
+        if caller_resume {
+            let operation = admission.operation();
+            let issued = admission
+                .issued_execution_nonce()
+                .ok_or_else(|| invalid("native caller resume lost its issued nonce"))?;
+            // Only ReadyToDispatch has attached its reserved nonce ID. The
+            // earlier parked hold still owns the exact physical issuance.
+            if !admission.requires_execution_nonce()
+                || request.execution_nonce.as_ref() != Some(issued.signed_nonce())
+                || operation.execution_nonce_issuance_digest().is_none()
+                || (operation.state() == AdmissionOperationState::ReadyToDispatch
+                    && operation.execution_nonce_id() != Some(issued.nonce_id()))
+            {
+                return Err(invalid(
+                    "native caller resume differs from the original nonce",
+                ));
+            }
+            self.require_nonce_resume_window(
+                operation,
+                issued,
+                request.threshold_approval_proposal.as_ref(),
+                now,
+            )?;
+        }
         let hook = self
             .security_pre_dispatch_hook
             .as_ref()
@@ -321,23 +342,6 @@ impl ChioKernel {
         }
         self.validate_live_admission_authority_profile(Some(admission))
     }
-}
-
-/// A parked native caller resumes only by presenting its original issued nonce
-/// and the exact proposal retained over its parked hold. Resuming grants
-/// nothing: the join authority only reads back the original input join, and
-/// approval, budget and nonce admission still run unchanged afterwards.
-fn resumes_parked_approval(admission: &DurableToolAdmission, request: &ToolCallRequest) -> bool {
-    let operation = &admission.operation;
-    operation.binding().participant_requirements().approval
-        && operation.budget_hold_id().is_some()
-        && operation.threshold_proposal().is_some_and(|proposal| {
-            proposal.body.proposal_id == operation.binding().operation_id().as_str()
-                && request.threshold_approval_proposal.as_ref() == Some(proposal)
-        })
-        && admission
-            .issued_execution_nonce()
-            .is_some_and(|issued| request.execution_nonce.as_ref() == Some(issued.signed_nonce()))
 }
 
 pub(super) fn store_call<T>(

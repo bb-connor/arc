@@ -2,11 +2,11 @@ use super::*;
 
 #[test]
 fn capability_token_without_schema_is_refused() {
-    let kp = Keypair::generate();
+    let kp = Arc::new(Keypair::generate());
     let body = CapabilityTokenBody {
         id: "cap-no-schema".to_string(),
-        issuer: kp.public_key(),
-        subject: Keypair::generate().public_key(),
+        issuer: kp.public_key().id(),
+        subject: Keypair::generate().public_key().id(),
         scope: make_scope(vec![make_grant(
             "srv-a",
             "file_read",
@@ -17,7 +17,7 @@ fn capability_token_without_schema_is_refused() {
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let token = CapabilityToken::sign(body, &kp).unwrap();
+    let token = CapabilityToken::sign(body, &capability_signer(&kp)).unwrap();
     let mut value = serde_json::to_value(&token).unwrap();
     assert_eq!(value["schema"], CHIO_CAPABILITY_SCHEMA);
     value.as_object_mut().unwrap().remove("schema");
@@ -30,11 +30,11 @@ fn capability_token_without_schema_is_refused() {
 
 #[test]
 fn plain_body_signature_is_refused() -> Result<()> {
-    let kp = Keypair::generate();
+    let kp = Arc::new(Keypair::generate());
     let body = CapabilityTokenBody {
         id: "cap-plain-body".to_string(),
-        issuer: kp.public_key(),
-        subject: Keypair::generate().public_key(),
+        issuer: kp.public_key().id(),
+        subject: Keypair::generate().public_key().id(),
         scope: make_scope(vec![make_grant(
             "srv-a",
             "file_read",
@@ -45,10 +45,12 @@ fn plain_body_signature_is_refused() -> Result<()> {
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let signature = kp.sign_wrapped(
+    let signature = crate::crypto::sign_wrapped_bytes(
+        &capability_signer(&kp),
         CHIO_CAPABILITY_SCHEMA,
         &crate::canonical::CanonicalBytes::from_serializable(&body)?,
-    )?;
+    )?
+    .signature;
     let token = CapabilityToken {
         schema: CHIO_CAPABILITY_SCHEMA.to_string(),
         id: body.id,
@@ -63,13 +65,10 @@ fn plain_body_signature_is_refused() -> Result<()> {
         attenuation_proof: None,
         budget_share_bps: None,
         aggregate_invocation_budget: None,
+        keys: None,
         signature,
     };
 
-    assert!(!token.verify_integrity_embedded_key()?);
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor(CapabilityCryptoFloor::AllowClassical),
-        Ok(false)
-    ));
+    assert!(!token.verify_signature(&kp.public_key())?);
     Ok(())
 }

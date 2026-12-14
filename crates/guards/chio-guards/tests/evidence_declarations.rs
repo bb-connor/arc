@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use chio_core::capability::scope::ChioScope;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver, RoleSigner};
 use chio_guards::path_allowlist::PathAllowlistConfig;
 use chio_guards::velocity::VelocityConfig;
 use chio_guards::{
@@ -217,28 +217,48 @@ fn marker_calls() -> Vec<(String, Value)> {
 }
 
 fn marker_request(tool: &str, arguments: Value) -> (ToolCallRequest, ChioScope) {
-    let keypair = Keypair::generate();
+    let issuer = Keypair::generate();
+    let subject = Keypair::generate().public_key();
+    let subject_id = subject.id();
+    let pins = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, issuer.public_key()),
+        (AuthorityRole::Subject, subject),
+    ])
+    .expect("distinct issuer and subject");
+    let issuer_id = issuer.public_key().id();
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
     let scope = ChioScope::default();
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: format!("cap-{MARKER}"),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: issuer_id,
+            subject: subject_id,
             scope: scope.clone(),
             issued_at: 0,
             expires_at: u64::MAX,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &signer,
     )
     .unwrap();
+    let issuer_pin = pins
+        .resolve(AuthorityRole::Capability, &capability.issuer)
+        .expect("pinned capability issuer");
+    assert!(capability
+        .verify_signature(&issuer_pin)
+        .expect("verify capability"));
+    let agent_id = pins
+        .resolve(AuthorityRole::Subject, &capability.subject)
+        .expect("pinned capability subject")
+        .id()
+        .to_hex();
     let request = ToolCallRequest {
         request_id: format!("req-{MARKER}"),
         capability,
         tool_name: tool.to_string(),
         server_id: format!("srv-{MARKER}"),
-        agent_id: format!("agent-{MARKER}"),
+        agent_id,
         arguments,
         dpop_proof: None,
         execution_nonce: None,
@@ -254,10 +274,16 @@ fn marker_request(tool: &str, arguments: Value) -> (ToolCallRequest, ChioScope) 
     (request, scope)
 }
 
-fn assert_no_marker(guard: &dyn Guard, tool: &str, text: &str) {
+fn assert_no_marker(guard: &dyn Guard, tool: &str, agent_id: &str, text: &str) {
     assert!(
         !text.contains(MARKER),
         "{} carries request or result text for {tool}: {text}",
+        guard.name()
+    );
+    // A real subject ID is hex and cannot carry the request marker.
+    assert!(
+        !text.contains(agent_id),
+        "{} carries the request agent ID for {tool}: {text}",
         guard.name()
     );
 }
@@ -288,12 +314,17 @@ fn safe_guard_err_text_is_static() {
             match guard.evaluate(&ctx) {
                 Ok(decision) => {
                     for evidence in &decision.evidence {
-                        assert_no_marker(guard, &tool, evidence.details.as_deref().unwrap_or(""));
+                        assert_no_marker(
+                            guard,
+                            &tool,
+                            &agent_id,
+                            evidence.details.as_deref().unwrap_or(""),
+                        );
                     }
                 }
                 Err(error) => {
                     reached.insert(guard.name().to_string());
-                    assert_no_marker(guard, &tool, &error.to_string());
+                    assert_no_marker(guard, &tool, &agent_id, &error.to_string());
                 }
             }
             for result in [
@@ -302,7 +333,7 @@ fn safe_guard_err_text_is_static() {
             ] {
                 if let Err(error) = result {
                     reached.insert(guard.name().to_string());
-                    assert_no_marker(guard, &tool, &error.to_string());
+                    assert_no_marker(guard, &tool, &agent_id, &error.to_string());
                 }
             }
         }

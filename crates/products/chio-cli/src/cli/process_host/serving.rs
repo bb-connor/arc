@@ -88,7 +88,7 @@ pub(super) fn connect(
                 server_id: server.id.clone(),
                 server_name: admitted.manifest.name.clone(),
                 server_version: admitted.manifest.version.clone(),
-                public_key: admitted.manifest.public_key.clone(),
+                signer: admitted.manifest.signer,
             },
             launch,
             StdioRequestTimeouts::with_request_timeout_seconds(server.request_timeout_seconds)
@@ -150,8 +150,12 @@ pub(super) fn connect(
     Ok((servers, manifests, launch_receipts))
 }
 
-pub(super) fn serve(state: &Path, socket: &Path) -> Result<(), CliError> {
-    let host = Host::open(state, true)?;
+pub(super) fn serve(
+    state: &Path,
+    socket: &Path,
+    receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+) -> Result<(), CliError> {
+    let host = Host::open(state, true, receipt_trust)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()

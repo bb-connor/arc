@@ -7,12 +7,12 @@ use chio_core_types::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     GovernedTransactionIntent, GovernedTransactionIntentBody,
 };
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_security_types::clock::FixedClock;
 use chio_settle::{
     build_x402_payment_requirements, evaluate_circle_nanopayment, verify_governed_approval,
-    ApprovalBinding, CircleNanopaymentPolicy, InMemoryApprovalReplayStore, SettlementError,
-    X402SettlementMode,
+    ApprovalBinding, ApprovalWitnessPins, CircleNanopaymentPolicy, InMemoryApprovalReplayStore,
+    SettlementError, X402SettlementMode,
 };
 
 pub fn settlement_approval_witness(data: &[u8]) {
@@ -44,11 +44,24 @@ fn exercise(data: &[u8]) -> bool {
     };
     let approver = Keypair::from_seed(&[91; 32]);
     let subject = Keypair::from_seed(&[92; 32]);
+    let capital = Keypair::from_seed(&[93; 32]);
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, approver.public_key()),
+        (AuthorityRole::Subject, subject.public_key()),
+        (AuthorityRole::Capability, capital.public_key()),
+    ])
+    .unwrap_or_else(|error| panic!("fixed approval authority: {error}"));
+    let pins = ApprovalWitnessPins {
+        expected_approver: &approver.public_key().id(),
+        expected_subject: &subject.public_key().id(),
+        keys: &keys,
+    };
+    let approval_signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(approver));
     let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "fuzz-settlement-approval".into(),
-            approver: approver.public_key(),
-            subject: subject.public_key(),
+            approver: *pins.expected_approver,
+            subject: *pins.expected_subject,
             governed_intent_hash: intent_hash,
             request_id: "fuzz-settlement-request".into(),
             threshold_proposal_hash: None,
@@ -56,7 +69,7 @@ fn exercise(data: &[u8]) -> bool {
             expires_at: 120,
             decision: GovernedApprovalDecision::Approved,
         },
-        &approver,
+        &approval_signer,
     )
     .unwrap_or_else(|error| panic!("fixed approval signer: {error}"));
     let clock = Arc::new(FixedClock::new(100));
@@ -65,8 +78,7 @@ fn exercise(data: &[u8]) -> bool {
         verify_governed_approval(
             token,
             &intent,
-            &approver.public_key(),
-            &subject.public_key(),
+            &pins,
             "fuzz-settlement-request",
             clock.clone(),
             replay.clone(),
@@ -90,13 +102,16 @@ fn exercise(data: &[u8]) -> bool {
     .unwrap_or_else(|error| panic!("checked-in dispatch fixture: {error}"));
     let mut body = dispatch.capital_instruction.body.clone();
     body.query.capability_id = Some("settlement-capability".to_owned());
-    let capital_signer = Keypair::from_seed(&[93; 32]);
+    let capital_id = capital.public_key().id();
+    let capital_signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(capital));
     dispatch.capital_instruction = SignedCapitalExecutionInstruction::sign(body, &capital_signer)
         .unwrap_or_else(|error| panic!("fixed capital signer: {error}"));
-    assert!(dispatch
+    assert_eq!(dispatch.capital_instruction.signer, capital_id);
+    dispatch
         .capital_instruction
-        .verify_signature(&capital_signer.public_key())
-        .unwrap_or_else(|error| panic!("generated capital signature: {error}")));
+        .clone()
+        .verify(&keys)
+        .unwrap_or_else(|error| panic!("generated capital signature: {error}"));
     let tokens = vec![binding.token_symbol.clone()];
     let prepared = build_x402_payment_requirements(
         &dispatch,
@@ -120,19 +135,26 @@ fn exercise(data: &[u8]) -> bool {
         assert!(prepared.pay_to.eq_ignore_ascii_case(&binding.payee_address));
         assert_eq!(prepared.accepted_tokens, tokens);
         assert!(binding.token_contract.is_none());
-        let replayed = build_x402_payment_requirements(
-            &dispatch,
-            verify(&token)
-                .unwrap_or_else(|error| panic!("verification does not consume replay: {error}")),
-            "https://facilitator.example/x402",
-            "https://tool.example/v1/run",
-            tokens,
-            X402SettlementMode::PrepaidAuthorization,
-        );
-        assert!(
-            matches!(replayed, Err(SettlementError::Verification(reason))
+        let resigned = GovernedApprovalToken::sign(token.body(), &approval_signer)
+            .unwrap_or_else(|error| panic!("re-signing a valid approval: {error}"));
+        assert_eq!(resigned.body(), token.body());
+        assert_ne!(resigned.signature, token.signature);
+        for repeated in [&token, &resigned] {
+            let replayed = build_x402_payment_requirements(
+                &dispatch,
+                verify(repeated).unwrap_or_else(|error| {
+                    panic!("verification does not consume replay: {error}")
+                }),
+                "https://facilitator.example/x402",
+                "https://tool.example/v1/run",
+                tokens.clone(),
+                X402SettlementMode::PrepaidAuthorization,
+            );
+            assert!(
+                matches!(replayed, Err(SettlementError::Verification(reason))
             if reason == "settlement approval already consumed")
-        );
+            );
+        }
         let circle = evaluate_circle_nanopayment(
             &dispatch,
             verify(&token)

@@ -88,13 +88,192 @@ pub(super) struct TestAdmissionState {
     post_return_evaluation: Option<PostReturnEvaluationRecordV1>,
     resolved_output: Option<CanonicalResolvedOutputBlobV1>,
     pub(super) receipt: Option<chio_core::receipt::body::ChioReceipt>,
+    terminal_evidence: Option<Box<TestTerminalEvidence>>,
+    threshold: Option<Box<TestThresholdReservation>>,
     budget_authorization: Option<crate::budget_store::BudgetAuthorizeHoldRequest>,
     payment_journal: Option<crate::payment::PaymentJournalRecord>,
     payment_release_evidence: Option<crate::tool_outcome::PersistedMonetaryReleaseEvidenceV1>,
     recovery_status: Option<crate::admission_operation::AdmissionRecoveryStatusV1>,
 }
 
+// Keep the first signed reservation. The original host, never this record,
+// supplies the verification keys and the route for every later check.
+struct TestThresholdReservation {
+    route: crate::admission_operation::OriginalThresholdRoute,
+    reserved_at_unix_ms: u64,
+    evidence: crate::ThresholdApprovalReplayReservationV1,
+}
+
+impl TestThresholdReservation {
+    fn check(
+        authority: &crate::admission_operation::OriginalThresholdAuthority,
+        usage: crate::admission_operation::AdmissionAuthorityUse,
+        operation: &AdmissionOperationV1,
+        evidence: &crate::ThresholdApprovalReplayReservationV1,
+        trusted_now_unix_ms: u64,
+    ) -> Result<(), AdmissionOperationStoreError> {
+        use crate::admission_operation::{AdmissionDigest, AdmissionOperationStoreError::Fenced};
+
+        let proposal = evidence.proposal();
+        let verified = authority.verify_reservation(
+            operation.binding(),
+            usage,
+            proposal.clone(),
+            evidence.requirement(),
+            evidence.tokens().to_vec(),
+        )?;
+        let proposal_hash = proposal.artifact_digest().map_err(|_| Fenced)?;
+        let set_hash = verified
+            .verified_set()
+            .approval_set_hash()
+            .map_err(|_| Fenced)?;
+        let now = trusted_now_unix_ms / 1_000;
+        if &verified != evidence
+            || operation.threshold_approval_requirement() != Some(evidence.requirement())
+            || operation
+                .threshold_proposal_hash()
+                .map(AdmissionDigest::as_str)
+                != Some(proposal_hash.as_str())
+            || operation.approval_set_hash().map(AdmissionDigest::as_str) != Some(set_hash.as_str())
+            || proposal.validate_at(now).is_err()
+            || verified
+                .tokens()
+                .iter()
+                .any(|vote| now < vote.issued_at || now >= vote.expires_at)
+        {
+            return Err(Fenced);
+        }
+        Ok(())
+    }
+}
+
+impl TestAdmissionState {
+    /// Only initial parking and the separate singular family may carry
+    /// approval attachments through a generic compare-and-swap.
+    fn qualify_generic_approval(
+        &self,
+        command: &AdmissionOperationCommand,
+        updated: &AdmissionOperationV1,
+        usage: crate::admission_operation::AdmissionAuthorityUse,
+    ) -> Result<(), AdmissionOperationStoreError> {
+        use crate::admission_operation::AdmissionAttachment::{
+            ApprovalSetHash, BudgetHoldId, ThresholdApprovalRequirement, ThresholdProposal,
+            ThresholdProposalHash,
+        };
+        use crate::admission_operation::AdmissionAuthorityUse;
+        use crate::admission_operation::AdmissionOperationState::{
+            ApprovalRequired, ApprovalReserved,
+        };
+        use crate::admission_operation::AdmissionOperationStoreError::Fenced;
+
+        match (command.next_state(), command.attachments()) {
+            (
+                Some(ApprovalRequired),
+                [ThresholdProposalHash(_), BudgetHoldId(_), ThresholdProposal(_), ThresholdApprovalRequirement(_)],
+            ) if command.last_error().is_none()
+                && command.terminal_replay().is_none()
+                && self.threshold.is_none()
+                && updated.approval_set_hash().is_none() =>
+            {
+                let prior = self.operation.as_ref().ok_or(Fenced)?;
+                if usage == AdmissionAuthorityUse::Fresh
+                    && (prior.threshold_proposal().is_some()
+                        || prior.threshold_approval_requirement().is_some()
+                        || prior.threshold_proposal_hash().is_some())
+                {
+                    return Err(Fenced);
+                }
+            }
+            (Some(ApprovalReserved), [ThresholdProposalHash(p), ApprovalSetHash(s)])
+                if p == s
+                    && self.threshold.is_none()
+                    && updated.threshold_proposal().is_none()
+                    && updated.threshold_approval_requirement().is_none() => {}
+            (Some(ApprovalRequired | ApprovalReserved), _) => return Err(Fenced),
+            (_, attachments)
+                if attachments.iter().any(|attachment| {
+                    matches!(
+                        attachment,
+                        ThresholdProposalHash(_)
+                            | ApprovalSetHash(_)
+                            | ThresholdProposal(_)
+                            | ThresholdApprovalRequirement(_)
+                    )
+                }) =>
+            {
+                return Err(Fenced)
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+// Only the original provider can authenticate this history. Keeping the source
+// operation lets a reader check the entire transition without writing it again.
+struct TestTerminalEvidence {
+    source: AdmissionOperationV1,
+    claim: UntrustedAdmissionRecoveryClaim,
+    projection: AdmissionTerminalProjection,
+    canonical: crate::admission_operation::CanonicalAdmissionTerminalProjection,
+}
+
+impl TestTerminalEvidence {
+    fn receipt_bytes(
+        &self,
+        replay: &AdmissionTerminalReplay,
+    ) -> Result<Option<&[u8]>, ReceiptStoreError> {
+        use crate::admission_operation::{
+            AdmissionProjectionRecordKind, MAX_ADMISSION_TERMINAL_MANIFEST_BYTES,
+            MAX_ADMISSION_TERMINAL_PROJECTION_BYTES, MAX_ADMISSION_TERMINAL_RECORDS,
+            MAX_ADMISSION_TERMINAL_RECORD_BYTES,
+        };
+
+        let mismatch = || ReceiptStoreError::Conflict("test terminal evidence mismatch".into());
+        let saved = &self.canonical;
+        if saved.projection_bytes().len() > MAX_ADMISSION_TERMINAL_PROJECTION_BYTES
+            || saved.manifest_bytes().len() > MAX_ADMISSION_TERMINAL_MANIFEST_BYTES
+            || saved.records().len() > MAX_ADMISSION_TERMINAL_RECORDS
+            || saved
+                .records()
+                .iter()
+                .any(|record| record.canonical_bytes().len() > MAX_ADMISSION_TERMINAL_RECORD_BYTES)
+            || saved.projection_digest() != replay.projection_digest()
+        {
+            return Err(mismatch());
+        }
+        // This compares the body, ordered manifest, every signed record and
+        // their SHA-256 commitments. Return only the bytes retained at commit.
+        let checked = self
+            .projection
+            .canonical_projection()
+            .map_err(|_| mismatch())?;
+        if &checked != saved {
+            return Err(mismatch());
+        }
+        let mut receipts = saved
+            .records()
+            .iter()
+            .filter(|record| record.commitment().kind() == AdmissionProjectionRecordKind::Receipt);
+        match (replay, receipts.next()) {
+            (AdmissionTerminalReplay::Receipt { receipt_id, .. }, Some(record))
+                if record.commitment().record_id() == receipt_id && receipts.next().is_none() =>
+            {
+                Ok(Some(record.canonical_bytes()))
+            }
+            (
+                AdmissionTerminalReplay::Incident { .. }
+                | AdmissionTerminalReplay::EconomicMutation { .. },
+                None,
+            ) => Ok(None),
+            _ => Err(mismatch()),
+        }
+    }
+}
+
 pub(in crate::kernel) struct TestAdmissionOperationStore {
+    original_authorities:
+        std::sync::Arc<dyn crate::admission_operation::OriginalAdmissionAuthorities>,
     caller_share_times: std::sync::Mutex<Vec<u64>>,
     recovery_pages: operation_store::TestRecoveryPages,
     recovery_lease_faults: recovery_lease::TestRecoveryLeaseFaults,
@@ -124,8 +303,14 @@ pub(in crate::kernel) struct TestAdmissionOperationStore {
 }
 
 impl TestAdmissionOperationStore {
-    pub(super) fn new(fence: StoreMutationFence) -> Self {
+    pub(super) fn new(
+        fence: StoreMutationFence,
+        original_authorities: std::sync::Arc<
+            dyn crate::admission_operation::OriginalAdmissionAuthorities,
+        >,
+    ) -> Self {
         Self {
+            original_authorities,
             caller_share_times: std::sync::Mutex::new(Vec::new()),
             recovery_pages: operation_store::TestRecoveryPages::default(),
             recovery_lease_faults: recovery_lease::TestRecoveryLeaseFaults::default(),
@@ -153,6 +338,126 @@ impl TestAdmissionOperationStore {
             budget: std::sync::Arc::new(crate::budget_store::InMemoryBudgetStore::new()),
             state: std::sync::Mutex::new(TestAdmissionState::default()),
         }
+    }
+
+    /// Keep the provider's retirement fence through the generic state write.
+    fn check_generic_approval(
+        &self,
+        state: &TestAdmissionState,
+        command: &AdmissionOperationCommand,
+        result: &AdmissionCommandResult,
+        trusted_now_unix_ms: u64,
+    ) -> Result<
+        Option<crate::admission_operation::OriginalThresholdAuthority>,
+        AdmissionOperationStoreError,
+    > {
+        use crate::admission_operation::AdmissionOperationState::{
+            ApprovalRequired, BudgetAuthorized, CapturePending, DispatchCommitted, ReadyToDispatch,
+        };
+        use crate::admission_operation::AdmissionOperationStoreError::Fenced;
+        use crate::admission_operation::{AdmissionAuthorityUse, OriginalThresholdRoute};
+
+        let (updated, usage) = match result {
+            AdmissionCommandResult::Applied(op) => (op, AdmissionAuthorityUse::Fresh),
+            AdmissionCommandResult::Idempotent(op) => (op, AdmissionAuthorityUse::Historical),
+        };
+        let saved = state.threshold.as_deref();
+        state.qualify_generic_approval(command, updated, usage)?;
+        // Expiry and compensation paths must still be able to close a hold.
+        if !matches!(
+            updated.state(),
+            ApprovalRequired
+                | BudgetAuthorized
+                | ReadyToDispatch
+                | CapturePending
+                | DispatchCommitted
+        ) {
+            return Ok(None);
+        }
+        let Some(proposal) = updated.threshold_proposal() else {
+            if saved.is_some()
+                || updated.threshold_approval_requirement().is_some()
+                || updated.threshold_proposal_hash() != updated.approval_set_hash()
+            {
+                return Err(Fenced);
+            }
+            return Ok(None);
+        };
+        let binding = updated.binding();
+        let authority = self
+            .original_authorities
+            .resolve_threshold(binding, usage)?;
+        if let Some(stored) = saved {
+            if stored.route != authority.route()
+                || stored.evidence.proposal() != proposal
+                || trusted_now_unix_ms < stored.reserved_at_unix_ms
+            {
+                return Err(Fenced);
+            }
+            TestThresholdReservation::check(
+                &authority,
+                usage,
+                updated,
+                &stored.evidence,
+                trusted_now_unix_ms,
+            )?;
+        } else {
+            if authority.route() != OriginalThresholdRoute::CumulativeParked
+                || !matches!(updated.state(), ApprovalRequired | BudgetAuthorized)
+                || updated.approval_set_hash().is_some()
+            {
+                return Err(Fenced);
+            }
+            let requirement = updated.threshold_approval_requirement().ok_or(Fenced)?;
+            authority.verify_proposal(binding, usage, proposal, requirement)?;
+            proposal
+                .validate_at(trusted_now_unix_ms / 1_000)
+                .map_err(|_| Fenced)?;
+        }
+        Ok(Some(authority))
+    }
+
+    fn project_terminal(
+        &self,
+        source: &AdmissionOperationV1,
+        claim: &UntrustedAdmissionRecoveryClaim,
+        projection: &AdmissionTerminalProjection,
+        usage: crate::admission_operation::AdmissionAuthorityUse,
+    ) -> Result<AdmissionOperationV1, ReceiptStoreError> {
+        let mismatch =
+            || ReceiptStoreError::Conflict("terminal projection recovery claim mismatch".into());
+        let context = projection.context();
+        if claim.operation_id() != &context.operation_id
+            || claim.coordinator_lease_id() != &context.coordinator_lease_id
+            || claim.coordinator_lease_epoch() != context.coordinator_lease_epoch
+            || claim.store_fence() != &context.store_fence
+            || claim.claimed_version() != source.version()
+            || context.trusted_time_unix_ms >= claim.expires_at_unix_ms()
+        {
+            return Err(mismatch());
+        }
+        let authority = self
+            .original_authorities
+            .resolve(source.binding(), usage)
+            .map_err(|_| {
+                ReceiptStoreError::Conflict("original test admission authority unavailable".into())
+            })?;
+        let claimant =
+            crate::admission_operation::execution_nonce_coordinator_id(authority.dispatch_key())
+                .map_err(|_| mismatch())?;
+        if claim.claimant_id() != &claimant {
+            return Err(mismatch());
+        }
+        // Rechecks the complete original binding and purpose, participants,
+        // chronology, independent Receipt pin, signature and receipt metadata.
+        source
+            .apply_terminal_projection(
+                projection,
+                &self.admission_projection_capabilities(),
+                &authority,
+                usage,
+            )
+            .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))
     }
 
     fn fail_next_outcome_write(&self) {
@@ -322,40 +627,47 @@ impl ReceiptStore for TestAdmissionOperationStore {
         let claim = state.claim.as_ref().ok_or_else(|| {
             ReceiptStoreError::Conflict("terminal projection has no recovery claim".to_owned())
         })?;
-        let context = projection.context();
-        if claim.operation_id() != &context.operation_id
-            || claim.coordinator_lease_id() != &context.coordinator_lease_id
-            || claim.coordinator_lease_epoch() != context.coordinator_lease_epoch
-            || claim.store_fence() != &context.store_fence
+        let fence = self.fence.lock().map_err(|_| {
+            ReceiptStoreError::Conflict("test admission fence lock poisoned".into())
+        })?;
+        if *fence != projection.context().store_fence
+            || state.terminal_evidence.is_some()
+            || state.receipt.is_some()
         {
             return Err(ReceiptStoreError::Conflict(
-                "terminal projection recovery claim mismatch".to_owned(),
+                "test terminal projection is fenced".into(),
             ));
         }
-        let updated = operation
-            .apply_terminal_projection(projection, &self.admission_projection_capabilities())
-            .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
+        let updated = self.project_terminal(
+            &operation,
+            claim,
+            projection,
+            crate::admission_operation::AdmissionAuthorityUse::Fresh,
+        )?;
         let replay = updated
             .terminal_replay()
             .cloned()
             .ok_or_else(|| ReceiptStoreError::Conflict("terminal replay is absent".to_owned()))?;
-        match projection {
-            AdmissionTerminalProjection::Completed(completed) => {
-                state.receipt = Some(completed.receipt.receipt().clone());
-            }
-            AdmissionTerminalProjection::DeniedAfterDelivery { evidence, .. }
-            | AdmissionTerminalProjection::CompensatedBeforeDispatch { evidence, .. } => {
-                if let crate::admission_operation::AdmissionReceiptOrIncident::Receipt(receipt) =
-                    evidence.as_ref()
-                {
-                    state.receipt = Some(receipt.receipt().clone());
-                }
-            }
-            AdmissionTerminalProjection::OutcomeUnknownAfterDispatch { receipt, .. } => {
-                state.receipt = Some(receipt.receipt().clone());
-            }
-            _ => {}
-        }
+        let evidence = Box::new(TestTerminalEvidence {
+            source: operation,
+            claim: claim.clone(),
+            projection: projection.clone(),
+            canonical: projection
+                .canonical_projection()
+                .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?,
+        });
+        let receipt = evidence
+            .receipt_bytes(&replay)?
+            .map(|bytes| {
+                chio_core::canonical::UntrustedJsonText::from_wire(
+                    bytes,
+                    crate::admission_operation::MAX_ADMISSION_TERMINAL_RECORD_BYTES,
+                )?
+                .decode_canonical::<ChioReceipt>()
+            })
+            .transpose()?;
+        state.terminal_evidence = Some(evidence);
+        state.receipt = receipt;
         state.operation = Some(updated.clone());
         state.claim = None;
         Ok(AdmissionTerminal {
@@ -487,13 +799,149 @@ impl PaymentAdapter for QualifiedDurablePaymentAdapter {
 }
 
 impl QualifiedAdmissionProjectionStore for TestAdmissionOperationStore {
+    fn load_terminal_receipt_bytes(
+        &self,
+        expected: &AdmissionOperationV1,
+        active_fence: &StoreMutationFence,
+    ) -> Result<Vec<u8>, ReceiptStoreError> {
+        let mismatch =
+            || ReceiptStoreError::Conflict("test terminal receipt evidence mismatch".into());
+        let state = self.state.lock().map_err(|_| mismatch())?;
+        let fence = self.fence.lock().map_err(|_| mismatch())?;
+        let saved = state.terminal_evidence.as_deref().ok_or_else(mismatch)?;
+        let historical = &saved.projection.context().store_fence;
+        if &*fence != active_fence
+            || historical.store_uuid != active_fence.store_uuid
+            || (historical != active_fence && historical.owner_epoch >= active_fence.owner_epoch)
+            || active_fence.owner_epoch > crate::admission_operation::I_JSON_MAX_SAFE_INTEGER
+            || AdmissionIdentifier::try_new("store_lease_id", &active_fence.lease_id).is_err()
+            || state.operation.as_ref() != Some(expected)
+        {
+            return Err(mismatch());
+        }
+        let replay = expected.terminal_replay().ok_or_else(mismatch)?;
+        let bytes = saved.receipt_bytes(replay)?.ok_or_else(mismatch)?;
+        let verified = self.project_terminal(
+            &saved.source,
+            &saved.claim,
+            &saved.projection,
+            crate::admission_operation::AdmissionAuthorityUse::Historical,
+        )?;
+        if &verified != expected {
+            return Err(mismatch());
+        }
+        let receipt = state.receipt.as_ref().ok_or_else(mismatch)?;
+        if chio_core::canonical::canonical_json_bytes(receipt).map_err(|_| mismatch())? != bytes {
+            return Err(mismatch());
+        }
+        Ok(bytes.to_vec())
+    }
+
     fn reserve_threshold_approval_and_commit_admission(
         &self,
         command: &AdmissionOperationCommand,
-        _reservation: &crate::ThresholdApprovalReplayReservationV1,
+        reservation: &crate::ThresholdApprovalReplayReservationV1,
         trusted_now_unix_ms: u64,
     ) -> Result<AdmissionCommandResult, AdmissionOperationStoreError> {
-        self.compare_and_swap(command, trusted_now_unix_ms)
+        use crate::admission_operation::AdmissionAttachment::{
+            ApprovalSetHash, ThresholdApprovalRequirement, ThresholdProposal, ThresholdProposalHash,
+        };
+        use crate::admission_operation::AdmissionOperationStoreError::Fenced;
+        use crate::admission_operation::{AdmissionAuthorityUse, OriginalThresholdRoute};
+
+        let mut state = self.state.lock().map_err(|_| Fenced)?;
+        let fence = self.fence.lock().map_err(|_| Fenced)?;
+        let operation = state
+            .operation
+            .as_ref()
+            .filter(|op| op.binding().operation_id() == command.operation_id())
+            .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let lease = command.recovery_lease();
+        if lease.store_fence() != &*fence
+            || state.claim.as_ref() != Some(lease.untrusted_claim())
+            || command.next_state() != Some(AdmissionOperationState::ApprovalReserved)
+            || command.terminal_replay().is_some()
+            || command.last_error().is_some()
+        {
+            return Err(Fenced);
+        }
+        // Pure transition checks lease expiry, version, attachment conflicts
+        // and state legality before we decide whether this is a new write.
+        let result = operation.apply_command(command, trusted_now_unix_ms)?;
+        let (updated, usage) = match &result {
+            AdmissionCommandResult::Applied(op) => (op, AdmissionAuthorityUse::Fresh),
+            AdmissionCommandResult::Idempotent(op) => (op, AdmissionAuthorityUse::Historical),
+        };
+        let binding = operation.binding();
+        let authority = self
+            .original_authorities
+            .resolve_threshold(binding, usage)?;
+        let route = authority.route();
+        match (route, command.attachments()) {
+            (
+                OriginalThresholdRoute::CumulativeParked,
+                [ThresholdProposalHash(_), ApprovalSetHash(_)],
+            ) => {}
+            (
+                OriginalThresholdRoute::Direct,
+                [ThresholdProposalHash(_), ApprovalSetHash(_), ThresholdProposal(p), ThresholdApprovalRequirement(r)],
+            ) if p.as_ref() == reservation.proposal()
+                && r.as_ref() == reservation.requirement() => {}
+            _ => return Err(Fenced),
+        }
+        TestThresholdReservation::check(
+            &authority,
+            usage,
+            updated,
+            reservation,
+            trusted_now_unix_ms,
+        )?;
+        if usage == AdmissionAuthorityUse::Historical {
+            let stored = state.threshold.as_deref().ok_or(Fenced)?;
+            if stored.route != route
+                || trusted_now_unix_ms < stored.reserved_at_unix_ms
+                || updated.threshold_proposal() != Some(stored.evidence.proposal())
+                || stored.evidence.proposal().body() != reservation.proposal().body()
+                || !stored.evidence.same_verified_set(reservation)
+            {
+                return Err(Fenced);
+            }
+            TestThresholdReservation::check(
+                &authority,
+                usage,
+                updated,
+                &stored.evidence,
+                stored.reserved_at_unix_ms,
+            )?;
+            return Ok(result);
+        }
+
+        let parked = route == OriginalThresholdRoute::CumulativeParked;
+        if state.threshold.is_some()
+            || operation.approval_set_hash().is_some()
+            || parked != operation.threshold_proposal().is_some()
+            || parked != operation.threshold_proposal_hash().is_some()
+            || parked != operation.threshold_approval_requirement().is_some()
+            || updated.threshold_proposal() != Some(reservation.proposal())
+        {
+            return Err(Fenced);
+        }
+        state.threshold = Some(Box::new(TestThresholdReservation {
+            route,
+            reserved_at_unix_ms: trusted_now_unix_ms,
+            evidence: reservation.clone(),
+        }));
+        state.operation = Some(updated.clone());
+        state.claim = None;
+        let lost_ack = self.lose_next_command_ack.swap(false, Ordering::SeqCst);
+        // Publish under both the serving lease and the host's rotation fence.
+        drop(state);
+        if lost_ack {
+            return Err(AdmissionOperationStoreError::OutcomeUnknown(
+                "injected command acknowledgement loss".into(),
+            ));
+        }
+        Ok(result)
     }
 
     fn load_payment_journal(
@@ -1295,18 +1743,97 @@ fn durable_admission_fixture_with_clock(
     std::sync::Arc<TestAdmissionOperationStore>,
     std::sync::Arc<AtomicU64>,
 ) {
-    let tools = grants
+    issued_durable_fixture(request_id, grants, clock).0
+}
+
+type DurableFixtureParts = (
+    ChioKernel,
+    ToolCallRequest,
+    std::sync::Arc<TestAdmissionOperationStore>,
+    std::sync::Arc<AtomicU64>,
+);
+
+// Retain the public subject from issuance. The foreign-owner control also
+// needs the exact original slots and scope policy on its second kernel.
+struct DurableFixtureOrigin {
+    subject: PublicKey,
+    authorities: std::sync::Arc<crate::kernel::authorities::KernelAuthorities>,
+    roots: std::collections::BTreeMap<
+        chio_core_types::crypto::KeyId,
+        chio_core_types::capability::attenuation::ScopeHash,
+    >,
+    policy_hash: String,
+}
+
+fn durable_approval_fixture(
+    request_id: &str,
+    grants: Vec<ToolGrant>,
+) -> (DurableFixtureParts, DurableFixtureOrigin) {
+    issued_durable_fixture(request_id, grants, chio_test_support::clock::clock())
+}
+
+fn issued_durable_fixture(
+    request_id: &str,
+    grants: Vec<ToolGrant>,
+    clock: Arc<dyn chio_security_types::clock::Clock>,
+) -> (DurableFixtureParts, DurableFixtureOrigin) {
+    use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
+    use chio_core_types::crypto::AuthorityRole;
+
+    // Decide solely from the test's independent issuance policy. Payment,
+    // constraints, multiple grants and other profiles require their own
+    // fixture. Their registry deliberately stays empty and refuses lookup.
+    let plain = matches!(
+        grants.as_slice(),
+        [ToolGrant {
+            server_id, tool_name, operations, constraints,
+            max_invocations: None | Some(1),
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }] if server_id == "durable-server" && tool_name == "mutate"
+            && operations.as_slice() == [Operation::Invoke] && constraints.is_empty()
+    );
+    let policy = make_scope(grants);
+    let tools = policy
+        .grants
         .iter()
         .map(|grant| grant.tool_name.clone())
         .collect::<Vec<_>>();
     let mut config = make_config();
     config.policy_hash = sha256_hex(b"durable-admission-test-policy");
-    let mut kernel = ChioKernel::new_with_clock(config, clock);
+    let issuer = config
+        .authorities
+        .key_id(AuthorityRole::Capability)
+        .expect("fixture Capability slot");
+    assert!(config
+        .capability_trust_roots
+        .insert(
+            issuer,
+            scope_hash(&policy).expect("fixture issuance policy")
+        )
+        .is_none());
+    let authorities = config.authorities.clone();
+    let roots = config.capability_trust_roots.clone();
+    let policy_hash = config.policy_hash.clone();
+    let mut kernel =
+        ChioKernel::new_with_clock(config, clock).expect("configured durable admission fixture");
+    let snapshot = kernel.authority_snapshot();
     kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
     let fence = admission_test_fence();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(fence.clone()));
+    let enrollment = TestAdmissionEnrollment::empty();
+    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(
+        fence.clone(),
+        enrollment.clone(),
+    ));
     kernel
-        .set_durable_admission_store(store.clone(), store.clone(), fence)
+        .set_durable_admission_store(
+            store.clone(),
+            store.clone(),
+            fence,
+            enrollment.clone(),
+            enrollment.clone(),
+        )
         .expect("qualified admission store");
     kernel.set_budget_store_handle(store.budget_store());
     let invocations = std::sync::Arc::new(AtomicU64::new(0));
@@ -1316,8 +1843,10 @@ fn durable_admission_fixture_with_clock(
         invocations: invocations.clone(),
         store: store.clone(),
     }));
-    let agent = make_keypair();
-    let capability = make_capability(&kernel, &agent, make_scope(grants), 300);
+    let subject = make_keypair().public_key();
+    let capability = kernel
+        .issue_capability(&subject, policy.clone(), 300)
+        .expect("signed original fixture capability");
     let request = make_request_with_arguments(
         request_id,
         &capability,
@@ -1325,7 +1854,221 @@ fn durable_admission_fixture_with_clock(
         "durable-server",
         serde_json::json!({"record": "ledger-7", "value": "settled"}),
     );
-    (kernel, request, store, invocations)
+    if plain {
+        // The one-shot registry keeps the original selection, verified body
+        // and exact binding. A later setup change cannot re-enroll this entry.
+        let verified = kernel
+            .verify_capability_full_pre_admit(
+                &snapshot,
+                &request.capability,
+                None,
+                kernel
+                    .read_authority_time()
+                    .expect("original fixture authority time")
+                    .as_secs(),
+            )
+            .expect("verified original plain invocation");
+        enrollment
+            .enroll_local(&kernel, snapshot, &policy, &request, &verified, &subject)
+            .expect("exact local admission enrollment");
+    }
+    (
+        (kernel, request, store, invocations),
+        DurableFixtureOrigin {
+            subject,
+            authorities,
+            roots,
+            policy_hash,
+        },
+    )
+}
+
+// Other durable fixtures change grants, hooks or requests after construction.
+// This fixture enrolls only its original, fully prepared local invocation.
+mod enrolled_plain {
+    use super::*;
+    use crate::admission_operation::{AdmissionAuthorityUse, AdmissionRecoveryError};
+    use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
+    use crate::kernel::authorities::KernelAuthoritySnapshot;
+    use crate::kernel::receipt_identity::ReceiptTenant;
+    use chio_core_types::crypto::AuthorityRole;
+    use chio_kernel_core::VerifiedCapability;
+
+    struct Fixture {
+        kernel: ChioKernel,
+        snapshot: Arc<KernelAuthoritySnapshot>,
+        request: ToolCallRequest,
+        verified: VerifiedCapability,
+        enrollment: Arc<TestAdmissionEnrollment>,
+        store: Arc<TestAdmissionOperationStore>,
+        invocations: Arc<AtomicU64>,
+    }
+
+    impl Fixture {
+        fn new() -> Result<Self, Box<dyn std::error::Error>> {
+            let policy = make_scope(vec![make_grant("durable-server", "mutate")]);
+            let mut config = make_config();
+            config.policy_hash = sha256_hex(b"durable-admission-test-policy");
+            let issuer = config
+                .authorities
+                .key_id(AuthorityRole::Capability)
+                .ok_or("Capability slot")?;
+            assert!(config
+                .capability_trust_roots
+                .insert(issuer, scope_hash(&policy)?)
+                .is_none());
+            let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
+            let snapshot = kernel.authority_snapshot();
+            let fence = admission_test_fence();
+            let enrollment = TestAdmissionEnrollment::empty();
+            let store = Arc::new(TestAdmissionOperationStore::new(
+                fence.clone(),
+                enrollment.clone(),
+            ));
+            kernel.set_durable_admission_store(
+                store.clone(),
+                store.clone(),
+                fence,
+                enrollment.clone(),
+                enrollment.clone(),
+            )?;
+            kernel.set_budget_store_handle(store.budget_store());
+            let invocations = Arc::new(AtomicU64::new(0));
+            kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
+                id: "durable-server".into(),
+                tools: vec!["mutate".into()],
+                invocations: invocations.clone(),
+                store: store.clone(),
+            }));
+            let subject = make_keypair().public_key();
+            let capability = kernel.issue_capability(&subject, policy.clone(), 300)?;
+            let request = make_request_with_arguments(
+                "enrolled-plain",
+                &capability,
+                "mutate",
+                "durable-server",
+                serde_json::json!({"record": "ledger-7", "value": "settled"}),
+            );
+            let verified = kernel.verify_capability_full_pre_admit(
+                &snapshot,
+                &request.capability,
+                None,
+                kernel.read_authority_time()?.as_secs(),
+            )?;
+            assert_eq!(verified.issuer(), issuer);
+            assert_eq!(verified.subject(), subject.id());
+            assert!(verified.matches_verified_token_body(&request.capability));
+            enrollment.enroll_local(
+                &kernel,
+                snapshot.clone(),
+                &policy,
+                &request,
+                &verified,
+                &subject,
+            )?;
+            Ok(Self {
+                kernel,
+                snapshot,
+                request,
+                verified,
+                enrollment,
+                store,
+                invocations,
+            })
+        }
+
+        fn begin(
+            &self,
+            request: &ToolCallRequest,
+            tenant: ReceiptTenant<'_>,
+        ) -> Result<Option<DurableToolAdmission>, KernelError> {
+            let matching = resolve_required_matching_grants(
+                &request.capability,
+                &request.tool_name,
+                &request.server_id,
+                &request.arguments,
+                request.model_metadata.as_ref(),
+            )?;
+            self.kernel
+                .begin_durable_tool_admission(
+                    &self.snapshot,
+                    &self.verified,
+                    tenant,
+                    request,
+                    &matching,
+                    self.kernel.read_authority_time()?.get(),
+                )
+                .map_err(|failure| *failure.error)
+        }
+    }
+
+    #[test]
+    fn plain_admission_requires_the_enrolled_request_and_tenant(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let mut wrong_id = fixture.request.clone();
+        wrong_id.request_id = "other-request".into();
+        let mut wrong_arguments = fixture.request.clone();
+        wrong_arguments.arguments["value"] = serde_json::json!("changed");
+        for (request, tenant) in [
+            (&wrong_id, ReceiptTenant::LocalSystem),
+            (&wrong_arguments, ReceiptTenant::LocalSystem),
+            (
+                &fixture.request,
+                ReceiptTenant::Authenticated("other-tenant"),
+            ),
+        ] {
+            assert!(matches!(fixture.begin(request, tenant),
+                Err(KernelError::AdmissionRecovery(error))
+                    if matches!(error.as_ref(), AdmissionRecoveryError::Store(AdmissionOperationStoreError::Fenced))
+            ));
+            assert!(!fixture.store.has_operation());
+            assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);
+        }
+        let admitted = fixture
+            .begin(&fixture.request, ReceiptTenant::LocalSystem)?
+            .ok_or("expected durable operation")?;
+        let operation = admitted.operation();
+        assert_eq!(
+            operation.state(),
+            AdmissionOperationState::BrokerAttemptRegistered
+        );
+        assert_eq!(operation, &fixture.store.operation());
+        assert_eq!(
+            operation.binding().request_id().as_str(),
+            fixture.request.request_id
+        );
+        assert_eq!(
+            operation.binding().capability_id().as_str(),
+            fixture.verified.id()
+        );
+        // A genuine operation is still only a selector without independent custody.
+        let empty = TestAdmissionEnrollment::empty();
+        for usage in [
+            AdmissionAuthorityUse::Fresh,
+            AdmissionAuthorityUse::Historical,
+        ] {
+            assert!(matches!(
+                crate::admission_operation::OriginalAdmissionAuthorities::resolve(
+                    empty.as_ref(),
+                    operation.binding(),
+                    usage
+                ),
+                Err(AdmissionOperationStoreError::Fenced)
+            ));
+            assert!(matches!(
+                crate::OriginalToolRecoveries::resolve(empty.as_ref(), operation.binding(), usage),
+                Err(AdmissionOperationStoreError::Fenced)
+            ));
+        }
+        crate::OriginalToolRecoveries::resolve(
+            fixture.enrollment.as_ref(),
+            operation.binding(),
+            AdmissionAuthorityUse::Historical,
+        )?;
+        assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
 }
 
 struct VersionlessPostInvocationHook;
@@ -1418,10 +2161,34 @@ fn assert_finalization_crash_recovers(
     expected_versions: (Option<u64>, Option<u64>),
 ) {
     let (kernel, request, store, invocations) = durable_admission_fixture(request_id);
+    // Reserve all three one-use handles before injecting the fault. Recovery
+    // cannot select a fresh authority from the retained operation.
+    let snapshot = kernel.authority_snapshot();
+    let first = crate::kernel::evaluation::OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("original finalization evaluation");
+    let retry = crate::kernel::evaluation::OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("original finalization replay");
+    let completed = crate::kernel::evaluation::OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("original completed replay");
     inject(&store);
 
     let error = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(first, &request)
         .expect_err("injected finalization crash must fail closed");
     assert_eq!(error.report().code, "CHIO-KERNEL-DURABLE-ADMISSION");
     let KernelError::AdmissionRecovery(retained) = &error else {
@@ -1447,7 +2214,7 @@ fn assert_finalization_crash_recovers(
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 
     let recovered = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(retry, &request)
         .expect("finalization replay must recover delivery");
     assert_eq!(recovered.verdict, Verdict::Allow);
     assert_eq!(
@@ -1457,7 +2224,7 @@ fn assert_finalization_crash_recovers(
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 
     let replay = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(completed, &request)
         .expect("completed replay must redeliver the recovered result");
     assert_eq!(replay.verdict, Verdict::Allow);
     assert_eq!(replay.receipt.id, recovered.receipt.id);

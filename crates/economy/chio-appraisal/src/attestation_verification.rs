@@ -4,7 +4,7 @@ use crate::capability::{
     runtime_attestation::{RuntimeAssuranceTier, RuntimeAttestationEvidence},
     trust_policy::{canonicalize_attestation_verifier, AttestationTrustPolicy},
 };
-use crate::crypto::PublicKey;
+use crate::crypto::{KeyId, RoleKeyResolver};
 use crate::derive_runtime_attestation_appraisal;
 use crate::receipt::lineage::SignedExportEnvelope;
 use crate::types::*;
@@ -35,22 +35,30 @@ pub fn verify_runtime_attestation_record(
 /// Historical finding verification also checks the signed producing receipts.
 pub fn verify_signed_runtime_attestation_record(
     envelope: &SignedExportEnvelope<RuntimeAttestationEvidence>,
-    trusted_authority: &PublicKey,
+    trusted_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
     trust_policy: Option<&AttestationTrustPolicy>,
     now: u64,
 ) -> Result<VerifiedRuntimeAttestationRecord, RuntimeAttestationVerificationError> {
-    if &envelope.signer_key != trusted_authority {
+    if &envelope.signer != trusted_authority {
         return Err(RuntimeAttestationVerificationError::UntrustedSigner);
     }
-    if !envelope
-        .verify_signature(&envelope.signer_key)
-        .map_err(|error| {
-            RuntimeAttestationVerificationError::SignatureVerification(std::sync::Arc::new(error))
-        })?
-    {
-        return Err(RuntimeAttestationVerificationError::InvalidSignature);
+    let verified = envelope
+        .clone()
+        .verify(keys)
+        .map_err(RuntimeAttestationVerificationError::from_export)?;
+    build_runtime_attestation_record(verified.body(), trust_policy, now)
+}
+
+impl RuntimeAttestationVerificationError {
+    pub(crate) fn from_export(error: crate::Error) -> Self {
+        match error {
+            crate::Error::UnresolvedSigner { role } => Self::UnresolvedSigner { role },
+            crate::Error::SignerKeyMismatch => Self::UntrustedSigner,
+            crate::Error::SignatureRejected => Self::InvalidSignature,
+            other => Self::SignatureVerification(std::sync::Arc::new(other)),
+        }
     }
-    build_runtime_attestation_record(&envelope.body, trust_policy, now)
 }
 
 fn build_runtime_attestation_record(

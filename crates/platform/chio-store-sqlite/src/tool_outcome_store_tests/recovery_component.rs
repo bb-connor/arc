@@ -79,10 +79,12 @@ fn verify(
     fixture: &Fixture,
     operation: &AdmissionOperationV1,
 ) -> Result<(), ToolOutcomeStoreError> {
-    let connection = fixture.outcomes.connection().expect("owner connection");
+    let mut connection = fixture.outcomes.connection().expect("owner connection");
+    let transaction = connection.transaction().expect("read snapshot");
     super::super::projection::verify_outcome_projection(
-        &connection,
+        &transaction,
         operation.binding().operation_id().as_str(),
+        fixture.outcomes.serving_owner.original_authorities(),
     )
 }
 #[test]
@@ -179,6 +181,7 @@ fn recovery_bookkeeping_rejects_unrelated_intervening_participant() {
         super::super::projection::verify_outcome_projection(
             &transaction,
             operation.binding().operation_id().as_str(),
+            fixture.outcomes.serving_owner.original_authorities(),
         ),
         "tool outcome projection is not bound to the admission commit chain",
     );

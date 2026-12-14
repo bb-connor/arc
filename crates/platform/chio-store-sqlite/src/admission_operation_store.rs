@@ -11,16 +11,17 @@ use chio_credit::obligation::{
     ObligationSettlementLifecycleV1,
 };
 use chio_kernel::admission_operation::{
-    execution_nonce_coordinator_id, AdmissionAttachment, AdmissionBeginResult,
-    AdmissionCallerDispatchContextV1, AdmissionCaptureError, AdmissionCommandResult,
-    AdmissionDigest, AdmissionIdentifier, AdmissionOperationCommand, AdmissionOperationError,
-    AdmissionOperationId, AdmissionOperationKind, AdmissionOperationState, AdmissionOperationStore,
-    AdmissionOperationStoreError, AdmissionOperationV1, AdmissionProjectionCapabilities,
-    AdmissionProjectionContext, AdmissionProjectionManifestV1, AdmissionProjectionRecordKind,
-    AdmissionReceiptOrIncident, AdmissionRecoveryLease, AdmissionReplayClassification,
-    AdmissionReplayKey, AdmissionTerminal, AdmissionTerminalProjection, AdmissionTerminalReplay,
-    CanonicalAdmissionProjectionRecord, CanonicalAdmissionTerminalProjection, ClaimedCommand,
-    ClaimedLease, PersistedAdmissionOperationV1, QualifiedAdmissionOperationStore,
+    execution_nonce_coordinator_id, AdmissionAttachment, AdmissionAuthorityUse,
+    AdmissionBeginResult, AdmissionCallerDispatchContextV1, AdmissionCaptureError,
+    AdmissionCommandResult, AdmissionDigest, AdmissionIdentifier, AdmissionOperationCommand,
+    AdmissionOperationError, AdmissionOperationId, AdmissionOperationKind, AdmissionOperationState,
+    AdmissionOperationStore, AdmissionOperationStoreError, AdmissionOperationV1,
+    AdmissionProjectionCapabilities, AdmissionProjectionContext, AdmissionProjectionManifestV1,
+    AdmissionProjectionRecordKind, AdmissionReceiptOrIncident, AdmissionRecoveryLease,
+    AdmissionReplayClassification, AdmissionReplayKey, AdmissionTerminal,
+    AdmissionTerminalProjection, AdmissionTerminalReplay, CanonicalAdmissionProjectionRecord,
+    CanonicalAdmissionTerminalProjection, ClaimedCommand, ClaimedLease,
+    OriginalAdmissionAuthorities, PersistedAdmissionOperationV1, QualifiedAdmissionOperationStore,
     RecoveryClaimRequest, SideEffectClass, SignedAdmissionTerminalProjectionV1,
     UntrustedAdmissionRecoveryClaim, VerifiedAdmissionTerminalProjectionRecordV1,
     VerifiedAdmissionTerminalProjectionV1,
@@ -44,6 +45,8 @@ mod budget_custody;
 mod caller_budget;
 pub use budget_custody::{AdmissionBudgetCustodySnapshot, RetainedToolAdmissionCustodySnapshot};
 mod caller_dispatch_context;
+mod caller_history;
+pub(crate) use caller_history::{fresh_caller_authority, with_caller_history};
 mod caller_wait;
 mod commit_chain;
 mod history_scope;
@@ -329,6 +332,10 @@ impl DurableObligationV1 {
 }
 
 impl SqliteAdmissionOperationStore {
+    pub(crate) fn original_authorities(&self) -> &dyn OriginalAdmissionAuthorities {
+        self.serving_owner.original_authorities()
+    }
+
     /// Observe this serving authority's clock under its current custody and
     /// persisted time fence. Adapters use this instead of an independent clock;
     /// every subsequent admission operation still validates time in its own transaction.
@@ -948,9 +955,11 @@ impl SqliteAdmissionOperationStore {
             self.begin_write(&mut connection, Some(&projection.context().store_fence))?;
         let (terminal, changed) =
             self.commit_terminal_projection_in_transaction(&transaction, projection)?;
-        self.commit_write(transaction)?;
         if changed {
+            self.commit_write(transaction)?;
             self.sync_after_write(&connection)?;
+        } else {
+            transaction.rollback().map_err(sqlite_error)?;
         }
         Ok(terminal)
     }
@@ -960,8 +969,12 @@ impl SqliteAdmissionOperationStore {
         transaction: &Transaction<'_>,
         projection: &AdmissionTerminalProjection,
     ) -> Result<(AdmissionTerminal, bool), AdmissionOperationStoreError> {
-        let stored = load_by_operation_id_tx(transaction, &projection.context().operation_id)?
-            .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let stored = load_by_operation_id_tx(
+            transaction,
+            &projection.context().operation_id,
+            self.original_authorities(),
+        )?
+        .ok_or(AdmissionOperationStoreError::NotFound)?;
         self.commit_terminal_projection_from_source_in_transaction(transaction, projection, &stored)
     }
 
@@ -989,6 +1002,7 @@ impl SqliteAdmissionOperationStore {
             transaction,
             &stored.operation,
             &self.serving_owner.fence.store_uuid,
+            self.original_authorities(),
         )?;
         verify_payment_terminal_source(
             transaction,
@@ -1013,14 +1027,12 @@ impl SqliteAdmissionOperationStore {
                 &stored.operation,
                 projection,
                 &canonical,
+                self.original_authorities(),
             )?;
-            apply_credit_exposure_terminal_tx(
+            credit_exposure::verify_credit_exposure_operation_state(
                 transaction,
                 &stored.operation,
-                canonical.projection_digest(),
-                projection.pre_dispatch_release_proof(),
-                &context.store_fence,
-                context.trusted_time_unix_ms,
+                Some(canonical.projection_digest()),
             )?;
             return Ok((terminal, false));
         }
@@ -1049,10 +1061,19 @@ impl SqliteAdmissionOperationStore {
             context.trusted_time_unix_ms,
             &context.store_fence,
         )?;
+        let authority = execution_nonce::checked_authority(
+            &stored.operation,
+            AdmissionAuthorityUse::Fresh,
+            self.original_authorities(),
+        )?;
+        execution_nonce::require_claimant(&authority, recovery_claim.claimant_id())?;
         let capabilities = full_projection_capabilities();
-        let updated = stored
-            .operation
-            .apply_terminal_projection(projection, &capabilities)?;
+        let updated = stored.operation.apply_terminal_projection(
+            projection,
+            &capabilities,
+            &authority,
+            AdmissionAuthorityUse::Fresh,
+        )?;
         if updated
             .terminal_replay()
             .is_none_or(|replay| replay.projection_digest() != canonical.projection_digest())
@@ -1066,6 +1087,7 @@ impl SqliteAdmissionOperationStore {
             &stored.operation,
             &updated,
             context.trusted_time_unix_ms,
+            self.original_authorities(),
         )?;
         if updated.state() == AdmissionOperationState::CompensatedBeforeDispatch {
             crate::budget_store::verify_compensated_budget_hold_tx(transaction, &stored.operation)
@@ -1095,7 +1117,13 @@ impl SqliteAdmissionOperationStore {
         if changed != 1 {
             return Err(AdmissionOperationStoreError::Fenced);
         }
-        insert_terminal_projection(transaction, projection, &canonical, &updated)?;
+        insert_terminal_projection(
+            transaction,
+            projection,
+            &canonical,
+            &updated,
+            self.original_authorities(),
+        )?;
         apply_credit_exposure_terminal_tx(
             transaction,
             &updated,
@@ -1113,7 +1141,7 @@ impl SqliteAdmissionOperationStore {
             &self.serving_owner,
             context.trusted_time_unix_ms,
         )?;
-        execution_nonce::verify_reservation(transaction, &updated)?;
+        execution_nonce::verify_reservation(transaction, &updated, self.original_authorities())?;
         terminal_from_operation(&updated).map(|terminal| (terminal, true))
     }
 
@@ -1121,18 +1149,50 @@ impl SqliteAdmissionOperationStore {
         &self,
         envelope: &SignedAdmissionTerminalProjectionV1,
     ) -> Result<AdmissionTerminal, AdmissionOperationStoreError> {
-        let verified = envelope.verify_integrity_embedded_key()?;
-        let context = verified.context();
         let mut connection = self.connection()?;
-        let transaction = self.begin_write(&mut connection, Some(&context.store_fence))?;
+        let transaction = self.begin_write(&mut connection, None)?;
+        // The unverified id only locates the durable operation. Its original
+        // authority and state determine which verification is permitted.
+        let stored = load_by_operation_id_tx(
+            &transaction,
+            envelope.untrusted_operation_id(),
+            self.original_authorities(),
+        )?
+        .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let replay = stored.operation.state().is_terminal();
+        let usage = if replay {
+            AdmissionAuthorityUse::Historical
+        } else {
+            AdmissionAuthorityUse::Fresh
+        };
+        let authority = execution_nonce::checked_authority(
+            &stored.operation,
+            usage,
+            self.original_authorities(),
+        )?;
+        let verified = envelope.verify(&authority, usage)?;
+        let context = verified.context();
+        if &context.operation_id != stored.operation.binding().operation_id() {
+            return Err(AdmissionOperationError::TerminalProjectionBindingMismatch.into());
+        }
+        verify_active_owner(
+            &transaction,
+            &self.serving_owner,
+            Some(&context.store_fence),
+        )?;
         let terminal = self.commit_verified_signed_terminal_projection_in_transaction(
             &transaction,
             &verified,
             context.trusted_time_unix_ms,
             None,
         )?;
-        self.commit_write(transaction)?;
-        self.sync_after_write(&connection)?;
+        if replay {
+            // Replay is verification only. Never publish or synchronize writes.
+            transaction.rollback().map_err(sqlite_error)?;
+        } else {
+            self.commit_write(transaction)?;
+            self.sync_after_write(&connection)?;
+        }
         Ok(terminal)
     }
 }
@@ -1180,8 +1240,12 @@ pub(crate) fn verify_participant_recovery_lease_tx(
     lease: &AdmissionRecoveryLease,
     trusted_now_unix_ms: u64,
 ) -> Result<(), AdmissionOperationStoreError> {
-    let stored = load_by_operation_id_tx(transaction, expected.binding().operation_id())?
-        .ok_or(AdmissionOperationStoreError::NotFound)?;
+    let stored = load_by_operation_id_tx(
+        transaction,
+        expected.binding().operation_id(),
+        owner.original_authorities(),
+    )?
+    .ok_or(AdmissionOperationStoreError::NotFound)?;
     if stored.operation != *expected {
         return Err(AdmissionOperationStoreError::Fenced);
     }
@@ -1197,6 +1261,8 @@ pub(crate) fn verify_participant_recovery_lease_tx(
 
 struct StoredOperation {
     operation: AdmissionOperationV1,
+    // Reconstructed from independently verified evidence in this read transaction.
+    threshold: Option<Box<chio_kernel::ThresholdApprovalReplayReservationV1>>,
     recovery_claim: Option<UntrustedAdmissionRecoveryClaim>,
     updated_at_unix_ms: u64,
 }
@@ -1373,6 +1439,7 @@ fn decode_row(raw: RawOperationRow) -> Result<StoredOperation, AdmissionOperatio
     };
     Ok(StoredOperation {
         operation,
+        threshold: None,
         recovery_claim,
         updated_at_unix_ms: updated_at,
     })
@@ -1381,8 +1448,9 @@ fn decode_row(raw: RawOperationRow) -> Result<StoredOperation, AdmissionOperatio
 fn load_by_operation_id_tx(
     transaction: &Transaction<'_>,
     operation_id: &AdmissionOperationId,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<StoredOperation>, AdmissionOperationStoreError> {
-    let history = CheckedHistoryScope::new(transaction);
+    let history = CheckedHistoryScope::new(transaction, authorities);
     load_by_operation_id_tx_with_history(transaction, operation_id, &history)
 }
 
@@ -1422,11 +1490,22 @@ fn load_by_operation_id_tx_with_history_and_terminal_receipt(
         .query_row([operation_id.as_str()], read_raw_row)
         .optional()
         .map_err(sqlite_error)?;
-    let stored = raw.map(decode_row).transpose()?;
+    let mut stored = raw.map(decode_row).transpose()?;
     let mut terminal_receipt = None;
-    if let Some(stored) = &stored {
+    if let Some(stored) = &mut stored {
         verify_latest_commit(transaction, stored)?;
-        execution_nonce::verify_reservation(transaction, &stored.operation)?;
+        stored.threshold = threshold_approval::verify_stored_operation(
+            transaction,
+            &stored.operation,
+            stored.updated_at_unix_ms,
+            history.original_authorities(),
+        )?
+        .map(Box::new);
+        execution_nonce::verify_reservation(
+            transaction,
+            &stored.operation,
+            history.original_authorities(),
+        )?;
         caller_dispatch_context::load(transaction, &stored.operation)?;
         security_participant_state::dispatch_ledger::verify_capture_attachment(
             transaction,
@@ -1473,7 +1552,9 @@ pub(crate) fn begin_prepared_operation_tx(
     verify_trusted_time(transaction, trusted_now_unix_ms, owner)?;
     let encoded = encode_operation(operation)?;
     let replay_key = operation.replay_key();
-    if let Some(existing) = load_by_replay_key_tx(transaction, &replay_key)? {
+    if let Some(existing) =
+        load_by_replay_key_tx(transaction, &replay_key, owner.original_authorities())?
+    {
         existing.verify_decision_time(trusted_now_unix_ms)?;
         return Ok(match existing.operation.classify_replay(operation) {
             AdmissionReplayClassification::Exact { terminal_replay } => {
@@ -1487,7 +1568,13 @@ pub(crate) fn begin_prepared_operation_tx(
             },
         });
     }
-    if load_by_operation_id_tx(transaction, operation.binding().operation_id())?.is_some() {
+    if load_by_operation_id_tx(
+        transaction,
+        operation.binding().operation_id(),
+        owner.original_authorities(),
+    )?
+    .is_some()
+    {
         return Err(invariant(
             "operation id is already bound to a different replay key",
         ));
@@ -1525,14 +1612,16 @@ pub(crate) fn begin_prepared_operation_tx(
 pub(crate) fn load_operation_for_participant_tx(
     transaction: &Transaction<'_>,
     operation_id: &AdmissionOperationId,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<AdmissionOperationV1>, AdmissionOperationStoreError> {
-    load_by_operation_id_tx(transaction, operation_id)
+    load_by_operation_id_tx(transaction, operation_id, authorities)
         .map(|stored| stored.map(|stored| stored.operation))
 }
 
 fn load_by_replay_key_tx(
     transaction: &Transaction<'_>,
     replay_key: &AdmissionReplayKey,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<StoredOperation>, AdmissionOperationStoreError> {
     let raw = transaction
         .prepare_cached(
@@ -1558,10 +1647,17 @@ fn load_by_replay_key_tx(
         )
         .optional()
         .map_err(sqlite_error)?;
-    let stored = raw.map(decode_row).transpose()?;
-    if let Some(stored) = &stored {
+    let mut stored = raw.map(decode_row).transpose()?;
+    if let Some(stored) = &mut stored {
         verify_latest_commit(transaction, stored)?;
-        execution_nonce::verify_reservation(transaction, &stored.operation)?;
+        stored.threshold = threshold_approval::verify_stored_operation(
+            transaction,
+            &stored.operation,
+            stored.updated_at_unix_ms,
+            authorities,
+        )?
+        .map(Box::new);
+        execution_nonce::verify_reservation(transaction, &stored.operation, authorities)?;
         caller_dispatch_context::load(transaction, &stored.operation)?;
         security_participant_state::dispatch_ledger::verify_capture_attachment(
             transaction,
@@ -1570,7 +1666,7 @@ fn load_by_replay_key_tx(
         runtime_participant::verify_operation(transaction, &stored.operation)?;
         governed_approval_claim::verify_stored_operation(transaction, &stored.operation)?;
         dpop_claim::verify_stored_operation(transaction, &stored.operation)?;
-        verify_stored_terminal_projection(transaction, stored)?;
+        verify_stored_terminal_projection(transaction, stored, authorities)?;
     }
     Ok(stored)
 }
@@ -1645,22 +1741,20 @@ pub(crate) fn receipt_projection_error(error: AdmissionOperationStoreError) -> R
     }
 }
 
-fn decode_projection_receipt(bytes: Vec<u8>) -> Result<ChioReceipt, ReceiptStoreError> {
-    let receipt: ChioReceipt =
-        chio_core::canonical::UntrustedJsonText::from_wire(&bytes, 64 * 1024 * 1024)
-            .and_then(|input| input.decode_signed())?;
-    if canonical_json_bytes(&receipt)
-        .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        != bytes
-        || !receipt
-            .verify_integrity_embedded_key()
-            .map_err(|error| ReceiptStoreError::CryptoDecode(error.to_string()))?
-    {
-        return Err(ReceiptStoreError::Conflict(
-            "persisted admission receipt is invalid".to_string(),
-        ));
+impl StoredOperationWithTerminalReceipt {
+    /// The history loader checked the original authority, manifest commitment
+    /// and canonical signed record in this same SQLite snapshot.
+    fn decode_matching_receipt(&self, bytes: &[u8]) -> Result<ChioReceipt, ReceiptStoreError> {
+        if self.terminal_receipt.as_deref() != Some(bytes) {
+            return Err(ReceiptStoreError::Conflict(
+                "receipt differs from verified admission history".to_owned(),
+            ));
+        }
+        Ok(
+            chio_core::canonical::UntrustedJsonText::from_wire(bytes, MAX_TERMINAL_RECORD_BYTES)
+                .and_then(|input| input.decode_signed())?,
+        )
     }
-    Ok(receipt)
 }
 
 fn map_owner_error(error: SqliteServingOwnerError) -> AdmissionOperationStoreError {

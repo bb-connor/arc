@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use chio_a2a_adapter::{A2aAdapter, A2aAdapterConfig};
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner};
 use chio_egress_contract::HttpEgressContract;
 use chio_kernel::ToolServerConnection;
 use serde_json::{json, Value};
@@ -30,8 +30,8 @@ fn bind_fake_a2a_listener() -> Option<TcpListener> {
     }
 }
 
-fn test_adapter_config(base_url: &str, public_key: String) -> A2aAdapterConfig {
-    A2aAdapterConfig::new(base_url, public_key).with_egress_contract(test_egress_contract(base_url))
+fn test_adapter_config(base_url: &str, signer: KeyId) -> A2aAdapterConfig {
+    A2aAdapterConfig::new(base_url, signer).with_egress_contract(test_egress_contract(base_url))
 }
 
 fn test_egress_contract(base_url: &str) -> HttpEgressContract {
@@ -51,7 +51,7 @@ struct FakeA2aJsonRpcServer {
 }
 
 impl FakeA2aJsonRpcServer {
-    fn spawn() -> Option<Self> {
+    fn spawn(claimed_key: Option<PublicKey>) -> Option<Self> {
         let listener = bind_fake_a2a_listener()?;
         let address = listener.local_addr().expect("listener address");
         let base_url = format!("http://127.0.0.1:{}", address.port());
@@ -77,7 +77,7 @@ impl FakeA2aJsonRpcServer {
                     .unwrap_or_default()
                     .starts_with("GET /.well-known/agent-card.json")
                 {
-                    json!({
+                    let mut card = json!({
                         "name": "Research Agent",
                         "description": "Answers research questions over A2A",
                         "supportedInterfaces": [{
@@ -102,7 +102,13 @@ impl FakeA2aJsonRpcServer {
                             "inputModes": ["text/plain", "application/json"],
                             "outputModes": ["application/json"]
                         }]
-                    })
+                    });
+                    if let Some(key) = &claimed_key {
+                        card["signer"] = json!(key.id());
+                        card["publicKey"] = json!(key);
+                        card["public_key"] = json!(key);
+                    }
+                    card
                 } else {
                     assert!(request.starts_with("POST /rpc HTTP/1.1"));
                     assert!(request.contains("Authorization: Bearer secret-token"));
@@ -221,19 +227,59 @@ fn status_text(status: u16) -> &'static str {
     }
 }
 
+#[test]
+fn agent_card_cannot_replace_manifest_signer() {
+    let claimed = Keypair::generate().public_key();
+    let server = FakeA2aJsonRpcServer::spawn(Some(claimed.clone()))
+        .expect("loopback required to exercise A2A discovery");
+    // Discover the same card twice with independently selected local authorities.
+    for _ in 0..2 {
+        let key = Keypair::generate();
+        let registered = key.public_key();
+        assert_ne!(registered.id(), claimed.id());
+        let adapter = A2aAdapter::discover(
+            test_adapter_config(server.base_url(), registered.id())
+                .with_server_id("research-server")
+                .with_timeout(Duration::from_secs(2)),
+        )
+        .expect("discover card carrying a foreign signer");
+        assert_eq!(adapter.tool_names(), vec!["research".to_string()]);
+        let manifest = adapter.manifest();
+        assert_eq!(manifest.server_id, "research-server");
+        assert_eq!(manifest.signer, registered.id());
+
+        let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
+        let signed = chio_manifest::sign_manifest(manifest, &signer)
+            .expect("configured Manifest signer signs the projected tools");
+        chio_manifest::verify_manifest(&signed, &registered)
+            .expect("verify under the independent registration");
+        assert!(matches!(
+            chio_manifest::verify_manifest(&signed, &claimed),
+            Err(chio_manifest::ManifestError::VerificationFailed)
+        ));
+    }
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests
+        .iter()
+        .all(|request| request.starts_with("GET /.well-known/agent-card.json HTTP/1.1")));
+    server.join();
+}
+
 #[tokio::test]
 async fn adapter_discovers_and_invokes_over_a2a_jsonrpc() {
-    let Some(server) = FakeA2aJsonRpcServer::spawn() else {
+    let Some(server) = FakeA2aJsonRpcServer::spawn(None) else {
         return;
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_bearer_token("secret-token")
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover A2A adapter");
 
+    assert_eq!(adapter.manifest().signer, manifest_key.public_key().id());
     assert_eq!(adapter.tool_names(), vec!["research".to_string()]);
 
     let result = adapter

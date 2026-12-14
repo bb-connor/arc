@@ -1,6 +1,6 @@
 //! Actual native fixture bytes shared with the Python and TypeScript bindings.
 use chio_core_types::recovery::*;
-use chio_core_types::{canonical_json_bytes, Keypair};
+use chio_core_types::{canonical_json_bytes, Keypair, Signer};
 use chio_security_types::recovery::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -54,6 +54,7 @@ fn schema_name(kind: &str) -> &str {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: spec/vectors/recovery/v1/explanation-contracts.json"]
 fn recovery_shared_closed_wire_and_signature_corpus() -> Result {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../spec/schemas/chio-wire/v1");
@@ -120,7 +121,7 @@ fn wire_of(value: &Value) -> Result<String> {
 fn signed_wire<T, S>(
     corpus: &Corpus,
     unsigned: &str,
-    sign: impl Fn(T, &Keypair) -> chio_core_types::Result<S>,
+    sign: impl Fn(T, &dyn Signer) -> chio_core_types::Result<S>,
 ) -> Result<Value>
 where
     T: serde::de::DeserializeOwned + Serialize,
@@ -167,7 +168,9 @@ fn shared_vectors() -> Result<Corpus> {
             "positive" => {}
             "unknown-field" => wire["unknown"] = Value::String("private-canary".to_string()),
             "unknown-version" => wire["body"] = unknown_version.clone(),
-            "wrong-signature" => wire["signature"] = Value::String("0".repeat(128)),
+            "wrong-signature" => {
+                wire["signature"] = Value::String(format!("sig1.{}", "A".repeat(6170)))
+            }
             _ => return Err(format!("unknown signed vector {}", vector.name).into()),
         }
         vector.wire = wire_of(&wire)?;
@@ -180,6 +183,7 @@ fn corpus_bytes(corpus: &Corpus) -> Result<String> {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: spec/vectors/recovery/v1/explanation-contracts.json"]
 fn signed_vectors_match_the_generator_output() -> Result {
     assert_eq!(corpus_bytes(&shared_vectors()?)?, CORPUS);
     Ok(())

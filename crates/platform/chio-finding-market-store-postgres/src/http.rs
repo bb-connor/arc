@@ -8,7 +8,7 @@ use chio_finding_market_port::{
 };
 
 use crate::{
-    HostedJobWriteOutcome, HostedMarketDomainEvent, HostedMarketDomainEventKind,
+    domain::DomainInput, HostedJobWriteOutcome, HostedMarketDomainEventKind,
     HostedMarketDomainProjection, HostedMarketStoreError, HostedTenantId,
     PostgresFindingMarketStore,
 };
@@ -38,16 +38,17 @@ impl HostedMarketBackend for PostgresFindingMarketStore {
         }
         let payload_json = canonical_json_bytes(&mutation.payload)
             .map_err(|_| HostedMarketBackendError::Invalid)?;
-        let event = HostedMarketDomainEvent::from_canonical_payload(
+        let event = DomainInput::from_canonical_payload(
+            tenant,
             event_kind,
             &mutation.aggregate_id,
             &mutation.event_id,
             payload_json,
-            mutation.artifact_signer_key.as_ref(),
+            mutation.artifact_signer.as_ref(),
             mutation.artifact_authority_id.as_deref(),
         )
         .map_err(map_store_error)?;
-        self.append_domain_event(
+        self.append_domain_input(
             tenant,
             &event,
             mutation.expected_revision,

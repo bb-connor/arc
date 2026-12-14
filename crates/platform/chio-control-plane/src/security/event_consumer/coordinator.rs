@@ -13,6 +13,9 @@ use super::{
 #[cfg(test)]
 use super::{ResponseDispatchApproval, PREPARED_ACTIVE_RESPONSE_DISPATCH_BINDING_SCHEMA_VERSION};
 
+mod automatic;
+mod fresh;
+
 pub(crate) enum PreparedAttestedFindingResponse {
     Kernel(Box<KernelPreparedAttestedFindingResponse>),
     #[cfg(test)]
@@ -25,10 +28,17 @@ pub(crate) enum PreparedAttestedFindingResponse {
     },
 }
 
+enum PreparationOrigin {
+    Fresh(Box<fresh::FreshPreparation>),
+    Automatic(Box<automatic::AutomaticPreparation>),
+    Reconstructed,
+}
+
 pub(crate) struct KernelPreparedAttestedFindingResponse {
-    request: ActiveResponseAdmissionRequest,
+    request: Arc<ActiveResponseAdmissionRequest>,
     prepared: PreparedActiveResponseAdmission,
     governed_approval: Option<GovernedApprovalReservation>,
+    origin: PreparationOrigin,
 }
 
 impl PreparedAttestedFindingResponse {
@@ -80,7 +90,11 @@ impl PreparedAttestedFindingResponse {
                 &response_plan.approval_requirement,
                 &response.governed_approval,
             ) {
-                (ResponseApprovalRequirement::Automatic, None) => {}
+                (ResponseApprovalRequirement::Automatic, None) => {
+                    if let PreparationOrigin::Automatic(owner) = &response.origin {
+                        owner.check_projection(&response.request, response_plan, &binding)?;
+                    }
+                }
                 (ResponseApprovalRequirement::Governed { .. }, Some(reservation))
                     if reservation.prepared_dispatch_binding == binding => {}
                 _ => return Err(PortError::integrity_failure()),
@@ -276,9 +290,10 @@ pub(crate) trait AttestedFindingResponseCoordinator: Send + Sync {
 /// kernel's sole governed admission authority.
 ///
 /// The adapter is scoped to one exact portable request and one exact native
-/// request. It never keeps a process-global approval map. Crash recovery
-/// recreates it from authenticated artifacts plus the durable dispatch
-/// binding.
+/// request. An authenticated artifact and a durable dispatch binding can
+/// reproduce the projection. Historical mutation additionally requires
+/// the original kernel witness and its retained request allocation. The
+/// one-use pending admission lives in the fresh verifier instead.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum KernelActiveResponseApprovalVerifierScope {
     Prepare,
@@ -296,6 +311,8 @@ pub(super) struct KernelActiveResponseApprovalVerifier<'a> {
 }
 
 impl<'a> KernelActiveResponseApprovalVerifier<'a> {
+    // Existing projection tests exercise the borrowed verifier directly.
+    #[cfg(test)]
     pub(super) fn for_prepare(
         kernel: &'a ChioKernel,
         expected_request: &'a GovernedApprovalRequest,
@@ -730,9 +747,10 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
         Ok(AttestedFindingPreDispatchReconstruction::Prepared(
             Box::new(PreparedAttestedFindingResponse::Kernel(Box::new(
                 KernelPreparedAttestedFindingResponse {
-                    request,
+                    request: Arc::new(request),
                     prepared,
                     governed_approval,
+                    origin: PreparationOrigin::Reconstructed,
                 },
             ))),
         ))
@@ -778,49 +796,23 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
         if &artifacts.canonical_digest(plan.response_plan())? != expected_artifact_digest {
             return Err(PortError::integrity_failure());
         }
-        let request = artifacts
-            .into_admission_request(plan.response_plan().clone())
-            .map_err(map_active_response_kernel_error)?;
-        let governed_request = match &request.response_plan().approval_requirement {
-            ResponseApprovalRequirement::Automatic => None,
+        // Allocate once before reservation. Every later phase must refer to
+        // this request, including its nested fresh live admission.
+        let request = Arc::new(
+            artifacts
+                .into_admission_request(plan.response_plan().clone())
+                .map_err(map_active_response_kernel_error)?,
+        );
+        let response = match &request.response_plan().approval_requirement {
+            ResponseApprovalRequirement::Automatic => {
+                automatic::prepare(&kernel, plan, request, &self.executor_authority)?
+            }
             ResponseApprovalRequirement::Governed { .. } => {
-                Some(governed_approval_request_from_native(&request)?)
+                let governed_request = governed_approval_request_from_native(&request)?;
+                fresh::prepare(&kernel, request, &governed_request, self.clock.as_ref())?
             }
         };
-        let (prepared, governed_approval) = match governed_request {
-            None => (
-                kernel
-                    .prepare_active_response_admission(&request)
-                    .map_err(map_active_response_kernel_error)?,
-                None,
-            ),
-            Some(governed_request) => {
-                let verifier = KernelActiveResponseApprovalVerifier::for_prepare(
-                    kernel.as_ref(),
-                    &governed_request,
-                    &request,
-                );
-                let coordinator = ResponseApprovalCoordinator::new(verifier);
-                let reservation = coordinator
-                    .prepare(
-                        plan.response_plan(),
-                        &governed_request,
-                        self.clock
-                            .unix_millis()
-                            .map(chio_security_types::clock::UnixMillis::get)?,
-                    )
-                    .map_err(map_approval_coordinator_error)?;
-                let prepared = coordinator.verifier().retained_prepared()?;
-                (prepared, Some(reservation))
-            }
-        };
-        Ok(PreparedAttestedFindingResponse::Kernel(Box::new(
-            KernelPreparedAttestedFindingResponse {
-                request,
-                prepared,
-                governed_approval,
-            },
-        )))
+        Ok(PreparedAttestedFindingResponse::Kernel(Box::new(response)))
     }
 
     fn cancel_prepared(
@@ -834,6 +826,12 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
         let kernel = self.bound_kernel()?;
         self.validate_kernel(kernel.as_ref())?;
         let prepared = prepared.kernel_prepared()?;
+        if matches!(&prepared.origin, PreparationOrigin::Fresh(_)) {
+            return fresh::cancel(&kernel, plan.response_plan(), prepared);
+        }
+        if matches!(&prepared.origin, PreparationOrigin::Automatic(_)) {
+            return automatic::cancel(&kernel, plan, prepared);
+        }
         match (
             &plan.response_plan().approval_requirement,
             &prepared.governed_approval,
@@ -879,10 +877,35 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
         let expected_dispatch_id = prepared.dispatch_id().clone();
         let (request, prepared, governed_approval) = match prepared {
             PreparedAttestedFindingResponse::Kernel(response) => {
+                if matches!(&response.origin, PreparationOrigin::Fresh(_)) {
+                    return fresh::execute(
+                        &kernel,
+                        plan.response_plan(),
+                        *response,
+                        self.clock.as_ref(),
+                    )
+                    .and_then(|evidence| {
+                        validated_active_response_completion_proof(
+                            plan.response_plan(),
+                            &expected_dispatch_id,
+                            evidence,
+                        )
+                    });
+                }
+                if matches!(&response.origin, PreparationOrigin::Automatic(_)) {
+                    return automatic::execute(&kernel, plan, *response).and_then(|evidence| {
+                        validated_active_response_completion_proof(
+                            plan.response_plan(),
+                            &expected_dispatch_id,
+                            evidence,
+                        )
+                    });
+                }
                 let KernelPreparedAttestedFindingResponse {
                     request,
                     prepared,
                     governed_approval,
+                    origin: _,
                 } = *response;
                 (request, prepared, governed_approval)
             }

@@ -3,8 +3,16 @@ use chio_test_support::prelude::*;
 
 #[path = "tests/attestation_authentication.rs"]
 mod attestation_authentication;
+#[path = "tests/enrolled.rs"]
+mod enrolled;
+
+use enrolled::{
+    current_signer, historical_signer, make_receipt, make_subject_capability, receipt_pin,
+    receipt_signer, test_policy, Enrolled, FixedResponseAuthority,
+};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_core::capability::{
@@ -12,18 +20,13 @@ use chio_core::capability::{
     scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::{Keypair, PublicKey};
-use chio_core::receipt::{
-    body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
-    metadata::ReceiptAttributionMetadata,
-};
+use chio_core::crypto::Keypair;
+use chio_core::receipt::{body::ChioReceipt, decision::Decision};
 use chio_kernel::{CapabilityAuthority, KernelError, ReceiptStore};
+use chio_security_types::clock::FixedClock;
 use chio_store_sqlite::SqliteReceiptStore;
 
-use crate::policy::{
-    ReputationIssuancePolicy, ReputationTierPolicy, RuntimeAssuranceIssuancePolicy,
-    RuntimeAssuranceTierPolicy, TierScopeCeiling,
-};
+use crate::policy::{RuntimeAssuranceIssuancePolicy, RuntimeAssuranceTierPolicy, TierScopeCeiling};
 
 fn unique_path(prefix: &str, extension: &str) -> PathBuf {
     let nonce = SystemTime::now()
@@ -31,65 +34,6 @@ fn unique_path(prefix: &str, extension: &str) -> PathBuf {
         .test_expect("time before unix epoch")
         .as_nanos();
     std::env::temp_dir().join(format!("{prefix}-{nonce}{extension}"))
-}
-
-fn test_policy() -> ReputationIssuancePolicy {
-    ReputationIssuancePolicy {
-        scoring: chio_reputation::ReputationConfig {
-            history_receipt_target: 10,
-            history_day_target: 10,
-            ..Default::default()
-        },
-        probationary_receipt_count: 10,
-        probationary_min_days: 10,
-        probationary_score_ceiling: 0.60,
-        tiers: vec![
-            ReputationTierPolicy {
-                name: "probationary".to_string(),
-                score_range: [0.0, 0.50],
-                max_scope: TierScopeCeiling {
-                    operations: vec![Operation::Read, Operation::Get],
-                    max_invocations: Some(50),
-                    max_cost_per_invocation: Some(MonetaryAmount {
-                        units: 100,
-                        currency: "USD".to_string(),
-                    }),
-                    max_total_cost: Some(MonetaryAmount {
-                        units: 1_000,
-                        currency: "USD".to_string(),
-                    }),
-                    max_delegation_depth: Some(0),
-                    ttl_seconds: 60,
-                    constraints_required: true,
-                },
-            },
-            ReputationTierPolicy {
-                name: "trusted".to_string(),
-                score_range: [0.50, 1.0],
-                max_scope: TierScopeCeiling {
-                    operations: vec![
-                        Operation::Read,
-                        Operation::Get,
-                        Operation::Invoke,
-                        Operation::ReadResult,
-                        Operation::Delegate,
-                    ],
-                    max_invocations: Some(500),
-                    max_cost_per_invocation: Some(MonetaryAmount {
-                        units: 1_000,
-                        currency: "USD".to_string(),
-                    }),
-                    max_total_cost: Some(MonetaryAmount {
-                        units: 10_000,
-                        currency: "USD".to_string(),
-                    }),
-                    max_delegation_depth: Some(3),
-                    ttl_seconds: 300,
-                    constraints_required: false,
-                },
-            },
-        ],
-    }
 }
 
 fn test_runtime_assurance_policy() -> RuntimeAssuranceIssuancePolicy {
@@ -237,159 +181,55 @@ fn test_google_runtime_attestation() -> RuntimeAttestationEvidence {
     }
 }
 
-fn make_receipt(
-    id: &str,
-    capability_id: &str,
-    subject_key: &str,
-    issuer_key: &str,
-    timestamp: u64,
-    kernel_kp: &Keypair,
-) -> ChioReceipt {
-    ChioReceipt::sign(
-        ChioReceiptBody {
-            id: id.to_string(),
-            timestamp,
-            capability_id: capability_id.to_string(),
-            tool_server: "filesystem".to_string(),
-            tool_name: "read_file".to_string(),
-            action: ToolCallAction::from_parameters(serde_json::json!({
-                "path": "/workspace/safe/data.txt"
-            }))
-            .test_expect("action"),
-            decision: Some(Decision::Allow),
-            receipt_kind: Default::default(),
-            boundary_class: Default::default(),
-            observation_outcome: None,
-            tool_origin: Default::default(),
-            redaction_mode: Default::default(),
-            actor_chain: Vec::new(),
-            content_hash: format!("content-{id}"),
-            policy_hash: "policy-hash".to_string(),
-            evidence: Vec::new(),
-            metadata: Some(serde_json::json!({
-                "attribution": ReceiptAttributionMetadata {
-                    subject_key: subject_key.to_string(),
-                    issuer_key: issuer_key.to_string(),
-                    delegation_depth: 0,
-                    grant_index: Some(0),
-                }
-            })),
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-            kernel_key: kernel_kp.public_key(),
-            bbs_projection_version: None,
-        },
-        kernel_kp,
-    )
-    .test_expect("sign receipt")
-}
-
-fn make_subject_capability(
-    capability_id: &str,
-    subject_kp: &Keypair,
-    issuer_kp: &Keypair,
-    issued_at: u64,
-    max_invocations: Option<u32>,
-) -> CapabilityToken {
-    let body = chio_core::capability::token::CapabilityTokenBody {
-        id: capability_id.to_string(),
-        issuer: issuer_kp.public_key(),
-        subject: subject_kp.public_key(),
-        scope: ChioScope {
-            grants: vec![ToolGrant {
-                server_id: "filesystem".to_string(),
-                tool_name: "read_file".to_string(),
-                operations: vec![Operation::Invoke],
-                constraints: vec![Constraint::PathPrefix("/workspace/safe".to_string())],
-                max_invocations,
-                max_cost_per_invocation: Some(MonetaryAmount {
-                    units: 250,
-                    currency: "USD".to_string(),
-                }),
-                max_total_cost: Some(MonetaryAmount {
-                    units: 2_500,
-                    currency: "USD".to_string(),
-                }),
-                dpop_required: None,
-            }],
-            resource_grants: Vec::new(),
-            prompt_grants: Vec::new(),
-        },
-        issued_at,
-        expires_at: issued_at + 3_600,
-        delegation_chain: Vec::new(),
-        aggregate_invocation_budget: None,
-    };
-    CapabilityToken::sign(body, issuer_kp).test_expect("sign capability")
-}
-
-struct FixedResponseAuthority {
-    response: CapabilityToken,
-    current_issuer: PublicKey,
-    trusted_issuers: Vec<PublicKey>,
-}
-
-impl CapabilityAuthority for FixedResponseAuthority {
-    fn authority_public_key(&self) -> Result<PublicKey, chio_kernel::KernelError> {
-        Ok(self.current_issuer.clone())
-    }
-
-    fn trusted_public_keys(&self) -> Vec<PublicKey> {
-        self.trusted_issuers.clone()
-    }
-
-    fn issue_capability(
-        &self,
-        _subject: &PublicKey,
-        _scope: ChioScope,
-        _ttl_seconds: u64,
-    ) -> Result<CapabilityToken, KernelError> {
-        Ok(self.response.clone())
-    }
-}
-
 #[test]
 fn reputation_trust_excludes_an_authority_key_that_is_not_currently_readable() {
     let subject = Keypair::generate().public_key();
-    let current = Keypair::generate();
-    let local = chio_kernel::LocalCapabilityAuthority::new_with_clock(
-        current.clone(),
-        chio_test_support::clock::clock(),
-    );
-    assert_eq!(
-        super::authority::reputation_trusted_kernel_keys(&local),
-        vec![current.public_key().to_hex()]
-    );
+    let host = Enrolled::new();
+    let local =
+        wrap_capability_authority(host.source(), None, None, None, Some(&host.receipts), None);
+    assert_eq!(local.trusted_key_ids(), vec![host.issuer.id()]);
     let issued = local
         .issue_capability(&subject, ChioScope::default(), 60)
         .test_unwrap();
-    assert_eq!(issued.issuer, current.public_key());
+    assert_eq!(issued.issuer, host.issuer.id());
+    assert!(issued.verify_signature(&host.issuer).test_unwrap());
 
-    let governed = chio_kernel::GovernedCapabilityAuthority::new(
-        std::sync::Arc::new(crate::keyring_runtime::tests::UnreadableSelectorBackend(
-            chio_core::crypto::Ed25519Backend::new(Keypair::generate()),
-        )),
-        chio_test_support::clock::clock(),
+    // Capability metadata cannot grant reputation trust. The independent
+    // Receipt publication remains unchanged when the selector fails.
+    let selected = host.receipts.snapshot().test_unwrap();
+    assert_eq!(
+        selected.ids().copied().collect::<Vec<_>>(),
+        vec![receipt_pin().id()]
     );
-    assert!(super::authority::reputation_trusted_kernel_keys(&governed).is_empty());
+    assert_ne!(receipt_pin().id(), host.issuer.id());
+    let governed = wrap_capability_authority(
+        host.unreadable(),
+        Some(test_policy()),
+        None,
+        None,
+        Some(&host.receipts),
+        None,
+    );
+    assert!(governed.trusted_key_ids().is_empty());
     assert!(matches!(
         governed.issue_capability(&subject, ChioScope::default(), 60),
         Err(KernelError::CapabilityIssuanceFailed(message))
             if message == "invalid public key: selector unavailable"
     ));
+    host.receipts.require_current(&selected).test_unwrap();
+    assert_eq!(host.selections(), 4);
 }
 
 #[test]
 fn probationary_subject_requires_constrained_read_scope_and_persists_snapshot() {
     let receipt_db_path = unique_path("issuance-policy-receipts", ".sqlite3");
+    let host = Enrolled::new();
     let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         Some(test_policy()),
         None,
         Some(&receipt_db_path),
+        Some(&host.receipts),
         None,
     );
     let subject_kp = Keypair::generate();
@@ -418,12 +258,15 @@ fn probationary_subject_requires_constrained_read_scope_and_persists_snapshot() 
         .issue_capability(&subject_kp.public_key(), scope, 30)
         .test_expect("probationary read capability should issue");
 
-    let store = SqliteReceiptStore::open(&receipt_db_path).test_expect("open receipt store");
+    let store = SqliteReceiptStore::open(&receipt_db_path, host.receipts.clone())
+        .test_expect("open receipt store");
     let stored = store
         .get_lineage(&capability.id)
         .test_expect("lineage query")
         .test_expect("snapshot present");
-    assert_eq!(stored.subject_key, subject_kp.public_key().to_hex());
+    assert_eq!(stored.subject_key, subject_kp.public_key().id().to_hex());
+    assert_eq!(stored.issuer_key, host.issuer.id().to_hex());
+    assert!(capability.verify_signature(&host.issuer).test_unwrap());
 
     let _ = fs::remove_file(receipt_db_path);
 }
@@ -431,14 +274,13 @@ fn probationary_subject_requires_constrained_read_scope_and_persists_snapshot() 
 #[test]
 fn deferred_lineage_wrapper_leaves_atomic_federated_projection_to_its_caller() {
     let receipt_db_path = unique_path("issuance-policy-deferred-lineage", ".sqlite3");
+    let host = Enrolled::new();
     let authority = wrap_capability_authority_with_deferred_lineage(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         None,
         None,
         Some(&receipt_db_path),
+        Some(&host.receipts),
         None,
     );
     let subject_kp = Keypair::generate();
@@ -463,7 +305,8 @@ fn deferred_lineage_wrapper_leaves_atomic_federated_projection_to_its_caller() {
         )
         .test_expect("deferred capability issuance");
 
-    let store = SqliteReceiptStore::open(&receipt_db_path).test_expect("open receipt store");
+    let store = SqliteReceiptStore::open(&receipt_db_path, host.receipts.clone())
+        .test_expect("open receipt store");
     assert!(store
         .get_lineage(&capability.id)
         .test_expect("lineage query")
@@ -475,14 +318,13 @@ fn deferred_lineage_wrapper_leaves_atomic_federated_projection_to_its_caller() {
 #[test]
 fn probationary_subject_denied_broad_issue_request() {
     let receipt_db_path = unique_path("issuance-policy-deny", ".sqlite3");
+    let host = Enrolled::new();
     let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         Some(test_policy()),
         None,
         Some(&receipt_db_path),
+        Some(&host.receipts),
         None,
     );
     let subject_kp = Keypair::generate();
@@ -514,16 +356,8 @@ fn probationary_subject_denied_broad_issue_request() {
 
 #[test]
 fn control_plane_issues_cumulative_approval_for_atomic_enforcement() {
-    let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
-        None,
-        None,
-        None,
-        None,
-    );
+    let host = Enrolled::new();
+    let authority = wrap_capability_authority(host.source(), None, None, None, None, None);
     let scope = ChioScope {
         grants: vec![ToolGrant {
             server_id: "payments".to_string(),
@@ -566,73 +400,84 @@ fn control_plane_issues_cumulative_approval_for_atomic_enforcement() {
 #[test]
 fn policy_authority_rejects_trusted_signed_inner_substitution(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let issuer = Keypair::generate();
+    let clock = Arc::new(FixedClock::from_millis(100_000));
+    let host = Enrolled::with_clock(clock.clone());
     let requested_subject = Keypair::generate().public_key();
     let scope = ChioScope::default();
     let response = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-policy-substitution".to_string(),
-            issuer: issuer.public_key(),
-            subject: Keypair::generate().public_key(),
+            issuer: host.issuer.id(),
+            subject: Keypair::generate().public_key().id(),
             scope: scope.clone(),
             issued_at: 100,
             expires_at: 130,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &current_signer(),
     )?;
-    let authority = wrap_capability_authority(
-        Box::new(FixedResponseAuthority {
+    assert!(response.verify_signature(&host.issuer)?);
+    assert_ne!(response.subject, requested_subject.id());
+    let authority = wrap_capability_authority_with_clock(
+        host.fixed(FixedResponseAuthority {
             response,
-            current_issuer: issuer.public_key(),
-            trusted_issuers: vec![issuer.public_key()],
+            current_issuer: host.issuer.clone(),
+            trusted_issuers: vec![host.issuer.clone()],
         }),
         None,
         None,
         None,
         None,
+        None,
+        clock,
     );
 
     let result = authority.issue_capability(&requested_subject, scope, 30);
 
     assert!(matches!(
         result,
-        Err(KernelError::CapabilityIssuanceFailed(_))
+        Err(KernelError::CapabilityIssuanceFailed(message))
+            if message == "issued capability subject does not match the requested subject"
     ));
     Ok(())
 }
 
 #[test]
 fn policy_authority_rejects_historical_issuance_key() -> Result<(), Box<dyn std::error::Error>> {
-    let historical_issuer = Keypair::generate();
-    let current_issuer = Keypair::generate().public_key();
+    let clock = Arc::new(FixedClock::from_millis(100_000));
+    let host = Enrolled::with_clock(clock.clone());
     let requested_subject = Keypair::generate().public_key();
     let scope = ChioScope::default();
     let response = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-policy-historical-key".to_string(),
-            issuer: historical_issuer.public_key(),
-            subject: requested_subject.clone(),
+            issuer: host.historical.id(),
+            subject: requested_subject.id(),
             scope: scope.clone(),
             issued_at: 100,
             expires_at: 130,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &historical_issuer,
+        &historical_signer(),
     )?;
-    let authority = wrap_capability_authority(
-        Box::new(FixedResponseAuthority {
+    assert!(response.verify_signature(&host.historical)?);
+    assert_ne!(host.historical.id(), host.issuer.id());
+    let authority = wrap_capability_authority_with_clock(
+        host.fixed(FixedResponseAuthority {
             response,
-            current_issuer: current_issuer.clone(),
-            trusted_issuers: vec![historical_issuer.public_key(), current_issuer],
+            current_issuer: host.issuer.clone(),
+            trusted_issuers: vec![host.historical.clone(), host.issuer.clone()],
         }),
         None,
         None,
         None,
         None,
+        None,
+        clock,
     );
+    assert_eq!(authority.trusted_key_ids(), vec![host.issuer.id()]);
 
     let result = authority.issue_capability(&requested_subject, scope, 30);
 
@@ -643,23 +488,17 @@ fn policy_authority_rejects_historical_issuance_key() -> Result<(), Box<dyn std:
 #[test]
 fn strong_local_history_allows_trusted_invoke_scope() {
     let receipt_db_path = unique_path("issuance-policy-history", ".sqlite3");
-    let receipt_store = SqliteReceiptStore::open(&receipt_db_path).test_expect("receipt store");
+    let host = Enrolled::new();
+    let receipt_store = SqliteReceiptStore::open(&receipt_db_path, host.receipts.clone())
+        .test_expect("receipt store");
     let subject_kp = Keypair::generate();
-    let issuer_kp = Keypair::generate();
-    // The history receipts must be signed by a kernel key the issuing
-    // authority trusts; otherwise reputation scoring fails them closed as
-    // unsigned (see chio-reputation::receipt_integrity_valid) and the
-    // subject never accumulates history. Sign every receipt with the same
-    // keypair that backs the local authority below so its public key is in
-    // the trusted set.
-    let kernel_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    // Historical lineage and Receipt evidence retain distinct signers.
     let now = unix_now();
     let subject_capability = make_subject_capability(
         "cap-history-001",
-        &subject_kp,
-        &issuer_kp,
+        &subject_kp.public_key(),
+        &host.historical,
+        &historical_signer(),
         now - 20 * 86_400,
         Some(200),
     );
@@ -669,11 +508,8 @@ fn strong_local_history_allows_trusted_invoke_scope() {
     for day in 0..12 {
         let receipt = make_receipt(
             &format!("rcpt-{day}"),
-            &subject_capability.id,
-            &subject_hex,
-            &issuer_hex,
+            &subject_capability,
             now - (11 - day) * 86_400,
-            &kernel_kp,
         );
         receipt_store
             .append_chio_receipt(&receipt)
@@ -682,13 +518,11 @@ fn strong_local_history_allows_trusted_invoke_scope() {
     drop(receipt_store);
 
     let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            kernel_kp,
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         Some(test_policy()),
         None,
         Some(&receipt_db_path),
+        Some(&host.receipts),
         None,
     );
     let requested_scope = ChioScope {
@@ -715,20 +549,20 @@ fn strong_local_history_allows_trusted_invoke_scope() {
     let capability = authority
         .issue_capability(&subject_kp.public_key(), requested_scope, 300)
         .test_expect("trusted issuance should succeed");
-    assert_eq!(capability.subject, subject_kp.public_key());
+    assert_eq!(capability.subject, subject_kp.public_key().id());
+    assert!(capability.verify_signature(&host.issuer).test_unwrap());
 
     let _ = fs::remove_file(receipt_db_path);
 }
 
 #[test]
 fn runtime_assurance_policy_denies_high_budget_without_attestation() {
+    let host = Enrolled::new();
     let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         None,
         Some(test_runtime_assurance_policy()),
+        None,
         None,
         None,
     );
@@ -765,13 +599,12 @@ fn runtime_assurance_policy_denies_high_budget_without_attestation() {
 
 #[test]
 fn runtime_assurance_policy_denies_raw_attestation_without_local_trust_boundary() {
+    let host = Enrolled::new();
     let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         None,
         Some(test_runtime_assurance_policy()),
+        None,
         None,
         None,
     );
@@ -852,16 +685,8 @@ fn issuance_verification_returns_verified_record_without_runtime_policy() {
 
 #[test]
 fn workload_identity_validation_denies_conflicting_attestation_without_policy() {
-    let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
-        None,
-        None,
-        None,
-        None,
-    );
+    let host = Enrolled::new();
+    let authority = wrap_capability_authority(host.source(), None, None, None, None, None);
     let subject_kp = Keypair::generate();
     let now = unix_now();
     let requested_scope = ChioScope {
@@ -917,13 +742,12 @@ fn workload_identity_validation_denies_conflicting_attestation_without_policy() 
 
 #[test]
 fn runtime_assurance_policy_denies_unsigned_azure_attestation() {
+    let host = Enrolled::new();
     let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         None,
         Some(test_trusted_runtime_assurance_policy()),
+        None,
         None,
         None,
     );
@@ -963,13 +787,12 @@ fn runtime_assurance_policy_denies_unsigned_azure_attestation() {
 
 #[test]
 fn runtime_assurance_policy_denies_untrusted_attestation_when_verifier_rules_exist() {
+    let host = Enrolled::new();
     let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         None,
         Some(test_trusted_runtime_assurance_policy()),
+        None,
         None,
         None,
     );
@@ -1013,13 +836,12 @@ fn runtime_assurance_policy_denies_untrusted_attestation_when_verifier_rules_exi
 
 #[test]
 fn runtime_assurance_policy_denies_unsigned_google_attestation() {
+    let host = Enrolled::new();
     let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         None,
         Some(test_trusted_runtime_assurance_policy()),
+        None,
         None,
         None,
     );
@@ -1062,15 +884,12 @@ mod aggregate;
 
 #[test]
 fn injected_policy_authority_uses_the_service_epoch() -> Result<(), Box<dyn std::error::Error>> {
-    use chio_security_types::clock::FixedClock;
-    use std::sync::Arc;
     for now in [3_600_000, 4_000_000_000_000] {
         let clock = Arc::new(FixedClock::from_millis(now));
+        let host = Enrolled::with_clock(clock.clone());
         let authority = wrap_capability_authority_with_clock(
-            Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-                Keypair::generate(),
-                clock.clone(),
-            )),
+            host.source(),
+            None,
             None,
             None,
             None,
@@ -1095,10 +914,12 @@ fn injected_policy_authority_uses_the_service_epoch() -> Result<(), Box<dyn std:
         let capability = authority.issue_capability(&subject, scope.clone(), 60)?;
         assert_eq!(capability.issued_at, now / 1000);
         assert_eq!(capability.expires_at, now / 1000 + 60);
-        assert!(capability.verify_integrity_embedded_key()?);
+        assert!(capability.verify_signature(&host.issuer)?);
+        assert_eq!(host.selections(), 1);
         let aggregate = authority.issue_aggregate_family_root(&subject, scope, 60, 2)?;
         assert_eq!(aggregate.issued_at, now / 1000);
-        assert!(aggregate.verify_integrity_embedded_key()?);
+        assert!(aggregate.verify_signature(&host.issuer)?);
+        assert_eq!(host.selections(), 2);
     }
     Ok(())
 }
@@ -1106,32 +927,30 @@ fn injected_policy_authority_uses_the_service_epoch() -> Result<(), Box<dyn std:
 #[test]
 fn injected_reputation_time_cannot_decay_denials_into_authority(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use chio_security_types::clock::FixedClock;
-    use std::sync::Arc;
     let now = 31 * 86_400;
     let clock = Arc::new(FixedClock::from_millis(now * 1000));
     let directory = chio_test_support::private_tempdir()?;
     let database = directory.path().join("receipts.db");
     let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability =
-        make_subject_capability("old-parent", &subject, &issuer, now - 86_400, Some(10));
-    let store = SqliteReceiptStore::open_with_clock(&database, clock.clone())?;
-    store.record_capability_snapshot(&capability, None)?;
-    let receipt = make_receipt(
-        "recent-denial",
-        &capability.id,
-        &subject.public_key().to_hex(),
-        &issuer.public_key().to_hex(),
-        now,
-        &issuer,
+    let host = Enrolled::with_clock(clock.clone());
+    let capability = make_subject_capability(
+        "old-parent",
+        &subject.public_key(),
+        &host.issuer,
+        &current_signer(),
+        now - 86_400,
+        Some(10),
     );
+    let store =
+        SqliteReceiptStore::open_with_clock(&database, clock.clone(), host.receipts.clone())?;
+    store.record_capability_snapshot(&capability, None)?;
+    let receipt = make_receipt("recent-denial", &capability, now);
     let mut body = receipt.body();
     body.decision = Some(Decision::Deny {
         reason: "blocked".into(),
         guard: "policy".into(),
     });
-    store.append_chio_receipt(&ChioReceipt::sign(body, &issuer)?)?;
+    store.append_chio_receipt(&ChioReceipt::sign(body, &receipt_signer())?)?;
     drop(store);
     let mut policy = test_policy();
     policy.probationary_min_days = 0;
@@ -1148,13 +967,11 @@ fn injected_reputation_time_cannot_decay_denials_into_authority(
         incident_correlation: 0.0,
     };
     let authority = wrap_capability_authority_with_clock(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            issuer,
-            clock.clone(),
-        )),
+        host.source(),
         Some(policy),
         None,
         Some(&database),
+        Some(&host.receipts),
         None,
         clock,
     );

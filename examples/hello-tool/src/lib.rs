@@ -6,15 +6,18 @@
 //! directly.
 
 use std::error::Error;
+use std::sync::Arc;
 
-use chio_core::crypto::Keypair;
-use chio_core::{PromptMessage, ResourceContent};
+use chio_core::{AuthorityRole, KeyId, Keypair, PromptMessage, ResourceContent, RoleSigner};
 use chio_kernel::{
     KernelError, PromptProvider, ResourceProvider, ToolServerConnection, ToolServerEvent,
 };
+use chio_manifest::{RuntimeToolTopology, VerifiedManifestRegistry};
 use chio_mcp_adapter::native::{
     NativeChioService, NativeChioServiceBuilder, NativePrompt, NativeResource, NativeTool,
 };
+
+const SERVER_ID: &str = "srv-hello";
 
 pub type HelloToolResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -27,10 +30,8 @@ fn greeting_name(arguments: &serde_json::Value) -> Result<&str, KernelError> {
         })
 }
 
-pub fn build_service(
-    public_key_hex: String,
-) -> Result<NativeChioService, chio_manifest::ManifestError> {
-    NativeChioServiceBuilder::new("srv-hello", public_key_hex)
+pub fn build_service(signer: KeyId) -> Result<NativeChioService, chio_manifest::ManifestError> {
+    NativeChioServiceBuilder::new(SERVER_ID, signer)
         .server_name("Hello Tool Server")
         .server_version("0.1.0")
         .server_description("A tiny native Chio service that exposes a tool, resource, prompt, and priced manifest")
@@ -94,11 +95,22 @@ pub fn build_service(
         .build()
 }
 
+fn register_manifest(
+    signed: chio_manifest::SignedManifest,
+    pin: &chio_core::PublicKey,
+) -> Result<VerifiedManifestRegistry, chio_manifest::VerifiedManifestAdmissionError> {
+    let mut registry = VerifiedManifestRegistry::default();
+    registry.register_public_only(signed, SERVER_ID, pin, RuntimeToolTopology::local())?;
+    Ok(registry)
+}
+
 pub async fn run() -> HelloToolResult<()> {
     println!("=== Chio hello-tool example ===\n");
 
     let server_kp = Keypair::generate();
-    let service = build_service(server_kp.public_key().to_hex())?;
+    let server_pin = server_kp.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(server_kp));
+    let service = build_service(server_pin.id())?;
 
     println!("Native manifest:");
     println!(
@@ -132,7 +144,8 @@ pub async fn run() -> HelloToolResult<()> {
         }
     }
 
-    chio_manifest::sign_manifest(service.manifest(), &server_kp)?;
+    let signed = chio_manifest::sign_manifest(service.manifest(), &signer)?;
+    let _registry = register_manifest(signed, &server_pin)?;
     println!("\nManifest signed successfully.");
 
     let greeting = service
@@ -177,19 +190,61 @@ pub async fn run() -> HelloToolResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_service, HelloToolResult};
-    use chio_core::crypto::Keypair;
+    use super::{build_service, register_manifest, HelloToolResult, SERVER_ID};
+    use chio_core::{AuthorityRole, Keypair, RoleSigner};
     use chio_kernel::{
         KernelError, PromptProvider, ResourceProvider, ToolServerConnection, ToolServerEvent,
     };
-    use chio_manifest::PricingModel;
+    use chio_manifest::{ManifestError, PricingModel, VerifiedManifestAdmissionError};
+    use std::sync::Arc;
 
-    const TEST_PUBLIC_KEY: &str =
-        "7b0f6f631f6e66207140ead0b6b2e9418916d2c4b3c7448ba5f7ed27f5c8d038";
+    #[test]
+    fn foreign_server_key_is_refused() -> HelloToolResult<()> {
+        let server = Keypair::generate();
+        let pin = server.public_key();
+        let service = build_service(pin.id())?;
+        assert_eq!(service.manifest().server_id, SERVER_ID);
+        assert_eq!(service.manifest().signer, pin.id());
+        let other = RoleSigner::new(AuthorityRole::Manifest, Arc::new(Keypair::generate()));
+        assert!(matches!(
+            chio_manifest::sign_manifest(service.manifest(), &other),
+            Err(ManifestError::VerificationFailed)
+        ));
+        let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(server));
+        let signed = chio_manifest::sign_manifest(service.manifest(), &signer)?;
+        chio_manifest::verify_manifest(&signed, &pin)?;
+        Ok(())
+    }
+
+    #[test]
+    fn foreign_manifest_pin_is_refused() -> HelloToolResult<()> {
+        let configured = Keypair::generate().public_key();
+        let foreign = Keypair::generate();
+        let pin = foreign.public_key();
+        let service = build_service(pin.id())?;
+        let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(foreign));
+        let signed = chio_manifest::sign_manifest(service.manifest(), &signer)?;
+        assert_eq!(signed.manifest.server_id, SERVER_ID);
+        assert_ne!(signed.manifest.signer, configured.id());
+        assert!(matches!(
+            register_manifest(signed.clone(), &configured),
+            Err(VerifiedManifestAdmissionError::Manifest(
+                ManifestError::VerificationFailed
+            ))
+        ));
+        let registry = register_manifest(signed, &pin)?;
+        assert_eq!(
+            registry
+                .verified_manifest(SERVER_ID)
+                .map(|m| m.manifest.signer),
+            Some(pin.id())
+        );
+        Ok(())
+    }
 
     #[test]
     fn hello_tool_manifest_advertises_pricing_metadata() -> HelloToolResult<()> {
-        let service = build_service(TEST_PUBLIC_KEY.to_string())?;
+        let service = build_service(Keypair::generate().public_key().id())?;
         let tool = &service.manifest().tools[0];
 
         assert_eq!(tool.name, "greet");
@@ -216,10 +271,14 @@ mod tests {
     #[tokio::test]
     async fn hello_tool_service_exercises_native_surfaces() -> HelloToolResult<()> {
         let server_kp = Keypair::generate();
-        let service = build_service(server_kp.public_key().to_hex())?;
+        let server_pin = server_kp.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(server_kp));
+        let service = build_service(server_pin.id())?;
 
-        let signed_manifest = chio_manifest::sign_manifest(service.manifest(), &server_kp)?;
+        let signed_manifest = chio_manifest::sign_manifest(service.manifest(), &signer)?;
         assert_eq!(signed_manifest.manifest.server_id, "srv-hello");
+        assert_eq!(signed_manifest.manifest.signer, server_pin.id());
+        let _registry = register_manifest(signed_manifest, &server_pin)?;
         assert_eq!(service.tool_names(), vec!["greet".to_string()]);
 
         let greeting = service
@@ -257,7 +316,7 @@ mod tests {
 
     #[tokio::test]
     async fn greet_rejects_missing_required_name() -> HelloToolResult<()> {
-        let service = build_service(TEST_PUBLIC_KEY.to_string())?;
+        let service = build_service(Keypair::generate().public_key().id())?;
 
         let error = match service.invoke("greet", serde_json::json!({}), None).await {
             Ok(value) => {

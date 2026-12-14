@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 pub(super) fn kernel_with_nonce() -> (ChioKernel, Keypair, ChioScope, ExecutionNonceConfig) {
     let mut kernel = make_kernel(make_config());
@@ -33,18 +34,15 @@ pub(super) fn binding_for_request(
     }
 }
 
+/// Mint under the admission's original Dispatch selection. Retain the same
+/// snapshot for verification even if the fixture rotates its signing slots.
 pub(super) fn mint_nonce_for_request(
-    kernel: &ChioKernel,
+    snapshot: &KernelAuthoritySnapshot,
     cap: &CapabilityToken,
     request: &ToolCallRequest,
     cfg: &ExecutionNonceConfig,
 ) -> crate::execution_nonce::SignedExecutionNonce {
-    let now = i64::try_from(current_unix_timestamp()).unwrap_or(i64::MAX);
-    mint_execution_nonce(
-        kernel.signing_authority.backend.as_ref(),
-        binding_for_request(cap, request),
-        cfg,
-        now,
-    )
-    .unwrap()
+    let now = i64::try_from(current_unix_timestamp()).expect("test nonce time fits in i64");
+    mint_execution_nonce(snapshot, binding_for_request(cap, request), cfg, now)
+        .expect("mint test nonce with the selected Dispatch signer")
 }

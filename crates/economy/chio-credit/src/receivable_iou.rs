@@ -1,14 +1,18 @@
+use std::sync::Arc;
+
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
 use chio_core_types::crypto::{
-    sha256_hex, sign_wrapped, verify_wrapped, PublicKey, Signature, SigningAlgorithm,
-    SigningBackend,
+    ensure_schema_role, sha256_hex, verify_wrapped, AuthorityRole, KeyId, PublicKey,
+    RoleKeyResolver, RoleSigner, Signer,
 };
-use chio_core_types::receipt::body::ChioReceipt;
-use chio_core_types::receipt::crypto_floor::ReceiptCryptoFloor;
+use chio_core_types::receipt::body::{chio_receipt_id, ChioReceipt, CHIO_RECEIPT_SCHEMA};
 use chio_core_types::receipt::economics::{
     EconomicAuthorizationReceiptMetadata, FinancialReceiptMetadata, SettlementStatus,
 };
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
+use chio_core_types::receipt::receipt_body_ref;
+use chio_core_types::receipt::signing::ChioReceiptSigningBody;
 pub use chio_core_types::CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -54,72 +58,53 @@ pub enum ReceivableIouError {
     Signing(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReceivableIouCryptoFloor {
-    AllowClassical,
-    AllowHybrid,
-    PqRequired,
-}
-
-impl ReceivableIouCryptoFloor {
-    #[must_use]
-    pub const fn allows(self, algorithm: SigningAlgorithm) -> bool {
-        match self {
-            Self::AllowClassical => !matches!(algorithm, SigningAlgorithm::Hybrid),
-            Self::AllowHybrid => true,
-            Self::PqRequired => matches!(algorithm, SigningAlgorithm::Hybrid),
-        }
-    }
-
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::AllowClassical => "allow_classical",
-            Self::AllowHybrid => "allow_hybrid",
-            Self::PqRequired => "pq_required",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The host supplies current Receipt trust independently of stored receipts.
+#[derive(Clone)]
 pub struct ReceivableIouReceiptTrust {
-    trusted_kernel_key_hexes: Vec<String>,
-    crypto_floor: ReceiptCryptoFloor,
+    keys: Arc<dyn RoleKeyResolver + Send + Sync>,
 }
 
 impl ReceivableIouReceiptTrust {
     #[must_use]
-    pub fn new<I>(trusted_kernel_keys: I, crypto_floor: ReceiptCryptoFloor) -> Self
-    where
-        I: IntoIterator<Item = PublicKey>,
-    {
-        let mut trusted_kernel_key_hexes: Vec<_> = trusted_kernel_keys
-            .into_iter()
-            .map(|key| key.to_hex())
-            .collect();
-        trusted_kernel_key_hexes.sort_unstable();
-        trusted_kernel_key_hexes.dedup();
-        Self {
-            trusted_kernel_key_hexes,
-            crypto_floor,
+    pub fn new(keys: Arc<dyn RoleKeyResolver + Send + Sync>) -> Self {
+        Self { keys }
+    }
+
+    #[must_use]
+    pub fn resolve(&self, id: &KeyId) -> Option<PublicKey> {
+        self.keys
+            .resolve(AuthorityRole::Receipt, id)
+            .filter(|key| key.id() == *id)
+    }
+
+    /// Look up the role once per evaluation. Retain that exact pin through
+    /// signature, semantic, content-id and action verification.
+    pub(crate) fn verify_integrity(&self, receipt: &ChioReceipt) -> Result<(), ReceivableIouError> {
+        let key = self
+            .resolve(&receipt.signer)
+            .ok_or(ReceivableIouError::ReceiptSignerUntrusted)?;
+        let body = receipt.body();
+        ensure_schema_role(CHIO_RECEIPT_SCHEMA, AuthorityRole::Receipt)
+            .and_then(|()| {
+                verify_wrapped(
+                    &key,
+                    CHIO_RECEIPT_SCHEMA,
+                    &ChioReceiptSigningBody::from(&body),
+                    &receipt.signature,
+                )
+            })
+            .and_then(|()| body.validate_signable_semantics())
+            .map_err(|_| ReceivableIouError::ReceiptVerification)?;
+        if chio_receipt_id(&body).map_err(|_| ReceivableIouError::ReceiptVerification)?
+            != receipt.id
+            || !receipt
+                .action
+                .verify_hash()
+                .map_err(|_| ReceivableIouError::ReceiptVerification)?
+        {
+            return Err(ReceivableIouError::ReceiptVerification);
         }
-    }
-
-    #[must_use]
-    pub fn trusted_kernel_key_hexes(&self) -> &[String] {
-        &self.trusted_kernel_key_hexes
-    }
-
-    #[must_use]
-    pub const fn crypto_floor(&self) -> ReceiptCryptoFloor {
-        self.crypto_floor
-    }
-
-    pub(crate) fn contains(&self, key: &PublicKey) -> bool {
-        self.trusted_kernel_key_hexes
-            .binary_search(&key.to_hex())
-            .is_ok()
+        Ok(())
     }
 }
 
@@ -128,7 +113,6 @@ pub struct ReceivableIouIssuerTrust {
     issuer_id: String,
     issuer_key_epoch: u64,
     issuer_key: PublicKey,
-    crypto_floor: ReceivableIouCryptoFloor,
 }
 
 impl ReceivableIouIssuerTrust {
@@ -136,7 +120,6 @@ impl ReceivableIouIssuerTrust {
         issuer_id: String,
         issuer_key_epoch: u64,
         issuer_key: PublicKey,
-        crypto_floor: ReceivableIouCryptoFloor,
     ) -> Result<Self, ReceivableIouError> {
         validate_text("trusted_issuer_id", &issuer_id)?;
         validate_positive("trusted_issuer_key_epoch", issuer_key_epoch)?;
@@ -144,7 +127,6 @@ impl ReceivableIouIssuerTrust {
             issuer_id,
             issuer_key_epoch,
             issuer_key,
-            crypto_floor,
         })
     }
 
@@ -159,13 +141,15 @@ impl ReceivableIouIssuerTrust {
     }
 
     #[must_use]
-    pub const fn issuer_key(&self) -> &PublicKey {
-        &self.issuer_key
+    pub fn issuer_key(&self) -> KeyId {
+        self.issuer_key.id()
     }
+}
 
-    #[must_use]
-    pub const fn crypto_floor(&self) -> ReceivableIouCryptoFloor {
-        self.crypto_floor
+impl RoleKeyResolver for ReceivableIouIssuerTrust {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        (role == AuthorityRole::Subject && self.issuer_key() == *id)
+            .then(|| self.issuer_key.clone())
     }
 }
 
@@ -197,7 +181,6 @@ pub struct ReceivableIouBody {
     due_at_unix_ms: u64,
     facility_id: String,
     credit_authority_digest: String,
-    credit_facility_bind: SignedCreditFacilityBindV1,
     issuer_id: String,
     issuer_key_epoch: u64,
 }
@@ -210,6 +193,10 @@ struct IouIdPreimage<'a> {
     obligation_id: &'a str,
     obligation_atom_digest: &'a str,
     receipt_digest: &'a str,
+}
+
+impl SignedExportPayload for ReceivableIouBody {
+    const SCHEMA_ID: &'static str = RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA;
 }
 
 impl ReceivableIouBody {
@@ -264,10 +251,6 @@ impl ReceivableIouBody {
         validate_positive("issued_at_unix_ms", self.issued_at_unix_ms)?;
         validate_positive("due_at_unix_ms", self.due_at_unix_ms)?;
         validate_positive("issuer_key_epoch", self.issuer_key_epoch)?;
-        let credit_bind_bytes = self
-            .credit_facility_bind
-            .canonical_bytes()
-            .map_err(|_| ReceivableIouError::InvalidField("credit_facility_bind"))?;
         let receipt_timestamp_unix_ms = self
             .receipt_timestamp_unix_seconds
             .checked_mul(1_000)
@@ -276,9 +259,6 @@ impl ReceivableIouBody {
             ))?;
         if receipt_timestamp_unix_ms > self.issued_at_unix_ms
             || self.issued_at_unix_ms >= self.due_at_unix_ms
-            || self.operation_id != self.credit_facility_bind.body().operation_id()
-            || self.facility_id != self.credit_facility_bind.body().facility_id()
-            || self.credit_authority_digest != sha256_hex(&credit_bind_bytes)
             || self.iou_id != self.derived_iou_id()?
         {
             return Err(ReceivableIouError::InvalidField("iou_terms"));
@@ -420,11 +400,6 @@ impl ReceivableIouBody {
     }
 
     #[must_use]
-    pub const fn credit_facility_bind(&self) -> &SignedCreditFacilityBindV1 {
-        &self.credit_facility_bind
-    }
-
-    #[must_use]
     pub fn issuer_id(&self) -> &str {
         &self.issuer_id
     }
@@ -438,59 +413,60 @@ impl ReceivableIouBody {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedReceivableIou {
-    body: ReceivableIouBody,
-    signer_key: PublicKey,
-    signature: Signature,
+    envelope: SignedExportEnvelope<ReceivableIouBody>,
+    // Detached evidence. Its verified statement digest is in the signed
+    // body, so re-signing the same bind does not change the IOU identity.
+    credit_facility_bind: SignedCreditFacilityBindV1,
 }
 
 impl SignedReceivableIou {
-    fn sign_with_backend<B: SigningBackend>(
-        body: ReceivableIouBody,
-        backend: &B,
-    ) -> Result<Self, ReceivableIouError> {
-        body.validate()?;
-        let signer_key = backend
-            .public_key()
-            .map_err(|error| ReceivableIouError::Signing(error.to_string()))?;
-        let (outcome, _) = sign_wrapped(backend, CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA, &body)
-            .map_err(|error| ReceivableIouError::Signing(error.to_string()))?;
-        Ok(Self {
-            body,
-            signer_key,
-            signature: outcome.signature,
-        })
+    fn validate(&self) -> Result<(), ReceivableIouError> {
+        self.body().validate()?;
+        let bind = self.credit_facility_bind.body();
+        bind.validate()
+            .map_err(|_| ReceivableIouError::InvalidField("credit_facility_bind"))?;
+        if self.body().operation_id() != bind.operation_id()
+            || self.body().facility_id() != bind.facility_id()
+        {
+            return Err(ReceivableIouError::InvalidField("iou_terms"));
+        }
+        // Reject detached evidence for a different statement during parsing.
+        // Only the authenticated digest in verify_receivable_iou can authorize it.
+        let statement = self
+            .credit_facility_bind
+            .unverified_storage_digest()
+            .map_err(|_| ReceivableIouError::InvalidField("credit_facility_bind"))?;
+        if self.body().credit_authority_digest() != statement {
+            return Err(ReceivableIouError::BindingMismatch("credit_facility_bind"));
+        }
+        Ok(())
     }
 
     pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, ReceivableIouError> {
         let signed: Self = crate::input::canonical(bytes, crate::input::MAX_EVIDENCE_BYTES)?;
-        signed.body.validate()?;
+        signed.validate()?;
         Ok(signed)
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ReceivableIouError> {
-        self.body.validate()?;
+        self.validate()?;
         canonical_json_bytes(self)
             .map_err(|error| ReceivableIouError::Canonicalization(error.to_string()))
     }
 
     #[must_use]
     pub const fn body(&self) -> &ReceivableIouBody {
-        &self.body
+        &self.envelope.body
     }
 
     #[must_use]
-    pub const fn signer_key(&self) -> &PublicKey {
-        &self.signer_key
+    pub const fn signer(&self) -> &KeyId {
+        &self.envelope.signer
     }
 
     #[must_use]
-    pub fn algorithm(&self) -> SigningAlgorithm {
-        self.signer_key.algorithm()
-    }
-
-    #[must_use]
-    pub const fn signature(&self) -> &Signature {
-        &self.signature
+    pub const fn credit_facility_bind(&self) -> &SignedCreditFacilityBindV1 {
+        &self.credit_facility_bind
     }
 }
 
@@ -518,10 +494,10 @@ pub struct ReceivableIouVerificationContext<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedReceivableIou {
-    signed: SignedReceivableIou,
+    body: ReceivableIouBody,
+    signer: KeyId,
     body_digest: String,
-    envelope_digest: String,
-    signature_digest: String,
+    body_ref: SignedBodyRef,
     canonical_bytes: Vec<u8>,
     credit_facility_bind: VerifiedCreditFacilityBindV1,
 }
@@ -529,17 +505,12 @@ pub struct VerifiedReceivableIou {
 impl VerifiedReceivableIou {
     #[must_use]
     pub const fn body(&self) -> &ReceivableIouBody {
-        self.signed.body()
+        &self.body
     }
 
     #[must_use]
-    pub const fn signer_key(&self) -> &PublicKey {
-        self.signed.signer_key()
-    }
-
-    #[must_use]
-    pub fn algorithm(&self) -> SigningAlgorithm {
-        self.signed.algorithm()
+    pub const fn signer(&self) -> &KeyId {
+        &self.signer
     }
 
     #[must_use]
@@ -548,13 +519,8 @@ impl VerifiedReceivableIou {
     }
 
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
-    }
-
-    #[must_use]
-    pub fn signature_digest(&self) -> &str {
-        &self.signature_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 
     #[must_use]
@@ -574,27 +540,22 @@ pub fn verify_receivable_iou<S: CreditAdmissionStore>(
     context: &ReceivableIouVerificationContext<'_>,
 ) -> Result<VerifiedReceivableIou, ReceivableIouError> {
     let signed = SignedReceivableIou::from_canonical_bytes(canonical_envelope)?;
-    let pinned = &context.issuer_trust.issuer_key;
-    if signed.body.issuer_id != context.issuer_trust.issuer_id
-        || signed.body.issuer_key_epoch != context.issuer_trust.issuer_key_epoch
-        || &signed.signer_key != pinned
-        || !context.issuer_trust.crypto_floor.allows(pinned.algorithm())
-        || verify_wrapped(
-            pinned,
-            CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
-            &signed.body,
-            &signed.signature,
-        )
-        .is_err()
+    let verified = signed
+        .envelope
+        .verify(context.issuer_trust)
+        .map_err(|_| ReceivableIouError::IssuerVerification)?;
+    let body = verified.body();
+    if body.issuer_id != context.issuer_trust.issuer_id()
+        || body.issuer_key_epoch != context.issuer_trust.issuer_key_epoch()
     {
         return Err(ReceivableIouError::IssuerVerification);
     }
     verify_receipt(context.receipt, context.receipt_trust)?;
-    if signed.signer_key == context.receipt.kernel_key {
+    let signer = *verified.signer();
+    if signer == context.receipt.signer {
         return Err(ReceivableIouError::InvalidField("issuer_key_role"));
     }
     let credit_bind_bytes = signed
-        .body
         .credit_facility_bind
         .canonical_bytes()
         .map_err(|_| ReceivableIouError::CreditAuthorityVerification)?;
@@ -606,25 +567,23 @@ pub fn verify_receivable_iou<S: CreditAdmissionStore>(
         },
     )
     .map_err(|_| ReceivableIouError::CreditAuthorityVerification)?;
-    if signed.signer_key()
-        == credit_facility_bind
-            .signed()
-            .creditor_signature()
-            .signer_key()
-    {
+    if body.credit_authority_digest != credit_facility_bind.artifact_digest() {
+        return Err(ReceivableIouError::BindingMismatch("credit_facility_bind"));
+    }
+    if &signer == credit_facility_bind.signed().creditor_signature().signer() {
         return Err(ReceivableIouError::InvalidField("issuer_key_role"));
     }
-    let expected = build_body(
-        context.atom,
-        context.disposition,
-        context.settlement_lifecycle,
-        context.receipt,
-        &credit_facility_bind,
-        context.issuer_trust.issuer_id(),
-        context.issuer_trust.issuer_key_epoch(),
-        signed.body.issued_at_unix_ms,
-    )?;
-    if signed.body != expected || signed.body.issued_at_unix_ms > context.trusted_now_unix_ms {
+    let expected = build_body(&ReceivableIouMintContext {
+        atom: context.atom,
+        disposition: context.disposition,
+        settlement_lifecycle: context.settlement_lifecycle,
+        receipt: context.receipt,
+        credit_facility_bind: &credit_facility_bind,
+        issuer_id: context.issuer_trust.issuer_id(),
+        issuer_key_epoch: context.issuer_trust.issuer_key_epoch(),
+        trusted_issued_at_unix_ms: body.issued_at_unix_ms,
+    })?;
+    if *body != expected || body.issued_at_unix_ms > context.trusted_now_unix_ms {
         return Err(ReceivableIouError::BindingMismatch("signed_body"));
     }
     require_committed_credit_admission(
@@ -633,53 +592,51 @@ pub fn verify_receivable_iou<S: CreditAdmissionStore>(
         &credit_facility_bind,
     )?;
     Ok(VerifiedReceivableIou {
-        body_digest: domain_digest(IOU_BODY_DIGEST_DOMAIN, &signed.body)?,
-        envelope_digest: sha256_hex(canonical_envelope),
-        signature_digest: sha256_hex(signed.signature.to_hex().as_bytes()),
+        body_digest: domain_digest(IOU_BODY_DIGEST_DOMAIN, body)?,
+        body_ref: verified.body_ref(),
+        body: verified.into_body(),
+        signer,
         canonical_bytes: canonical_envelope.to_vec(),
         credit_facility_bind,
-        signed,
     })
 }
 
-pub(crate) fn mint_receivable_iou<B: SigningBackend, S: CreditAdmissionStore>(
-    backend: &B,
+pub(crate) fn mint_receivable_iou<S: CreditAdmissionStore>(
+    issuer: &RoleSigner,
     receipt_trust: &ReceivableIouReceiptTrust,
     credit_admission_store: &CreditAdmissionStoreAdapter<S>,
     context: &ReceivableIouMintContext<'_>,
 ) -> Result<SignedReceivableIou, ReceivableIouError> {
     verify_receipt(context.receipt, receipt_trust)?;
-    let backend_key = backend
-        .public_key()
-        .map_err(|error| ReceivableIouError::Signing(error.to_string()))?;
-    if backend_key == context.receipt.kernel_key {
+    if issuer.role() != AuthorityRole::Subject {
         return Err(ReceivableIouError::InvalidField("issuer_key_role"));
     }
-    if &backend_key
-        == context
-            .credit_facility_bind
-            .signed()
-            .creditor_signature()
-            .signer_key()
+    let selected = issuer
+        .public_key()
+        .map_err(|_| ReceivableIouError::Signing("issuer identity unavailable".to_owned()))?
+        .id();
+    if selected == context.receipt.signer
+        || &selected
+            == context
+                .credit_facility_bind
+                .signed()
+                .creditor_signature()
+                .signer()
     {
         return Err(ReceivableIouError::InvalidField("issuer_key_role"));
     }
-    let body = build_body(
-        context.atom,
-        context.disposition,
-        context.settlement_lifecycle,
-        context.receipt,
-        context.credit_facility_bind,
-        context.issuer_id,
-        context.issuer_key_epoch,
-        context.trusted_issued_at_unix_ms,
-    )?;
+    let body = build_body(context)?;
     require_committed_credit_admission(
         credit_admission_store,
         context.atom,
         context.credit_facility_bind,
     )?;
-    SignedReceivableIou::sign_with_backend(body, backend)
+    let envelope = crate::hook::sign_iou(body, issuer, selected)
+        .map_err(|_| ReceivableIouError::Signing("issuer signature rejected".to_owned()))?;
+    Ok(SignedReceivableIou {
+        envelope,
+        credit_facility_bind: context.credit_facility_bind.signed().clone(),
+    })
 }
 
 fn require_committed_credit_admission<S: CreditAdmissionStore>(
@@ -696,17 +653,19 @@ fn require_committed_credit_admission<S: CreditAdmissionStore>(
         .map_err(|_| ReceivableIouError::BindingMismatch("committed_credit_admission"))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_body(
-    atom: &ObligationAtomV1,
-    disposition: &ObligationDispositionRecordV1,
-    settlement_lifecycle: &ObligationSettlementLifecycleV1,
-    receipt: &ChioReceipt,
-    credit_facility_bind: &VerifiedCreditFacilityBindV1,
-    issuer_id: &str,
-    issuer_key_epoch: u64,
-    issued_at_unix_ms: u64,
+    context: &ReceivableIouMintContext<'_>,
 ) -> Result<ReceivableIouBody, ReceivableIouError> {
+    let ReceivableIouMintContext {
+        atom,
+        disposition,
+        settlement_lifecycle,
+        receipt,
+        credit_facility_bind,
+        issuer_id,
+        issuer_key_epoch,
+        trusted_issued_at_unix_ms: issued_at_unix_ms,
+    } = *context;
     atom.validate()
         .map_err(|_| ReceivableIouError::BindingMismatch("obligation_atom"))?;
     disposition
@@ -727,6 +686,18 @@ fn build_body(
     credit_facility_bind
         .ensure_current_at(atom.created_at_unix_ms())
         .map_err(|_| ReceivableIouError::CreditAuthorityVerification)?;
+    // Minting and verification must agree with assignment on role separation.
+    let signed_bind = credit_facility_bind.signed();
+    if [
+        signed_bind.authority_signature().signer(),
+        signed_bind.debtor_signature().signer(),
+        signed_bind.creditor_signature().signer(),
+    ]
+    .into_iter()
+    .any(|party| party == &receipt.signer)
+    {
+        return Err(ReceivableIouError::InvalidField("receipt_key_role"));
+    }
     let bind = credit_facility_bind.body();
     if credit_facility_bind.artifact_digest() != credit_authority_digest
         || bind.economic_intent_digest() != atom.economic_intent_digest()
@@ -761,10 +732,9 @@ fn build_body(
     ) {
         return Err(ReceivableIouError::NotEligible("settlement_lifecycle"));
     }
-    let receipt_digest = sha256_hex(
-        &canonical_json_bytes(receipt)
-            .map_err(|error| ReceivableIouError::Canonicalization(error.to_string()))?,
-    );
+    let receipt_digest = receipt_body_ref(receipt)
+        .map_err(|error| ReceivableIouError::Canonicalization(error.to_string()))?
+        .to_hex();
     if receipt.id != atom.source_receipt_id() || receipt_digest != atom.source_receipt_digest() {
         return Err(ReceivableIouError::BindingMismatch("source_receipt"));
     }
@@ -825,7 +795,6 @@ fn build_body(
         due_at_unix_ms: atom.due_at_unix_ms(),
         facility_id,
         credit_authority_digest,
-        credit_facility_bind: credit_facility_bind.signed().clone(),
         issuer_id: issuer_id.to_owned(),
         issuer_key_epoch,
     };
@@ -838,21 +807,8 @@ fn verify_receipt(
     receipt: &ChioReceipt,
     trust: &ReceivableIouReceiptTrust,
 ) -> Result<(), ReceivableIouError> {
-    if !trust.contains(&receipt.kernel_key) {
-        return Err(ReceivableIouError::ReceiptSignerUntrusted);
-    }
-    if !receipt
-        .verify_signature_with_floor(&receipt.kernel_key, trust.crypto_floor)
-        .map_err(|_| ReceivableIouError::ReceiptVerification)?
-    {
-        return Err(ReceivableIouError::ReceiptVerification);
-    }
-    if !receipt
-        .action
-        .verify_hash()
-        .map_err(|_| ReceivableIouError::ReceiptVerification)?
-        || !receipt.is_allowed()
-    {
+    trust.verify_integrity(receipt)?;
+    if !receipt.is_allowed() {
         return Err(ReceivableIouError::ReceiptVerification);
     }
     Ok(())

@@ -1,4 +1,4 @@
-use chio_credit::obligation::{SignedCreditFacilityBindV1, SignedObligationStatusProofV1};
+use chio_credit::obligation::SignedCreditFacilityBindV1;
 use chio_credit::SignedReceivableIou;
 use std::error::Error;
 
@@ -25,9 +25,6 @@ fn original_credit_readers_preserve_native_causes() {
     )));
     assert_native_cause(&require_error(
         SignedCreditFacilityBindV1::from_canonical_bytes(bytes),
-    ));
-    assert_native_cause(&require_error(
-        SignedObligationStatusProofV1::from_canonical_bytes(bytes),
     ));
 }
 

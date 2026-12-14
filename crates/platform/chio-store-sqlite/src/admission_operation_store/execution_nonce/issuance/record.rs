@@ -5,11 +5,20 @@ use super::*;
 pub(in crate::admission_operation_store) fn verify(
     connection: &Connection,
     operation: &AdmissionOperationV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<AdmissionExecutionNonceReservationV1>, AdmissionOperationStoreError> {
+    Ok(verify_with_authority(connection, operation, authorities)?.map(|(nonce, _)| nonce))
+}
+
+pub(in crate::admission_operation_store::execution_nonce) fn verify_with_authority(
+    connection: &Connection,
+    operation: &AdmissionOperationV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<Option<CheckedNonce>, AdmissionOperationStoreError> {
     let row = connection
         .query_row(
             "SELECT CASE WHEN typeof(nonce_id) = 'text' AND length(nonce_id) BETWEEN 1 AND 512 AND octet_length(nonce_id) <= 2048 AND instr(nonce_id, char(0)) = 0 THEN nonce_id END,
-                CASE WHEN typeof(issuer) = 'text' AND octet_length(issuer) BETWEEN 1 AND 4129 AND instr(issuer, char(0)) = 0 THEN issuer END,
+                CASE WHEN typeof(issuer) = 'text' AND octet_length(issuer) = 64 * octet_length('0') AND length(issuer) = 64 AND instr(issuer, char(0)) = 0 AND issuer NOT GLOB '*[^0-9a-f]*' THEN issuer END,
                 CASE WHEN length(issuance_json) BETWEEN 1 AND 16384 THEN issuance_json END,
                 CASE WHEN length(operation_json) BETWEEN 1 AND 262144 THEN operation_json END,
                 issued_at_unix_ms
@@ -108,19 +117,14 @@ pub(in crate::admission_operation_store) fn verify(
     )?;
     let original = retained_request::load_retained_request_tx(connection, operation)?
         .ok_or_else(|| invariant("nonce issuance lost its retained original request"))?;
-    let issuer_text = issuer;
-    let issuer = PublicKey::from_hex(&issuer_text).map_err(|error| invariant(error.to_string()))?;
-    if issuer.to_hex() != issuer_text {
-        return Err(invariant("durable nonce issuer is not canonical"));
-    }
-    let checked = AdmissionExecutionNonceReservationV1::from_canonical_bytes(
-        &artifact, &issued, &original, &issuer, at,
-    )?;
+    let authority = checked_authority(operation, AdmissionAuthorityUse::Historical, authorities)?;
+    require_issuer_index(&authority, &issuer)?;
+    let checked = authority.verify_reservation(&artifact, &issued, &original, at)?;
     checked.require_operation_bound_profile()?;
     if checked.nonce_id().as_str() != nonce_id {
         return Err(invariant("nonce issuance identifier was substituted"));
     }
-    Ok(Some(checked))
+    Ok(Some((checked, authority)))
 }
 
 pub(in crate::admission_operation_store) fn verify_ownership(

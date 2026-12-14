@@ -18,7 +18,7 @@ a statement and whether referenced evidence supports its claim.
 `types.rs` defines the core descriptor, finding, and classification enums.
 `validate.rs` implements identity, inline signing, signature checks, and
 shared field bounds. `reveal.rs` constructs the two-field reveal envelope.
-`envelope.rs` supplies pinned envelope verification and full-envelope hashes.
+`envelope.rs` supplies pinned envelope verification through a role resolver.
 
 Publication artifacts live in `profile`, `terms`, `authorization`, `backing`,
 `report`, and `admission`. Purchase carriers and terminals have separate
@@ -46,8 +46,8 @@ submission, voluntary retraction, and liability lifecycle bodies.
 
 Supporting signed families use `SignedExportEnvelope<T>`. Family verifiers
 validate their bodies and apply their signer binding. Seller terms and
-authorization use body-declared subjects; consumers must connect those
-subjects to the finding. Venue, collateral, purchase, and verifier roles
+authorization require a caller pin that matches both the named party and
+the signer. Venue, collateral, purchase, and verifier roles
 require the appropriate external authority inputs.
 
 ## Trust and invariants
@@ -55,18 +55,22 @@ require the appropriate external authority inputs.
 `compute_finding_id` clears both `finding_id` and `signature` to empty
 strings, retains both members, and hashes canonical JSON. Inline signing
 retains the populated identifier and clears only the signature. Verification
-requires a lowercase 128-character signature and strict Ed25519 checking.
+requires canonical `sig1.` text and an independently pinned Subject key.
 
-`Finding::validate` rejects weak issuers, integers beyond the I-JSON safe
+`Finding::validate` rejects integers beyond the I-JSON safe
 range, duplicate evidence receipts, missing replay digests for deterministic
 replay, and unsupported explicit no-assurance encoding. Non-asserted classes
 or a present assurance tier require receipt references. Receipt authentication
 remains a consumer obligation. The validity-window check is clockless.
 
 Identity rules are family-specific. `derive_purchase_key` binds the accepted
-bid envelope digest and authoritative payment operation. Challenge outcomes
-use a domain-separated body preimage. `signed_envelope_sha256` hashes the
-complete envelope, including its signer and signature.
+bid statement reference and authoritative payment operation. Challenge outcomes
+use a domain-separated body preimage.
+`SignedBodyRef` binds schema, signer ID and canonical body. Verification
+of an inline finding returns the reference with only its signature cleared.
+The audit epoch carries detached witness evidence. Its statement commits
+to the witness ID and all inputs needed to reconstruct the signed message.
+Verify both pins and signatures before using the epoch reference.
 
 `verify_signed_status_epoch` binds the feed, operator, key epoch, authority
 window, and revocation cutoff. `verify_status_proof_input` checks epoch

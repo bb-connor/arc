@@ -3,11 +3,16 @@
 //! Every refusal is pinned to its exact error.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::sync::Arc;
+
 use chio_core_types::capability::anchor::{AnchorKind, RootAnchor};
-use chio_core_types::capability::attenuation::{Attenuation, DelegationLink, DelegationLinkBody};
+use chio_core_types::capability::attenuation::{
+    scope_hash, validate_delegation_chain_with_trust_root, Attenuation, DelegationLink,
+    DelegationLinkBody,
+};
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, PublicKey, RoleSigner};
 use chio_core_types::root_authority::{
     check_root_consistency, DelegationContext, HolderClass, IdpKeySnapshot,
     IdpKeySnapshotSignatureError, KeySnapshotSource, LoadedRootPolicy, RootAuthorityShapeError,
@@ -23,6 +28,13 @@ const RULE_ID: &str = "okta-crm-agents";
 const PROVIDER_DIGEST: &str =
     "sha256:eba2bdd1bff4ffd93cdd19b349c62676c3580522201a061d8635d894c36195d1";
 
+/// A well-formed `sig1.` text over 4,627 zero bytes, replaced by `resign`.
+fn placeholder_signature() -> String {
+    let text = format!("sig1.{}", "A".repeat(6170));
+    assert_eq!(text.len(), chio_core_types::SIGNATURE_TEXT_LEN);
+    text
+}
+
 fn policy_keypair() -> Keypair {
     Keypair::from_seed(&[1; 32])
 }
@@ -33,6 +45,14 @@ fn exchange_keypair() -> Keypair {
 
 fn other_keypair() -> Keypair {
     Keypair::from_seed(&[3; 32])
+}
+
+fn sender_keypair() -> Keypair {
+    Keypair::from_seed(&[4; 32])
+}
+
+fn capability_signer(key: Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Capability, Arc::new(key))
 }
 
 fn grant(tool: &str) -> ToolGrant {
@@ -105,7 +125,7 @@ fn policy_json() -> Value {
         "disclosure": { "default": "committed" },
         "valid_from": NOW - 1_000,
         "valid_until": NOW + 100_000,
-        "signature": "00".repeat(64)
+        "signature": placeholder_signature()
     })
 }
 
@@ -173,13 +193,22 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        Self::with(|_| {}, |_| {}, &exchange_keypair(), vec![grant("search")])
+        Self::with(|_| {}, |_| {}, exchange_keypair(), vec![grant("search")])
+    }
+
+    fn caller() -> Self {
+        Self::with(
+            |_| {},
+            |context| context["exchange"]["holder"] = json!("caller"),
+            exchange_keypair(),
+            vec![grant("search")],
+        )
     }
 
     fn with(
         edit_policy: impl FnOnce(&mut Value),
         edit_context: impl FnOnce(&mut Value),
-        signer: &Keypair,
+        signer: Keypair,
         root_grants: Vec<ToolGrant>,
     ) -> Self {
         let policy = load(signed_policy(edit_policy)).unwrap();
@@ -187,20 +216,22 @@ impl Fixture {
         let mut context = context_json(&root_scope);
         edit_context(&mut context);
         let context: DelegationContext = serde_json::from_value(context).unwrap();
+        let issuer = signer.public_key();
         let root = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "cap-root".into(),
-                issuer: signer.public_key(),
-                subject: other_keypair().public_key(),
+                issuer: issuer.id(),
+                subject: sender_keypair().public_key().id(),
                 scope: root_scope,
                 issued_at: ISSUED_AT,
                 expires_at: EXPIRES_AT,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            signer,
+            &capability_signer(signer),
         )
         .unwrap();
+        assert!(root.verify_signature(&issuer).unwrap());
         let anchor = RootAnchor {
             kind: context.anchor.kind,
             context_digest: context.digest().unwrap(),
@@ -235,7 +266,7 @@ fn consistency_error(
     Fixture::with(
         edit_policy,
         edit_context,
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search")],
     )
     .check()
@@ -428,35 +459,68 @@ fn root_agrees_with_its_anchor_context_and_policy() {
 
 #[test]
 fn caller_root_binds_to_the_presented_sender_key() {
-    let mut fixture = Fixture::with(
-        |_| {},
-        |context| context["exchange"]["holder"] = json!("caller"),
-        &exchange_keypair(),
-        vec![grant("search")],
-    );
-    fixture.sender_key = Some(other_keypair().public_key());
+    let mut fixture = Fixture::caller();
+    fixture.sender_key = Some(sender_keypair().public_key());
     assert_eq!(fixture.check(), Ok(()));
 }
 
 #[test]
 fn delegated_token_is_not_a_root() {
-    let mut fixture = Fixture::new();
-    fixture.root.delegation_chain.push(
+    // Permit the exact hop under this test's signed ceiling and root scope.
+    // The otherwise consistent direct root must fail only after linking.
+    let mut search = grant("search");
+    search.operations.push(Operation::Delegate);
+    let ceiling = scope(vec![search.clone(), grant("get"), grant("update")]);
+    let mut fixture = Fixture::with(
+        |policy| {
+            policy["rules"][0]["ceiling_scope"] = serde_json::to_value(&ceiling).unwrap();
+            policy["rules"][0]["ceiling_scope_hash"] =
+                serde_json::to_value(scope_digest(&ceiling)).unwrap();
+        },
+        |_| {},
+        exchange_keypair(),
+        vec![search],
+    );
+    assert_eq!(fixture.check(), Ok(()));
+    let mut body = fixture.root.body();
+    let parent_hash = scope_hash(&body.scope).unwrap();
+    let delegator = Keypair::from_seed(&[5; 32]);
+    let delegator_key = delegator.public_key();
+    body.delegation_chain.push(
         DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: "cap-parent".into(),
-                delegator: exchange_keypair().public_key(),
-                delegatee: other_keypair().public_key(),
+                delegator: delegator_key.id(),
+                delegatee: body.subject,
                 attenuations: Vec::new(),
                 timestamp: ISSUED_AT,
-                scope_hash: None,
+                scope_hash: parent_hash.clone(),
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            &exchange_keypair(),
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(delegator)),
         )
         .unwrap(),
     );
+    fixture.root = CapabilityToken::sign_with_keys(
+        body,
+        KeySet::from_untrusted_keys([delegator_key]).unwrap(),
+        &capability_signer(exchange_keypair()),
+    )
+    .unwrap();
+
+    // Both signatures are valid. The link alone disqualifies this token as a root.
+    let issuer = &fixture.context.exchange.exchange_key;
+    assert!(fixture.root.verify_signature(issuer).unwrap());
+    validate_delegation_chain_with_trust_root(
+        &fixture.root.delegation_chain,
+        None,
+        &parent_hash,
+        &issuer.id(),
+        fixture.root.keys.as_ref(),
+    )
+    .unwrap();
+    assert!(!fixture.root.requires_chain_binding());
     assert_eq!(fixture.check(), Err(RootConsistencyError::NotARoot));
 }
 
@@ -535,11 +599,40 @@ fn root_issuer_must_equal_the_context_exchange_key() {
 }
 
 #[test]
+fn root_signed_by_a_different_listed_exchange_key_denies() {
+    let alternate = other_keypair().public_key();
+    let mut fixture = Fixture::with(
+        |policy| policy["exchange_keys"] = json!([exchange_keypair().public_key(), alternate]),
+        |_| {},
+        exchange_keypair(),
+        vec![grant("search")],
+    );
+    assert!(fixture.policy.lists_exchange_key(&alternate));
+    assert_eq!(fixture.check(), Ok(()));
+
+    // Keep the context and policy fixed while another listed exchange signs.
+    let mut body = fixture.root.body();
+    body.issuer = alternate.id();
+    fixture.root = CapabilityToken::sign(body, &capability_signer(other_keypair())).unwrap();
+    assert!(fixture.root.verify_signature(&alternate).unwrap());
+    let exchange = &fixture.context.exchange.exchange_key;
+    assert_ne!(fixture.root.issuer, exchange.id());
+    assert!(matches!(
+        fixture.root.verify_signature(exchange),
+        Err(chio_core_types::Error::SignerKeyMismatch)
+    ));
+    assert_eq!(
+        fixture.check(),
+        Err(RootConsistencyError::ExchangeKeyMismatch)
+    );
+}
+
+#[test]
 fn root_signed_by_an_unlisted_exchange_key_denies() {
     let error = Fixture::with(
         |_| {},
         |context| context["exchange"]["exchange_key"] = json!(other_keypair().public_key()),
-        &other_keypair(),
+        other_keypair(),
         vec![grant("search")],
     )
     .check()
@@ -601,13 +694,31 @@ fn caller_root_without_a_sender_key_denies() {
 
 #[test]
 fn caller_root_subject_must_be_the_sender_key() {
-    let mut fixture = Fixture::with(
-        |_| {},
-        |context| context["exchange"]["holder"] = json!("caller"),
-        &exchange_keypair(),
-        vec![grant("search")],
-    );
+    let mut fixture = Fixture::caller();
     fixture.sender_key = Some(policy_keypair().public_key());
+    assert_eq!(
+        fixture.check(),
+        Err(RootConsistencyError::SubjectNotSenderKey)
+    );
+}
+
+#[test]
+fn caller_root_signed_for_another_subject_denies() {
+    let mut fixture = Fixture::caller();
+    let sender = sender_keypair().public_key();
+    let sender_id = sender.id();
+    fixture.sender_key = Some(sender);
+    assert_eq!(fixture.check(), Ok(()));
+
+    // The presenter stays fixed while the exchange signs for another subject.
+    let mut body = fixture.root.body();
+    body.subject = other_keypair().public_key().id();
+    fixture.root = CapabilityToken::sign(body, &capability_signer(exchange_keypair())).unwrap();
+    assert!(fixture
+        .root
+        .verify_signature(&fixture.context.exchange.exchange_key)
+        .unwrap());
+    assert_ne!(fixture.root.subject, sender_id);
     assert_eq!(
         fixture.check(),
         Err(RootConsistencyError::SubjectNotSenderKey)
@@ -617,7 +728,7 @@ fn caller_root_subject_must_be_the_sender_key() {
 #[test]
 fn edge_session_root_presented_with_a_sender_key_denies() {
     let mut fixture = Fixture::new();
-    fixture.sender_key = Some(other_keypair().public_key());
+    fixture.sender_key = Some(sender_keypair().public_key());
     assert_eq!(
         fixture.check(),
         Err(RootConsistencyError::SenderKeyOnEdgeSession)
@@ -628,7 +739,7 @@ fn edge_session_root_presented_with_a_sender_key_denies() {
 fn edge_session_root_with_a_proof_required_grant_denies() {
     let mut proof_required = grant("search");
     proof_required.dpop_required = Some(true);
-    let error = Fixture::with(|_| {}, |_| {}, &exchange_keypair(), vec![proof_required])
+    let error = Fixture::with(|_| {}, |_| {}, exchange_keypair(), vec![proof_required])
         .check()
         .unwrap_err();
     assert_eq!(error, RootConsistencyError::ProofRequiredGrantOnEdgeSession);
@@ -645,7 +756,7 @@ fn edge_session_under_a_ceiling_with_a_proof_required_grant_denies() {
                 serde_json::to_value(scope_digest(&ceiling)).unwrap();
         },
         |_| {},
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search")],
     )
     .check()
@@ -670,7 +781,7 @@ fn root_scope_beyond_the_ceiling_denies() {
     let error = Fixture::with(
         |_| {},
         |_| {},
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search"), grant("delete")],
     )
     .check()
@@ -755,7 +866,7 @@ fn snapshot_signed_by(exchange_key: &PublicKey, signer: &Keypair) -> IdpKeySnaps
         "keys": [{ "kid": "k-okta-1", "kty": "OKP", "crv": "Ed25519", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" }],
         "observed_at": NOW,
         "exchange_key": exchange_key,
-        "signature": "00".repeat(64)
+        "signature": placeholder_signature()
     }))
     .unwrap();
     let signature = signer
@@ -801,7 +912,7 @@ fn static_bearer_root_scoped_to_its_ceiling_agrees() {
     let fixture = Fixture::with(
         static_bearer_policy(&["search"]),
         static_bearer_context(EXPIRES_AT),
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search")],
     );
     assert_eq!(fixture.check(), Ok(()));
@@ -812,7 +923,7 @@ fn static_bearer_assertion_exp_must_equal_the_root_expiry() {
     let error = Fixture::with(
         static_bearer_policy(&["search"]),
         static_bearer_context(EXPIRES_AT + 10),
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search")],
     )
     .check()
@@ -831,7 +942,7 @@ fn static_bearer_root_narrower_than_its_ceiling_denies() {
     let error = Fixture::with(
         static_bearer_policy(&["search", "get"]),
         static_bearer_context(EXPIRES_AT),
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search")],
     )
     .check()
@@ -875,16 +986,6 @@ fn scope_attenuation_marker_is_not_a_root() {
         tool_name: "get".into(),
     }]);
     assert_eq!(fixture.check(), Err(RootConsistencyError::NotARoot));
-}
-
-#[test]
-fn policy_load_refuses_a_weak_exchange_key() {
-    let weak = "0100000000000000000000000000000000000000000000000000000000000000";
-    let error = load(signed_policy(|policy| {
-        policy["exchange_keys"] = json!([exchange_keypair().public_key(), weak]);
-    }))
-    .unwrap_err();
-    assert_eq!(error, RootPolicyLoadError::WeakExchangeKey);
 }
 
 #[test]
@@ -935,13 +1036,43 @@ fn key_snapshot_digest_is_domain_separated_and_covers_the_signature() {
     assert_ne!(resigned.digest().unwrap(), snapshot.digest().unwrap());
 }
 
+/// Signing is hedged, so a vector over a fresh signing cannot hold. The
+/// vector pins fixed bytes: a fixed exchange key and the fixed placeholder
+/// signature.
 #[test]
 fn key_snapshot_digest_vector() {
-    let snapshot = snapshot_signed_by(&exchange_keypair().public_key(), &exchange_keypair());
+    let snapshot: IdpKeySnapshot = serde_json::from_value(json!({
+        "schema": "chio.idp-key-snapshot.v1",
+        "issuer": "https://acme.okta.com",
+        "source": "https://acme.okta.com/oauth2/v1/keys",
+        "keys": [{ "kid": "k-okta-1", "kty": "OKP", "crv": "Ed25519", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" }],
+        "observed_at": NOW,
+        "exchange_key": format!("pk1.{}", "B".repeat(3456)),
+        "signature": placeholder_signature()
+    }))
+    .unwrap();
     assert_eq!(
         snapshot.digest().unwrap().to_string(),
-        "sha256:fe4fc1265211059e32abf470f70a577e5550f19624a0c2b2d6ce6ae5960a0c64"
+        "sha256:274ce04fc464ee8c32bb4ed6da804d27e0754f6f50967df33623da727e860585"
     );
+}
+
+/// The snapshot digest pins one exact signed artifact, signature included.
+/// Hedged signing makes two signings of one body differ, so their digests
+/// differ too, by design.
+#[test]
+fn key_snapshot_signed_twice_has_two_digests_by_design() {
+    let pinned = exchange_keypair().public_key();
+    let first = snapshot_signed_by(&pinned, &exchange_keypair());
+    let second = snapshot_signed_by(&pinned, &exchange_keypair());
+    assert_eq!(
+        canonical_json_bytes(&first.signing_body()).unwrap(),
+        canonical_json_bytes(&second.signing_body()).unwrap()
+    );
+    assert_ne!(first.signature, second.signature);
+    assert_eq!(first.verify_signature(&pinned), Ok(()));
+    assert_eq!(second.verify_signature(&pinned), Ok(()));
+    assert_ne!(first.digest().unwrap(), second.digest().unwrap());
 }
 
 #[test]

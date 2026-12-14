@@ -7,7 +7,9 @@ use chio_web3_bindings::IChioBondVault;
 use serde::{Deserialize, Serialize};
 
 use super::plan::FindingImpairmentIntent;
-use super::{decode_call_data, parse_chain_hash, parse_evm_address};
+use super::{
+    decode_call_data, parse_chain_hash, parse_evm_address, require_authenticated_allocation_hold,
+};
 use crate::{EvmTransactionReceipt, SettlementFinalityStatus};
 
 /// One raw transaction the durable publisher stored for an intent, plus what
@@ -76,6 +78,8 @@ pub enum FindingImpairmentQuarantine {
     /// The publisher recorded no call input, and the vault exposes no
     /// surface that would prove the match without one.
     EvidenceProvenanceUnavailable,
+    /// The transaction alone cannot establish the allocation hold.
+    AllocationHoldUnavailable,
     /// The stored input does not decode as the vault impairment call.
     UndecodableInput,
     /// The decoded input does not match the frozen intent.
@@ -173,7 +177,8 @@ impl ConfirmedFindingImpairmentReconciliation {
 /// slash that never paid the harmed buyers and would release the liability on
 /// a false terminal. Every insufficient variant therefore quarantines: a
 /// parked liability keeps purchases blocked and is recoverable, whereas an
-/// assumed slash is not.
+/// assumed slash is not. Even an exact match stays quarantined without
+/// independently authenticated allocation evidence.
 #[must_use]
 pub fn reconcile_finding_impairment(
     intent: &FindingImpairmentIntent,
@@ -274,6 +279,10 @@ fn match_stored_transaction(
         }
     }
 
+    // A matching legacy call proves none of the independently authenticated
+    // bond allocation, operator and hold evidence required for confirmation.
+    require_authenticated_allocation_hold(intent.bond_snapshot_body_ref)
+        .map_err(|_| FindingImpairmentQuarantine::AllocationHoldUnavailable)?;
     let evidence = canonical_json_bytes(&(intent, stored))
         .map_err(|_| FindingImpairmentQuarantine::EvidenceProvenanceUnavailable)?;
     let mut preimage = Vec::with_capacity(IMPAIRMENT_RECONCILIATION_DOMAIN.len() + evidence.len());

@@ -103,8 +103,8 @@ impl ThresholdApprovalRequirement {
             ));
         }
         eligible_approvers.sort_by(|left, right| {
-            (&left.identifier, left.public_key.to_hex())
-                .cmp(&(&right.identifier, right.public_key.to_hex()))
+            (&left.identifier, left.public_key.id())
+                .cmp(&(&right.identifier, right.public_key.id()))
         });
         if eligible_approvers.iter().any(|approver| {
             approver.identifier.is_empty()
@@ -128,7 +128,7 @@ impl ThresholdApprovalRequirement {
         }
         let mut key_fingerprints = eligible_approvers
             .iter()
-            .map(|approver| approver.public_key.to_hex())
+            .map(|approver| approver.public_key.id())
             .collect::<Vec<_>>();
         key_fingerprints.sort();
         if key_fingerprints
@@ -191,6 +191,58 @@ impl ThresholdApprovalRequirement {
     #[must_use]
     pub const fn proposal_timeout_seconds(&self) -> u64 {
         self.timeout_seconds
+    }
+}
+
+/// Why a threshold approval set was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThresholdApprovalRefusal {
+    /// The requirement's content does not form a valid requirement.
+    RequirementInvalid,
+    /// The digest computed from the requirement's approvers, its threshold or
+    /// its policy hash differs from the signed proposal.
+    RequirementMismatch,
+    /// The token is not bound to this proposal, its request, intent or subject.
+    ProposalMismatch,
+    /// The token records a decision other than approval.
+    NotApproved,
+    /// The token id is empty or not canonical text.
+    InvalidTokenId,
+    /// The token's validity falls outside the proposal window.
+    OutsideProposalWindow,
+    /// The approver key is not in the requirement's approver set.
+    IneligibleApprover,
+    /// The token's signature does not verify under the eligible key.
+    SignatureInvalid,
+    /// The set holds no approvals.
+    EmptySet,
+    /// The set holds more approvals than the protocol allows.
+    TooManyApprovals,
+    /// Two approvals carry the same approver key.
+    DuplicateApprover,
+    /// Two approvals carry the same token id.
+    DuplicateTokenId,
+    /// Fewer distinct approvers than the threshold.
+    BelowThreshold,
+}
+
+impl core::fmt::Display for ThresholdApprovalRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::RequirementInvalid => "approval requirement is not valid",
+            Self::RequirementMismatch => "approval requirement does not match the proposal",
+            Self::ProposalMismatch => "approval is not bound to the proposal",
+            Self::NotApproved => "approval token does not approve",
+            Self::InvalidTokenId => "approval token id is not canonical",
+            Self::OutsideProposalWindow => "approval token is outside the proposal window",
+            Self::IneligibleApprover => "approver is not in the eligible set",
+            Self::SignatureInvalid => "approval token signature does not verify",
+            Self::EmptySet => "approval set is empty",
+            Self::TooManyApprovals => "approval set exceeds the protocol ceiling",
+            Self::DuplicateApprover => "approval set repeats an approver key",
+            Self::DuplicateTokenId => "approval set repeats a token id",
+            Self::BelowThreshold => "approval set does not reach the threshold",
+        })
     }
 }
 

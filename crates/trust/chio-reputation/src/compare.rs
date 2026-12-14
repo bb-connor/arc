@@ -254,31 +254,21 @@ pub fn build_imported_reputation_signal(
     let scorecard = compute_local_scorecard(subject_key, now, corpus, config);
     let issuer_identity = ImportedIssuerIdentity {
         issuer: provenance.issuer.trim().to_string(),
-        signer_public_key: provenance.signer_public_key.trim().to_string(),
+        signer: provenance.signer,
     };
     let trust_mode = ImportedTrustMode::BilateralEvidenceShare;
     let mut accepted = true;
     let mut reasons = Vec::new();
 
-    if !validate_imported_identity_field("share id", &provenance.share_id, true, &mut reasons) {
+    if !validate_imported_identity_field("share id", &provenance.share_id, &mut reasons) {
         accepted = false;
     }
-    if !validate_imported_identity_field("issuer identity", &provenance.issuer, true, &mut reasons)
-    {
+    if !validate_imported_identity_field("issuer identity", &provenance.issuer, &mut reasons) {
         accepted = false;
     }
     if !validate_imported_identity_field(
         "partner boundary identity",
         &provenance.partner,
-        true,
-        &mut reasons,
-    ) {
-        accepted = false;
-    }
-    if !validate_imported_identity_field(
-        "signer identity",
-        &provenance.signer_public_key,
-        policy.require_signer_identity,
         &mut reasons,
     ) {
         accepted = false;
@@ -287,28 +277,18 @@ pub fn build_imported_reputation_signal(
         accepted = false;
         reasons.push("imported evidence share did not require proofs".to_string());
     }
-    if !policy.allowed_issuers.is_empty()
-        && !policy
-            .allowed_issuers
-            .iter()
-            .any(|issuer| issuer == &issuer_identity.issuer)
-    {
+    if !policy.allowed_issuers.contains(&issuer_identity.issuer) {
         accepted = false;
         reasons.push(format!(
             "issuer `{}` falls outside the imported-trust allowlist",
             issuer_identity.issuer
         ));
     }
-    if !policy.allowed_signer_public_keys.is_empty()
-        && !policy
-            .allowed_signer_public_keys
-            .iter()
-            .any(|signer| signer == &issuer_identity.signer_public_key)
-    {
+    if !policy.allowed_signers.contains(&issuer_identity.signer) {
         accepted = false;
         reasons.push(format!(
             "signer `{}` falls outside the imported-trust signer allowlist",
-            issuer_identity.signer_public_key
+            issuer_identity.signer
         ));
     }
     if let Some(max_age_days) = policy.max_signal_age_days {
@@ -353,18 +333,10 @@ pub fn build_imported_reputation_signal(
     }
 }
 
-fn validate_imported_identity_field(
-    label: &str,
-    value: &str,
-    required: bool,
-    reasons: &mut Vec<String>,
-) -> bool {
+fn validate_imported_identity_field(label: &str, value: &str, reasons: &mut Vec<String>) -> bool {
     if value.trim().is_empty() {
-        if required {
-            reasons.push(format!("imported evidence share is missing {label}"));
-            return false;
-        }
-        return true;
+        reasons.push(format!("imported evidence share is missing {label}"));
+        return false;
     }
     if value.trim() != value {
         reasons.push(format!(
@@ -391,13 +363,196 @@ fn imported_trust_mode_label(mode: ImportedTrustMode) -> &'static str {
 #[cfg(test)]
 mod imported_trust_tests {
     use super::*;
+    use serde_json::json;
+
+    fn sample_policy() -> ImportedTrustPolicy {
+        ImportedTrustPolicy::new(
+            AllowedIssuers::new(["operator-alpha"]).unwrap_or_else(|e| panic!("{e}")),
+            AllowedSigners::new([KeyId::from_bytes([1; 32])]).unwrap_or_else(|e| panic!("{e}")),
+        )
+    }
+
+    #[test]
+    fn imported_signal_with_an_empty_issuer_allow_list_is_refused() {
+        assert_eq!(
+            AllowedIssuers::new(Vec::<String>::new()),
+            Err(ImportedAllowListError::EmptyIssuers)
+        );
+        assert!(serde_json::from_str::<AllowedIssuers>("[]").is_err());
+        assert!(AllowedIssuers::new([" operator-alpha"]).is_err());
+    }
+
+    #[test]
+    fn imported_signal_with_an_empty_signer_allow_list_is_refused() {
+        assert_eq!(
+            AllowedSigners::new([]),
+            Err(ImportedAllowListError::EmptySigners)
+        );
+        assert!(serde_json::from_str::<AllowedSigners>("[]").is_err());
+    }
+
+    #[test]
+    fn imported_policy_requires_both_lists() -> Result<(), Box<dyn std::error::Error>> {
+        let signer = sample_provenance().signer;
+        assert!(AllowedIssuers::new(["operator-alpha", "operator-alpha"]).is_err());
+        assert!(AllowedSigners::new([signer, signer]).is_err());
+
+        let valid = serde_json::to_value(sample_policy())?;
+        assert_eq!(
+            serde_json::from_value::<ImportedTrustPolicy>(valid.clone())?,
+            sample_policy()
+        );
+        for field in ["allowedIssuers", "allowedSigners"] {
+            let mut missing = valid.clone();
+            let list = missing
+                .as_object_mut()
+                .ok_or("expected policy object")?
+                .remove(field)
+                .ok_or("expected allow list")?;
+            assert!(
+                serde_json::from_value::<ImportedTrustPolicy>(missing.clone()).is_err(),
+                "missing {field}"
+            );
+            if field == "allowedSigners" {
+                missing["allowedSignerPublicKeys"] = list;
+                assert!(serde_json::from_value::<ImportedTrustPolicy>(missing).is_err());
+            }
+        }
+        for (field, value) in [
+            ("allowedIssuers", json!([])),
+            ("allowedIssuers", json!(null)),
+            (
+                "allowedIssuers",
+                json!(["operator-alpha", "operator-alpha"]),
+            ),
+            ("allowedIssuers", json!(["operator-alpha", ""])),
+            (
+                "allowedIssuers",
+                json!(["operator-alpha", " operator-beta"]),
+            ),
+            (
+                "allowedIssuers",
+                json!(["operator-alpha", "operator\nbeta"]),
+            ),
+            ("allowedSigners", json!([])),
+            ("allowedSigners", json!(null)),
+            ("allowedSigners", json!([signer, signer])),
+            ("allowedSigners", json!([signer, "A".repeat(64)])),
+            ("allowedSigners", json!([signer, "legacy:issuer-alpha"])),
+            ("allowedSignerPublicKeys", json!(["legacy:issuer-alpha"])),
+            ("requireSignerIdentity", json!(false)),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = value;
+            assert!(
+                serde_json::from_value::<ImportedTrustPolicy>(invalid.clone()).is_err(),
+                "{invalid}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn imported_signer_id_must_be_canonical() -> Result<(), Box<dyn std::error::Error>> {
+        let provenance = sample_provenance();
+        let valid = serde_json::to_value(&provenance)?;
+        assert_eq!(
+            serde_json::from_value::<ImportedReputationProvenance>(valid.clone())?,
+            provenance
+        );
+        let mut missing = valid.clone();
+        let signer = missing
+            .as_object_mut()
+            .ok_or("expected provenance object")?
+            .remove("signer")
+            .ok_or("expected signer")?;
+        assert!(serde_json::from_value::<ImportedReputationProvenance>(missing.clone()).is_err());
+        missing["signerPublicKey"] = signer;
+        assert!(serde_json::from_value::<ImportedReputationProvenance>(missing).is_err());
+        for (field, value) in [
+            ("signer", format!(" {}", provenance.signer)),
+            ("signer", "legacy:issuer-alpha".to_owned()),
+            ("signerPublicKey", "legacy:issuer-alpha".to_owned()),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = json!(value);
+            assert!(serde_json::from_value::<ImportedReputationProvenance>(invalid).is_err());
+        }
+        Ok(())
+    }
+
+    fn scored_signal(
+        provenance: ImportedReputationProvenance,
+        policy: &ImportedTrustPolicy,
+    ) -> ImportedReputationSignal {
+        // A known local score makes a mistakenly released score observable.
+        let corpus = LocalReputationCorpus {
+            incident_reports: Some(Vec::new()),
+            ..LocalReputationCorpus::default()
+        };
+        build_imported_reputation_signal(
+            "subject-1",
+            provenance,
+            &corpus,
+            300,
+            &ReputationConfig::default(),
+            policy,
+        )
+    }
+
+    #[test]
+    fn imported_signal_only_attenuates_an_admitted_score() -> Result<(), serde_json::Error> {
+        let policy: ImportedTrustPolicy = serde_json::from_value(json!({
+            "attenuationFactor": 0.25,
+            "requireProofs": true,
+            "allowedIssuers": ["another-issuer", "operator-alpha"],
+            "allowedSigners": [KeyId::from_bytes([0x42; 32]), sample_provenance().signer],
+        }))?;
+        let signal = scored_signal(sample_provenance(), &policy);
+        assert!(signal.accepted);
+        assert!(signal.reasons.is_empty());
+        assert_eq!(signal.policy, policy);
+        assert_eq!(signal.scorecard.composite_score, MetricValue::Known(1.0));
+        assert_eq!(signal.attenuated_composite_score, Some(0.25));
+
+        let mut unproved = sample_provenance();
+        unproved.require_proofs = false;
+        let refused = scored_signal(unproved.clone(), &policy);
+        assert!(!refused.accepted);
+        assert_eq!(
+            refused.reasons,
+            ["imported evidence share did not require proofs"]
+        );
+        assert_eq!(refused.attenuated_composite_score, None);
+        let optional = ImportedTrustPolicy {
+            require_proofs: false,
+            ..sample_policy()
+        };
+        let accepted = scored_signal(unproved, &optional);
+        assert!(accepted.accepted);
+        assert_eq!(accepted.attenuated_composite_score, Some(0.5));
+        Ok(())
+    }
+
+    #[test]
+    fn imported_signal_issuer_outside_the_allow_list_is_refused() {
+        let mut provenance = sample_provenance();
+        provenance.issuer = "operator-gamma".into();
+        let signal = scored_signal(provenance, &sample_policy());
+        assert!(!signal.accepted);
+        assert_eq!(
+            signal.reasons,
+            ["issuer `operator-gamma` falls outside the imported-trust allowlist"]
+        );
+        assert_eq!(signal.attenuated_composite_score, None);
+    }
 
     fn sample_provenance() -> ImportedReputationProvenance {
         ImportedReputationProvenance {
             share_id: "share-1".to_string(),
             issuer: "operator-alpha".to_string(),
             partner: "operator-beta".to_string(),
-            signer_public_key: "ed25519:issuer-alpha".to_string(),
+            signer: KeyId::from_bytes([1; 32]),
             imported_at: 200,
             exported_at: 100,
             require_proofs: true,
@@ -414,39 +569,35 @@ mod imported_trust_tests {
             &LocalReputationCorpus::default(),
             300,
             &ReputationConfig::default(),
-            &ImportedTrustPolicy::default(),
+            &sample_policy(),
         );
 
         assert!(signal.accepted);
+        assert!(signal.reasons.is_empty());
+        assert_eq!(signal.attenuated_composite_score, None);
         assert_eq!(signal.issuer_identity.issuer, "operator-alpha");
-        assert_eq!(
-            signal.issuer_identity.signer_public_key,
-            "ed25519:issuer-alpha"
-        );
+        assert_eq!(signal.issuer_identity.signer, KeyId::from_bytes([1; 32]));
         assert_eq!(signal.trust_mode, ImportedTrustMode::BilateralEvidenceShare);
     }
 
     #[test]
-    fn imported_signal_rejects_disallowed_signer_identity() {
+    fn imported_signal_signer_outside_the_allow_list_is_refused() {
         let policy = ImportedTrustPolicy {
-            allowed_signer_public_keys: vec!["ed25519:other-signer".to_string()],
-            ..ImportedTrustPolicy::default()
+            allowed_signers: AllowedSigners::new([KeyId::from_bytes([2; 32])])
+                .unwrap_or_else(|e| panic!("{e}")),
+            ..sample_policy()
         };
 
-        let signal = build_imported_reputation_signal(
-            "subject-1",
-            sample_provenance(),
-            &LocalReputationCorpus::default(),
-            300,
-            &ReputationConfig::default(),
-            &policy,
-        );
-
+        let signal = scored_signal(sample_provenance(), &policy);
         assert!(!signal.accepted);
-        assert!(signal
-            .reasons
-            .iter()
-            .any(|reason| reason.contains("signer")));
+        assert_eq!(
+            signal.reasons,
+            [format!(
+                "signer `{}` falls outside the imported-trust signer allowlist",
+                sample_provenance().signer
+            )]
+        );
+        assert_eq!(signal.attenuated_composite_score, None);
     }
 
     #[test]
@@ -455,7 +606,6 @@ mod imported_trust_tests {
         provenance.share_id = " ".to_string();
         provenance.issuer = " operator-alpha".to_string();
         provenance.partner = "operator-beta ".to_string();
-        provenance.signer_public_key = " ed25519:issuer-alpha".to_string();
 
         let signal = build_imported_reputation_signal(
             "subject-1",
@@ -463,7 +613,7 @@ mod imported_trust_tests {
             &LocalReputationCorpus::default(),
             300,
             &ReputationConfig::default(),
-            &ImportedTrustPolicy::default(),
+            &sample_policy(),
         );
 
         assert!(!signal.accepted);
@@ -479,17 +629,13 @@ mod imported_trust_tests {
             .reasons
             .iter()
             .any(|reason| reason.contains("partner boundary identity")));
-        assert!(signal
-            .reasons
-            .iter()
-            .any(|reason| reason.contains("signer identity")));
     }
 
     #[test]
     fn imported_signal_rejects_network_cleared_requirement_for_bilateral_share() {
         let policy = ImportedTrustPolicy {
             required_trust_mode: ImportedTrustMode::NetworkCleared,
-            ..ImportedTrustPolicy::default()
+            ..sample_policy()
         };
 
         let signal = build_imported_reputation_signal(
@@ -519,7 +665,7 @@ mod imported_trust_tests {
             &LocalReputationCorpus::default(),
             300,
             &ReputationConfig::default(),
-            &ImportedTrustPolicy::default(),
+            &sample_policy(),
         );
 
         assert!(!signal.accepted);

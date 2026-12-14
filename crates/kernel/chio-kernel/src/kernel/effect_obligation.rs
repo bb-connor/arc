@@ -1,12 +1,16 @@
 //! One affine owner from the effect boundary through terminal commitment,
 //! buffered evidence, or the original durable saga's custody.
 
+use super::evaluation::DispatchMode;
 use super::publication_sync::PublicationGuard;
 use super::*;
 use crate::kernel::admission_coordinator::{DurableToolReturn, DurableToolReturnContext};
 use crate::kernel::credential_reservation::DispatchCredentialReservation;
 use crate::kernel::responses::{PrepareToolOutputCostContext, PreparedResponse};
 
+pub(super) mod cancellation;
+#[cfg(test)]
+mod dispatch_gate_tests;
 pub(super) mod evidence;
 mod post_effect;
 mod preparation;
@@ -15,25 +19,48 @@ pub(super) mod recovery;
 pub(super) mod runtime;
 
 use evidence::EvidenceSlot;
-use preparation::{fault_response, DischargeBinding};
-pub(in crate::kernel) use preparation::{PostEffectPreparation, PreparedPostEffect};
+pub(in crate::kernel) use preparation::{
+    DischargeBinding, PostEffectPreparation, PreparedPostEffect,
+};
 use publication::{ReceiptAppendFailure, ReceiptCommit};
 use recovery::{
     PendingChildReceipt, PendingPostEffectEvidence, PendingPostEffectRecord, PreparedFaultReceipt,
-    UnknownChildAppend,
+    RecoveryBinding, UnknownChildAppend,
 };
 
 pub(in crate::kernel) type ObservedToolReturn =
     Result<((ToolServerOutput, Option<ToolInvocationCost>), Duration), KernelError>;
 
+/// Check after dispatch revalidation, while reservations can still be reversed.
+/// Neither evaluator can produce a native Allow permit. Waiting for the
+/// post-effect owner to refuse signing would already have spent the invocation.
+/// Durable returns have their own receipt path. Caller preparation does not
+/// dispatch a local tool.
+pub(in crate::kernel) fn require_dispatch_receipt_path(
+    mode: &DispatchMode,
+    admission: Option<&DurableToolAdmission>,
+) -> Result<(), KernelError> {
+    match (mode, admission) {
+        (DispatchMode::Kernel, None) => Err(KernelError::ReceiptSigningFailed(
+            "ordinary native receipt admission unavailable".into(),
+        )),
+        (DispatchMode::Kernel, Some(_))
+        | (DispatchMode::ReserveForCaller | DispatchMode::CallerStart, _) => Ok(()),
+    }
+}
+
 pub(in crate::kernel) struct PostEffectInputs<'a> {
+    // Borrow the original selection and final dispatch verification through delivery.
+    pub snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    pub tenant: crate::kernel::receipt_identity::ReceiptTenant<'a>,
+    pub verified: &'a chio_kernel_core::VerifiedCapability,
     pub request: &'a ToolCallRequest,
     pub matched_grant_index: usize,
     pub budget: PreExecutionBudgetMutation,
     pub payment: Option<PaymentAuthorization>,
     pub metadata: Option<serde_json::Value>,
     pub evidence: crate::kernel::PreInvocationGuardOutput,
-    pub payee: Option<VerifiedGovernedPayeeBinding>,
+    pub validated_governed_admission: Option<ValidatedGovernedAdmission>,
     pub admission: Option<DurableToolAdmission>,
     pub return_context: Option<DurableToolReturnContext>,
     pub credentials: DispatchCredentialReservation<'a>,
@@ -43,6 +70,27 @@ pub(in crate::kernel) struct PostEffectInputs<'a> {
     pub security_context: Option<&'a SecurityInvocationContext>,
     pub parent_context: Option<&'a OperationContext>,
     pub prepared: PreparedPostEffect,
+}
+
+/// Dispatch never started. The input values failed their original binding,
+/// so none of them may address a release, reversal, refund or signed denial.
+pub(in crate::kernel) struct EntryRefusal<'a> {
+    inputs: PostEffectInputs<'a>,
+    error: KernelError,
+}
+
+impl EntryRefusal<'_> {
+    pub(in crate::kernel) fn into_error(self) -> KernelError {
+        // Each evaluator has already retained the owned replay credentials.
+        // Leave economic resources for reconciliation against original evidence.
+        // A committed operation must resume through its own durable saga.
+        if let Some(admission) = self.inputs.admission.as_ref() {
+            return KernelError::DurableOutcomePending {
+                operation_id: admission.operation_id().to_owned(),
+            };
+        }
+        self.error
+    }
 }
 
 struct ObligationParts<'a> {
@@ -207,6 +255,8 @@ struct ReceiptDelivery<'a> {
 }
 
 struct DurableDelivery<'a> {
+    snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    verified: &'a chio_kernel_core::VerifiedCapability,
     request: &'a ToolCallRequest,
     admission: DurableToolAdmission,
     returned: DurableToolReturn,
@@ -233,7 +283,7 @@ impl PostEffectError {
 #[derive(Clone)]
 struct UnknownAppend {
     id: String,
-    sha256: String,
+    body_ref: chio_core::Hash,
     key: chio_core::PublicKey,
 }
 
@@ -247,11 +297,14 @@ impl<'a> PostEffectObligation<'a> {
     pub(in crate::kernel) fn enter(
         kernel: &'a ChioKernel,
         mut inputs: PostEffectInputs<'a>,
-    ) -> Self {
+    ) -> Result<Self, Box<EntryRefusal<'a>>> {
+        if let Err(error) = inputs.arm_cancellation(kernel) {
+            return Err(Box::new(EntryRefusal { inputs, error }));
+        }
         if let Some(outcome) = inputs.security_outcome.as_mut() {
             outcome.mark_dispatch_started();
         }
-        Self {
+        Ok(Self {
             kernel,
             binding: inputs.prepared.binding.clone(),
             parts: Some(Box::new(ObligationParts {
@@ -260,7 +313,7 @@ impl<'a> PostEffectObligation<'a> {
                 unknown_child: None,
             })),
             submitted: None,
-        }
+        })
     }
 
     pub(in crate::kernel) fn admission(&self) -> Option<&DurableToolAdmission> {
@@ -292,6 +345,19 @@ impl<'a> PostEffectObligation<'a> {
         }
     }
 
+    // Exercise the production append, including its unknown-result handoff,
+    // without turning a test verdict into a native issuance capability.
+    #[cfg(test)]
+    pub(in crate::kernel) fn commit_terminal_for_test(
+        self,
+        prepared: PreparedResponse,
+    ) -> Discharged<'a> {
+        match self.commit_terminal_receipt(prepared, false, None) {
+            Ok(done) => done,
+            Err(failed) => failed.obligation.fail(failed.error, failed.original),
+        }
+    }
+
     fn commit_terminal_receipt(
         mut self,
         prepared: PreparedResponse,
@@ -311,31 +377,22 @@ impl<'a> PostEffectObligation<'a> {
             }));
         };
         let capability = &parts.inputs.request.capability;
-        let binding = &self.binding;
-        if let Err(error) = binding.validate_receipt(receipt) {
-            return Err(Box::new(Undischarged {
-                obligation: self,
-                error: PostEffectError::at("receipt_binding", error),
-                original: None,
-            }));
-        }
-        let canonical = match chio_core::canonical::canonical_json_bytes(receipt) {
-            Ok(canonical) => canonical,
+        let original = match self.binding.validate_receipt(receipt).and_then(|()| {
+            let original = parts.inputs.original_binding()?;
+            Ok(UnknownAppend {
+                id: receipt.id.clone(),
+                body_ref: original.verify_receipt(receipt)?,
+                key: original.key().clone(),
+            })
+        }) {
+            Ok(submission) => submission,
             Err(error) => {
                 return Err(Box::new(Undischarged {
                     obligation: self,
-                    error: PostEffectError::at(
-                        "receipt_content",
-                        KernelError::ReceiptSigningFailed(error.to_string()),
-                    ),
+                    error: PostEffectError::at("receipt_binding", error),
                     original: None,
-                }))
+                }));
             }
-        };
-        let original = UnknownAppend {
-            id: receipt.id.clone(),
-            sha256: chio_core::crypto::sha256_hex(&canonical),
-            key: receipt.kernel_key.clone(),
         };
         let transition = match kernel.lock_receipt_publication(false) {
             Ok(transition) => transition,
@@ -429,7 +486,7 @@ impl<'a> PostEffectObligation<'a> {
             self.submitted.clone_from(&original);
         }
         if self.binding.operation_id.is_some() {
-            let Some(mut parts) = self.parts.take() else {
+            let Some(parts) = self.parts.take() else {
                 return self.ownership_failure("durable_fault_handoff");
             };
             let binding = parts.inputs.prepared.binding.clone();
@@ -460,7 +517,9 @@ impl<'a> PostEffectObligation<'a> {
                             parts.inputs.payment.as_ref(),
                             parts.inputs.metadata.clone(),
                         ),
-                        verified_payee_binding: parts.inputs.payee.as_ref(),
+                        original_signing: (parts.inputs.snapshot, parts.inputs.verified),
+                        original_request: parts.inputs.request,
+                        governed_admission: parts.inputs.validated_governed_admission.as_ref(),
                     },
                 ) {
                     Ok(response) => terminal_response = Some(response),
@@ -477,7 +536,7 @@ impl<'a> PostEffectObligation<'a> {
                     }
                 }
             }
-            buffer_durable_children(self.kernel, &mut parts);
+            parts.buffer_durable_children(self.kernel);
             tracing::warn!(request_id = %binding.request_id, step, code = %code,
                 audit_fault = "durable_post_effect_reconciliation", "durable saga retains terminal ownership");
             return Discharged {
@@ -499,8 +558,6 @@ impl<'a> PostEffectObligation<'a> {
         let Some(fault) = parts.inputs.prepared.fault.as_mut() else {
             return self.ownership_failure("reserved_fault_template");
         };
-        let deferred_error =
-            step == "credential_commit" || matches!(&source, KernelError::Clock(_));
         if step == "credential_commit" {
             fault.body.decision = Some(Decision::Cancelled {
                 reason: "dispatch credential commit failed after tool execution".into(),
@@ -522,59 +579,24 @@ impl<'a> PostEffectObligation<'a> {
                     "original_receipt_id": original.as_ref().map(|identity| identity.id.as_str()) } }
             })),
         );
+        let mut observed_at = None;
         if original.is_none() && parts.children.is_empty() {
-            let signed = self
-                .kernel
-                .read_authority_time()
-                .map_err(KernelError::from)
-                .and_then(|now| {
-                    fault.body.timestamp = now.as_secs();
-                    fault.observe_fault_timestamp(now.get());
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        if !self
-                            .kernel
-                            .signing_authority
-                            .floor
-                            .allowed_signing_algorithms()
-                            .contains(&self.kernel.receipt_signing_public_key()?.algorithm())
-                        {
-                            return Err(KernelError::ReceiptSigningFailed(
-                                "fault signer does not satisfy the boot floor".into(),
-                            ));
-                        }
-                        chio_kernel_core::sign_receipt_with_handle(
-                        fault.body.clone(),
-                        self.kernel.signing_authority.backend.as_ref(),
-                        chio_core::receipt::signing::ReceiptSigningHandle::from_content_preimage(
-                            fault.canonical_content.clone(),
-                        ),
-                    )
-                    .map_err(|_| {
-                        KernelError::ReceiptSigningFailed("post-effect fault signing failed".into())
-                    })
-                    }))
-                    .map_err(|_| {
-                        KernelError::ReceiptSigningFailed(
-                            "post-effect fault signer panicked".into(),
-                        )
-                    })?
-                });
-            if let Ok(receipt) = signed {
-                let prepared = fault_response(receipt, &parts.inputs.request.request_id);
-                match self.commit_terminal_receipt(
-                    prepared,
-                    false,
-                    deferred_error.then_some(source),
-                ) {
-                    Ok(discharged) => return discharged,
-                    Err(failed) => {
-                        return failed
-                            .obligation
-                            .buffer(failed.original, *failed.error.source)
-                    }
-                }
+            if let Ok(now) = self.kernel.read_authority_time() {
+                fault.body.timestamp = now.as_secs();
+                fault.observe_fault_timestamp(now.get());
+                observed_at = Some(now.get());
             }
         }
+        if let Some(armed) = parts.inputs.prepared.original.cancellation.as_mut() {
+            armed.observe_failure(
+                step,
+                &code,
+                original.as_ref().map(|prior| prior.id.as_str()),
+                observed_at,
+            );
+        }
+        // Resolve any uncertain append under the existing reservation before
+        // attempting a cancellation. Drop itself never invokes the signer.
         self.buffer(original, source)
     }
 
@@ -593,20 +615,13 @@ impl<'a> PostEffectObligation<'a> {
         let evidence = match original {
             Some(original) => PendingPostEffectEvidence::Unknown {
                 receipt_id: original.id,
-                receipt_sha256: original.sha256,
+                body_ref: original.body_ref,
                 kernel_key: original.key,
                 fault,
             },
             None => PendingPostEffectEvidence::Unsigned { fault },
         };
-        self.kernel.buffer_post_effect_evidence(
-            slot,
-            PendingPostEffectRecord {
-                evidence,
-                child_receipts: parts.children,
-                unknown_child: parts.unknown_child,
-            },
-        );
+        parts.buffer_pending(self.kernel, slot, evidence);
         Discharged {
             kernel: self.kernel,
             delivery: Some(Delivery::Buffered(Box::new(source))),
@@ -627,22 +642,34 @@ fn take_reserved_fault(
     }
 }
 
-fn buffer_durable_children(kernel: &ChioKernel, parts: &mut ObligationParts<'_>) {
-    if !parts.children.is_empty() {
-        if let Some(slot) = parts.inputs.prepared.slot.take() {
-            kernel.buffer_post_effect_evidence(
-                slot,
-                PendingPostEffectRecord {
-                    evidence: PendingPostEffectEvidence::ChildrenOnly,
-                    child_receipts: std::mem::take(&mut parts.children),
-                    unknown_child: parts.unknown_child.take(),
-                },
-            );
-        } else {
-            tracing::warn!(request_id = %parts.inputs.request.request_id,
-                child_receipts = parts.children.len(),
-                audit_fault = "post_effect_child_evidence_slot_missing",
-                "retained child evidence has no reserved recovery capacity");
+impl ObligationParts<'_> {
+    fn buffer_pending(
+        self: Box<Self>,
+        kernel: &ChioKernel,
+        slot: EvidenceSlot,
+        evidence: PendingPostEffectEvidence,
+    ) {
+        kernel.buffer_post_effect_evidence(
+            slot,
+            PendingPostEffectRecord {
+                original: self.inputs.prepared.original,
+                evidence,
+                child_receipts: self.children,
+                unknown_child: self.unknown_child,
+            },
+        );
+    }
+
+    fn buffer_durable_children(mut self: Box<Self>, kernel: &ChioKernel) {
+        if !self.children.is_empty() {
+            if let Some(slot) = self.inputs.prepared.slot.take() {
+                self.buffer_pending(kernel, slot, PendingPostEffectEvidence::ChildrenOnly);
+            } else {
+                tracing::warn!(request_id = %self.inputs.request.request_id,
+                    child_receipts = self.children.len(),
+                    audit_fault = "post_effect_child_evidence_slot_missing",
+                    "retained child evidence has no reserved recovery capacity");
+            }
         }
     }
 }
@@ -653,31 +680,25 @@ impl Drop for PostEffectObligation<'_> {
             return;
         };
         // Transfer reserved capacity before invoking any infrastructure or host
-        // callback. The supervised owner attempts the prebuilt fault receipt.
+        // callback. The supervised owner retains the original evidence.
         let guarded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if self.binding.operation_id.is_some() {
-                buffer_durable_children(self.kernel, &mut parts);
-                tracing::warn!(request_id = %parts.inputs.request.request_id,
+                let request = parts.inputs.request;
+                parts.buffer_durable_children(self.kernel);
+                tracing::warn!(request_id = %request.request_id,
                     audit_fault = "durable_post_effect_reconciliation_pending",
                     "dropped evaluation retains its original durable saga and reservations");
             } else if let Some((slot, fault)) = take_reserved_fault(&mut parts) {
                 let evidence = match self.submitted.take() {
                     Some(original) => PendingPostEffectEvidence::Unknown {
                         receipt_id: original.id,
-                        receipt_sha256: original.sha256,
+                        body_ref: original.body_ref,
                         kernel_key: original.key,
                         fault,
                     },
                     None => PendingPostEffectEvidence::Unsigned { fault },
                 };
-                self.kernel.buffer_post_effect_evidence(
-                    slot,
-                    PendingPostEffectRecord {
-                        evidence,
-                        child_receipts: std::mem::take(&mut parts.children),
-                        unknown_child: parts.unknown_child.take(),
-                    },
-                );
+                parts.buffer_pending(self.kernel, slot, evidence);
             } else {
                 tracing::warn!(request_id = %parts.inputs.request.request_id,
                     fault_template_reserved = parts.inputs.prepared.fault.is_some(),
@@ -727,8 +748,11 @@ impl<'a> Discharged<'a> {
                         &transition,
                     );
                 drop(transition);
-                self.kernel
-                    .finish_record_chio_receipt(prepared.receipt(), committed)?;
+                self.kernel.finish_record_chio_receipt(
+                    parts.inputs.snapshot,
+                    prepared.receipt(),
+                    committed,
+                )?;
                 if matches!(
                     prepared.record_mode(),
                     crate::kernel::responses::ReceiptRecordMode::WithFederation
@@ -738,6 +762,9 @@ impl<'a> Discharged<'a> {
                         ReceiptDeliveryStep::Federation,
                         || {
                             self.kernel.apply_federation_cosign_for_admitted_request(
+                                super::construction::federation::FederationAuthority::request(
+                                    parts.inputs.snapshot,
+                                ),
                                 request,
                                 prepared.receipt(),
                             )
@@ -767,11 +794,17 @@ impl<'a> Discharged<'a> {
                         }
                     })?;
                 }
-                let response = prepared.finish_delivery(self.kernel, request)?;
+                let authority = crate::kernel::responses::ResponseAuthority::authenticated(
+                    parts.inputs.snapshot,
+                    parts.inputs.verified,
+                );
+                let response = prepared.finish_delivery(self.kernel, authority, request)?;
                 deferred_error.map_or(Ok(response), Err)
             }
             Delivery::Durable(delivery) => {
                 let DurableDelivery {
+                    snapshot,
+                    verified,
                     request,
                     mut admission,
                     returned,
@@ -781,6 +814,8 @@ impl<'a> Discharged<'a> {
                 let response = self
                     .kernel
                     .finalize_durable_tool_return_with_security_release(
+                        snapshot,
+                        verified,
                         &mut admission,
                         request,
                         &returned,

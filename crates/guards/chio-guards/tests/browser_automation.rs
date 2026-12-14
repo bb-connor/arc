@@ -13,35 +13,53 @@ use chio_core::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver, RoleSigner};
 use chio_guards::{BrowserAutomationConfig, BrowserAutomationGuard};
 use chio_kernel::{Guard, GuardContext, ToolCallRequest, Verdict};
+use std::sync::Arc;
 
-fn signed_cap(kp: &Keypair, scope: &ChioScope) -> CapabilityToken {
-    let body = CapabilityTokenBody {
+fn signed_cap(scope: &ChioScope) -> (CapabilityToken, String) {
+    let issuer = Keypair::generate();
+    let subject = Keypair::generate().public_key();
+    let cap_body = CapabilityTokenBody {
         id: "cap-browser-auto".to_string(),
-        issuer: kp.public_key(),
-        subject: kp.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.id(),
         scope: scope.clone(),
         issued_at: 0,
         expires_at: u64::MAX,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, kp).expect("sign cap")
+    let pins = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, issuer.public_key()),
+        (AuthorityRole::Subject, subject),
+    ])
+    .expect("distinct issuer and subject");
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
+    let cap = CapabilityToken::sign(cap_body, &signer).expect("sign cap");
+    let issuer_pin = pins
+        .resolve(AuthorityRole::Capability, &cap.issuer)
+        .expect("pinned capability issuer");
+    assert!(cap
+        .verify_signature(&issuer_pin)
+        .expect("verify capability"));
+    let subject = pins
+        .resolve(AuthorityRole::Subject, &cap.subject)
+        .expect("pinned capability subject");
+    (cap, subject.id().to_hex())
 }
 
 fn make_request(
     tool: &str,
     args: serde_json::Value,
 ) -> (ToolCallRequest, ChioScope, String, String) {
-    let kp = Keypair::generate();
     let scope = ChioScope::default();
-    let agent_id = kp.public_key().to_hex();
+    let (capability, agent_id) = signed_cap(&scope);
     let server_id = "srv-browser".to_string();
     let req = ToolCallRequest {
         request_id: "req-browser".to_string(),
-        capability: signed_cap(&kp, &scope),
+        capability,
         tool_name: tool.to_string(),
         server_id: server_id.clone(),
         agent_id: agent_id.clone(),

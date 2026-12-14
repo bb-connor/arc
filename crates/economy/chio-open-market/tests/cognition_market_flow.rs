@@ -5,10 +5,9 @@
 //! deterministic and budget-capped.
 //!
 //! The admission-gated and delivery-committed mint paths are covered by
-//! `tests/finding_admission.rs`; the reveal-time purchase-context verifier
-//! by `tests/purchase_verification.rs`; and publish through discovery,
-//! reservation, reveal, and settlement by the control-plane wedge purchase
-//! test in `chio-control-plane`.
+//! `tests/finding_admission.rs`. The purchase-context verifier is covered
+//! by `tests/purchase_verification.rs`. A generic bid and token grant no
+//! authority to reserve funds or settle the purchase.
 //!
 //! `docs/adr/ADR-0017-cognition-market-finding-artifacts.md` describes the
 //! artifact family these tests buy against.
@@ -23,7 +22,7 @@ use chio_open_market::{
         ASK_RESPONSE_SCHEMA, BID_REQUEST_SCHEMA,
     },
     capability::scope::MonetaryAmount,
-    crypto::Keypair,
+    crypto::{AuthorityRole, DisjointRoleKeys, KeySet, Keypair, PublicKey, RoleSigner, Signer},
     finding_bid_policy::{
         finding_bid_ceiling, BuyerFindingEstimate, FindingBidCeilingInput, FindingBidCeilingPolicy,
         BUYER_METERING_HISTORY_V1,
@@ -39,6 +38,7 @@ use chio_open_market::{
 };
 
 use chio_test_support::prelude::*;
+use std::sync::Arc;
 
 const FINDING_SERVER_ID: &str = "finding-server.seller.example";
 const FINDING_LISTING_ID: &str = "listing-finding-bid-path-0001";
@@ -80,8 +80,72 @@ fn finding_bid_basis(estimate_units: &str) -> FindingBidCeilingInput {
     }
 }
 
-fn sealed_negative_result() -> Finding {
-    let issuer = Keypair::from_seed(&[11_u8; 32]);
+fn signer(role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(Keypair::generate()))
+}
+
+fn key(signer: &RoleSigner) -> PublicKey {
+    signer.public_key().test_expect("test key")
+}
+
+struct Market {
+    producer: RoleSigner,
+    operator: RoleSigner,
+    buyer: RoleSigner,
+    issuer: RoleSigner,
+    keys: DisjointRoleKeys,
+    side_keys: KeySet,
+}
+
+impl Market {
+    fn new() -> Self {
+        let producer = signer(AuthorityRole::Subject);
+        let operator = signer(AuthorityRole::Subject);
+        let buyer = signer(AuthorityRole::Subject);
+        let issuer = signer(AuthorityRole::Capability);
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Subject, key(&producer)),
+            (AuthorityRole::Subject, key(&operator)),
+            (AuthorityRole::Subject, key(&buyer)),
+            (AuthorityRole::Capability, key(&issuer)),
+        ])
+        .test_expect("provision identities");
+        let side_keys = KeySet::from_untrusted_keys([key(&buyer), key(&operator), key(&issuer)])
+            .test_expect("key table");
+        Self {
+            producer,
+            operator,
+            buyer,
+            issuer,
+            keys,
+            side_keys,
+        }
+    }
+
+    fn finding(&self) -> Finding {
+        let finding = sealed_negative_result(&self.producer);
+        verify_finding(&finding, &key(&self.producer).id(), &self.keys)
+            .test_expect("verify the issued finding");
+        finding
+    }
+
+    fn context<'a>(&'a self, listing: &'a Listing, token_id: &str) -> BidMintContext<'a> {
+        BidMintContext {
+            listing,
+            issuer: &self.issuer,
+            issuer_id: key(&self.issuer).id(),
+            listing_signer: key(&self.operator).id(),
+            agent_subject: key(&self.buyer).id(),
+            side_keys: &self.side_keys,
+            token_id: token_id.to_owned(),
+            now: 120,
+            grant_constraints: Vec::new(),
+            dpop_required: None,
+        }
+    }
+}
+
+fn sealed_negative_result(issuer: &RoleSigner) -> Finding {
     let mut finding = Finding {
         schema: FINDING_SCHEMA_V1.to_string(),
         finding_id: String::new(),
@@ -107,38 +171,32 @@ fn sealed_negative_result() -> Finding {
         status_feed_ref: "finding-status-feed-01".to_string(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: issuer.public_key(),
-        issued_at: 1_784_880_000,
-        expires_at: 1_792_656_000,
+        issuer: key(issuer).id(),
+        issued_at: 100,
+        expires_at: 5_000,
         signature: String::new(),
     };
-    finding.finding_id = match compute_finding_id(&finding) {
-        Ok(finding_id) => finding_id,
-        Err(err) => panic!("finding id computation failed: {err}"),
-    };
-    match sign_finding(finding, &issuer) {
-        Ok(finding) => finding,
-        Err(err) => panic!("finding signing failed: {err}"),
-    }
+    finding.finding_id = compute_finding_id(&finding).test_expect("finding id");
+    sign_finding(finding, issuer).test_expect("producer signs finding")
 }
 
 /// Marketplace fixtures for the bid-path test, mirroring the construction
 /// in `tests/bidding.rs` with finding-flavored values. The listed subject
 /// is the seller's finding server under the existing `ToolServer` actor
 /// kind, so no listing-schema change is involved.
-fn finding_namespace(keypair: &Keypair) -> GenericNamespaceOwnership {
+fn finding_namespace(operator: &RoleSigner) -> GenericNamespaceOwnership {
     GenericNamespaceOwnership {
         namespace: "https://registry.seller.example".to_string(),
         owner_id: "seller-operator".to_string(),
         owner_name: Some("Seller Operator".to_string()),
         registry_url: "https://registry.seller.example".to_string(),
-        signer_public_key: keypair.public_key(),
+        signer: key(operator).id(),
         registered_at: 1,
         transferred_from_owner_id: None,
     }
 }
 
-fn signed_finding_listing(keypair: &Keypair, finding: &Finding) -> SignedGenericListing {
+fn signed_finding_listing(operator: &RoleSigner, finding: &Finding) -> SignedGenericListing {
     let body = GenericListingArtifact {
         schema: GENERIC_LISTING_ARTIFACT_SCHEMA.to_string(),
         listing_id: FINDING_LISTING_ID.to_string(),
@@ -146,7 +204,7 @@ fn signed_finding_listing(keypair: &Keypair, finding: &Finding) -> SignedGeneric
         published_at: 10,
         expires_at: Some(5_000),
         status: GenericListingStatus::Active,
-        namespace_ownership: finding_namespace(keypair),
+        namespace_ownership: finding_namespace(operator),
         subject: GenericListingSubject {
             actor_kind: GenericListingActorKind::ToolServer,
             actor_id: FINDING_SERVER_ID.to_string(),
@@ -165,10 +223,10 @@ fn signed_finding_listing(keypair: &Keypair, finding: &Finding) -> SignedGeneric
         },
         boundary: GenericListingBoundary::default(),
     };
-    SignedGenericListing::sign(body, keypair).test_expect("sign finding listing")
+    SignedGenericListing::sign(body, operator).test_expect("sign finding listing")
 }
 
-fn finding_listing_entry(operator: &Keypair, finding: &Finding, price_units: u64) -> Listing {
+fn finding_listing_entry(operator: &RoleSigner, finding: &Finding, price_units: u64) -> Listing {
     Listing {
         rank: 1,
         listing: signed_finding_listing(operator, finding),
@@ -239,8 +297,8 @@ fn finding_bid_request(finding: &Finding, max_price_units: u64) -> BidRequest {
 /// the bid itself needs zero new fields.
 #[test]
 fn finding_purchase_reuses_marketplace_bid_shape() {
-    let finding = sealed_negative_result();
-    assert!(verify_finding(&finding).is_ok());
+    let market = Market::new();
+    let finding = market.finding();
     assert!(finding_bid_request(&finding, 900).validate().is_ok());
 }
 
@@ -251,11 +309,10 @@ fn finding_purchase_reuses_marketplace_bid_shape() {
 /// marker are authored by the finding purchase mint instead.
 #[test]
 fn finding_purchase_clears_the_real_bid_path() {
-    let operator = Keypair::generate();
-    let agent = Keypair::generate();
-    let finding = sealed_negative_result();
-    let listing = finding_listing_entry(&operator, &finding, 900);
-    let request = SignedBidRequest::sign(finding_bid_request(&finding, 900), &agent)
+    let market = Market::new();
+    let finding = market.finding();
+    let listing = finding_listing_entry(&market.operator, &finding, 900);
+    let request = SignedBidRequest::sign(finding_bid_request(&finding, 900), &market.buyer)
         .test_expect("sign finding bid");
     let expected_scope = finding_scope(&finding);
     assert_eq!(listing.pricing.body.capability_scope, expected_scope);
@@ -264,23 +321,28 @@ fn finding_purchase_clears_the_real_bid_path() {
         expected_scope
     );
 
-    let ask = bid(
-        &request,
-        BidMintContext {
-            listing: &listing,
-            issuer_keypair: &operator,
-            agent_subject: agent.public_key(),
-            token_id: "finding-token-0001".to_string(),
-            now: 120,
-            grant_constraints: Vec::new(),
-            dpop_required: None,
-        },
-    )
-    .test_expect("finding bid clears the marketplace path");
-
-    assert_eq!(ask.body.schema, ASK_RESPONSE_SCHEMA);
-    assert_eq!(ask.body.quoted_price.units, 900);
-    let grant = &ask.body.token_offer.scope.grants[0];
+    let ask = bid(&request, market.context(&listing, "finding-token-0001"))
+        .test_expect("finding bid clears the marketplace path");
+    let statement = ask
+        .verify_as(&key(&market.issuer).id(), &market.side_keys)
+        .test_expect("verify Capability ask");
+    let offer = statement.body();
+    assert_eq!(offer.schema, ASK_RESPONSE_SCHEMA);
+    assert_eq!(offer.quoted_price.units, 900);
+    let buyer = request
+        .verify_as(&key(&market.buyer).id(), &market.side_keys)
+        .test_expect("buyer signature");
+    assert_eq!(offer.bid_digest, buyer.body_ref());
+    let token = &offer.token_offer;
+    assert_eq!(token.subject, *buyer.signer());
+    assert_eq!(token.issuer, key(&market.issuer).id());
+    assert_ne!(token.issuer, finding.issuer);
+    assert_ne!(token.issuer, listing.listing.signer);
+    assert!(token
+        .verify_signature_at(&key(&market.issuer), 120)
+        .test_expect("verify the token separately"));
+    assert_eq!(token.scope.grants.len(), 1);
+    let grant = token.scope.grants.first().test_expect("single grant");
     assert_eq!(grant.tool_name, "read_finding");
     assert_eq!(grant.max_invocations, Some(1));
     assert_eq!(
@@ -317,41 +379,27 @@ fn finding_bid_ceiling_at_ceiling_clears_and_above_ceiling_rejects_real_marketpl
         .test_expect("higher ceiling fits u64");
     assert!(higher_ceiling >= ceiling);
 
-    let operator = Keypair::generate();
-    let agent = Keypair::generate();
-    let finding = sealed_negative_result();
-    let affordable_listing = finding_listing_entry(&operator, &finding, ceiling);
-    let affordable_request = SignedBidRequest::sign(finding_bid_request(&finding, ceiling), &agent)
-        .test_expect("sign affordable finding bid");
-    assert!(bid(
+    let market = Market::new();
+    let finding = market.finding();
+    let affordable_listing = finding_listing_entry(&market.operator, &finding, ceiling);
+    let affordable_request =
+        SignedBidRequest::sign(finding_bid_request(&finding, ceiling), &market.buyer)
+            .test_expect("sign affordable finding bid");
+    let ask = bid(
         &affordable_request,
-        BidMintContext {
-            listing: &affordable_listing,
-            issuer_keypair: &operator,
-            agent_subject: agent.public_key(),
-            token_id: "finding-token-at-ceiling".to_string(),
-            now: 120,
-            grant_constraints: Vec::new(),
-            dpop_required: None,
-        },
+        market.context(&affordable_listing, "finding-token-at-ceiling"),
     )
-    .is_ok());
+    .test_expect("at-ceiling bid succeeds");
+    assert_eq!(ask.body.quoted_price.units, ceiling);
 
-    let overpriced_listing = finding_listing_entry(&operator, &finding, ceiling + 1);
-    let overpriced_request = SignedBidRequest::sign(finding_bid_request(&finding, ceiling), &agent)
-        .test_expect("sign over-ceiling finding bid");
+    let overpriced_listing = finding_listing_entry(&market.operator, &finding, ceiling + 1);
+    let overpriced_request =
+        SignedBidRequest::sign(finding_bid_request(&finding, ceiling), &market.buyer)
+            .test_expect("sign over-ceiling finding bid");
     assert!(matches!(
         bid(
             &overpriced_request,
-            BidMintContext {
-                listing: &overpriced_listing,
-                issuer_keypair: &operator,
-                agent_subject: agent.public_key(),
-                token_id: "finding-token-over-ceiling".to_string(),
-                now: 120,
-                grant_constraints: Vec::new(),
-                dpop_required: None,
-            },
+            market.context(&overpriced_listing, "finding-token-over-ceiling")
         ),
         Err(BiddingError::BidCeilingTooLow)
     ));
@@ -366,5 +414,41 @@ fn finding_bid_ceiling_at_ceiling_clears_and_above_ceiling_rejects_real_marketpl
     assert_eq!(
         finding_bid_ceiling(&higher_quote).test_expect("compute zero-policy ceiling"),
         "0"
+    );
+}
+
+#[test]
+fn finding_producer_and_listing_operator_are_distinct_subject_pins() {
+    let market = Market::new();
+    let finding = market.finding();
+    let operator = key(&market.operator).id();
+    let producer = key(&market.producer).id();
+    assert!(matches!(
+        verify_finding(&finding, &operator, &market.keys),
+        Err(chio_finding::FindingError::AuthorityMismatch("finding"))
+    ));
+    let listing = finding_listing_entry(&market.operator, &finding, 900);
+    let request = SignedBidRequest::sign(finding_bid_request(&finding, 900), &market.buyer)
+        .test_expect("buyer signs");
+    let mut context = market.context(&listing, "finding-wrong-listing-pin");
+    context.listing_signer = producer;
+    assert_eq!(
+        bid(&request, context).test_expect_err("incorrect listing authority"),
+        BiddingError::AuthorityMismatch
+    );
+}
+
+#[test]
+fn finding_scope_is_bound_to_the_published_finding_id() {
+    let market = Market::new();
+    let finding = market.finding();
+    let listing = finding_listing_entry(&market.operator, &finding, 900);
+    let mut body = finding_bid_request(&finding, 900);
+    body.requested_scope.capability_scope_prefix = format!("finding:{}-other", finding.finding_id);
+    let request = SignedBidRequest::sign(body, &market.buyer).test_expect("different scope");
+    assert_eq!(
+        bid(&request, market.context(&listing, "finding-other-scope"))
+            .test_expect_err("different finding scope"),
+        BiddingError::ScopeOutsideListing
     );
 }

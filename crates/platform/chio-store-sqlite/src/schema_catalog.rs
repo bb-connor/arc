@@ -17,23 +17,43 @@ pub(crate) fn validate_against(
     connection: &Connection,
     canonical: &Connection,
 ) -> Result<(), SchemaVersionError> {
-    validate_catalog_pair(connection, canonical, "sqlite_schema")
+    validate_catalog_pair(connection, canonical, "sqlite_schema", "sqlite_schema")
 }
 
 pub(crate) fn validate_archive_against(
     connection: &Connection,
     canonical: &Connection,
 ) -> Result<(), SchemaVersionError> {
-    validate_catalog_pair(connection, canonical, "archive.sqlite_schema")
+    validate_catalog_pair(
+        connection,
+        canonical,
+        "archive.sqlite_schema",
+        "archive.sqlite_schema",
+    )
+}
+
+/// A read-only archive is the reader's main database. Its reference catalog
+/// is built by the same attached-archive creation path as the writer's.
+pub(crate) fn validate_standalone_archive_against(
+    connection: &Connection,
+    canonical: &Connection,
+) -> Result<(), SchemaVersionError> {
+    validate_catalog_pair(
+        connection,
+        canonical,
+        "main.sqlite_schema",
+        "archive.sqlite_schema",
+    )
 }
 
 fn validate_catalog_pair(
     connection: &Connection,
     canonical: &Connection,
     schema: &str,
+    canonical_schema: &str,
 ) -> Result<(), SchemaVersionError> {
-    if catalog_size(connection, schema)? != catalog_size(canonical, schema)?
-        || catalog(connection, schema)? != catalog(canonical, schema)?
+    if catalog_size(connection, schema)? != catalog_size(canonical, canonical_schema)?
+        || catalog(connection, schema)? != catalog(canonical, canonical_schema)?
     {
         return Err(SchemaVersionError::CatalogMismatch);
     }

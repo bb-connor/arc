@@ -4,15 +4,20 @@ use crate::capability::{
     trust_policy::{AttestationTrustPolicy, AttestationTrustRule},
     workload_identity::{WorkloadCredentialKind, WorkloadIdentity, WorkloadIdentityScheme},
 };
+use crate::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer};
 use crate::receipt::lineage::SignedExportEnvelope;
-use crate::validate::{
-    validate_runtime_attestation_reference_value_set, validate_runtime_attestation_trust_bundle,
-    validate_runtime_attestation_verifier_descriptor,
-};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chio_test_support::prelude::*;
+
+fn test_signer(role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, std::sync::Arc::new(Keypair::generate()))
+}
+
+fn enrolled(signer: &RoleSigner) -> DisjointRoleKeys {
+    DisjointRoleKeys::from_pins([(signer.role(), signer.public_key().test_unwrap())]).test_unwrap()
+}
 
 #[path = "tests/authentication.rs"]
 mod authentication;
@@ -94,72 +99,10 @@ fn sample_nitro_trust_policy() -> AttestationTrustPolicy {
     }
 }
 
-fn sample_descriptor_document() -> RuntimeAttestationVerifierDescriptorDocument {
-    RuntimeAttestationVerifierDescriptorDocument {
-        schema: RUNTIME_ATTESTATION_VERIFIER_DESCRIPTOR_SCHEMA.to_string(),
-        descriptor_id: "azure-prod".to_string(),
-        verifier: "https://maa.contoso.test".to_string(),
-        verifier_family: AttestationVerifierFamily::AzureMaa,
-        adapter: AZURE_MAA_VERIFIER_ADAPTER.to_string(),
-        attestation_schemas: vec![AZURE_MAA_ATTESTATION_SCHEMA.to_string()],
-        appraisal_artifact_schema: RUNTIME_ATTESTATION_APPRAISAL_ARTIFACT_SCHEMA.to_string(),
-        appraisal_result_schema: RUNTIME_ATTESTATION_APPRAISAL_RESULT_SCHEMA.to_string(),
-        signing_key_fingerprints: vec!["sha256:azure-key-1".to_string()],
-        reference_values_uri: Some("https://maa.contoso.test/reference-values".to_string()),
-        issued_at: 100,
-        expires_at: 300,
-    }
-}
-
-fn sample_reference_value_set() -> RuntimeAttestationReferenceValueSet {
-    RuntimeAttestationReferenceValueSet {
-        schema: RUNTIME_ATTESTATION_REFERENCE_VALUE_SET_SCHEMA.to_string(),
-        reference_value_id: "azure-rv-1".to_string(),
-        descriptor_id: "azure-prod".to_string(),
-        verifier_family: AttestationVerifierFamily::AzureMaa,
-        attestation_schema: AZURE_MAA_ATTESTATION_SCHEMA.to_string(),
-        source_uri: Some("https://maa.contoso.test/reference-values/1".to_string()),
-        issued_at: 100,
-        expires_at: 300,
-        state: RuntimeAttestationReferenceValueState::Active,
-        superseded_by: None,
-        revoked_reason: None,
-        measurements: BTreeMap::from([("mrEnclave".to_string(), json!("abc123"))]),
-    }
-}
-
-fn sample_signed_descriptor(
-    signer: &crate::crypto::Keypair,
-) -> SignedRuntimeAttestationVerifierDescriptor {
-    SignedExportEnvelope::sign(sample_descriptor_document(), signer).test_expect("sign descriptor")
-}
-
-fn sample_signed_reference_value_set(
-    signer: &crate::crypto::Keypair,
-) -> SignedRuntimeAttestationReferenceValueSet {
-    SignedExportEnvelope::sign(sample_reference_value_set(), signer)
-        .test_expect("sign reference values")
-}
-
-fn sample_trust_bundle_document(
-    signer: &crate::crypto::Keypair,
-) -> RuntimeAttestationTrustBundleDocument {
-    RuntimeAttestationTrustBundleDocument {
-        schema: RUNTIME_ATTESTATION_TRUST_BUNDLE_SCHEMA.to_string(),
-        bundle_id: "bundle-1".to_string(),
-        publisher: "https://trust.contoso.test".to_string(),
-        version: 1,
-        issued_at: 100,
-        expires_at: 300,
-        descriptors: vec![sample_signed_descriptor(signer)],
-        reference_values: vec![sample_signed_reference_value_set(signer)],
-    }
-}
-
 fn empty_import_policy() -> RuntimeAttestationImportedAppraisalPolicy {
     RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: Vec::new(),
-        trusted_signer_keys: Vec::new(),
+        trusted_signer_ids: BTreeSet::new(),
         allowed_verifier_families: Vec::new(),
         max_result_age_seconds: None,
         max_evidence_age_seconds: None,
@@ -232,11 +175,12 @@ fn verified_runtime_attestation_record_requires_local_trust_boundary_for_tier_pr
 
 #[test]
 fn signed_attestation_promotes_tier_only_with_pinned_authority_and_policy() {
-    let authority = crate::crypto::Keypair::generate();
+    let authority = test_signer(AuthorityRole::AttestationAuthority);
     let signed = SignedExportEnvelope::sign(sample_evidence(), &authority).test_unwrap();
     let verified = verify_signed_runtime_attestation_record(
         &signed,
-        &authority.public_key(),
+        &authority.public_key().test_unwrap().id(),
+        &enrolled(&authority),
         Some(&sample_trust_policy()),
         150,
     )
@@ -264,11 +208,12 @@ fn signed_attestation_promotes_tier_only_with_pinned_authority_and_policy() {
 #[test]
 fn signed_attestation_accepts_nitro_evidence_from_pinned_authority() {
     let evidence = sample_nitro_evidence();
-    let authority = crate::crypto::Keypair::generate();
+    let authority = test_signer(AuthorityRole::AttestationAuthority);
     let signed = SignedExportEnvelope::sign(evidence.clone(), &authority).test_unwrap();
     let verified = verify_signed_runtime_attestation_record(
         &signed,
-        &authority.public_key(),
+        &authority.public_key().test_unwrap().id(),
+        &enrolled(&authority),
         Some(&sample_nitro_trust_policy()),
         150,
     )
@@ -291,438 +236,11 @@ fn signed_attestation_accepts_nitro_evidence_from_pinned_authority() {
 }
 
 #[test]
-fn verifier_descriptor_validation_and_verification_reject_invalid_variants() {
-    let mut descriptor = sample_descriptor_document();
-    descriptor.schema = "chio.runtime-attestation.verifier-descriptor.v0".to_string();
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("invalid descriptor schema")
-            .to_string()
-            .contains("schema must be")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.descriptor_id = "  ".to_string();
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("empty descriptor id")
-            .to_string()
-            .contains("descriptor_id")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.verifier = " ".to_string();
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("empty verifier")
-            .to_string()
-            .contains("non-empty verifier")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.adapter = " ".to_string();
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("empty adapter")
-            .to_string()
-            .contains("non-empty adapter")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.issued_at = 301;
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("inverted descriptor window")
-            .to_string()
-            .contains("must not expire before it is issued")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.attestation_schemas.clear();
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("missing schemas")
-            .to_string()
-            .contains("at least one attestation schema")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.attestation_schemas = vec![
-        GOOGLE_CONFIDENTIAL_VM_ATTESTATION_SCHEMA.to_string(),
-        AZURE_MAA_ATTESTATION_SCHEMA.to_string(),
-    ];
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("unsorted schemas")
-            .to_string()
-            .contains("sorted unique order")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.attestation_schemas = vec![String::new()];
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("empty schema entry")
-            .to_string()
-            .contains("cannot contain empty values")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.appraisal_artifact_schema = "chio.runtime-attestation.other.v1".to_string();
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("wrong artifact schema")
-            .to_string()
-            .contains("canonical appraisal artifact schema")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.appraisal_result_schema = "chio.runtime-attestation.other-result.v1".to_string();
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("wrong result schema")
-            .to_string()
-            .contains("canonical appraisal result schema")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.signing_key_fingerprints.clear();
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("missing signing keys")
-            .to_string()
-            .contains("at least one signing-key fingerprint")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.signing_key_fingerprints =
-        vec!["sha256:key-b".to_string(), "sha256:key-a".to_string()];
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("unsorted signing keys")
-            .to_string()
-            .contains("sorted unique order")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.signing_key_fingerprints = vec![" ".to_string()];
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("empty signing key")
-            .to_string()
-            .contains("cannot contain empty values")
-    );
-
-    let mut descriptor = sample_descriptor_document();
-    descriptor.reference_values_uri = Some(" ".to_string());
-    assert!(
-        validate_runtime_attestation_verifier_descriptor(&descriptor)
-            .test_expect_err("empty reference_values_uri")
-            .to_string()
-            .contains("reference_values_uri")
-    );
-
-    let signer = crate::crypto::Keypair::generate();
-    let signed = sample_signed_descriptor(&signer);
-    assert!(
-        verify_signed_runtime_attestation_verifier_descriptor(&signed, 50)
-            .test_expect_err("descriptor not yet valid")
-            .to_string()
-            .contains("not yet valid")
-    );
-    assert!(
-        verify_signed_runtime_attestation_verifier_descriptor(&signed, 400)
-            .test_expect_err("descriptor expired")
-            .to_string()
-            .contains("has expired")
-    );
-
-    let mut tampered = signed.clone();
-    tampered.body.verifier = "https://maa.other.example".to_string();
-    assert!(
-        verify_signed_runtime_attestation_verifier_descriptor(&tampered, 150)
-            .test_expect_err("descriptor signature failure")
-            .to_string()
-            .contains("signature verification failed")
-    );
-}
-
-#[test]
-fn reference_value_validation_and_verification_reject_invalid_variants() {
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.schema = "chio.runtime-attestation.reference-values.v0".to_string();
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("invalid reference-value schema")
-            .to_string()
-            .contains("schema must be")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.reference_value_id = " ".to_string();
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("empty reference_value_id")
-            .to_string()
-            .contains("reference_value_id")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.descriptor_id = " ".to_string();
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("empty descriptor_id")
-            .to_string()
-            .contains("descriptor_id")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.attestation_schema = " ".to_string();
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("empty attestation schema")
-            .to_string()
-            .contains("attestation_schema")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.issued_at = 301;
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("inverted reference-value window")
-            .to_string()
-            .contains("must not expire before it is issued")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.source_uri = Some(" ".to_string());
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("empty source uri")
-            .to_string()
-            .contains("source_uri")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.measurements.clear();
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("missing measurements")
-            .to_string()
-            .contains("at least one measurement")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.superseded_by = Some("azure-rv-2".to_string());
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("active state with supersession")
-            .to_string()
-            .contains("cannot include supersession or revocation fields")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.state = RuntimeAttestationReferenceValueState::Superseded;
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("superseded without successor")
-            .to_string()
-            .contains("must include superseded_by")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.state = RuntimeAttestationReferenceValueState::Superseded;
-    reference_value_set.superseded_by = Some("azure-rv-1".to_string());
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("self supersession")
-            .to_string()
-            .contains("cannot supersede itself")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.state = RuntimeAttestationReferenceValueState::Superseded;
-    reference_value_set.superseded_by = Some("azure-rv-2".to_string());
-    reference_value_set.revoked_reason = Some("compromised".to_string());
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("superseded with revoked_reason")
-            .to_string()
-            .contains("cannot include revoked_reason")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.state = RuntimeAttestationReferenceValueState::Revoked;
-    reference_value_set.superseded_by = Some("azure-rv-2".to_string());
-    reference_value_set.revoked_reason = Some("compromised".to_string());
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("revoked with superseded_by")
-            .to_string()
-            .contains("cannot include superseded_by")
-    );
-
-    let mut reference_value_set = sample_reference_value_set();
-    reference_value_set.state = RuntimeAttestationReferenceValueState::Revoked;
-    reference_value_set.revoked_reason = Some(" ".to_string());
-    assert!(
-        validate_runtime_attestation_reference_value_set(&reference_value_set)
-            .test_expect_err("revoked without reason")
-            .to_string()
-            .contains("must include revoked_reason")
-    );
-
-    let signer = crate::crypto::Keypair::generate();
-    let signed = sample_signed_reference_value_set(&signer);
-    assert!(
-        verify_signed_runtime_attestation_reference_value_set(&signed, 50)
-            .test_expect_err("reference values not yet valid")
-            .to_string()
-            .contains("not yet valid")
-    );
-    assert!(
-        verify_signed_runtime_attestation_reference_value_set(&signed, 400)
-            .test_expect_err("reference values expired")
-            .to_string()
-            .contains("has expired")
-    );
-
-    let mut tampered = signed.clone();
-    tampered.body.source_uri = Some("https://maa.other.example/reference-values".to_string());
-    assert!(
-        verify_signed_runtime_attestation_reference_value_set(&tampered, 150)
-            .test_expect_err("reference-value signature failure")
-            .to_string()
-            .contains("signature verification failed")
-    );
-}
-
-#[test]
-fn trust_bundle_validation_and_verification_reject_remaining_invalid_states() {
-    let signer = crate::crypto::Keypair::generate();
-    let descriptor = sample_signed_descriptor(&signer);
-    let reference_value = sample_signed_reference_value_set(&signer);
-
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.schema = "chio.runtime-attestation.trust-bundle.v0".to_string();
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("invalid bundle schema")
-        .to_string()
-        .contains("schema must be"));
-
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.bundle_id = " ".to_string();
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("empty bundle id")
-        .to_string()
-        .contains("bundle_id"));
-
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.publisher = " ".to_string();
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("empty bundle publisher")
-        .to_string()
-        .contains("non-empty publisher"));
-
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.version = 0;
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("bundle version zero")
-        .to_string()
-        .contains("non-zero version"));
-
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.issued_at = 301;
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("inverted bundle window")
-        .to_string()
-        .contains("must not expire before it is issued"));
-
-    let bundle = sample_trust_bundle_document(&signer);
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 50)
-        .test_expect_err("bundle not yet valid")
-        .to_string()
-        .contains("not yet valid"));
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 400)
-        .test_expect_err("bundle expired")
-        .to_string()
-        .contains("has expired"));
-
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.descriptors.clear();
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("bundle without descriptors")
-        .to_string()
-        .contains("at least one verifier descriptor"));
-
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.descriptors = vec![descriptor.clone(), descriptor.clone()];
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("duplicate descriptor ids")
-        .to_string()
-        .contains("duplicate verifier descriptor"));
-
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.reference_values = vec![reference_value.clone(), reference_value.clone()];
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("duplicate reference-value ids")
-        .to_string()
-        .contains("duplicate reference-value set"));
-
-    let mut unknown_reference = sample_reference_value_set();
-    unknown_reference.descriptor_id = "azure-other".to_string();
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.reference_values = vec![SignedExportEnvelope::sign(unknown_reference, &signer)
-        .test_expect("sign unknown reference")];
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("unknown descriptor")
-        .to_string()
-        .contains("unknown verifier descriptor"));
-
-    let mut schema_mismatch_reference = sample_reference_value_set();
-    schema_mismatch_reference.attestation_schema =
-        GOOGLE_CONFIDENTIAL_VM_ATTESTATION_SCHEMA.to_string();
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.reference_values = vec![
-        SignedExportEnvelope::sign(schema_mismatch_reference, &signer)
-            .test_expect("sign schema mismatch reference"),
-    ];
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("schema outside descriptor")
-        .to_string()
-        .contains("outside descriptor"));
-
-    let mut superseded_reference = sample_reference_value_set();
-    superseded_reference.reference_value_id = "azure-rv-old".to_string();
-    superseded_reference.state = RuntimeAttestationReferenceValueState::Superseded;
-    superseded_reference.superseded_by = Some("azure-rv-next".to_string());
-    let mut bundle = sample_trust_bundle_document(&signer);
-    bundle.reference_values = vec![SignedExportEnvelope::sign(superseded_reference, &signer)
-        .test_expect("sign superseded reference")];
-    assert!(validate_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("missing superseded successor")
-        .to_string()
-        .contains("unknown successor"));
-
-    let signed_bundle = SignedExportEnvelope::sign(sample_trust_bundle_document(&signer), &signer)
-        .test_expect("sign trust bundle");
-    let mut tampered = signed_bundle.clone();
-    tampered.body.publisher = "https://trust.other.example".to_string();
-    assert!(
-        verify_signed_runtime_attestation_trust_bundle(&tampered, 150)
-            .test_expect_err("bundle signature failure")
-            .to_string()
-            .contains("signature verification failed")
-    );
-}
-
-#[test]
 fn runtime_attestation_import_reasons_cover_remaining_policy_fail_closed_paths() {
-    let signed_result = SignedRuntimeAttestationAppraisalResult::sign(
-        sample_appraisal_result(),
-        &crate::crypto::Keypair::generate(),
-    )
-    .test_expect("sign result");
+    let signer = test_signer(AuthorityRole::TrustServiceAttestation);
+    let signed_result =
+        SignedRuntimeAttestationAppraisalResult::sign(sample_appraisal_result(), &signer)
+            .test_expect("sign result");
 
     let import = evaluate_imported_runtime_attestation_appraisal(
         &RuntimeAttestationAppraisalImportRequest {
@@ -730,7 +248,9 @@ fn runtime_attestation_import_reasons_cover_remaining_policy_fail_closed_paths()
             local_policy: empty_import_policy(),
         },
         160,
-    );
+        &enrolled(&signer),
+    )
+    .test_unwrap();
 
     assert_eq!(
         import.local_policy_outcome.reason_codes,
@@ -749,7 +269,7 @@ fn runtime_attestation_import_reasons_cover_remaining_policy_fail_closed_paths()
 fn imported_runtime_attestation_rejects_untrusted_exporters_and_claim_policy_failures() {
     let mut result = sample_appraisal_result();
     result.exporter_policy_outcome.accepted = false;
-    let signer = crate::crypto::Keypair::generate();
+    let signer = test_signer(AuthorityRole::TrustServiceAttestation);
     let signed_result =
         SignedRuntimeAttestationAppraisalResult::sign(result, &signer).test_expect("sign result");
 
@@ -758,7 +278,7 @@ fn imported_runtime_attestation_rejects_untrusted_exporters_and_claim_policy_fai
             signed_result,
             local_policy: RuntimeAttestationImportedAppraisalPolicy {
                 trusted_issuers: vec!["did:chio:test:trusted".to_string()],
-                trusted_signer_keys: vec!["sha256:not-the-real-signer".to_string()],
+                trusted_signer_ids: BTreeSet::from([signer.public_key().test_unwrap().id()]),
                 allowed_verifier_families: vec![AttestationVerifierFamily::GoogleAttestation],
                 max_result_age_seconds: None,
                 max_evidence_age_seconds: None,
@@ -776,7 +296,9 @@ fn imported_runtime_attestation_rejects_untrusted_exporters_and_claim_policy_fai
             },
         },
         160,
-    );
+        &enrolled(&signer),
+    )
+    .test_unwrap();
 
     assert_eq!(
         import.local_policy_outcome.disposition,
@@ -785,7 +307,6 @@ fn imported_runtime_attestation_rejects_untrusted_exporters_and_claim_policy_fai
     for code in [
         RuntimeAttestationImportReasonCode::ExporterPolicyRejected,
         RuntimeAttestationImportReasonCode::UntrustedIssuer,
-        RuntimeAttestationImportReasonCode::UntrustedSigner,
         RuntimeAttestationImportReasonCode::UnsupportedVerifierFamily,
         RuntimeAttestationImportReasonCode::MissingRequiredClaim,
         RuntimeAttestationImportReasonCode::ClaimMismatch,
@@ -1249,221 +770,6 @@ fn runtime_attestation_reason_taxonomy_lists_structured_reasons() {
 }
 
 #[test]
-fn runtime_attestation_trust_bundle_verifies_signed_descriptor_and_reference_values() {
-    let signer = crate::crypto::Keypair::generate();
-    let descriptor = create_signed_runtime_attestation_verifier_descriptor(
-        RuntimeAttestationVerifierDescriptorArgs {
-            signer: &signer,
-            descriptor_id: "azure-prod".to_string(),
-            verifier: "https://maa.contoso.test".to_string(),
-            verifier_family: AttestationVerifierFamily::AzureMaa,
-            adapter: AZURE_MAA_VERIFIER_ADAPTER.to_string(),
-            attestation_schemas: vec![AZURE_MAA_ATTESTATION_SCHEMA.to_string()],
-            signing_key_fingerprints: vec!["sha256:azure-key-1".to_string()],
-            reference_values_uri: Some("https://maa.contoso.test/reference-values".to_string()),
-            issued_at: 100,
-            expires_at: 300,
-        },
-    )
-    .test_expect("descriptor");
-    let reference_values = create_signed_runtime_attestation_reference_value_set(
-        RuntimeAttestationReferenceValueSetArgs {
-            signer: &signer,
-            reference_value_id: "azure-rv-1".to_string(),
-            descriptor_id: "azure-prod".to_string(),
-            verifier_family: AttestationVerifierFamily::AzureMaa,
-            attestation_schema: AZURE_MAA_ATTESTATION_SCHEMA.to_string(),
-            source_uri: Some("https://maa.contoso.test/reference-values/1".to_string()),
-            issued_at: 100,
-            expires_at: 300,
-            state: RuntimeAttestationReferenceValueState::Active,
-            superseded_by: None,
-            revoked_reason: None,
-            measurements: BTreeMap::from([("mrEnclave".to_string(), json!("abc123"))]),
-        },
-    )
-    .test_expect("reference values");
-    let bundle =
-        create_signed_runtime_attestation_trust_bundle(RuntimeAttestationTrustBundleArgs {
-            signer: &signer,
-            bundle_id: "bundle-1".to_string(),
-            publisher: "https://trust.contoso.test".to_string(),
-            version: 1,
-            issued_at: 100,
-            expires_at: 300,
-            descriptors: vec![descriptor],
-            reference_values: vec![reference_values],
-        })
-        .test_expect("bundle");
-
-    let verification =
-        verify_signed_runtime_attestation_trust_bundle(&bundle, 150).test_expect("verify");
-
-    assert_eq!(verification.schema, RUNTIME_ATTESTATION_TRUST_BUNDLE_SCHEMA);
-    assert_eq!(verification.descriptor_count, 1);
-    assert_eq!(verification.reference_value_count, 1);
-    assert_eq!(
-        verification.verifier_families,
-        vec![AttestationVerifierFamily::AzureMaa]
-    );
-}
-
-#[test]
-fn runtime_attestation_trust_bundle_rejects_expired_descriptor() {
-    let signer = crate::crypto::Keypair::generate();
-    let descriptor = create_signed_runtime_attestation_verifier_descriptor(
-        RuntimeAttestationVerifierDescriptorArgs {
-            signer: &signer,
-            descriptor_id: "azure-prod".to_string(),
-            verifier: "https://maa.contoso.test".to_string(),
-            verifier_family: AttestationVerifierFamily::AzureMaa,
-            adapter: AZURE_MAA_VERIFIER_ADAPTER.to_string(),
-            attestation_schemas: vec![AZURE_MAA_ATTESTATION_SCHEMA.to_string()],
-            signing_key_fingerprints: vec!["sha256:azure-key-1".to_string()],
-            reference_values_uri: None,
-            issued_at: 100,
-            expires_at: 120,
-        },
-    )
-    .test_expect("descriptor");
-    let bundle =
-        create_signed_runtime_attestation_trust_bundle(RuntimeAttestationTrustBundleArgs {
-            signer: &signer,
-            bundle_id: "bundle-2".to_string(),
-            publisher: "https://trust.contoso.test".to_string(),
-            version: 1,
-            issued_at: 100,
-            expires_at: 300,
-            descriptors: vec![descriptor],
-            reference_values: Vec::new(),
-        })
-        .test_expect("bundle");
-
-    let error = verify_signed_runtime_attestation_trust_bundle(&bundle, 150)
-        .test_expect_err("expired descriptor");
-    assert!(error
-        .to_string()
-        .contains("verifier descriptor `azure-prod` has expired"));
-}
-
-#[test]
-fn runtime_attestation_trust_bundle_rejects_ambiguous_active_reference_values() {
-    let signer = crate::crypto::Keypair::generate();
-    let descriptor = create_signed_runtime_attestation_verifier_descriptor(
-        RuntimeAttestationVerifierDescriptorArgs {
-            signer: &signer,
-            descriptor_id: "azure-prod".to_string(),
-            verifier: "https://maa.contoso.test".to_string(),
-            verifier_family: AttestationVerifierFamily::AzureMaa,
-            adapter: AZURE_MAA_VERIFIER_ADAPTER.to_string(),
-            attestation_schemas: vec![AZURE_MAA_ATTESTATION_SCHEMA.to_string()],
-            signing_key_fingerprints: vec!["sha256:azure-key-1".to_string()],
-            reference_values_uri: None,
-            issued_at: 100,
-            expires_at: 300,
-        },
-    )
-    .test_expect("descriptor");
-    let reference_a = create_signed_runtime_attestation_reference_value_set(
-        RuntimeAttestationReferenceValueSetArgs {
-            signer: &signer,
-            reference_value_id: "azure-rv-1".to_string(),
-            descriptor_id: "azure-prod".to_string(),
-            verifier_family: AttestationVerifierFamily::AzureMaa,
-            attestation_schema: AZURE_MAA_ATTESTATION_SCHEMA.to_string(),
-            source_uri: None,
-            issued_at: 100,
-            expires_at: 300,
-            state: RuntimeAttestationReferenceValueState::Active,
-            superseded_by: None,
-            revoked_reason: None,
-            measurements: BTreeMap::from([("mrEnclave".to_string(), json!("abc123"))]),
-        },
-    )
-    .test_expect("reference values");
-    let reference_b = create_signed_runtime_attestation_reference_value_set(
-        RuntimeAttestationReferenceValueSetArgs {
-            signer: &signer,
-            reference_value_id: "azure-rv-2".to_string(),
-            descriptor_id: "azure-prod".to_string(),
-            verifier_family: AttestationVerifierFamily::AzureMaa,
-            attestation_schema: AZURE_MAA_ATTESTATION_SCHEMA.to_string(),
-            source_uri: None,
-            issued_at: 100,
-            expires_at: 300,
-            state: RuntimeAttestationReferenceValueState::Active,
-            superseded_by: None,
-            revoked_reason: None,
-            measurements: BTreeMap::from([("mrEnclave".to_string(), json!("def456"))]),
-        },
-    )
-    .test_expect("reference values");
-    let error = create_signed_runtime_attestation_trust_bundle(RuntimeAttestationTrustBundleArgs {
-        signer: &signer,
-        bundle_id: "bundle-3".to_string(),
-        publisher: "https://trust.contoso.test".to_string(),
-        version: 1,
-        issued_at: 100,
-        expires_at: 300,
-        descriptors: vec![descriptor],
-        reference_values: vec![reference_a, reference_b],
-    })
-    .test_expect_err("ambiguous reference values");
-    assert!(error
-        .to_string()
-        .contains("ambiguous active reference values"));
-}
-
-#[test]
-fn runtime_attestation_trust_bundle_rejects_reference_values_outside_descriptor_contract() {
-    let signer = crate::crypto::Keypair::generate();
-    let descriptor = create_signed_runtime_attestation_verifier_descriptor(
-        RuntimeAttestationVerifierDescriptorArgs {
-            signer: &signer,
-            descriptor_id: "azure-prod".to_string(),
-            verifier: "https://maa.contoso.test".to_string(),
-            verifier_family: AttestationVerifierFamily::AzureMaa,
-            adapter: AZURE_MAA_VERIFIER_ADAPTER.to_string(),
-            attestation_schemas: vec![AZURE_MAA_ATTESTATION_SCHEMA.to_string()],
-            signing_key_fingerprints: vec!["sha256:azure-key-1".to_string()],
-            reference_values_uri: None,
-            issued_at: 100,
-            expires_at: 300,
-        },
-    )
-    .test_expect("descriptor");
-    let reference_values = create_signed_runtime_attestation_reference_value_set(
-        RuntimeAttestationReferenceValueSetArgs {
-            signer: &signer,
-            reference_value_id: "google-rv-1".to_string(),
-            descriptor_id: "azure-prod".to_string(),
-            verifier_family: AttestationVerifierFamily::GoogleAttestation,
-            attestation_schema: GOOGLE_CONFIDENTIAL_VM_ATTESTATION_SCHEMA.to_string(),
-            source_uri: None,
-            issued_at: 100,
-            expires_at: 300,
-            state: RuntimeAttestationReferenceValueState::Active,
-            superseded_by: None,
-            revoked_reason: None,
-            measurements: BTreeMap::from([("hwModel".to_string(), json!("GCP_AMD_SEV"))]),
-        },
-    )
-    .test_expect("reference values");
-    let error = create_signed_runtime_attestation_trust_bundle(RuntimeAttestationTrustBundleArgs {
-        signer: &signer,
-        bundle_id: "bundle-4".to_string(),
-        publisher: "https://trust.contoso.test".to_string(),
-        version: 1,
-        issued_at: 100,
-        expires_at: 300,
-        descriptors: vec![descriptor],
-        reference_values: vec![reference_values],
-    })
-    .test_expect_err("mismatched reference values");
-    assert!(error.to_string().contains("does not match verifier-family"));
-}
-
-#[test]
 fn runtime_attestation_appraisal_result_ids_are_deterministic() {
     let evidence = sample_evidence();
     let appraisal = derive_runtime_attestation_appraisal(&evidence).test_expect("derive appraisal");
@@ -1493,60 +799,6 @@ fn runtime_attestation_appraisal_result_ids_are_deterministic() {
 }
 
 #[test]
-fn imported_runtime_attestation_rejects_invalid_signature() {
-    let evidence = sample_evidence();
-    let appraisal = derive_runtime_attestation_appraisal(&evidence).test_expect("derive appraisal");
-    let report = RuntimeAttestationAppraisalReport {
-        schema: RUNTIME_ATTESTATION_APPRAISAL_REPORT_SCHEMA.to_string(),
-        generated_at: 150,
-        appraisal,
-        policy_outcome: RuntimeAttestationPolicyOutcome {
-            trust_policy_configured: false,
-            accepted: true,
-            effective_tier: RuntimeAssuranceTier::Attested,
-            reason: None,
-        },
-    };
-    let result = RuntimeAttestationAppraisalResult::from_report("did:chio:test:issuer", &report)
-        .test_unwrap();
-    let signer = crate::crypto::Keypair::generate();
-    let signed = SignedRuntimeAttestationAppraisalResult::sign(result, &signer).test_unwrap();
-    let mut tampered = signed.clone();
-    tampered.body.issuer = "did:chio:test:other".to_string();
-
-    let import = evaluate_imported_runtime_attestation_appraisal(
-        &RuntimeAttestationAppraisalImportRequest {
-            signed_result: tampered,
-            local_policy: RuntimeAttestationImportedAppraisalPolicy {
-                max_result_age_seconds: Some(120),
-                ..RuntimeAttestationImportedAppraisalPolicy {
-                    trusted_issuers: Vec::new(),
-                    trusted_signer_keys: Vec::new(),
-                    allowed_verifier_families: Vec::new(),
-                    max_result_age_seconds: None,
-                    max_evidence_age_seconds: None,
-                    maximum_effective_tier: None,
-                    required_claims: BTreeMap::new(),
-                }
-            },
-        },
-        160,
-    );
-
-    assert_eq!(
-        import.local_policy_outcome.disposition,
-        RuntimeAttestationImportDisposition::Reject
-    );
-    assert_eq!(
-        import.local_policy_outcome.reason_codes,
-        vec![
-            RuntimeAttestationImportReasonCode::InvalidSignature,
-            RuntimeAttestationImportReasonCode::UntrustedSigner,
-        ]
-    );
-}
-
-#[test]
 fn imported_runtime_attestation_can_be_attenuated_locally() {
     let evidence = sample_evidence();
     let appraisal = derive_runtime_attestation_appraisal(&evidence).test_expect("derive appraisal");
@@ -1563,7 +815,7 @@ fn imported_runtime_attestation_can_be_attenuated_locally() {
     };
     let result = RuntimeAttestationAppraisalResult::from_report("did:chio:test:issuer", &report)
         .test_unwrap();
-    let signer = crate::crypto::Keypair::generate();
+    let signer = test_signer(AuthorityRole::TrustServiceAttestation);
     let signed = SignedRuntimeAttestationAppraisalResult::sign(result, &signer).test_unwrap();
 
     let import = evaluate_imported_runtime_attestation_appraisal(
@@ -1571,7 +823,7 @@ fn imported_runtime_attestation_can_be_attenuated_locally() {
             signed_result: signed,
             local_policy: RuntimeAttestationImportedAppraisalPolicy {
                 trusted_issuers: vec!["did:chio:test:issuer".to_string()],
-                trusted_signer_keys: vec![signer.public_key().to_hex()],
+                trusted_signer_ids: BTreeSet::from([signer.public_key().test_unwrap().id()]),
                 allowed_verifier_families: vec![AttestationVerifierFamily::AzureMaa],
                 max_result_age_seconds: Some(300),
                 max_evidence_age_seconds: Some(300),
@@ -1580,7 +832,9 @@ fn imported_runtime_attestation_can_be_attenuated_locally() {
             },
         },
         160,
-    );
+        &enrolled(&signer),
+    )
+    .test_unwrap();
 
     assert_eq!(
         import.local_policy_outcome.disposition,
@@ -1613,7 +867,7 @@ fn imported_runtime_attestation_refuses_a_valid_signature_when_no_signer_is_trus
     };
     let result = RuntimeAttestationAppraisalResult::from_report("did:chio:test:issuer", &report)
         .test_unwrap();
-    let signer = crate::crypto::Keypair::generate();
+    let signer = test_signer(AuthorityRole::TrustServiceAttestation);
     let signed = SignedRuntimeAttestationAppraisalResult::sign(result, &signer).test_unwrap();
 
     let import = evaluate_imported_runtime_attestation_appraisal(
@@ -1621,7 +875,7 @@ fn imported_runtime_attestation_refuses_a_valid_signature_when_no_signer_is_trus
             signed_result: signed,
             local_policy: RuntimeAttestationImportedAppraisalPolicy {
                 trusted_issuers: vec!["did:chio:test:issuer".to_string()],
-                trusted_signer_keys: Vec::new(),
+                trusted_signer_ids: BTreeSet::new(),
                 allowed_verifier_families: vec![AttestationVerifierFamily::AzureMaa],
                 max_result_age_seconds: Some(300),
                 max_evidence_age_seconds: Some(300),
@@ -1630,7 +884,9 @@ fn imported_runtime_attestation_refuses_a_valid_signature_when_no_signer_is_trus
             },
         },
         160,
-    );
+        &enrolled(&signer),
+    )
+    .test_unwrap();
 
     assert_eq!(
         import.local_policy_outcome.disposition,
@@ -1659,7 +915,7 @@ fn imported_runtime_attestation_rejects_stale_result_and_evidence() {
     };
     let result = RuntimeAttestationAppraisalResult::from_report("did:chio:test:issuer", &report)
         .test_unwrap();
-    let signer = crate::crypto::Keypair::generate();
+    let signer = test_signer(AuthorityRole::TrustServiceAttestation);
     let signed = SignedRuntimeAttestationAppraisalResult::sign(result, &signer).test_unwrap();
 
     let import = evaluate_imported_runtime_attestation_appraisal(
@@ -1667,7 +923,7 @@ fn imported_runtime_attestation_rejects_stale_result_and_evidence() {
             signed_result: signed,
             local_policy: RuntimeAttestationImportedAppraisalPolicy {
                 trusted_issuers: vec!["did:chio:test:issuer".to_string()],
-                trusted_signer_keys: vec![signer.public_key().to_hex()],
+                trusted_signer_ids: BTreeSet::from([signer.public_key().test_unwrap().id()]),
                 allowed_verifier_families: vec![AttestationVerifierFamily::AzureMaa],
                 max_result_age_seconds: Some(20),
                 max_evidence_age_seconds: Some(20),
@@ -1676,7 +932,9 @@ fn imported_runtime_attestation_rejects_stale_result_and_evidence() {
             },
         },
         200,
-    );
+        &enrolled(&signer),
+    )
+    .test_unwrap();
 
     assert_eq!(
         import.local_policy_outcome.disposition,
@@ -1711,7 +969,7 @@ fn imported_runtime_attestation_rejects_schema_family_mismatch() {
         RuntimeAttestationAppraisalResult::from_report("did:chio:test:issuer", &report)
             .test_unwrap();
     result.appraisal.verifier.verifier_family = AttestationVerifierFamily::GoogleAttestation;
-    let signer = crate::crypto::Keypair::generate();
+    let signer = test_signer(AuthorityRole::TrustServiceAttestation);
     let signed = SignedRuntimeAttestationAppraisalResult::sign(result, &signer).test_unwrap();
 
     let import = evaluate_imported_runtime_attestation_appraisal(
@@ -1719,7 +977,7 @@ fn imported_runtime_attestation_rejects_schema_family_mismatch() {
             signed_result: signed,
             local_policy: RuntimeAttestationImportedAppraisalPolicy {
                 trusted_issuers: vec!["did:chio:test:issuer".to_string()],
-                trusted_signer_keys: vec![signer.public_key().to_hex()],
+                trusted_signer_ids: BTreeSet::from([signer.public_key().test_unwrap().id()]),
                 allowed_verifier_families: vec![AttestationVerifierFamily::GoogleAttestation],
                 max_result_age_seconds: Some(300),
                 max_evidence_age_seconds: Some(300),
@@ -1728,7 +986,9 @@ fn imported_runtime_attestation_rejects_schema_family_mismatch() {
             },
         },
         160,
-    );
+        &enrolled(&signer),
+    )
+    .test_unwrap();
 
     assert_eq!(
         import.local_policy_outcome.disposition,

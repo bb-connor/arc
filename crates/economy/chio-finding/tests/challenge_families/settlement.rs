@@ -1,9 +1,13 @@
 use chio_core_types::capability::scope::MonetaryAmount;
+use chio_core_types::crypto::{
+    AuthorityRole, KeyId, Keypair, PublicKey, RoleKeyResolver, Signature, SIGNATURE_LEN,
+};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
     compute_enforcement_id, compute_snapshot_id, verify_signed_challenge_enforcement,
     verify_signed_finalized_bond_snapshot, FindingEffectIntentBinding, FindingEffectIntentKind,
     FindingError, FindingFinalizedBondSnapshot, FindingObservedFinality,
+    SignedFindingFinalizedBondSnapshot,
 };
 use serde_json::{json, Value};
 
@@ -101,21 +105,41 @@ fn enforcement_signs_and_verifies_under_the_finalization_authority() -> TestResu
     let evaluator = keypair(43);
 
     let signed = SignedExportEnvelope::sign(enforcement_body()?, &finalization_authority)?;
-    (verify_signed_challenge_enforcement(&signed, &finalization_authority.public_key()))?;
+    (verify_signed_challenge_enforcement(
+        &signed,
+        &finalization_authority.id(),
+        &*crate::support::KEYS,
+    ))?;
+    assert!(matches!(
+        verify_signed_challenge_enforcement(
+            &signed,
+            &finalization_authority.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?,
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
 
     // Role separation: the evaluator key cannot authorize enforcement.
     let forged = SignedExportEnvelope::sign(enforcement_body()?, &evaluator)?;
     assert_eq!(
-        verify_signed_challenge_enforcement(&forged, &finalization_authority.public_key()),
+        verify_signed_challenge_enforcement(
+            &forged,
+            &finalization_authority.id(),
+            &*crate::support::KEYS
+        ),
         Err(FindingError::AuthorityMismatch("challenge_enforcement"))
     );
 
     let mut misbound = enforcement_body()?;
-    misbound.finalization_key = keypair(45).public_key();
+    misbound.finalization_key = keypair(45).id();
     misbound.enforcement_id = compute_enforcement_id(&misbound)?;
     let misbound = SignedExportEnvelope::sign(misbound, &finalization_authority)?;
     assert_eq!(
-        verify_signed_challenge_enforcement(&misbound, &finalization_authority.public_key()),
+        verify_signed_challenge_enforcement(
+            &misbound,
+            &finalization_authority.id(),
+            &*crate::support::KEYS
+        ),
         Err(FindingError::AuthorityMismatch(
             "challenge_enforcement.finalization_key"
         ))
@@ -180,6 +204,11 @@ fn bond_snapshot_arithmetic_is_checked() -> TestResult {
     exactly_full.snapshot_id = compute_snapshot_id(&exactly_full)?;
     (exactly_full.validate())?;
     assert_eq!(exactly_full.live_allocated_collateral()?, 0);
+    for (snapshot, valid) in [(&overcommitted, false), (&exactly_full, true)] {
+        let result =
+            serde_json::from_value::<FindingFinalizedBondSnapshot>(serde_json::to_value(snapshot)?);
+        assert_eq!(result.is_ok(), valid);
+    }
 
     let mut zero_block = bond_snapshot_body(&seller)?;
     zero_block.block_number = 0;
@@ -211,20 +240,40 @@ fn bond_snapshot_arithmetic_is_checked() -> TestResult {
         Err(FindingError::NonZeroRequired("observed_finality.depth"))
     );
 
-    // `require_nonzero` also enforces the I-JSON maximum. Keep every
-    // nonzero integer that the registered schema bounds covered explicitly,
-    // so a future helper refactor cannot admit Rust values schema consumers
-    // must reject.
+    let mut overflow = snapshot.clone();
+    overflow.held_amount = u64::MAX;
+    overflow.slashed_amount = 1;
+    assert_eq!(
+        overflow.live_allocated_collateral(),
+        Err(FindingError::AmountOverflow("finalized_bond_snapshot"))
+    );
+    assert_eq!(
+        overcommitted.live_allocated_collateral(),
+        Err(FindingError::AmountOverflow("finalized_bond_snapshot"))
+    );
+
+    let mut no_observation_time = snapshot.clone();
+    no_observation_time.observed_at = 0;
+    no_observation_time.snapshot_id = compute_snapshot_id(&no_observation_time)?;
+    assert_eq!(
+        no_observation_time.validate(),
+        Err(FindingError::NonZeroRequired("observed_at"))
+    );
+
+    // Each wire integer is bounded independently, including zero-capable holds and slashes.
     type SnapshotMutation = fn(&mut FindingFinalizedBondSnapshot);
-    let out_of_range_cases: [(&'static str, SnapshotMutation); 5] = [
+    let out_of_range_cases: [(&'static str, SnapshotMutation); 6] = [
         ("locked_amount", |snapshot| {
             snapshot.locked_amount = ABOVE_I_JSON_MAX;
         }),
         ("block_number", |snapshot| {
             snapshot.block_number = ABOVE_I_JSON_MAX;
         }),
-        ("operator_key_epoch", |snapshot| {
-            snapshot.operator_key_epoch = ABOVE_I_JSON_MAX;
+        ("held_amount", |snapshot| {
+            snapshot.held_amount = ABOVE_I_JSON_MAX;
+        }),
+        ("slashed_amount", |snapshot| {
+            snapshot.slashed_amount = ABOVE_I_JSON_MAX;
         }),
         ("observed_at", |snapshot| {
             snapshot.observed_at = ABOVE_I_JSON_MAX;
@@ -255,9 +304,17 @@ fn bond_snapshot_signs_and_conforms_to_its_schema() -> TestResult {
     let interloper = keypair(9);
 
     let signed = SignedExportEnvelope::sign(bond_snapshot_body(&seller)?, &observer)?;
-    (verify_signed_finalized_bond_snapshot(&signed, &observer.public_key()))?;
+    (verify_signed_finalized_bond_snapshot(&signed, &observer.id(), &*crate::support::KEYS))?;
+    assert!(matches!(
+        verify_signed_finalized_bond_snapshot(
+            &signed,
+            &observer.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     assert_eq!(
-        verify_signed_finalized_bond_snapshot(&signed, &interloper.public_key()),
+        verify_signed_finalized_bond_snapshot(&signed, &interloper.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("finalized_bond_snapshot"))
     );
 
@@ -293,5 +350,183 @@ fn bond_snapshot_signs_and_conforms_to_its_schema() -> TestResult {
         &unknown_finality,
         "unknown finality",
     )?;
+    Ok(())
+}
+
+#[test]
+fn bond_snapshot_requires_independent_subject_and_seller() -> TestResult {
+    use std::cell::Cell;
+
+    struct CountingResolver {
+        key: PublicKey,
+        calls: Cell<usize>,
+    }
+
+    impl RoleKeyResolver for CountingResolver {
+        fn resolve(&self, role: AuthorityRole, _id: &KeyId) -> Option<PublicKey> {
+            assert_eq!(role, AuthorityRole::Subject);
+            self.calls.set(self.calls.get() + 1);
+            Some(self.key.clone())
+        }
+    }
+
+    let seller = keypair(45);
+    let observer = keypair(46);
+    let other = keypair(9);
+    let body = bond_snapshot_body(&seller)?;
+    let signed = SignedFindingFinalizedBondSnapshot::sign(body.clone(), &observer)?;
+    let foreign = SignedFindingFinalizedBondSnapshot::sign(body.clone(), &other)?;
+    let self_observed = SignedFindingFinalizedBondSnapshot::sign(body, &seller)?;
+    let swapped =
+        SignedFindingFinalizedBondSnapshot::sign(bond_snapshot_body(&observer)?, &seller)?;
+    let mut keys = CountingResolver {
+        key: Keypair::from_seed(&[9; 32]).public_key(),
+        calls: Cell::new(0),
+    };
+    for (artifact, pin) in [
+        (&foreign, observer.id()),
+        (&self_observed, seller.id()),
+        (&swapped, observer.id()),
+    ] {
+        artifact.clone().verify(&*crate::support::KEYS)?;
+        assert_eq!(
+            verify_signed_finalized_bond_snapshot(artifact, &pin, &keys),
+            Err(FindingError::AuthorityMismatch("finalized_bond_snapshot"))
+        );
+    }
+    assert_eq!(keys.calls.get(), 0);
+    let wrong_role = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        AuthorityRole::Receipt,
+        Keypair::from_seed(&[46; 32]).public_key(),
+    )])?;
+    assert_eq!(
+        verify_signed_finalized_bond_snapshot(&signed, &observer.id(), &wrong_role),
+        Err(FindingError::UnresolvedSigner("finalized_bond_snapshot"))
+    );
+
+    // Returning a different enrolled Subject for the correct query cannot
+    // turn that Subject into the observer.
+    assert_eq!(
+        verify_signed_finalized_bond_snapshot(&signed, &observer.id(), &keys),
+        Err(FindingError::AuthorityMismatch("finalized_bond_snapshot"))
+    );
+    assert_eq!(keys.calls.get(), 1);
+    keys.key = Keypair::from_seed(&[46; 32]).public_key();
+    verify_signed_finalized_bond_snapshot(&signed, &observer.id(), &keys)?;
+    assert_eq!(keys.calls.get(), 2);
+    Ok(())
+}
+
+#[test]
+fn bond_snapshot_body_and_signed_reference_have_distinct_preimages() -> TestResult {
+    let observer = keypair(46);
+    let body = bond_snapshot_body(&keypair(45))?;
+    let signed = SignedFindingFinalizedBondSnapshot::sign(body.clone(), &observer)?;
+    let renewed = SignedFindingFinalizedBondSnapshot::sign(body.clone(), &observer)?;
+    let another = SignedFindingFinalizedBondSnapshot::sign(body.clone(), &keypair(9))?;
+    for artifact in [&signed, &renewed] {
+        verify_signed_finalized_bond_snapshot(artifact, &observer.id(), &*crate::support::KEYS)?;
+    }
+    assert_ne!(signed.signature, renewed.signature);
+    assert_eq!(signed.body_ref()?, renewed.body_ref()?);
+    assert_eq!(signed.body.snapshot_id, another.body.snapshot_id);
+    assert_ne!(signed.body_ref()?, another.body_ref()?);
+
+    let mut changed = signed.clone();
+    changed.body.operator_key_id = keypair(41).id();
+    assert_eq!(
+        changed.body.validate(),
+        Err(FindingError::ArtifactIdMismatch("snapshot_id"))
+    );
+    changed.body.snapshot_id = compute_snapshot_id(&changed.body)?;
+    changed.body.validate()?;
+    assert_ne!(changed.body.snapshot_id, signed.body.snapshot_id);
+    assert_ne!(signed.body_ref()?, changed.body_ref()?);
+    assert_eq!(
+        verify_signed_finalized_bond_snapshot(&changed, &observer.id(), &*crate::support::KEYS),
+        Err(FindingError::EnvelopeSignatureInvalid(
+            "finalized_bond_snapshot"
+        ))
+    );
+    Ok(())
+}
+
+#[test]
+fn bond_snapshot_matches_independent_statement_digest_examples() -> TestResult {
+    // Synthetic inputs only. These deterministic checks do not authenticate a
+    // signature or establish an allocation hold.
+    let mut second = bond_snapshot_body(&keypair(45))?;
+    second.seller = KeyId::from_bytes([0x11; 32]);
+    second.operator_key_id = KeyId::from_bytes([0x22; 32]);
+    second.observed_finality = FindingObservedFinality::Finalized;
+    let mut first = second.clone();
+    first.allocation_id =
+        "9de1fce0b7a07a080f8ccbf37514930142bf0897c4537ce94868aa01861e2be1".to_owned();
+    first.block_hash = format!("0x{}", "bb".repeat(32));
+    first.chain_id = "chio-devnet".to_owned();
+    first.held_amount = 0;
+    first.locked_amount = 5_000;
+    first.observed_at = 1_750_086_401;
+    first.observed_finality = FindingObservedFinality::Confirmations { depth: 96 };
+    first.vault_contract = "vault:finding-collateral".to_owned();
+    first.vault_id = "vault-01".to_owned();
+    for (mut body, expected_id, expected_ref) in [
+        (
+            first,
+            "7f6d79df6a7f6cea47ecaf3c53e877b1394ece86ad1970f68839e83e465e9b71",
+            "777c9a6dbd6e7c2ef2580187a0c3e8959e847f5e7d5c111ec1d80d5db7529af7",
+        ),
+        (
+            second,
+            "1aca61d95e74b78b35fef03cb8a6a9d83db287c035850d0e2df2c3618686ced1",
+            "3533e8d2c30c6030dce94cd8ba095d9ab88539995b1402b9634376ec0ad96aad",
+        ),
+    ] {
+        body.snapshot_id = compute_snapshot_id(&body)?;
+        assert_eq!(body.snapshot_id, expected_id);
+        body.validate()?;
+        let envelope = SignedFindingFinalizedBondSnapshot {
+            body,
+            signer: KeyId::from_bytes([0x33; 32]),
+            signature: Signature::from_bytes(&[0; SIGNATURE_LEN])?,
+        };
+        assert_eq!(envelope.body_ref()?.to_hex(), expected_ref);
+    }
+    Ok(())
+}
+
+#[test]
+fn bond_snapshot_finality_has_two_exact_forms() -> TestResult {
+    for finality in [
+        FindingObservedFinality::Finalized,
+        FindingObservedFinality::Confirmations { depth: 1 },
+        FindingObservedFinality::Confirmations {
+            depth: ABOVE_I_JSON_MAX - 1,
+        },
+    ] {
+        let wire = serde_json::to_string(&finality)?;
+        assert_eq!(
+            serde_json::from_str::<FindingObservedFinality>(&wire)?,
+            finality
+        );
+    }
+    for invalid in [
+        r#""confirmations""#,
+        r#"{"finalized":null}"#,
+        r#"{"confirmations":[1]}"#,
+        r#"{"confirmations":{"depth":0}}"#,
+        r#"{"confirmations":{"depth":9007199254740992}}"#,
+        r#"{"confirmations":{"depth":1.0}}"#,
+        r#"{"confirmations":{"depth":1,"extra":1}}"#,
+        r#"{"confirmations":{"depth":1,"depth":1}}"#,
+        r#"{"confirmations":{"depth":1},"confirmations":{"depth":1}}"#,
+        r#"{"confirmations":{"depth":1},"extra":1}"#,
+        r#"[{"depth":1}]"#,
+    ] {
+        assert!(
+            serde_json::from_str::<FindingObservedFinality>(invalid).is_err(),
+            "{invalid}"
+        );
+    }
     Ok(())
 }

@@ -3,15 +3,57 @@
 
 use sha2::{Digest, Sha256};
 
-const CATALOG_ROWS: usize = 442;
+const CATALOG_ROWS: usize = 448;
 
 /// SHA-256 of the catalog serialized as one `schema\tartifact_kind\tintroduced_by\n`
 /// line per row, in catalog order, with empty metadata fields for a row that
 /// has no registry entry.
-const CATALOG_SHA256: &str = "8e63665459dd1b8ccfcb14f014aa97bc68c5576be7f078168685158bf1e78837";
+const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
+
+const RETIRED: [&str; 13] = [
+    // W3a retires two wrappers. The third id survives only on stored records.
+    "chio.call_chain_continuation.v1",
+    "chio.governed-upstream-call-chain-proof.v1",
+    "chio.request_lineage_record.v1",
+    // W2d retires four federation exports and six FROST ids.
+    "chio.federation-activation-exchange.v1",
+    "chio.federation-qualification-matrix.v1",
+    "chio.federation-quorum-report.v1",
+    "chio.federation-reputation-clearing.v1",
+    "chio.frost.authorization-slot-checkpoint.v1",
+    "chio.frost.authorization.v1",
+    "chio.frost.dkg-package.v1",
+    "chio.frost.dkg-round2-sealed.v1",
+    "chio.frost.epoch-checkpoint.v1",
+    "chio.frost.roster.v1",
+];
+
+// Authenticate the entire original catalog before projecting the permitted
+// removals. In particular, never filter unexpected rows out of the live set.
+fn expected_catalog() -> Result<String, serde_json::Error> {
+    let rows: Vec<[String; 3]> = serde_json::from_str(include_str!(
+        "support/signed_catalog_before_retirements.json"
+    ))?;
+    assert_eq!(rows.len(), CATALOG_ROWS);
+    let mut original = String::new();
+    let mut expected = String::new();
+    for [schema, kind, introduced_by] in rows {
+        let line = format!("{schema}\t{kind}\t{introduced_by}\n");
+        original.push_str(&line);
+        if !RETIRED.contains(&schema.as_str()) {
+            expected.push_str(&line);
+        }
+    }
+    assert_eq!(
+        hex::encode(Sha256::digest(original.as_bytes())),
+        CATALOG_SHA256
+    );
+    assert_eq!(expected.lines().count(), CATALOG_ROWS - RETIRED.len());
+    Ok(expected)
+}
 
 #[test]
-fn built_in_catalog_matches_pinned_rows_in_order() {
+fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Error> {
     let mut registry = chio_core_types::built_in_signed_artifact_registry()
         .into_iter()
         .peekable();
@@ -35,12 +77,23 @@ fn built_in_catalog_matches_pinned_rows_in_order() {
     );
     assert_eq!(
         chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS.len(),
-        CATALOG_ROWS,
+        CATALOG_ROWS - RETIRED.len() + 5,
         "catalog row count changed"
     );
+    // Preserve the original catalog digest and pin the CR-7, B3 and CR-4 appends.
+    let Some(current) = serialized.strip_suffix(concat!(
+        "chio.authority-recovery.v1\t\t\n",
+        "chio.channel.reservation-payer.v1\t\t\n",
+        "chio.channel.reservation-authority.v1\t\t\n",
+        "chio.web3-escrow-release-key-offer.v1\t\t\n",
+        "chio.web3-bond-release-key-offer.v1\t\t\n",
+    )) else {
+        panic!("expected the pending CR-7, B3 and CR-4 rows last");
+    };
     assert_eq!(
-        hex::encode(Sha256::digest(serialized.as_bytes())),
-        CATALOG_SHA256,
-        "catalog rows, metadata or order changed:\n{serialized}"
+        current,
+        expected_catalog()?,
+        "catalog rows, metadata or order changed"
     );
+    Ok(())
 }

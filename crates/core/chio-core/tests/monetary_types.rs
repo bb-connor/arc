@@ -20,13 +20,15 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
+
 use chio_core::{
     capability::{
         attenuation::Attenuation,
         scope::{ChioScope, MonetaryAmount, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     },
-    Keypair,
+    AuthorityRole, Keypair, RoleSigner,
 };
 
 // ---------------------------------------------------------------------------
@@ -434,8 +436,10 @@ fn subset_per_invocation_cost() {
 // ---------------------------------------------------------------------------
 #[test]
 fn signed_token_with_monetary_grant_roundtrip() {
-    let kp = Keypair::generate();
-    let subject_kp = Keypair::generate();
+    let issuer = Keypair::generate();
+    let pinned_issuer = issuer.public_key();
+    let subject = Keypair::generate().public_key();
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
 
     let monetary_grant = ToolGrant {
         server_id: "srv-payments".to_string(),
@@ -450,8 +454,8 @@ fn signed_token_with_monetary_grant_roundtrip() {
 
     let body = CapabilityTokenBody {
         id: "cap-monetary-001".to_string(),
-        issuer: kp.public_key(),
-        subject: subject_kp.public_key(),
+        issuer: pinned_issuer.id(),
+        subject: subject.id(),
         scope: make_scope(vec![monetary_grant]),
         issued_at: 1_000_000,
         expires_at: 2_000_000,
@@ -459,11 +463,11 @@ fn signed_token_with_monetary_grant_roundtrip() {
         aggregate_invocation_budget: None,
     };
 
-    let token = CapabilityToken::sign(body, &kp).unwrap();
+    let token = CapabilityToken::sign(body, &signer).unwrap();
 
     // Verify signature before serialization
     assert!(
-        token.verify_integrity_embedded_key().unwrap(),
+        token.verify_signature(&pinned_issuer).unwrap(),
         "token signature must be valid before serialization"
     );
 
@@ -473,9 +477,15 @@ fn signed_token_with_monetary_grant_roundtrip() {
 
     // Verify signature still holds after deserialization
     assert!(
-        restored.verify_integrity_embedded_key().unwrap(),
+        restored.verify_signature(&pinned_issuer).unwrap(),
         "token signature must be valid after JSON round-trip"
     );
+    assert_eq!(restored.issuer, pinned_issuer.id());
+    assert_eq!(restored.subject, subject.id());
+    assert!(matches!(
+        restored.verify_signature(&subject),
+        Err(chio_core::Error::SignerKeyMismatch)
+    ));
 
     // Verify monetary fields survived the round-trip
     let grant = &restored.scope.grants[0];

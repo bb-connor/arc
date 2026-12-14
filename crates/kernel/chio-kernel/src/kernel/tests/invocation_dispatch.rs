@@ -123,7 +123,7 @@ async fn invocation_and_dispatch_identities_survive_every_resolved_delivery_rout
                 .unwrap();
             for (_, context, _) in seen.lock().unwrap().iter() {
                 assert_eq!(context.capability_id(), cap.id);
-                assert_eq!(context.subject_key(), agent.public_key().to_hex());
+                assert_eq!(context.subject_key(), agent.public_key().id().to_hex());
                 assert_eq!(context.dispatch(), Some(&expected));
             }
             assert_eq!(seen.lock().unwrap().len(), if stream { 1 } else { 2 });
@@ -298,7 +298,7 @@ async fn blocking_adapter_preserves_kernel_caller_binding_in_value_and_cost_path
         assert_eq!(context.server_id(), request.server_id);
         assert_eq!(context.tool_name(), request.tool_name);
         assert_eq!(context.capability_id(), capability.id);
-        assert_eq!(context.subject_key(), agent.public_key().to_hex());
+        assert_eq!(context.subject_key(), agent.public_key().id().to_hex());
         assert_eq!(
             context.capability_hash(),
             chio_core_types::crypto::sha256_hex(&chio_core_types::crypto::canonical_json_bytes(

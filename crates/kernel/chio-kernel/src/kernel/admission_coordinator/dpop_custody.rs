@@ -25,6 +25,7 @@ impl ChioKernel {
             ));
         }
         let runtime = self.durable_runtime()?;
+        let original = runtime.participant_release_authority(operation, None)?;
         let mut history = load_exact_history(runtime, operation, now)?;
         validate_recovery_history(operation, &history)?;
         let Some(claim) = history
@@ -33,6 +34,7 @@ impl ChioKernel {
         else {
             return Ok(());
         };
+        let _release = runtime.participant_release_authority(operation, Some(&original))?;
         store_call("release", || {
             runtime
                 .store

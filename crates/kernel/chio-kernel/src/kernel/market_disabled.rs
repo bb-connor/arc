@@ -19,6 +19,11 @@ use crate::runtime::ToolCallRequest;
 
 const MARKET_DISABLED: &str = "finding market support is not compiled into this kernel";
 
+// No evidence can exist when the market implementation is absent.
+pub(crate) struct DisabledFindingPoolTerminal {
+    _private: (),
+}
+
 fn market_marked(grant: &ToolGrant) -> bool {
     grant.constraints.iter().any(|constraint| {
         matches!(
@@ -34,6 +39,7 @@ impl ChioKernel {
         grant: &ToolGrant,
         _request: &ToolCallRequest,
         _now_unix_secs: u64,
+        _caller_binding: Option<&crate::finding_purchase::FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingPurchase>, FindingDenial> {
         if market_marked(grant) {
             return Err(FindingDenial::unavailable(MARKET_DISABLED));
@@ -46,6 +52,7 @@ impl ChioKernel {
         grant: &ToolGrant,
         _request: &ToolCallRequest,
         _now_unix_secs: u64,
+        _caller_binding: Option<&crate::finding_purchase::FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingRecovery>, FindingDenial> {
         if market_marked(grant) {
             return Err(FindingDenial::unavailable(MARKET_DISABLED));
@@ -58,6 +65,7 @@ impl ChioKernel {
         grant: &ToolGrant,
         _request: &ToolCallRequest,
         _now_unix_secs: u64,
+        _caller_binding: Option<&crate::finding_purchase::FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingRecoveryAdmission>, FindingDenial> {
         if market_marked(grant) {
             return Err(FindingDenial::unavailable(MARKET_DISABLED));
@@ -70,6 +78,7 @@ impl ChioKernel {
         _request: &ToolCallRequest,
         _matched_grant_index: usize,
         verified_purchase: Option<&VerifiedFindingPurchase>,
+        _caller_binding: Option<&crate::finding_purchase::FindingCallerBinding<'_>>,
     ) -> Result<Option<serde_json::Value>, KernelError> {
         if verified_purchase.is_some() {
             return Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()));
@@ -82,6 +91,7 @@ impl ChioKernel {
         _request: &ToolCallRequest,
         _matched_grant_index: usize,
         verified_recovery: Option<&VerifiedFindingRecoveryAdmission>,
+        _caller_binding: Option<&crate::finding_purchase::FindingCallerBinding<'_>>,
     ) -> Result<Option<serde_json::Value>, KernelError> {
         if verified_recovery.is_some() {
             return Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()));
@@ -94,6 +104,7 @@ impl ChioKernel {
         grant: &ToolGrant,
         _request: &ToolCallRequest,
         metadata: Option<&serde_json::Value>,
+        _caller_binding: Option<&crate::finding_purchase::FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingPurchase>, KernelError> {
         let carries_snapshot =
             metadata
@@ -114,6 +125,7 @@ impl ChioKernel {
         grant: &ToolGrant,
         _request: &ToolCallRequest,
         metadata: Option<&serde_json::Value>,
+        _caller_binding: Option<&crate::finding_purchase::FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingRecoveryAdmission>, KernelError> {
         let carries_snapshot =
             metadata
@@ -175,12 +187,22 @@ impl ChioKernel {
         Ok(0)
     }
 
+    pub(crate) fn resolve_finding_purchase_caller(
+        &self,
+        _binding: &crate::finding_purchase::FindingCallerBinding<'_>,
+        _usage: crate::finding_purchase::PurchaseSubjectUse,
+    ) -> Result<chio_core::PublicKey, FindingDenial> {
+        Err(FindingDenial::unavailable(MARKET_DISABLED))
+    }
+
     pub(crate) fn claim_finding_pool_delivery(
         &self,
         _purchase: &VerifiedFindingPurchase,
-        _request_id: &str,
+        _tenant_id: Option<&str>,
         _trusted_now_unix_ms: u64,
         _durable_admission_operation_id: Option<&str>,
+        _caller: &chio_core::PublicKey,
+        _require_fresh: impl FnMut() -> Result<(), crate::finding_pool::FindingPoolLedgerError>,
     ) -> Result<(), crate::finding_pool::FindingPoolLedgerError> {
         Err(crate::finding_pool::FindingPoolLedgerError::Storage(
             MARKET_DISABLED.to_owned(),
@@ -207,20 +229,49 @@ impl ChioKernel {
         ))
     }
 
-    pub(crate) fn settle_finding_pool_delivery_terminal(
+    pub(crate) fn require_finding_pool_delivery_terminal(
         &self,
-        _durable_admission_operation_id: &str,
+        _operation_id: &str,
+        _tenant_id: Option<&str>,
         _purchase: &VerifiedFindingPurchase,
         _disposition: &crate::tool_outcome::SettlementDispositionV1,
-    ) -> Result<(), KernelError> {
+        _caller: &chio_core::PublicKey,
+    ) -> Result<Option<DisabledFindingPoolTerminal>, KernelError> {
         Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()))
     }
 
-    pub(crate) fn require_finding_pool_delivery_terminal(
+    pub(crate) fn lookup_finding_pool_delivery_terminal(
         &self,
+        _operation_id: &str,
+        _tenant_id: Option<&str>,
         _purchase: &VerifiedFindingPurchase,
         _disposition: &crate::tool_outcome::SettlementDispositionV1,
-    ) -> Result<(), KernelError> {
+        _caller: &chio_core::PublicKey,
+        _receipt: &chio_core::receipt::body::ChioReceipt,
+    ) -> Result<
+        crate::finding_purchase::FindingPoolDelivery<DisabledFindingPoolTerminal>,
+        KernelError,
+    > {
+        Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()))
+    }
+
+    pub(crate) fn revalidate_finding_pool_delivery_terminal(
+        &self,
+        _pending: DisabledFindingPoolTerminal,
+        _caller: &chio_core::PublicKey,
+    ) -> Result<DisabledFindingPoolTerminal, KernelError> {
+        Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()))
+    }
+
+    pub(crate) fn settle_finding_pool_delivery_terminal(
+        &self,
+        _pending: DisabledFindingPoolTerminal,
+        _require_fresh: impl FnOnce() -> Result<(), KernelError>,
+    ) -> Result<bool, KernelError> {
+        Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()))
+    }
+
+    pub(crate) fn publish_finding_pool_delivery_terminal(&self) -> Result<(), KernelError> {
         Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()))
     }
 }

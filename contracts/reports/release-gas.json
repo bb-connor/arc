@@ -1,0 +1,67 @@
+{
+  "schema": "chio.release-gas.v1",
+  "compiler": "0.8.30",
+  "optimizer_runs": 200,
+  "evm_version": "paris",
+  "runs": 64,
+  "createEscrow": {
+    "min": 325143,
+    "mean": 325159.6875,
+    "max": 325167
+  },
+  "release": {
+    "min": 299453,
+    "mean": 330008.28125,
+    "max": 364463
+  },
+  "escrowClaim": {
+    "min": 76482,
+    "mean": 76499.4375,
+    "max": 76501
+  },
+  "refund": {
+    "min": 62543,
+    "mean": 62560.296875,
+    "max": 62562
+  },
+  "lockBond": {
+    "min": 374445,
+    "mean": 374471.4375,
+    "max": 374481
+  },
+  "settleBond0": {
+    "min": 283643,
+    "mean": 310340.46875,
+    "max": 338753
+  },
+  "settleBond1": {
+    "min": 324632,
+    "mean": 357325.0625,
+    "max": 389738
+  },
+  "settleBond16": {
+    "min": 714987,
+    "mean": 749674.40625,
+    "max": 775167
+  },
+  "bondClaim": {
+    "min": 71624,
+    "mean": 71641.8125,
+    "max": 71644
+  },
+  "withdraw": {
+    "min": 64515,
+    "mean": 64522.875,
+    "max": 64524
+  },
+  "anchorFirst": {
+    "min": 48508,
+    "mean": 48540.4375,
+    "max": 48544
+  },
+  "anchorRepeat": {
+    "min": 25484,
+    "mean": 25516.4375,
+    "max": 25520
+  }
+}

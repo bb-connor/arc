@@ -56,8 +56,6 @@ pub mod approval;
 #[cfg(not(loom))]
 pub mod authority;
 #[cfg(not(loom))]
-pub mod boot;
-#[cfg(not(loom))]
 pub mod budget_store;
 #[cfg(not(loom))]
 pub mod caller_delivery;
@@ -71,8 +69,6 @@ pub mod compliance_certificate;
 pub mod compliance_score;
 #[cfg(not(loom))]
 pub mod cost_attribution;
-#[cfg(not(loom))]
-pub mod custody;
 #[cfg(not(loom))]
 pub mod dispatch_status;
 #[cfg(not(loom))]
@@ -116,7 +112,6 @@ pub mod payment;
 #[cfg(not(loom))]
 pub mod post_invocation;
 #[cfg(not(loom))]
-#[allow(deprecated)]
 pub mod provider_verdict;
 #[cfg(not(loom))]
 pub mod receipt_analytics;
@@ -223,17 +218,10 @@ pub(crate) use tracing::{debug, info, warn};
 
 #[cfg(not(loom))]
 pub(crate) use receipt_support::*;
-// Hybrid receipt signing path. The kernel boot wiring constructs a
-// `Box<dyn SigningBackend>` from `KernelCryptoFloor` plus an optional
-// ML-DSA-65 seed; consumers (kernel boot, integration tests, custody
-// envelope issuance) sign through the resulting backend so the receipt body
-// remains byte-identical across classical and hybrid paths under
-// `crypto_floor=allow_classical`.
 #[cfg(not(loom))]
 pub use receipt_support::{
-    kernel_signing_backend, receipt_body_fields_coupled, scope_receipt_ids_for_current_thread,
-    sign_receipt_body_hybrid_canonical, sign_receipt_body_with_backend, KernelCryptoFloor,
-    KernelSigningBackendError, ReceiptCouplingExpectation, ReceiptIdScope, SignedHybridReceipt,
+    receipt_body_fields_coupled, scope_receipt_ids_for_current_thread, sign_receipt_body,
+    ReceiptCouplingExpectation, ReceiptIdScope,
 };
 #[cfg(not(loom))]
 pub(crate) use request_matching::{
@@ -480,8 +468,6 @@ pub use cost_attribution::{
     MAX_COST_ATTRIBUTION_LIMIT,
 };
 #[cfg(not(loom))]
-pub use custody::PasskeyCapabilityVerifier;
-#[cfg(not(loom))]
 pub use dpop::{
     is_supported_dpop_schema, verify_dpop_proof_stateless, DpopConfig, DpopNonceStore, DpopProof,
     DpopProofBody, DPOP_SCHEMA,
@@ -661,6 +647,12 @@ pub use chio_core::receipt::metadata::{
 };
 
 #[cfg(not(loom))]
+pub use kernel::authorities::{
+    AuthorityProfile, AuthoritySeedSource, CapabilityIssuerLease, CapabilityIssuerView,
+    FrozenSignerIdentityV1, FrozenSignerMismatch, KernelAuthorities, KernelAuthoritiesError,
+    KernelAuthoritiesSpec, KernelAuthoritySnapshot, LocalRootSeed, SeedSourceError,
+};
+#[cfg(not(loom))]
 pub use kernel::{
     active_response_admission_artifact_payload_digest,
     active_response_artifact_authority_signing_body, active_response_submission_proof_digest,
@@ -684,15 +676,17 @@ pub use kernel::{
     AuthoritativeCorrelatedFindingEvidence, AutomaticActiveResponseDispatchFenceOutcome,
     AutomaticActiveResponsePermit, CapabilityId, CapabilityIssuanceAdmissionAuthority,
     ChildReceiptLog, ChioKernel, ClientDenialCode, DispatchCommittedActiveResponseResume,
-    FederationTreatyAdmissionBinding, FederationTreatyVerification,
+    FederationTreatyAdmissionBinding, FederationTreatyVerification, FreshActiveResponseCommit,
+    FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
     GovernedActiveResponseReservation, GovernedSecurityRuntimePublication,
     GovernedSecurityRuntimeStatus, Guard, GuardContext, GuardDecision, HotPathDeadlineConfig,
-    HotPathStage, HybridSigningConfig, KernelBuildError, KernelConfig, KernelError,
-    MemoryBudgetConfig, NativeSecurityAdmissionContext, NativeSecurityFlowJoinAuthority,
-    NativeSecurityNoncePreflightJoinAuthority, NestedToolCallProofs, OverloadResource,
-    PreDispatchActiveResponseReconstruction, PreInvocationGuardOutput,
-    PreparedActiveResponseAdmission, PreparedNativeSecurityEgress, PromptProvider,
-    ProtocolRefusalReason, ProtocolRefusalSummary, ProtocolRequestDigest,
+    HotPathStage, KernelBuildError, KernelConfig, KernelError, MemoryBudgetConfig,
+    NativeSecurityAdmissionContext, NativeSecurityFlowJoinAuthority,
+    NativeSecurityNoncePreflightJoinAuthority, NestedToolCallProofs,
+    OriginalActiveResponseAuthority, OriginalCallerReconciliation, OriginalToolRecoveries,
+    OriginalToolRecovery, OverloadResource, PreDispatchActiveResponseReconstruction,
+    PreInvocationGuardOutput, PreparedActiveResponseAdmission, PreparedNativeSecurityEgress,
+    PromptProvider, ProtocolRefusalReason, ProtocolRefusalSummary, ProtocolRequestDigest,
     ProtocolRequestDigestSource, ReceiptDeliveryStep, ReceiptLog, ReplayClockDirection,
     ResourceProvider, ResponseDispatchPreparationRequest, RuntimeAdmissionContext,
     RuntimeAdmissionDecision, RuntimeAdmissionHook, RuntimeAdmissionReadinessToken,
@@ -730,7 +724,9 @@ pub use kernel::VerifiedNativeDispatchCredentials;
 #[cfg(all(not(loom), feature = "admission-test-support"))]
 pub use kernel::{CallerExecutionCheckpoint, CallerExecutionCheckpointHook};
 #[cfg(not(loom))]
-pub use kernel::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
+pub use kernel::{
+    CallerExecutionReport, CallerStartCredentials, CallerStartResponse, OriginalEvaluationAuthority,
+};
 
 #[cfg(not(loom))]
 /// Settlement observer surface. Re-exported so integration tests and

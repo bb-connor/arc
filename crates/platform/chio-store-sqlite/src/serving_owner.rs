@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chio_core::StoreMutationFence;
+use chio_kernel::admission_operation::{
+    OriginalAdmissionAuthorities, UnavailableOriginalAdmissionAuthorities,
+};
 use chio_kernel::budget_store::{
     BudgetEventAuthority, BudgetGuaranteeLevel, RevocationCommitMetadata,
 };
@@ -191,6 +194,7 @@ pub enum SqliteServingOwnerError {
 }
 
 pub(crate) struct SqliteServingOwner {
+    original_authorities: Arc<dyn OriginalAdmissionAuthorities>,
     pub(crate) clock: Arc<dyn chio_security_types::clock::Clock>,
     pub(crate) clock_fence: Arc<Mutex<chio_security_types::clock::ClockFence>>,
     rollback_anchor: RollbackAnchor,
@@ -201,6 +205,12 @@ pub(crate) struct SqliteServingOwner {
 }
 
 impl SqliteServingOwner {
+    /// Every writer and read companion uses the authority source selected
+    /// before startup reconciliation, including while checking history.
+    pub(crate) fn original_authorities(&self) -> &dyn OriginalAdmissionAuthorities {
+        self.original_authorities.as_ref()
+    }
+
     pub(crate) fn outcome_unknown(&self, detail: impl Into<String>) -> SqliteServingOwnerError {
         self.poisoned.store(true, Ordering::Release);
         SqliteServingOwnerError::OutcomeUnknown(detail.into())
@@ -242,7 +252,8 @@ impl SqliteServingOwner {
         anchored: &AnchorRecord,
     ) -> Result<(), SqliteServingOwnerError> {
         self.require_unpoisoned()?;
-        self.rollback_anchor.verify_extends(connection, anchored)
+        self.rollback_anchor
+            .verify_extends(connection, anchored, self.original_authorities())
     }
 
     /// Read the anchor a companion read will prove against. Callers take
@@ -278,6 +289,7 @@ impl SqliteServingOwner {
             projection_key,
             projection_sequence,
             &self.fence,
+            self.original_authorities(),
         )
     }
 
@@ -285,14 +297,22 @@ impl SqliteServingOwner {
         &self,
         transaction: &Transaction<'_>,
     ) -> Result<bool, SqliteServingOwnerError> {
-        append_finding_challenge_projection_if_changed(transaction, &self.fence)
+        append_finding_challenge_projection_if_changed(
+            transaction,
+            &self.fence,
+            self.original_authorities(),
+        )
     }
 
     pub(crate) fn append_finding_status_projection_if_changed(
         &self,
         transaction: &Transaction<'_>,
     ) -> Result<bool, SqliteServingOwnerError> {
-        append_finding_status_projection_if_changed(transaction, &self.fence)
+        append_finding_status_projection_if_changed(
+            transaction,
+            &self.fence,
+            self.original_authorities(),
+        )
     }
 
     pub(crate) fn sync_authority_anchor(
@@ -312,7 +332,10 @@ impl SqliteServingOwner {
                 "authority database changed outside its serving-owner connection".to_string(),
             ));
         }
-        if let Err(error) = self.rollback_anchor.sync_after_commit(connection) {
+        if let Err(error) = self
+            .rollback_anchor
+            .sync_after_commit(connection, self.original_authorities())
+        {
             self.poisoned.store(true, Ordering::Release);
             return Err(SqliteServingOwnerError::OutcomeUnknown(error.to_string()));
         }
@@ -353,9 +376,25 @@ impl SqliteAuthorityStore {
         }
     }
 
+    /// Provision an empty store without providing admission custody.
+    /// Reopening history that requires original keys fails closed.
     pub fn provision(
         database_path: impl AsRef<Path>,
         lock_root: impl AsRef<Path>,
+    ) -> Result<(), SqliteServingOwnerError> {
+        Self::provision_with_original_authorities(
+            database_path,
+            lock_root,
+            &UnavailableOriginalAdmissionAuthorities,
+        )
+    }
+
+    /// Validate existing admission history against independent host custody
+    /// before migrating its rollback anchor or taking a new lease.
+    pub fn provision_with_original_authorities(
+        database_path: impl AsRef<Path>,
+        lock_root: impl AsRef<Path>,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<(), SqliteServingOwnerError> {
         Self::ensure_serving_supported()?;
         let database_path = database_path.as_ref();
@@ -404,11 +443,11 @@ impl SqliteAuthorityStore {
             validate_open_lock_file(&lock_root, &lock_file, &record)?;
             validate_provisioning_record(&canonical_database_path, &lock_root, &record)?;
             relocation::refuse_exported(&connection)?;
-            validate_serving_schema(&mut connection)?;
+            validate_serving_schema(&mut connection, authorities)?;
             SqliteBudgetStore::rebuild_snapshot_proof_caches(&mut connection)
                 .map_err(SqliteServingOwnerError::BudgetSchema)?;
             reset_derived_budget_ack_cache(&connection)?;
-            verify_authority_store_invariants(&connection)?;
+            verify_authority_store_invariants(&connection, authorities)?;
             validate_database_identity(&canonical_database_path, &expected_database)?;
             connection.execute_batch("PRAGMA wal_checkpoint(FULL);")?;
             File::open(&canonical_database_path)?.sync_all()?;
@@ -421,7 +460,7 @@ impl SqliteAuthorityStore {
                 record.lock_device,
                 record.lock_inode,
             )?;
-            rollback_anchor.migrate_offline(&connection)?;
+            rollback_anchor.migrate_offline(&connection, authorities)?;
             validate_database_identity(&canonical_database_path, &expected_database)?;
             path_identity::ensure(&lock_root, &canonical_database_path, &record.store_uuid)?;
             return Ok(());
@@ -495,10 +534,10 @@ impl SqliteAuthorityStore {
                     "serving-owner insert did not affect exactly one row".to_string(),
                 ));
             }
-            initialize_serving_components(&schema)?;
-            seed_global_baseline(transaction)?;
+            initialize_serving_components(&schema, authorities)?;
+            seed_global_baseline(transaction, authorities)?;
             validate_serving_catalog(transaction)?;
-            verify_authority_store_invariants(transaction)?;
+            verify_authority_store_invariants(transaction, authorities)?;
             schema.commit().map_err(|error| {
                 SqliteServingOwnerError::OutcomeUnknown(format!(
                     "sqlite authority provisioning commit outcome is unknown: {error}"
@@ -522,7 +561,7 @@ impl SqliteAuthorityStore {
         SqliteBudgetStore::rebuild_snapshot_proof_caches(&mut connection)
             .map_err(SqliteServingOwnerError::BudgetSchema)?;
         reset_derived_budget_ack_cache(&connection)?;
-        verify_authority_store_invariants(&connection)?;
+        verify_authority_store_invariants(&connection, authorities)?;
         validate_database_identity(&database_path, &expected_database)?;
         File::open(&database_path)?.sync_all()?;
         File::open(&lock_root)?.sync_all()?;
@@ -537,7 +576,7 @@ impl SqliteAuthorityStore {
             read_u64(metadata_device(&lock_metadata)?, "lock_device")?,
             read_u64(metadata_inode(&lock_metadata)?, "lock_inode")?,
         )?;
-        rollback_anchor.seed_new(&connection)?;
+        rollback_anchor.seed_new(&connection, authorities)?;
         validate_database_identity(&database_path, &expected_database)?;
         path_identity::ensure(&lock_root, &database_path, &store_uuid)?;
         Ok(())
@@ -554,12 +593,31 @@ impl SqliteAuthorityStore {
         )
     }
 
+    /// Open without admission custody. Any request for an original signer is
+    /// refused, including when checking durable state during startup.
     pub fn open_serving_with_clock(
         database_path: impl AsRef<Path>,
         lock_root: impl AsRef<Path>,
         clock: Arc<dyn chio_security_types::clock::Clock>,
     ) -> Result<Self, SqliteServingOwnerError> {
+        Self::open_serving_with_original_authorities(
+            database_path,
+            lock_root,
+            clock,
+            Arc::new(UnavailableOriginalAdmissionAuthorities),
+        )
+    }
+
+    /// Install the same independent source for startup and the serving lease.
+    /// Historical checks cannot select fresh signing or dispatch authority.
+    pub fn open_serving_with_original_authorities(
+        database_path: impl AsRef<Path>,
+        lock_root: impl AsRef<Path>,
+        clock: Arc<dyn chio_security_types::clock::Clock>,
+        originals: Arc<dyn OriginalAdmissionAuthorities>,
+    ) -> Result<Self, SqliteServingOwnerError> {
         Self::ensure_serving_supported()?;
+        let authorities = originals.as_ref();
         let database_path = database_path.as_ref();
         validate_database_path_component(database_path)?;
         let database_path = fs::canonicalize(database_path)?;
@@ -594,7 +652,7 @@ impl SqliteAuthorityStore {
         validate_open_lock_file(&lock_root, &lock_file, &record)?;
         validate_provisioning_record(&database_path, &lock_root, &record)?;
         relocation::refuse_exported(&connection)?;
-        validate_serving_schema(&mut connection)?;
+        validate_serving_schema(&mut connection, authorities)?;
 
         connection.execute_batch(
             r#"
@@ -605,7 +663,7 @@ impl SqliteAuthorityStore {
             "#,
         )?;
         reset_derived_budget_ack_cache(&connection)?;
-        verify_authority_store_invariants(&connection)?;
+        verify_authority_store_invariants(&connection, authorities)?;
         let rollback_anchor = RollbackAnchor::new(
             lock_file,
             &lock_root,
@@ -613,7 +671,7 @@ impl SqliteAuthorityStore {
             record.lock_device,
             record.lock_inode,
         )?;
-        rollback_anchor.reconcile_startup(&connection)?;
+        rollback_anchor.reconcile_startup(&connection, authorities)?;
         validate_database_identity(&database_path, &expected_database)?;
         path_identity::ensure(&lock_root, &database_path, &record.store_uuid)?;
 
@@ -634,7 +692,7 @@ impl SqliteAuthorityStore {
                 "serving owner changed while acquiring the lock".to_string(),
             ));
         }
-        verify_authority_store_invariants(&transaction)?;
+        verify_authority_store_invariants(&transaction, authorities)?;
         let authority_head = transaction.query_row(
             "SELECT head_index FROM admission_authority_meta WHERE singleton = 1",
             [],
@@ -719,19 +777,20 @@ impl SqliteAuthorityStore {
                 "serving lease insert did not affect exactly one row".to_string(),
             ));
         }
-        verify_authority_store_invariants(&transaction)?;
+        verify_authority_store_invariants(&transaction, authorities)?;
         transaction.commit().map_err(|error| {
             SqliteServingOwnerError::OutcomeUnknown(format!(
                 "sqlite serving-owner epoch commit outcome is unknown: {error}"
             ))
         })?;
-        rollback_anchor.sync_after_commit(&connection)?;
+        rollback_anchor.sync_after_commit(&connection, authorities)?;
         if authority_data_version(&connection)? != expected_data_version {
             return Err(SqliteServingOwnerError::Invalid(
                 "authority database changed concurrently while opening".to_string(),
             ));
         }
         let owner = Arc::new(SqliteServingOwner {
+            original_authorities: originals,
             clock,
             clock_fence: Arc::new(Mutex::new(clock_fence)),
             rollback_anchor,
@@ -950,6 +1009,7 @@ impl SqliteAuthorityStore {
 
 fn initialize_serving_components(
     schema: &crate::schema_version::SchemaTransaction<'_>,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     SqliteBudgetStore::initialize_schema(schema).map_err(SqliteServingOwnerError::BudgetSchema)?;
     initialize_revocation_schema(schema, true)
@@ -962,13 +1022,13 @@ fn initialize_serving_components(
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
     initialize_serving_lease_schema(schema)?;
     relocation::initialize_serving_relocation_schema(schema)?;
-    crate::admission_operation_store::initialize_admission_operation_schema(schema)?;
+    crate::admission_operation_store::initialize_admission_operation_schema(schema, authorities)?;
     crate::channel_lifecycle_store::initialize_channel_lifecycle_schema(schema)?;
     crate::channel_release_publisher_store::initialize_channel_release_publisher_schema(schema)?;
     crate::delegation_store::initialize_work_delegation_schema(schema)?;
     crate::work_graph_store::initialize_work_graph_schema(schema)?;
     crate::root_exchange_store::initialize_root_exchange_schema(schema)?;
-    crate::tool_outcome_store::initialize_tool_outcome_schema(schema)
+    crate::tool_outcome_store::initialize_tool_outcome_schema(schema, authorities)
         .map_err(SqliteServingOwnerError::ToolOutcomeSchema)?;
     crate::finding_market_store::initialize_finding_market_schema(schema)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
@@ -990,17 +1050,22 @@ fn initialize_serving_components(
 }
 
 fn validate_serving_catalog(connection: &Connection) -> Result<(), SqliteServingOwnerError> {
+    // The reference database is always empty and must never consult live custody.
+    let authorities = &UnavailableOriginalAdmissionAuthorities;
     let mut reference = Connection::open_in_memory()?;
     let schema =
         crate::schema_version::SchemaTransaction::begin(&mut reference, SERVING_NAMESPACES)
             .map_err(SqliteServingOwnerError::Schema)?;
-    initialize_serving_components(&schema)?;
+    initialize_serving_components(&schema, authorities)?;
     schema.connection().execute_batch(SERVING_OWNER_SCHEMA)?;
     crate::schema_catalog::validate_against(connection, schema.connection())
         .map_err(SqliteServingOwnerError::Schema)
 }
 
-fn validate_serving_schema(connection: &mut Connection) -> Result<(), SqliteServingOwnerError> {
+fn validate_serving_schema(
+    connection: &mut Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<(), SqliteServingOwnerError> {
     if let Some(found) = crate::schema_version::read_store_schema_version(connection, "budget")? {
         if found != 1 {
             return Err(SqliteServingOwnerError::BudgetSchema(
@@ -1016,7 +1081,7 @@ fn validate_serving_schema(connection: &mut Connection) -> Result<(), SqliteServ
         ));
     }
     verify_serving_owner_schema(schema.connection())?;
-    initialize_serving_components(&schema)?;
+    initialize_serving_components(&schema, authorities)?;
     validate_serving_catalog(schema.connection())?;
     schema.commit().map_err(SqliteServingOwnerError::Schema)
 }
@@ -1638,8 +1703,33 @@ fn authority_data_version(connection: &Connection) -> Result<u64, SqliteServingO
     read_u64(version, "sqlite data_version")
 }
 
+/// Read the original caller evidence and its operation in one SQLite snapshot.
+/// Only the owner of a transaction may commit it.
+fn with_authority_read_snapshot<T>(
+    connection: &Connection,
+    read: impl FnOnce(&Connection) -> Result<T, SqliteServingOwnerError>,
+) -> Result<T, SqliteServingOwnerError> {
+    if !connection.is_autocommit() {
+        return read(connection);
+    }
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Deferred)?;
+    let result = read(&transaction)?;
+    transaction.commit()?;
+    Ok(result)
+}
+
 fn verify_authority_store_invariants(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<(), SqliteServingOwnerError> {
+    with_authority_read_snapshot(connection, |connection| {
+        verify_authority_store_invariants_in_snapshot(connection, authorities)
+    })
+}
+
+fn verify_authority_store_invariants_in_snapshot(
+    connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     verify_serving_owner_schema(connection)?;
     let foreign_key_violation = connection
@@ -1658,9 +1748,12 @@ fn verify_authority_store_invariants(
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
     verify_admission_authority_invariants(connection)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
-    crate::admission_operation_store::verify_admission_operation_invariants(connection)
-        .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
-    crate::tool_outcome_store::verify_tool_outcome_invariants(connection)
+    crate::admission_operation_store::verify_admission_operation_invariants(
+        connection,
+        authorities,
+    )
+    .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
+    crate::tool_outcome_store::verify_tool_outcome_invariants(connection, authorities)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
     crate::frost_store::verify_frost_store_invariants(connection)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;

@@ -2,8 +2,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::canonical::JsonObject;
 use crate::capability::{
     governance::ProvenanceEvidenceClass,
     scope::{ModelMetadata, ModelSafetyTier},
@@ -20,12 +21,36 @@ use super::validation::{
 };
 
 /// Actor reference carried by signed receipt semantics.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ActorRef {
     pub actor_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub actor_kind: Option<String>,
+}
+
+// Omission represents absence. A present field must contain a string.
+fn present_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> core::result::Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+impl<'de> Deserialize<'de> for ActorRef {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            actor_id: String,
+            #[serde(default, deserialize_with = "present_string")]
+            actor_kind: Option<String>,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+        Ok(Self {
+            actor_id: wire.actor_id,
+            actor_kind: wire.actor_kind,
+        })
+    }
 }
 
 /// Signed v1 semantic fields used by UI, SIEM, and bridge admission.
@@ -189,16 +214,35 @@ impl From<&ModelMetadata> for ModelMetadataReceiptMetadata {
 }
 
 /// Evidence from a single guard's evaluation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GuardEvidence {
     /// Name of the guard (e.g. "ForbiddenPathGuard").
     pub guard_name: String,
     /// Whether the guard passed (true) or denied (false).
     pub verdict: bool,
     /// Optional details about the guard's decision.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for GuardEvidence {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            guard_name: String,
+            verdict: bool,
+            #[serde(default, deserialize_with = "present_string")]
+            details: Option<String>,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+        Ok(Self {
+            guard_name: wire.guard_name,
+            verdict: wire.verdict,
+            details: wire.details,
+        })
+    }
 }
 
 /// Whether a guard's evidence `details` may appear in a committed receipt.

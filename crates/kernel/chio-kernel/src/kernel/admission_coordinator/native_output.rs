@@ -56,6 +56,18 @@ impl NativeSecurityOutputJoinAuthority<'_> {
     }
 
     fn join_once(&self, label: InformationLabel) -> Result<FlowStateSnapshot, KernelError> {
+        // Classification can outlive the selection that started it. Renew
+        // original custody outside the lock, without renewing the lease.
+        let retained = self
+            .admission
+            .original_retained_request()
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+        self.kernel.require_fresh_native_workload(
+            &self.admission.operation,
+            retained,
+            retained.request_for_revalidation(),
+            self.context.security_context(),
+        )?;
         let runtime = self.kernel.durable_runtime()?;
         let _guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(0)?;
@@ -323,11 +335,34 @@ impl ChioKernel {
             issued_nonce: None,
             nonce_preflight: None,
         };
-        self.prepare_durable_native_output(&admission, lease, context)
+        if &admission.operation != context.operation() {
+            return Err(invalid(
+                "native output admission differs from release context",
+            ));
+        }
+        let binding = admission.operation.binding();
+        let retained = admission
+            .original_retained_request()
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+        retained
+            .validate_binding(binding)
+            .map_err(durable_store_error)?;
+        let recovery = runtime
+            .original_tool_recoveries
+            .resolve(binding, AdmissionAuthorityUse::Fresh)
+            .map_err(durable_store_error)?;
+        let authority = runtime.original_authority(binding, AdmissionAuthorityUse::Fresh)?;
+        let (snapshot, _) = recovery.require_original_fresh(
+            binding,
+            retained.request_for_revalidation(),
+            &authority,
+        )?;
+        self.prepare_durable_native_output(snapshot, &admission, lease, context)
     }
 
     pub(super) fn prepare_durable_native_output(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         lease: &AdmissionRecoveryLease,
         context: &DurableSecurityReleaseContext<'_>,
@@ -358,6 +393,7 @@ impl ChioKernel {
                 &request,
                 Some(context.security_context()),
                 None,
+                snapshot,
             )
         })?;
         let hook = self
@@ -374,6 +410,12 @@ impl ChioKernel {
             failed: Cell::new(false),
             confirmed: RefCell::new(None),
         };
+        self.require_fresh_native_workload(
+            &admission.operation,
+            retained,
+            &request,
+            context.security_context(),
+        )?;
         {
             let runtime = self.durable_runtime()?;
             let _guard = runtime.lock_mutations()?;
@@ -398,6 +440,16 @@ impl ChioKernel {
         if self.is_emergency_stopped() {
             return Err(KernelError::OutputWithheld);
         }
+        // An already joined output stays in custody on refusal. Recheck
+        // both providers before finish locks and verifies the original lease.
+        super::super::security_dispatch::callback("native output workload handoff", || {
+            self.require_fresh_native_workload(
+                &admission.operation,
+                retained,
+                &request,
+                context.security_context(),
+            )
+        })?;
         authority.finish()
     }
 }

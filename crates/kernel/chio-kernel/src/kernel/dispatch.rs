@@ -5,8 +5,10 @@
 //! recording.
 
 use crate::budget_store::BudgetReverseHoldDecision;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::runtime::blocking_dispatch_deadline_exceeded as dispatch_deadline_exceeded;
 use crate::runtime::AbortOnDrop;
+use chio_kernel_core::VerifiedCapability;
 use chio_log_redact::redacted;
 
 use super::*;
@@ -721,6 +723,8 @@ impl ChioKernel {
     )]
     pub(crate) fn revalidate_immediately_before_dispatch(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        initial: &VerifiedCapability,
         request: &ToolCallRequest,
         durable_admission: Option<&DurableToolAdmission>,
         dpop_required: bool,
@@ -737,21 +741,42 @@ impl ChioKernel {
         revalidate_all: bool,
         now_unix_secs: u64,
         now_unix_ms: u64,
-    ) -> Result<VerifiedFindingDispatchAdmission, KernelError> {
+    ) -> Result<(VerifiedFindingDispatchAdmission, VerifiedCapability), KernelError> {
         self.validate_live_admission_authority_profile(durable_admission)?;
         if self.is_emergency_stopped() {
             return Err(KernelError::GuardDenied(
                 EMERGENCY_STOP_DENY_REASON.to_string(),
             ));
         }
-        self.verify_capability_full_pre_admit(
-            &request.capability,
-            request.federated_origin_kernel_id.as_deref(),
-            now_unix_secs,
-        )
-        .map_err(|reason| {
-            KernelError::GuardDenied(format!("capability revalidation failed: {reason}"))
-        })?;
+        let verified = self
+            .verify_capability_full_pre_admit(
+                snapshot,
+                &request.capability,
+                request.federated_origin_kernel_id.as_deref(),
+                now_unix_secs,
+            )
+            .map_err(|reason| {
+                KernelError::GuardDenied(format!("capability revalidation failed: {reason}"))
+            })?;
+        // Readiness and payment waits can advance the clock. The signed
+        // body must still match the one that authorized grant selection.
+        if !initial.same_verified_body(&verified) {
+            return Err(KernelError::GuardDenied(
+                "capability revalidation failed: verified body mismatch".to_string(),
+            ));
+        }
+        // Keep the exact admitted slot, even when two grants look alike.
+        // The fresh verification owns a separate copy of the same scope.
+        if initial
+            .scope()
+            .grants
+            .get(matched_grant_index)
+            .is_none_or(|grant| !std::ptr::eq(grant, matched_grant))
+        {
+            return Err(KernelError::GuardDenied(
+                "capability revalidation failed: selected grant mismatch".to_string(),
+            ));
+        }
         self.check_revocation(&request.capability)?;
         self.validate_delegation_admission(&request.capability)?;
         if dpop_required {
@@ -759,7 +784,8 @@ impl ChioKernel {
                 .dpop_proof
                 .as_ref()
                 .ok_or(crate::dpop::DpopError::MissingProof)?;
-            self.verify_dpop_for_permission_preview(
+            self.verify_operation_owned_dpop(
+                snapshot,
                 proof,
                 &request.capability,
                 &request.server_id,
@@ -773,6 +799,7 @@ impl ChioKernel {
         // not know that profile and must not judge it here.
         if !reserve_for_caller_preflight && !durable_execution_nonce {
             let _ = self.validate_execution_nonce_non_consuming(
+                snapshot,
                 request,
                 &request.capability,
                 now_unix_secs,
@@ -801,6 +828,7 @@ impl ChioKernel {
             &request.capability,
             matched_grant,
             GovernedValidationContext {
+                snapshot,
                 parent_context,
                 now: now_unix_secs,
             },
@@ -884,50 +912,140 @@ impl ChioKernel {
         if !reserve_for_caller_preflight {
             self.revalidate_finding_memory_write_status_before_dispatch(request, now_unix_secs)?;
         }
+        let caller = self
+            .bind_finding_caller(
+                (snapshot, &verified),
+                durable_admission,
+                request,
+                matched_grant,
+                crate::finding_purchase::PurchaseSubjectUse::Fresh,
+            )
+            .map_err(KernelError::FindingDenied)?;
+        let binding = caller.as_ref().map(|caller| caller.binding());
         let verified_purchase = self
-            .verify_purchase_admission(matched_grant, request, now_unix_secs)
+            .verify_purchase_admission(matched_grant, request, now_unix_secs, binding.as_ref())
             .map_err(|denial| {
                 KernelError::FindingDenied(
                     denial.prefixed("finding purchase dispatch revalidation failed"),
                 )
             })?;
         let verified_recovery = self
-            .verify_recovery_status_admission(matched_grant, request, now_unix_secs)
+            .verify_recovery_status_admission(
+                matched_grant,
+                request,
+                now_unix_secs,
+                binding.as_ref(),
+            )
             .map_err(|denial| {
                 KernelError::FindingDenied(
                     denial.prefixed("finding recovery dispatch revalidation failed"),
                 )
             })?;
-        Ok(VerifiedFindingDispatchAdmission {
-            purchase: verified_purchase,
-            recovery: verified_recovery,
-        })
+        Ok((
+            VerifiedFindingDispatchAdmission {
+                purchase: verified_purchase,
+                recovery: verified_recovery,
+            },
+            verified,
+        ))
     }
 
     /// Claim a finding-pool reservation at the final synchronous boundary
     /// before the tool server receives control. Earlier revalidation remains
     /// pure so a later capture, payment, credential, or cancellation failure
     /// cannot strand a claimed reservation.
-    pub(crate) fn claim_finding_pool_immediately_before_dispatch(
+    pub(super) fn claim_finding_pool_immediately_before_dispatch(
         &self,
         matched_grant: &ToolGrant,
         request: &ToolCallRequest,
         now_unix_ms: u64,
-        durable_admission_operation_id: Option<&str>,
+        admission: Option<&DurableToolAdmission>,
+        (authority, verified): (
+            super::evaluation::EvaluationAuthority<'_>,
+            &VerifiedCapability,
+        ),
+        session: Option<&SessionId>,
     ) -> Result<Option<crate::finding_purchase::VerifiedFindingPurchase>, KernelError> {
+        use crate::finding_purchase::PurchaseSubjectUse;
+        let caller = self
+            .bind_finding_caller(
+                (authority.snapshot.as_ref(), verified),
+                admission,
+                request,
+                matched_grant,
+                PurchaseSubjectUse::Fresh,
+            )
+            .map_err(KernelError::FindingDenied)?;
+        let binding = caller.as_ref().map(|caller| caller.binding());
         let purchase = self
-            .verify_purchase_admission(matched_grant, request, now_unix_ms / 1_000)
+            .verify_purchase_admission(
+                matched_grant,
+                request,
+                now_unix_ms / 1_000,
+                binding.as_ref(),
+            )
             .map_err(|denial| {
                 KernelError::FindingDenied(
                     denial.prefixed("finding purchase final dispatch verification failed"),
                 )
             })?;
         if let Some(purchase) = purchase.as_ref() {
+            let admission = admission.ok_or_else(|| {
+                KernelError::DurableAdmission(
+                    "finding pool claim requires a durable operation".into(),
+                )
+            })?;
+            let binding = binding.as_ref().ok_or_else(|| {
+                KernelError::DurableAdmission("finding purchase requires an enrolled caller".into())
+            })?;
+            let buyer = self
+                .resolve_finding_purchase_caller(binding, PurchaseSubjectUse::Fresh)
+                .map_err(KernelError::FindingDenied)?;
+            let tenant =
+                self.finding_pool_claim_tenant(authority, verified, admission, request, session)?;
+            if binding.tenant_id != tenant
+                || binding.durable_operation_id != admission.operation_id()
+            {
+                return Err(KernelError::DurableAdmission(
+                    "finding buyer differs from the durable operation".into(),
+                ));
+            }
+            let _threshold_fence = self.check_threshold_dispatch(
+                admission,
+                self.refresh_admission_trusted_time(now_unix_ms)?,
+            )?;
+            let now_unix_ms = self.require_live_payment_authority(request, now_unix_ms)?;
             self.claim_finding_pool_delivery(
                 purchase,
-                &request.request_id,
+                tenant,
                 now_unix_ms,
-                durable_admission_operation_id,
+                Some(admission.operation_id()),
+                &buyer,
+                || {
+                    use crate::finding_pool::FindingPoolLedgerError::PoolBindingConflict;
+                    let current = self
+                        .resolve_finding_purchase_caller(binding, PurchaseSubjectUse::Fresh)
+                        .map_err(|_| PoolBindingConflict)?;
+                    if current.id() != buyer.id()
+                        || current.as_bytes() != buyer.as_bytes()
+                        || self
+                            .finding_pool_claim_tenant(
+                                authority, verified, admission, request, session,
+                            )
+                            .map_err(|_| PoolBindingConflict)?
+                            != tenant
+                    {
+                        return Err(PoolBindingConflict);
+                    }
+                    // Revalidate after both callbacks immediately before the claim.
+                    let _threshold_fence = self
+                        .refresh_admission_trusted_time(now_unix_ms)
+                        .and_then(|now| self.check_threshold_dispatch(admission, now))
+                        .map_err(|_| PoolBindingConflict)?;
+                    self.require_live_payment_authority(request, now_unix_ms)
+                        .map_err(|_| PoolBindingConflict)?;
+                    Ok(())
+                },
             )
             .map_err(|error| {
                 KernelError::DurableAdmission(format!(
@@ -1008,6 +1126,7 @@ impl ChioKernel {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn local_receipt_artifact(
         &self,
         receipt_id: &str,
@@ -1068,27 +1187,6 @@ impl ChioKernel {
         })
     }
 
-    pub(crate) fn is_trusted_governed_continuation_signer(
-        &self,
-        signer: &chio_core::PublicKey,
-    ) -> bool {
-        if *signer == self.config.keypair.public_key() {
-            return true;
-        }
-        if self
-            .config
-            .ca_public_keys
-            .iter()
-            .any(|candidate| candidate == signer)
-        {
-            return true;
-        }
-        self.capability_authority
-            .trusted_public_keys()
-            .into_iter()
-            .any(|candidate| candidate == *signer)
-    }
-
     /// Preserve the adapter operation namespace in initial calls and signed evidence.
     pub(crate) fn payment_operation_reference<'a>(
         request: &'a ToolCallRequest,
@@ -1139,6 +1237,9 @@ impl ChioKernel {
         if let Some(charge) = charge_result {
             super::validation::ensure_fresh_budget_cleanup_custody(charge)?;
         }
+        let _refusal_fence = durable_operation
+            .map(|operation| self.require_refusal_threshold(operation))
+            .transpose()?;
         let mut unwind_evidence = None;
         if let Some(authorization) = payment_authorization {
             // Authorization and crash recovery use the immutable operation ID.
@@ -1220,6 +1321,15 @@ impl ChioKernel {
             return Ok((None, unwind_evidence));
         };
 
+        // Record any observed rail result even if authorization is lost
+        // before the independent budget reversal.
+        let _reverse_fence = durable_operation
+            .map(|operation| self.require_refusal_threshold(operation))
+            .transpose()
+            .map_err(|error| PreDispatchMonetaryUnwindFailure {
+                error: Box::new(error),
+                evidence: unwind_evidence.clone(),
+            })?;
         let reverse = if charge.invocation_capture.is_some() {
             Some(
                 self.cancel_captured_monetary_before_dispatch(&cap.id, charge)

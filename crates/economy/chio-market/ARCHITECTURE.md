@@ -2,106 +2,93 @@
 
 ## Responsibility and boundary
 
-The crate owns liability-market artifacts and validation: providers,
-delegated pricing authority, quotes, placements, bound coverage, claims,
-disputes, adjudications, payout instructions, and settlement reconciliation.
-It also exposes `quote_and_bind`, `BoundPolicy::file_claim`, and verified
-parametric policy, evidence, trigger, and lifecycle types.
+The crate defines liability-market records and validates their relationships.
+It also provides `quote_and_bind` and `BoundPolicy::file_claim` for a host
+that supplies pricing inputs, trusted keys, receipt lookup and settlement
+submission. The host owns provider discovery, current policy, persistence
+and rail execution.
 
-Host services own provider discovery, authority configuration, durable state,
-receipt resolution, and value-moving execution. `ClaimSettlementSink` is the
-dispatch seam. A successful sink call supplies a settlement reference; the
-library has no rail client or settlement store.
+## Market records
 
-## Structure
+| Module | Responsibility |
+| --- | --- |
+| `provider.rs` | Provider records, jurisdiction policies, coverage classes and support flags. |
+| `quote.rs` | Quote requests, responses, terms and delegated pricing authority. |
+| `placement.rs` | Placement, bound coverage and automatic binding decisions. |
+| `workflow.rs` | Market workflow queries and report rows. |
+| `claim.rs` | Claim packages, provider responses, disputes and adjudications. |
+| `settlement.rs` | Payout and settlement instructions, receipts, approval roles and reconciliation. |
+| `insurance_flow.rs` | Premium binding, receipt verification and claim submission. |
+| `error.rs` | Market validation errors and classified errors from host services. |
 
-`provider.rs` defines jurisdiction, coverage-class, evidence, provenance,
-lifecycle, and support-boundary records. `quote.rs` contains requests,
-responses, quote terms, and pricing authority. `placement.rs` models placement,
-bound coverage, and auto-bind decisions. `workflow.rs` projects market rows.
+`LiabilityProviderReport::validate` checks the declared jurisdiction
+policies, coverage classes, currencies, quote lifetimes and normalized
+jurisdiction uniqueness. `LiabilityProviderSupportBoundary` defaults to a
+curated registry. Automatic trust admission, permissionless federation and
+bound coverage start disabled. Provider records alone cannot establish
+insurer status.
 
-`claim.rs` defines packages, provider responses, disputes, and adjudications.
-`settlement.rs` defines payout and settlement instructions, receipts, role
-topologies, reconciliation states, and workflow queries. `error.rs` separates
-market validation failures from caller-seam failures.
+## Signed artifact verification
 
-`insurance_flow.rs` implements premium binding and receipt-backed claims.
-`parametric.rs` defines policies, predicates, schedules, identities, and
-verification contexts. Its `evidence`, `claim`, and `lifecycle` submodules
-handle authenticated corpora, contest/payout contracts, and economic-state
-projections.
+The host must authenticate the outer signed export and validate its body.
+`SignedExportEnvelope::verify` looks up the signing role for the payload
+schema and resolves the signer's `KeyId` through the host's
+`RoleKeyResolver`. The resolved key must match the ID and verify the
+signature. Body validators that consume nested signed records verify each
+required child independently.
 
-## Data and control flow
+| Registered role | Market artifacts |
+| --- | --- |
+| `Capability` | Pricing authority, auto-bind decision, claim adjudication, payout instruction and settlement instruction. |
+| `TrustServiceAttestation` | Provider, quote request and response, placement, bound coverage, claim package, response and dispute, payout receipt and settlement receipt. |
 
-1. A host validates a provider record and selects jurisdiction, currency,
-   coverage, and authority appropriate to its request.
-2. Signed quote, placement, coverage, and claim artifacts preserve the
-   references required by later payout and reconciliation artifacts.
-3. `quote_and_bind` obtains `PremiumInputs` from the injected source and
-   calls governed fiscal premium pricing. A quoted result becomes an active
-   `BoundPolicy`; default coverage is 100 times the premium, saturating at
-   the monetary integer limit.
-4. `file_claim` validates the supplied claim and current policy, resolves
-   every supporting receipt, and verifies its returned signature.
-5. An approved amount is capped by coverage and sent to the settlement sink.
-   Resolver failures produce classified denial reasons; sink failures return
-   seam errors for the host to handle.
+An automatic binding decision must link the pricing authority and quote
+response to the same signed request. An issued placement must match that
+response, and the coverage must match that placement. Statement references
+bind the schema, signer ID and canonical body. Re-signing an unchanged
+statement with the same key preserves its reference.
 
-The parametric path verifies a signed policy against coverage and configured
-parties, verifies a complete evidence corpus under a trusted source registry,
-then evaluates a guard-denial, drift-severity, or settlement-failure predicate.
-Its claim identity commits policy and coverage body digests, subject,
-predicate, window, and evidence range. A verified fired trigger can open a
-claim and feed `prepare_parametric_claim_opening` for economic-state updates.
+For adjudication, `validate_against_roster` additionally checks the named
+adjudicator, decision rule and roster anchor against host policy. For
+settlement, `validate_with_capital_authority` checks the configured
+`TrustedCapitalAuthority` against the settlement approval chain, the
+nested capital instruction and any nonempty loss-event approval chain.
+A valid signature alone cannot establish these operator permissions.
 
-## Trust and invariants
+## Policy and receipt-backed claims
 
-Artifact `validate` methods enforce their own amount, currency, state, and
-nested-reference conditions. Schema and authority enforcement varies by
-entry point; hosts must validate original wire inputs and select trusted
-signers. Shared envelope validation checks embedded signatures. The consuming
-service must prove referenced state is current and authorized for its action.
+1. `quote_and_bind` obtains `PremiumInputs` from a `PremiumSource` and
+   invokes fiscal pricing using the host's `FiscalResolver`. A successful
+   quote becomes an active policy. The default coverage is 100 times
+   the quoted premium, saturating at `u64::MAX`. Expiry arithmetic is checked.
+2. `file_claim` validates claim fields and policy identity. The policy must
+   be active at the supplied time, from its effective time up to but
+   excluding expiry. The requested currency must match the coverage.
+3. The host's `ReceiptEvidenceSource` returns the canonical receipt body,
+   claimed digest, signer ID and signature for each receipt ID. The verifier
+   bounds the input, recomputes SHA-256 over the bytes, checks the supplied
+   digest against the fingerprint, decodes the canonical body, validates
+   its semantics and recomputes the receipt ID.
+4. The body signer must match the returned signer ID. The caller supplies a
+   separate `RoleKeyResolver` for the `Receipt` role. The verifier checks the
+   resolved key ID and verifies the wrapped receipt signing body. Missing
+   or invalid receipt evidence prevents submission.
+5. The payable amount is the smaller of the requested amount and coverage.
+   The flow submits a validated request through `ClaimSettlementSink` and
+   returns its settlement reference on approval. Receipt lookup failures
+   produce classified denials. Sink failures return an error to the host.
 
-`LiabilityProviderSupportBoundary` defaults to curated registration with
-automatic trust admission, permissionless federation, and bound coverage
-disabled. `LiabilityProviderReport::validate` requires jurisdiction policies,
-coverage classes, currencies, positive quote TTLs, and unique normalized
-jurisdictions. Those fields express policy rather than proving insurer status.
-
-`file_claim` compares the resolver's declared digest to each fingerprint and
-verifies returned bytes with the resolver's returned signer key. It does not
-independently pin that key or recompute the digest from those bytes. The
-evidence source owns those checks and the receipt's relevance to the incident.
-This flow has no retained claim replay ledger; sinks must coordinate duplicate
-requests and durable settlement independently.
-
-`VerifiedParametricPolicy` checks configured policy and coverage signers and
-binds parties, funding, payout rail, and evaluator context. Its canonical
-loader caps the original input. Evidence verification uses source checkpoints
-and authenticated ranges. Payout arithmetic rejects currency/unit mismatch,
-overflow, and coverage excess.
-
-Parametric claim state includes versions and lifecycle fences. Opening
-projections use a verified economic-state view and transition-proof verifier.
-Preparing a batch does not durably commit it. The shared economic coordinator
-and host store own atomic retention and effect reservation.
-
-## Dependencies
-
-`chio-underwriting` prices premiums; `chio-fiscal` authorizes governed pricing.
-`chio-credit` supplies capital and execution contracts. `chio-appraisal`
-supplies risk-package types. `chio-core-types` supplies keys, envelopes,
-canonical JSON, receipts, Merkle proofs, and economic-continuity primitives.
-`serde`, `serde_json`, and `thiserror` support wire forms and errors.
+The host must establish each receipt's relevance to the incident. The crate
+has no retained claim replay ledger or rail client. Hosts coordinate
+idempotent submission, durable retention and confirmation of final settlement.
 
 ## Verification
 
-`src/tests.rs` covers provider, quote, placement, claims, settlement, and
-parametric contracts. `tests/insurance_flow.rs` uses fiscal fixtures, in-memory
-receipt sources, and capturing settlement sinks to test binding and claims.
-Parametric input tests exercise duplicate/canonical-input rejection, while
-replay tests cover retained opening projections and semantic or batch drift.
+`src/tests.rs` and its child modules exercise provider, quote, placement,
+claims and settlement records, including independently verified nested
+signatures and approval chains. `tests/insurance_flow.rs` uses fiscal
+fixtures, in-memory receipt sources and capturing sinks. These fixtures
+exercise library decisions without establishing a live insurer relationship
+or settlement finality.
 
-Run `cargo test -p chio-market`. The local fixture and seam tests exercise
-library decisions; they do not establish a live insurer relationship,
-durable duplicate-effect handling, or external payout finality.
+[README](README.md)

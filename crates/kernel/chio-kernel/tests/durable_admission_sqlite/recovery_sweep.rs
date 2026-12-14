@@ -220,8 +220,15 @@ impl Serving {
     /// A kernel bound to this serving owner whose clock fence is primed
     /// before any traced read.
     fn kernel(&self, keypair: Keypair, clock: &Arc<SweepClock>) -> TestResult<ChioKernel> {
-        let mut kernel =
-            ChioKernel::new_with_clock(kernel_config(keypair), clock.port(Role::Kernel));
+        self.kernel_with_config(kernel_config(keypair), clock)
+    }
+
+    fn kernel_with_config(
+        &self,
+        config: KernelConfig,
+        clock: &Arc<SweepClock>,
+    ) -> TestResult<ChioKernel> {
+        let mut kernel = ChioKernel::new_with_clock(config, clock.port(Role::Kernel))?;
         kernel.set_durable_admission_store(
             self.operations.clone(),
             Arc::new(self.authority.tool_outcome_store()),

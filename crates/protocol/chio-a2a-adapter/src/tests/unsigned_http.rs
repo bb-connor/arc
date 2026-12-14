@@ -50,7 +50,7 @@ async fn invoke_raw_peer(
             write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
         }
     });
-    let mut config = test_adapter_config(&base_url, Keypair::generate().public_key().to_hex());
+    let mut config = test_adapter_config(&base_url, Keypair::generate().public_key().id());
     if let Some(path) = registry_path {
         config = config.with_task_registry_file(path);
     }

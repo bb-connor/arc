@@ -157,11 +157,8 @@ pub fn public_weights_hash_hex_bytes_determinism_and_shape() {
 }
 
 /// Real public surface exercised symbolically: `ModelCard::require_live`
-/// MUST return `Ok(())` when `now < expires_at` and
-/// `Err(WeightsError::Expired)` when `now >= expires_at`. The
-/// fail-closed semantics matter for the kernel verifier path: a card
-/// whose expiry has passed MUST NOT bind, even if the cosign bundle
-/// itself remains valid.
+/// MUST accept exactly the half-open interval from issuance to expiry.
+/// An authentic publisher signature cannot make an inactive card live.
 ///
 /// Production entry: `chio_weights::card::ModelCard::require_live`
 /// (`pub fn` in `crates/trust/chio-weights/src/card.rs`).
@@ -185,12 +182,12 @@ pub fn public_model_card_require_live_fail_closed() {
     let card = fixture_card(issued_at, expires_at);
 
     // Symbolic axis: `now` chosen relative to `expires_at` from one
-    // of three discrete buckets. We pin the bucket selector via a
+    // of five discrete buckets. We pin the bucket selector via a
     // bounded u8 rather than building a fully symbolic
     // `DateTime<Utc>` (the latter transits chrono's parser paths,
     // which are intractable here).
     let bucket: u8 = kani::any();
-    kani::assume(bucket < 3);
+    kani::assume(bucket < 5);
     let now = match bucket {
         // (a) now < expires_at -- card MUST be live.
         0 => match Utc.with_ymd_and_hms(2026, 5, 1, 12, 0, 0) {
@@ -200,6 +197,11 @@ pub fn public_model_card_require_live_fail_closed() {
         // (b) now == expires_at -- card MUST be expired (the
         // predicate is `now < expires_at`, strict).
         1 => expires_at,
+        2 => issued_at,
+        3 => match Utc.with_ymd_and_hms(2026, 4, 30, 11, 59, 59) {
+            chrono::LocalResult::Single(t) => t,
+            _ => unreachable!("fixed pre-issuance fixture must construct"),
+        },
         // (c) now > expires_at -- card MUST be expired.
         _ => match Utc.with_ymd_and_hms(2026, 6, 30, 12, 0, 0) {
             chrono::LocalResult::Single(t) => t,
@@ -208,7 +210,9 @@ pub fn public_model_card_require_live_fail_closed() {
     };
 
     let result = card.require_live(now);
-    if now < expires_at {
+    if now < issued_at {
+        assert!(matches!(result, Err(WeightsError::NotYetValid)));
+    } else if now < expires_at {
         // Live arm.
         assert!(result.is_ok());
     } else {
@@ -235,11 +239,9 @@ pub fn public_model_card_require_live_fail_closed() {
 #[kani::unwind(8)]
 pub fn public_weights_error_urn_is_stable() {
     // Symbolic axis: variant selector. Each value picks one of the
-    // eight inhabitable variants (the enum is `#[non_exhaustive]`; the
-    // local `match` is exhaustive over its current variants). The `tool-banned` URN is
-    // pinned alongside the others to keep coverage exhaustive.
+    // owner errors below. Bounded input errors forward the parser code.
     let pick: u8 = kani::any();
-    kani::assume(pick < 8);
+    kani::assume(pick < 15);
 
     let err: WeightsError = match pick {
         0 => WeightsError::Encoding(String::new()),
@@ -259,7 +261,7 @@ pub fn public_weights_error_urn_is_stable() {
             };
             WeightsError::Expired { expires_at, now }
         }
-        4 => WeightsError::BundleRejected(String::new()),
+        4 => WeightsError::SignatureRejected,
         5 => WeightsError::CardMismatch {
             expected: String::new(),
             found: String::new(),
@@ -270,6 +272,13 @@ pub fn public_weights_error_urn_is_stable() {
         7 => WeightsError::ToolBanned {
             tool: String::new(),
         },
+        8 => WeightsError::TrustedSignersUnconfigured,
+        9 => WeightsError::SignerUntrusted,
+        10 => WeightsError::InvalidTrustedSigners,
+        11 => WeightsError::SchemaUnavailable,
+        12 => WeightsError::LegacyAnchorUnsupported,
+        13 => WeightsError::NotYetValid,
+        14 => WeightsError::Clock(chio_security_types::clock::ClockError::Unavailable),
         _ => unreachable!("pick is bounded by kani::assume above"),
     };
 
@@ -277,7 +286,11 @@ pub fn public_weights_error_urn_is_stable() {
 
     // (1) Every URN starts with the registered prefix. The
     // error-code registry pins this; a drift would break audit-log routing.
-    assert!(urn.starts_with("urn:chio:error:weights:"));
+    if pick >= 13 {
+        assert!(urn.starts_with("urn:chio:error:kernel:clock-"));
+    } else {
+        assert!(urn.starts_with("urn:chio:error:weights:"));
+    }
 
     // (2) Per-variant URN. The mapping is the registered
     // identifier; pin each one explicitly so a future regression
@@ -290,7 +303,10 @@ pub fn public_weights_error_urn_is_stable() {
         1 => "urn:chio:error:weights:schema-rejected",
         2 => "urn:chio:error:weights:schema-rejected",
         3 => "urn:chio:error:weights:card-expired",
-        4 => "urn:chio:error:weights:bundle-rejected",
+        4 | 8 | 9 | 10 | 12 => "urn:chio:error:weights:bundle-rejected",
+        11 => "urn:chio:error:weights:schema-rejected",
+        13 => "urn:chio:error:kernel:clock-not-yet-valid",
+        14 => "urn:chio:error:kernel:clock-unavailable",
         5 => "urn:chio:error:weights:card-mismatch",
         6 => "urn:chio:error:weights:scope-not-subset",
         7 => "urn:chio:error:weights:tool-banned",

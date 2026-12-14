@@ -6,28 +6,25 @@ use crate::caller_delivery::CallerDeliveryEvidenceV1;
 
 impl RawInvocationOutcomeV1 {
     pub(crate) fn caller_delivery_evidence(&self) -> Option<&CallerDeliveryEvidenceV1> {
-        self.caller_delivery_evidence.as_deref()
+        self.caller_delivery_evidence.as_ref().map(|v| v.evidence())
     }
 
     pub(super) fn validate_caller_delivery_evidence(&self) -> Result<(), ToolOutcomeError> {
         if self.provider_attempt.is_caller_report() != self.caller_delivery_evidence.is_some() {
             return Err(invalid());
         }
-        let Some(evidence) = self.caller_delivery_evidence() else {
+        let Some(verified) = &self.caller_delivery_evidence else {
             return Ok(());
         };
+        if !verified.matches_receipt(&self.receipt_signing_identity) {
+            return Err(invalid());
+        }
+        // Signed under the original Dispatch and Subject selections before
+        // construction. These comparisons bind the verified observation to
+        // the exact return, without using data from it to select a key.
+        let evidence = verified.evidence();
         let authorization = &evidence.authorization.authorization;
         let report = &evidence.report.report;
-        evidence
-            .report
-            .verify(
-                &evidence.authorization,
-                &authorization.kernel_public_key,
-                &authorization.executor,
-                &authorization.invocation,
-            )
-            .map_err(|_| invalid())?;
-        // Release authentication compares these untrusted keys with the physical admission.
         let invocation = &authorization.invocation;
         if !self.provider_attempt.is_caller_report()
             || invocation.operation_id != self.operation_id

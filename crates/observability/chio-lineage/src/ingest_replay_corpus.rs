@@ -10,6 +10,7 @@
 //!
 //! Corpus rows are not mutated by ingest; this module only projects.
 
+use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
 use serde::{Deserialize, Serialize};
 
 use chio_core_types::capability::governance::ProvenanceEvidenceClass;
@@ -56,7 +57,10 @@ pub enum CorpusIngestError {
 
 /// Project a corpus row set into a lineage graph. Deterministic in row
 /// order; idempotent on duplicate rows (graph dedups by node and edge keys).
-pub fn ingest_corpus(rows: &[CorpusReceiptRow]) -> Result<LineageGraph, CorpusIngestError> {
+pub fn ingest_corpus(
+    keys: &dyn RoleKeyResolver,
+    rows: &[CorpusReceiptRow],
+) -> Result<LineageGraph, CorpusIngestError> {
     for (row_index, row) in rows.iter().enumerate() {
         validate_row(row, row_index)?;
     }
@@ -196,7 +200,8 @@ pub fn ingest_corpus(rows: &[CorpusReceiptRow]) -> Result<LineageGraph, CorpusIn
                     source_id: Some(parent.clone()),
                 },
             );
-            let evidence = if signed_lineage_statement_verifies(row, parent) {
+            let verified = signed_lineage_statement_verifies(keys, row, parent);
+            let evidence = if verified {
                 EvidenceClass::Verified
             } else {
                 EvidenceClass::Observed
@@ -205,7 +210,7 @@ pub fn ingest_corpus(rows: &[CorpusReceiptRow]) -> Result<LineageGraph, CorpusIn
                 |statement| {
                     statement.relation_kind
                         == chio_core_types::receipt::lineage::ReceiptLineageRelationKind::FindingMemoryWriteToDelivery
-                        && signed_lineage_statement_verifies(row, parent)
+                        && verified
                 },
             );
             let (from, to, kind) = if finding_dependency {
@@ -240,14 +245,20 @@ pub fn ingest_corpus(rows: &[CorpusReceiptRow]) -> Result<LineageGraph, CorpusIn
     Ok(graph)
 }
 
-fn signed_lineage_statement_verifies(row: &CorpusReceiptRow, parent: &str) -> bool {
+fn signed_lineage_statement_verifies(
+    keys: &dyn RoleKeyResolver,
+    row: &CorpusReceiptRow,
+    parent: &str,
+) -> bool {
     let Some(statement) = row.signed_lineage_statement.as_ref() else {
         return false;
     };
     statement.parent_receipt_id == parent
         && statement.child_receipt_id == row.receipt_id
         && statement.evidence_class == ProvenanceEvidenceClass::Verified
-        && matches!(statement.verify_integrity_embedded_key(), Ok(true))
+        && keys
+            .resolve(AuthorityRole::Receipt, &statement.kernel_key.id())
+            .is_some_and(|key| matches!(statement.verify_signature(&key), Ok(true)))
 }
 
 fn validate_row(row: &CorpusReceiptRow, row_index: usize) -> Result<(), CorpusIngestError> {
@@ -293,10 +304,15 @@ fn validate_optional_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chio_core_types::crypto::DisjointRoleKeys;
 
     #[test]
     fn empty_corpus_yields_empty_graph() -> Result<(), CorpusIngestError> {
-        let g = ingest_corpus(&[])?;
+        let g = ingest_corpus(
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])
+                .unwrap_or_else(|e| panic!("{e}")),
+            &[],
+        )?;
         assert!(g.nodes.is_empty());
         assert!(g.edges.is_empty());
         Ok(())
@@ -320,7 +336,11 @@ mod tests {
         fn assert_rejected(field: &'static str, configure: impl FnOnce(&mut CorpusReceiptRow)) {
             let mut bad = row();
             configure(&mut bad);
-            let result = ingest_corpus(&[bad]);
+            let result = ingest_corpus(
+                &chio_core_types::crypto::DisjointRoleKeys::from_pins([])
+                    .unwrap_or_else(|e| panic!("{e}")),
+                &[bad],
+            );
 
             assert!(matches!(
                 result,
@@ -360,7 +380,11 @@ mod tests {
             recorded_at: None,
             signed_lineage_statement: None,
         }];
-        let g = ingest_corpus(&rows)?;
+        let g = ingest_corpus(
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])
+                .unwrap_or_else(|e| panic!("{e}")),
+            &rows,
+        )?;
         let edge = g
             .edges
             .iter()
@@ -372,8 +396,10 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn signed_lineage_statement_upgrades_to_verified() -> Result<(), Box<dyn std::error::Error>> {
+    fn signed_row() -> Result<
+        (Vec<CorpusReceiptRow>, chio_core_types::crypto::PublicKey),
+        Box<dyn std::error::Error>,
+    > {
         use chio_core_types::crypto::Keypair;
         use chio_core_types::receipt::{
             lineage::ReceiptLineageEndpoints, lineage::ReceiptLineageRelationKind,
@@ -409,7 +435,29 @@ mod tests {
             recorded_at: None,
             signed_lineage_statement: Some(statement),
         }];
-        let g = ingest_corpus(&rows)?;
+        Ok((rows, keypair.public_key()))
+    }
+    #[test]
+    fn replay_statement_from_unpinned_key_stays_observed() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (rows, key) = signed_row()?;
+        for keys in [
+            DisjointRoleKeys::from_pins([])?,
+            DisjointRoleKeys::from_pins([(AuthorityRole::FlowRecovery, key)])?,
+        ] {
+            let graph = ingest_corpus(&keys, &rows)?;
+            assert_eq!(graph.edges.len(), 1);
+            assert_eq!(graph.edges[0].evidence_class, EvidenceClass::Observed);
+        }
+        Ok(())
+    }
+    #[test]
+    fn signed_lineage_statement_upgrades_to_verified() -> Result<(), Box<dyn std::error::Error>> {
+        let (rows, key) = signed_row()?;
+        let g = ingest_corpus(
+            &DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key)])?,
+            &rows,
+        )?;
         let edge = g
             .edges
             .iter()
@@ -449,16 +497,19 @@ mod tests {
             ),
             &keypair,
         )?;
-        let graph = ingest_corpus(&[CorpusReceiptRow {
-            receipt_id: "memory-write".into(),
-            parent_receipt_id: Some("delivery".into()),
-            capability_id: None,
-            parent_capability_id: None,
-            tool_name: None,
-            tenant_id: None,
-            recorded_at: None,
-            signed_lineage_statement: Some(statement),
-        }])?;
+        let graph = ingest_corpus(
+            &DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, keypair.public_key())])?,
+            &[CorpusReceiptRow {
+                receipt_id: "memory-write".into(),
+                parent_receipt_id: Some("delivery".into()),
+                capability_id: None,
+                parent_capability_id: None,
+                tool_name: None,
+                tenant_id: None,
+                recorded_at: None,
+                signed_lineage_statement: Some(statement),
+            }],
+        )?;
         let edge = graph
             .edges
             .iter()
@@ -508,7 +559,10 @@ mod tests {
             recorded_at: None,
             signed_lineage_statement: Some(statement),
         }];
-        let g = ingest_corpus(&rows)?;
+        let g = ingest_corpus(
+            &DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, keypair.public_key())])?,
+            &rows,
+        )?;
         let edge = g
             .edges
             .iter()
@@ -531,7 +585,11 @@ mod tests {
             signed_lineage_statement: None,
         };
         let rows = vec![row.clone(), row.clone(), row];
-        let g = ingest_corpus(&rows)?;
+        let g = ingest_corpus(
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])
+                .unwrap_or_else(|e| panic!("{e}")),
+            &rows,
+        )?;
         // Three rows but every fact is the same, so dedup applies.
         // Expected: 1 receipt + 2 capabilities (x and root) + 1 tool call = 4 nodes.
         assert_eq!(g.nodes.len(), 4);

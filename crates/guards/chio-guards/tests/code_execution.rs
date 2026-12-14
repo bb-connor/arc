@@ -8,26 +8,46 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::sync::Arc;
+
 use chio_core::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver, RoleSigner};
 use chio_guards::{CodeExecutionConfig, CodeExecutionGuard};
 use chio_kernel::{Guard, GuardContext, ToolCallRequest, Verdict};
 
-fn signed_cap(kp: &Keypair, scope: &ChioScope) -> CapabilityToken {
+fn signed_cap(subject: &Keypair, scope: &ChioScope) -> (CapabilityToken, String) {
+    let issuer = Keypair::generate();
+    let subject = subject.public_key();
     let body = CapabilityTokenBody {
         id: "cap-code-exec".to_string(),
-        issuer: kp.public_key(),
-        subject: kp.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.id(),
         scope: scope.clone(),
         issued_at: 0,
         expires_at: u64::MAX,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, kp).expect("sign cap")
+    let pins = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, issuer.public_key()),
+        (AuthorityRole::Subject, subject),
+    ])
+    .expect("distinct issuer and subject");
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
+    let cap = CapabilityToken::sign(body, &signer).expect("sign cap");
+    let issuer_pin = pins
+        .resolve(AuthorityRole::Capability, &cap.issuer)
+        .expect("pinned capability issuer");
+    assert!(cap
+        .verify_signature(&issuer_pin)
+        .expect("verify capability"));
+    let subject = pins
+        .resolve(AuthorityRole::Subject, &cap.subject)
+        .expect("pinned capability subject");
+    (cap, subject.id().to_hex())
 }
 
 fn make_request(
@@ -36,11 +56,11 @@ fn make_request(
 ) -> (ToolCallRequest, ChioScope, String, String) {
     let kp = Keypair::generate();
     let scope = ChioScope::default();
-    let agent_id = kp.public_key().to_hex();
+    let (capability, agent_id) = signed_cap(&kp, &scope);
     let server_id = "srv-code".to_string();
     let req = ToolCallRequest {
         request_id: "req-code".to_string(),
-        capability: signed_cap(&kp, &scope),
+        capability,
         tool_name: tool.to_string(),
         server_id: server_id.clone(),
         agent_id: agent_id.clone(),

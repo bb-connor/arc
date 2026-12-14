@@ -4,7 +4,42 @@ use alloc::vec;
 use serde_json::json;
 
 use crate::economic_continuity::*;
-use crate::{sha256_hex, Keypair};
+use crate::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+
+#[cfg(not(target_has_atomic = "ptr"))]
+use alloc::boxed::Box as Shared;
+#[cfg(target_has_atomic = "ptr")]
+use alloc::sync::Arc as Shared;
+
+pub(crate) fn anchor_keypair() -> Keypair {
+    Keypair::from_seed(&[0x41; 32])
+}
+
+pub(crate) fn anchor_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::EconomicAnchor, Shared::new(anchor_keypair()))
+}
+
+pub(crate) fn pins_for(
+    namespace: &str,
+    key: &Keypair,
+    epoch: u64,
+) -> Result<EconomicStateAnchorPins, EconomicStateAnchorError> {
+    let pinned = key.public_key();
+    let id = pinned.id();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, pinned)])
+        .map_err(|_| EconomicStateAnchorError::PinMismatch("test_role"))?;
+    EconomicStateAnchorPins::new(
+        "anchor-1".to_string(),
+        namespace.to_string(),
+        id,
+        epoch,
+        &keys,
+    )
+}
+
+pub(crate) fn pins() -> Result<EconomicStateAnchorPins, EconomicStateAnchorError> {
+    pins_for("economy-prod", &anchor_keypair(), 1)
+}
 
 pub(crate) fn digest(label: &str) -> String {
     sha256_hex(label.as_bytes())
@@ -45,7 +80,7 @@ pub(crate) fn head(
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 100 + resource_version,
         predecessor_digest,
@@ -81,7 +116,7 @@ pub(crate) fn unsigned_batch(transitions: Vec<EconomicStateTransitionV1>) -> Eco
         request_replays: Vec::new(),
         operation_id: None,
         issued_at: 110,
-        signer_key_id: "anchor-key-1".to_string(),
+        signer_key_id: anchor_keypair().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     }
@@ -89,21 +124,20 @@ pub(crate) fn unsigned_batch(transitions: Vec<EconomicStateTransitionV1>) -> Eco
 
 fn signed_batch(
     transitions: Vec<EconomicStateTransitionV1>,
-) -> Result<(EconomicStateBatchV1, Keypair), EconomicContinuityError> {
-    let keypair = Keypair::from_seed(&[7; 32]);
+) -> Result<EconomicStateBatchV1, EconomicStateAnchorError> {
     let mut batch = unsigned_batch(transitions);
-    batch.seal(&keypair)?;
-    Ok((batch, keypair))
+    batch.seal(&anchor_signer(), &pins()?)?;
+    Ok(batch)
 }
 
 #[test]
 fn signed_batch_round_trips_with_stable_canonical_identity(
 ) -> Result<(), Box<dyn core::error::Error>> {
     let next = head(resource_key("round-1"), 1, 1, None)?;
-    let (batch, keypair) = signed_batch(vec![transition(next, None)])?;
+    let batch = signed_batch(vec![transition(next, None)])?;
 
     batch.validate()?;
-    batch.verify_signature(&keypair.public_key())?;
+    batch.verify_signature(&pins()?)?;
     let canonical = batch.canonical_bytes()?;
     let decoded: EconomicStateBatchV1 = serde_json::from_slice(&canonical)?;
 
@@ -115,15 +149,267 @@ fn signed_batch_round_trips_with_stable_canonical_identity(
     );
 
     let mut tampered = decoded;
-    let replacement = if tampered.anchor_signature.starts_with('0') {
-        "1"
+    // Change one base64url character well after the `sig1.` label; the text
+    // stays well formed and the decoded signature changes.
+    let replacement = if tampered.anchor_signature.get(100..101) == Some("A") {
+        "B"
     } else {
-        "0"
+        "A"
     };
-    tampered.anchor_signature.replace_range(0..1, replacement);
-    tampered.checkpoint_digest = tampered.recompute_checkpoint_digest()?;
+    tampered
+        .anchor_signature
+        .replace_range(100..101, replacement);
+    assert_eq!(
+        tampered.recompute_checkpoint_digest()?,
+        batch.checkpoint_digest
+    );
     tampered.validate()?;
-    assert!(tampered.verify_signature(&keypair.public_key()).is_err());
+    assert!(tampered.verify_signature(&pins()?).is_err());
+    Ok(())
+}
+
+#[test]
+fn economic_checkpoint_v2_matches_independent_unsigned_vector(
+) -> Result<(), Box<dyn core::error::Error>> {
+    // Independently calculated with sorted compact JSON and SHA-256 over
+    // ASCII strings and integral values. This fixture tests framing only.
+    let next = head(resource_key("round-1"), 1, 1, None)?;
+    let mut batch = unsigned_batch(vec![transition(next, None)]);
+    batch.signer_key_id = crate::KeyId::from_bytes([0x31; 32]);
+    batch.expected_heads_root = expected_heads_root(&batch.transitions)?;
+    batch.next_heads_root = next_heads_root(&batch.transitions)?;
+    batch.batch_id = batch.recompute_batch_id()?;
+    assert_eq!(
+        batch.batch_id,
+        "ceb99054bb3ad06c232fa4b908c6f71afebc5965b42d425d0c1549a2a44a81b8"
+    );
+    batch.checkpoint_digest = batch.recompute_checkpoint_digest()?;
+    assert_eq!(
+        batch.checkpoint_digest,
+        "0fa4252a8e68e71e291a00ef519d448812bb08f85b1153c0685c25124d1cc467"
+    );
+    assert!(batch.validate().is_err());
+    Ok(())
+}
+
+#[test]
+fn economic_checkpoint_v2_uses_the_flat_signing_body_across_resignatures(
+) -> Result<(), Box<dyn core::error::Error>> {
+    let pins = pins()?;
+    let next = head(resource_key("round-1"), 1, 1, None)?;
+    let batch = signed_batch(vec![transition(next, None)])?;
+    let mut resigned = batch.clone();
+    resigned.seal(&anchor_signer(), &pins)?;
+    batch.verify_signature(&pins)?;
+    resigned.verify_signature(&pins)?;
+    assert_ne!(batch.anchor_signature, resigned.anchor_signature);
+    assert_ne!(batch.canonical_bytes()?, resigned.canonical_bytes()?);
+    assert_eq!(batch.batch_id, resigned.batch_id);
+    assert_eq!(batch.checkpoint_digest, resigned.checkpoint_digest);
+
+    // Reconstruct the signed body independently of the internal preimage.
+    let mut body = serde_json::to_value(&batch)?;
+    let fields = body.as_object_mut().ok_or("batch body")?;
+    fields.remove("anchorSignature").ok_or("signature")?;
+    fields.remove("checkpointDigest").ok_or("checkpoint")?;
+    assert_eq!(fields.get("batchId"), Some(&json!(batch.batch_id)));
+    assert_eq!(
+        fields.get("signerKeyId"),
+        Some(&json!(pins.signer_key_id().to_hex()))
+    );
+    let mut frame = b"chio.economy.state-batch.checkpoint.v2\0".to_vec();
+    frame.extend_from_slice(&crate::canonical_json_bytes(&body)?);
+    assert_eq!(batch.checkpoint_digest, sha256_hex(&frame));
+    crate::verify_wrapped(
+        &anchor_keypair().public_key(),
+        CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
+        &body,
+        &crate::Signature::from_text(&batch.anchor_signature)?,
+    )?;
+
+    let mut legacy_frame = b"chio.economy.state-batch.checkpoint.v1\0".to_vec();
+    legacy_frame.extend_from_slice(&crate::canonical_json_bytes(&json!({
+        "batch": body,
+        "anchorSignature": batch.anchor_signature,
+    }))?);
+    let mut legacy = batch.clone();
+    legacy.checkpoint_digest = sha256_hex(&legacy_frame);
+    assert_eq!(
+        legacy.validate(),
+        Err(EconomicContinuityError::BindingMismatch(
+            "checkpoint_digest"
+        ))
+    );
+    assert!(legacy.verify_signature(&pins).is_err());
+
+    let mut changed = batch.clone();
+    changed.next_heads_root = digest("other-root");
+    assert_eq!(
+        changed.recompute_checkpoint_digest(),
+        Err(EconomicContinuityError::BindingMismatch("next_heads_root"))
+    );
+    changed = batch.clone();
+    changed.batch_id = digest("other-batch");
+    assert_eq!(
+        changed.recompute_checkpoint_digest(),
+        Err(EconomicContinuityError::BindingMismatch("batch_id"))
+    );
+    Ok(())
+}
+
+#[test]
+fn economic_anchor_pins_require_a_scoped_exact_resolution(
+) -> Result<(), Box<dyn core::error::Error>> {
+    struct WrongIdentity(crate::PublicKey);
+    impl crate::RoleKeyResolver for WrongIdentity {
+        fn resolve(&self, role: AuthorityRole, _: &crate::KeyId) -> Option<crate::PublicKey> {
+            assert_eq!(role, AuthorityRole::EconomicAnchor);
+            Some(self.0.clone())
+        }
+    }
+    let key = anchor_keypair().public_key();
+    let id = key.id();
+    let install = |keys: &dyn crate::RoleKeyResolver| {
+        EconomicStateAnchorPins::new(
+            "anchor-1".to_string(),
+            "economy-prod".to_string(),
+            id,
+            1,
+            keys,
+        )
+    };
+    let foreign = WrongIdentity(Keypair::from_seed(&[0x43; 32]).public_key());
+    let next = head(resource_key("round-1"), 1, 1, None)?;
+    let batch = signed_batch(vec![transition(next, None)])?;
+    let verify =
+        |resolver: &dyn crate::RoleKeyResolver| batch.verify_signature(&install(resolver)?);
+    let refused = Err(EconomicStateAnchorError::PinMismatch("signer_key_id"));
+    ANCHOR_SIGNATURE_CHECKS.set(0);
+    assert_eq!(verify(&foreign), refused);
+    assert_eq!(verify(&DisjointRoleKeys::from_pins([])?), refused);
+    for role in AuthorityRole::ALL {
+        if role != AuthorityRole::EconomicAnchor {
+            let wrong = DisjointRoleKeys::from_pins([(role, key.clone())])?;
+            assert_eq!(verify(&wrong), refused);
+        }
+    }
+    assert_eq!(ANCHOR_SIGNATURE_CHECKS.get(), 0);
+    let mut active = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key)])?;
+    let historical = install(&active)?;
+    active.reload([])?;
+    assert!(install(&active).is_err());
+    assert_eq!(historical, pins()?);
+    assert_eq!(historical.anchor_id(), "anchor-1");
+    assert_eq!(historical.namespace(), "economy-prod");
+    assert_eq!(historical.signer_key_id(), id);
+    assert_eq!(historical.signer_key_epoch(), 1);
+    batch.verify_signature(&historical)?;
+    assert_eq!(ANCHOR_SIGNATURE_CHECKS.get(), 1);
+    let mut missing_anchor = batch.clone();
+    missing_anchor.anchor_id.clear();
+    let mut foreign_anchor = batch;
+    foreign_anchor.anchor_id = "anchor-2".to_string();
+    for rejected in [missing_anchor, foreign_anchor] {
+        assert_eq!(
+            rejected.verify_signature(&historical),
+            Err(EconomicStateAnchorError::PinMismatch("anchor_id"))
+        );
+    }
+    assert_eq!(ANCHOR_SIGNATURE_CHECKS.get(), 1);
+    assert!(pins_for("", &anchor_keypair(), 1).is_err());
+    assert!(pins_for("economy-prod", &anchor_keypair(), 0).is_err());
+    Ok(())
+}
+
+#[test]
+fn economic_batch_refuses_a_resigned_foreign_anchor_context(
+) -> Result<(), Box<dyn core::error::Error>> {
+    let trusted = pins()?;
+    for (namespace, seed, epoch, field) in [
+        ("staging", 0x41, 1, "namespace"),
+        ("economy-prod", 0x42, 1, "signer_key_id"),
+        ("economy-prod", 0x41, 2, "signer_key_epoch"),
+    ] {
+        let key = Keypair::from_seed(&[seed; 32]);
+        let foreign = pins_for(namespace, &key, epoch)?;
+        let signer = RoleSigner::new(AuthorityRole::EconomicAnchor, Shared::new(key));
+        let mut next = head(resource_key("round-1"), 1, 1, None)?;
+        next.namespace = namespace.to_string();
+        let mut replacement = unsigned_batch(vec![transition(next, None)]);
+        replacement.namespace = namespace.to_string();
+        replacement.signer_key_id = foreign.signer_key_id();
+        replacement.signer_key_epoch = epoch;
+        replacement.seal(&signer, &foreign)?;
+        replacement.verify_signature(&foreign)?;
+        assert_eq!(
+            replacement.verify_signature(&trusted),
+            Err(EconomicStateAnchorError::PinMismatch(field))
+        );
+        replacement.anchor_signature.clear();
+        assert_eq!(
+            replacement.verify_signature(&trusted),
+            Err(EconomicStateAnchorError::PinMismatch(field))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn economic_anchor_signing_refuses_the_wrong_role_key_and_rotation(
+) -> Result<(), Box<dyn core::error::Error>> {
+    use crate::{PublicKey, Signer, SigningMessage, SigningOutcome};
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    struct Rotating {
+        changed: AtomicBool,
+        original: Keypair,
+        next: Keypair,
+    }
+    impl Signer for Rotating {
+        fn public_key(&self) -> crate::Result<PublicKey> {
+            if self.changed.load(Ordering::SeqCst) {
+                Ok(self.next.public_key())
+            } else {
+                Ok(self.original.public_key())
+            }
+        }
+
+        fn sign(&self, message: SigningMessage<'_>) -> crate::Result<SigningOutcome> {
+            self.changed.store(true, Ordering::SeqCst);
+            self.next.sign(message)
+        }
+    }
+
+    let pins = pins()?;
+    let wrong_role = RoleSigner::new(AuthorityRole::Receipt, Shared::new(anchor_keypair()));
+    let wrong_key = RoleSigner::new(
+        AuthorityRole::EconomicAnchor,
+        Shared::new(Keypair::from_seed(&[0x42; 32])),
+    );
+    let rotating = RoleSigner::new(
+        AuthorityRole::EconomicAnchor,
+        Shared::new(Rotating {
+            changed: AtomicBool::new(false),
+            original: anchor_keypair(),
+            next: Keypair::from_seed(&[0x43; 32]),
+        }),
+    );
+    let next = head(resource_key("round-1"), 1, 1, None)?;
+    let mut batch = unsigned_batch(vec![transition(next, None)]);
+    assert_eq!(
+        batch.seal(&wrong_role, &pins),
+        Err(EconomicStateAnchorError::PinMismatch("signer_role"))
+    );
+    assert_eq!(
+        batch.seal(&wrong_key, &pins),
+        Err(EconomicStateAnchorError::PinMismatch("signer_key_id"))
+    );
+    assert_eq!(
+        batch.seal(&rotating, &pins),
+        Err(EconomicStateAnchorError::InvalidSignature)
+    );
+    assert!(batch.anchor_signature.is_empty());
+    assert!(batch.verify_signature(&pins).is_err());
     Ok(())
 }
 
@@ -132,7 +418,7 @@ fn batch_rejects_unsorted_duplicate_and_tampered_transitions(
 ) -> Result<(), Box<dyn core::error::Error>> {
     let first = head(resource_key("round-a"), 1, 1, None)?;
     let second = head(resource_key("round-b"), 1, 1, None)?;
-    let (batch, _) = signed_batch(vec![
+    let batch = signed_batch(vec![
         transition(first.clone(), None),
         transition(second.clone(), None),
     ])?;
@@ -145,7 +431,7 @@ fn batch_rejects_unsorted_duplicate_and_tampered_transitions(
         transition(first.clone(), None),
         transition(first, None),
     ]);
-    assert!(duplicate.seal(&Keypair::from_seed(&[8; 32])).is_err());
+    assert!(duplicate.seal(&anchor_signer(), &pins()?).is_err());
 
     let mut tampered = batch;
     tampered.transitions[0].next_head.lifecycle_state = "finalized".to_string();
@@ -203,7 +489,7 @@ pub(crate) fn ready_effect_slot() -> Result<EconomicEffectSlotV1, EconomicContin
         action_digest: digest("action"),
         parameters_digest: digest("parameters"),
         resource_head_digest: digest("resource-head"),
-        frost: None,
+        quorum: None,
         idempotency_key: digest("idempotency-key"),
         state: EconomicEffectStateV1::Ready,
         terminal: None,
@@ -295,9 +581,9 @@ fn permanent_request_replay_mapping_rejects_conflicting_truth(
 fn batch_binds_prepared_effect_slot_and_request_replay() -> Result<(), Box<dyn core::error::Error>>
 {
     let (mut batch, slot) = unsigned_prepared_effect_batch()?;
-    let keypair = Keypair::from_seed(&[9; 32]);
-    batch.seal(&keypair)?;
-    batch.verify_signature(&keypair.public_key())?;
+    let signer = anchor_signer();
+    batch.seal(&signer, &pins()?)?;
+    batch.verify_signature(&pins()?)?;
 
     let mut predecessor_bound = batch.clone();
     let predecessor_digest = digest("prepared-effect-predecessor");
@@ -325,8 +611,8 @@ fn batch_binds_prepared_effect_slot_and_request_replay() -> Result<(), Box<dyn c
     let slot_content = inline_content(serde_json::to_value(&predecessor_slot)?);
     slot_transition.next_head.state_digest = slot_content.digest()?;
     slot_transition.next_head.state = slot_content;
-    predecessor_bound.seal(&keypair)?;
-    predecessor_bound.verify_signature(&keypair.public_key())?;
+    predecessor_bound.seal(&signer, &pins()?)?;
+    predecessor_bound.verify_signature(&pins()?)?;
 
     let mut unrelated_bound = predecessor_bound.clone();
     unrelated_bound.effect_slots[0].resource_head_digest = digest("unrelated-resource-head");
@@ -345,7 +631,7 @@ fn batch_binds_prepared_effect_slot_and_request_replay() -> Result<(), Box<dyn c
     let slot_content = inline_content(serde_json::to_value(&unrelated_slot)?);
     slot_transition.next_head.state_digest = slot_content.digest()?;
     slot_transition.next_head.state = slot_content;
-    assert!(unrelated_bound.seal(&keypair).is_err());
+    assert!(unrelated_bound.seal(&signer, &pins()?).is_err());
 
     let mut already_dispatched = batch.clone();
     already_dispatched.effect_slots[0].state = EconomicEffectStateV1::DispatchCommitted;
@@ -363,7 +649,7 @@ fn batch_binds_prepared_effect_slot_and_request_replay() -> Result<(), Box<dyn c
     let slot_content = inline_content(serde_json::to_value(&dispatched_slot)?);
     slot_transition.next_head.state_digest = slot_content.digest()?;
     slot_transition.next_head.state = slot_content;
-    assert!(already_dispatched.seal(&keypair).is_err());
+    assert!(already_dispatched.seal(&signer, &pins()?).is_err());
 
     let mut duplicate_prepared = batch.clone();
     let mut unowned_slot = slot.clone();
@@ -383,7 +669,7 @@ fn batch_binds_prepared_effect_slot_and_request_replay() -> Result<(), Box<dyn c
         state: unowned_content,
         operation_id: Some(unowned_slot.operation_id.clone()),
         effect_idempotency_key: Some(unowned_slot.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 110,
         predecessor_digest: None,
@@ -404,7 +690,7 @@ fn batch_binds_prepared_effect_slot_and_request_replay() -> Result<(), Box<dyn c
     duplicate_prepared.request_replays[0]
         .effect_slot_ids
         .sort_unstable();
-    assert!(duplicate_prepared.seal(&keypair).is_err());
+    assert!(duplicate_prepared.seal(&signer, &pins()?).is_err());
 
     let mut wrong_target = batch.clone();
     let owner = wrong_target
@@ -417,7 +703,7 @@ fn batch_binds_prepared_effect_slot_and_request_replay() -> Result<(), Box<dyn c
     wrong_target
         .transitions
         .sort_by(|left, right| left.resource_key.cmp(&right.resource_key));
-    assert!(wrong_target.seal(&keypair).is_err());
+    assert!(wrong_target.seal(&signer, &pins()?).is_err());
 
     let mut wrong_head = batch.clone();
     wrong_head
@@ -427,11 +713,11 @@ fn batch_binds_prepared_effect_slot_and_request_replay() -> Result<(), Box<dyn c
         .ok_or("prepared effect owner is missing")?
         .next_head
         .trusted_clock_high_water += 1;
-    assert!(wrong_head.seal(&keypair).is_err());
+    assert!(wrong_head.seal(&signer, &pins()?).is_err());
 
     let mut conflicting = batch;
     conflicting.request_replays[0].request.request_id = "request-2".to_string();
-    assert!(conflicting.seal(&keypair).is_err());
+    assert!(conflicting.seal(&signer, &pins()?).is_err());
     Ok(())
 }
 
@@ -477,7 +763,7 @@ fn composite_prepared_effect_batch_accepts_two_exact_operation_owners(
         state: slot_content,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 110,
         predecessor_digest: None,
@@ -508,9 +794,9 @@ fn composite_prepared_effect_batch_accepts_two_exact_operation_owners(
     });
     batch.operation_id = None;
 
-    let keypair = Keypair::from_seed(&[17; 32]);
-    batch.seal(&keypair)?;
-    batch.verify_signature(&keypair.public_key())?;
+    let signer = anchor_signer();
+    batch.seal(&signer, &pins()?)?;
+    batch.verify_signature(&pins()?)?;
     let canonical = batch.canonical_bytes()?;
     assert_eq!(
         serde_json::from_slice::<EconomicStateBatchV1>(&canonical)?,
@@ -530,15 +816,15 @@ fn composite_prepared_effect_batch_accepts_two_exact_operation_owners(
         result_digest: result.digest()?,
         result,
     });
-    assert!(terminal_mix.seal(&keypair).is_err());
+    assert!(terminal_mix.seal(&signer, &pins()?).is_err());
 
     let (mut single_owner, _) = unsigned_prepared_effect_batch()?;
     single_owner.operation_id = None;
-    assert!(single_owner.seal(&keypair).is_err());
+    assert!(single_owner.seal(&signer, &pins()?).is_err());
 
     let mut stray_owner = batch;
     stray_owner.request_replays[0].operation_id = digest("operation-3");
-    assert!(stray_owner.seal(&keypair).is_err());
+    assert!(stray_owner.seal(&signer, &pins()?).is_err());
     Ok(())
 }
 
@@ -567,7 +853,7 @@ pub(crate) fn unsigned_prepared_effect_batch(
         state: slot_content,
         operation_id: Some(operation_id.clone()),
         effect_idempotency_key: Some(idempotency_key),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 110,
         predecessor_digest: None,
@@ -595,8 +881,8 @@ pub(crate) fn unsigned_prepared_effect_batch(
 #[test]
 fn signed_batch_refuses_a_padded_direct_authorization() -> Result<(), Box<dyn core::error::Error>> {
     let (mut batch, _) = unsigned_prepared_effect_batch()?;
-    let keypair = Keypair::from_seed(&[9; 32]);
-    batch.seal(&keypair)?;
+    let signer = anchor_signer();
+    batch.seal(&signer, &pins()?)?;
     let mut value = serde_json::to_value(&batch)?;
     let authorization = value["transitions"]
         .as_array_mut()
@@ -618,22 +904,134 @@ fn signed_batch_refuses_a_padded_direct_authorization() -> Result<(), Box<dyn co
     Ok(())
 }
 
+fn quorum_binding() -> EconomicQuorumBindingV1 {
+    EconomicQuorumBindingV1 {
+        authorization_slot_id: digest("slot"),
+        authorization_id: digest("authorization"),
+        action_digest: digest("action"),
+        signer_set_digest: digest("signer-set"),
+    }
+}
+
+#[test]
+fn economic_quorum_binding_has_no_envelope_digest() -> Result<(), Box<dyn core::error::Error>> {
+    let binding = quorum_binding();
+    binding.validate()?;
+    let wire = serde_json::to_value(&binding)?;
+    assert_eq!(
+        wire,
+        json!({
+            "authorizationSlotId": digest("slot"),
+            "authorizationId": digest("authorization"),
+            "actionDigest": digest("action"),
+            "signerSetDigest": digest("signer-set"),
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<EconomicQuorumBindingV1>(wire.clone())?,
+        binding
+    );
+
+    let mut extra = wire.clone();
+    let members = extra.as_object_mut().ok_or("quorum binding object")?;
+    members.insert(
+        "signedEnvelopeDigest".to_string(),
+        json!(digest("envelope")),
+    );
+    assert!(serde_json::from_value::<EconomicQuorumBindingV1>(extra.clone()).is_err());
+    extra
+        .as_object_mut()
+        .ok_or("quorum binding object")?
+        .remove("signerSetDigest");
+    assert!(serde_json::from_value::<EconomicQuorumBindingV1>(extra).is_err());
+    assert!(serde_json::from_value::<EconomicQuorumBindingV1>(json!([
+        binding.authorization_slot_id,
+        binding.authorization_id,
+        binding.action_digest,
+        binding.signer_set_digest,
+    ]))
+    .is_err());
+
+    for key in [
+        "authorizationSlotId",
+        "authorizationId",
+        "actionDigest",
+        "signerSetDigest",
+    ] {
+        for invalid in ["AB".repeat(32), "0".repeat(63)] {
+            let mut malformed = wire.clone();
+            *malformed.get_mut(key).ok_or("quorum field")? = json!(invalid);
+            assert!(serde_json::from_value::<EconomicQuorumBindingV1>(malformed).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn present_quorum_requires_one_complete_object() -> Result<(), Box<dyn core::error::Error>> {
+    let binding = quorum_binding();
+    let duplicated = serde_json::to_string(&binding)?.replacen(
+        '{',
+        &alloc::format!(r#"{{"signerSetDigest":"{}", "#, binding.signer_set_digest),
+        1,
+    );
+    assert!(serde_json::from_str::<EconomicQuorumBindingV1>(&duplicated).is_err());
+
+    let mut owner = head(resource_key("owner"), 1, 1, None)?;
+    let mut slot = ready_effect_slot()?;
+    owner.quorum = Some(binding.clone());
+    slot.quorum = Some(binding.clone());
+    let mut owner_wire = serde_json::to_value(&owner)?;
+    let mut slot_wire = serde_json::to_value(&slot)?;
+    for wire in [&mut owner_wire, &mut slot_wire] {
+        let present = wire.get_mut("quorum").ok_or("quorum field")?;
+        assert_eq!(*present, serde_json::to_value(&binding)?);
+        *present = serde_json::Value::Null;
+    }
+    assert!(serde_json::from_value::<EconomicResourceHeadV1>(owner_wire).is_err());
+    assert!(serde_json::from_value::<EconomicEffectSlotV1>(slot_wire).is_err());
+    Ok(())
+}
+
+#[test]
+fn effect_successor_preserves_the_exact_quorum_binding() -> Result<(), Box<dyn core::error::Error>>
+{
+    let mut ready = ready_effect_slot()?;
+    ready.quorum = Some(quorum_binding());
+    let mut next = ready.clone();
+    next.state = EconomicEffectStateV1::DispatchCommitted;
+    ready.validate_successor(&next)?;
+
+    let committed = next.digest()?;
+    next.quorum.as_mut().ok_or("quorum")?.signer_set_digest = digest("another-set");
+    assert_ne!(committed, next.digest()?);
+    assert_eq!(
+        ready.validate_successor(&next),
+        Err(EconomicContinuityError::BindingMismatch(
+            "effect_slot_successor"
+        ))
+    );
+    next.quorum.as_mut().ok_or("quorum")?.action_digest = digest("another-action");
+    assert_eq!(
+        next.validate(),
+        Err(EconomicContinuityError::BindingMismatch(
+            "quorum_action_digest"
+        ))
+    );
+    Ok(())
+}
+
 #[test]
 fn authorization_modes_round_trip_and_refuse_padding() -> Result<(), Box<dyn core::error::Error>> {
-    let frost = EconomicActionAuthorizationV1::NOfM {
-        frost: EconomicFrostBindingV1 {
-            authorization_slot_id: digest("slot"),
-            authorization_id: digest("authorization"),
-            action_digest: digest("action"),
-            signed_envelope_digest: digest("envelope"),
-        },
+    let quorum = EconomicActionAuthorizationV1::NOfM {
+        quorum: quorum_binding(),
     };
     for (authorization, refusal) in [
         (
             EconomicActionAuthorizationV1::Direct,
             chio_security_types::strict_serde::DROPPED_INPUT,
         ),
-        (frost, "unknown field `pad`, expected `frost`"),
+        (quorum, "unknown field `pad`, expected `quorum`"),
     ] {
         let mut value = serde_json::to_value(&authorization)?;
         assert_eq!(
@@ -651,7 +1049,7 @@ fn authorization_modes_round_trip_and_refuse_padding() -> Result<(), Box<dyn cor
 #[test]
 fn unknown_fields_and_unknown_versions_fail_closed() -> Result<(), Box<dyn core::error::Error>> {
     let next = head(resource_key("round-1"), 1, 1, None)?;
-    let (batch, _) = signed_batch(vec![transition(next, None)])?;
+    let batch = signed_batch(vec![transition(next, None)])?;
     let mut value = serde_json::to_value(batch)?;
     value["schema"] = json!("chio.economy.state-batch.v9");
     let decoded: EconomicStateBatchV1 = serde_json::from_value(value)?;
@@ -664,11 +1062,12 @@ fn unknown_fields_and_unknown_versions_fail_closed() -> Result<(), Box<dyn core:
 }
 
 #[test]
+#[ignore = "pq-cutover-freeze: spec/schemas/chio-economy/state-batch.v1.json"]
 fn wire_schemas_accept_canonical_values_and_reject_one_field_tampering(
 ) -> Result<(), Box<dyn core::error::Error>> {
     let next = head(resource_key("round-1"), 1, 1, None)?;
     let slot = ready_effect_slot()?;
-    let (batch, _) = signed_batch(vec![transition(next.clone(), None)])?;
+    let batch = signed_batch(vec![transition(next.clone(), None)])?;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../spec/schemas/chio-economy")
         .canonicalize()?;

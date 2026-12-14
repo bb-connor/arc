@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_core::{
@@ -8,11 +9,12 @@ use chio_core::{
         },
         scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant},
     },
-    crypto::Keypair,
+    AuthorityRole, Keypair, RoleSigner,
 };
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest, ToolInvocationCost,
-    ToolServerConnection, Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    KernelError, NestedFlowBridge, ToolCallRequest, ToolInvocationCost, ToolServerConnection,
+    Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_store_sqlite::SqliteGovernedApprovalReplayStore;
@@ -59,10 +61,12 @@ impl ToolServerConnection for CostServer {
     }
 }
 
-fn kernel_config(keypair: Keypair) -> KernelConfig {
+fn kernel_config(authorities: Arc<KernelAuthorities>) -> KernelConfig {
     KernelConfig {
-        keypair,
-        ca_public_keys: Vec::new(),
+        authorities,
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: "governed-approval-replay-test".to_string(),
         allow_sampling: false,
@@ -93,15 +97,35 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
     let path = tempdir.path().join("governed-approval-replay.sqlite3");
     let server = "durable-approval-replay-server";
     let tool = "compute";
-    let kernel_keypair = Keypair::generate();
-    let approver = kernel_keypair.public_key();
+    let kernel_keypair = Arc::new(Keypair::generate());
+    let issuer = kernel_keypair.public_key();
+    let approver_keypair = Arc::new(Keypair::generate());
+    let approver = approver_keypair.public_key();
+    let fresh = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let authorities = Arc::new(
+        KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: fresh(AuthorityRole::Receipt),
+                dispatch: fresh(AuthorityRole::Dispatch),
+                capability: RoleSigner::new(AuthorityRole::Capability, kernel_keypair),
+                checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Checkpointing,
+        )
+        .test_expect("install disjoint kernel signing slots"),
+    );
+    let approval_signer = RoleSigner::new(AuthorityRole::Subject, approver_keypair);
     let tenant = "durable-approval-replay-tenant";
     let agent = Keypair::generate();
+    let subject = agent.public_key();
 
     let mut first_kernel = ChioKernel::new_with_clock(
-        kernel_config(kernel_keypair.clone()),
+        kernel_config(authorities.clone()),
         chio_test_support::clock::clock(),
-    );
+    )
+    .test_expect("first kernel installs the configured authorities");
     first_kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
     first_kernel
         .set_governed_approval_policy(tenant.to_string(), vec![approver.clone()])
@@ -116,7 +140,7 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
     };
     let capability = first_kernel
         .issue_capability(
-            &agent.public_key(),
+            &subject,
             ChioScope {
                 grants: vec![ToolGrant {
                     server_id: server.to_string(),
@@ -139,6 +163,10 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
             300,
         )
         .test_expect("capability issues");
+    assert_eq!(capability.subject, subject.id());
+    assert_eq!(capability.issuer, issuer.id());
+    assert_ne!(capability.issuer, approver.id());
+    assert_ne!(capability.subject, approver.id());
     let request_id = "durable-approval-replay-request";
     let intent = GovernedTransactionIntent {
         id: "durable-approval-replay-intent".to_string(),
@@ -159,7 +187,7 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
         capability,
         tool_name: tool.to_string(),
         server_id: server.to_string(),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: subject.id().to_hex(),
         arguments: serde_json::json!({"operation": "settle"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -181,7 +209,7 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
         GovernedApprovalTokenBody {
             id: format!("approval-{request_id}"),
             approver: approver.clone(),
-            subject: request.capability.subject.clone(),
+            subject,
             governed_intent_hash: bound_intent
                 .binding_hash()
                 .test_expect("bound intent hashes"),
@@ -191,7 +219,7 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
             expires_at: now.saturating_add(300),
             decision: GovernedApprovalDecision::Approved,
         },
-        &kernel_keypair,
+        &approval_signer,
     )
     .test_expect("approval token signs");
     request.governed_intent = Some(bound_intent);
@@ -228,9 +256,10 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
     drop(first_kernel);
 
     let mut reopened_kernel = ChioKernel::new_with_clock(
-        kernel_config(kernel_keypair),
+        kernel_config(authorities),
         chio_test_support::clock::clock(),
-    );
+    )
+    .test_expect("reopened kernel reinstalls the same authorities");
     reopened_kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
     reopened_kernel
         .set_governed_approval_policy(tenant.to_string(), vec![approver])

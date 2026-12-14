@@ -14,14 +14,14 @@ impl ChioKernel {
     ///
     /// Adapters that run the kernel on constrained platforms (wasm32,
     /// edge workers, mobile via FFI) should prefer this entry point --
-    /// the pure core needs no IO adapter. A configured managed authority still
-    /// performs its current-state checks. The full `evaluate_tool_call_*` API remains the
-    /// authoritative path for the desktop sidecar.
+    /// the pure core needs no IO adapter. Managed issuers require a lifecycle
+    /// policy bound to the same snapshot before activation. The full
+    /// `evaluate_tool_call_*` API remains authoritative for the desktop sidecar.
     ///
     /// Verified-core boundary note:
     /// `formal/proof-manifest.toml` treats this shell method as the one
     /// `chio-kernel` entrypoint inside the current bounded verified core,
-    /// because it delegates directly to `chio_kernel_core::evaluate` after
+    /// because it delegates to `chio_kernel_core::evaluate_full_with_evidence` after
     /// supplying trusted issuers and portable guard/context wiring.
     pub fn evaluate_portable_verdict<'a>(
         &self,
@@ -31,6 +31,7 @@ impl ChioKernel {
         clock: &'a dyn chio_kernel_core::Clock,
         session_filesystem_roots: Option<&'a [String]>,
     ) -> chio_kernel_core::EvaluationVerdict {
+        let snapshot = self.authority_snapshot();
         let now = match clock.unix_millis() {
             Ok(now) => now.as_secs(),
             Err(error) => {
@@ -42,17 +43,17 @@ impl ChioKernel {
                 };
             }
         };
-        // Refresh managed authority before resolving trust. Explicit CA pins
-        // cannot restore a retired issuer or extend its verification deadline.
-        if let Err(reason) = self.check_capability_issuer_lifecycle(capability, now) {
+        // The request's current issuer policy excludes historical pins.
+        // Lifecycle checks can further restrict that policy.
+        if let Err(error) = self.check_capability_issuer_lifecycle(&snapshot, capability, now) {
             return chio_kernel_core::EvaluationVerdict {
                 verdict: chio_kernel_core::Verdict::Deny,
-                reason: Some(reason),
+                reason: Some(error.deny_reason()),
                 matched_grant_index: None,
                 verified: None,
             };
         }
-        let trusted = self.trusted_issuer_keys();
+        let keys = self.capability_key_resolver(&snapshot);
         let peer_profile = match self.capability_negotiation_for_remote(None, now) {
             Ok(profile) => profile,
             // Fail closed: a negotiation error denies rather than falling back
@@ -68,7 +69,8 @@ impl ChioKernel {
                 };
             }
         };
-        let trust_resolver = self.capability_trust_root_resolver_snapshot();
+        let trust_resolver =
+            |issuer: &chio_core_types::crypto::KeyId| snapshot.trusted_scope_hash(issuer);
         let direct_root = match self.negotiated_capability_root(capability, &peer_profile) {
             Ok(root) => root,
             Err(reason) => {
@@ -106,16 +108,15 @@ impl ChioKernel {
                 };
             }
         };
-        chio_kernel_core::evaluate_with_full_floor_and_evidence(
+        chio_kernel_core::evaluate_full_with_evidence(
             chio_kernel_core::EvaluateInput {
                 request,
                 capability,
-                trusted_issuers: &trusted,
+                keys: &keys,
                 clock,
                 guards,
                 session_filesystem_roots,
             },
-            capability_crypto_floor(self.capability_crypto_floor),
             chio_kernel_core::CapabilityEvidenceContext {
                 features: chio_kernel_core::CapabilityFeatureContext {
                     peer: &peer_profile,

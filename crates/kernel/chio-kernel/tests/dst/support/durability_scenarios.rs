@@ -217,7 +217,7 @@ pub fn run_child_flush_mutation(seed: u64, suppress_child_append: bool) -> Resul
         .issue_capability(&agent.public_key(), scope(), 300)
         .map_err(|error| format!("issue child capability: {error}"))?;
     let session_id = kernel
-        .open_session(agent.public_key().to_hex(), vec![capability.clone()])
+        .open_session(agent.public_key().id().to_hex(), vec![capability.clone()])
         .map_err(|error| format!("open child session: {error}"))?;
     kernel
         .activate_session(&session_id)
@@ -235,7 +235,7 @@ pub fn run_child_flush_mutation(seed: u64, suppress_child_append: bool) -> Resul
     let context = OperationContext::new(
         session_id,
         RequestId::new(request_id),
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,

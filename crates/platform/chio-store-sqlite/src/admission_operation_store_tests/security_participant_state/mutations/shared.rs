@@ -25,7 +25,7 @@ fn decision_and_observation_clocks_keep_their_distinct_causal_order() -> TestRes
     )?;
     assert_eq!(recorded_decision, i64::try_from(decision)?);
     assert_eq!(recorded_observation, i64::try_from(observed)?);
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     // A different operation may arrive with an earlier decision timestamp.
     // Only authority observations impose a global chronological order.
@@ -46,7 +46,10 @@ fn decision_and_observation_clocks_keep_their_distinct_causal_order() -> TestRes
         &request,
         observed,
     )?;
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -258,7 +261,7 @@ fn shared_generation_changes_are_captured_and_old_retry_is_historical_only() -> 
     assert!(advanced.context_generation > original.context_generation);
     let connection = fixture.store.connection()?;
     assert_eq!(connection.query_row("SELECT generation FROM security_participant_state_flow_contexts WHERE security_authority_id = 'source' AND tenant_id = 'native-tenant' AND session_id = 'native-session'", [], |row| row.get::<_, i64>(0))?, i64::try_from(advanced.context_generation)?);
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     let current = SecurityInvocationContext::v1(
         context
@@ -311,7 +314,10 @@ fn shared_generation_changes_are_captured_and_old_retry_is_historical_only() -> 
         now_ms(),
     )?;
     assert_eq!(count(&fixture)?, 3);
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -367,7 +373,7 @@ fn excessive_row_capture_aborts_the_complete_owned_join() -> TestResult {
     assert_eq!(connection.query_row("SELECT COUNT(*) FROM security_participant_state_transitions WHERE tenant_id = 'native-tenant'", [], |row| row.get::<_, i64>(0))?, 0);
     connection.execute_batch("DROP TRIGGER temp.native_test_fanout")?;
     connection.remove_function("native_test_capture_attempt", 0)?;
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     fixture.store.join_security_participant_flow(
         &operation,

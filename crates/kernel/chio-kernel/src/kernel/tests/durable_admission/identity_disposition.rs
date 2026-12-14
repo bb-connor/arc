@@ -37,8 +37,15 @@ fn conflicting_begin_preserves_the_live_owner_without_a_terminal_receipt() {
         grant: &request.capability.scope.grants[0],
         specificity: (0, 0, 0),
     }];
+    let snapshot = kernel.authority_snapshot();
     let admission = kernel
-        .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            current_unix_timestamp_ms(),
+        )
         .unwrap()
         .unwrap();
     let original = store.operation();
@@ -85,8 +92,15 @@ fn early_refusal_reuses_only_an_unoccupied_request_identity() {
                 grant: &request.capability.scope.grants[0],
                 specificity: (0, 0, 0),
             }];
+            let snapshot = kernel.authority_snapshot();
             kernel
-                .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+                .begin_durable_tool_admission(
+                    &snapshot,
+                    crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+                    &request,
+                    &matching,
+                    current_unix_timestamp_ms(),
+                )
                 .unwrap()
         } else {
             None

@@ -4,27 +4,68 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
+use crate::canonical::JsonObject;
 use crate::error::{Error, Result};
 
 use super::cumulative_approval::CumulativeApprovalRootBinding;
 use super::governance::{GovernedAutonomyTier, ProvenanceEvidenceClass};
 use super::runtime_attestation::RuntimeAssuranceTier;
 
+// Give each record an object-only decoder. Forwarding the map to a typed
+// record preserves duplicate and unknown field errors at every nesting level.
+macro_rules! deserialize_scope_object {
+    ($name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty,)* }) => {
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(
+                deserializer: D,
+            ) -> core::result::Result<Self, D::Error> {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Wire {
+                    $($(#[$attr])* $field: $ty,)*
+                }
+
+                let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+                Ok(Self { $($field: wire.$field,)* })
+            }
+        }
+    };
+}
+
+// Only a missing member defaults to None. A present member must decode as T.
+fn present_grant_field<'de, D, T>(deserializer: D) -> core::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
 /// What a capability token authorizes.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ChioScope {
     /// Individual tool grants.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub grants: Vec<ToolGrant>,
 
     /// Individual resource grants.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub resource_grants: Vec<ResourceGrant>,
 
     /// Individual prompt grants.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub prompt_grants: Vec<PromptGrant>,
+}
+
+deserialize_scope_object! {
+    ChioScope {
+        #[serde(default)]
+        grants: Vec<ToolGrant>,
+        #[serde(default)]
+        resource_grants: Vec<ResourceGrant>,
+        #[serde(default)]
+        prompt_grants: Vec<PromptGrant>,
+    }
 }
 
 impl ChioScope {
@@ -59,11 +100,19 @@ impl ChioScope {
     /// in `self` is covered by some grant in `other`.
     #[must_use]
     pub fn is_subset_of(&self, other: &ChioScope) -> bool {
+        self.is_subset_of_with(other, ToolGrant::is_subset_of)
+    }
+
+    pub(super) fn is_subset_of_with(
+        &self,
+        other: &ChioScope,
+        tool_subset: fn(&ToolGrant, &ToolGrant) -> bool,
+    ) -> bool {
         self.grants.iter().all(|child_grant| {
             other
                 .grants
                 .iter()
-                .any(|parent| child_grant.is_subset_of(parent))
+                .any(|parent| tool_subset(child_grant, parent))
         }) && self.resource_grants.iter().all(|child_grant| {
             other
                 .resource_grants
@@ -82,8 +131,7 @@ impl ChioScope {
 ///
 /// Uses minor-unit integers to avoid floating-point precision issues.
 /// For USD, 1 dollar = 100 units (cents). For JPY, 1 yen = 1 unit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MonetaryAmount {
     /// Amount in the currency's smallest unit (e.g. cents for USD).
     pub units: u64,
@@ -91,9 +139,15 @@ pub struct MonetaryAmount {
     pub currency: String,
 }
 
+deserialize_scope_object! {
+    MonetaryAmount {
+        units: u64,
+        currency: String,
+    }
+}
+
 /// Authorization for a single tool on a single server.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ToolGrant {
     /// Which tool server (by server_id from the manifest).
     pub server_id: String,
@@ -102,21 +156,39 @@ pub struct ToolGrant {
     /// Allowed operations.
     pub operations: Vec<Operation>,
     /// Parameter constraints that narrow the tool's input space.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub constraints: Vec<Constraint>,
     /// Maximum number of invocations allowed under this grant.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_invocations: Option<u32>,
     /// Maximum monetary cost per single invocation under this grant.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_cost_per_invocation: Option<MonetaryAmount>,
     /// Maximum aggregate monetary cost across all invocations under this grant.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_total_cost: Option<MonetaryAmount>,
     /// If Some(true), the kernel requires a valid DPoP proof for every invocation.
     /// None and Some(false) both mean DPoP is not required.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub dpop_required: Option<bool>,
+}
+
+deserialize_scope_object! {
+    ToolGrant {
+        server_id: String,
+        tool_name: String,
+        operations: Vec<Operation>,
+        #[serde(default)]
+        constraints: Vec<Constraint>,
+        #[serde(default, deserialize_with = "present_grant_field")]
+        max_invocations: Option<u32>,
+        #[serde(default, deserialize_with = "present_grant_field")]
+        max_cost_per_invocation: Option<MonetaryAmount>,
+        #[serde(default, deserialize_with = "present_grant_field")]
+        max_total_cost: Option<MonetaryAmount>,
+        #[serde(default, deserialize_with = "present_grant_field")]
+        dpop_required: Option<bool>,
+    }
 }
 
 impl ToolGrant {
@@ -129,6 +201,14 @@ impl ToolGrant {
     /// - Its constraints are at least as restrictive (superset of constraints).
     #[must_use]
     pub fn is_subset_of(&self, parent: &ToolGrant) -> bool {
+        self.is_subset_of_with(parent, CumulativeApprovalRootBinding::canonical_eq)
+    }
+
+    pub(super) fn is_subset_of_with(
+        &self,
+        parent: &ToolGrant,
+        same_binding: fn(&CumulativeApprovalRootBinding, &CumulativeApprovalRootBinding) -> bool,
+    ) -> bool {
         // Must target the same server + tool (or parent grants all via "*")
         if parent.server_id != "*" && self.server_id != parent.server_id {
             return false;
@@ -158,18 +238,17 @@ impl ToolGrant {
         // Child must have at least as many constraints (more restrictive).
         // Each parent constraint must appear in the child's constraint list.
         let constraints_ok = parent.constraints.iter().all(|parent_constraint| {
-            self.constraints
-                .iter()
-                .any(|child_constraint| parent_constraint.is_preserved_by(child_constraint))
+            self.constraints.iter().any(|child_constraint| {
+                parent_constraint.is_preserved_by(child_constraint, same_binding)
+            })
         }) && self
             .constraints
             .iter()
             .filter(|constraint| constraint.is_cumulative_approval())
             .all(|child_constraint| {
-                parent
-                    .constraints
-                    .iter()
-                    .any(|parent_constraint| parent_constraint.is_preserved_by(child_constraint))
+                parent.constraints.iter().any(|parent_constraint| {
+                    parent_constraint.is_preserved_by(child_constraint, same_binding)
+                })
             });
         if !constraints_ok {
             return false;
@@ -206,13 +285,19 @@ impl ToolGrant {
 }
 
 /// Authorization for reading or subscribing to a resource.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ResourceGrant {
     /// URI pattern identifying which resources are in scope.
     pub uri_pattern: String,
     /// Allowed operations.
     pub operations: Vec<Operation>,
+}
+
+deserialize_scope_object! {
+    ResourceGrant {
+        uri_pattern: String,
+        operations: Vec<Operation>,
+    }
 }
 
 impl ResourceGrant {
@@ -227,13 +312,19 @@ impl ResourceGrant {
 }
 
 /// Authorization for retrieving a prompt by name.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PromptGrant {
     /// Prompt name pattern.
     pub prompt_name: String,
     /// Allowed operations.
     pub operations: Vec<Operation>,
+}
+
+deserialize_scope_object! {
+    PromptGrant {
+        prompt_name: String,
+        operations: Vec<Operation>,
+    }
 }
 
 impl PromptGrant {
@@ -260,8 +351,7 @@ fn pattern_covers(parent: &str, child: &str) -> bool {
 }
 
 /// An operation that can be performed under a grant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
     /// Invoke the tool (execute it).
     Invoke,
@@ -275,6 +365,44 @@ pub enum Operation {
     Get,
     /// Delegate this grant to another agent.
     Delegate,
+}
+
+// An externally tagged unit variant can also decode from {"invoke":null}.
+// Keep the wire names in one exhaustive mapping and accept only strings.
+macro_rules! operation_names {
+    ($($variant:ident => $name:literal,)+) => {
+        impl Serialize for Operation {
+            fn serialize<S: serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> core::result::Result<S::Ok, S::Error> {
+                serializer.serialize_str(match self {
+                    $(Self::$variant => $name,)+
+                })
+            }
+        }
+
+        impl<'de> Deserialize<'de> for Operation {
+            fn deserialize<D: serde::Deserializer<'de>>(
+                deserializer: D,
+            ) -> core::result::Result<Self, D::Error> {
+                let name = String::deserialize(deserializer)?;
+                match name.as_str() {
+                    $($name => Ok(Self::$variant),)+
+                    other => Err(serde::de::Error::unknown_variant(other, &[$($name,)+])),
+                }
+            }
+        }
+    };
+}
+
+operation_names! {
+    Invoke => "invoke",
+    ReadResult => "read_result",
+    Read => "read",
+    Subscribe => "subscribe",
+    Get => "get",
+    Delegate => "delegate",
 }
 
 /// Operation class for data-layer tool calls (SQL, document DB, etc.).
@@ -572,7 +700,11 @@ impl Constraint {
         }
     }
 
-    fn is_preserved_by(&self, child: &Self) -> bool {
+    fn is_preserved_by(
+        &self,
+        child: &Self,
+        same_binding: fn(&CumulativeApprovalRootBinding, &CumulativeApprovalRootBinding) -> bool,
+    ) -> bool {
         match (self, child) {
             (
                 Self::RequireCumulativeApprovalAbove {
@@ -593,7 +725,7 @@ impl Constraint {
                     && parent_threshold.currency == child_threshold.currency
                     && child_threshold.units <= parent_threshold.units
                     && match (parent_binding, child_binding) {
-                        (Some(parent), Some(child)) => parent.canonical_eq(child),
+                        (Some(parent), Some(child)) => same_binding(parent, child),
                         (None, None) => true,
                         _ => false,
                     }

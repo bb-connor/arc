@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_core::crypto::Keypair;
-use chio_core::receipt::crypto_floor::ReceiptCryptoFloor;
 use chio_core::receipt::evidence::{EvidenceRetentionMetadata, EvidenceToolReceiptRecord};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,

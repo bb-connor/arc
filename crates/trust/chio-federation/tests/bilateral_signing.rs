@@ -7,20 +7,29 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{
+    sha256_hex, AuthorityRole, ExemptFormat, Keypair, RoleSigner, Signer, SigningMessage,
+};
 use chio_core_types::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
 };
 use chio_federation::{
-    bilateral::co_sign_with_origin, bilateral::BilateralCoSigningError,
-    bilateral::InProcessCoSigner, bilateral_dsse::receipt_subject_name,
-    bilateral_dsse::verify_dsse_envelope,
+    bilateral::co_sign_with_origin,
+    bilateral::BilateralCoSigningError,
+    bilateral::InProcessCoSigner,
+    bilateral_dsse::receipt_subject_name,
+    bilateral_dsse::{pae, verify_dsse_envelope, ToolHostSigningKeys, PAYLOAD_TYPE_IN_TOTO},
 };
+use std::sync::Arc;
 
 const ORIGIN_KERNEL_ID: &str = "kernel.org-a";
 const TOOL_HOST_KERNEL_ID: &str = "kernel.org-b";
 const TIMESTAMP_UNIX_MS: u64 = 1_734_000_000_000;
+
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
 
 fn sample_action() -> ToolCallAction {
     ToolCallAction::from_parameters(serde_json::json!({
@@ -50,28 +59,34 @@ fn sample_receipt(tool_host_kp: &Keypair) -> ChioReceipt {
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: tool_host_kp.public_key(),
-        bbs_projection_version: None,
+        signer: tool_host_kp.public_key().id(),
+        subject: None,
     };
-    ChioReceipt::sign(body, tool_host_kp).unwrap()
+    ChioReceipt::sign(body, &signer(AuthorityRole::Receipt, tool_host_kp)).unwrap()
 }
 
 #[test]
 fn origin_cosigns_dsse_envelope_verifiable_by_both_orgs() {
     let origin_kp = Keypair::generate();
     let tool_host_kp = Keypair::generate();
-    let receipt = sample_receipt(&tool_host_kp);
+    let receipt_key = Keypair::generate();
+    let receipt = sample_receipt(&receipt_key);
     let cosigner = InProcessCoSigner::new(
         ORIGIN_KERNEL_ID,
-        origin_kp.clone(),
+        signer(AuthorityRole::ExemptDsse, &origin_kp),
         tool_host_kp.public_key(),
-    );
+        receipt_key.public_key(),
+    )
+    .unwrap();
 
     let envelope = co_sign_with_origin(
         ORIGIN_KERNEL_ID,
         &origin_kp.public_key(),
         TOOL_HOST_KERNEL_ID,
-        &tool_host_kp,
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &tool_host_kp),
+            receipt: &receipt_key.public_key(),
+        },
         &receipt,
         &cosigner,
         "file_read",
@@ -83,13 +98,14 @@ fn origin_cosigns_dsse_envelope_verifiable_by_both_orgs() {
         &envelope,
         &origin_kp.public_key(),
         &tool_host_kp.public_key(),
+        &receipt_key.public_key(),
     )
     .unwrap();
     assert_eq!(statement.subject[0].name, receipt_subject_name(&receipt.id));
     assert!(envelope.attests_receipt(&receipt).unwrap());
     let mut other = receipt.body();
     other.id = "rcpt-fed-other".to_string();
-    let other = ChioReceipt::sign(other, &tool_host_kp).unwrap();
+    let other = ChioReceipt::sign(other, &signer(AuthorityRole::Receipt, &receipt_key)).unwrap();
     assert!(!envelope.attests_receipt(&other).unwrap());
     assert_eq!(
         statement.predicate.tool_server_a.kernel_id,
@@ -108,19 +124,25 @@ fn cosigner_rejects_forged_org_b_signature() {
     // Org A co-signature.
     let origin_kp = Keypair::generate();
     let tool_host_kp = Keypair::generate();
+    let receipt_key = Keypair::generate();
     let attacker_kp = Keypair::generate();
     let cosigner = InProcessCoSigner::new(
         ORIGIN_KERNEL_ID,
-        origin_kp.clone(),
+        signer(AuthorityRole::ExemptDsse, &origin_kp),
         tool_host_kp.public_key(),
-    );
+        receipt_key.public_key(),
+    )
+    .unwrap();
 
     let err = co_sign_with_origin(
         ORIGIN_KERNEL_ID,
         &origin_kp.public_key(),
         TOOL_HOST_KERNEL_ID,
-        &attacker_kp,
-        &sample_receipt(&attacker_kp),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &attacker_kp),
+            receipt: &receipt_key.public_key(),
+        },
+        &sample_receipt(&receipt_key),
         &cosigner,
         "file_read",
         TIMESTAMP_UNIX_MS,
@@ -133,18 +155,24 @@ fn cosigner_rejects_forged_org_b_signature() {
 fn cosigner_rejects_unknown_origin_kernel_id() {
     let origin_kp = Keypair::generate();
     let tool_host_kp = Keypair::generate();
+    let receipt_key = Keypair::generate();
     let cosigner = InProcessCoSigner::new(
         ORIGIN_KERNEL_ID,
-        origin_kp.clone(),
+        signer(AuthorityRole::ExemptDsse, &origin_kp),
         tool_host_kp.public_key(),
-    );
+        receipt_key.public_key(),
+    )
+    .unwrap();
 
     let err = co_sign_with_origin(
         "kernel.org-c",
         &origin_kp.public_key(),
         TOOL_HOST_KERNEL_ID,
-        &tool_host_kp,
-        &sample_receipt(&tool_host_kp),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &tool_host_kp),
+            receipt: &receipt_key.public_key(),
+        },
+        &sample_receipt(&receipt_key),
         &cosigner,
         "file_read",
         TIMESTAMP_UNIX_MS,
@@ -160,19 +188,25 @@ fn cosigner_rejects_unknown_origin_kernel_id() {
 fn origin_signature_under_unpinned_key_is_rejected() {
     let origin_kp = Keypair::generate();
     let tool_host_kp = Keypair::generate();
+    let receipt_key = Keypair::generate();
     let pinned_origin_kp = Keypair::generate();
     let cosigner = InProcessCoSigner::new(
         ORIGIN_KERNEL_ID,
-        origin_kp.clone(),
+        signer(AuthorityRole::ExemptDsse, &origin_kp),
         tool_host_kp.public_key(),
-    );
+        receipt_key.public_key(),
+    )
+    .unwrap();
 
     let err = co_sign_with_origin(
         ORIGIN_KERNEL_ID,
         &pinned_origin_kp.public_key(),
         TOOL_HOST_KERNEL_ID,
-        &tool_host_kp,
-        &sample_receipt(&tool_host_kp),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &tool_host_kp),
+            receipt: &receipt_key.public_key(),
+        },
+        &sample_receipt(&receipt_key),
         &cosigner,
         "file_read",
         TIMESTAMP_UNIX_MS,
@@ -184,9 +218,13 @@ fn origin_signature_under_unpinned_key_is_rejected() {
 #[test]
 fn dual_signed_receipt_shape_is_not_a_dsse_envelope() {
     let tool_host_kp = Keypair::generate();
-    let receipt = sample_receipt(&tool_host_kp);
-    let signature =
-        tool_host_kp.sign_exempt(chio_core_types::crypto::ExemptFormat::DssePae, b"bilateral");
+    let receipt_key = Keypair::generate();
+    let receipt = sample_receipt(&receipt_key);
+    let bytes = pae(PAYLOAD_TYPE_IN_TOTO, b"bilateral");
+    let signature = signer(AuthorityRole::ExemptDsse, &tool_host_kp)
+        .sign(SigningMessage::exempt(ExemptFormat::DssePae, &bytes).unwrap())
+        .unwrap()
+        .signature;
     let value = serde_json::json!({
         "schema": "chio.bilateral.dual-signed-receipt.v1",
         "body": receipt,

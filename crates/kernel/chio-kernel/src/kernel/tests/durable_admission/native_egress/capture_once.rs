@@ -4,6 +4,11 @@
 //! A replay never receives a second capture authority or reaches the tool.
 use super::*;
 use crate::budget_store::BudgetHoldDispositionView;
+use crate::kernel::{
+    admission_coordinator::TestAdmissionEnrollment, authorities::KernelAuthoritySnapshot,
+    evaluation::EvaluationAuthority, receipt_identity::ReceiptTenant, OriginalEvaluationAuthority,
+};
+use chio_core_types::crypto::{AuthorityRole, PublicKey};
 
 #[path = "capture_once/direct.rs"]
 mod direct;
@@ -260,23 +265,158 @@ impl ToolOutcomeStore for ReleaseReadyOutcomes {
 
 impl QualifiedToolOutcomeStore for ReleaseReadyOutcomes {}
 
-struct Case {
+type Case = CaptureCase<CaptureOnceHook>;
+
+struct CaptureCase<H> {
     kernel: ChioKernel,
     request: ToolCallRequest,
     context: SecurityInvocationContext,
     parent: Option<OperationContext>,
+    snapshot: Arc<KernelAuthoritySnapshot>,
+    receipt_pin: PublicKey,
     store: Arc<TestAdmissionOperationStore>,
     invocations: Arc<AtomicU64>,
-    hook: Arc<CaptureOnceHook>,
+    hook: Arc<H>,
+}
+
+fn capture_case<H: SecurityPreDispatchHook + 'static>(
+    request_id: &str,
+    entry: Entry,
+    store: Arc<TestAdmissionOperationStore>,
+    enrollment: &Arc<TestAdmissionEnrollment>,
+    hook: Arc<H>,
+    after_hook: impl FnOnce(&mut ChioKernel),
+) -> CaptureResult<CaptureCase<H>> {
+    let mut grant = make_grant("durable-server", "mutate");
+    grant.max_invocations = Some(1);
+    let policy = make_scope(vec![grant]);
+    let mut config = make_config();
+    config.policy_hash = sha256_hex(b"durable-admission-test-policy");
+    let issuer = config
+        .authorities
+        .key_id(AuthorityRole::Capability)
+        .ok_or("Capability slot")?;
+    assert!(config
+        .capability_trust_roots
+        .insert(issuer, scope_hash(&policy)?)
+        .is_none());
+    let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
+    let snapshot = kernel.authority_snapshot();
+
+    let receipt_pin = snapshot
+        .authorities()
+        .slot_keys()
+        .find_map(|(role, key)| (role == AuthorityRole::Receipt).then(|| key.clone()))
+        .ok_or("Receipt slot")?;
+    let expected_binding = NativeSecurityAuthorityBindingV1::new(
+        AdmissionIdentifier::try_new("store", "native-store")?,
+        AdmissionIdentifier::try_new("authority", "native-authority")?,
+        AdmissionDigest::try_new("initialization", sha256_hex(b"native-init"))?,
+    );
+    kernel.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);
+    kernel.set_security_pre_dispatch_hook(hook.clone());
+    after_hook(&mut kernel);
+    kernel.set_durable_admission_store(
+        store.clone(),
+        Arc::new(ReleaseReadyOutcomes(store.clone())),
+        admission_test_fence(),
+        enrollment.clone(),
+        enrollment.clone(),
+    )?;
+    kernel.set_budget_store_handle(store.budget_store());
+    let invocations = Arc::new(AtomicU64::new(0));
+    kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
+        id: "durable-server".into(),
+        tools: vec!["mutate".into()],
+        invocations: invocations.clone(),
+        store: store.clone(),
+    }));
+    let subject = make_keypair().public_key();
+    let capability = kernel.issue_capability(&subject, policy.clone(), 300)?;
+    let request = make_request_with_arguments(
+        request_id,
+        &capability,
+        "mutate",
+        "durable-server",
+        serde_json::json!({"record": "ledger-7", "value": "settled"}),
+    );
+    let verified = kernel.verify_capability_full_pre_admit(
+        &snapshot,
+        &request.capability,
+        None,
+        kernel.read_authority_time()?.as_secs(),
+    )?;
+    assert_eq!(verified.issuer(), issuer);
+    assert_eq!(verified.subject(), subject.id());
+    assert!(verified.matches_verified_token_body(&request.capability));
+
+    let (parent, context) = capture_context(&kernel, entry, &subject, &capability.id)?;
+    kernel.validate_security_invocation_context_binding(
+        &request,
+        Some(&context),
+        parent.as_ref().map(|p| &p.session_id),
+        snapshot.as_ref(),
+    )?;
+    enrollment.enroll_native_local(
+        &kernel,
+        snapshot.clone(),
+        &policy,
+        &request,
+        &verified,
+        &subject,
+        (&context, &expected_binding, parent.as_ref()),
+    )?;
+    store.native_egress.enable(7)?;
+    Ok(CaptureCase {
+        kernel,
+        request,
+        context,
+        parent,
+        snapshot,
+        receipt_pin,
+        store,
+        invocations,
+        hook,
+    })
+}
+
+fn capture_context(
+    kernel: &ChioKernel,
+    entry: Entry,
+    subject: &PublicKey,
+    issued_lineage: &str,
+) -> CaptureResult<(Option<OperationContext>, SecurityInvocationContext)> {
+    let principal = subject.id().to_hex();
+    let parent = match entry {
+        Entry::Ordinary => None,
+        Entry::Nested => {
+            let session = kernel.open_session(principal.clone(), Vec::new())?;
+            kernel.activate_session(&session)?;
+            let parent = make_operation_context(&session, "native-capture-parent", &principal);
+            kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
+            Some(parent)
+        }
+    };
+    let session = parent
+        .as_ref()
+        .map_or("admission-session", |parent| parent.session_id.as_str());
+    let context = SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
+        chio_security_types::ports::TenantId::new("admission-tenant")?,
+        chio_security_types::ports::SessionId::new(session)?,
+        chio_security_types::PrincipalId::new(principal)?,
+        chio_security_types::ports::IsolationEpochId::new("admission-epoch")?,
+        chio_security_types::ports::LineageId::new(issued_lineage.to_owned())?,
+        1,
+    ));
+    Ok((parent, context))
 }
 
 fn arrange(site: Site, entry: Entry, boundary: Boundary) -> CaptureResult<Case> {
-    let mut grant = make_grant("durable-server", "mutate");
-    grant.max_invocations = Some(1);
-    let (mut kernel, request, store, invocations) = durable_admission_fixture_with_grants(
-        &format!("native-capture-once-{site:?}-{entry:?}-{boundary:?}"),
-        vec![grant],
-    );
+    let enrollment = TestAdmissionEnrollment::empty();
+    let store = Arc::new(TestAdmissionOperationStore::new(
+        admission_test_fence(),
+        enrollment.clone(),
+    ));
     let inputs = match boundary {
         Boundary::StoreEntered => serde_json::json!({
             "valid_until_unix_ms": current_unix_timestamp_ms() + 60_000,
@@ -299,65 +439,90 @@ fn arrange(site: Site, entry: Entry, boundary: Boundary) -> CaptureResult<Case> 
         callbacks: AtomicU64::new(0),
         attempts: attempts.clone(),
     });
-    kernel.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);
-    kernel.set_security_pre_dispatch_hook(hook.clone());
-    #[cfg(feature = "admission-test-support")]
-    if site == Site::Checkpoint {
-        let checkpoint: NativeSecurityCaptureCheckpointHook =
-            Arc::new(move |authority| capture_twice(authority, &policy, &attempts));
-        kernel.install_native_capture_checkpoint_hook(checkpoint);
-    }
-    kernel.set_durable_admission_store(
-        store.clone(),
-        Arc::new(ReleaseReadyOutcomes(store.clone())),
-        admission_test_fence(),
-    )?;
-    store.native_egress.enable(7)?;
-    let mut context = security_binding::context(&request, 1)?;
-    let parent = match entry {
-        Entry::Ordinary => None,
-        Entry::Nested => {
-            let session = kernel.open_session(request.agent_id.clone(), Vec::new())?;
-            kernel.activate_session(&session)?;
-            let parent =
-                make_operation_context(&session, "native-capture-parent", &request.agent_id);
-            kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
-            let mut value = serde_json::to_value(&context)?;
-            value["context"]["sessionId"] = serde_json::json!(session.as_str());
-            context = serde_json::from_value(value)?;
-            Some(parent)
-        }
-    };
-    Ok(Case {
-        kernel,
-        request,
-        context,
-        parent,
+    capture_case(
+        &format!("native-capture-once-{site:?}-{entry:?}-{boundary:?}"),
+        entry,
         store,
-        invocations,
+        &enrollment,
         hook,
-    })
+        |kernel| {
+            #[cfg(not(feature = "admission-test-support"))]
+            let _ = kernel;
+            #[cfg(feature = "admission-test-support")]
+            if site == Site::Checkpoint {
+                let checkpoint: NativeSecurityCaptureCheckpointHook =
+                    Arc::new(move |authority| capture_twice(authority, &policy, &attempts));
+                kernel.install_native_capture_checkpoint_hook(checkpoint);
+            }
+        },
+    )
 }
 
-fn evaluate(case: &Case) -> Result<ToolCallResponse, KernelError> {
-    match case.parent.as_ref() {
-        None => case
-            .kernel
-            .evaluate_tool_call_blocking_with_security_context(&case.request, &case.context),
-        Some(parent) => case
-            .kernel
-            .evaluate_tool_call_with_nested_flow_client_and_security_context(
-                parent,
-                &case.request,
-                &mut NoopNestedFlowClient,
-                None,
-                Some(&case.context),
-                None,
-            ),
+enum CaptureEntry<'a> {
+    Ordinary(OriginalEvaluationAuthority<'a>),
+    Nested(EvaluationAuthority<'a>, &'a OperationContext),
+}
+
+impl<H> CaptureCase<H> {
+    // Select both one-use evaluation inputs before the first capture attempt.
+    // These fixtures explicitly choose the local receipt namespace. The
+    // security context's isolation tenant is a separate input.
+    fn evaluations(&self) -> CaptureResult<[CaptureEntry<'_>; 2]> {
+        let tenant = ReceiptTenant::LocalSystem;
+        if let Some(parent) = self.parent.as_ref() {
+            let authority = EvaluationAuthority {
+                snapshot: &self.snapshot,
+                tenant,
+            };
+            assert_eq!(
+                authority.checked_session_tenant(&self.kernel, Some(&parent.session_id))?,
+                None
+            );
+            return Ok([
+                CaptureEntry::Nested(authority, parent),
+                CaptureEntry::Nested(authority, parent),
+            ]);
+        }
+        let select = || {
+            OriginalEvaluationAuthority::for_test_evaluation(
+                &self.kernel,
+                &self.snapshot,
+                &self.request,
+                tenant,
+            )
+        };
+        Ok([
+            CaptureEntry::Ordinary(select()?),
+            CaptureEntry::Ordinary(select()?),
+        ])
+    }
+
+    fn evaluate(&self, entry: CaptureEntry<'_>) -> Result<ToolCallResponse, KernelError> {
+        match entry {
+            CaptureEntry::Ordinary(original) => self
+                .kernel
+                .evaluate_tool_call_blocking_with_security_context(
+                    original,
+                    &self.request,
+                    &self.context,
+                ),
+            CaptureEntry::Nested(authority, parent) => self
+                .kernel
+                .evaluate_tool_call_with_nested_flow_client_and_security_context(
+                    authority,
+                    parent,
+                    &self.request,
+                    &mut NoopNestedFlowClient,
+                    None,
+                    Some(&self.context),
+                    None,
+                ),
+        }
     }
 }
 
 fn assert_capture_replay(
+    pin: &PublicKey,
     result: Result<ToolCallResponse, KernelError>,
     original_compensation: Option<&ToolCallResponse>,
     reason: &str,
@@ -368,6 +533,8 @@ fn assert_capture_replay(
         assert_eq!(replay.reason, original.reason);
         assert_eq!(replay.output, original.output);
         assert_same_receipt(&replay.receipt, &original.receipt);
+        assert_eq!(replay.receipt.signer, pin.id());
+        assert!(replay.receipt.verify_signature(pin)?);
     } else {
         let response = result?;
         assert_eq!(response.verdict, Verdict::Deny);
@@ -376,7 +543,8 @@ fn assert_capture_replay(
             Some(KernelError::DurableAdmission(reason.into()).to_string())
         );
         assert!(response.output.is_none());
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert_eq!(response.receipt.signer, pin.id());
+        assert!(response.receipt.verify_signature(pin)?);
         assert_eq!(
             response
                 .receipt
@@ -392,7 +560,8 @@ fn assert_capture_replay(
 fn single_use_capture(site: Site, entry: Entry, boundary: Boundary) -> CaptureResult {
     let label = format!("{site:?}/{entry:?}/{boundary:?}");
     let case = arrange(site, entry, boundary)?;
-    let denied = evaluate(&case)?;
+    let [first_call, replay] = case.evaluations()?;
+    let denied = case.evaluate(first_call)?;
 
     let first = match boundary {
         Boundary::StoreEntered => STORE_REFUSAL,
@@ -430,7 +599,10 @@ fn single_use_capture(site: Site, entry: Entry, boundary: Boundary) -> CaptureRe
         "{label}"
     );
     assert!(denied.output.is_none());
-    assert!(denied.receipt.verify_integrity_embedded_key()?);
+    assert!(
+        denied.receipt.signer == case.receipt_pin.id()
+            && denied.receipt.verify_signature(&case.receipt_pin)?
+    );
     assert!(denied.receipt.is_denied());
     assert_eq!(case.invocations.load(Ordering::SeqCst), 0, "{label}");
 
@@ -450,7 +622,8 @@ fn single_use_capture(site: Site, entry: Entry, boundary: Boundary) -> CaptureRe
 
     let receipts = case.kernel.receipt_log().len();
     assert_capture_replay(
-        evaluate(&case),
+        &case.receipt_pin,
+        case.evaluate(replay),
         (boundary == Boundary::BeforeStore).then_some(&denied),
         "native preparation requires original pre-budget authority",
     )?;

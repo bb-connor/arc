@@ -19,8 +19,10 @@ impl SqliteAdmissionOperationStore {
         let tx = self.begin_read(&mut connection)?;
         verify_active_owner(&tx, &self.serving_owner, Some(fence))?;
         super::super::super::observed_time(&tx, now, &self.serving_owner)?;
-        super::super::super::verify_coverage(&tx).map_err(map_owner_error)?;
-        let Some(stored) = load_by_operation_id_tx(&tx, operation)? else {
+        super::super::super::verify_coverage(&tx, self.original_authorities())
+            .map_err(map_owner_error)?;
+        let Some(stored) = load_by_operation_id_tx(&tx, operation, self.original_authorities())?
+        else {
             return Ok(None);
         };
         stored.verify_decision_time(now)?;

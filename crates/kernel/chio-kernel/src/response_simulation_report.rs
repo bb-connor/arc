@@ -4,6 +4,7 @@ use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::ToolCallAction;
 use chio_core::receipt::kinds::*;
 use chio_core::{canonical_json_bytes, sha256, Hash, PublicKey};
+use chio_core_types::crypto::KeyId;
 use chio_core_types::receipt::metadata::{
     metadata_salt_ref, MetadataCommitment, MetadataCommitter, MetadataProjector, ProjectionError,
 };
@@ -108,6 +109,10 @@ impl ResponseSimulationReport {
     }
 
     pub fn receipt_body(&self, signer: PublicKey) -> PortResult<ChioReceiptBody> {
+        self.receipt_body_for_signer(signer.id())
+    }
+
+    fn receipt_body_for_signer(&self, signer: KeyId) -> PortResult<ChioReceiptBody> {
         self.validate()?;
         let evidence_id = self.evidence_id()?;
         Ok(ChioReceiptBody {
@@ -145,8 +150,8 @@ impl ResponseSimulationReport {
             ),
             trust_level: TrustLevel::Advisory,
             tenant_id: Some(self.plan.tenant_id.as_str().to_owned()),
-            kernel_key: signer,
-            bbs_projection_version: None,
+            signer,
+            subject: None,
         })
     }
 }
@@ -158,9 +163,9 @@ pub fn verify_response_simulation_receipt(
     trusted_signer: &PublicKey,
     configuration_digest: Digest32,
 ) -> PortResult<ResponseSimulationReport> {
-    if &receipt.kernel_key != trusted_signer
+    if receipt.signer != trusted_signer.id()
         || !receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(trusted_signer)
             .map_err(|_| PortError::integrity_failure())?
     {
         return Err(PortError::integrity_failure());
@@ -172,7 +177,8 @@ pub fn verify_response_simulation_receipt(
     Ok(report)
 }
 
-/// Structural validation used by the receipt store after signature verification.
+/// Structural validation only. The caller must first verify the signature
+/// against an independently trusted Receipt key.
 pub fn validate_response_simulation_receipt_binding(
     receipt: &ChioReceipt,
     expected_id: &OpaqueReceiptRef,
@@ -190,7 +196,7 @@ pub fn validate_response_simulation_receipt_binding(
     {
         return Err(PortError::integrity_failure());
     }
-    let mut expected = report.receipt_body(receipt.kernel_key.clone())?;
+    let mut expected = report.receipt_body_for_signer(receipt.signer)?;
     expected.id = receipt.id.clone();
     if canonical_json_bytes(&expected).map_err(|_| PortError::invalid_data())?
         != canonical_json_bytes(&receipt.body()).map_err(|_| PortError::invalid_data())?
@@ -344,3 +350,116 @@ impl std::fmt::Display for SimulationProjectionError {
 }
 
 impl std::error::Error for SimulationProjectionError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+    use chio_response_model::{
+        simulation::evaluate_response_simulation, state::build_response_plan,
+    };
+    use chio_security_types::{
+        OperatorCapabilityBinding, ResponseEffectKind, ResponseEffectSpec,
+        ResponseExecutionBinding, ResponsePlanInput, ResponseTarget,
+    };
+    use std::sync::Arc;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn dry_run_report() -> TestResult<ResponseSimulationReport> {
+        let tenant_id = TenantId::new("simulation-tenant")?;
+        let contribution = canonical_json_bytes(&serde_json::json!({"reason": "test"}))?;
+        let plan = build_response_plan(ResponsePlanInput {
+            execution: ResponseExecutionBinding::new(ResponseExecutionMode::DryRun),
+            action_id: ActionId::new("simulation-action")?,
+            trigger_finding_id: RecordId::new("finding")?,
+            trigger_finding_hash: Digest32::new([1; 32]),
+            trigger_finding_receipt_id: OpaqueReceiptRef::new("finding-receipt")?,
+            tenant_id: tenant_id.clone(),
+            policy_version: RecordId::new("policy")?,
+            policy_hash: Digest32::new([2; 32]),
+            affected_ids: vec![RecordId::new("root")?],
+            effects: vec![ResponseEffectSpec {
+                kind: ResponseEffectKind::EscalateAlert,
+                target: ResponseTarget::Tenant {
+                    tenant_id: tenant_id.clone(),
+                },
+                contribution_hash: Digest32::new(*sha256(&contribution).as_bytes()),
+                canonical_contribution: CanonicalBody::new(contribution)?,
+                observed_base_version_hash: Digest32::new([7; 32]),
+            }],
+            ttl_ms: 2000,
+            created_at_unix_ms: 1000,
+            operator_capability: OperatorCapabilityBinding {
+                capability_id: RecordId::new("capability")?,
+                capability_digest: Digest32::new([3; 32]),
+                expires_at_unix_ms: 5000,
+                executor_subject: RecordId::new("executor")?,
+            },
+            approval_requirement: ResponseApprovalRequirement::Automatic,
+            submitter: RecordId::new("submitter")?,
+            reason_hash: Digest32::new([4; 32]),
+        })?;
+        let snapshot = ResponseSimulationSnapshot {
+            tenant_id,
+            plan_hash: plan.plan_hash,
+            captured_at_unix_ms: 1000,
+            states: BoundedVec::new(vec![])?,
+            scopes: BoundedVec::new(vec![])?,
+        };
+        Ok(ResponseSimulationReport {
+            schema: RESPONSE_SIMULATION_SCHEMA.to_owned(),
+            configuration_digest: Digest32::new([11; 32]),
+            authorization_capability_hash: Hash::from_bytes(
+                *plan.operator_capability.capability_digest.as_bytes(),
+            )
+            .to_hex(),
+            governed_intent_hash: "22".repeat(32),
+            policy_decision_hash: "33".repeat(32),
+            approval_set_hash: None,
+            authorized_at_unix_ms: 1000,
+            evaluation: evaluate_response_simulation(&plan, &snapshot)?,
+            plan,
+            snapshot,
+        })
+    }
+
+    #[test]
+    fn simulation_requires_pinned_receipt_signature_and_absent_subject() -> TestResult {
+        let report = dry_run_report()?;
+        let id = report.evidence_id()?;
+        let key = Keypair::from_seed(&[71; 32]);
+        let pin = key.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(key));
+        let other = Keypair::from_seed(&[72; 32]).public_key();
+        let verify = |receipt: &ChioReceipt, trusted: &PublicKey| {
+            verify_response_simulation_receipt(receipt, &id, trusted, report.configuration_digest)
+        };
+        let mut body = report.receipt_body(pin.clone())?;
+        let receipt = ChioReceipt::sign(body.clone(), &signer)?;
+        assert_eq!(receipt.signer, pin.id());
+        assert_eq!(receipt.subject, None);
+        assert_eq!(verify(&receipt, &pin)?, report);
+        assert_eq!(
+            verify(&receipt, &other).unwrap_err().kind(),
+            PortErrorKind::IntegrityFailure
+        );
+
+        body.subject = Some(other.id());
+        let rebound = ChioReceipt::sign(body, &signer)?;
+        assert!(rebound.verify_signature(&pin)?);
+        assert_eq!(
+            verify(&rebound, &pin).unwrap_err().kind(),
+            PortErrorKind::IntegrityFailure
+        );
+
+        // A signature from another body must fail even when all structural fields match.
+        let mut substituted = receipt;
+        substituted.signature = rebound.signature;
+        assert_eq!(
+            verify(&substituted, &pin).unwrap_err().kind(),
+            PortErrorKind::IntegrityFailure
+        );
+        Ok(())
+    }
+}

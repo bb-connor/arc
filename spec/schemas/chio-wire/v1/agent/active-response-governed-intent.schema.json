@@ -38,7 +38,9 @@
     "operator_capability_expires_at": { "type": "integer", "minimum": 1 },
     "executor_subject": {
       "type": "string",
-      "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}):[0-9a-f]{3904}:(ed25519|p256|p384)\\+mldsa65)$"
+      "minLength": 3460,
+      "maxLength": 3460,
+      "pattern": "^pk1[.][A-Za-z0-9_-]{3456}$"
     },
     "canonical_plan_body": {
       "description": "Plan body hashed into plan_body_hash. Its RFC 8785 canonical form is at most 65536 bytes, nests at most 32 levels below the root and holds at most 4096 JSON values.",

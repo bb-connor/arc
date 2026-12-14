@@ -31,7 +31,6 @@ own signing keys and trusted issuer selection.
 | Feature | Default | Effect |
 | --- | --- | --- |
 | `default`  | Yes | Empty; the facade's dependencies retain their declared defaults. |
-| `pq`  | No | Enables `chio-core-types/pq` and exposes PQ types through this facade. |
 
 ## Guarantees
 

@@ -2,8 +2,8 @@ use super::*;
 use crate::obligation::{
     ObligationAtomV1, ObligationDispositionRecordV1, ObligationDispositionTransitionV1,
     ObligationDispositionV1, ObligationSettlementLifecycleV1, ObligationSettlementStateV1,
-    VerifiedObligationStatusProofV1,
 };
+use std::convert::Infallible;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssignmentAcknowledgementInputV1 {
@@ -16,7 +16,6 @@ pub struct AssignmentAcknowledgementInputV1 {
     pub buyer_id: String,
     pub buyer_settlement_destination_ref: String,
     pub assignment_authorization_set_digest: String,
-    pub status_proof_digest: String,
     pub prior_disposition_version: u64,
     pub prior_disposition_lifecycle_fence: u64,
     pub prior_disposition_digest: String,
@@ -49,7 +48,6 @@ pub struct AssignmentAcknowledgementBodyV1 {
     buyer_id: String,
     buyer_settlement_destination_ref: String,
     assignment_authorization_set_digest: String,
-    status_proof_digest: String,
     prior_disposition_version: u64,
     prior_disposition_lifecycle_fence: u64,
     prior_disposition_digest: String,
@@ -81,7 +79,6 @@ struct AssignmentAcknowledgementIdPreimage<'a> {
     buyer_id: &'a str,
     buyer_settlement_destination_ref: &'a str,
     assignment_authorization_set_digest: &'a str,
-    status_proof_digest: &'a str,
     prior_disposition_version: u64,
     prior_disposition_lifecycle_fence: u64,
     prior_disposition_digest: &'a str,
@@ -114,7 +111,6 @@ impl AssignmentAcknowledgementBodyV1 {
             buyer_id: input.buyer_id,
             buyer_settlement_destination_ref: input.buyer_settlement_destination_ref,
             assignment_authorization_set_digest: input.assignment_authorization_set_digest,
-            status_proof_digest: input.status_proof_digest,
             prior_disposition_version: input.prior_disposition_version,
             prior_disposition_lifecycle_fence: input.prior_disposition_lifecycle_fence,
             prior_disposition_digest: input.prior_disposition_digest,
@@ -154,7 +150,6 @@ impl AssignmentAcknowledgementBodyV1 {
                 "assignment_authorization_set_digest",
                 &self.assignment_authorization_set_digest,
             ),
-            ("status_proof_digest", &self.status_proof_digest),
             ("prior_disposition_digest", &self.prior_disposition_digest),
             (
                 "resulting_disposition_digest",
@@ -243,7 +238,6 @@ impl AssignmentAcknowledgementBodyV1 {
                 buyer_id: &self.buyer_id,
                 buyer_settlement_destination_ref: &self.buyer_settlement_destination_ref,
                 assignment_authorization_set_digest: &self.assignment_authorization_set_digest,
-                status_proof_digest: &self.status_proof_digest,
                 prior_disposition_version: self.prior_disposition_version,
                 prior_disposition_lifecycle_fence: self.prior_disposition_lifecycle_fence,
                 prior_disposition_digest: &self.prior_disposition_digest,
@@ -321,11 +315,6 @@ impl AssignmentAcknowledgementBodyV1 {
     #[must_use]
     pub fn assignment_authorization_set_digest(&self) -> &str {
         &self.assignment_authorization_set_digest
-    }
-
-    #[must_use]
-    pub fn status_proof_digest(&self) -> &str {
-        &self.status_proof_digest
     }
 
     #[must_use]
@@ -411,12 +400,12 @@ pub struct SignedAssignmentAcknowledgementV1(SignedExportEnvelope<AssignmentAckn
 impl SignedAssignmentAcknowledgementV1 {
     pub fn sign(
         body: AssignmentAcknowledgementBodyV1,
-        signer: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<Self, FactorError> {
         body.validate()?;
         SignedExportEnvelope::sign(body, signer)
             .map(Self)
-            .map_err(|error| FactorError::Canonicalization(error.to_string()))
+            .map_err(|_| FactorError::AuthorityVerification)
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, FactorError> {
@@ -435,7 +424,6 @@ pub enum AssignmentNotAppliedReasonV1 {
     AlreadyAssigned,
     DispositionConflict,
     SettlementNotPending,
-    StatusProofExpired,
     AuthorizationExpired,
     RequestExpired,
     OfferExpired,
@@ -443,12 +431,62 @@ pub enum AssignmentNotAppliedReasonV1 {
     OperationConflict,
 }
 
+/// Caller observations for consistency checks. These values never establish
+/// authoritative state, authorize a mutation or prove that no mutation occurred.
+#[derive(Clone, Copy)]
+pub struct AssignmentObservationsV1<'a> {
+    pub disposition: &'a ObligationDispositionRecordV1,
+    pub settlement_lifecycle: &'a ObligationSettlementLifecycleV1,
+    pub snapshot_version: u64,
+    pub resource_fence: u64,
+}
+
+impl AssignmentObservationsV1<'_> {
+    fn validate(
+        &self,
+        atom: &ObligationAtomV1,
+        request: &NormalizedAssignmentRequestV1,
+    ) -> Result<(), FactorError> {
+        self.disposition
+            .validate_against(atom)
+            .map_err(|_| FactorError::BindingMismatch)?;
+        self.settlement_lifecycle
+            .validate_against(atom)
+            .map_err(|_| FactorError::BindingMismatch)?;
+        validate_positive("expected_snapshot_version", self.snapshot_version)?;
+        validate_positive("expected_resource_fence", self.resource_fence)?;
+        if atom.obligation_id() != request.obligation_id()
+            || atom.digest().map_err(|_| FactorError::BindingMismatch)?
+                != request.obligation_atom_digest()
+            || atom.original_creditor_id() != request.seller_id()
+            || atom.due_at_unix_ms() != request.due_at_unix_ms()
+            || self.disposition.version() != request.expected_disposition_version()
+            || self.disposition.lifecycle_fence() != request.expected_disposition_lifecycle_fence()
+            || self.settlement_lifecycle.version()
+                != request.expected_settlement_lifecycle_version()
+            || self.settlement_lifecycle.lifecycle_fence()
+                != request.expected_settlement_lifecycle_fence()
+            || !matches!(
+                self.disposition.disposition(),
+                ObligationDispositionV1::PerCall
+            )
+            || !matches!(
+                self.settlement_lifecycle.state(),
+                ObligationSettlementStateV1::Pending
+            )
+        {
+            return Err(FactorError::BindingMismatch);
+        }
+        Ok(())
+    }
+}
+
 pub struct AssignmentNotAppliedClassificationV1<'a> {
     pub atom: &'a ObligationAtomV1,
     pub request: &'a NormalizedAssignmentRequestV1,
     pub offer: &'a AssignmentOfferV1,
     pub authorization: &'a VerifiedAssignmentAuthorizationSetV1,
-    pub status_proof: &'a VerifiedObligationStatusProofV1,
+    pub expected: AssignmentObservationsV1<'a>,
     pub observed_disposition: &'a ObligationDispositionRecordV1,
     pub observed_settlement_lifecycle: &'a ObligationSettlementLifecycleV1,
     pub observed_snapshot_version: u64,
@@ -465,7 +503,6 @@ pub struct AssignmentNotAppliedInputV1 {
     pub obligation_id: String,
     pub obligation_atom_digest: String,
     pub assignment_authorization_set_digest: String,
-    pub status_proof_digest: String,
     pub expected_disposition_version: u64,
     pub expected_disposition_lifecycle_fence: u64,
     pub expected_settlement_lifecycle_version: u64,
@@ -499,7 +536,6 @@ pub struct AssignmentNotAppliedBodyV1 {
     obligation_id: String,
     obligation_atom_digest: String,
     assignment_authorization_set_digest: String,
-    status_proof_digest: String,
     expected_disposition_version: u64,
     expected_disposition_lifecycle_fence: u64,
     expected_settlement_lifecycle_version: u64,
@@ -532,7 +568,6 @@ struct AssignmentNotAppliedIdPreimage<'a> {
     obligation_id: &'a str,
     obligation_atom_digest: &'a str,
     assignment_authorization_set_digest: &'a str,
-    status_proof_digest: &'a str,
     expected_disposition_version: u64,
     expected_disposition_lifecycle_fence: u64,
     expected_settlement_lifecycle_version: u64,
@@ -566,7 +601,6 @@ impl AssignmentNotAppliedBodyV1 {
             obligation_id: input.obligation_id,
             obligation_atom_digest: input.obligation_atom_digest,
             assignment_authorization_set_digest: input.assignment_authorization_set_digest,
-            status_proof_digest: input.status_proof_digest,
             expected_disposition_version: input.expected_disposition_version,
             expected_disposition_lifecycle_fence: input.expected_disposition_lifecycle_fence,
             expected_settlement_lifecycle_version: input.expected_settlement_lifecycle_version,
@@ -607,7 +641,6 @@ impl AssignmentNotAppliedBodyV1 {
                 "assignment_authorization_set_digest",
                 &self.assignment_authorization_set_digest,
             ),
-            ("status_proof_digest", &self.status_proof_digest),
             (
                 "observed_disposition_digest",
                 &self.observed_disposition_digest,
@@ -689,7 +722,6 @@ impl AssignmentNotAppliedBodyV1 {
                 obligation_id: &self.obligation_id,
                 obligation_atom_digest: &self.obligation_atom_digest,
                 assignment_authorization_set_digest: &self.assignment_authorization_set_digest,
-                status_proof_digest: &self.status_proof_digest,
                 expected_disposition_version: self.expected_disposition_version,
                 expected_disposition_lifecycle_fence: self.expected_disposition_lifecycle_fence,
                 expected_settlement_lifecycle_version: self.expected_settlement_lifecycle_version,
@@ -756,11 +788,6 @@ impl AssignmentNotAppliedBodyV1 {
     #[must_use]
     pub fn assignment_authorization_set_digest(&self) -> &str {
         &self.assignment_authorization_set_digest
-    }
-
-    #[must_use]
-    pub fn status_proof_digest(&self) -> &str {
-        &self.status_proof_digest
     }
 
     #[must_use]
@@ -864,11 +891,14 @@ impl AssignmentNotAppliedBodyV1 {
 pub struct SignedAssignmentNotAppliedV1(SignedExportEnvelope<AssignmentNotAppliedBodyV1>);
 
 impl SignedAssignmentNotAppliedV1 {
-    pub fn sign(body: AssignmentNotAppliedBodyV1, signer: &Keypair) -> Result<Self, FactorError> {
+    pub fn sign(
+        body: AssignmentNotAppliedBodyV1,
+        signer: &RoleSigner,
+    ) -> Result<Self, FactorError> {
         body.validate()?;
         SignedExportEnvelope::sign(body, signer)
             .map(Self)
-            .map_err(|error| FactorError::Canonicalization(error.to_string()))
+            .map_err(|_| FactorError::AuthorityVerification)
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, FactorError> {
@@ -904,13 +934,51 @@ impl AssignmentResultAuthorityTrustV1 {
     }
 }
 
+impl RoleKeyResolver for AssignmentResultAuthorityTrustV1 {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        (role == AuthorityRole::Receipt && self.authority_key.id() == *id)
+            .then(|| self.authority_key.clone())
+    }
+}
+
+impl AssignmentResultAuthorityTrustV1 {
+    fn check_identity(
+        &self,
+        id: &str,
+        epoch: u64,
+        claim: &VerifiedReceivableClaimEvidenceV1,
+        authorization: &VerifiedAssignmentAuthorizationSetV1,
+    ) -> Result<(), FactorError> {
+        let bind = claim.iou().credit_facility_bind().signed();
+        let receipt_keys = [self.authority_key.id(), claim.receipt().signer];
+        let subject_keys = [
+            claim.iou().signer(),
+            bind.authority_signature().signer(),
+            bind.debtor_signature().signer(),
+            bind.creditor_signature().signer(),
+            authorization.bind_authorization().signer(),
+            authorization.agreement().seller_key(),
+            authorization.agreement().buyer_key(),
+        ];
+        if id != self.authority_id
+            || epoch != self.authority_key_epoch
+            || subject_keys
+                .into_iter()
+                .any(|key| receipt_keys.contains(key))
+        {
+            return Err(FactorError::AuthorityVerification);
+        }
+        Ok(())
+    }
+}
+
 pub struct AssignmentAcknowledgementVerificationV1<'a> {
     pub atom: &'a ObligationAtomV1,
     pub request: &'a NormalizedAssignmentRequestV1,
-    pub claim: &'a VerifiedReceivableClaimV1,
+    pub claim: &'a VerifiedReceivableClaimEvidenceV1,
     pub offer: &'a AssignmentOfferV1,
     pub authorization: &'a VerifiedAssignmentAuthorizationSetV1,
-    pub status_proof: &'a VerifiedObligationStatusProofV1,
+    pub expected: AssignmentObservationsV1<'a>,
     pub resulting_disposition: &'a ObligationDispositionRecordV1,
     pub trust: &'a AssignmentResultAuthorityTrustV1,
 }
@@ -918,10 +986,10 @@ pub struct AssignmentAcknowledgementVerificationV1<'a> {
 pub struct AssignmentNotAppliedVerificationV1<'a> {
     pub atom: &'a ObligationAtomV1,
     pub request: &'a NormalizedAssignmentRequestV1,
-    pub claim: &'a VerifiedReceivableClaimV1,
+    pub claim: &'a VerifiedReceivableClaimEvidenceV1,
     pub offer: &'a AssignmentOfferV1,
     pub authorization: &'a VerifiedAssignmentAuthorizationSetV1,
-    pub status_proof: &'a VerifiedObligationStatusProofV1,
+    pub expected: AssignmentObservationsV1<'a>,
     pub observed_disposition: &'a ObligationDispositionRecordV1,
     pub observed_settlement_lifecycle: &'a ObligationSettlementLifecycleV1,
     pub observed_snapshot_version: u64,
@@ -931,18 +999,18 @@ pub struct AssignmentNotAppliedVerificationV1<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedAssignmentAcknowledgementV1 {
-    signed: SignedAssignmentAcknowledgementV1,
+pub struct VerifiedAssignmentAcknowledgementEvidenceV1 {
+    body: AssignmentAcknowledgementBodyV1,
     body_digest: String,
-    envelope_digest: String,
-    signature_digest: String,
+    signer: KeyId,
+    body_ref: SignedBodyRef,
     canonical_bytes: Vec<u8>,
 }
 
-impl VerifiedAssignmentAcknowledgementV1 {
+impl VerifiedAssignmentAcknowledgementEvidenceV1 {
     #[must_use]
     pub const fn body(&self) -> &AssignmentAcknowledgementBodyV1 {
-        self.signed.body()
+        &self.body
     }
 
     #[must_use]
@@ -951,13 +1019,13 @@ impl VerifiedAssignmentAcknowledgementV1 {
     }
 
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
+    pub const fn signer(&self) -> &KeyId {
+        &self.signer
     }
 
     #[must_use]
-    pub fn signature_digest(&self) -> &str {
-        &self.signature_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 
     #[must_use]
@@ -967,18 +1035,18 @@ impl VerifiedAssignmentAcknowledgementV1 {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedAssignmentNotAppliedV1 {
-    signed: SignedAssignmentNotAppliedV1,
+pub struct VerifiedAssignmentNotAppliedEvidenceV1 {
+    body: AssignmentNotAppliedBodyV1,
     body_digest: String,
-    envelope_digest: String,
-    signature_digest: String,
+    signer: KeyId,
+    body_ref: SignedBodyRef,
     canonical_bytes: Vec<u8>,
 }
 
-impl VerifiedAssignmentNotAppliedV1 {
+impl VerifiedAssignmentNotAppliedEvidenceV1 {
     #[must_use]
     pub const fn body(&self) -> &AssignmentNotAppliedBodyV1 {
-        self.signed.body()
+        &self.body
     }
 
     #[must_use]
@@ -987,13 +1055,13 @@ impl VerifiedAssignmentNotAppliedV1 {
     }
 
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
+    pub const fn signer(&self) -> &KeyId {
+        &self.signer
     }
 
     #[must_use]
-    pub fn signature_digest(&self) -> &str {
-        &self.signature_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
     }
 
     #[must_use]
@@ -1002,14 +1070,29 @@ impl VerifiedAssignmentNotAppliedV1 {
     }
 }
 
+/// Acceptance is unavailable without independently authenticated obligation state.
 pub fn verify_assignment_acknowledgement(
     canonical_acknowledgement: &[u8],
     context: &AssignmentAcknowledgementVerificationV1<'_>,
-) -> Result<VerifiedAssignmentAcknowledgementV1, FactorError> {
+) -> Result<Infallible, FactorError> {
+    verify_assignment_acknowledgement_evidence(canonical_acknowledgement, context)?;
+    Err(FactorError::AuthenticatedStateUnavailable)
+}
+
+/// Checks the original signed evidence and agreement against caller observations.
+/// A valid signature does not certify that the claimed store outcome occurred.
+pub fn verify_assignment_acknowledgement_evidence(
+    canonical_acknowledgement: &[u8],
+    context: &AssignmentAcknowledgementVerificationV1<'_>,
+) -> Result<VerifiedAssignmentAcknowledgementEvidenceV1, FactorError> {
     let signed: SignedAssignmentAcknowledgementV1 =
         parse_canonical(canonical_acknowledgement, "assignment acknowledgement")?;
-    let body = signed.body();
-    body.validate()?;
+    signed.body().validate()?;
+    let verified = signed
+        .0
+        .verify(context.trust)
+        .map_err(|_| FactorError::AuthorityVerification)?;
+    let body = verified.body();
     context
         .atom
         .validate()
@@ -1017,30 +1100,35 @@ pub fn verify_assignment_acknowledgement(
     context.request.validate()?;
     let claim = context.claim.claim();
     claim.validate_against_atom(context.atom)?;
-    context.offer.validate()?;
     context
         .authorization
-        .agreement()
-        .body()
-        .validate_against_request(context.request)?;
+        .validate_submission_binding(context.request, claim, context.offer)?;
     context
-        .resulting_disposition
-        .validate_against(context.atom)
+        .expected
+        .disposition
+        .validate_successor(context.atom, context.resulting_disposition)
         .map_err(|_| FactorError::BindingMismatch)?;
-    verify_result_authority(
+    context.trust.check_identity(
         body.authority_id(),
         body.authority_key_epoch(),
-        &signed.0,
-        context.status_proof,
-        context.trust,
+        context.claim,
+        context.authorization,
     )?;
+    context.expected.validate(context.atom, context.request)?;
+    let prior_digest = context
+        .expected
+        .disposition
+        .digest(context.atom)
+        .map_err(|_| FactorError::BindingMismatch)?;
+    if context.claim.iou().body().current_disposition_digest() != prior_digest {
+        return Err(FactorError::BindingMismatch);
+    }
     let request_digest = context.request.digest()?;
     let atom_digest = context
         .atom
         .digest()
         .map_err(|_| FactorError::BindingMismatch)?;
     let agreement = context.authorization.agreement().body();
-    let status = context.status_proof.body();
     let resulting_digest = context
         .resulting_disposition
         .digest(context.atom)
@@ -1050,14 +1138,12 @@ pub fn verify_assignment_acknowledgement(
         ObligationDispositionTransitionV1::Assign {
             operation_id,
             normalized_request_digest,
-            status_proof_digest,
             agreement_id,
             creditor_id,
             settlement_destination_ref,
             authority_digest,
         } if operation_id == body.operation_id()
             && normalized_request_digest == &request_digest
-            && status_proof_digest == context.status_proof.envelope_digest()
             && agreement_id == agreement.agreement_id()
             && creditor_id == context.request.buyer_id()
             && settlement_destination_ref
@@ -1067,14 +1153,11 @@ pub fn verify_assignment_acknowledgement(
     if body.operation_id() != context.authorization.body().operation_id()
         || body.normalized_request_digest() != request_digest
         || context.request.claim_digest() != claim.digest()?
-        || claim.status_proof_digest() != context.status_proof.envelope_digest()
         || context.request.offer_digest() != context.offer.digest()?
         || context.offer.seller_id() != context.request.seller_id()
         || context.offer.due_at_unix_ms() != context.request.due_at_unix_ms()
-        || status.issued_at_unix_ms() > claim.built_at_unix_ms()
         || claim.built_at_unix_ms() > context.offer.issued_at_unix_ms()
         || context.offer.issued_at_unix_ms() > context.request.effective_at_unix_ms()
-        || claim.built_at_unix_ms() >= status.expires_at_unix_ms()
         || claim.built_at_unix_ms() >= context.atom.due_at_unix_ms()
         || body.agreement_id() != agreement.agreement_id()
         || body.agreement_body_digest() != context.authorization.agreement().body_digest()
@@ -1084,53 +1167,36 @@ pub fn verify_assignment_acknowledgement(
         || body.buyer_settlement_destination_ref()
             != context.request.buyer_settlement_destination_ref()
         || body.assignment_authorization_set_digest() != context.authorization.digest()
-        || body.status_proof_digest() != context.status_proof.envelope_digest()
-        || body.prior_disposition_version() != status.disposition_version()
-        || body.prior_disposition_lifecycle_fence() != status.disposition_lifecycle_fence()
-        || body.prior_disposition_digest() != status.disposition_digest()
+        || body.prior_disposition_version() != context.expected.disposition.version()
+        || body.prior_disposition_lifecycle_fence()
+            != context.expected.disposition.lifecycle_fence()
+        || body.prior_disposition_digest() != prior_digest
         || body.resulting_disposition_version() != context.resulting_disposition.version()
         || body.resulting_disposition_lifecycle_fence()
             != context.resulting_disposition.lifecycle_fence()
         || body.resulting_disposition_digest() != resulting_digest
-        || body.expected_snapshot_version() != status.snapshot_version()
+        || body.expected_snapshot_version() != context.expected.snapshot_version
         || body.resulting_snapshot_version()
-            != status
-                .snapshot_version()
+            != context
+                .expected
+                .snapshot_version
                 .checked_add(1)
                 .ok_or(FactorError::ArithmeticOverflow)?
-        || body.expected_resource_fence() != status.resource_fence()
+        || body.expected_resource_fence() != context.expected.resource_fence
         || body.resulting_resource_fence()
-            != status
-                .resource_fence()
+            != context
+                .expected
+                .resource_fence
                 .checked_add(1)
                 .ok_or(FactorError::ArithmeticOverflow)?
         || body.effective_at_unix_ms() != context.request.effective_at_unix_ms()
         || body.due_at_unix_ms() != context.atom.due_at_unix_ms()
-        || body.acknowledged_at_unix_ms() >= status.expires_at_unix_ms()
         || body.acknowledged_at_unix_ms() >= context.authorization.body().expires_at_unix_ms()
         || body.acknowledged_at_unix_ms() >= context.request.expires_at_unix_ms()
         || body.acknowledged_at_unix_ms() >= context.offer.expires_at_unix_ms()
         || body.acknowledged_at_unix_ms() < context.request.effective_at_unix_ms()
         || body.acknowledged_at_unix_ms() < context.offer.issued_at_unix_ms()
         || body.acknowledged_at_unix_ms() < context.authorization.body().issued_at_unix_ms()
-        || body.acknowledged_at_unix_ms() < status.issued_at_unix_ms()
-        || status.obligation_id() != context.atom.obligation_id()
-        || status.obligation_atom_digest() != atom_digest
-        || status.current_creditor_id() != context.request.seller_id()
-        || status.disposition_version() != context.request.expected_disposition_version()
-        || status.disposition_lifecycle_fence()
-            != context.request.expected_disposition_lifecycle_fence()
-        || status.settlement_lifecycle_version()
-            != context.request.expected_settlement_lifecycle_version()
-        || status.settlement_lifecycle_fence()
-            != context.request.expected_settlement_lifecycle_fence()
-        || status.due_at_unix_ms() != context.request.due_at_unix_ms()
-        || status.due_at_unix_ms() != context.atom.due_at_unix_ms()
-        || !matches!(status.disposition(), ObligationDispositionV1::PerCall)
-        || !matches!(
-            status.settlement_state(),
-            ObligationSettlementStateV1::Pending
-        )
         || context.resulting_disposition.disposition()
             != &(ObligationDispositionV1::Assigned {
                 agreement_id: agreement.agreement_id().to_owned(),
@@ -1144,23 +1210,38 @@ pub fn verify_assignment_acknowledgement(
     {
         return Err(FactorError::BindingMismatch);
     }
-    Ok(VerifiedAssignmentAcknowledgementV1 {
-        body_digest: signed.body().digest()?,
-        envelope_digest: sha256_hex(canonical_acknowledgement),
-        signature_digest: sha256_hex(signed.0.signature.to_hex().as_bytes()),
+    Ok(VerifiedAssignmentAcknowledgementEvidenceV1 {
+        body_digest: body.digest()?,
+        body_ref: verified.body_ref(),
+        signer: *verified.signer(),
         canonical_bytes: canonical_acknowledgement.to_vec(),
-        signed,
+        body: verified.into_body(),
     })
 }
 
+/// Acceptance is unavailable without independently authenticated obligation state.
 pub fn verify_assignment_not_applied(
     canonical_result: &[u8],
     context: &AssignmentNotAppliedVerificationV1<'_>,
-) -> Result<VerifiedAssignmentNotAppliedV1, FactorError> {
+) -> Result<Infallible, FactorError> {
+    verify_assignment_not_applied_evidence(canonical_result, context)?;
+    Err(FactorError::AuthenticatedStateUnavailable)
+}
+
+/// Checks the original signed evidence and agreement against caller observations.
+/// A valid signature does not certify that the claimed store outcome occurred.
+pub fn verify_assignment_not_applied_evidence(
+    canonical_result: &[u8],
+    context: &AssignmentNotAppliedVerificationV1<'_>,
+) -> Result<VerifiedAssignmentNotAppliedEvidenceV1, FactorError> {
     let signed: SignedAssignmentNotAppliedV1 =
         parse_canonical(canonical_result, "assignment not applied")?;
-    let body = signed.body();
-    body.validate()?;
+    signed.body().validate()?;
+    let verified = signed
+        .0
+        .verify(context.trust)
+        .map_err(|_| FactorError::AuthorityVerification)?;
+    let body = verified.body();
     context
         .atom
         .validate()
@@ -1168,12 +1249,9 @@ pub fn verify_assignment_not_applied(
     context.request.validate()?;
     let claim = context.claim.claim();
     claim.validate_against_atom(context.atom)?;
-    context.offer.validate()?;
     context
         .authorization
-        .agreement()
-        .body()
-        .validate_against_request(context.request)?;
+        .validate_submission_binding(context.request, claim, context.offer)?;
     context
         .observed_disposition
         .validate_against(context.atom)
@@ -1182,20 +1260,27 @@ pub fn verify_assignment_not_applied(
         .observed_settlement_lifecycle
         .validate_against(context.atom)
         .map_err(|_| FactorError::BindingMismatch)?;
-    verify_result_authority(
+    context.trust.check_identity(
         body.authority_id(),
         body.authority_key_epoch(),
-        &signed.0,
-        context.status_proof,
-        context.trust,
+        context.claim,
+        context.authorization,
     )?;
+    context.expected.validate(context.atom, context.request)?;
+    let prior_digest = context
+        .expected
+        .disposition
+        .digest(context.atom)
+        .map_err(|_| FactorError::BindingMismatch)?;
+    if context.claim.iou().body().current_disposition_digest() != prior_digest {
+        return Err(FactorError::BindingMismatch);
+    }
     let request_digest = context.request.digest()?;
     let atom_digest = context
         .atom
         .digest()
         .map_err(|_| FactorError::BindingMismatch)?;
     let agreement = context.authorization.agreement().body();
-    let status = context.status_proof.body();
     let observed_disposition_digest = context
         .observed_disposition
         .digest(context.atom)
@@ -1204,12 +1289,12 @@ pub fn verify_assignment_not_applied(
         .observed_settlement_lifecycle
         .digest(context.atom)
         .map_err(|_| FactorError::BindingMismatch)?;
-    let reason_matches = classify_assignment_not_applied(&AssignmentNotAppliedClassificationV1 {
+    let reason_matches = classify_assignment_observations(&AssignmentNotAppliedClassificationV1 {
         atom: context.atom,
         request: context.request,
         offer: context.offer,
         authorization: context.authorization,
-        status_proof: context.status_proof,
+        expected: context.expected,
         observed_disposition: context.observed_disposition,
         observed_settlement_lifecycle: context.observed_settlement_lifecycle,
         observed_snapshot_version: context.observed_snapshot_version,
@@ -1219,21 +1304,17 @@ pub fn verify_assignment_not_applied(
     if body.operation_id() != context.authorization.body().operation_id()
         || body.normalized_request_digest() != request_digest
         || context.request.claim_digest() != claim.digest()?
-        || claim.status_proof_digest() != context.status_proof.envelope_digest()
         || context.request.offer_digest() != context.offer.digest()?
         || context.offer.seller_id() != context.request.seller_id()
         || context.offer.due_at_unix_ms() != context.request.due_at_unix_ms()
-        || status.issued_at_unix_ms() > claim.built_at_unix_ms()
         || claim.built_at_unix_ms() > context.offer.issued_at_unix_ms()
         || context.offer.issued_at_unix_ms() > context.request.effective_at_unix_ms()
-        || claim.built_at_unix_ms() >= status.expires_at_unix_ms()
         || claim.built_at_unix_ms() >= context.atom.due_at_unix_ms()
         || body.agreement_id() != agreement.agreement_id()
         || body.agreement_body_digest() != context.authorization.agreement().body_digest()
         || body.obligation_id() != context.atom.obligation_id()
         || body.obligation_atom_digest() != atom_digest
         || body.assignment_authorization_set_digest() != context.authorization.digest()
-        || body.status_proof_digest() != context.status_proof.envelope_digest()
         || body.expected_disposition_version() != context.request.expected_disposition_version()
         || body.expected_disposition_lifecycle_fence()
             != context.request.expected_disposition_lifecycle_fence()
@@ -1241,8 +1322,8 @@ pub fn verify_assignment_not_applied(
             != context.request.expected_settlement_lifecycle_version()
         || body.expected_settlement_lifecycle_fence()
             != context.request.expected_settlement_lifecycle_fence()
-        || body.expected_snapshot_version() != status.snapshot_version()
-        || body.expected_resource_fence() != status.resource_fence()
+        || body.expected_snapshot_version() != context.expected.snapshot_version
+        || body.expected_resource_fence() != context.expected.resource_fence
         || body.observed_disposition_version() != context.observed_disposition.version()
         || body.observed_disposition_lifecycle_fence()
             != context.observed_disposition.lifecycle_fence()
@@ -1258,40 +1339,39 @@ pub fn verify_assignment_not_applied(
         || body.decided_at_unix_ms() < context.request.effective_at_unix_ms()
         || body.decided_at_unix_ms() < context.offer.issued_at_unix_ms()
         || body.decided_at_unix_ms() < context.authorization.body().issued_at_unix_ms()
-        || body.decided_at_unix_ms() < status.issued_at_unix_ms()
-        || status.obligation_id() != context.atom.obligation_id()
-        || status.obligation_atom_digest() != atom_digest
-        || status.current_creditor_id() != context.request.seller_id()
-        || status.disposition_version() != context.request.expected_disposition_version()
-        || status.disposition_lifecycle_fence()
-            != context.request.expected_disposition_lifecycle_fence()
-        || status.settlement_lifecycle_version()
-            != context.request.expected_settlement_lifecycle_version()
-        || status.settlement_lifecycle_fence()
-            != context.request.expected_settlement_lifecycle_fence()
-        || status.due_at_unix_ms() != context.request.due_at_unix_ms()
-        || status.due_at_unix_ms() != context.atom.due_at_unix_ms()
-        || !matches!(status.disposition(), ObligationDispositionV1::PerCall)
-        || !matches!(
-            status.settlement_state(),
-            ObligationSettlementStateV1::Pending
-        )
         || !reason_matches
     {
         return Err(FactorError::BindingMismatch);
     }
-    Ok(VerifiedAssignmentNotAppliedV1 {
-        body_digest: signed.body().digest()?,
-        envelope_digest: sha256_hex(canonical_result),
-        signature_digest: sha256_hex(signed.0.signature.to_hex().as_bytes()),
+    Ok(VerifiedAssignmentNotAppliedEvidenceV1 {
+        body_digest: body.digest()?,
+        body_ref: verified.body_ref(),
+        signer: *verified.signer(),
         canonical_bytes: canonical_result.to_vec(),
-        signed,
+        body: verified.into_body(),
     })
 }
 
 pub fn classify_assignment_not_applied(
     context: &AssignmentNotAppliedClassificationV1<'_>,
+) -> Result<Infallible, FactorError> {
+    classify_assignment_observations(context)?;
+    Err(FactorError::AuthenticatedStateUnavailable)
+}
+
+/// Computes the reason consistent with observations without certifying a result.
+fn classify_assignment_observations(
+    context: &AssignmentNotAppliedClassificationV1<'_>,
 ) -> Result<Option<AssignmentNotAppliedReasonV1>, FactorError> {
+    context.expected.validate(context.atom, context.request)?;
+    context
+        .authorization
+        .agreement()
+        .body()
+        .validate_against_request(context.request)?;
+    if context.offer.digest()? != context.request.offer_digest() {
+        return Err(FactorError::BindingMismatch);
+    }
     context
         .atom
         .validate()
@@ -1306,7 +1386,6 @@ pub fn classify_assignment_not_applied(
         .observed_settlement_lifecycle
         .validate_against(context.atom)
         .map_err(|_| FactorError::BindingMismatch)?;
-    let status = context.status_proof.body();
     let observed_settlement_digest = context
         .observed_settlement_lifecycle
         .digest(context.atom)
@@ -1336,9 +1415,6 @@ pub fn classify_assignment_not_applied(
     if context.decided_at_unix_ms >= context.atom.due_at_unix_ms() {
         return Ok(Some(AssignmentNotAppliedReasonV1::PastDue));
     }
-    if context.decided_at_unix_ms >= status.expires_at_unix_ms() {
-        return Ok(Some(AssignmentNotAppliedReasonV1::StatusProofExpired));
-    }
     if context.decided_at_unix_ms >= context.authorization.body().expires_at_unix_ms() {
         return Ok(Some(AssignmentNotAppliedReasonV1::AuthorizationExpired));
     }
@@ -1348,42 +1424,22 @@ pub fn classify_assignment_not_applied(
     if context.decided_at_unix_ms >= context.offer.expires_at_unix_ms() {
         return Ok(Some(AssignmentNotAppliedReasonV1::OfferExpired));
     }
-    if context.observed_snapshot_version != status.snapshot_version()
-        || context.observed_resource_fence != status.resource_fence()
+    if context.observed_snapshot_version != context.expected.snapshot_version
+        || context.observed_resource_fence != context.expected.resource_fence
         || context.observed_settlement_lifecycle.version()
             != context.request.expected_settlement_lifecycle_version()
         || context.observed_settlement_lifecycle.lifecycle_fence()
             != context.request.expected_settlement_lifecycle_fence()
-        || context.observed_settlement_lifecycle.version() != status.settlement_lifecycle_version()
-        || context.observed_settlement_lifecycle.lifecycle_fence()
-            != status.settlement_lifecycle_fence()
-        || observed_settlement_digest != status.settlement_lifecycle_digest()
+        || observed_settlement_digest
+            != context
+                .expected
+                .settlement_lifecycle
+                .digest(context.atom)
+                .map_err(|_| FactorError::BindingMismatch)?
     {
         return Ok(Some(AssignmentNotAppliedReasonV1::OperationConflict));
     }
     Ok(None)
-}
-
-fn verify_result_authority<T: chio_core_types::receipt::lineage::SignedExportPayload + Clone>(
-    authority_id: &str,
-    authority_key_epoch: u64,
-    signed: &SignedExportEnvelope<T>,
-    status_proof: &VerifiedObligationStatusProofV1,
-    trust: &AssignmentResultAuthorityTrustV1,
-) -> Result<(), FactorError> {
-    if authority_id != trust.authority_id
-        || authority_id != status_proof.body().authority_id()
-        || authority_key_epoch != trust.authority_key_epoch
-        || authority_key_epoch != status_proof.body().authority_key_epoch()
-        || signed.signer_key != trust.authority_key
-        || &signed.signer_key != status_proof.signer_key()
-        || !signed
-            .verify_signature(&signed.signer_key)
-            .map_err(|error| FactorError::Canonicalization(error.to_string()))?
-    {
-        return Err(FactorError::AuthorityVerification);
-    }
-    Ok(())
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for AssignmentAcknowledgementBodyV1 {

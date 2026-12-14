@@ -4,7 +4,7 @@
 //! adapter, kernel and control-plane sources must sit at a registered site.
 //! Kernel mint sites pass the receipt signing backend, and every constructor
 //! signs through a `SigningBackend` rather than a raw keypair. This is a source contract check;
-//! the owning kernel tests establish the signed artifacts under every floor.
+//! the owning kernel tests establish the signed artifacts.
 
 use std::collections::BTreeMap;
 use std::fs;

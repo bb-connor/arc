@@ -1,8 +1,11 @@
-use chio_core_types::recovery::SignedRecoveryExplanationReportV1;
-use chio_core_types::{Keypair, PublicKey};
+use chio_core_types::canonical_json_bytes;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey};
+use chio_core_types::recovery::{
+    SignedRecoveryExplanationReportV1, SignedRecoveryExplanationViewV1,
+};
 use chio_recovery::{
-    prepare_explanation_report, verify_explanation_report, ExplanationAudience,
-    ExplanationExpectedTrust, ExplanationReportInputs,
+    prepare_explanation_report, verify_explanation_report, verify_explanation_view,
+    ExplanationAudience, ExplanationExpectedTrust, ExplanationReportInputs,
 };
 use chio_security_types::recovery::{
     ActorId, AuthorityDomainId, BoundedList, ContractError, ExplanationLimitsV1, ExplanationRef,
@@ -25,6 +28,7 @@ pub struct Fixture {
     pub registry: RecoveryRemedyRegistryV1,
     pub limits: ExplanationLimitsV1,
     pub key: Keypair,
+    pub keys: DisjointRoleKeys,
     pub recipient: ActorId,
     pub domain: AuthorityDomainId,
     pub issuer: IssuerId,
@@ -128,6 +132,7 @@ fn registry() -> Value {
 
 impl Fixture {
     pub fn new() -> Result<Self> {
+        let key = Keypair::from_seed(&[29; 32]);
         Ok(Self {
             snapshot: serde_json::from_value(snapshot())?,
             registry: serde_json::from_value(registry())?,
@@ -135,7 +140,8 @@ impl Fixture {
                 offers: SafeInteger::new(16)?,
                 work: SafeInteger::new(4096)?,
             },
-            key: Keypair::from_seed(&[29; 32]),
+            keys: DisjointRoleKeys::from_pins([(AuthorityRole::FlowRecovery, key.public_key())])?,
+            key,
             recipient: ActorId::new("viewer")?,
             domain: AuthorityDomainId::new("advisory-domain")?,
             issuer: IssuerId::new("advisory-issuer")?,
@@ -166,10 +172,35 @@ impl Fixture {
         )
     }
 
+    /// ML-DSA signatures are randomized. Verify each envelope before comparing
+    /// every other wire field and the full encoded length across hidden worlds.
+    pub fn verified_public_view(
+        &self,
+        view: RecoveryExplanationViewV1,
+    ) -> Result<(Vec<u8>, usize)> {
+        let signed = SignedRecoveryExplanationViewV1::sign(view, &self.key)?;
+        let wire = canonical_json_bytes(&signed)?;
+        let decoded: SignedRecoveryExplanationViewV1 = serde_json::from_slice(&wire)?;
+        verify_explanation_view(
+            &decoded,
+            self.key.public_key().id(),
+            &self.keys,
+            &self.domain,
+            &self.issuer,
+            &self.recipient,
+            SafeInteger::new(OBSERVED_AT)?,
+        )?;
+        assert_eq!(decoded.body(), signed.body());
+        let mut fields: serde_json::Map<String, Value> = serde_json::from_slice(&wire)?;
+        assert!(matches!(fields.remove("signature"), Some(Value::String(_))));
+        Ok((canonical_json_bytes(&fields)?, wire.len()))
+    }
+
     /// The verifier's trust selection for this fixture's deployment.
     pub fn expected<'a>(&'a self, key: &'a PublicKey) -> ExplanationExpectedTrust<'a> {
         ExplanationExpectedTrust {
-            key,
+            key: key.id(),
+            keys: &self.keys,
             trust_domain: &self.domain,
             issuer: &self.issuer,
             scope: &self.snapshot.scope,

@@ -11,7 +11,34 @@ use arc_swap::ArcSwap;
 use chio_log_redact::redacted;
 use dashmap::DashMap;
 
+use super::authorities::{
+    publication::{publish_reload, publish_roots, select_request, AuthorityPublicationError},
+    KernelAuthorities, KernelAuthoritiesError, KernelAuthoritySnapshot,
+};
 use super::*;
+use chio_core_types::capability::attenuation::ScopeHash;
+use chio_core_types::crypto::{AuthorityRole, KeyId, KeySet};
+use std::collections::BTreeMap;
+
+#[path = "construction/federation.rs"]
+pub(super) mod federation;
+#[path = "construction/runtime_admission.rs"]
+mod runtime_admission;
+
+#[cfg(test)]
+#[path = "construction/claimant_tests.rs"]
+mod claimant_tests;
+
+// Freeze the runtime claimant at installation. It cannot establish the
+// original signing authority for a retained operation after a restart.
+pub(super) fn durable_admission_claimant(
+    original: &KernelAuthoritySnapshot,
+) -> Result<
+    crate::admission_operation::AdmissionIdentifier,
+    crate::admission_operation::AdmissionOperationError,
+> {
+    crate::admission_operation::execution_nonce_coordinator_id(original.dispatch_key())
+}
 
 fn receipt_evaluation_map_key(request_id: &str) -> String {
     current_receipt_evaluation_scope_key().map_or_else(
@@ -20,12 +47,38 @@ fn receipt_evaluation_map_key(request_id: &str) -> String {
     )
 }
 
-/// Fail-closed kernel build error. Lets deadline config be validated at
-/// construction time without making the infallible `ChioKernel::new` fallible.
+/// Failure to validate a kernel configuration or publish an authority change.
 #[derive(Debug, thiserror::Error)]
 pub enum KernelBuildError {
     #[error("invalid hot-path deadline config: {0}")]
     InvalidDeadlineConfig(String),
+    #[error("invalid kernel authorities: {0}")]
+    Authority(#[from] KernelAuthoritiesError),
+    #[error(transparent)]
+    SettlementRuntimeConfig(#[from] crate::SettlementRuntimeConfigError),
+    #[error("the original authority snapshot is no longer current")]
+    Stale,
+}
+
+impl From<AuthorityPublicationError> for KernelBuildError {
+    fn from(error: AuthorityPublicationError) -> Self {
+        match error {
+            AuthorityPublicationError::Build(error) => Self::Authority(error),
+            AuthorityPublicationError::Stale => Self::Stale,
+        }
+    }
+}
+
+fn validate_authority_requirements(
+    authorities: &KernelAuthorities,
+    checkpoint_batch_size: u64,
+) -> Result<(), KernelAuthoritiesError> {
+    if checkpoint_batch_size > 0 && authorities.checkpoint()?.is_none() {
+        return Err(KernelAuthoritiesError::MissingSlot {
+            role: AuthorityRole::Checkpoint,
+        });
+    }
+    Ok(())
 }
 
 impl ChioKernel {
@@ -208,14 +261,56 @@ impl ChioKernel {
         f(store.as_ref()).map(Some)
     }
 
-    /// Fallible constructor that runs fail-closed validation of the hot-path
-    /// deadline config before building. This is the documented entrypoint for
-    /// hosts that set `[deadlines]`. `new` stays infallible for existing
-    /// callers; the append bound is additionally floor-clamped at read time so
-    /// even a host that bypasses this path can never run an unbounded append.
+    /// Build using the same validation as all other constructors.
     pub fn try_new(config: KernelConfig) -> Result<Self, KernelBuildError> {
-        config.deadlines.validate()?;
-        Ok(Self::new(config))
+        Self::new(config)
+    }
+
+    /// Select once at admission and retain this snapshot until completion.
+    #[must_use]
+    pub(crate) fn authority_snapshot(&self) -> Arc<KernelAuthoritySnapshot> {
+        select_request(&self.authorities)
+    }
+
+    /// Borrow the Capability slot from the same selection as admission.
+    pub(super) fn local_capability_authority<'s>(
+        &self,
+        snapshot: &'s KernelAuthoritySnapshot,
+    ) -> LocalCapabilityAuthority<'s> {
+        LocalCapabilityAuthority::new_with_clock(snapshot, self.clock.clone())
+    }
+
+    /// Publish only against the exact snapshot used to prepare this change.
+    /// A stale writer must reconsider the new policy before attempting again.
+    pub(crate) fn reload_authorities(
+        &self,
+        original: &Arc<KernelAuthoritySnapshot>,
+        authorities: Arc<KernelAuthorities>,
+        verify_only_keys: &BTreeMap<AuthorityRole, KeySet>,
+        capability_issuers: &KeySet,
+        capability_trust_roots: &BTreeMap<KeyId, ScopeHash>,
+    ) -> Result<Arc<KernelAuthoritySnapshot>, KernelBuildError> {
+        validate_authority_requirements(&authorities, self.checkpoint_batch_size)?;
+        // Apply the installation rule to the candidate's frozen Receipt slot.
+        // Historical verification keys cannot stand in for that slot.
+        if let Some(runtime) = self.settlement_observer.as_ref() {
+            let drain_keys = runtime.drain_keys();
+            if !authorities
+                .slot_keys()
+                .any(|(role, key)| role == AuthorityRole::Receipt && drain_keys.contains(key))
+            {
+                return Err(crate::SettlementRuntimeConfigError::MissingCurrentReceiptKey.into());
+            }
+        }
+        publish_reload(
+            self,
+            original,
+            authorities,
+            verify_only_keys,
+            capability_issuers,
+            capability_trust_roots,
+        )
+        .map_err(KernelBuildError::from)
     }
 
     /// Flush any queued receipt writes to durable storage, bounded by `timeout`.
@@ -236,24 +331,27 @@ impl ChioKernel {
         })
     }
 
-    pub fn new(config: KernelConfig) -> Self {
+    pub fn new(config: KernelConfig) -> Result<Self, KernelBuildError> {
         Self::new_with_clock(config, Arc::new(chio_security_types::clock::SystemClock))
     }
 
     pub fn new_with_clock(
         config: KernelConfig,
         clock: Arc<dyn chio_security_types::clock::Clock>,
-    ) -> Self {
-        info!("initializing Chio kernel");
-        let authority_keypair = config.keypair.clone();
+    ) -> Result<Self, KernelBuildError> {
+        config.deadlines.validate()?;
         let checkpoint_batch_size = config.checkpoint_batch_size;
-        // Build the mpsc-backed signing-task handle with the same immutable
-        // authority used by inline receipts and threshold proposal issuance.
-        // The tokio task is spawned LAZILY on first `signing_task.sign(_)` call
-        // so `ChioKernel::new` remains constructible from sync contexts; by the
-        // time any caller reaches `sign`, a tokio runtime is necessarily active.
-        let signing_authority =
-            super::signing_authority::KernelSigningAuthority::classical(&config.keypair);
+        validate_authority_requirements(&config.authorities, checkpoint_batch_size)?;
+        let receipt_mirror_capacity = config.memory_budget_receipt_mirror_capacity();
+        let federation_cache_capacity = config.memory_budget_federation_cache_capacity();
+        let federation_cache_idle_ttl = config.memory_budget_federation_cache_idle_ttl_secs();
+        let snapshot = KernelAuthoritySnapshot::new_with_roots(
+            config.authorities,
+            &config.verify_only_keys,
+            &config.capability_issuers,
+            &config.capability_trust_roots,
+        )?;
+        info!("initializing Chio kernel");
         // WYSIWYS: the async signer admits exactly what the inline
         // signer admits, then bounds queue memory by an AGGREGATE byte budget.
         //
@@ -278,29 +376,38 @@ impl ChioKernel {
         } else {
             configured_stream_max
         };
-        let signing_task =
-            std::sync::Arc::new(signing_task::SigningTaskHandle::with_backend_and_limits(
-                Arc::clone(&signing_authority.backend),
+        let signing_task = Arc::new(
+            signing_task::SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
                 signing_task::DEFAULT_SIGNING_CHANNEL_CAPACITY,
                 /* per-request cap */ 0,
                 signing_queued_budget,
-            ));
-        // Read the memory-budget-driven caps before `config` is moved into the
-        // struct literal.
-        let receipt_mirror_capacity = config.memory_budget_receipt_mirror_capacity();
-        let federation_cache_capacity = config.memory_budget_federation_cache_capacity();
-        let federation_cache_idle_ttl = config.memory_budget_federation_cache_idle_ttl_secs();
+            ),
+        );
         let rss_soft_limit_bytes = config.memory_budget.rss_soft_limit_bytes;
         let rss_sample_interval_secs = config.memory_budget.rss_sample_interval_secs;
         // Build the bounded-structure gauges first so they can be shared between
         // each structure and the telemetry / registry readers.
-        let receipt_mirror_gauge;
-        let child_receipt_mirror_gauge;
+        let (receipt_mirror_gauge, child_receipt_mirror_gauge);
         let federation_dsse_envelopes_gauge;
         let mut kernel = Self {
             clock: clock.clone(),
             clock_fence: Arc::new(Mutex::new(chio_security_types::clock::ClockFence::default())),
-            config,
+            authorities: Arc::new(ArcSwap::from_pointee(snapshot)),
+            config: kernel_struct::KernelRuntimeConfig {
+                max_delegation_depth: config.max_delegation_depth,
+                policy_hash: config.policy_hash,
+                allow_sampling: config.allow_sampling,
+                allow_sampling_tool_use: config.allow_sampling_tool_use,
+                allow_elicitation: config.allow_elicitation,
+                max_stream_duration_secs: config.max_stream_duration_secs,
+                max_stream_total_bytes: config.max_stream_total_bytes,
+                require_web3_evidence: config.require_web3_evidence,
+                allow_ephemeral_receipt_log: config.allow_ephemeral_receipt_log,
+                allow_ephemeral_revocation_store: config.allow_ephemeral_revocation_store,
+                retention_config: config.retention_config,
+                memory_budget: config.memory_budget,
+                deadlines: config.deadlines,
+            },
             durable_admission_mode: crate::admission_operation::DurableAdmissionMode::default(),
             durable_admission_runtime: None,
             #[cfg(feature = "admission-test-support")]
@@ -318,10 +425,10 @@ impl ChioKernel {
             budget_store: Arc::new(InMemoryBudgetStore::with_clock(clock.clone())),
             budget_store_lock: Mutex::new(()),
             admission_operation_store: None,
+            pending_terminal_receipts: Default::default(),
             approval_store: None,
             dispatch_worker_count: 1,
             revocation_store: Arc::new(InMemoryRevocationStore::new()),
-            capability_authority: Box::new(LocalCapabilityAuthority::new_with_clock(authority_keypair, clock.clone())),
             capability_issuance_admission_authority: None,
             active_response_requirement_resolver: None,
             active_response_finding_authority: None,
@@ -334,6 +441,7 @@ impl ChioKernel {
             recovery_tool_servers: HashMap::new(),
             resource_providers: Vec::new(),
             prompt_providers: Vec::new(),
+            opening_sessions: DashMap::new(),
             sessions: DashMap::new(),
             receipt_log: {
                 let gauge = chio_bounded::SizeGauge::new();
@@ -363,8 +471,6 @@ impl ChioKernel {
             #[cfg(feature = "finding-market")]
             finding_pool_allocation_authority: None,
             #[cfg(feature = "finding-market")]
-            finding_pool_receipt_authority: None,
-            #[cfg(feature = "finding-market")]
             finding_pool_ledger: None,
             #[cfg(feature = "finding-market")]
             finding_pool_outbox_worker_id: uuid::Uuid::now_v7().to_string(),
@@ -382,7 +488,6 @@ impl ChioKernel {
             runtime_trace_observer: None,
             runtime_trace_sequence: Arc::new(AtomicU64::new(0)),
             attestation_trust_policy: None,
-            capability_crypto_floor: KernelCryptoFloor::AllowClassical,
             checkpoint_batch_size,
             checkpoint_seq_counter: AtomicU64::new(0),
             last_checkpoint_seq: AtomicU64::new(0),
@@ -398,7 +503,6 @@ impl ChioKernel {
                 ),
             )),
             threshold_approval_requirement_resolver: None,
-            signing_authority,
             threshold_approval_policy_configured: false,
             threshold_governed_approvals_enabled: false,
             threshold_approval_policy_authorities: Vec::new(),
@@ -409,8 +513,6 @@ impl ChioKernel {
             lock_poison: chio_supervisor::HealthFlag::new(true),
             memory_provenance: None,
             federation_peers: ArcSwap::from_pointee(HashMap::new()),
-            capability_trust_roots: ArcSwap::from_pointee(HashMap::new()),
-            capability_trust_roots_write_lock: Mutex::new(()),
             federation_cosigner: None,
             federation_dsse_envelopes: {
                 let gauge = chio_bounded::SizeGauge::new();
@@ -432,6 +534,8 @@ impl ChioKernel {
             revocation_view: None,
             budget_registry: Mutex::new(chio_kernel_core::InMemoryBudgetRegistry::new()),
             reserved_sibling_shares: Mutex::new(HashMap::new()),
+            local_tool_calls: None,
+            mediated_reservations: Default::default(),
             restart_reserved_hold_gate: Mutex::new(kernel_struct::RestartReservedHoldGate::Clear),
             rss_shed: Arc::new(AtomicBool::new(false)),
             rss_sampler: None,
@@ -448,7 +552,7 @@ impl ChioKernel {
                 rss_sample_interval_secs,
             ));
         }
-        kernel
+        Ok(kernel)
     }
 
     pub(crate) fn ensure_federated_receipt_persistence_ready(
@@ -740,8 +844,8 @@ impl ChioKernel {
     /// Producers `.await` on bounded backpressure rather than on a
     /// receipt-log mutex. Returns
     /// `Err(KernelError::ReceiptSigningFailed)` if the signing step
-    /// itself rejected the body (e.g. the body's `kernel_key` does not
-    /// match the kernel's signing public key) and
+    /// itself rejected the body (for example, its signer differs from
+    /// the selected Receipt slot) and
     /// `Err(KernelError::Internal)` if the signing task is no longer
     /// running.
     ///
@@ -760,7 +864,22 @@ impl ChioKernel {
         body: ChioReceiptBody,
         canonical_content: Vec<u8>,
     ) -> Result<ChioReceipt, KernelError> {
-        self.signing_task.sign(body, canonical_content).await
+        let snapshot = self.authority_snapshot();
+        self.sign_receipt_via_channel_with_snapshot(snapshot, body, canonical_content)
+            .await
+    }
+
+    /// For a request already admitted under a specific snapshot, preserve
+    /// that selection through queueing, backpressure and signature creation.
+    pub(crate) async fn sign_receipt_via_channel_with_snapshot(
+        &self,
+        snapshot: Arc<KernelAuthoritySnapshot>,
+        body: ChioReceiptBody,
+        canonical_content: Vec<u8>,
+    ) -> Result<ChioReceipt, KernelError> {
+        self.signing_task
+            .sign(snapshot, body, canonical_content)
+            .await
     }
 
     /// Drain the in-flight signing-task queue and join the task. After this
@@ -814,11 +933,16 @@ impl ChioKernel {
         self.durable_admission_runtime.is_some()
     }
 
+    /// Install the fenced stores and independent original admission sources.
+    /// Restart processing requires a full enrolled tool admission in addition
+    /// to the operation's Receipt and Dispatch pins. No store read supplies it.
     pub fn set_durable_admission_store(
         &mut self,
         store: Arc<dyn crate::receipt_store::QualifiedAdmissionProjectionStore>,
         outcome_store: Arc<dyn crate::tool_outcome::QualifiedToolOutcomeStore>,
         fence: crate::admission_operation::StoreMutationFence,
+        original_authorities: Arc<dyn crate::admission_operation::OriginalAdmissionAuthorities>,
+        original_tool_recoveries: Arc<dyn crate::OriginalToolRecoveries>,
     ) -> Result<(), crate::admission_operation::AdmissionOperationError> {
         #[cfg(feature = "finding-market")]
         if self.finding_pool_ledger.is_some() && self.durable_admission_runtime.is_some() {
@@ -826,18 +950,15 @@ impl ChioKernel {
                 crate::admission_operation::AdmissionOperationError::FindingPoolLedgerAlreadyConfigured,
             );
         }
-        let signing_identity = self.freeze_receipt_signing_identity().map_err(|_| {
-            crate::admission_operation::AdmissionOperationError::ReceiptSigningIdentityUnavailable
-        })?;
+        let original = self.authority_snapshot();
         self.durable_admission_runtime = Some(DurableAdmissionRuntime::new(
             store,
             outcome_store,
             fence,
-            crate::admission_operation::execution_nonce_coordinator_id(
-                signing_identity.public_key(),
-            )?,
+            &original,
             self.clock.clone(),
             self.clock_fence.clone(),
+            (original_authorities, original_tool_recoveries),
         )?);
         Ok(())
     }
@@ -1057,11 +1178,6 @@ impl ChioKernel {
         &mut self,
         authority: chio_core::crypto::PublicKey,
     ) -> Result<(), crate::finding_pool::FindingPoolLedgerError> {
-        if authority.algorithm() != chio_core::crypto::SigningAlgorithm::Ed25519
-            || authority.is_weak_ed25519()
-        {
-            return Err(crate::finding_pool::FindingPoolLedgerError::InvalidAllocationAuthority);
-        }
         self.finding_pool_allocation_authority = Some(authority);
         Ok(())
     }
@@ -1095,10 +1211,6 @@ impl ChioKernel {
 
     pub fn set_revocation_store_handle(&mut self, revocation_store: Arc<dyn RevocationStore>) {
         self.revocation_store = revocation_store;
-    }
-
-    pub fn set_capability_authority(&mut self, capability_authority: Box<dyn CapabilityAuthority>) {
-        self.capability_authority = capability_authority;
     }
 
     /// Install the fail-closed authority consulted for tenant-scoped issuance.
@@ -1185,7 +1297,12 @@ impl ChioKernel {
         retry_policy: chio_settle::RetryPolicy,
         drain_trust: crate::SettlementDrainTrust,
     ) -> Result<(), KernelError> {
-        if !drain_trust.keys().contains(&self.public_key()) {
+        let snapshot = self.authority_snapshot();
+        if !snapshot
+            .authorities()
+            .slot_keys()
+            .any(|(role, key)| role == AuthorityRole::Receipt && drain_trust.keys().contains(key))
+        {
             return Err(crate::SettlementRuntimeConfigError::MissingCurrentReceiptKey.into());
         }
         let runtime = crate::settlement_routing::SettlementObserverRuntime::new(
@@ -1254,23 +1371,30 @@ impl ChioKernel {
             .map(crate::settlement_routing::SettlementObserverRuntime::hook)
     }
 
-    /// Invoke the registered settlement hook against a
-    /// freshly signed receipt. The receipt is observer-only relative
-    /// to this call: callers MUST pass a receipt that has already been
-    /// signed and stored, and the returned status NEVER feeds back
-    /// into the dispatch path.
+    /// Observe a signed, stored receipt under the request's original Receipt
+    /// slot. Rotation and the drain trust set cannot change that selection.
+    /// The observer's status never feeds back into dispatch.
     #[must_use]
-    pub fn run_settlement_observer(
+    pub(super) fn run_settlement_observer(
         &self,
+        original: &KernelAuthoritySnapshot,
         receipt: &chio_core::receipt::body::ChioReceipt,
         idempotency_key: &chio_settle::SettlementIdempotencyKey,
     ) -> settlement_observer::SettlementObserverStatus {
+        // An absent slot gives the verifier no trusted signer.
+        let pins = original
+            .authorities()
+            .slot_keys()
+            .find_map(|(role, key)| {
+                (role == AuthorityRole::Receipt).then_some(std::slice::from_ref(key))
+            })
+            .unwrap_or(&[]);
         settlement_observer::run_observer(
             self.settlement_observer
                 .as_ref()
                 .map(crate::settlement_routing::SettlementObserverRuntime::hook_ref),
             receipt,
-            &[self.public_key()],
+            pins,
             idempotency_key,
         )
     }
@@ -1330,66 +1454,34 @@ impl ChioKernel {
         self
     }
 
-    /// Builder-style so deployments can chain
-    /// `.with_capability_trust_roots(...)` onto `ChioKernel::new(config)`.
-    #[must_use]
+    /// Replace all scope roots in one authority publication. The
+    /// last entry for an issuer wins. Prefer KernelConfig for initial roots.
     pub fn with_capability_trust_roots(
         self,
-        roots: Vec<(
-            chio_core::PublicKey,
-            chio_core::capability::attenuation::ScopeHash,
-        )>,
-    ) -> Self {
-        {
-            let _guard = self
-                .capability_trust_roots_write_lock
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let mut next: HashMap<String, chio_core::capability::attenuation::ScopeHash> =
-                HashMap::new();
-            for (issuer, root) in roots {
-                next.insert(issuer.to_hex(), root);
-            }
-            self.capability_trust_roots.store(Arc::new(next));
-        }
-        self
+        roots: Vec<(chio_core::PublicKey, ScopeHash)>,
+    ) -> Result<Self, KernelBuildError> {
+        let original = self.authority_snapshot();
+        let roots = roots
+            .into_iter()
+            .map(|(issuer, root)| (issuer.id(), root))
+            .collect();
+        publish_roots(&self.authorities, &original, &roots)?;
+        Ok(self)
     }
 
-    /// Install or update a single capability trust-root entry without
-    /// requiring builder-style construction. Returns the previous root
-    /// hash for that issuer, if any.
+    /// Update one current issuer's scope root and return its previous value.
+    /// If another publication wins, return Stale without applying this update
+    /// to the newer issuer policy.
     pub fn set_capability_trust_root(
         &self,
         issuer: chio_core::PublicKey,
-        root: chio_core::capability::attenuation::ScopeHash,
-    ) -> Option<chio_core::capability::attenuation::ScopeHash> {
-        let _guard = self
-            .capability_trust_roots_write_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let current = self.capability_trust_roots.load_full();
-        let mut next: HashMap<String, chio_core::capability::attenuation::ScopeHash> =
-            (*current).clone();
-        let prev = next.insert(issuer.to_hex(), root);
-        self.capability_trust_roots.store(Arc::new(next));
-        prev
-    }
-
-    /// Build an owned snapshot of the capability trust-root registry
-    /// suitable for use as a `chio_kernel_core::TrustRootResolver`. The
-    /// returned closure captures a frozen snapshot so concurrent
-    /// rotations cannot tear an in-flight verification.
-    pub(crate) fn capability_trust_root_resolver_snapshot(
-        &self,
-    ) -> impl Fn(&chio_core::PublicKey) -> Option<chio_core::capability::attenuation::ScopeHash>
-           + Send
-           + Sync
-           + 'static {
-        let snapshot: Arc<HashMap<String, chio_core::capability::attenuation::ScopeHash>> =
-            self.capability_trust_roots.load_full();
-        move |issuer: &chio_core::PublicKey| -> Option<chio_core::capability::attenuation::ScopeHash> {
-            snapshot.get(&issuer.to_hex()).cloned()
-        }
+        root: ScopeHash,
+    ) -> Result<Option<ScopeHash>, KernelBuildError> {
+        let original = self.authority_snapshot();
+        let mut roots = original.capability_trust_roots().clone();
+        let previous = roots.insert(issuer.id(), root);
+        publish_roots(&self.authorities, &original, &roots)?;
+        Ok(previous)
     }
 
     pub(crate) fn capability_negotiation_for_remote(
@@ -1457,9 +1549,8 @@ impl ChioKernel {
     }
 
     /// Advertise this kernel's stable identifier as seen by
-    /// remote federation peers. When unset, the hex encoding of the
-    /// signing public key is used. Setting this is recommended in
-    /// production so receipts reference DNS names rather than raw keys.
+    /// remote federation peers. An unset identifier is derived from the
+    /// request's Receipt key ID.
     pub fn set_federation_local_kernel_id(&self, kernel_id: impl Into<String>) {
         self.federation_local_kernel_id
             .store(Arc::new(Some(kernel_id.into())));
@@ -1518,13 +1609,17 @@ impl ChioKernel {
         })
     }
 
-    /// Local kernel identifier used in bilateral co-signing. Falls back
-    /// to the hex encoding of the signing public key.
+    /// The local kernel identifier for a new runtime admission.
     pub fn federation_local_kernel_id(&self) -> String {
+        let snapshot = self.authority_snapshot();
+        self.federation_id_for_receipt(snapshot.authorities().federation_receipt_key())
+    }
+
+    pub(super) fn federation_id_for_receipt(&self, receipt: &chio_core::PublicKey) -> String {
         if let Some(id) = self.federation_local_kernel_id.load_full().as_ref() {
             return id.clone();
         }
-        self.config.keypair.public_key().to_hex()
+        format!("kernel:{}", receipt.id().to_hex())
     }
 
     /// Post-sign hook. Invoked immediately after
@@ -1541,8 +1636,9 @@ impl ChioKernel {
     /// federation drift rather than silently shipping a receipt without
     /// the remote signature. Non-federated requests (`None` origin) are a
     /// no-op.
-    pub(crate) fn apply_federation_cosign(
+    pub(super) fn apply_federation_cosign(
         &self,
+        authority: federation::FederationAuthority<'_>,
         request: &crate::runtime::ToolCallRequest,
         receipt: &chio_core::receipt::body::ChioReceipt,
         admission: Option<&ReceiptFederationAdmission>,
@@ -1572,7 +1668,11 @@ impl ChioKernel {
             ))
         })?;
 
-        let local_kernel_id = self.federation_local_kernel_id();
+        if peer.kernel_id != *origin_kernel_id {
+            return Err(KernelError::Internal(
+                "federation peer changed at delivery".into(),
+            ));
+        }
         let treaty_material = match admission.verified_treaty_material.as_ref() {
             Some(material) => material,
             None => {
@@ -1597,19 +1697,23 @@ impl ChioKernel {
                 ));
             }
         };
+        let keys = authority.keys(peer)?;
+        let local_kernel_id = self.federation_id_for_receipt(keys.receipt);
         treaty_material.validate_cosign_participants(
             origin_kernel_id,
-            &peer.public_key,
+            keys.remote,
             &local_kernel_id,
-            &self.config.keypair.public_key(),
+            keys.local,
         )?;
         let extensions = treaty_material.extensions_for_receipt(request, receipt)?;
         let timestamp_unix_ms = self.trusted_now_millis()?.get();
+        let active = self.authority_snapshot();
+        let host = authority.signing_keys(&active, peer)?;
         let dsse_envelope =
             chio_federation::bilateral_dsse::sign_chio_bilateral_dsse_envelope_with_cosigner(
                 receipt,
-                &peer.public_key,
-                &self.config.keypair,
+                keys.remote,
+                host,
                 origin_kernel_id,
                 &local_kernel_id,
                 &request.tool_name,
@@ -1618,6 +1722,8 @@ impl ChioKernel {
                 cosigner.as_ref(),
             )
             .map_err(|e| KernelError::Internal(format!("bilateral co-sign failed: {e}")))?;
+        // A remote callback can race a reload. Do not publish its output
+        // under a replacement local slot or a reassigned peer.
 
         // Write through to the artifact store (if one is installed via
         // set_federation_artifact_store) BEFORE the bounded cache. An entry
@@ -1630,9 +1736,13 @@ impl ChioKernel {
             .as_ref()
             .is_some_and(|store| store.is_durable());
         if let Some(store) = self.federation_artifact_store.as_ref() {
+            authority.require_current()?;
+            keys.require_selection(&self.authority_snapshot(), peer)?;
             store.put_dsse(&receipt.id, &dsse_envelope)?;
         }
         let now = self.read_authority_time()?.as_secs();
+        authority.require_current()?;
+        keys.require_selection(&self.authority_snapshot(), peer)?;
         {
             let mut cache = match self.federation_dsse_envelopes.lock() {
                 Ok(g) => g,
@@ -1799,88 +1909,6 @@ impl ChioKernel {
         // while guards are still being registered (the kernel is single-owner
         // at that point).
         std::sync::Arc::make_mut(&mut self.guards).push(std::sync::Arc::from(guard));
-    }
-
-    /// Install a product-specific runtime admission hook. The hook runs after
-    /// core authorization checks and guards, but before tool dispatch.
-    pub fn set_runtime_admission_hook(&mut self, hook: Arc<dyn RuntimeAdmissionHook>) {
-        self.runtime_admission_hook = Some(hook);
-    }
-
-    /// Require verified swarm authority for every tool call on this kernel.
-    ///
-    /// This is a monotonic deployment policy, not a caller-controlled request
-    /// option. Missing context, a missing hook, or a hook without swarm support
-    /// denies dispatch. Install a swarm-verifying runtime hook before serving.
-    /// Replacing the hook cannot disable this requirement.
-    pub fn require_swarm_admission(&mut self) {
-        self.swarm_admission_required = true;
-    }
-
-    /// Whether this kernel requires swarm admission for every tool call.
-    #[must_use]
-    pub fn swarm_admission_required(&self) -> bool {
-        self.swarm_admission_required
-    }
-
-    /// Set the maximum pre-dispatch wait for runtime-admission readiness.
-    /// Values must be whole milliseconds, nonzero, and fit the monotonic clock.
-    pub fn set_runtime_admission_readiness_timeout(
-        &mut self,
-        timeout: Duration,
-    ) -> Result<(), KernelError> {
-        let timeout_ms = u64::try_from(timeout.as_millis()).map_err(|_| {
-            KernelError::InvalidConstraint(
-                "runtime admission readiness timeout exceeds u64 milliseconds".to_string(),
-            )
-        })?;
-        if timeout_ms == 0 {
-            return Err(KernelError::InvalidConstraint(
-                "runtime admission readiness timeout must be at least one millisecond".to_string(),
-            ));
-        }
-        let aligned_timeout = Duration::from_millis(timeout_ms);
-        if aligned_timeout != timeout {
-            return Err(KernelError::InvalidConstraint(
-                "runtime admission readiness timeout must use whole milliseconds".to_string(),
-            ));
-        }
-        if Instant::now().checked_add(aligned_timeout).is_none() {
-            return Err(KernelError::InvalidConstraint(
-                "runtime admission readiness timeout exceeds the monotonic clock range".to_string(),
-            ));
-        }
-        self.runtime_admission_readiness_timeout = aligned_timeout;
-        Ok(())
-    }
-
-    /// Install the sole trusted parser and verifier for opaque supplemental
-    /// authorization artifacts.
-    pub fn set_supplemental_quota_verifier(
-        &mut self,
-        verifier: Arc<dyn crate::supplemental_quota::SupplementalQuotaVerifier>,
-        binding: crate::supplemental_quota::SupplementalQuotaVerifierBinding,
-    ) -> Result<(), crate::supplemental_quota::SupplementalQuotaError> {
-        if self
-            .supplemental_admission_participant
-            .as_ref()
-            .is_some_and(|participant| !participant.binding.matches_verifier(&binding))
-        {
-            return Err(
-                crate::supplemental_quota::SupplementalQuotaError::ContextMismatch(
-                    "supplemental participant verifier selection",
-                ),
-            );
-        }
-        self.supplemental_quota_verifier = Some(
-            crate::supplemental_quota::SupplementalQuotaVerifierRuntime::new(verifier, binding)?,
-        );
-        Ok(())
-    }
-
-    /// Remove the product-specific runtime admission hook.
-    pub fn clear_runtime_admission_hook(&mut self) {
-        self.runtime_admission_hook = None;
     }
 
     /// Install the replay store used to reserve single-use governed approvals.

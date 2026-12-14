@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use chio_control_plane::trust_control::caller_credentials::Scope;
 use chio_control_plane::trust_control::credential_roles::CredentialRole;
+use chio_core::crypto::PublicKey;
 
 /// Deployment id every test access configuration names.
 pub const TEST_DEPLOYMENT: &str = "cli-test-deployment";
@@ -24,13 +25,14 @@ pub struct TestCredential<'a> {
 pub struct TestPeer<'a> {
     pub node_id: &'a str,
     pub internal_url: &'a str,
-    pub public_key_hex: &'a str,
+    pub public_key: &'a PublicKey,
 }
 
 /// This node's cluster identity and pinned peers.
 pub struct TestCluster<'a> {
     pub node_id: &'a str,
     pub node_key_file: &'a Path,
+    pub node_public_key: &'a PublicKey,
     pub peers: &'a [TestPeer<'a>],
 }
 
@@ -116,15 +118,16 @@ pub fn access_config_text(
     if let Some(cluster) = cluster {
         let _ = write!(
             out,
-            "[cluster]\nnode_id = \"{}\"\nnode_key_file = \"{}\"\n",
+            "[cluster]\nnode_id = \"{}\"\nnode_key_file = \"{}\"\nnode_public_key = \"{}\"\n",
             cluster.node_id,
-            cluster.node_key_file.display()
+            cluster.node_key_file.display(),
+            cluster.node_public_key.to_text()
         );
         for peer in cluster.peers {
             let _ = write!(
                 out,
                 "[[cluster.peers]]\nnode_id = \"{}\"\ninternal_url = \"{}\"\npublic_key = \"{}\"\nscopes = [\"cluster:replicate\", \"cluster-openings:replicate\"]\n",
-                peer.node_id, peer.internal_url, peer.public_key_hex
+                peer.node_id, peer.internal_url, peer.public_key.to_text()
             );
         }
     }

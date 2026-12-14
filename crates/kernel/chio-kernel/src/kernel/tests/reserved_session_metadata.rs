@@ -46,7 +46,7 @@ fn fixture() -> (
     );
     let request = make_request("reserved-metadata", &capability, "read", "metadata-server");
     let session = kernel
-        .open_session(agent.public_key().to_hex(), vec![capability])
+        .open_session(agent.public_key().id().to_hex(), vec![capability])
         .expect("open metadata session");
     kernel
         .activate_session(&session)

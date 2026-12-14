@@ -59,10 +59,8 @@ pub enum ObligationError {
     IllegalDispositionTransition,
     #[error("assignment requires an exact supplemental authorization compare-and-swap")]
     AssignmentRequiresCompareAndSwap,
-    #[error("obligation status proof authority verification failed")]
-    StatusProofAuthorityVerification,
-    #[error("obligation status proof is not current")]
-    StatusProofNotCurrent,
+    #[error("independently authenticated obligation state is unavailable")]
+    AuthenticatedStateUnavailable,
     #[error("obligation compare-and-swap conflicted")]
     CompareAndSwapConflict,
     #[error("obligation assignment is missing supplemental authorization")]
@@ -353,7 +351,7 @@ impl ObligationDispositionV1 {
                 validate_text("channel_id", channel_id)?;
                 validate_text("reservation_id", reservation_id)
             }
-            Self::ClearingReserved { round_id } => validate_text("round_id", round_id),
+            Self::ClearingReserved { round_id } => validate_clearing_round_id(round_id),
             Self::ClearingSatisfied {
                 round_id,
                 satisfaction_digest,
@@ -374,7 +372,6 @@ pub enum ObligationDispositionTransitionV1 {
     Assign {
         operation_id: String,
         normalized_request_digest: String,
-        status_proof_digest: String,
         agreement_id: String,
         creditor_id: String,
         settlement_destination_ref: String,
@@ -411,7 +408,6 @@ impl ObligationDispositionTransitionV1 {
             Self::Assign {
                 operation_id,
                 normalized_request_digest,
-                status_proof_digest,
                 agreement_id,
                 creditor_id,
                 settlement_destination_ref,
@@ -422,7 +418,6 @@ impl ObligationDispositionTransitionV1 {
                     "assignment_normalized_request_digest",
                     normalized_request_digest,
                 )?;
-                validate_digest("assignment_status_proof_digest", status_proof_digest)?;
                 validate_text("agreement_id", agreement_id)?;
                 validate_text("creditor_id", creditor_id)?;
                 validate_text("settlement_destination_ref", settlement_destination_ref)?;
@@ -441,7 +436,7 @@ impl ObligationDispositionTransitionV1 {
                 round_id,
                 authority_digest,
             } => {
-                validate_text("round_id", round_id)?;
+                validate_clearing_round_id(round_id)?;
                 validate_digest("authority_digest", authority_digest)
             }
             Self::ReleaseClearing {
@@ -533,17 +528,6 @@ impl ObligationDispositionRecordV1 {
         } else {
             Err(ObligationError::InvalidField("disposition_successor"))
         }
-    }
-
-    pub(super) fn advance_assignment(
-        &self,
-        atom: &ObligationAtomV1,
-        transition: ObligationDispositionTransitionV1,
-    ) -> Result<Self, ObligationError> {
-        if !matches!(transition, ObligationDispositionTransitionV1::Assign { .. }) {
-            return Err(ObligationError::IllegalDispositionTransition);
-        }
-        self.advance_inner(atom, transition)
     }
 
     fn advance_inner(
@@ -801,6 +785,11 @@ fn domain_digest<T: Serialize>(domain: &[u8], value: &T) -> Result<String, Oblig
     preimage.extend_from_slice(domain);
     preimage.extend_from_slice(&bytes);
     Ok(sha256_hex(&preimage))
+}
+
+fn validate_clearing_round_id(round_id: &str) -> Result<(), ObligationError> {
+    crate::clearing::validate_clearing_identifier("round_id", round_id)
+        .map_err(|_| ObligationError::InvalidField("round_id"))
 }
 
 fn validate_text(field: &'static str, value: &str) -> Result<(), ObligationError> {

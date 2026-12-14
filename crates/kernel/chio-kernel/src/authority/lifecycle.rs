@@ -1,5 +1,6 @@
 //! Live issuer authority is distinct from retained public signature history.
 use super::{AuthoritySnapshot, AuthorityStoreError, AuthorityTrustedKeySnapshot};
+use chio_core::crypto::KeyId;
 use serde::{Deserialize, Serialize};
 
 /// Maximum verification overlap between a rotated issuer and its successor.
@@ -28,8 +29,8 @@ pub enum AuthorityKeyLifecycle {
 )]
 pub enum AuthorityLifecycleChange {
     Rotate { verify_until: u64 },
-    Retire { public_key_hex: String },
-    Revoke { public_key_hex: String },
+    Retire { key_id: KeyId },
+    Revoke { key_id: KeyId },
     Recover,
 }
 
@@ -60,7 +61,7 @@ pub fn issuer_is_live(
 
 pub(super) fn validate_lifecycle(state: &AuthoritySnapshot) -> Result<(), AuthorityStoreError> {
     for key in &state.trusted_keys {
-        let head = key.public_key_hex == state.public_key_hex;
+        let head = key.key_id == state.key_id;
         let valid = match key.lifecycle {
             AuthorityKeyLifecycle::Active => head,
             AuthorityKeyLifecycle::VerificationOnly {
@@ -91,7 +92,7 @@ pub(super) fn validate_lifecycle(state: &AuthoritySnapshot) -> Result<(), Author
 pub fn apply_lifecycle_change(
     previous: &AuthoritySnapshot,
     change: &AuthorityLifecycleChange,
-    next_key: &str,
+    next_key: KeyId,
     at: u64,
 ) -> Result<AuthoritySnapshot, AuthorityStoreError> {
     super::replication::validate_state(previous)?;
@@ -108,7 +109,7 @@ pub fn apply_lifecycle_change(
             if previous
                 .trusted_keys
                 .iter()
-                .any(|key| key.public_key_hex == next_key)
+                .any(|key| key.key_id == next_key)
             {
                 return Err(refused("authority rotation reuses a key"));
             }
@@ -136,23 +137,23 @@ pub fn apply_lifecycle_change(
                 }
                 _ => return Err(refused("invalid successor operation")),
             }
-            next.public_key_hex = next_key.into();
+            next.key_id = next_key;
             next.trusted_keys.push(AuthorityTrustedKeySnapshot {
-                public_key_hex: next_key.into(),
+                key_id: next_key,
                 generation,
                 activated_at: at,
                 lifecycle: AuthorityKeyLifecycle::Active,
             });
         }
-        AuthorityLifecycleChange::Retire { public_key_hex }
-        | AuthorityLifecycleChange::Revoke { public_key_hex } => {
-            if next_key != previous.public_key_hex || public_key_hex == &previous.public_key_hex {
+        AuthorityLifecycleChange::Retire { key_id }
+        | AuthorityLifecycleChange::Revoke { key_id } => {
+            if next_key != previous.key_id || *key_id == previous.key_id {
                 return Err(refused("head removal requires an atomic successor"));
             }
             let key = next
                 .trusted_keys
                 .iter_mut()
-                .find(|key| &key.public_key_hex == public_key_hex)
+                .find(|key| key.key_id == *key_id)
                 .ok_or_else(|| refused("unknown issuer"))?;
             if matches!(key.lifecycle, AuthorityKeyLifecycle::Revoked { .. })
                 || (matches!(change, AuthorityLifecycleChange::Retire { .. })
@@ -175,3 +176,6 @@ pub fn apply_lifecycle_change(
 fn refused(message: &str) -> AuthorityStoreError {
     AuthorityStoreError::Fence(message.into())
 }
+
+#[cfg(test)]
+mod identity_tests;

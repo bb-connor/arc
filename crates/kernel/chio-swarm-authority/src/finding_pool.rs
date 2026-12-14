@@ -6,9 +6,9 @@
 //! the kernel-owned ledger integration performs the qualifying atomic debit.
 
 use chio_core_types::crypto::{
-    canonical_json_bytes, sha256_hex, Keypair, PublicKey, SigningAlgorithm,
+    canonical_json_bytes, sha256_hex, AuthorityRole, KeyId, RoleKeyResolver, RoleSigner, Signer,
 };
-use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 use serde::{Deserialize, Serialize};
 
 use crate::{SwarmAuthorityError, SwarmBudgetPool, CHIO_SWARM_BUDGET_POOL_SCHEMA};
@@ -41,13 +41,13 @@ pub struct FindingPoolAllocation {
     pub graph_id: String,
     pub purpose: String,
     pub purchaser_id: String,
-    pub purchaser_key: PublicKey,
+    pub purchaser_key: KeyId,
     pub currency: String,
     /// Canonical decimal `u64` string. This remains lossless for RFC 8785
     /// implementations whose JSON number model is IEEE-754 binary64.
     pub amount_units: String,
     pub nonce: String,
-    pub authority: PublicKey,
+    pub authority: KeyId,
     pub issued_at_unix_ms: u64,
     pub expires_at_unix_ms: u64,
 }
@@ -62,13 +62,13 @@ impl SignedExportPayload for FindingPoolAllocation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedFindingPoolAllocation {
     pub allocation_id: String,
-    pub envelope_sha256: String,
+    pub body_ref: SignedBodyRef,
     pub ledger_domain: String,
     pub ledger_store_binding_sha256: String,
     pub pool_id: String,
     pub pool_sha256: String,
     pub purchaser_id: String,
-    pub purchaser_key: PublicKey,
+    pub purchaser_key: KeyId,
     pub currency: String,
     pub amount_units: u64,
     pub expires_at_unix_ms: u64,
@@ -147,15 +147,6 @@ pub fn swarm_budget_pool_sha256(pool: &SwarmBudgetPool) -> Result<String, SwarmA
     )?))
 }
 
-/// Canonical SHA-256 of the complete signed allocation envelope.
-pub fn finding_pool_allocation_envelope_sha256(
-    allocation: &SignedFindingPoolAllocation,
-) -> Result<String, SwarmAuthorityError> {
-    let bytes = canonical_json_bytes(allocation)
-        .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
-    Ok(sha256_hex(&bytes))
-}
-
 /// Compute the content-addressed allocation id.
 pub fn compute_finding_pool_allocation_id(
     allocation: &FindingPoolAllocation,
@@ -170,23 +161,33 @@ pub fn compute_finding_pool_allocation_id(
 /// Fill the content-addressed id and sign the allocation body.
 pub fn sign_finding_pool_allocation(
     mut allocation: FindingPoolAllocation,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<SignedFindingPoolAllocation, SwarmAuthorityError> {
-    if allocation.authority != keypair.public_key() {
+    if signer.role() != AuthorityRole::FindingPool
+        || allocation.authority
+            != signer
+                .public_key()
+                .map_err(|_| rejected("pool signer unavailable"))?
+                .id()
+    {
         return Err(rejected(
             "finding pool allocation authority does not match signing key",
         ));
     }
     allocation.allocation_id = compute_finding_pool_allocation_id(&allocation)?;
-    SignedExportEnvelope::sign(allocation, keypair)
-        .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))
+    let signed = SignedExportEnvelope::sign(allocation, signer)
+        .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
+    if signed.signer != signed.body.authority {
+        return Err(rejected("finding pool signing identity changed"));
+    }
+    Ok(signed)
 }
 
 /// Verify the signed companion against externally pinned authority and pool.
 pub fn verify_finding_pool_allocation(
     signed: &SignedFindingPoolAllocation,
     pool: &SwarmBudgetPool,
-    pinned_authority: &PublicKey,
+    keys: &dyn RoleKeyResolver,
     expected_ledger_domain: &str,
     expected_ledger_store_binding_sha256: &str,
     now_unix_ms: u64,
@@ -197,16 +198,8 @@ pub fn verify_finding_pool_allocation(
             "unsupported finding pool allocation schema",
         ));
     }
-    if signed.signer_key != *pinned_authority
-        || body.authority != *pinned_authority
-        || signed.signer_key != body.authority
-    {
+    if signed.signer != body.authority {
         return Err(rejected("finding pool allocation authority mismatch"));
-    }
-    if pinned_authority.algorithm() != SigningAlgorithm::Ed25519 {
-        return Err(rejected(
-            "finding pool allocation authority must be Ed25519",
-        ));
     }
     // Reject malformed attacker-controlled fields before canonical signature
     // verification allocates and hashes the complete body.
@@ -232,13 +225,6 @@ pub fn verify_finding_pool_allocation(
     require_non_empty(&body.graph_id, "graph_id")?;
     require_non_empty(&body.purchaser_id, "purchaser_id")?;
     require_non_empty(&body.nonce, "nonce")?;
-    if body.purchaser_key.algorithm() != SigningAlgorithm::Ed25519
-        || body.purchaser_key.is_weak_ed25519()
-    {
-        return Err(rejected(
-            "finding pool allocation purchaser key must be Ed25519",
-        ));
-    }
     if body.purpose != FINDING_POOL_PURPOSE_V1 {
         return Err(rejected("finding pool allocation purpose is invalid"));
     }
@@ -259,13 +245,15 @@ pub fn verify_finding_pool_allocation(
             "finding pool allocation validity window is invalid",
         ));
     }
-    match signed.verify_signature(pinned_authority) {
-        Ok(true) => {}
-        Ok(false) => return Err(rejected("finding pool allocation signature is invalid")),
-        Err(error) => {
-            return Err(SwarmAuthorityError::Canonical(error.to_string()));
+    let verified = signed.clone().verify(keys).map_err(|error| match error {
+        chio_core_types::Error::UnresolvedSigner { .. } => {
+            rejected("unresolved FindingPool signer")
         }
-    }
+        _ => SwarmAuthorityError::SignatureInvalid(
+            "finding pool allocation signature is invalid".into(),
+        ),
+    })?;
+    let body = verified.body();
     if now_unix_ms < body.issued_at_unix_ms || now_unix_ms >= body.expires_at_unix_ms {
         return Err(rejected("finding pool allocation is not live"));
     }
@@ -293,13 +281,13 @@ pub fn verify_finding_pool_allocation(
     }
     Ok(VerifiedFindingPoolAllocation {
         allocation_id: body.allocation_id.clone(),
-        envelope_sha256: finding_pool_allocation_envelope_sha256(signed)?,
+        body_ref: verified.body_ref(),
         ledger_domain: body.ledger_domain.clone(),
         ledger_store_binding_sha256: body.ledger_store_binding_sha256.clone(),
         pool_id: body.pool_id.clone(),
         pool_sha256,
         purchaser_id: body.purchaser_id.clone(),
-        purchaser_key: body.purchaser_key.clone(),
+        purchaser_key: body.purchaser_key,
         currency: body.currency.clone(),
         amount_units,
         expires_at_unix_ms: body.expires_at_unix_ms,
@@ -427,8 +415,15 @@ mod tests {
 
     #[test]
     fn allocation_amount_covers_the_full_u64_domain_without_json_rounding() {
-        let authority = Keypair::from_seed(&[71; 32]);
-        let purchaser = Keypair::from_seed(&[72; 32]);
+        let authority = chio_core_types::crypto::Keypair::from_seed(&[71; 32]);
+        let authority_id = authority.public_key().id();
+        let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+            AuthorityRole::FindingPool,
+            authority.public_key(),
+        )])
+        .test_expect("pin authority");
+        let authority = RoleSigner::new(AuthorityRole::FindingPool, std::sync::Arc::new(authority));
+        let purchaser = chio_core_types::crypto::Keypair::from_seed(&[72; 32]);
         let pool = SwarmBudgetPool {
             schema: CHIO_SWARM_BUDGET_POOL_SCHEMA.to_string(),
             pool_id: "pool:max".to_string(),
@@ -490,11 +485,11 @@ mod tests {
                 graph_id: pool.graph_id.clone(),
                 purpose: FINDING_POOL_PURPOSE_V1.to_string(),
                 purchaser_id: "buyer:max".to_string(),
-                purchaser_key: purchaser.public_key(),
+                purchaser_key: purchaser.public_key().id(),
                 currency: "USD".to_string(),
                 amount_units: u64::MAX.to_string(),
                 nonce: "nonce:max".to_string(),
-                authority: authority.public_key(),
+                authority: authority_id,
                 issued_at_unix_ms: 1,
                 expires_at_unix_ms: 2,
             },
@@ -506,7 +501,7 @@ mod tests {
         let verified = verify_finding_pool_allocation(
             &signed,
             &pool,
-            &authority.public_key(),
+            &keys,
             "ledger:max",
             &"ab".repeat(32),
             1,
@@ -548,8 +543,15 @@ mod tests {
 
     #[test]
     fn signed_allocation_rejects_malformed_pool_accounting() {
-        let authority = Keypair::from_seed(&[83; 32]);
-        let purchaser = Keypair::from_seed(&[84; 32]);
+        let authority = chio_core_types::crypto::Keypair::from_seed(&[83; 32]);
+        let authority_id = authority.public_key().id();
+        let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+            AuthorityRole::FindingPool,
+            authority.public_key(),
+        )])
+        .test_expect("pin authority");
+        let authority = RoleSigner::new(AuthorityRole::FindingPool, std::sync::Arc::new(authority));
+        let purchaser = chio_core_types::crypto::Keypair::from_seed(&[84; 32]);
         let allocation = crate::SwarmBudgetAllocation {
             allocation_id: "allocation:accounting".to_owned(),
             task_id: "task:accounting".to_owned(),
@@ -581,11 +583,11 @@ mod tests {
                 graph_id: pool.graph_id.clone(),
                 purpose: FINDING_POOL_PURPOSE_V1.to_owned(),
                 purchaser_id: "buyer:accounting".to_owned(),
-                purchaser_key: purchaser.public_key(),
+                purchaser_key: purchaser.public_key().id(),
                 currency: "USD".to_owned(),
                 amount_units: "10".to_owned(),
                 nonce: "nonce:accounting".to_owned(),
-                authority: authority.public_key(),
+                authority: authority_id,
                 issued_at_unix_ms: 1,
                 expires_at_unix_ms: 3,
             },
@@ -601,7 +603,7 @@ mod tests {
         let error = verify_finding_pool_allocation(
             &signed,
             &duplicate,
-            &authority.public_key(),
+            &keys,
             "ledger:accounting",
             &"cd".repeat(32),
             2,
@@ -621,10 +623,21 @@ mod tests {
         assert!(swarm_budget_pool_sha256(&overcommitted).is_err());
     }
 
-    #[test]
-    fn allocation_rejects_a_different_qualified_ledger_domain() {
-        let authority = Keypair::from_seed(&[81; 32]);
-        let purchaser = Keypair::from_seed(&[82; 32]);
+    fn allocation_fixture() -> (
+        SwarmBudgetPool,
+        SignedFindingPoolAllocation,
+        RoleSigner,
+        chio_core_types::crypto::DisjointRoleKeys,
+    ) {
+        let authority = chio_core_types::crypto::Keypair::from_seed(&[81; 32]);
+        let authority_id = authority.public_key().id();
+        let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+            AuthorityRole::FindingPool,
+            authority.public_key(),
+        )])
+        .test_expect("pin authority");
+        let authority = RoleSigner::new(AuthorityRole::FindingPool, std::sync::Arc::new(authority));
+        let purchaser = chio_core_types::crypto::Keypair::from_seed(&[82; 32]);
         let pool = SwarmBudgetPool {
             schema: CHIO_SWARM_BUDGET_POOL_SCHEMA.to_owned(),
             pool_id: "pool:domain".to_owned(),
@@ -644,11 +657,11 @@ mod tests {
                 graph_id: pool.graph_id.clone(),
                 purpose: FINDING_POOL_PURPOSE_V1.to_owned(),
                 purchaser_id: "buyer:domain".to_owned(),
-                purchaser_key: purchaser.public_key(),
+                purchaser_key: purchaser.public_key().id(),
                 currency: "USD".to_owned(),
                 amount_units: "10".to_owned(),
                 nonce: "nonce:domain".to_owned(),
-                authority: authority.public_key(),
+                authority: authority_id,
                 issued_at_unix_ms: 1,
                 expires_at_unix_ms: 3,
             },
@@ -656,12 +669,53 @@ mod tests {
         )
         .test_expect("sign allocation");
 
+        (pool, signed, authority, keys)
+    }
+    #[test]
+    fn pool_allocation_signed_by_another_role_is_refused() {
+        let (pool, signed, _, _) = allocation_fixture();
+        let key = chio_core_types::crypto::Keypair::from_seed(&[81; 32]);
+        let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+            AuthorityRole::Swarm,
+            key.public_key(),
+        )])
+        .test_expect("wrong role");
+        assert!(sign_finding_pool_allocation(
+            signed.body.clone(),
+            &RoleSigner::new(AuthorityRole::Swarm, std::sync::Arc::new(key))
+        )
+        .is_err());
+        assert!(verify_finding_pool_allocation(
+            &signed,
+            &pool,
+            &keys,
+            "ledger:primary",
+            &"ab".repeat(32),
+            2
+        )
+        .is_err());
+    }
+    #[test]
+    fn pool_allocation_body_ref_ignores_signature_bytes() {
+        let (pool, signed, authority, keys) = allocation_fixture();
+        let second =
+            sign_finding_pool_allocation(signed.body.clone(), &authority).test_expect("resign");
+        let verify = |s| {
+            verify_finding_pool_allocation(s, &pool, &keys, "ledger:primary", &"ab".repeat(32), 2)
+                .test_expect("verify")
+                .body_ref
+        };
+        assert_eq!(verify(&signed), verify(&second));
+    }
+    #[test]
+    fn allocation_rejects_a_different_qualified_ledger_domain() {
+        let (pool, signed, _, keys) = allocation_fixture();
         let mut oversized = signed.clone();
         oversized.body.nonce = "n".repeat(513);
         let result = verify_finding_pool_allocation(
             &oversized,
             &pool,
-            &authority.public_key(),
+            &keys,
             "ledger:primary",
             &"ab".repeat(32),
             2,
@@ -671,32 +725,10 @@ mod tests {
             Err(error) if error.to_string().contains("nonce is invalid")
         ));
 
-        let weak_purchaser =
-            PublicKey::from_hex("0100000000000000000000000000000000000000000000000000000000000000")
-                .test_expect("construct weak Ed25519 purchaser key");
-        let weak = sign_finding_pool_allocation(
-            FindingPoolAllocation {
-                purchaser_key: weak_purchaser,
-                ..signed.body.clone()
-            },
-            &authority,
-        )
-        .test_expect("sign weak-purchaser allocation with the real authority");
-        let error = verify_finding_pool_allocation(
-            &weak,
-            &pool,
-            &authority.public_key(),
-            "ledger:primary",
-            &"ab".repeat(32),
-            2,
-        )
-        .test_expect_err("weak Ed25519 purchaser key must fail closed");
-        assert!(error.to_string().contains("purchaser key must be Ed25519"));
-
         assert!(verify_finding_pool_allocation(
             &signed,
             &pool,
-            &authority.public_key(),
+            &keys,
             "ledger:other",
             &"ab".repeat(32),
             2,

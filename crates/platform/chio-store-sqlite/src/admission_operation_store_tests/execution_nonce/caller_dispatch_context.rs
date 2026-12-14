@@ -4,6 +4,9 @@ use super::*;
 use chio_kernel::admission_operation::AdmissionCallerDispatchContextV1;
 use chio_kernel::receipt_store::AdmissionCallerDispatchCapture;
 
+#[path = "caller_dispatch_context/returned.rs"]
+mod returned;
+
 const PAYLOAD: &[u8] =
     br#"{"native_custody":null,"schema":"chio.kernel-caller-return-context.v1","value":"private-context"}"#;
 
@@ -12,31 +15,12 @@ fn pending() -> TestResult<NonceFixture> {
 }
 
 fn pending_with_transport(transport: &str) -> TestResult<NonceFixture> {
-    let mut fixture = ready_with_transport(transport)?;
-    let command = nonce_command(
-        &fixture.fixture.store,
-        &fixture.fixture.fence,
-        &fixture.operation,
-        &fixture.key,
-        Vec::new(),
-        AdmissionOperationState::CapturePending,
-    )?;
-    fixture.operation = fixture
-        .fixture
-        .store
-        .begin_execution_nonce_capture(&command, now_ms())?
-        .into_operation();
-    Ok(fixture)
+    pending_from(prepared_nonce_fixture(None)?, transport)
 }
 
-fn ready_with_transport(transport: &str) -> TestResult<NonceFixture> {
-    let mut fixture = advance_nonce_fixture_with_transport(
-        prepared_nonce_fixture(None)?,
-        true,
-        None,
-        true,
-        Some(transport),
-    )?;
+fn pending_from(fixture: NonceFixture, transport: &str) -> TestResult<NonceFixture> {
+    let mut fixture =
+        advance_nonce_fixture_with_transport(fixture, true, None, true, Some(transport))?;
     fixture.operation = fixture
         .fixture
         .store
@@ -45,6 +29,19 @@ fn ready_with_transport(transport: &str) -> TestResult<NonceFixture> {
             &fixture.reservation,
             now_ms(),
         )?
+        .into_operation();
+    let command = nonce_command(
+        &fixture.fixture.store,
+        &fixture.fixture.fence,
+        &fixture.operation,
+        &fixture.originals.snapshot,
+        Vec::new(),
+        AdmissionOperationState::CapturePending,
+    )?;
+    fixture.operation = fixture
+        .fixture
+        .store
+        .begin_execution_nonce_capture(&command, now_ms())?
         .into_operation();
     Ok(fixture)
 }
@@ -65,7 +62,7 @@ fn command(
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![AdmissionAttachment::CallerDispatchContextDigest(
             context.digest().clone(),
         )],
@@ -450,7 +447,7 @@ fn caller_context_cannot_bind_a_kernel_transport_or_a_pre_dispatch_mutation() ->
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![AdmissionAttachment::CallerDispatchContextDigest(
             context.digest().clone(),
         )],

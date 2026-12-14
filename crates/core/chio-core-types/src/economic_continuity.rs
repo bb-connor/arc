@@ -6,8 +6,11 @@ use core::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::canonical::{canonical_json_bytes, CanonicalBytes};
-use crate::crypto::{sha256_hex, verify_wrapped, Keypair, PublicKey, Signature};
+use crate::canonical::{canonical_json_bytes, JsonObject};
+use crate::crypto::{
+    ensure_schema_role, sha256_hex, sign_wrapped_for_identity, verify_wrapped, AuthorityRole,
+    KeyId, PublicKey, RoleKeyResolver, RoleSigner, Signature, Signer,
+};
 use crate::StoreMutationFence;
 
 mod anchor;
@@ -30,7 +33,7 @@ const EFFECT_SLOT_DIGEST_DOMAIN: &str = "chio.economy.effect-slot.digest.v1";
 const EXPECTED_HEADS_ROOT_DOMAIN: &str = "chio.economy.expected-heads-root.v1";
 const NEXT_HEADS_ROOT_DOMAIN: &str = "chio.economy.next-heads-root.v1";
 const BATCH_ID_DOMAIN: &str = "chio.economy.state-batch.id.v1";
-const CHECKPOINT_DIGEST_DOMAIN: &str = "chio.economy.state-batch.checkpoint.v1";
+const CHECKPOINT_DIGEST_DOMAIN: &str = "chio.economy.state-batch.checkpoint.v2";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EconomicContinuityError {
@@ -201,21 +204,55 @@ impl EconomicContentV1 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct EconomicFrostBindingV1 {
+/// Stable identities supplied by a quorum verifier. The signer set commits to
+/// the ordered member IDs, independent of the individual signature bytes.
+/// Structural validation alone does not establish authority.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EconomicQuorumBindingV1 {
     pub authorization_slot_id: String,
     pub authorization_id: String,
     pub action_digest: String,
-    pub signed_envelope_digest: String,
+    pub signer_set_digest: String,
 }
 
-impl EconomicFrostBindingV1 {
+impl<'de> Deserialize<'de> for EconomicQuorumBindingV1 {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Wire {
+            authorization_slot_id: String,
+            authorization_id: String,
+            action_digest: String,
+            signer_set_digest: String,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+        let binding = Self {
+            authorization_slot_id: wire.authorization_slot_id,
+            authorization_id: wire.authorization_id,
+            action_digest: wire.action_digest,
+            signer_set_digest: wire.signer_set_digest,
+        };
+        binding.validate().map_err(serde::de::Error::custom)?;
+        Ok(binding)
+    }
+}
+
+// Omission represents a direct authorization. A present field must supply
+// a complete binding, so explicit null cannot be projected to omission.
+fn deserialize_present_quorum<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<EconomicQuorumBindingV1>, D::Error> {
+    EconomicQuorumBindingV1::deserialize(deserializer).map(Some)
+}
+
+impl EconomicQuorumBindingV1 {
     pub fn validate(&self) -> Result<(), EconomicContinuityError> {
         validate_digest("authorization_slot_id", &self.authorization_slot_id)?;
         validate_digest("authorization_id", &self.authorization_id)?;
-        validate_digest("frost_action_digest", &self.action_digest)?;
-        validate_digest("signed_envelope_digest", &self.signed_envelope_digest)
+        validate_digest("quorum_action_digest", &self.action_digest)?;
+        validate_digest("signer_set_digest", &self.signer_set_digest)
     }
 }
 
@@ -261,8 +298,12 @@ pub struct EconomicResourceHeadV1 {
     pub operation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect_idempotency_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frost: Option<EconomicFrostBindingV1>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_quorum",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub quorum: Option<EconomicQuorumBindingV1>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_result: Option<EconomicTerminalResultV1>,
     pub trusted_clock_high_water: u64,
@@ -299,8 +340,8 @@ impl EconomicResourceHeadV1 {
             (None, None) => {}
             _ => return Err(EconomicContinuityError::BindingMismatch("operation_effect")),
         }
-        if let Some(frost) = &self.frost {
-            frost.validate()?;
+        if let Some(quorum) = &self.quorum {
+            quorum.validate()?;
         }
         if let Some(result) = &self.terminal_result {
             result.validate()?;
@@ -539,8 +580,12 @@ pub struct EconomicEffectSlotV1 {
     pub action_digest: String,
     pub parameters_digest: String,
     pub resource_head_digest: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frost: Option<EconomicFrostBindingV1>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_quorum",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub quorum: Option<EconomicQuorumBindingV1>,
     pub idempotency_key: String,
     pub state: EconomicEffectStateV1,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -597,11 +642,11 @@ impl EconomicEffectSlotV1 {
         validate_digest("action_digest", &self.action_digest)?;
         validate_digest("parameters_digest", &self.parameters_digest)?;
         validate_digest("resource_head_digest", &self.resource_head_digest)?;
-        if let Some(frost) = &self.frost {
-            frost.validate()?;
-            if frost.action_digest != self.action_digest {
+        if let Some(quorum) = &self.quorum {
+            quorum.validate()?;
+            if quorum.action_digest != self.action_digest {
                 return Err(EconomicContinuityError::BindingMismatch(
-                    "frost_action_digest",
+                    "quorum_action_digest",
                 ));
             }
         }
@@ -692,7 +737,7 @@ impl EconomicEffectSlotV1 {
             && self.action_digest == other.action_digest
             && self.parameters_digest == other.parameters_digest
             && self.resource_head_digest == other.resource_head_digest
-            && self.frost == other.frost
+            && self.quorum == other.quorum
             && self.idempotency_key == other.idempotency_key
     }
 }
@@ -739,7 +784,7 @@ chio_security_types::lossless_serde! {
     )]
     pub enum EconomicActionAuthorizationV1 {
         Direct,
-        NOfM { frost: EconomicFrostBindingV1 },
+        NOfM { quorum: EconomicQuorumBindingV1 },
     }
 }
 
@@ -747,11 +792,11 @@ impl EconomicActionAuthorizationV1 {
     fn validate(&self, action_digest: &str) -> Result<(), EconomicContinuityError> {
         match self {
             Self::Direct => Ok(()),
-            Self::NOfM { frost } => {
-                frost.validate()?;
-                if frost.action_digest != action_digest {
+            Self::NOfM { quorum } => {
+                quorum.validate()?;
+                if quorum.action_digest != action_digest {
                     return Err(EconomicContinuityError::BindingMismatch(
-                        "frost_action_digest",
+                        "quorum_action_digest",
                     ));
                 }
                 Ok(())
@@ -759,10 +804,10 @@ impl EconomicActionAuthorizationV1 {
         }
     }
 
-    const fn frost(&self) -> Option<&EconomicFrostBindingV1> {
+    const fn quorum(&self) -> Option<&EconomicQuorumBindingV1> {
         match self {
             Self::Direct => None,
-            Self::NOfM { frost } => Some(frost),
+            Self::NOfM { quorum } => Some(quorum),
         }
     }
 }
@@ -849,7 +894,7 @@ pub struct EconomicStateBatchV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<String>,
     pub issued_at: u64,
-    pub signer_key_id: String,
+    pub signer_key_id: KeyId,
     pub signer_key_epoch: u64,
     pub anchor_signature: String,
 }
@@ -871,7 +916,7 @@ struct EconomicBatchIdPreimage<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     operation_id: Option<&'a str>,
     issued_at: u64,
-    signer_key_id: &'a str,
+    signer_key_id: KeyId,
     signer_key_epoch: u64,
 }
 
@@ -881,13 +926,6 @@ struct EconomicBatchSigningPreimage<'a> {
     #[serde(flatten)]
     body: EconomicBatchIdPreimage<'a>,
     batch_id: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct EconomicCheckpointPreimage<'a> {
-    batch: EconomicBatchSigningPreimage<'a>,
-    anchor_signature: &'a str,
 }
 
 #[derive(Serialize)]
@@ -906,36 +944,43 @@ struct NextHeadRootEntry<'a> {
 }
 
 impl EconomicStateBatchV1 {
-    pub fn seal(&mut self, keypair: &Keypair) -> Result<(), EconomicContinuityError> {
+    fn pinned_key<'a>(
+        &self,
+        pins: &'a EconomicStateAnchorPins,
+    ) -> Result<&'a PublicKey, EconomicStateAnchorError> {
+        pins.require_authority(
+            CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
+            &self.anchor_id,
+            &self.namespace,
+            self.signer_key_id,
+            self.signer_key_epoch,
+        )
+    }
+
+    pub fn seal(
+        &mut self,
+        signer: &RoleSigner,
+        pins: &EconomicStateAnchorPins,
+    ) -> Result<(), EconomicStateAnchorError> {
+        let key = self.pinned_key(pins)?;
         self.validate_body(false)?;
         self.expected_heads_root = expected_heads_root(&self.transitions)?;
         self.next_heads_root = next_heads_root(&self.transitions)?;
         self.batch_id = self.recompute_batch_id()?;
-        self.anchor_signature = sign_wrapped_hex(
-            keypair,
+        self.checkpoint_digest = self.recompute_checkpoint_digest()?;
+        self.anchor_signature = sign_wrapped_text(
+            signer,
+            key,
             CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
             &self.signing_preimage(),
         )?;
-        self.checkpoint_digest = self.recompute_checkpoint_digest()?;
-        self.validate()
+        self.validate()?;
+        Ok(())
     }
 
     pub fn validate(&self) -> Result<(), EconomicContinuityError> {
-        self.validate_body(true)?;
-        validate_digest("batch_id", &self.batch_id)?;
         validate_digest("checkpoint_digest", &self.checkpoint_digest)?;
-        validate_fixed_hex("anchor_signature", &self.anchor_signature, 128)?;
-        if expected_heads_root(&self.transitions)? != self.expected_heads_root {
-            return Err(EconomicContinuityError::BindingMismatch(
-                "expected_heads_root",
-            ));
-        }
-        if next_heads_root(&self.transitions)? != self.next_heads_root {
-            return Err(EconomicContinuityError::BindingMismatch("next_heads_root"));
-        }
-        if self.recompute_batch_id()? != self.batch_id {
-            return Err(EconomicContinuityError::BindingMismatch("batch_id"));
-        }
+        validate_signature_text("anchor_signature", &self.anchor_signature)?;
         if self.recompute_checkpoint_digest()? != self.checkpoint_digest {
             return Err(EconomicContinuityError::BindingMismatch(
                 "checkpoint_digest",
@@ -952,18 +997,18 @@ impl EconomicStateBatchV1 {
         Ok(())
     }
 
-    pub fn verify_signature(&self, public_key: &PublicKey) -> Result<(), EconomicContinuityError> {
+    pub fn verify_signature(
+        &self,
+        pins: &EconomicStateAnchorPins,
+    ) -> Result<(), EconomicStateAnchorError> {
+        let key = self.pinned_key(pins)?;
         self.validate()?;
-        if verify_wrapped_hex(
-            public_key,
+        verify_wrapped_text(
+            key,
             CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
             &self.signing_preimage(),
             &self.anchor_signature,
-        ) {
-            Ok(())
-        } else {
-            Err(EconomicContinuityError::InvalidSignature)
-        }
+        )
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, EconomicContinuityError> {
@@ -975,14 +1020,23 @@ impl EconomicStateBatchV1 {
         domain_digest(BATCH_ID_DOMAIN, &self.id_preimage())
     }
 
+    /// Hash the validated signing preimage, including the batch ID. The
+    /// checkpoint survives re-signing and does not authenticate the batch.
     pub fn recompute_checkpoint_digest(&self) -> Result<String, EconomicContinuityError> {
-        domain_digest(
-            CHECKPOINT_DIGEST_DOMAIN,
-            &EconomicCheckpointPreimage {
-                batch: self.signing_preimage(),
-                anchor_signature: &self.anchor_signature,
-            },
-        )
+        self.validate_body(true)?;
+        validate_digest("batch_id", &self.batch_id)?;
+        if expected_heads_root(&self.transitions)? != self.expected_heads_root {
+            return Err(EconomicContinuityError::BindingMismatch(
+                "expected_heads_root",
+            ));
+        }
+        if next_heads_root(&self.transitions)? != self.next_heads_root {
+            return Err(EconomicContinuityError::BindingMismatch("next_heads_root"));
+        }
+        if self.recompute_batch_id()? != self.batch_id {
+            return Err(EconomicContinuityError::BindingMismatch("batch_id"));
+        }
+        domain_digest(CHECKPOINT_DIGEST_DOMAIN, &self.signing_preimage())
     }
 
     fn validate_body(
@@ -1089,7 +1143,6 @@ impl EconomicStateBatchV1 {
             validate_digest("batch_operation_id", operation_id)?;
         }
         validate_positive("issued_at", self.issued_at)?;
-        validate_identifier("signer_key_id", &self.signer_key_id)?;
         validate_positive("signer_key_epoch", self.signer_key_epoch)?;
         self.validate_operation_binding()?;
         self.validate_effect_bindings()?;
@@ -1216,7 +1269,7 @@ impl EconomicStateBatchV1 {
             if slot.digest()? != effect.effect_slot_digest
                 || slot.operation_id != effect.operation_id
                 || slot.action_digest != effect.action_digest
-                || slot.frost.as_ref() != effect.authorization.frost()
+                || slot.quorum.as_ref() != effect.authorization.quorum()
             {
                 return Err(EconomicContinuityError::BindingMismatch(
                     "prepared_effect_slot",
@@ -1239,7 +1292,7 @@ impl EconomicStateBatchV1 {
                     != Some(slot.operation_id.as_str())
                 || owner_transition.next_head.effect_idempotency_key.as_deref()
                     != Some(slot.idempotency_key.as_str())
-                || owner_transition.next_head.frost.as_ref() != slot.frost.as_ref()
+                || owner_transition.next_head.quorum.as_ref() != slot.quorum.as_ref()
             {
                 return Err(EconomicContinuityError::BindingMismatch(
                     "prepared_effect_resource_head",
@@ -1265,7 +1318,7 @@ impl EconomicStateBatchV1 {
                     != Some(slot.operation_id.as_str())
                 || slot_transition.next_head.effect_idempotency_key.as_deref()
                     != Some(slot.idempotency_key.as_str())
-                || slot_transition.next_head.frost.as_ref() != slot.frost.as_ref()
+                || slot_transition.next_head.quorum.as_ref() != slot.quorum.as_ref()
             {
                 return Err(EconomicContinuityError::BindingMismatch(
                     "effect_slot_resource_head",
@@ -1310,7 +1363,7 @@ impl EconomicStateBatchV1 {
             request_replays: &self.request_replays,
             operation_id: self.operation_id.as_deref(),
             issued_at: self.issued_at,
-            signer_key_id: &self.signer_key_id,
+            signer_key_id: self.signer_key_id,
             signer_key_epoch: self.signer_key_epoch,
         }
     }
@@ -1420,23 +1473,13 @@ fn validate_digest(field: &'static str, value: &str) -> Result<(), EconomicConti
     }
 }
 
-fn validate_fixed_hex(
+fn validate_signature_text(
     field: &'static str,
     value: &str,
-    expected_len: usize,
 ) -> Result<(), EconomicContinuityError> {
-    if value.len() == expected_len
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        Ok(())
-    } else {
-        Err(invalid(
-            field,
-            format!("must be {expected_len} lowercase hex characters"),
-        ))
-    }
+    Signature::from_text(value)
+        .map(|_| ())
+        .map_err(|_| invalid(field, "must be a sig1. signature"))
 }
 
 fn validate_positive(field: &'static str, value: u64) -> Result<(), EconomicContinuityError> {
@@ -1476,27 +1519,42 @@ fn domain_digest<T: Serialize>(domain: &str, value: &T) -> Result<String, Econom
     Ok(sha256_hex(&prefixed_canonical(domain, value)?))
 }
 
-fn sign_wrapped_hex<T: Serialize>(
-    keypair: &Keypair,
+fn sign_wrapped_text<T: Serialize>(
+    signer: &RoleSigner,
+    pinned: &PublicKey,
     schema_id: &str,
     value: &T,
-) -> Result<String, EconomicContinuityError> {
-    let canonical = CanonicalBytes::from_serializable(value)
-        .map_err(|error| EconomicContinuityError::Canonicalization(error.to_string()))?;
-    keypair
-        .sign_wrapped(schema_id, &canonical)
-        .map(|signature| signature.to_hex())
-        .map_err(|error| EconomicContinuityError::Canonicalization(error.to_string()))
+) -> Result<String, EconomicStateAnchorError> {
+    if signer.role() != AuthorityRole::EconomicAnchor {
+        return Err(EconomicStateAnchorError::PinMismatch("signer_role"));
+    }
+    if signer.public_key().as_ref().ok() != Some(pinned) {
+        return Err(EconomicStateAnchorError::PinMismatch("signer_key_id"));
+    }
+    // Recheck the actual signing outcome against the pin in case the
+    // backend rotated between key selection and signing.
+    sign_wrapped_for_identity(signer, pinned, schema_id, value)
+        .map(|(outcome, _)| outcome.signature.to_text())
+        .map_err(|_| EconomicStateAnchorError::InvalidSignature)
 }
 
-fn verify_wrapped_hex<T: Serialize>(
-    public_key: &PublicKey,
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static ANCHOR_SIGNATURE_CHECKS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+fn verify_wrapped_text<T: Serialize>(
+    pinned: &PublicKey,
     schema_id: &str,
     value: &T,
-    signature_hex: &str,
-) -> bool {
-    Signature::from_hex(signature_hex)
-        .is_ok_and(|signature| verify_wrapped(public_key, schema_id, value, &signature).is_ok())
+    signature_text: &str,
+) -> Result<(), EconomicStateAnchorError> {
+    let signature = Signature::from_text(signature_text)
+        .map_err(|_| EconomicStateAnchorError::InvalidSignature)?;
+    #[cfg(test)]
+    ANCHOR_SIGNATURE_CHECKS.with(|count| count.set(count.get() + 1));
+    verify_wrapped(pinned, schema_id, value, &signature)
+        .map_err(|_| EconomicStateAnchorError::InvalidSignature)
 }
 
 fn prefixed_canonical<T: Serialize>(

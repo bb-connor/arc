@@ -5,7 +5,7 @@ fn inbound_authority_session_preserves_the_signed_proof() {
     let agent = Keypair::generate();
     let (kernel, capability) = make_dpop_kernel_and_cap(&agent, "proof-srv", "read");
     let session_id = kernel
-        .open_session(agent.public_key().to_hex(), vec![capability.clone()])
+        .open_session(agent.public_key().id().to_hex(), vec![capability.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     let arguments = serde_json::json!({"document": "notes"});
@@ -25,7 +25,11 @@ fn inbound_authority_session_preserves_the_signed_proof() {
     let operation = SessionOperation::ToolCall(Box::new(operation));
     let first = kernel
         .evaluate_session_operation(
-            &make_operation_context(&session_id, "proof-first", &agent.public_key().to_hex()),
+            &make_operation_context(
+                &session_id,
+                "proof-first",
+                &agent.public_key().id().to_hex(),
+            ),
             &operation,
         )
         .unwrap();
@@ -39,7 +43,7 @@ fn inbound_authority_nested_equal_proofs_coalesce_and_conflicts_refuse() {
     for asynchronous in [false, true] {
         let agent = Keypair::generate();
         let (kernel, cap) = make_dpop_kernel_and_cap(&agent, "proof-srv", "read");
-        let subject = agent.public_key().to_hex();
+        let subject = agent.public_key().id().to_hex();
         let session = kernel
             .open_session(subject.clone(), vec![cap.clone()])
             .unwrap();

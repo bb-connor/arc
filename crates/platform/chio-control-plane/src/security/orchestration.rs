@@ -1,10 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
-use chio_core::SigningBackend;
 use chio_kernel::{ActiveResponseFindingAuthority, IndexedSecurityEvidenceStore};
 use chio_quarantine::{CorrelationPolicy, TemporalRule};
 use chio_security_kernel::Clock;
@@ -38,7 +37,7 @@ use super::scheduler_worker::{
     ResponseWorkerPort, ResponseWorkerTick, ResponseWorkerTickError, SecurityAlertDelivery,
     SqliteResponseWorkerPort,
 };
-use super::AttestedCorrelationWriter;
+use super::{AttestedCorrelationWriter, SecurityReceiptAuthority};
 
 const MAX_RETAINED_ACTIVE_DEFENSE_TEARDOWNS: usize = 64;
 const MAX_ACTIVE_DEFENSE_TEARDOWN_SERVICE_SPAWN_ATTEMPTS: usize = 3;
@@ -82,7 +81,7 @@ pub struct ProductionActiveDefenseHostConfig {
     pub(crate) durability: super::durability::SecurityDurability,
     pub(crate) security_state_authority: ProductionSecurityStateAuthority,
     pub(crate) indexed_evidence_store: Arc<dyn IndexedSecurityEvidenceStore>,
-    pub(crate) signer: Arc<dyn SigningBackend>,
+    pub(crate) signer: Arc<SecurityReceiptAuthority>,
     pub(crate) alert_outbox: Arc<SqliteSiemOutbox>,
     pub(crate) blast_radius: Arc<dyn BlastRadiusPort>,
     pub(crate) scheduler_health: Arc<dyn SchedulerHealthPort>,
@@ -102,7 +101,7 @@ impl ProductionActiveDefenseHostConfig {
         durability: super::durability::SecurityDurability,
         security_state_authority: ProductionSecurityStateAuthority,
         indexed_evidence_store: Arc<dyn IndexedSecurityEvidenceStore>,
-        signer: Arc<dyn SigningBackend>,
+        signer: Arc<SecurityReceiptAuthority>,
         alert_outbox: Arc<SqliteSiemOutbox>,
         blast_radius: Arc<dyn BlastRadiusPort>,
         scheduler_health: Arc<dyn SchedulerHealthPort>,
@@ -306,6 +305,21 @@ struct ProductionLifecycleLeaseCounts {
 }
 
 impl ProductionRuntimeLeaseControl {
+    fn lock_for_publication<'a>(
+        control: &'a Mutex<Self>,
+        signer: &SecurityReceiptAuthority,
+    ) -> Result<MutexGuard<'a, Self>, ResponseWorkerTickError> {
+        // Recheck the enrolled key after startup. The backend may block, so
+        // take the control lock and validate the phase only after it returns.
+        signer.check_ready().map_err(|_| PortError::unavailable())?;
+        let control = control.lock().map_err(|_| PortError::unavailable())?;
+        if !matches!(control.phase, ProductionRuntimeAdmissionPhase::Reconciled) {
+            return Err(ResponseWorkerTickError::RuntimeAdmissionClosed);
+        }
+        ensure_runtime_quiescent(&control)?;
+        Ok(control)
+    }
+
     fn lease_counts(&self) -> ProductionLifecycleLeaseCounts {
         ProductionLifecycleLeaseCounts {
             consumers: self.consumer_leases,
@@ -434,7 +448,7 @@ pub(super) struct ProductionDeclassificationReceiptLifecycle {
     security_state_authority: ProductionSecurityStateAuthority,
     security_store: Arc<SqliteSecurityStateStore>,
     indexed_evidence_store: Arc<dyn IndexedSecurityEvidenceStore>,
-    signer: Arc<dyn SigningBackend>,
+    signer: Arc<SecurityReceiptAuthority>,
     clock: Arc<dyn Clock>,
     receipt_sink: Arc<NativeSecurityReceiptSink>,
     outbox: ProductionDeclassificationReceiptOutbox,
@@ -445,7 +459,7 @@ impl ProductionDeclassificationReceiptLifecycle {
     pub(super) fn new(
         security_state_authority: ProductionSecurityStateAuthority,
         indexed_evidence_store: Arc<dyn IndexedSecurityEvidenceStore>,
-        signer: Arc<dyn SigningBackend>,
+        signer: Arc<SecurityReceiptAuthority>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, ResponseWorkerTickError> {
         security_state_authority.ensure_owned()?;
@@ -480,7 +494,7 @@ impl ProductionDeclassificationReceiptLifecycle {
         &self,
         security_state_authority: &ProductionSecurityStateAuthority,
         indexed_evidence_store: &Arc<dyn IndexedSecurityEvidenceStore>,
-        signer: &Arc<dyn SigningBackend>,
+        signer: &Arc<SecurityReceiptAuthority>,
         clock: &Arc<dyn Clock>,
     ) -> Result<(), ResponseWorkerTickError> {
         self.security_state_authority.ensure_owned()?;
@@ -546,15 +560,10 @@ impl ProductionDeclassificationReceiptLifecycle {
 
     pub(super) fn publish_runtime_admission(&self) -> Result<(), ResponseWorkerTickError> {
         self.security_state_authority.ensure_owned()?;
-        let mut control = self
-            .runtime_leases
-            .control
-            .lock()
-            .map_err(|_| PortError::unavailable())?;
-        if !matches!(control.phase, ProductionRuntimeAdmissionPhase::Reconciled) {
-            return Err(ResponseWorkerTickError::RuntimeAdmissionClosed);
-        }
-        ensure_runtime_quiescent(&control)?;
+        let mut control = ProductionRuntimeLeaseControl::lock_for_publication(
+            &self.runtime_leases.control,
+            &self.signer,
+        )?;
         self.runtime_leases.ensure_worker_bound()?;
         control.phase = ProductionRuntimeAdmissionPhase::Published;
         Ok(())
@@ -693,10 +702,6 @@ impl ProductionDeclassificationReceiptLifecycle {
     #[must_use]
     pub(super) fn outbox(&self) -> ProductionDeclassificationReceiptOutbox {
         self.outbox.clone()
-    }
-
-    pub(super) fn signer_public_key(&self) -> Result<chio_core::PublicKey, chio_core::Error> {
-        self.signer.public_key()
     }
 }
 
@@ -842,7 +847,7 @@ pub struct ProductionActiveDefenseOrchestrator {
 pub(super) struct ProductionActiveDefenseOrchestratorContext {
     security_state_authority: ProductionSecurityStateAuthority,
     indexed_evidence_store: Arc<dyn IndexedSecurityEvidenceStore>,
-    signer: Arc<dyn SigningBackend>,
+    signer: Arc<SecurityReceiptAuthority>,
     scheduler_health: Arc<dyn SchedulerHealthPort>,
     response_policy_planner: Arc<dyn AttestedFindingResponsePolicyPlanner>,
     response_coordinator: Arc<dyn AttestedFindingResponseCoordinator>,
@@ -945,9 +950,7 @@ impl ProductionActiveDefenseOrchestrator {
         let finding_authority: Arc<dyn ActiveResponseFindingAuthority> =
             Arc::new(NativeActiveResponseFindingAuthority::new(
                 Arc::clone(&indexed_evidence_store),
-                vec![lifecycle
-                    .signer_public_key()
-                    .map_err(|_| PortError::unavailable())?],
+                vec![lifecycle.signer.pinned().clone()],
             )?);
         let attestor = Arc::new(AttestedCorrelationWriter::new(
             Arc::clone(&receipt_sink),
@@ -1145,6 +1148,9 @@ impl ActiveDefenseServices for ProductionActiveDefenseOrchestrator {
 mod teardown;
 
 pub use teardown::ProductionActiveDefenseHost;
+
+#[cfg(test)]
+mod authority_tests;
 
 #[cfg(test)]
 mod runtime_lease_tests;

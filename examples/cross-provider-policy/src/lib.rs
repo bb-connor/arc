@@ -143,6 +143,8 @@ pub enum DemoError {
     KernelVerdictCount { path: PathBuf, count: usize },
     #[error("fixture {path:?} verdict record was missing {field}")]
     MissingVerdictField { path: PathBuf, field: &'static str },
+    #[error("fixture {path:?} verdict payload.redactions must be an array")]
+    InvalidRedactions { path: PathBuf },
     #[error("fixture {fixture_id} replay produced {actual} verdicts; expected one")]
     ReplayVerdictCount { fixture_id: String, actual: usize },
     #[error("fixture {fixture_id} tool {actual} did not match policy tool {expected}")]
@@ -419,18 +421,32 @@ fn read_receipt(path: &Path, policy: &DemoPolicy) -> Result<DemoReceipt, DemoErr
             scenario_id: policy.rules.fixture_contract.scenario_id.clone(),
             tool_name: invocation.tool_name,
             arguments: invocation.arguments,
-            verdict: VerdictView {
-                verdict,
-                reason: record.payload.get("reason").cloned(),
-                redactions: record
-                    .payload
-                    .get("redactions")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default(),
-            },
+            verdict: verdict_view(path, verdict, &record.payload)?,
             provenance: invocation.provenance,
         },
+    })
+}
+
+fn verdict_view(
+    path: &Path,
+    verdict: CapturedVerdictKind,
+    payload: &Value,
+) -> Result<VerdictView, DemoError> {
+    // Capture-only providers skip replay. An invalid list must not compare
+    // equal to a verdict that reports no redactions.
+    let redactions = match payload.get("redactions") {
+        None => Vec::new(),
+        Some(Value::Array(items)) => items.clone(),
+        Some(_) => {
+            return Err(DemoError::InvalidRedactions {
+                path: path.to_path_buf(),
+            })
+        }
+    };
+    Ok(VerdictView {
+        verdict,
+        reason: payload.get("reason").cloned(),
+        redactions,
     })
 }
 
@@ -496,7 +512,13 @@ fn body_without_provenance(body: &ReceiptBody) -> ReceiptBodyWithoutProvenance {
 
 #[cfg(test)]
 mod tests {
-    use super::{run_with_args, validate_policy, DemoError, DemoPolicy};
+    use super::{
+        assert_receipt_equivalence, enforce_policy, load_policy, run_with_args, validate_policy,
+        verdict_view, CapturedVerdictKind, DemoError, DemoPolicy, DemoReceipt, ReceiptBody,
+    };
+    use chio_provider_conformance::AssertionError;
+    use serde_json::json;
+    use std::path::Path;
 
     #[test]
     fn run_with_args_requires_dry_run() {
@@ -511,6 +533,90 @@ mod tests {
     #[test]
     fn run_with_args_validates_full_provider_policy_matrix() -> Result<(), DemoError> {
         run_with_args(["cross-provider-policy", "--dry-run"])
+    }
+
+    #[test]
+    fn mismatched_policy_verdict_is_refused() -> Result<(), DemoError> {
+        let policy = load_policy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("policy.yaml"))?;
+        let contract = &policy.rules.fixture_contract;
+        let path = Path::new("in-memory");
+        let receipt = DemoReceipt {
+            receipt_id: "first".into(),
+            body: ReceiptBody {
+                policy_id: policy.name.clone(),
+                scenario_id: contract.scenario_id.clone(),
+                tool_name: contract.required_tool.clone(),
+                arguments: contract.required_arguments.clone(),
+                verdict: verdict_view(path, CapturedVerdictKind::Allow, &json!({}))?,
+                provenance: serde_json::from_value(json!({
+                    "provider": "gemini",
+                    "request_id": "one",
+                    "api_version": "v1",
+                    "principal": {"kind": "gemini_project", "project_id": "example"},
+                    "received_at": 1
+                }))?,
+            },
+        };
+        enforce_policy(&policy, &receipt)?;
+        let mut other = receipt.clone();
+        other.receipt_id = "second".into();
+        other.body.provenance.request_id = "two".into();
+        other.body.verdict =
+            verdict_view(path, CapturedVerdictKind::Allow, &json!({"redactions": []}))?;
+        assert_receipt_equivalence(&[receipt.clone(), other.clone()])?;
+
+        other.body.verdict.verdict = CapturedVerdictKind::Deny;
+        assert!(matches!(
+            enforce_policy(&policy, &other),
+            Err(DemoError::VerdictMismatch {
+                expected: CapturedVerdictKind::Allow,
+                actual: CapturedVerdictKind::Deny,
+                fixture_id,
+            }) if fixture_id == "second"
+        ));
+        for verdict in [
+            other.body.verdict.clone(),
+            verdict_view(
+                path,
+                CapturedVerdictKind::Allow,
+                &json!({"reason": "different"}),
+            )?,
+            verdict_view(
+                path,
+                CapturedVerdictKind::Allow,
+                &json!({"redactions": [{"path": "location"}]}),
+            )?,
+        ] {
+            other.body.verdict = verdict;
+            assert!(matches!(
+                assert_receipt_equivalence(&[receipt.clone(), other.clone()]),
+                Err(DemoError::Assertion(
+                    AssertionError::CanonicalJsonMismatch { .. }
+                ))
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn redactions_must_be_an_array_when_present() -> Result<(), DemoError> {
+        let path = Path::new("in-memory");
+        let view = |items| {
+            verdict_view(
+                path,
+                CapturedVerdictKind::Allow,
+                &json!({"redactions": items}),
+            )
+        };
+        let items = json!([{"path": "b"}, {"path": "a"}, {"path": "a"}]);
+        assert_eq!(json!(view(items.clone())?.redactions), items);
+        for invalid in [json!(null), json!({}), json!(""), json!(0), json!(false)] {
+            assert!(matches!(
+                view(invalid),
+                Err(DemoError::InvalidRedactions { path: source }) if source == path
+            ));
+        }
+        Ok(())
     }
 
     #[test]

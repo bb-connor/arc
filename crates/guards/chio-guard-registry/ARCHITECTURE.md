@@ -89,9 +89,7 @@ and offline/dual-mode policy tests. `offline_and_dual_mode` checks tampered file
 unverified Rekor metadata, offline misses, and digest disagreement.
 `cosign_verify_paths` tests shared-verifier error mappings and admission behavior.
 
-Run `cargo test -p chio-guard-registry --features pq --test cosign_under_crypto_floor`
-for the crypto-floor regression matrix. This feature does not make cosign payloads
-hybrid signed. The ignored `zot_integration` test requires Docker and pulls the
+The ignored `zot_integration` test requires Docker and pulls the
 Zot image; invoke it explicitly when those external prerequisites are available.
 Local fixture tests and injected verifier tests establish their exercised
 boundaries. Operators remain responsible for trusted identities and activation.

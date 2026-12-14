@@ -1,26 +1,17 @@
 #![forbid(unsafe_code)]
 //! Alloy bindings and packaged artifacts for the official Chio web3 contract family.
 //!
-//! This crate is the Rust-side integration target for the Solidity package in
-//! `contracts/`. It exposes:
-//!
-//! - `alloy::sol!` bindings derived from the compiled interface artifacts
-//! - bundled ABI JSON emitted from the local contract compiler
-//! - bundled deployment and qualification artifacts for the local devnet harness
+//! Alloy derives the four public interfaces from bundled JSON at compile time.
+//! The deployment and qualification files are historical local devnet fixtures.
 
 #![cfg(feature = "web3")]
 
 pub mod interfaces;
 
-pub use interfaces::{
-    ChioMerkleProof, IChioBondVault, IChioEscrow, IChioIdentityRegistry, IChioPriceResolver,
-    IChioRootRegistry,
-};
+pub use interfaces::{IChioAnchorRegistry, IChioBondVault, IChioEscrow, IChioPriceResolver};
 
-pub const CHIO_ROOT_REGISTRY_INTERFACE_ARTIFACT: &str =
-    include_str!("../artifacts/interfaces/IChioRootRegistry.json");
-pub const CHIO_IDENTITY_REGISTRY_INTERFACE_ARTIFACT: &str =
-    include_str!("../artifacts/interfaces/IChioIdentityRegistry.json");
+pub const CHIO_ANCHOR_REGISTRY_INTERFACE_ARTIFACT: &str =
+    include_str!("../artifacts/interfaces/IChioAnchorRegistry.json");
 pub const CHIO_ESCROW_INTERFACE_ARTIFACT: &str =
     include_str!("../artifacts/interfaces/IChioEscrow.json");
 pub const CHIO_BOND_VAULT_INTERFACE_ARTIFACT: &str =
@@ -28,9 +19,8 @@ pub const CHIO_BOND_VAULT_INTERFACE_ARTIFACT: &str =
 pub const CHIO_PRICE_RESOLVER_INTERFACE_ARTIFACT: &str =
     include_str!("../artifacts/interfaces/IChioPriceResolver.json");
 
-pub const CHIO_ROOT_REGISTRY_ARTIFACT: &str = include_str!("../artifacts/ChioRootRegistry.json");
-pub const CHIO_IDENTITY_REGISTRY_ARTIFACT: &str =
-    include_str!("../artifacts/ChioIdentityRegistry.json");
+pub const CHIO_ANCHOR_REGISTRY_ARTIFACT: &str =
+    include_str!("../artifacts/ChioAnchorRegistry.json");
 pub const CHIO_ESCROW_ARTIFACT: &str = include_str!("../artifacts/ChioEscrow.json");
 pub const CHIO_BOND_VAULT_ARTIFACT: &str = include_str!("../artifacts/ChioBondVault.json");
 pub const CHIO_PRICE_RESOLVER_ARTIFACT: &str = include_str!("../artifacts/ChioPriceResolver.json");
@@ -45,16 +35,17 @@ pub const CHIO_LOCAL_DEVNET_QUALIFICATION_REPORT: &str =
 
 #[cfg(test)]
 mod tests {
-    use alloy::primitives::keccak256;
+    use std::collections::BTreeSet;
+
+    use alloy::primitives::{keccak256, Address};
     use serde_json::Value;
 
     use super::{
+        CHIO_ANCHOR_REGISTRY_ARTIFACT, CHIO_ANCHOR_REGISTRY_INTERFACE_ARTIFACT,
         CHIO_BOND_VAULT_ARTIFACT, CHIO_BOND_VAULT_INTERFACE_ARTIFACT, CHIO_ESCROW_ARTIFACT,
-        CHIO_ESCROW_INTERFACE_ARTIFACT, CHIO_IDENTITY_REGISTRY_ARTIFACT,
-        CHIO_IDENTITY_REGISTRY_INTERFACE_ARTIFACT, CHIO_LOCAL_DEVNET_DEPLOYMENT,
+        CHIO_ESCROW_INTERFACE_ARTIFACT, CHIO_LOCAL_DEVNET_DEPLOYMENT,
         CHIO_LOCAL_DEVNET_QUALIFICATION_REPORT, CHIO_PRICE_RESOLVER_ARTIFACT,
-        CHIO_PRICE_RESOLVER_INTERFACE_ARTIFACT, CHIO_ROOT_REGISTRY_ARTIFACT,
-        CHIO_ROOT_REGISTRY_INTERFACE_ARTIFACT,
+        CHIO_PRICE_RESOLVER_INTERFACE_ARTIFACT,
     };
 
     fn parse_contract_artifact(name: &str, body: &str) -> Value {
@@ -154,8 +145,7 @@ mod tests {
 
     #[test]
     fn bundled_contract_artifacts_parse() {
-        assert_contract_artifact("ChioRootRegistry", CHIO_ROOT_REGISTRY_ARTIFACT);
-        assert_contract_artifact("ChioIdentityRegistry", CHIO_IDENTITY_REGISTRY_ARTIFACT);
+        assert_contract_artifact("ChioAnchorRegistry", CHIO_ANCHOR_REGISTRY_ARTIFACT);
         assert_contract_artifact("ChioEscrow", CHIO_ESCROW_ARTIFACT);
         assert_contract_artifact("ChioBondVault", CHIO_BOND_VAULT_ARTIFACT);
         assert_contract_artifact("ChioPriceResolver", CHIO_PRICE_RESOLVER_ARTIFACT);
@@ -172,14 +162,104 @@ mod tests {
 
     #[test]
     fn bundled_interface_artifacts_parse() {
-        assert_interface_artifact("IChioRootRegistry", CHIO_ROOT_REGISTRY_INTERFACE_ARTIFACT);
         assert_interface_artifact(
-            "IChioIdentityRegistry",
-            CHIO_IDENTITY_REGISTRY_INTERFACE_ARTIFACT,
+            "IChioAnchorRegistry",
+            CHIO_ANCHOR_REGISTRY_INTERFACE_ARTIFACT,
         );
         assert_interface_artifact("IChioEscrow", CHIO_ESCROW_INTERFACE_ARTIFACT);
         assert_interface_artifact("IChioBondVault", CHIO_BOND_VAULT_INTERFACE_ARTIFACT);
         assert_interface_artifact("IChioPriceResolver", CHIO_PRICE_RESOLVER_INTERFACE_ARTIFACT);
+    }
+
+    fn assert_devnet_contracts(deployment: &Value, qualification: &Value) {
+        let contracts = [
+            (
+                "anchor_registry",
+                "ChioAnchorRegistry",
+                CHIO_ANCHOR_REGISTRY_ARTIFACT,
+            ),
+            ("escrow", "ChioEscrow", CHIO_ESCROW_ARTIFACT),
+            ("bond_vault", "ChioBondVault", CHIO_BOND_VAULT_ARTIFACT),
+            (
+                "price_resolver",
+                "ChioPriceResolver",
+                CHIO_PRICE_RESOLVER_ARTIFACT,
+            ),
+        ];
+        let addresses = deployment["contracts"]
+            .as_object()
+            .unwrap_or_else(|| panic!("missing devnet contract addresses"));
+        let hashes = &qualification["deployed_runtime_codehashes"];
+        assert_eq!(addresses.len(), contracts.len());
+        assert_eq!(
+            hashes.as_object().map(|map| map.len()),
+            Some(contracts.len())
+        );
+        assert_eq!(&deployment["deployed_runtime_codehashes"], hashes);
+
+        let mut unique = BTreeSet::new();
+        for (kind, name, artifact) in contracts {
+            let address = addresses
+                .get(kind)
+                .and_then(Value::as_str)
+                .and_then(|text| Address::parse_checksummed(text, None).ok())
+                .unwrap_or_else(|| panic!("missing or invalid {kind} address"));
+            assert_ne!(address, Address::ZERO);
+            assert!(unique.insert(address), "duplicate address for {kind}");
+
+            let parsed = parse_contract_artifact(name, artifact);
+            let expected = parsed["deployedRuntimeCodehash"]
+                .as_str()
+                .filter(|hash| !hash.is_empty())
+                .unwrap_or_else(|| panic!("missing {name} runtime hash"));
+            for field in [
+                "immutable_normalized_runtime_codehash",
+                "package_runtime_codehash",
+            ] {
+                assert_eq!(
+                    hashes[kind][field].as_str(),
+                    Some(expected),
+                    "{kind} {field}"
+                );
+            }
+        }
+    }
+
+    fn assert_devnet_gas(qualification: &Value) {
+        let fields = [
+            "anchor_first",
+            "anchor_repeat",
+            "register_feed",
+            "price_read",
+            "create_escrow",
+            "escrow_release",
+            "escrow_claim",
+            "escrow_refund",
+            "lock_bond",
+            "bond_settle_2",
+            "bond_claim",
+            "bond_withdraw",
+        ];
+        let estimates = qualification["gas_estimates"]
+            .as_object()
+            .unwrap_or_else(|| panic!("missing gas estimates"));
+        assert_eq!(estimates.len(), fields.len());
+        for field in fields {
+            let estimate = estimates
+                .get(field)
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("missing gas estimate for {field}"));
+            assert!(
+                estimate
+                    .parse::<u64>()
+                    .is_ok_and(|gas| gas > 0 && gas.to_string() == estimate),
+                "invalid gas estimate for {field}"
+            );
+        }
+        let lmots = &qualification["lmots"];
+        assert_eq!(lmots["typecode"], 3);
+        assert_eq!(lmots["signature_bytes"], 2180);
+        assert!(lmots["verify_gas"].as_u64().is_some_and(|gas| gas > 0));
     }
 
     #[test]
@@ -191,12 +271,28 @@ mod tests {
             "chio.web3-deployment.local-devnet.v1"
         );
 
+        for removed in [
+            "operator_address",
+            "operator_epoch",
+            "delegate_address",
+            "settlement_key",
+        ] {
+            assert!(deployment.get(removed).is_none(), "unexpected {removed}");
+        }
+
         let qualification: Value = serde_json::from_str(CHIO_LOCAL_DEVNET_QUALIFICATION_REPORT)
             .unwrap_or_else(|error| panic!("parse local devnet qualification report: {error}"));
         assert_eq!(
             qualification["report_id"],
             "chio.web3-contract-qualification.local-devnet.v1"
         );
-        assert!(qualification["checks"].is_array());
+        assert_eq!(qualification["status"], "pass");
+        let checks = qualification["checks"]
+            .as_array()
+            .unwrap_or_else(|| panic!("missing qualification checks"));
+        assert!(!checks.is_empty());
+        assert!(checks.iter().all(|check| check["outcome"] == "pass"));
+        assert_devnet_contracts(&deployment, &qualification);
+        assert_devnet_gas(&qualification);
     }
 }

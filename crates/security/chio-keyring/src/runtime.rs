@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use chio_core_types::{Hash, SigningBackend};
+use chio_core_types::{AuthorityRole, Hash, RoleSigner, Signer};
 
 use crate::{
     CheckpointStage, EventId, IndependentKeyLogServices, KeyEnterpriseReceiptStage, KeyLogPin,
@@ -49,7 +49,7 @@ pub struct WitnessedRotationOutcome {
 pub struct WitnessedRotationRuntime {
     store: Arc<SqliteKeyLogStore>,
     router: Arc<KeyringSigningRouter>,
-    operator: Arc<dyn SigningBackend>,
+    operator: Arc<RoleSigner>,
     mode: WitnessedRotationMode,
 }
 
@@ -65,7 +65,7 @@ impl WitnessedRotationRuntime {
     pub fn new(
         store: Arc<SqliteKeyLogStore>,
         router: Arc<KeyringSigningRouter>,
-        operator: Arc<dyn SigningBackend>,
+        operator: Arc<RoleSigner>,
     ) -> Result<Self> {
         Self::new_inner(store, router, operator, WitnessedRotationMode::Standard)
     }
@@ -73,7 +73,7 @@ impl WitnessedRotationRuntime {
     pub fn new_enterprise(
         store: Arc<SqliteKeyLogStore>,
         router: Arc<KeyringSigningRouter>,
-        operator: Arc<dyn SigningBackend>,
+        operator: Arc<RoleSigner>,
         enterprise_receipt_sink: Arc<dyn KeyEnterpriseReceiptSink>,
         activation_guard: Arc<dyn KeyLogActivationGuard>,
     ) -> Result<Self> {
@@ -91,7 +91,7 @@ impl WitnessedRotationRuntime {
     fn new_inner(
         store: Arc<SqliteKeyLogStore>,
         router: Arc<KeyringSigningRouter>,
-        operator: Arc<dyn SigningBackend>,
+        operator: Arc<RoleSigner>,
         mode: WitnessedRotationMode,
     ) -> Result<Self> {
         match (&mode, router.requires_enterprise_activation_guard()) {
@@ -112,6 +112,7 @@ impl WitnessedRotationRuntime {
                 "rotation runtime router and operator log use different stores",
             ));
         }
+        crate::signing::require_role(&operator, AuthorityRole::KeyLogOperator)?;
         let policy = store.policy_clone();
         if operator.public_key()? != *policy.operator_public_key() {
             return Err(KeyringError::StateInvariant(
@@ -129,7 +130,7 @@ impl WitnessedRotationRuntime {
     pub fn begin_rotation(
         &self,
         event: &SignedKeyLogEvent,
-        pending_backend: Box<dyn SigningBackend>,
+        pending_backend: Arc<dyn Signer>,
     ) -> Result<PendingWitnessedRotation> {
         let checkpoint = self.store.append_event(event, self.operator.as_ref())?;
         self.persist_enterprise_receipt(&event.body.event_id, KeyEnterpriseReceiptStage::Pending)?;
@@ -149,7 +150,7 @@ impl WitnessedRotationRuntime {
     /// pending tail after a clean or crashed runtime restart.
     pub fn resume_pending_rotation(
         &self,
-        pending_backend: Box<dyn SigningBackend>,
+        pending_backend: Arc<dyn Signer>,
     ) -> Result<PendingWitnessedRotation> {
         if !matches!(
             self.store.head_stage()?,

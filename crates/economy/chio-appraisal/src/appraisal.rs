@@ -277,9 +277,6 @@ impl RuntimeAttestationImportReasonCode {
             Self::NoLocalPolicy => {
                 "No explicit local import policy was provided, so Chio rejects the foreign result fail closed."
             }
-            Self::InvalidSignature => {
-                "The signed appraisal result failed signature verification."
-            }
             Self::UnsupportedAppraisalSchema => {
                 "The imported result or nested appraisal artifact is outside Chio's supported portable appraisal boundary."
             }
@@ -328,7 +325,7 @@ impl RuntimeAttestationImportedAppraisalPolicy {
     #[must_use]
     pub fn is_explicit(&self) -> bool {
         !self.trusted_issuers.is_empty()
-            || !self.trusted_signer_keys.is_empty()
+            || !self.trusted_signer_ids.is_empty()
             || !self.allowed_verifier_families.is_empty()
             || self.max_result_age_seconds.is_some()
             || self.max_evidence_age_seconds.is_some()
@@ -572,25 +569,70 @@ pub(crate) fn normalized_claim_value_string(
     }
 }
 
-#[must_use]
+/// Resolve the exporter independently of the supplied policy. Authentication
+/// errors return no report, so an unverified result cannot reach policy checks.
 pub fn evaluate_imported_runtime_attestation_appraisal(
     request: &RuntimeAttestationAppraisalImportRequest,
     now: u64,
-) -> RuntimeAttestationAppraisalImportReport {
-    let result = request.signed_result.body.clone();
-    let signer_key_hex = request.signed_result.signer_key.to_hex();
+    keys: &dyn crate::crypto::RoleKeyResolver,
+) -> Result<RuntimeAttestationAppraisalImportReport, RuntimeAttestationVerificationError> {
+    let verified = request
+        .signed_result
+        .clone()
+        .verify(keys)
+        .map_err(RuntimeAttestationVerificationError::from_export)?;
+    let signer_id = *verified.signer();
+    let result = verified.into_body();
     let mut reason_codes = Vec::new();
-
     if !request.local_policy.is_explicit() {
         reason_codes.push(RuntimeAttestationImportReasonCode::NoLocalPolicy);
     }
-    if !request
-        .signed_result
-        .verify_signature(&request.signed_result.signer_key)
-        .unwrap_or(false)
-    {
-        reason_codes.push(RuntimeAttestationImportReasonCode::InvalidSignature);
+    if !request.local_policy.trusted_signer_ids.contains(&signer_id) {
+        reason_codes.push(RuntimeAttestationImportReasonCode::UntrustedSigner);
+    } else {
+        evaluate_result_policy(&result, &request.local_policy, now, &mut reason_codes);
     }
+
+    let (disposition, effective_tier) = if reason_codes.is_empty() {
+        let imported_tier = result
+            .appraisal
+            .policy
+            .effective_tier
+            .min(result.exporter_policy_outcome.effective_tier);
+        match request.local_policy.maximum_effective_tier {
+            Some(limit) if imported_tier > limit => {
+                reason_codes.push(RuntimeAttestationImportReasonCode::TierAttenuated);
+                (RuntimeAttestationImportDisposition::Attenuate, limit)
+            }
+            _ => (RuntimeAttestationImportDisposition::Allow, imported_tier),
+        }
+    } else {
+        (
+            RuntimeAttestationImportDisposition::Reject,
+            RuntimeAssuranceTier::None,
+        )
+    };
+
+    Ok(RuntimeAttestationAppraisalImportReport {
+        schema: RUNTIME_ATTESTATION_APPRAISAL_IMPORT_REPORT_SCHEMA.to_string(),
+        evaluated_at: now,
+        signer_id,
+        result,
+        local_policy_outcome: RuntimeAttestationAppraisalImportOutcome {
+            disposition,
+            effective_tier,
+            reasons: import_reasons_from_codes(&reason_codes),
+            reason_codes,
+        },
+    })
+}
+
+fn evaluate_result_policy(
+    result: &RuntimeAttestationAppraisalResult,
+    policy: &RuntimeAttestationImportedAppraisalPolicy,
+    now: u64,
+    reason_codes: &mut Vec<RuntimeAttestationImportReasonCode>,
+) {
     if result.schema != RUNTIME_ATTESTATION_APPRAISAL_RESULT_SCHEMA
         || result.appraisal.schema != RUNTIME_ATTESTATION_APPRAISAL_ARTIFACT_SCHEMA
     {
@@ -600,13 +642,13 @@ pub fn evaluate_imported_runtime_attestation_appraisal(
         Some(expected_family) if expected_family == result.appraisal.verifier.verifier_family => {}
         _ => reason_codes.push(RuntimeAttestationImportReasonCode::UnsupportedAppraisalSchema),
     }
-    if let Some(max_result_age_seconds) = request.local_policy.max_result_age_seconds {
+    if let Some(max_result_age_seconds) = policy.max_result_age_seconds {
         let age = now.saturating_sub(result.exported_at);
         if age > max_result_age_seconds {
             reason_codes.push(RuntimeAttestationImportReasonCode::ResultStale);
         }
     }
-    if let Some(max_evidence_age_seconds) = request.local_policy.max_evidence_age_seconds {
+    if let Some(max_evidence_age_seconds) = policy.max_evidence_age_seconds {
         let age = now.saturating_sub(result.appraisal.evidence.issued_at);
         if age > max_evidence_age_seconds {
             reason_codes.push(RuntimeAttestationImportReasonCode::EvidenceStale);
@@ -617,33 +659,23 @@ pub fn evaluate_imported_runtime_attestation_appraisal(
     {
         reason_codes.push(RuntimeAttestationImportReasonCode::ExporterPolicyRejected);
     }
-    if !request.local_policy.trusted_issuers.is_empty()
-        && !request
-            .local_policy
+    if !policy.trusted_issuers.is_empty()
+        && !policy
             .trusted_issuers
             .iter()
             .any(|trusted| trusted == &result.issuer)
     {
         reason_codes.push(RuntimeAttestationImportReasonCode::UntrustedIssuer);
     }
-    if !request
-        .local_policy
-        .trusted_signer_keys
-        .iter()
-        .any(|trusted| trusted == &signer_key_hex)
-    {
-        reason_codes.push(RuntimeAttestationImportReasonCode::UntrustedSigner);
-    }
-    if !request.local_policy.allowed_verifier_families.is_empty()
-        && !request
-            .local_policy
+    if !policy.allowed_verifier_families.is_empty()
+        && !policy
             .allowed_verifier_families
             .contains(&result.appraisal.verifier.verifier_family)
     {
         reason_codes.push(RuntimeAttestationImportReasonCode::UnsupportedVerifierFamily);
     }
 
-    for (required_code, expected_value) in &request.local_policy.required_claims {
+    for (required_code, expected_value) in &policy.required_claims {
         let actual = result
             .appraisal
             .claims
@@ -660,38 +692,6 @@ pub fn evaluate_imported_runtime_attestation_appraisal(
             }
             None => reason_codes.push(RuntimeAttestationImportReasonCode::MissingRequiredClaim),
         }
-    }
-
-    let imported_tier = result
-        .appraisal
-        .policy
-        .effective_tier
-        .min(result.exporter_policy_outcome.effective_tier);
-    let mut disposition = RuntimeAttestationImportDisposition::Allow;
-    let mut effective_tier = imported_tier;
-
-    if !reason_codes.is_empty() {
-        disposition = RuntimeAttestationImportDisposition::Reject;
-        effective_tier = RuntimeAssuranceTier::None;
-    } else if let Some(maximum_effective_tier) = request.local_policy.maximum_effective_tier {
-        if imported_tier > maximum_effective_tier {
-            disposition = RuntimeAttestationImportDisposition::Attenuate;
-            effective_tier = maximum_effective_tier;
-            reason_codes.push(RuntimeAttestationImportReasonCode::TierAttenuated);
-        }
-    }
-
-    RuntimeAttestationAppraisalImportReport {
-        schema: RUNTIME_ATTESTATION_APPRAISAL_IMPORT_REPORT_SCHEMA.to_string(),
-        evaluated_at: now,
-        signer_key_hex,
-        result,
-        local_policy_outcome: RuntimeAttestationAppraisalImportOutcome {
-            disposition,
-            effective_tier,
-            reasons: import_reasons_from_codes(&reason_codes),
-            reason_codes,
-        },
     }
 }
 

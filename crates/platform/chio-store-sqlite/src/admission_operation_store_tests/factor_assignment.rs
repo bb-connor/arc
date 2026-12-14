@@ -4,7 +4,6 @@ use chio_core::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGra
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core::crypto::Ed25519Backend;
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
-use chio_core::receipt::crypto_floor::ReceiptCryptoFloor;
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::economics::{
     EconomicAmountBoundsReceiptMetadata, EconomicAuthorizationMode,
@@ -48,9 +47,8 @@ use chio_credit::{
     CreditFacilityLifecycleState, CreditFacilityPrerequisites, CreditFacilityReport,
     CreditFacilitySupportBoundary, CreditFacilityTerms, CreditScorecardBand,
     CreditScorecardConfidence, CreditScorecardSummary, ExposureLedgerQuery, LocalCreditAccount,
-    ReceivableIouCryptoFloor, ReceivableIouIssuerTrust, ReceivableIouMintContext,
-    ReceivableIouReceiptTrust, SignedCreditFacility, CREDIT_FACILITY_ARTIFACT_SCHEMA,
-    CREDIT_FACILITY_REPORT_SCHEMA,
+    ReceivableIouIssuerTrust, ReceivableIouMintContext, ReceivableIouReceiptTrust,
+    SignedCreditFacility, CREDIT_FACILITY_ARTIFACT_SCHEMA, CREDIT_FACILITY_REPORT_SCHEMA,
 };
 use chio_kernel::admission_operation::{
     AdmissionCompensationStatus, AdmissionCompletedProjection, AdmissionDispatchState,
@@ -194,7 +192,7 @@ fn claim_receipt_trust(alternate: bool) -> ReceivableIouReceiptTrust {
     if alternate {
         keys.push(Keypair::from_seed(&[113; 32]).public_key());
     }
-    ReceivableIouReceiptTrust::new(keys, ReceiptCryptoFloor::AllowClassical)
+    ReceivableIouReceiptTrust::new(keys)
 }
 
 fn claim_credit_facility_bind_trust(
@@ -230,7 +228,6 @@ fn claim_trust(alternate: bool) -> Result<ReceivableClaimTrustV1, FactorError> {
             CLAIM_IOU_ISSUER_ID.to_owned(),
             CLAIM_IOU_ISSUER_EPOCH,
             Keypair::from_seed(&[CLAIM_IOU_ISSUER_SEED; 32]).public_key(),
-            ReceivableIouCryptoFloor::AllowClassical,
         )
         .map_err(|error| FactorError::Canonicalization(error.to_string()))?],
         [

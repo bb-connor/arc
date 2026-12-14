@@ -10,9 +10,14 @@ pub fn compose_clearing_dispatch_transition(
     reservations: &[AnchoredClearingObligationV1],
     signed_intent: &SignedClearingSettlementIntentV1,
     effect_slot: EconomicEffectSlotV1,
-    trusted_clock_high_water: u64,
+    trust: &ClearingAuthorityTrustV1,
 ) -> Result<ClearingLifecycleProjectionV1, ClearingError> {
-    let authority_digest = signed_intent.digest()?;
+    trust.validate()?;
+    trust.require_scope(&current_round_head.resource_key.scope_id)?;
+    let trusted_clock_high_water = trust.trusted_time_unix_ms;
+    let authority_digest = verified_subject(signed_intent, &trust.clearing_authority_key)?
+        .body_ref()
+        .to_hex();
     verify_dispatch_slot_binding(
         current_round_head,
         signed_intent,
@@ -119,7 +124,7 @@ pub(super) fn verify_dispatch_slot_binding(
         || effect_slot.admission_handoff.state != EconomicAdmissionHandoffStateV1::DispatchCommitted
         || effect_slot.state != EconomicEffectStateV1::Ready
         || effect_slot.terminal.is_some()
-        || effect_slot.frost.is_some()
+        || effect_slot.quorum.is_some()
     {
         return Err(ClearingError::AuthorityVerification);
     }
@@ -146,7 +151,7 @@ fn ready_effect_slot_head(
         state,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water,
         predecessor_digest: None,
@@ -219,7 +224,7 @@ pub(super) fn verify_dispatch_projection(
         || slot.admission_handoff.state != EconomicAdmissionHandoffStateV1::DispatchCommitted
         || slot.state != EconomicEffectStateV1::Ready
         || slot.terminal.is_some()
-        || slot.frost.is_some()
+        || slot.quorum.is_some()
         || round_transition.prepared_effect.as_ref() != Some(&expected_prepared)
         || round_transition.next_head.operation_id.as_deref() != Some(operation_id)
         || round_transition.next_head.effect_idempotency_key.as_deref()

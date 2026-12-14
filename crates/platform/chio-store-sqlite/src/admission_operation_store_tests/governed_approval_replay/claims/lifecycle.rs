@@ -37,9 +37,13 @@ fn expired_or_released_claim_cannot_cross_dispatch_commit() -> AnchoredTestResul
     for released in [false, true] {
         let fixture = fixture();
         let binding = install(&fixture)?;
-        let (operation, lease, mut credential) = setup(&fixture, "dispatch-guard")?;
         let expires = now_ms() / 1000 + 60;
-        credential.expires_at_unix_secs = expires;
+        let (operation, lease, credential) = setup_with_expiry(
+            &fixture,
+            "dispatch-guard",
+            GovernedApprovalClaimPhase::Dispatch,
+            expires,
+        )?;
         let intent = candidate(&operation, &binding, "dispatch", credential)?;
         let (operation, reference) =
             fixture
@@ -85,9 +89,13 @@ fn committed_approval_survives_expiry_and_restart_without_release_authority() ->
 {
     let fixture = fixture();
     let binding = install(&fixture)?;
-    let (operation, lease, mut credential) = setup(&fixture, "committed-approval")?;
     let expires = now_ms() / 1000 + 60;
-    credential.expires_at_unix_secs = expires;
+    let (operation, lease, credential) = setup_with_expiry(
+        &fixture,
+        "committed-approval",
+        GovernedApprovalClaimPhase::Dispatch,
+        expires,
+    )?;
     let intent = candidate(&operation, &binding, "dispatch", credential)?;
     let (operation, reference) =
         fixture
@@ -161,9 +169,13 @@ fn committed_approval_survives_expiry_and_restart_without_release_authority() ->
 fn live_capacity_refuses_until_expiry_reclaims_it() -> AnchoredTestResult {
     let fixture = fixture();
     let binding = install_with_capacity(&fixture, 1)?;
-    let (first, first_lease, mut first_credential) = setup(&fixture, "capacity-first")?;
     let expires = now_ms() / 1000 + 60;
-    first_credential.expires_at_unix_secs = expires;
+    let (first, first_lease, first_credential) = setup_with_expiry(
+        &fixture,
+        "capacity-first",
+        GovernedApprovalClaimPhase::Dispatch,
+        expires,
+    )?;
     let held = candidate(&first, &binding, "held", first_credential)?;
     fixture
         .store

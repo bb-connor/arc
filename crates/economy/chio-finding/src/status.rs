@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_revocation_oracle::{
     finding_status_empty_leaf_hash, finding_status_key_hash, verify_finding_status_inclusion,
     verify_finding_status_non_inclusion, FindingStatusSparseLeaf, FindingStatusSparseProof,
@@ -20,7 +20,7 @@ use chio_revocation_oracle::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::{require_ed25519, signed_envelope_sha256, verify_pinned_envelope};
+use crate::envelope::verify_pinned_envelope;
 use crate::profile::FindingAuthorityKeyPolicy;
 use crate::validate::{
     require_bounded_id, require_hex64, require_i_json_u64, require_nonzero, require_window,
@@ -85,7 +85,7 @@ pub struct FindingStatusEpoch {
     pub key_domain_nonce: u64,
     pub map_epoch: u64,
     pub operator_id: String,
-    pub operator_key: PublicKey,
+    pub operator_key: KeyId,
     pub operator_key_epoch: u64,
     pub root_hash: String,
     pub tree_depth: u16,
@@ -139,7 +139,7 @@ pub struct FindingStatusNonInclusionProofInput {
     pub map_epoch: u64,
     pub finding_id: String,
     pub status_epoch_id: String,
-    pub status_epoch_sha256: String,
+    pub status_epoch_ref: SignedBodyRef,
     pub signed_status_epoch_b64: String,
     pub root_hash: String,
     pub siblings: Vec<String>,
@@ -156,7 +156,7 @@ pub struct FindingStatusInclusionProofInput {
     pub map_epoch: u64,
     pub finding_id: String,
     pub status_epoch_id: String,
-    pub status_epoch_sha256: String,
+    pub status_epoch_ref: SignedBodyRef,
     pub signed_status_epoch_b64: String,
     pub root_hash: String,
     pub siblings: Vec<String>,
@@ -180,7 +180,7 @@ struct ProofCommon<'a> {
     map_epoch: u64,
     finding_id: &'a str,
     status_epoch_id: &'a str,
-    status_epoch_sha256: &'a str,
+    status_epoch_ref: SignedBodyRef,
     signed_status_epoch_b64: &'a str,
     root_hash: &'a str,
     siblings: &'a [String],
@@ -207,7 +207,6 @@ impl FindingStatusEpoch {
         require_i_json_u64(self.map_epoch, "map_epoch")?;
         require_nonzero(self.map_epoch, "map_epoch")?;
         require_status_identifier(&self.operator_id, "operator_id")?;
-        require_ed25519(&self.operator_key, "operator_key")?;
         require_i_json_u64(self.operator_key_epoch, "operator_key_epoch")?;
         require_nonzero(self.operator_key_epoch, "operator_key_epoch")?;
         require_hex64(&self.root_hash, "root_hash")?;
@@ -306,7 +305,7 @@ impl FindingStatusProofInput {
                 map_epoch: proof.map_epoch,
                 finding_id: &proof.finding_id,
                 status_epoch_id: &proof.status_epoch_id,
-                status_epoch_sha256: &proof.status_epoch_sha256,
+                status_epoch_ref: proof.status_epoch_ref,
                 signed_status_epoch_b64: &proof.signed_status_epoch_b64,
                 root_hash: &proof.root_hash,
                 siblings: &proof.siblings,
@@ -319,7 +318,7 @@ impl FindingStatusProofInput {
                 map_epoch: proof.map_epoch,
                 finding_id: &proof.finding_id,
                 status_epoch_id: &proof.status_epoch_id,
-                status_epoch_sha256: &proof.status_epoch_sha256,
+                status_epoch_ref: proof.status_epoch_ref,
                 signed_status_epoch_b64: &proof.signed_status_epoch_b64,
                 root_hash: &proof.root_hash,
                 siblings: &proof.siblings,
@@ -341,13 +340,6 @@ pub fn compute_status_epoch_id(epoch: &FindingStatusEpoch) -> Result<String, Fin
     Ok(chio_core_types::crypto::sha256_hex(&preimage))
 }
 
-/// Digest of the exact signed status epoch envelope.
-pub fn status_epoch_envelope_sha256(
-    signed: &SignedFindingStatusEpoch,
-) -> Result<String, FindingError> {
-    signed_envelope_sha256(signed)
-}
-
 /// Build a portable non-inclusion carrier from one signed epoch and sparse
 /// path. Construction rechecks the path against the signed root so a server
 /// cannot accidentally publish a self-inconsistent response.
@@ -362,7 +354,7 @@ pub fn build_status_non_inclusion_proof_input(
     let root = decode_hex_32(&signed.body.root_hash, "status_epoch.root_hash")?;
     verify_finding_status_non_inclusion(&root, finding_id, sparse)
         .map_err(|_| FindingError::InvalidField("status_proof.path"))?;
-    let (status_epoch_sha256, signed_status_epoch_b64, siblings) =
+    let (status_epoch_ref, signed_status_epoch_b64, siblings) =
         portable_proof_members(signed, sparse)?;
     let proof = FindingStatusProofInput::NonInclusion(FindingStatusNonInclusionProofInput {
         schema: FINDING_STATUS_PROOF_INPUT_SCHEMA_V1.to_string(),
@@ -371,7 +363,7 @@ pub fn build_status_non_inclusion_proof_input(
         map_epoch: signed.body.map_epoch,
         finding_id: finding_id.to_string(),
         status_epoch_id: signed.body.status_epoch_id.clone(),
-        status_epoch_sha256,
+        status_epoch_ref,
         signed_status_epoch_b64,
         root_hash: signed.body.root_hash.clone(),
         siblings,
@@ -394,7 +386,7 @@ pub fn build_status_inclusion_proof_input(
     let root = decode_hex_32(&signed.body.root_hash, "status_epoch.root_hash")?;
     verify_finding_status_inclusion(&root, finding_id, retraction_intent_sha256, sparse)
         .map_err(|_| FindingError::InvalidField("status_proof.path"))?;
-    let (status_epoch_sha256, signed_status_epoch_b64, siblings) =
+    let (status_epoch_ref, signed_status_epoch_b64, siblings) =
         portable_proof_members(signed, sparse)?;
     let proof = FindingStatusProofInput::Inclusion(FindingStatusInclusionProofInput {
         schema: FINDING_STATUS_PROOF_INPUT_SCHEMA_V1.to_string(),
@@ -403,7 +395,7 @@ pub fn build_status_inclusion_proof_input(
         map_epoch: signed.body.map_epoch,
         finding_id: finding_id.to_string(),
         status_epoch_id: signed.body.status_epoch_id.clone(),
-        status_epoch_sha256,
+        status_epoch_ref,
         signed_status_epoch_b64,
         root_hash: signed.body.root_hash.clone(),
         siblings,
@@ -419,6 +411,7 @@ pub fn build_status_inclusion_proof_input(
 pub fn verify_signed_status_epoch(
     signed: &SignedFindingStatusEpoch,
     authorization: &FindingStatusOperatorAuthorization,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     authorization.validate()?;
@@ -448,7 +441,7 @@ pub fn verify_signed_status_epoch(
             "status_epoch.operator_revocation",
         ));
     }
-    verify_pinned_envelope(signed, &authorization.operator.key, "status_epoch")
+    verify_pinned_envelope(signed, &authorization.operator.key, "status_epoch", keys)
 }
 
 /// Parse exact canonical signed epoch bytes. Duplicate, unknown, non-I-JSON,
@@ -483,17 +476,20 @@ pub fn verify_status_proof_input(
     proof: &FindingStatusProofInput,
     authorization: &FindingStatusOperatorAuthorization,
     freshness: FindingStatusFreshnessPolicy,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<SignedFindingStatusEpoch, FindingError> {
     let common = proof.common();
     validate_common(&common)?;
     let signed_epoch = decode_signed_status_epoch_b64(common.signed_status_epoch_b64)?;
-    verify_signed_status_epoch(&signed_epoch, authorization)?;
-    let envelope_digest = status_epoch_envelope_sha256(&signed_epoch)?;
+    verify_signed_status_epoch(&signed_epoch, authorization, keys)?;
+    let epoch_ref = signed_epoch
+        .body_ref()
+        .map_err(|_| FindingError::Canonicalization)?;
     if common.feed_id != signed_epoch.body.feed_id
         || common.key_domain_nonce != signed_epoch.body.key_domain_nonce
         || common.map_epoch != signed_epoch.body.map_epoch
         || common.status_epoch_id != signed_epoch.body.status_epoch_id
-        || common.status_epoch_sha256 != envelope_digest
+        || common.status_epoch_ref != epoch_ref
         || common.root_hash != signed_epoch.body.root_hash
     {
         return Err(FindingError::InvalidField("status_proof.epoch_binding"));
@@ -561,10 +557,7 @@ fn validate_common(common: &ProofCommon<'_>) -> Result<(), FindingError> {
     require_nonzero(common.map_epoch, "status_proof.map_epoch")?;
     require_hex64(common.finding_id, "status_proof.finding_id")?;
     require_hex64(common.status_epoch_id, "status_proof.status_epoch_id")?;
-    require_hex64(
-        common.status_epoch_sha256,
-        "status_proof.status_epoch_sha256",
-    )?;
+
     if common.signed_status_epoch_b64.is_empty()
         || common.signed_status_epoch_b64.len() > MAX_FINDING_STATUS_ENCODED_BYTES
     {
@@ -585,14 +578,16 @@ fn validate_common(common: &ProofCommon<'_>) -> Result<(), FindingError> {
 fn portable_proof_members(
     signed: &SignedFindingStatusEpoch,
     sparse: &FindingStatusSparseProof,
-) -> Result<(String, String, Vec<String>), FindingError> {
+) -> Result<(SignedBodyRef, String, Vec<String>), FindingError> {
     let signed_bytes = chio_core_types::canonical_json_bytes(signed)
         .map_err(|_| FindingError::Canonicalization)?;
     if signed_bytes.len() > MAX_FINDING_STATUS_EPOCH_BYTES {
         return Err(FindingError::SizeLimitExceeded("status_epoch"));
     }
     Ok((
-        status_epoch_envelope_sha256(signed)?,
+        signed
+            .body_ref()
+            .map_err(|_| FindingError::Canonicalization)?,
         STANDARD.encode(signed_bytes),
         sparse.siblings.iter().map(hex::encode).collect(),
     ))

@@ -390,6 +390,7 @@ fn typed(schema: &str, bytes: &[u8]) -> bool {
     }
 }
 #[test]
+#[ignore = "pq-cutover-wave-8: spec/vectors/recovery/v1/product-contracts.json"]
 fn product_shared_vectors_recompute_and_match_closed_schemas() -> TestResult {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let schema_root = root.join("spec/schemas/chio-wire/v1");

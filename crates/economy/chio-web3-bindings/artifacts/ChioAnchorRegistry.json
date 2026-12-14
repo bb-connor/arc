@@ -1,0 +1,152 @@
+{
+  "contractName": "ChioAnchorRegistry",
+  "sourceName": "src/ChioAnchorRegistry.sol",
+  "abi": [
+    {
+      "inputs": [],
+      "name": "InvalidAnchor",
+      "type": "error"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "bytes32",
+          "name": "anchorId",
+          "type": "bytes32"
+        },
+        {
+          "indexed": true,
+          "internalType": "bytes32",
+          "name": "operatorKeyId",
+          "type": "bytes32"
+        },
+        {
+          "indexed": true,
+          "internalType": "uint64",
+          "name": "checkpointSeq",
+          "type": "uint64"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "merkleRoot",
+          "type": "bytes32"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint64",
+          "name": "treeSize",
+          "type": "uint64"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint64",
+          "name": "anchoredAt",
+          "type": "uint64"
+        }
+      ],
+      "name": "Anchored",
+      "type": "event"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "operatorKeyId",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint64",
+          "name": "checkpointSeq",
+          "type": "uint64"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "merkleRoot",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint64",
+          "name": "treeSize",
+          "type": "uint64"
+        }
+      ],
+      "name": "anchor",
+      "outputs": [
+        {
+          "internalType": "bytes32",
+          "name": "id",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint64",
+          "name": "anchoredAt",
+          "type": "uint64"
+        }
+      ],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "operatorKeyId",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint64",
+          "name": "checkpointSeq",
+          "type": "uint64"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "merkleRoot",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint64",
+          "name": "treeSize",
+          "type": "uint64"
+        }
+      ],
+      "name": "anchorId",
+      "outputs": [
+        {
+          "internalType": "bytes32",
+          "name": "",
+          "type": "bytes32"
+        }
+      ],
+      "stateMutability": "pure",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "id",
+          "type": "bytes32"
+        }
+      ],
+      "name": "anchoredAt",
+      "outputs": [
+        {
+          "internalType": "uint64",
+          "name": "",
+          "type": "uint64"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    }
+  ],
+  "bytecode": "6080604052348015600f57600080fd5b5061032d8061001f6000396000f3fe608060405234801561001057600080fd5b50600436106100415760003560e01c80636ba22da2146100465780639591a6101461006c57806397f4e860146100af575b600080fd5b610059610054366004610298565b6100e0565b6040519081526020015b60405180910390f35b61009661007a3660046102de565b60009081526020819052604090205467ffffffffffffffff1690565b60405167ffffffffffffffff9091168152602001610063565b6100c26100bd366004610298565b610155565b6040805192835267ffffffffffffffff909116602083015201610063565b604080517ff0df2bfe538d06f58a0b9b5d27d6d4368a89fbc49824bfa1253d32703266beb1602082015290810185905267ffffffffffffffff808516606083015260808201849052821660a082015260009060c001604051602081830303815290604052805190602001209050949350505050565b600080851580610163575083155b80610176575067ffffffffffffffff8316155b156101945760405163080631d560e01b815260040160405180910390fd5b6101a0868686866100e0565b60008181526020819052604081205491935067ffffffffffffffff9091169150819003610272574215806101db575067ffffffffffffffff42115b156101f95760405163080631d560e01b815260040160405180910390fd5b5060008181526020818152604091829020805467ffffffffffffffff19164267ffffffffffffffff81811692831790935584518881528784169481019490945293830152861690879084907fc194cffa184d92b71f26c5f98c742db7fab09a5a1362f972b20c32f96063b8c69060600160405180910390a45b94509492505050565b803567ffffffffffffffff8116811461029357600080fd5b919050565b600080600080608085870312156102ae57600080fd5b843593506102be6020860161027b565b9250604085013591506102d36060860161027b565b905092959194509250565b6000602082840312156102f057600080fd5b503591905056fea2646970667358221220ddcd889c5d411d95678fc28b407a9971f28bdae7f34448e8d7a5509af75d6da264736f6c634300081e0033",
+  "deployedBytecode": "608060405234801561001057600080fd5b50600436106100415760003560e01c80636ba22da2146100465780639591a6101461006c57806397f4e860146100af575b600080fd5b610059610054366004610298565b6100e0565b6040519081526020015b60405180910390f35b61009661007a3660046102de565b60009081526020819052604090205467ffffffffffffffff1690565b60405167ffffffffffffffff9091168152602001610063565b6100c26100bd366004610298565b610155565b6040805192835267ffffffffffffffff909116602083015201610063565b604080517ff0df2bfe538d06f58a0b9b5d27d6d4368a89fbc49824bfa1253d32703266beb1602082015290810185905267ffffffffffffffff808516606083015260808201849052821660a082015260009060c001604051602081830303815290604052805190602001209050949350505050565b600080851580610163575083155b80610176575067ffffffffffffffff8316155b156101945760405163080631d560e01b815260040160405180910390fd5b6101a0868686866100e0565b60008181526020819052604081205491935067ffffffffffffffff9091169150819003610272574215806101db575067ffffffffffffffff42115b156101f95760405163080631d560e01b815260040160405180910390fd5b5060008181526020818152604091829020805467ffffffffffffffff19164267ffffffffffffffff81811692831790935584518881528784169481019490945293830152861690879084907fc194cffa184d92b71f26c5f98c742db7fab09a5a1362f972b20c32f96063b8c69060600160405180910390a45b94509492505050565b803567ffffffffffffffff8116811461029357600080fd5b919050565b600080600080608085870312156102ae57600080fd5b843593506102be6020860161027b565b9250604085013591506102d36060860161027b565b905092959194509250565b6000602082840312156102f057600080fd5b503591905056fea2646970667358221220ddcd889c5d411d95678fc28b407a9971f28bdae7f34448e8d7a5509af75d6da264736f6c634300081e0033",
+  "immutableReferences": {},
+  "creationBytecodeHash": "0xbafe7247c976678f39fd62ccc57c98949205c2a40e5398606a7b5dac210195fe",
+  "deployedRuntimeCodehash": "0x4e3bb876130a5cf83747b58cb17a87c3694ebe45f0a544c0fe9ba7b6cb87c390",
+  "metadata": "{\"compiler\":{\"version\":\"0.8.30+commit.73712a01\"},\"language\":\"Solidity\",\"output\":{\"abi\":[{\"inputs\":[],\"name\":\"InvalidAnchor\",\"type\":\"error\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":true,\"internalType\":\"bytes32\",\"name\":\"anchorId\",\"type\":\"bytes32\"},{\"indexed\":true,\"internalType\":\"bytes32\",\"name\":\"operatorKeyId\",\"type\":\"bytes32\"},{\"indexed\":true,\"internalType\":\"uint64\",\"name\":\"checkpointSeq\",\"type\":\"uint64\"},{\"indexed\":false,\"internalType\":\"bytes32\",\"name\":\"merkleRoot\",\"type\":\"bytes32\"},{\"indexed\":false,\"internalType\":\"uint64\",\"name\":\"treeSize\",\"type\":\"uint64\"},{\"indexed\":false,\"internalType\":\"uint64\",\"name\":\"anchoredAt\",\"type\":\"uint64\"}],\"name\":\"Anchored\",\"type\":\"event\"},{\"inputs\":[{\"internalType\":\"bytes32\",\"name\":\"operatorKeyId\",\"type\":\"bytes32\"},{\"internalType\":\"uint64\",\"name\":\"checkpointSeq\",\"type\":\"uint64\"},{\"internalType\":\"bytes32\",\"name\":\"merkleRoot\",\"type\":\"bytes32\"},{\"internalType\":\"uint64\",\"name\":\"treeSize\",\"type\":\"uint64\"}],\"name\":\"anchor\",\"outputs\":[{\"internalType\":\"bytes32\",\"name\":\"id\",\"type\":\"bytes32\"},{\"internalType\":\"uint64\",\"name\":\"anchoredAt\",\"type\":\"uint64\"}],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"bytes32\",\"name\":\"operatorKeyId\",\"type\":\"bytes32\"},{\"internalType\":\"uint64\",\"name\":\"checkpointSeq\",\"type\":\"uint64\"},{\"internalType\":\"bytes32\",\"name\":\"merkleRoot\",\"type\":\"bytes32\"},{\"internalType\":\"uint64\",\"name\":\"treeSize\",\"type\":\"uint64\"}],\"name\":\"anchorId\",\"outputs\":[{\"internalType\":\"bytes32\",\"name\":\"\",\"type\":\"bytes32\"}],\"stateMutability\":\"pure\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"bytes32\",\"name\":\"id\",\"type\":\"bytes32\"}],\"name\":\"anchoredAt\",\"outputs\":[{\"internalType\":\"uint64\",\"name\":\"\",\"type\":\"uint64\"}],\"stateMutability\":\"view\",\"type\":\"function\"}],\"devdoc\":{\"kind\":\"dev\",\"methods\":{},\"version\":1},\"userdoc\":{\"kind\":\"user\",\"methods\":{\"anchor(bytes32,uint64,bytes32,uint64)\":{\"notice\":\"A repeat returns the original timestamp without emitting another event.\"},\"anchoredAt(bytes32)\":{\"notice\":\"Returns zero if the tuple has never been anchored.\"}},\"version\":1}},\"settings\":{\"compilationTarget\":{\"src/ChioAnchorRegistry.sol\":\"ChioAnchorRegistry\"},\"evmVersion\":\"paris\",\"libraries\":{},\"metadata\":{\"bytecodeHash\":\"ipfs\"},\"optimizer\":{\"enabled\":true,\"runs\":200},\"remappings\":[]},\"sources\":{\"src/ChioAnchorRegistry.sol\":{\"keccak256\":\"0x588995a5cd8f970fbf879df24226b73c2541316ac94f9f3a444d60c4aced372d\",\"license\":\"Apache-2.0\",\"urls\":[\"bzz-raw://a3d95333efbf903a762e72e797d2f0ba828b6dd1fb147fc72bd3b4a79cce46e8\",\"dweb:/ipfs/QmQZw8YrcuERaoYCSeT2rSFcQ6tVqMYBR2yg9beTcappTS\"]},\"src/interfaces/IChioAnchorRegistry.sol\":{\"keccak256\":\"0x6fcad5fc682f89193f0ef265bc6e6d2bdc63bb7f4c99c632d6a1794770da5072\",\"license\":\"Apache-2.0\",\"urls\":[\"bzz-raw://83c06db753c5ea165d4924c674bd0a3c0cd06b70ae434b4acb169f1ef1acf25b\",\"dweb:/ipfs/QmWUGLwf2dAF8oMW7R3N72shxTwNfWqUxkoNqTzHsA2wZa\"]}},\"version\":1}"
+}

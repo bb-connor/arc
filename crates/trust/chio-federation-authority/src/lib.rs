@@ -22,9 +22,8 @@ use chio_attest_buyer_core::trust_bundle::{
     WORKFLOW_AGGREGATE_PUBLISH_ACTION_CLASS_ID, WORKFLOW_GRANT_ISSUE_ACTION_CLASS_ID,
 };
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{sha256_hex, Keypair, PublicKey};
+use chio_core_types::crypto::{sha256_hex, KeyId, Keypair, PublicKey};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
-use chio_federation::bilateral_dsse::Keyid;
 use chio_governance::authorization::{
     GovernanceReceiptArtifact, GovernanceReceiptCaseKind, SignedGovernanceReceipt,
     GOVERNANCE_RECEIPT_SCHEMA_V1,
@@ -36,9 +35,6 @@ use chio_governance::lease::{
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
-mod frost_ceremony;
-mod frost_coordinator;
-mod frost_signer;
 mod input;
 mod profile;
 pub use input::{
@@ -46,25 +42,6 @@ pub use input::{
     issuance_request_from_json, issuance_request_json, peer_pins_from_json, peer_pins_json,
     revocation_publication_request_from_json, revocation_publication_request_json,
     signed_revocation_checkpoint_json, signing_keys_from_json, signing_keys_json,
-};
-
-pub use frost_ceremony::{
-    advance_frost_ceremony, begin_frost_ceremony, complete_frost_ceremony,
-    verify_frost_ceremony_round1_transcript, verify_frost_ceremony_transcript,
-    FrostCeremonyCompletion, FrostCeremonyConfig, FrostCeremonyError, FrostCeremonyParticipant,
-    FrostCeremonySecret, FrostCeremonySecretKind, FrostDkgRound, FrostRound1Package,
-    FrostRound1Transition, FrostRound2Package, FrostRound2Transition, FrostSealingError,
-    FrostSealingKey, SealedFrostRound2Package, X25519PublicKey,
-};
-pub use frost_coordinator::{
-    aggregate_frost_authorization, build_frost_signing_package, frost_participant_identifier_bytes,
-    validate_frost_signing_commitment, verify_frost_signature_share, FrostCoordinatorError,
-    FrostCoordinatorSigningPackage,
-};
-pub use frost_signer::{
-    create_frost_signature_share, inspect_frost_signer_key, prepare_frost_signer,
-    FrostSignatureShare, FrostSignerError, FrostSignerKeyIdentity, FrostSignerNonceSecret,
-    FrostSignerPreparation,
 };
 
 pub const AUTHORITY_PROFILE_SCHEMA: &str = "chio.federation.authority-profile.v1";
@@ -886,8 +863,7 @@ fn validate_key_id_matches_public_key(
 ) -> Result<(), String> {
     let key_id = value.ok_or_else(|| format!("{field} is required"))?;
     validate_non_empty(key_id, field)?;
-    let expected = Keyid::from_public_key(public_key).0;
-    if key_id != expected {
+    if KeyId::from_hex(key_id).ok() != Some(public_key.id()) {
         return Err(format!("{field} does not match public key"));
     }
     Ok(())

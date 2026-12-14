@@ -44,10 +44,10 @@ pub struct ExecutionNonce {
     pub reserving_request_id: Option<String>,
 }
 
-/// Kernel-signed execution nonce carried across agent/kernel transports.
 /// Signing-wrapper schema id of a signed execution nonce.
 pub const CHIO_EXECUTION_NONCE_SCHEMA: &str = "chio.execution_nonce.v1";
 
+/// Kernel-signed execution nonce carried across agent/kernel transports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedExecutionNonce {
     pub nonce: ExecutionNonce,
@@ -102,13 +102,14 @@ impl crate::receipt::authoritative_spend::PresentedNonceView for SignedExecution
     }
 
     fn verify_signed_by(&self, key: &PublicKey) -> bool {
-        verify_wrapped(
-            key,
-            CHIO_EXECUTION_NONCE_SCHEMA,
-            &self.nonce,
-            &self.signature,
-        )
-        .is_ok()
+        self.nonce.schema == CHIO_EXECUTION_NONCE_SCHEMA
+            && verify_wrapped(
+                key,
+                CHIO_EXECUTION_NONCE_SCHEMA,
+                &self.nonce,
+                &self.signature,
+            )
+            .is_ok()
     }
 }
 
@@ -316,19 +317,24 @@ mod tests {
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use crate::crypto::Keypair;
+    use crate::crypto::{AuthorityRole, Keypair, RoleSigner};
     use crate::receipt::{
         body::{ChioReceipt, ChioReceiptBody},
         decision::{Decision, ToolCallAction},
         kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
         metadata::GuardEvidence,
     };
+    use std::sync::Arc;
 
-    fn make_token(kp: &Keypair) -> CapabilityToken {
+    const ISSUER_SEED: [u8; 32] = [51; 32];
+    const RECEIPT_SEED: [u8; 32] = [52; 32];
+
+    fn make_token(subject: &Keypair) -> CapabilityToken {
+        let issuer = Keypair::from_seed(&ISSUER_SEED);
         let body = CapabilityTokenBody {
             id: "cap-msg-001".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "srv".to_string(),
@@ -347,10 +353,12 @@ mod tests {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         };
-        CapabilityToken::sign(body, kp).unwrap()
+        let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
+        CapabilityToken::sign(body, &signer).unwrap()
     }
 
-    fn make_receipt(kp: &Keypair) -> ChioReceipt {
+    fn make_receipt() -> ChioReceipt {
+        let kernel = Keypair::from_seed(&RECEIPT_SEED);
         let body = ChioReceiptBody {
             id: "rcpt-msg-001".to_string(),
             timestamp: 1500,
@@ -375,20 +383,22 @@ mod tests {
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         };
-        ChioReceipt::sign(body, kp).unwrap()
+        let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(kernel));
+        ChioReceipt::sign(body, &signer).unwrap()
     }
 
     fn make_approval(kp: &Keypair) -> GovernedApprovalToken {
         use crate::capability::governance::{GovernedApprovalDecision, GovernedApprovalTokenBody};
 
+        let approver = Keypair::generate();
         GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "approval-msg-001".to_string(),
-                approver: kp.public_key(),
-                subject: kp.public_key(),
+                approver: approver.public_key().id(),
+                subject: kp.public_key().id(),
                 governed_intent_hash: crate::sha256_hex(b"intent"),
                 request_id: "req-001".to_string(),
                 threshold_proposal_hash: None,
@@ -396,7 +406,7 @@ mod tests {
                 expires_at: 2000,
                 decision: GovernedApprovalDecision::Approved,
             },
-            kp,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver)),
         )
         .unwrap()
     }
@@ -482,6 +492,7 @@ mod tests {
     #[test]
     fn agent_message_tool_call_serde_roundtrip() {
         let kp = Keypair::generate();
+        let pinned = Keypair::from_seed(&ISSUER_SEED).public_key();
         let msg = AgentMessage::ToolCallRequest {
             dpop_proof: None,
             id: "req-001".to_string(),
@@ -503,11 +514,14 @@ mod tests {
         match restored {
             AgentMessage::ToolCallRequest {
                 id,
+                capability_token,
                 server_id,
                 tool,
                 ..
             } => {
                 assert_eq!(id, "req-001");
+                assert!(capability_token.verify_signature(&pinned).unwrap());
+                assert_eq!(capability_token.subject, kp.public_key().id());
                 assert_eq!(server_id, "srv");
                 assert_eq!(tool, "echo");
             }
@@ -533,13 +547,13 @@ mod tests {
 
     #[test]
     fn kernel_message_tool_response_serde_roundtrip() {
-        let kp = Keypair::generate();
+        let pinned = Keypair::from_seed(&RECEIPT_SEED).public_key();
         let msg = KernelMessage::ToolCallResponse {
             id: "req-001".to_string(),
             result: ToolCallResult::Ok {
                 value: serde_json::json!({"output": "world"}),
             },
-            receipt: Box::new(make_receipt(&kp)),
+            receipt: Box::new(make_receipt()),
             execution_nonce: None,
         };
 
@@ -555,7 +569,7 @@ mod tests {
             } => {
                 assert_eq!(id, "req-001");
                 assert!(matches!(result, ToolCallResult::Ok { .. }));
-                assert!(receipt.verify_integrity_embedded_key().unwrap());
+                assert!(receipt.verify_signature(&pinned).unwrap());
                 assert!(execution_nonce.is_none());
             }
             _ => panic!("wrong variant"),

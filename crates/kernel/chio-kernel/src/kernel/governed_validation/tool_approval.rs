@@ -25,12 +25,10 @@ impl ChioKernel {
             return Err(denied("approval tenant identity is invalid"));
         }
         let unique: std::collections::BTreeSet<_> =
-            approvers.iter().map(|key| key.to_hex()).collect();
+            approvers.iter().map(chio_core::PublicKey::id).collect();
+
         if unique.len() != approvers.len() {
             return Err(denied("approval roster contains duplicate principals"));
-        }
-        if approvers.iter().any(chio_core::PublicKey::is_weak_ed25519) {
-            return Err(denied("approval roster contains a weak signing key"));
         }
         self.governed_approval_tenant = Some(tenant_id);
         self.governed_approvers = approvers;
@@ -53,11 +51,14 @@ impl ChioKernel {
         if self.governed_approvers.is_empty() {
             return Err(denied("approval roster is empty"));
         }
+        reject_retired_call_chain_proofs(request)?;
+        let snapshot = self.authority_snapshot();
         let now = self.read_authority_time()?.get() / 1000;
-        self.verify_capability_full_pre_admit(&request.capability, None, now)
+        let verified = self
+            .verify_capability_full_pre_admit(&snapshot, &request.capability, None, now)
             .map_err(|error| denied(&error))?;
         check_subject_binding(&request.capability, &request.agent_id)?;
-        if self.is_capability_revoked(&request.capability.id)? {
+        if self.is_capability_revoked(verified.id())? {
             return Err(denied("approval capability is revoked"));
         }
         for ancestor in &request.capability.delegation_chain {

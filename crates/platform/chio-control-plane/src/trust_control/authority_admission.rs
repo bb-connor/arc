@@ -1,6 +1,8 @@
 //! Bounded authority inspection and process-local admission checks.
 use super::super::cluster::cluster_consensus_view;
 use super::*;
+use chio_core::crypto::KeyId;
+use std::num::NonZeroU64;
 
 const AUTHORITY_CHANGED: &str = "authority state changed during inspection";
 const CLUSTER_CHANGED: &str = "cluster authority context changed during inspection";
@@ -190,6 +192,23 @@ pub(super) fn signing_admission(
     state: &TrustServiceState,
     expected: &PublicKey,
 ) -> Result<Option<super::super::cluster::ClusterAuthorityReadContext>, Response> {
+    signing_view(state, expected).map(|view| view.context)
+}
+
+struct SigningView {
+    context: Option<super::super::cluster::ClusterAuthorityReadContext>,
+    status: TrustAuthorityStatus,
+}
+
+fn names_live_head(status: &TrustAuthorityStatus, expected: &PublicKey) -> bool {
+    // The canonical text covers every verification-key byte. PublicKey
+    // equality by itself compares only the key IDs.
+    let expected_text = expected.to_text();
+    status.public_key.as_deref() == Some(expected_text.as_str())
+        && status.trusted_public_keys.contains(&expected_text)
+}
+
+fn signing_view(state: &TrustServiceState, expected: &PublicKey) -> Result<SigningView, Response> {
     let unavailable = || plain_http_error(StatusCode::SERVICE_UNAVAILABLE, UNRESOLVED_SIGNER);
     let before = if state.cluster.is_some() {
         let role = cluster_authority_read_role(state).ok_or_else(unavailable)?;
@@ -204,10 +223,7 @@ pub(super) fn signing_admission(
         None
     };
     let status = load_authority_status_for_state(state)?;
-    let expected_hex = expected.to_hex();
-    if status.public_key.as_deref() != Some(expected_hex.as_str())
-        || !status.trusted_public_keys.contains(&expected_hex)
-    {
+    if !names_live_head(&status, expected) {
         return Err(unavailable());
     }
     if state.cluster.is_some() {
@@ -221,22 +237,55 @@ pub(super) fn signing_admission(
             return Err(unavailable());
         }
     }
-    Ok(before)
+    Ok(SigningView {
+        context: before,
+        status,
+    })
 }
 
+fn capability_generation(status: &TrustAuthorityStatus) -> Option<NonZeroU64> {
+    if !status.configured {
+        return None;
+    }
+    NonZeroU64::new(status.generation?)
+}
+
+fn capability_signing_view(
+    state: &TrustServiceState,
+    inner: &dyn CapabilityAuthority,
+    key: &PublicKey,
+    generation: NonZeroU64,
+) -> Result<SigningView, Response> {
+    let unavailable = || plain_http_error(StatusCode::SERVICE_UNAVAILABLE, UNRESOLVED_SIGNER);
+    let signer = inner.authority_key_id().map_err(|_| unavailable())?;
+    if signer != key.id() {
+        return Err(unavailable());
+    }
+    // Read the elected role and live head after the backend identity check.
+    // A seed-only status has no authenticated generation and cannot sign here.
+    let view = signing_view(state, key)?;
+    if capability_generation(&view.status) != Some(generation) {
+        return Err(unavailable());
+    }
+    Ok(view)
+}
+
+/// Called inside one issuance batch with the independently installed
+/// Capability slot and authenticated head generation. The batch keeps both
+/// publication guards alive through response verification and lineage writes.
 pub(super) fn admit_capability_authority(
     state: &TrustServiceState,
     inner: Box<dyn CapabilityAuthority>,
+    key: &PublicKey,
+    generation: NonZeroU64,
 ) -> Result<Box<dyn CapabilityAuthority>, Response> {
-    let key = inner
-        .authority_public_key()
-        .map_err(|error| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string()))?;
-    let context = signing_admission(state, &key)?;
+    let view = capability_signing_view(state, inner.as_ref(), key, generation)?;
     Ok(Box::new(AdmittedCapabilityAuthority {
         state: state.clone(),
         inner,
-        key,
-        context,
+        key: key.clone(),
+        generation,
+        context: view.context,
     }))
 }
 
@@ -244,20 +293,23 @@ struct AdmittedCapabilityAuthority {
     state: TrustServiceState,
     inner: Box<dyn CapabilityAuthority>,
     key: PublicKey,
+    generation: NonZeroU64,
     context: Option<super::super::cluster::ClusterAuthorityReadContext>,
 }
 
 impl AdmittedCapabilityAuthority {
-    fn check(&self) -> Result<(), chio_kernel::KernelError> {
-        let context = signing_admission(&self.state, &self.key).map_err(|_| {
-            chio_kernel::KernelError::CapabilityIssuanceDenied(UNRESOLVED_SIGNER.to_string())
-        })?;
-        if context != self.context {
+    fn check(&self) -> Result<TrustAuthorityStatus, chio_kernel::KernelError> {
+        let unavailable =
+            |_| chio_kernel::KernelError::CapabilityIssuanceDenied(UNRESOLVED_SIGNER.to_string());
+        let view =
+            capability_signing_view(&self.state, self.inner.as_ref(), &self.key, self.generation)
+                .map_err(unavailable)?;
+        if view.context != self.context {
             return Err(chio_kernel::KernelError::CapabilityIssuanceDenied(
                 "cluster authority context changed before capability return".to_string(),
             ));
         }
-        Ok(())
+        Ok(view.status)
     }
 
     fn issue(
@@ -268,7 +320,7 @@ impl AdmittedCapabilityAuthority {
     ) -> Result<CapabilityToken, chio_kernel::KernelError> {
         self.check()?;
         let token = issue(self.inner.as_ref())?;
-        if token.issuer != self.key {
+        if token.issuer != self.key.id() || !matches!(token.verify_signature(&self.key), Ok(true)) {
             return Err(chio_kernel::KernelError::CapabilityIssuanceDenied(
                 "capability signer differs from admitted live authority head".to_string(),
             ));
@@ -278,19 +330,28 @@ impl AdmittedCapabilityAuthority {
     }
 }
 
+fn advertised_key_ids(status: &TrustAuthorityStatus) -> Vec<KeyId> {
+    status
+        .trusted_public_keys
+        .iter()
+        .map(|text| PublicKey::from_text(text).map(|key| key.id()))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap_or_default()
+}
+
 impl CapabilityAuthority for AdmittedCapabilityAuthority {
-    fn authority_public_key(&self) -> Result<PublicKey, chio_kernel::KernelError> {
-        Ok(self.key.clone())
+    fn authority_key_id(&self) -> Result<KeyId, chio_kernel::KernelError> {
+        self.check()?;
+        Ok(self.key.id())
     }
 
-    fn trusted_public_keys(&self) -> Vec<PublicKey> {
-        load_authority_status_for_state(&self.state)
-            .and_then(|status| {
-                trusted_public_keys_from_status(&status).map_err(|error| {
-                    plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
-                })
-            })
-            .unwrap_or_default()
+    fn trusted_key_ids(&self) -> Vec<KeyId> {
+        // Metadata only. Neither the signer nor this list can add an issuer
+        // to the batch's independently installed Capability policy.
+        let Ok(status) = self.check() else {
+            return Vec::new();
+        };
+        advertised_key_ids(&status)
     }
 
     fn check_issuer_lifecycle(
@@ -300,7 +361,12 @@ impl CapabilityAuthority for AdmittedCapabilityAuthority {
         now: u64,
     ) -> Result<(), chio_kernel::KernelError> {
         self.check()?;
-        self.inner.check_issuer_lifecycle(issuer, issued_at, now)
+        // The outer policy has already resolved the issuer's exact bytes
+        // under its lease. A still-live prior issuer can differ from the
+        // admitted signing head. This hook can only deny its use.
+        self.inner.check_issuer_lifecycle(issuer, issued_at, now)?;
+        self.check()?;
+        Ok(())
     }
 
     fn workload_binding(
@@ -361,3 +427,7 @@ impl CapabilityAuthority for AdmittedCapabilityAuthority {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "authority_admission/enrollment_tests.rs"]
+mod enrollment_tests;

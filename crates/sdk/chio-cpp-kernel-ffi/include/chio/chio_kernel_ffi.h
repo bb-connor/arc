@@ -2,8 +2,9 @@
  * Chio C++ kernel FFI ABI.
  *
  * This header is generated from crates/sdk/chio-cpp-kernel-ffi with cbindgen.
- * The ABI is intentionally narrow: JSON strings in, JSON strings out, and
- * explicit Rust-owned buffer release.
+ * ABI 2 uses opaque kernels, NUL-terminated inputs and Rust-owned results.
+ * Release every result data buffer with chio_kernel_buffer_free.
+ * Supply signing seeds in exclusive mutable buffers that are wiped on return.
  */
 
 
@@ -22,7 +23,7 @@
  * C ABI version of this kernel FFI surface. Clients gate on
  * `chio_kernel_ffi_abi_version()` before calling any other symbol.
  */
-#define CHIO_CPP_KERNEL_FFI_ABI_VERSION 1
+#define CHIO_CPP_KERNEL_FFI_ABI_VERSION 2
 
 #define CHIO_KERNEL_FFI_STATUS_OK 0
 
@@ -40,13 +41,28 @@
 
 #define CHIO_KERNEL_FFI_ERROR_INVALID_CAPABILITY 3
 
-#define CHIO_KERNEL_FFI_ERROR_INVALID_PASSPORT 4
-
-#define CHIO_KERNEL_FFI_ERROR_KEY_MISMATCH 5
+#define CHIO_KERNEL_FFI_ERROR_SIGNER_KEY_MISMATCH 5
 
 #define CHIO_KERNEL_FFI_ERROR_SIGNING_FAILED 6
 
+#define CHIO_KERNEL_FFI_ERROR_INVALID_KEY 7
+
+#define CHIO_KERNEL_FFI_ERROR_SUBJECT_PROOF_REFUSED 8
+
+#define CHIO_KERNEL_FFI_ERROR_PROOF_STORE_UNAVAILABLE 9
+
+#define CHIO_KERNEL_FFI_ERROR_INVALID_CONFIG 10
+
+#define CHIO_KERNEL_FFI_ERROR_WEAK_ENTROPY 11
+
+#define CHIO_KERNEL_FFI_ERROR_INVALID_SEED 12
+
 #define CHIO_KERNEL_FFI_ERROR_INTERNAL 255
+
+/**
+ * Opaque kernel instance. Use chio_kernel_new and chio_kernel_free.
+ */
+typedef struct ChioKernel ChioKernel;
 
 typedef struct ChioKernelFfiBuffer {
   uint8_t *ptr;
@@ -63,43 +79,98 @@ typedef struct ChioKernelFfiResult {
 extern "C" {
 #endif // __cplusplus
 
+/**
+ * Check this value before using any other symbol.
+ */
 uint32_t chio_kernel_ffi_abi_version(void);
 
 struct ChioKernelFfiResult chio_kernel_build_info(void);
 
+/**
+ * Release the data buffer of any result, including an error. Empty is a no-op.
+ *
+ * # Safety
+ * Return the original pointer and length exactly once after the last use.
+ */
 void chio_kernel_buffer_free(struct ChioKernelFfiBuffer buffer);
 
-struct ChioKernelFfiResult chio_kernel_evaluate_json(const char *request_json);
+/**
+ * Reserve a replay store and construct a kernel. The output is written only
+ * on success. The host must use a fresh replay authority for each deployment.
+ *
+ * # Safety
+ * Non-null config_json must be a readable NUL-terminated C string. UTF-8 is checked here.
+ * Non-null out_kernel must be writable, aligned and disjoint from the input.
+ */
+struct ChioKernelFfiResult chio_kernel_new(const char *config_json, struct ChioKernel **out_kernel);
 
 /**
- * PUBLIC WYSIWYS signer (fail-closed). `canonical_content_hex` is the
- * lowercase-hex preimage `content_hash` was derived from; the signer recomputes
- * the hash inside the trust boundary and refuses on mismatch. This
- * does NOT relay a trusted body; use
- * `chio_kernel_sign_receipt_relaying_trusted_body_json` for the relay seam.
+ * Release a kernel and its replay reservation. NULL is a no-op.
+ *
+ * # Safety
+ * Free a live handle from chio_kernel_new exactly once, after all users
+ * have finished. Concurrent or subsequent calls with that handle are invalid.
+ */
+void chio_kernel_free(struct ChioKernel *kernel);
+
+/**
+ * Evaluate a proof-bound invocation. The host supplies authenticated scope roots and budget snapshots.
+ *
+ * # Safety
+ * Non-null kernel must remain live for this call. Non-null request_json
+ * must name a readable NUL-terminated C string for the duration of the call.
+ */
+struct ChioKernelFfiResult chio_kernel_evaluate_json(const struct ChioKernel *kernel,
+                                                     const char *request_json);
+
+/**
+ * Inspect capability signature and time bounds without authorizing an invocation.
+ *
+ * # Safety
+ * Non-null kernel must remain live for this call. Non-null token_json
+ * must name a readable NUL-terminated C string for the duration of the call.
+ */
+struct ChioKernelFfiResult chio_kernel_verify_capability_json(const struct ChioKernel *kernel,
+                                                              const char *token_json);
+
+/**
+ * Verify a capability with negotiated features, scope roots and parent budgets.
+ *
+ * # Safety
+ * Non-null kernel must remain live for this call. Non-null request_json
+ * must name a readable NUL-terminated C string for the duration of the call.
+ */
+struct ChioKernelFfiResult chio_kernel_verify_capability_with_context_json(const struct ChioKernel *kernel,
+                                                                           const char *request_json);
+
+/**
+ * Recompute content_hash over the exact hex-encoded content before signing.
+ * The entire non-null signing_seed buffer is zeroed on every return, including
+ * an invalid length, a null string argument or an error.
+ *
+ * # Safety
+ * Non-null strings must be readable and NUL-terminated. A non-null seed must
+ * be an exclusive writable range of signing_seed_len initialized bytes within
+ * one allocation, no longer than PTRDIFF_MAX and disjoint from both strings.
  */
 struct ChioKernelFfiResult chio_kernel_sign_receipt_json(const char *body_json,
                                                          const char *canonical_content_hex,
-                                                         const char *signing_seed_hex);
+                                                         uint8_t *signing_seed,
+                                                         size_t signing_seed_len);
 
 /**
- * Relay-sign an already-minted, upstream-trusted receipt body. This is NOT the
- * default public signer. Trusts the caller-supplied `content_hash` and
- * does NOT recompute it. Content-bearing callers MUST use
- * `chio_kernel_sign_receipt_json` instead so the WYSIWYS recompute gate runs.
+ * Relay an upstream-trusted receipt body without recomputing its content hash.
+ * The entire non-null signing_seed buffer is zeroed on every return, including
+ * an invalid length, a null body or an error.
+ *
+ * # Safety
+ * Non-null body_json must be readable and NUL-terminated. A non-null seed
+ * must be an exclusive writable range of signing_seed_len initialized bytes
+ * within one allocation, no longer than PTRDIFF_MAX and disjoint from the body.
  */
 struct ChioKernelFfiResult chio_kernel_sign_receipt_relaying_trusted_body_json(const char *body_json,
-                                                                               const char *signing_seed_hex);
-
-struct ChioKernelFfiResult chio_kernel_verify_capability_json(const char *token_json,
-                                                              const char *authority_pub_hex,
-                                                              int64_t now_secs);
-
-struct ChioKernelFfiResult chio_kernel_verify_capability_with_context_json(const char *request_json);
-
-struct ChioKernelFfiResult chio_kernel_verify_passport_json(const char *envelope_json,
-                                                            const char *issuer_pub_hex,
-                                                            int64_t now_secs);
+                                                                               uint8_t *signing_seed,
+                                                                               size_t signing_seed_len);
 
 #ifdef __cplusplus
 }  // extern "C"

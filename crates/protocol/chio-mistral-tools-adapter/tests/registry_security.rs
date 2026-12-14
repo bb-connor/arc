@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::Keypair;
+use chio_core::{AuthorityRole, Keypair, RoleSigner};
 use chio_manifest::{
     RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolFlowDeclaration, ToolManifest,
     VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
@@ -22,13 +22,15 @@ fn signed_registry() -> (
     VerifiedManifestRegistry,
     ToolFlowDeclaration,
 ) {
-    let signer = Keypair::from_seed(&[62; 32]);
+    let publisher = Keypair::generate();
+    let registered_key = publisher.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(publisher));
     let flow = ToolFlowDeclaration::public_egress();
     let config = MistralAdapterConfig::new(
         SERVER_ID,
         "Mistral security",
         "1.0.0",
-        signer.public_key().to_hex(),
+        registered_key.id(),
         "project-security",
     );
     let manifest = ToolManifest {
@@ -54,12 +56,17 @@ fn signed_registry() -> (
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: config.public_key.clone(),
+        signer: registered_key.id(),
     };
     let signed = chio_manifest::sign_manifest(&manifest, &signer).test_unwrap();
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            SERVER_ID,
+            &registered_key,
+            RuntimeToolTopology::remote(),
+        )
         .test_unwrap();
     (config, registry, flow)
 }
@@ -166,7 +173,7 @@ fn registry_bound_constructor_rejects_missing_server() {
 #[test]
 fn registry_bound_constructor_rejects_config_mismatch() {
     let (mut config, registry, _) = signed_registry();
-    config.public_key = "00".repeat(32);
+    config.signer = Keypair::generate().public_key().id();
 
     let error =
         MistralAdapter::new_with_registry(config, Arc::new(MockTransport::new()), &registry)

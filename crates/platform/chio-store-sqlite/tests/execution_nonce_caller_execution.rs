@@ -4,6 +4,9 @@
 #[path = "execution_nonce_kernel_lifecycle/support.rs"]
 mod support;
 
+#[path = "execution_nonce_kernel_lifecycle/caller_binding.rs"]
+mod caller_binding;
+
 #[path = "execution_nonce_caller_execution/delegated_share.rs"]
 mod delegated_share;
 
@@ -19,6 +22,7 @@ mod authenticated;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use caller_binding::{executor_signer, expected_invocation};
 use chio_core::session::OperationTerminalState;
 use chio_kernel::execution_nonce::SignedExecutionNonce;
 use chio_kernel::{CallerExecutionReport, ToolCallRequest, ToolCallResponse, Verdict};
@@ -36,8 +40,44 @@ fn with_nonce(request: &ToolCallRequest, nonce: &SignedExecutionNonce) -> ToolCa
     execution
 }
 
-/// Preflights and reserves; returns the request with its reserved nonce.
-fn reserve(fixture: &Fixture, runtime: &Runtime, id: &str) -> TestResult<ToolCallRequest> {
+/// A reopen must not replace the authority or invocation selected at reservation.
+struct ReservedCall {
+    request: ToolCallRequest,
+    original: std::sync::Arc<chio_kernel::KernelAuthoritySnapshot>,
+    invocation: chio_kernel::caller_delivery::CallerInvocationBindingV1,
+}
+
+impl ReservedCall {
+    fn capture(runtime: &Runtime, request: ToolCallRequest) -> TestResult<Self> {
+        let invocation = expected_invocation(
+            &runtime.authority,
+            &request,
+            &nonce_policy_hash(),
+            &runtime.snapshot,
+            runtime.executor.as_ref().ok_or("caller executor")?,
+        )?;
+        Ok(Self {
+            request,
+            original: runtime.snapshot.clone(),
+            invocation,
+        })
+    }
+}
+
+impl std::ops::Deref for ReservedCall {
+    type Target = ToolCallRequest;
+
+    fn deref(&self) -> &Self::Target {
+        &self.request
+    }
+}
+
+fn reserve(fixture: &Fixture, runtime: &Runtime, id: &str) -> TestResult<ReservedCall> {
+    ReservedCall::capture(runtime, reserve_request(fixture, runtime, id)?)
+}
+
+/// Raw reservation for the reservation-only calibration. No executor evidence.
+fn reserve_request(fixture: &Fixture, runtime: &Runtime, id: &str) -> TestResult<ToolCallRequest> {
     let request = fixture.request(runtime, id)?;
     let nonce = preflight(runtime, &request)?;
     let execution = with_nonce(&request, &nonce);
@@ -99,7 +139,7 @@ fn caller_fixture_with_nonce_ttl(ttl: u64) -> TestResult<Fixture> {
 fn reconcile(
     fixture: &Fixture,
     runtime: &Runtime,
-    execution: &ToolCallRequest,
+    execution: &ReservedCall,
 ) -> TestResult<ToolCallResponse> {
     let nonce = execution.execution_nonce.as_ref().ok_or("reserved nonce")?;
     let authorization = match runtime
@@ -126,12 +166,14 @@ fn reconcile(
     };
     let signed = ledger.execute_once(
         &authorization,
-        &fixture.signer.public_key(),
-        &authorization.authorization.invocation,
-        fixture
-            .caller_executor_key
-            .as_ref()
-            .ok_or("caller executor key")?,
+        &execution.original,
+        &execution.invocation,
+        &executor_signer(
+            fixture
+                .caller_executor_key
+                .as_ref()
+                .ok_or("caller executor key")?,
+        ),
         || Ok(report()),
     )?;
     Ok(runtime
@@ -307,7 +349,7 @@ fn a_second_reservation_is_bounded_by_the_shared_budget() -> TestResult {
     let fixture = caller_fixture()?;
     let runtime = fixture.open()?;
     let first = reserve(&fixture, &runtime, "caller-budget-first")?;
-    let mut second = first.clone();
+    let mut second = first.request.clone();
     second.request_id = "caller-budget-second".into();
     second.execution_nonce = None;
     // The open reservation already counts against the shared grant, so the
@@ -323,7 +365,3 @@ fn a_second_reservation_is_bounded_by_the_shared_budget() -> TestResult {
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);
     Ok(())
 }
-
-#[cfg(feature = "pq")]
-#[path = "execution_nonce_caller_execution/signing_identity.rs"]
-mod signing_identity;

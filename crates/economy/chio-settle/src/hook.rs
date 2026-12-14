@@ -569,6 +569,12 @@ impl SettlementHookError {
                     SettlementFailureCode::Verification,
                     detail.as_str(),
                 ),
+                // Replaying the same observation cannot authenticate a missing hold.
+                SettlementError::FindingAllocationHoldUnavailable => (
+                    SettlementFailureClass::Permanent,
+                    SettlementFailureCode::Verification,
+                    "finding-allocation-hold-unavailable",
+                ),
             },
         };
 
@@ -937,6 +943,30 @@ mod tests {
             let encoded = serialize(&reason);
             assert!(!encoded.contains("secret"));
         }
+    }
+
+    #[test]
+    fn finding_allocation_hold_unavailable_is_a_permanent_verification_failure() {
+        let error =
+            SettlementHookError::Pipeline(SettlementError::FindingAllocationHoldUnavailable);
+        let (class, reason) = error.classification();
+        assert_eq!(class, SettlementFailureClass::Permanent);
+        assert_eq!(
+            reason.effective_class(SettlementFailureClass::Retryable),
+            SettlementFailureClass::Permanent
+        );
+
+        // The unit variant has no caller detail. Persist only the code and a
+        // digest of the stable label, independent of the error's display text.
+        let SettlementFailureReason {
+            code,
+            detail_sha256,
+        } = reason;
+        assert_eq!(code, SettlementFailureCode::Verification);
+        assert_eq!(
+            &detail_sha256,
+            chio_core::hashing::sha256(b"finding-allocation-hold-unavailable").as_bytes()
+        );
     }
 
     #[test]

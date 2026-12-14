@@ -159,7 +159,7 @@ enum ManagedChild {
 pub struct CageReceiptPersistence {
     attempt_id: String,
     context: chio_cage::CageReceiptSigningContext,
-    signer: Arc<dyn SigningBackend>,
+    signer: Arc<RoleSigner>,
     trusted_signer: chio_core::PublicKey,
     receipt_store: Arc<dyn ReceiptStore>,
 }
@@ -181,7 +181,7 @@ impl CageReceiptPersistence {
     pub fn new(
         attempt_id: impl Into<String>,
         context: chio_cage::CageReceiptSigningContext,
-        signer: Arc<dyn SigningBackend>,
+        signer: Arc<RoleSigner>,
         trusted_signer: chio_core::PublicKey,
         receipt_store: Arc<dyn ReceiptStore>,
     ) -> Result<Self, AdapterError> {
@@ -203,16 +203,7 @@ impl CageReceiptPersistence {
                     .to_string(),
             ));
         }
-        let signer_key = signer.public_key().map_err(|error| {
-            AdapterError::ConnectionFailed(format!(
-                "cage receipt signer identity is unreadable: {error}"
-            ))
-        })?;
-        if signer_key != trusted_signer {
-            return Err(AdapterError::ConnectionFailed(
-                "cage receipt signer does not match the configured trusted kernel key".to_string(),
-            ));
-        }
+        Self::require_receipt_signer(signer.as_ref(), &trusted_signer)?;
         Ok(Self {
             attempt_id,
             context,
@@ -220,6 +211,30 @@ impl CageReceiptPersistence {
             trusted_signer,
             receipt_store,
         })
+    }
+
+    fn require_receipt_signer(
+        signer: &RoleSigner,
+        trusted_signer: &chio_core::PublicKey,
+    ) -> Result<(), AdapterError> {
+        if signer.role() != AuthorityRole::Receipt {
+            return Err(AdapterError::ConnectionFailed(
+                "cage receipt signer requires the Receipt role".to_string(),
+            ));
+        }
+        let signer_key = signer.public_key().map_err(|error| {
+            AdapterError::ConnectionFailed(format!(
+                "cage receipt signer identity is unreadable: {error}"
+            ))
+        })?;
+        if signer_key.id() != trusted_signer.id()
+            || signer_key.as_bytes() != trusted_signer.as_bytes()
+        {
+            return Err(AdapterError::ConnectionFailed(
+                "cage receipt signer does not match the configured trusted kernel key".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     fn persist(
@@ -241,25 +256,38 @@ impl CageReceiptPersistence {
                 "cage release receipt construction failed: {error}"
             ))
         })?;
-        let receipt = chio_cage::sign_cage_receipt(body, &self.context, self.signer.as_ref())
-            .map_err(|error| {
-                AdapterError::ConnectionFailed(format!(
-                    "cage release receipt signing failed: {error}"
-                ))
-            })?;
-        chio_cage::persist_signed_cage_receipt_with_trusted_key(
+        // A long-lived transport can outlast the signer's initial selection.
+        Self::require_receipt_signer(self.signer.as_ref(), &self.trusted_signer)?;
+        let receipt = chio_cage::sign_cage_receipt(
+            body,
+            &self.context,
+            self.signer.as_ref(),
+            &self.trusted_signer,
+        )
+        .map_err(|error| {
+            AdapterError::ConnectionFailed(format!("cage release receipt signing failed: {error}"))
+        })?;
+        Self::persist_and_read_back(
             &receipt,
             &self.trusted_signer,
             |receipt| self.receipt_store.append_chio_receipt(receipt),
+            |id| self.receipt_store.load_chio_receipt(id),
         )
-        .map_err(|error| {
-            AdapterError::ConnectionFailed(format!(
-                "cage release receipt persistence failed: {error:?}"
-            ))
-        })?;
-        let loaded = self
-            .receipt_store
-            .load_chio_receipt(&receipt.id)
+    }
+
+    fn persist_and_read_back(
+        receipt: &ChioReceipt,
+        trusted_signer: &chio_core::PublicKey,
+        append: impl FnOnce(&ChioReceipt) -> Result<(), ReceiptStoreError>,
+        load: impl FnOnce(&str) -> Result<Option<ChioReceipt>, ReceiptStoreError>,
+    ) -> Result<ChioReceipt, AdapterError> {
+        chio_cage::persist_signed_cage_receipt_with_trusted_key(receipt, trusted_signer, append)
+            .map_err(|error| {
+                AdapterError::ConnectionFailed(format!(
+                    "cage release receipt persistence failed: {error:?}"
+                ))
+            })?;
+        let loaded = load(&receipt.id)
             .map_err(|error| {
                 AdapterError::ConnectionFailed(format!(
                     "cage release receipt verification read failed: {error}"
@@ -270,19 +298,33 @@ impl CageReceiptPersistence {
                     "cage release receipt was not queryable after persistence".to_string(),
                 )
             })?;
-        let expected = chio_core::canonical_json_bytes(&receipt).map_err(|error| {
+        if loaded.id != receipt.id || loaded.signer != trusted_signer.id() {
+            return Err(AdapterError::ConnectionFailed(
+                "persisted cage release receipt has an unexpected identity".to_string(),
+            ));
+        }
+        // The store may retain an earlier hedged signature over the same body.
+        // Authenticate its action and cage metadata before comparing references.
+        chio_cage::verify_signed_cage_receipt_with_trusted_key(&loaded, trusted_signer).map_err(
+            |error| {
+                AdapterError::ConnectionFailed(format!(
+                    "persisted cage release receipt verification failed: {error}"
+                ))
+            },
+        )?;
+        let expected = receipt_body_ref(receipt).map_err(|error| {
             AdapterError::ConnectionFailed(format!(
                 "cage release receipt verification encoding failed: {error}"
             ))
         })?;
-        let observed = chio_core::canonical_json_bytes(&loaded).map_err(|error| {
+        let observed = receipt_body_ref(&loaded).map_err(|error| {
             AdapterError::ConnectionFailed(format!(
                 "persisted cage release receipt encoding failed: {error}"
             ))
         })?;
         if observed != expected {
             return Err(AdapterError::ConnectionFailed(
-                "persisted cage release receipt differs from the signed envelope".to_string(),
+                "persisted cage release receipt differs from the signed body".to_string(),
             ));
         }
         Ok(loaded)
@@ -391,8 +433,8 @@ impl CageRequiredLaunch {
     /// Bind a compiled cage to the same live registry that authorized it.
     ///
     /// Construction and launch both re-derive the non-forgeable cage
-    /// authorization. A different registry snapshot, signed envelope, server,
-    /// tool topology, or native profile rejects before process dispatch.
+    /// authorization. The admitted Manifest key must be distinct from the
+    /// independently configured Receipt key for this launch.
     pub fn new(
         manifest_registry: Arc<chio_manifest::VerifiedManifestRegistry>,
         server_id: impl Into<String>,
@@ -407,10 +449,13 @@ impl CageRequiredLaunch {
                 "cage MCP launch denied by enterprise migration state: {error}"
             ))
         })?;
-        let signed_manifest =
-            validate_cage_registry_binding(manifest_registry.as_ref(), &server_id, &compiled)?
-                .signed_manifest()
-                .clone();
+        let authorization =
+            validate_cage_registry_binding(manifest_registry.as_ref(), &server_id, &compiled)?;
+        Self::require_distinct_launch_keys(
+            authorization.signer(),
+            &receipt_persistence.trusted_signer,
+        )?;
+        let signed_manifest = authorization.signed_manifest().clone();
         if !receipt_persistence
             .receipt_store
             .supports_native_security_receipts()
@@ -429,6 +474,18 @@ impl CageRequiredLaunch {
             receipt_persistence,
             migration,
         })
+    }
+
+    fn require_distinct_launch_keys(
+        manifest_signer: chio_core::KeyId,
+        receipt_pin: &chio_core::PublicKey,
+    ) -> Result<(), AdapterError> {
+        if manifest_signer == receipt_pin.id() {
+            return Err(AdapterError::ConnectionFailed(
+                "cage launch requires distinct Manifest and Receipt keys".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     #[must_use]

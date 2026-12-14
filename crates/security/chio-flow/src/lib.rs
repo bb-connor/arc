@@ -46,6 +46,6 @@ pub use engine::{
 pub use lattice::{authorize_egress, EgressDenial, InformationFlowLattice, LatticeError};
 pub use recovery_authority::{
     required_recovery_disclosure_obligations, verify_recovery_coverage,
-    verify_retained_recovery_coverage_digest, RecoveryAuthorityAssignment,
+    verify_retained_recovery_coverage_digest, RecoveryAuthorityAssignment, RecoveryAuthorityTrust,
     VerifiedRecoveryCoverage,
 };

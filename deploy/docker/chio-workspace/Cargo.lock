@@ -3301,7 +3301,6 @@ name = "chio-did"
 version = "0.1.0"
 dependencies = [
  "arbitrary",
- "bs58",
  "chio-core-types",
  "serde",
  "serde_json",
@@ -4691,7 +4690,6 @@ version = "0.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
- "bs58",
  "chio-anchor",
  "chio-core",
  "chio-credit",
@@ -4747,12 +4745,15 @@ name = "chio-signing-remote"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "chio-core",
+ "chio-core-types",
  "chio-test-support",
+ "hex",
+ "rand_core 0.6.4",
  "serde",
  "serde_json",
  "ureq 2.12.1",
  "url",
+ "zeroize",
 ]
 
 [[package]]

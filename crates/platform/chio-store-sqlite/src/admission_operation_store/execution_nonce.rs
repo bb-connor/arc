@@ -1,14 +1,89 @@
 //! Atomic nonce reservation and immutable, commit-bound recovery material.
 
 use super::*;
-use chio_core::crypto::PublicKey;
-use chio_kernel::admission_operation::AdmissionExecutionNonceReservationV1;
+use chio_kernel::admission_operation::{
+    AdmissionAuthorityUse, AdmissionExecutionNonceReservationV1, OriginalAdmissionAuthorities,
+    OriginalAdmissionAuthority,
+};
 
+#[cfg(test)]
+mod authority_tests;
 mod history;
 pub(super) mod issuance;
 mod lifecycle;
 
-pub(super) use lifecycle::{prepare_terminal, record_capture, verify_capture};
+pub(super) use lifecycle::{prepare_terminal, record_capture, verify_capture, FreshNonce};
+
+pub(super) type CheckedNonce = (
+    AdmissionExecutionNonceReservationV1,
+    OriginalAdmissionAuthority,
+);
+
+/// The operation selects an independently retained authority record. Neither
+/// the nonce issuer index nor a projected signer can establish that record.
+pub(super) fn checked_authority(
+    operation: &AdmissionOperationV1,
+    usage: AdmissionAuthorityUse,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<OriginalAdmissionAuthority, AdmissionOperationStoreError> {
+    let binding = operation.binding();
+    let authority = authorities.resolve(binding, usage)?;
+    authority.require_binding(binding, usage)?;
+    if authority.dispatch_key().id() == authority.receipt_key().id() {
+        return Err(invariant("admission Dispatch and Receipt slots overlap"));
+    }
+    Ok(authority)
+}
+
+pub(super) fn require_claimant(
+    authority: &OriginalAdmissionAuthority,
+    claimant: &AdmissionIdentifier,
+) -> Result<(), AdmissionOperationStoreError> {
+    if execution_nonce_coordinator_id(authority.dispatch_key())? != *claimant {
+        return Err(AdmissionOperationStoreError::Fenced);
+    }
+    Ok(())
+}
+
+fn require_issuer_index(
+    authority: &OriginalAdmissionAuthority,
+    stored: &str,
+) -> Result<(), AdmissionOperationStoreError> {
+    if stored != authority.dispatch_key().id().to_hex() {
+        return Err(invariant(
+            "nonce issuer index differs from the original Dispatch key",
+        ));
+    }
+    Ok(())
+}
+
+/// Approval verification precedes participant writes and original-authority
+/// lookups. Recheck the signed window after those callbacks, immediately before
+/// commit. The witness binds the operation version that entered the transition.
+fn check_approval_before_commit(
+    transaction: &Transaction<'_>,
+    operation: &AdmissionOperationV1,
+    threshold: Option<&threshold_approval::ReservedThresholdApproval>,
+    decision_time: u64,
+    owner: &SqliteServingOwner,
+) -> Result<(), AdmissionOperationStoreError> {
+    let Some(threshold) = threshold else {
+        if operation.threshold_proposal_hash().is_some() {
+            return Err(invariant(
+                "nonce transition lost its threshold approval witness",
+            ));
+        }
+        return Ok(());
+    };
+    if !threshold.binds(operation, owner) {
+        return Err(AdmissionOperationStoreError::Fenced);
+    }
+    threshold.validate_at(schema::authority_validation_time(
+        transaction,
+        decision_time,
+        owner,
+    )?)
+}
 
 impl SqliteAdmissionOperationStore {
     pub(super) fn reserve_nonce(
@@ -28,18 +103,15 @@ impl SqliteAdmissionOperationStore {
             ));
         }
         let lease = command.recovery_lease();
-        if lease.claimant_id().as_str()
-            != execution_nonce_coordinator_id(reservation.issuer())?.as_str()
-        {
-            return Err(invariant(
-                "nonce issuer does not match the qualified coordinator",
-            ));
-        }
+        let authorities = self.original_authorities();
         let mut connection = self.connection()?;
         let transaction = self.begin_write(&mut connection, Some(lease.store_fence()))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let stored = load_by_operation_id_tx(&transaction, command.operation_id())?
+        let stored = load_by_operation_id_tx(&transaction, command.operation_id(), authorities)?
             .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let authority =
+            checked_authority(&stored.operation, AdmissionAuthorityUse::Fresh, authorities)?;
+        require_claimant(&authority, lease.claimant_id())?;
         ensure_no_reserved_terminal_stage(&transaction, command.operation_id())?;
         qualify_generic_channel_command(&transaction, &stored.operation, command)?;
         verify_stored_recovery_claim(
@@ -64,16 +136,16 @@ impl SqliteAdmissionOperationStore {
                     trusted_now_unix_ms,
                     &self.serving_owner,
                 )?,
+                authorities,
             )?;
-        let checked = AdmissionExecutionNonceReservationV1::from_canonical_bytes(
+        let checked = authority.verify_reservation(
             reservation.canonical_bytes(),
             &stored.operation,
             &original,
-            reservation.issuer(),
             verification_time,
         )?;
         checked.require_operation_bound_profile()?;
-        let issued = issuance::verify(&transaction, &stored.operation)?
+        let issued = issuance::verify(&transaction, &stored.operation, authorities)?
             .ok_or_else(|| invariant("nonce reservation requires durable issuance"))?;
         super::nonce_preflight::verify_issued_cleanup(&transaction, &stored.operation, None)?;
         if issued.canonical_bytes() != checked.canonical_bytes() {
@@ -83,7 +155,7 @@ impl SqliteAdmissionOperationStore {
             .operation
             .apply_command(command, trusted_now_unix_ms)?;
         let AdmissionCommandResult::Applied(updated) = result else {
-            let retained = verify_reservation(&transaction, &stored.operation)?
+            let retained = verify_reservation(&transaction, &stored.operation, authorities)?
                 .ok_or_else(|| invariant("nonce replay lost its original reservation"))?;
             if retained.canonical_bytes() != reservation.canonical_bytes() {
                 return Err(invariant("nonce replay changed its immutable reservation"));
@@ -95,14 +167,16 @@ impl SqliteAdmissionOperationStore {
         let single_owned_approval = stored.operation.governed_approval_ledger_digest().is_some()
             && stored.operation.threshold_proposal_hash().is_none()
             && stored.operation.approval_set_hash().is_none();
-        if requirements.approval {
+        let threshold = if requirements.approval {
             threshold_approval::verify_nonce_capture_approval(
                 &transaction,
                 &stored.operation,
                 trusted_now_unix_ms,
                 &self.serving_owner,
-            )?;
-        }
+            )?
+        } else {
+            None
+        };
         let required_state = if requirements.approval && !single_owned_approval {
             AdmissionOperationState::ApprovalReserved
         } else {
@@ -134,15 +208,23 @@ impl SqliteAdmissionOperationStore {
                 params![
                     command.operation_id().as_str(),
                     checked.nonce_id().as_str(),
-                    checked.issuer().to_hex(),
+                    authority.dispatch_key().id().to_hex(),
                     checked.canonical_bytes(),
                     ready_json,
                     sqlite_i64(trusted_now_unix_ms, "reserved_at_unix_ms")?,
                 ],
             )
             .map_err(sqlite_error)?;
-        verify_reservation(&transaction, &updated)?;
+        verify_reservation(&transaction, &updated, authorities)?;
+        check_approval_before_commit(
+            &transaction,
+            &stored.operation,
+            threshold.as_ref(),
+            trusted_now_unix_ms,
+            &self.serving_owner,
+        )?;
         self.commit_write(transaction)?;
+        drop(threshold);
         self.sync_after_write(&connection)?;
         Ok(AdmissionCommandResult::Applied(updated))
     }
@@ -187,13 +269,27 @@ pub(super) fn qualify_generic_command(
 pub(super) fn verify_reservation(
     connection: &Connection,
     operation: &AdmissionOperationV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<AdmissionExecutionNonceReservationV1>, AdmissionOperationStoreError> {
+    Ok(
+        verify_reservation_with_authority(connection, operation, authorities)?
+            .map(|(nonce, _)| nonce),
+    )
+}
+
+/// Historical evidence only. When issuance exists, its independently resolved
+/// authority is the one used for the reservation and the caller's evidence.
+pub(super) fn verify_reservation_with_authority(
+    connection: &Connection,
+    operation: &AdmissionOperationV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<Option<CheckedNonce>, AdmissionOperationStoreError> {
     super::nonce_preflight::verify(connection, operation)?;
-    let issued = issuance::verify(connection, operation)?;
+    let issued = issuance::verify_with_authority(connection, operation, authorities)?;
     let row = connection
         .query_row(
             "SELECT CASE WHEN typeof(nonce_id) = 'text' AND length(nonce_id) BETWEEN 1 AND 512 AND octet_length(nonce_id) <= 2048 AND instr(nonce_id, char(0)) = 0 THEN nonce_id END,
-                    CASE WHEN typeof(issuer) = 'text' AND octet_length(issuer) BETWEEN 1 AND 4129 AND instr(issuer, char(0)) = 0 THEN issuer END,
+                    CASE WHEN typeof(issuer) = 'text' AND octet_length(issuer) = 64 * octet_length('0') AND length(issuer) = 64 AND instr(issuer, char(0)) = 0 AND issuer NOT GLOB '*[^0-9a-f]*' THEN issuer END,
                     CASE WHEN length(reservation_json) BETWEEN 1 AND 16384 THEN reservation_json END,
                     CASE WHEN length(ready_operation_json) BETWEEN 1 AND 262144 THEN ready_operation_json END,
                     reserved_at_unix_ms
@@ -276,34 +372,40 @@ pub(super) fn verify_reservation(
     }
     let original = retained_request::load_retained_request_tx(connection, operation)?
         .ok_or_else(|| invariant("durable nonce reservation lost its original request"))?;
-    let issuer_text = issuer;
-    let issuer = PublicKey::from_hex(&issuer_text).map_err(|error| invariant(error.to_string()))?;
-    if issuer.to_hex() != issuer_text {
-        return Err(invariant("durable nonce issuer is not canonical"));
-    }
+    let authority = match issued {
+        Some((issued, authority)) => {
+            if issued.canonical_bytes() != reservation_json.as_slice() {
+                return Err(invariant(
+                    "nonce reservation disagrees with its durable issuance",
+                ));
+            }
+            authority
+        }
+        None => checked_authority(operation, AdmissionAuthorityUse::Historical, authorities)?,
+    };
+    require_issuer_index(&authority, &issuer)?;
     let verification_time =
         crate::admission_operation_store::threshold_approval::nonce_verification_time_unix_ms(
             connection,
             operation,
             reserved_at,
+            authorities,
         )?;
-    let checked = AdmissionExecutionNonceReservationV1::from_canonical_bytes(
-        &reservation_json,
-        &ready,
-        &original,
-        &issuer,
-        verification_time,
-    )?;
+    let checked =
+        authority.verify_reservation(&reservation_json, &ready, &original, verification_time)?;
     if checked.nonce_id().as_str() != nonce_id {
         return Err(invariant("nonce reservation identifier was substituted"));
     }
-    if issued.is_some_and(|issued| issued.canonical_bytes() != checked.canonical_bytes()) {
-        return Err(invariant(
-            "nonce reservation disagrees with its durable issuance",
-        ));
-    }
-    history::verify(connection, operation, &ready, &checked, reserved_at)?;
-    Ok(Some(checked))
+    history::verify(
+        connection,
+        operation,
+        &ready,
+        &checked,
+        reserved_at,
+        &authority,
+        authorities,
+    )?;
+    Ok(Some((checked, authority)))
 }
 
 pub(super) fn verify_ownership(

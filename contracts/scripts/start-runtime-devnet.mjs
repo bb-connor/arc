@@ -17,17 +17,13 @@ const RPC_URL = `http://127.0.0.1:${PORT}`;
 const CHAIN_ID = 31337;
 const USDC_UNITS = 10n ** 6n;
 const DEPLOYMENT_NAME = process.env.CHIO_RUNTIME_DEPLOYMENT_NAME ?? "runtime-devnet.json";
-const OPERATOR_ED_KEY_HASH = process.env.CHIO_OPERATOR_ED_KEY_HASH;
-const OPERATOR_BINDING_TYPES = {
-  ChioOperatorBinding: [
-    { name: "operatorAddress", type: "address" },
-    { name: "edKeyHash", type: "bytes32" },
-    { name: "settlementKey", type: "address" },
-  ],
-};
+const RUNTIME_ACCOUNT_NAMES = new Set(["admin", "beneficiary", "depositor", "principal", "outsider"]);
 
-if (!OPERATOR_ED_KEY_HASH) {
-  throw new Error("CHIO_OPERATOR_ED_KEY_HASH is required");
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+  throw new Error("Invalid CHIO_DEVNET_PORT");
+}
+if (!/^runtime-devnet(?:-[A-Za-z0-9_-]+)?\.json$/.test(DEPLOYMENT_NAME)) {
+  throw new Error("Invalid CHIO_RUNTIME_DEPLOYMENT_NAME");
 }
 
 const ACCOUNT_CONFIG = [
@@ -60,19 +56,6 @@ async function deploy(name, signer, ...args) {
   return contract;
 }
 
-async function operatorBindingSignature(chainId, identityRegistryAddress, adminPrivateKey, operatorAddress, edKeyHash, settlementKey) {
-  return new ethers.Wallet(adminPrivateKey).signTypedData(
-    {
-      name: "ChioIdentityRegistry",
-      version: "1",
-      chainId,
-      verifyingContract: identityRegistryAddress,
-    },
-    OPERATOR_BINDING_TYPES,
-    { operatorAddress, edKeyHash, settlementKey },
-  );
-}
-
 function toHexBalance(amount) {
   return ethers.toBeHex(amount);
 }
@@ -96,13 +79,22 @@ let server;
 let provider;
 
 async function main() {
+  const accounts = ACCOUNT_CONFIG.filter(({ name }) => RUNTIME_ACCOUNT_NAMES.has(name));
+  if (
+    accounts.length !== RUNTIME_ACCOUNT_NAMES.size ||
+    new Set(accounts.map(({ name }) => name)).size !== accounts.length
+  ) {
+    throw new Error("Invalid runtime devnet account set");
+  }
   ensureDir(deploymentsDir);
 
   server = ganache.server({
     logging: { quiet: true },
-    chain: { chainId: CHAIN_ID, hardfork: "shanghai" },
+    // Advance one second per block independently of host time.
+    chain: { chainId: CHAIN_ID, hardfork: "shanghai", time: new Date("2026-01-01T00:00:00Z") },
+    miner: { timestampIncrement: 1 },
     wallet: {
-      accounts: ACCOUNT_CONFIG.map((account) => ({
+      accounts: accounts.map((account) => ({
         secretKey: account.privateKey,
         balance: toHexBalance(ethers.parseEther("1000")),
       })),
@@ -110,23 +102,23 @@ async function main() {
   });
 
   await new Promise((resolve, reject) => {
-    server.listen(PORT, (error) => (error ? reject(error) : resolve()));
+    server.listen(PORT, "127.0.0.1", (error) => (error ? reject(error) : resolve()));
   });
 
   provider = new ethers.JsonRpcProvider(RPC_URL);
+  if ((await provider.getNetwork()).chainId !== BigInt(CHAIN_ID)) {
+    throw new Error("Unexpected runtime devnet chain");
+  }
   const wallets = Object.fromEntries(
-    ACCOUNT_CONFIG.map((account) => {
+    accounts.map((account) => {
       const rawWallet = new ethers.Wallet(account.privateKey, provider);
       const signer = new ethers.NonceManager(rawWallet);
       signer.address = rawWallet.address;
-      signer.privateKey = account.privateKey;
       return [account.name, signer];
     }),
   );
 
-  const nowBlock = await provider.getBlock("latest");
-  const now = Number(nowBlock.timestamp);
-
+  const mockUsdc = await deploy("mocks/MockERC20", wallets.admin, "Mock USD Coin", "mUSDC", 6);
   const sequencerFeed = await deploy(
     "mocks/MockAggregatorV3",
     wallets.admin,
@@ -141,61 +133,22 @@ async function main() {
     "ETH / USD",
     3000n * 10n ** 8n,
   );
-  const mockUsdc = await deploy("mocks/MockERC20", wallets.admin, "Mock USD Coin", "mUSDC", 6);
-  const identityRegistry = await deploy("ChioIdentityRegistry", wallets.admin, wallets.admin.address);
-  const rootRegistry = await deploy(
-    "ChioRootRegistry",
-    wallets.admin,
-    await identityRegistry.getAddress(),
-  );
-  const escrow = await deploy(
-    "ChioEscrow",
-    wallets.admin,
-    await rootRegistry.getAddress(),
-    await identityRegistry.getAddress(),
-    wallets.admin.address,
-  );
-  const bondVault = await deploy(
-    "ChioBondVault",
-    wallets.admin,
-    await rootRegistry.getAddress(),
-    await identityRegistry.getAddress(),
-    wallets.admin.address,
-  );
+  const anchorRegistry = await deploy("ChioAnchorRegistry", wallets.admin);
   const priceResolver = await deploy(
     "ChioPriceResolver",
     wallets.admin,
     wallets.admin.address,
     await sequencerFeed.getAddress(),
   );
+  const escrow = await deploy("ChioEscrow", wallets.admin, wallets.admin.address);
+  const bondVault = await deploy("ChioBondVault", wallets.admin, wallets.admin.address);
 
-  await (
-    await identityRegistry.registerOperator(
-      wallets.operator.address,
-      OPERATOR_ED_KEY_HASH,
-      wallets.operator.address,
-      await operatorBindingSignature(
-        CHAIN_ID,
-        await identityRegistry.getAddress(),
-        wallets.admin.privateKey,
-        wallets.operator.address,
-        OPERATOR_ED_KEY_HASH,
-        wallets.operator.address,
-      ),
-    )
-  ).wait();
-  const operatorRecord = await identityRegistry.getOperator(wallets.operator.address);
   await (await escrow.setTokenAllowed(await mockUsdc.getAddress(), true)).wait();
   await (await bondVault.setTokenAllowed(await mockUsdc.getAddress(), true)).wait();
-  await (
-    await rootRegistry
-      .connect(wallets.operator)
-      .registerDelegate(wallets.delegate.address, BigInt(now + 3600))
-  ).wait();
 
   await (await mockUsdc.mint(wallets.depositor.address, 5_000_000n * USDC_UNITS)).wait();
   await (await mockUsdc.mint(wallets.principal.address, 5_000_000n * USDC_UNITS)).wait();
-  await (
+  const setupReceipt = await (
     await priceResolver.registerFeed(
       ethers.keccak256(ethers.toUtf8Bytes("ETH")),
       ethers.keccak256(ethers.toUtf8Bytes("USD")),
@@ -203,6 +156,7 @@ async function main() {
       3600,
     )
   ).wait();
+  const setupBlock = await setupReceipt.getBlock();
 
   const deploymentPath = path.join(deploymentsDir, DEPLOYMENT_NAME);
   const deployment = {
@@ -210,15 +164,11 @@ async function main() {
     network_name: "Ganache Runtime Devnet",
     chain_id: `eip155:${CHAIN_ID}`,
     rpc_url: RPC_URL,
-    deployed_at: new Date().toISOString(),
-    operator_address: wallets.operator.address,
-    operator_epoch: Number(operatorRecord.operatorEpoch),
-    delegate_address: wallets.delegate.address,
+    deployed_at: new Date(setupBlock.timestamp * 1000).toISOString(),
     settlement_token_symbol: "mUSDC",
     settlement_token_address: await mockUsdc.getAddress(),
     contracts: {
-      identity_registry: await identityRegistry.getAddress(),
-      root_registry: await rootRegistry.getAddress(),
+      anchor_registry: await anchorRegistry.getAddress(),
       escrow: await escrow.getAddress(),
       bond_vault: await bondVault.getAddress(),
       price_resolver: await priceResolver.getAddress(),
@@ -232,21 +182,29 @@ async function main() {
     ),
   };
 
-  fs.writeFileSync(deploymentPath, `${JSON.stringify(normalizeBigints(deployment), null, 2)}\n`);
+  // The Rust harness reads as soon as the final path appears.
+  const temporaryPath = `${deploymentPath}.${process.pid}.tmp`;
+  fs.writeFileSync(temporaryPath, `${JSON.stringify(normalizeBigints(deployment), null, 2)}\n`, {
+    flag: "wx",
+  });
+  fs.renameSync(temporaryPath, deploymentPath);
   console.log(`CHIO_DEVNET_READY ${deploymentPath}`);
 }
 
-function shutdown(code = 0) {
-  Promise.resolve()
-    .then(async () => {
-      provider?.destroy?.();
-      await new Promise((resolve) => server?.close(() => resolve()));
-    })
-    .finally(() => process.exit(code));
+// Register before READY so a caller can stop as soon as the manifest exists.
+// Ganache 7.9 returns a promise from close(). Let a rejected close fail the run.
+const stopped = new Promise((resolve) => {
+  process.once("SIGINT", resolve);
+  process.once("SIGTERM", resolve);
+});
+
+try {
+  await main();
+  await stopped;
+} finally {
+  try {
+    provider?.destroy?.();
+  } finally {
+    await server?.close();
+  }
 }
-
-process.on("SIGINT", () => shutdown(0));
-process.on("SIGTERM", () => shutdown(0));
-
-await main();
-await new Promise(() => {});

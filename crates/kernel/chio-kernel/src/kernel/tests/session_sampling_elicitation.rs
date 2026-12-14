@@ -4,12 +4,15 @@ fn sampling_validation_requires_policy_and_negotiation() {
     let mut kernel = make_kernel(make_config());
     let agent_kp = make_keypair();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
-    let parent_context =
-        make_operation_context(&session_id, "parent-1", &agent_kp.public_key().to_hex());
+    let parent_context = make_operation_context(
+        &session_id,
+        "parent-1",
+        &agent_kp.public_key().id().to_hex(),
+    );
     kernel
         .begin_session_request(&parent_context, OperationKind::ToolCall, true)
         .unwrap();
@@ -112,14 +115,14 @@ fn elicitation_validation_requires_policy_and_form_negotiation() {
     let mut kernel = make_kernel(make_config());
     let agent_kp = make_keypair();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let parent_context = make_operation_context(
         &session_id,
         "parent-elicit-1",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel
         .begin_session_request(&parent_context, OperationKind::ToolCall, true)

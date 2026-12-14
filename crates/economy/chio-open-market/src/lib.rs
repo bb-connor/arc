@@ -22,6 +22,7 @@ pub use chio_governance as governance;
 pub use chio_listing as listing;
 
 pub(crate) mod authority;
+pub use authority::OpenMarketAuthority;
 pub mod bidding;
 pub mod evaluation;
 pub mod evidence;
@@ -30,7 +31,6 @@ pub mod finding_admission;
 pub mod finding_audit;
 pub mod finding_bid_policy;
 pub mod finding_penalty;
-pub mod finding_pheromone;
 pub mod finding_slash_amount;
 pub mod fiscal_adapter;
 #[cfg(kani)]

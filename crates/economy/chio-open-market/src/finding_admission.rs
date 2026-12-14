@@ -13,24 +13,28 @@
 //! the real [`bid`] path unchanged.
 
 use chio_finding::{
-    signed_envelope_sha256, verify_finding, verify_signed_admission, verify_signed_bond_backing,
+    verify_finding, verify_signed_admission, verify_signed_bond_backing,
     verify_signed_market_terms, verify_signed_seller_authorization, FindingAdmission, FindingError,
     SignedFindingAdmission, SignedFindingBondBacking, SignedFindingMarketTerms,
     SignedFindingSellerAuthorization,
 };
 use chio_fiscal::FiscalResolver;
 
-use crate::bidding::{bid, BidMintContext, BiddingError, SignedAskResponse, SignedBidRequest};
+use crate::authority::{enrolled_key, OpenMarketAuthority};
+use crate::bidding::{
+    bid, BidMintContext, BiddingError, SellerCapabilityBinding, SignedAskResponse, SignedBidRequest,
+};
 use crate::capability::scope::{
     Constraint, FindingPurchaseMarkerV1, FindingSettlementSelector, MonetaryAmount, Operation,
 };
-use crate::crypto::{sha256_hex, PublicKey};
+use crate::crypto::{AuthorityRole, KeyId, KeySet, RoleKeyResolver, RoleSigner};
 use crate::evaluation::OpenMarketPenaltyEvaluation;
 use crate::fee_schedule::{OpenMarketBondClass, SignedOpenMarketFeeSchedule};
 use crate::fiscal_adapter::{
-    authorize_fiscal_open_market_fee_schedule, signed_fee_schedule_digest,
-    verify_trusted_fee_schedule, FiscalFeeScheduleBinding, FiscalOpenMarketError,
+    authorize_fiscal_open_market_fee_schedule, verify_trusted_fee_schedule,
+    FiscalFeeScheduleBinding, FiscalOpenMarketError,
 };
+use crate::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 
 /// Fee-schedule authorization mode for admission verification.
 #[derive(Clone, Copy)]
@@ -67,13 +71,13 @@ pub enum FindingAdmissionError {
     AdmissionNotYetLive,
     #[error("admission has expired at the verification time")]
     AdmissionExpired,
-    #[error("terms envelope digest does not match the admission binding")]
+    #[error("terms statement reference does not match the admission binding")]
     TermsDigestMismatch,
     #[error("terms envelope rejected: {0}")]
     TermsEnvelope(FindingError),
     #[error("market terms are not yet live at the verification time")]
     TermsNotYetLive,
-    #[error("backing envelope digest does not match the admission binding")]
+    #[error("backing statement reference does not match the admission binding")]
     BackingDigestMismatch,
     #[error("backing envelope rejected: {0}")]
     BackingEnvelope(FindingError),
@@ -103,7 +107,7 @@ pub enum FindingAdmissionError {
     PenaltyEvaluationUnresolved,
     #[error("an enforced penalty blocks admission for this listing")]
     AdmissionBlockedByPenalty,
-    #[error("fee schedule envelope digest does not match the admission binding")]
+    #[error("fee schedule statement reference does not match the admission binding")]
     FeeScheduleDigestMismatch,
     #[error("fee schedule envelope rejected: {0}")]
     FeeScheduleEnvelope(FiscalOpenMarketError),
@@ -135,7 +139,7 @@ pub enum FindingAdmissionError {
     ProviderAuthorityMismatch,
     #[error("purchase scope does not match the admitted provider server and reveal tool")]
     ProviderToolMismatch,
-    #[error("seller authorization envelope digest does not match the admission binding")]
+    #[error("seller authorization statement reference does not match the admission binding")]
     SellerAuthorizationDigestMismatch,
     #[error("seller authorization envelope rejected: {0}")]
     SellerAuthorizationEnvelope(FindingError),
@@ -153,8 +157,6 @@ pub enum FindingAdmissionError {
     FindingMismatch,
     #[error("finding artifact rejected: {0}")]
     FindingArtifact(FindingError),
-    #[error("finding artifact cannot be canonically bound to the admission")]
-    FindingArtifactCanonical,
     #[error("finding artifact digest does not match the admission binding")]
     FindingArtifactDigestMismatch,
     #[error("finding is not yet live at the purchase clock")]
@@ -193,7 +195,7 @@ pub enum FindingAllocationStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindingAllocationSnapshot {
     pub allocation_id: String,
-    pub backing_envelope_sha256: String,
+    pub backing_ref: SignedBodyRef,
     pub expires_at: u64,
     pub status: FindingAllocationStatus,
     /// Present only when this allocation is consumed by the named active
@@ -226,22 +228,25 @@ pub struct FindingConstituentExpiryBounds {
 #[derive(Clone)]
 pub struct FindingAdmissionContext<'a> {
     /// Configured venue authority key the admission must verify under.
-    pub venue_authority: &'a PublicKey,
+    pub venue_authority: &'a KeyId,
+    /// Pinned Subject issuer of the finding and its seller authorization.
+    pub finding_issuer: &'a KeyId,
+    /// Trusted association between the authorized seller and the offer signer.
+    pub seller_capability: SellerCapabilityBinding,
     /// Configured venue identity the admission body must name.
     pub venue_id: &'a str,
     /// Unix seconds at verification; both admission liveness bounds are
     /// checked against it.
     pub now: u64,
-    /// The exact signed fee schedule the admission binds by envelope
-    /// digest.
+    /// The signed fee schedule the admission binds by statement reference.
     pub fee_schedule: &'a SignedOpenMarketFeeSchedule,
     /// Fee-schedule authorization gate. With no fiscal runtime the
     /// schedule verifies against the trusted
     /// operator signers (the issuance precedent); with fiscal governance
     /// live it authorizes through the resolver.
     pub fee_schedule_gate: FindingFeeScheduleGate<'a>,
-    /// Trusted open-market governing authority signers.
-    pub trusted_local_operator_signers: &'a [PublicKey],
+    /// Pinned listing and fee schedule keys, plus the enrolled role keys.
+    pub authority: &'a OpenMarketAuthority<'a>,
     /// Exact issuer-signed seller authorization whose digest the admission
     /// binds. The provider tool is derived from this authenticated body.
     pub seller_authorization: &'a SignedFindingSellerAuthorization,
@@ -264,7 +269,7 @@ pub struct FindingAdmissionContext<'a> {
     /// re-admits.
     pub penalty_gate: FindingAdmissionPenaltyGate<'a>,
     /// Configured collateral authority key the backing must verify under.
-    pub collateral_authority: &'a PublicKey,
+    pub collateral_authority: &'a KeyId,
     /// Explicit expiry bounds for constituents the admission carries only
     /// as digests, resolved by the caller that holds their exact bytes.
     pub constituent_expiry_bounds: FindingConstituentExpiryBounds,
@@ -277,7 +282,11 @@ pub struct FindingAdmissionContext<'a> {
 #[derive(Debug, Clone)]
 pub struct VerifiedFindingAdmission {
     admission: FindingAdmission,
-    admission_envelope_sha256: String,
+    admission_ref: SignedBodyRef,
+    listing_signer: KeyId,
+    finding_issuer: KeyId,
+    authorized_seller: KeyId,
+    seller_capability: SellerCapabilityBinding,
     provider_tool: String,
 }
 
@@ -319,10 +328,10 @@ impl VerifiedFindingAdmission {
         self.admission.issued_at
     }
 
-    /// Digest of the exact signed admission that produced this witness.
+    /// Signer-bound statement that produced this witness.
     #[must_use]
-    pub fn admission_envelope_sha256(&self) -> &str {
-        &self.admission_envelope_sha256
+    pub fn admission_ref(&self) -> SignedBodyRef {
+        self.admission_ref
     }
 
     /// Reveal tool authenticated by the admission's seller authorization.
@@ -343,7 +352,7 @@ pub struct VerifiedFindingPurchaseAsk {
     #[serde(skip)]
     minting_admission_id: String,
     #[serde(skip)]
-    minting_admission_envelope_sha256: String,
+    minting_admission_ref: SignedBodyRef,
     #[serde(skip)]
     provider_tool: String,
 }
@@ -396,24 +405,37 @@ enum AllocationRequirement {
     ActiveAdmission,
 }
 
+// This is an identity comparison only. Each original signature must also
+// pass its pinned verifier before the admission witness can be constructed.
+fn statement_ref<T: SignedExportPayload + Clone>(
+    statement: &SignedExportEnvelope<T>,
+    label: &'static str,
+) -> Result<SignedBodyRef, FindingError> {
+    statement
+        .body_ref()
+        .map_err(|_| FindingError::NonCanonicalBytes(label))
+}
+
 fn verify_finding_admission_inner(
     signed: &SignedFindingAdmission,
     context: &FindingAdmissionContext<'_>,
     allocation_requirement: AllocationRequirement,
 ) -> Result<VerifiedFindingAdmission, FindingAdmissionError> {
-    verify_signed_admission(signed, context.venue_authority, context.venue_id)
+    let keys = context.authority.keys;
+    verify_signed_admission(signed, context.venue_authority, context.venue_id, keys)
         .map_err(FindingAdmissionError::AdmissionEnvelope)?;
     let admission = &signed.body;
-    let seller_authorization_digest = signed_envelope_sha256(context.seller_authorization)
-        .map_err(FindingAdmissionError::SellerAuthorizationEnvelope)?;
-    if seller_authorization_digest != admission.seller_authorization_envelope_sha256 {
+    let seller_authorization_digest =
+        statement_ref(context.seller_authorization, "seller_authorization")
+            .map_err(FindingAdmissionError::SellerAuthorizationEnvelope)?;
+    if seller_authorization_digest != admission.seller_authorization_ref {
         return Err(FindingAdmissionError::SellerAuthorizationDigestMismatch);
     }
-    verify_signed_seller_authorization(context.seller_authorization)
+    verify_signed_seller_authorization(context.seller_authorization, context.finding_issuer, keys)
         .map_err(FindingAdmissionError::SellerAuthorizationEnvelope)?;
     let seller_authorization = &context.seller_authorization.body;
     if seller_authorization.finding_id != admission.finding_id
-        || seller_authorization.finding_artifact_sha256 != admission.finding_artifact_sha256
+        || seller_authorization.finding_artifact_ref != admission.finding_artifact_ref
         || seller_authorization.listing_id != admission.listing_id
         || seller_authorization.provider_server_id != admission.server_id
     {
@@ -455,31 +477,44 @@ fn verify_finding_admission_inner(
 
     // The exact seller-signed terms envelope, bound by digest.
     let terms_digest =
-        signed_envelope_sha256(context.terms).map_err(FindingAdmissionError::TermsEnvelope)?;
-    if terms_digest != admission.terms_envelope_sha256 {
+        statement_ref(context.terms, "terms").map_err(FindingAdmissionError::TermsEnvelope)?;
+    if terms_digest != admission.terms_ref {
         return Err(FindingAdmissionError::TermsDigestMismatch);
     }
-    verify_signed_market_terms(context.terms).map_err(FindingAdmissionError::TermsEnvelope)?;
+    verify_signed_market_terms(context.terms, &seller_authorization.seller, keys)
+        .map_err(FindingAdmissionError::TermsEnvelope)?;
     if context.now < context.terms.body.issued_at {
         return Err(FindingAdmissionError::TermsNotYetLive);
     }
     if context.terms.body.finding_id != admission.finding_id
-        || context.terms.body.finding_artifact_sha256 != admission.finding_artifact_sha256
+        || context.terms.body.finding_artifact_ref != admission.finding_artifact_ref
         || context.terms.body.listing_id != admission.listing_id
-        || context.terms.body.verifier_profile_envelope_sha256 != admission.profile_envelope_sha256
+        || context.terms.body.verifier_profile_ref != admission.profile_ref
         || context.terms.body.seller != seller_authorization.seller
     {
         return Err(FindingAdmissionError::TermsIdentityMismatch);
     }
 
+    // The finding issuer authorizes the terms seller. Deployment policy
+    // designates the Capability key of the issuer or that delegate.
+    context
+        .seller_capability
+        .verify_for_finding(context.finding_issuer, &seller_authorization.seller, keys)
+        .map_err(FindingAdmissionError::Bidding)?;
+    enrolled_key(keys, AuthorityRole::Subject, &context.authority.listing)
+        .map_err(|_| FindingAdmissionError::ProviderAuthorityMismatch)?;
+    if context.seller_capability.issuer == context.authority.listing {
+        return Err(FindingAdmissionError::ProviderAuthorityMismatch);
+    }
+
     // The exact backing envelope, bound by digest and verified under the
     // pinned collateral authority.
-    let backing_digest =
-        signed_envelope_sha256(context.backing).map_err(FindingAdmissionError::BackingEnvelope)?;
-    if backing_digest != admission.backing_envelope_sha256 {
+    let backing_digest = statement_ref(context.backing, "backing")
+        .map_err(FindingAdmissionError::BackingEnvelope)?;
+    if backing_digest != admission.backing_ref {
         return Err(FindingAdmissionError::BackingDigestMismatch);
     }
-    verify_signed_bond_backing(context.backing, context.collateral_authority)
+    verify_signed_bond_backing(context.backing, context.collateral_authority, keys)
         .map_err(FindingAdmissionError::BackingEnvelope)?;
     if context.backing.body.allocation_id != admission.backing_allocation_id {
         return Err(FindingAdmissionError::AllocationMismatch);
@@ -492,7 +527,7 @@ fn verify_finding_admission_inner(
     }
     let snapshot = &context.allocation_snapshot;
     if snapshot.allocation_id != context.backing.body.allocation_id
-        || snapshot.backing_envelope_sha256 != backing_digest
+        || snapshot.backing_ref != backing_digest
         || snapshot.expires_at != context.backing.body.expires_at
     {
         return Err(FindingAdmissionError::AllocationSnapshotMismatch);
@@ -535,25 +570,25 @@ fn verify_finding_admission_inner(
 
     // The exact signed fee schedule, bound by digest, authorized by the
     // fiscal governance gate.
-    let schedule_digest = signed_fee_schedule_digest(context.fee_schedule)
-        .map_err(FindingAdmissionError::FeeScheduleEnvelope)?;
-    if schedule_digest != admission.fee_schedule_envelope_sha256 {
+    let schedule_digest = context.fee_schedule.body_ref().map_err(|error| {
+        FindingAdmissionError::FeeScheduleEnvelope(FiscalOpenMarketError::InvalidFeeSchedule(
+            error.to_string(),
+        ))
+    })?;
+    if schedule_digest != admission.fee_schedule_ref {
         return Err(FindingAdmissionError::FeeScheduleDigestMismatch);
     }
     match context.fee_schedule_gate {
         FindingFeeScheduleGate::Ungoverned => {
-            verify_trusted_fee_schedule(
-                context.fee_schedule,
-                context.trusted_local_operator_signers,
-            )
-            .map_err(FindingAdmissionError::FeeScheduleUnauthorized)?;
+            verify_trusted_fee_schedule(context.fee_schedule, context.authority)
+                .map_err(FindingAdmissionError::FeeScheduleUnauthorized)?;
         }
         FindingFeeScheduleGate::Fiscal { resolver, binding } => {
             authorize_fiscal_open_market_fee_schedule(
                 context.fee_schedule,
                 binding,
                 resolver,
-                context.trusted_local_operator_signers,
+                context.authority,
             )
             .map_err(FindingAdmissionError::FeeScheduleUnauthorized)?;
         }
@@ -606,6 +641,10 @@ fn verify_finding_admission_inner(
         (context.terms.body.expires_at, "terms"),
         (context.backing.body.expires_at, "backing"),
         (
+            admission.reservation_authority.valid_until,
+            "reservation_authority",
+        ),
+        (
             admission.purchase_authority.valid_until,
             "purchase_authority",
         ),
@@ -643,21 +682,23 @@ fn verify_finding_admission_inner(
     // The allocation commits the terms, profile, and fee schedule it was
     // sized against. Without these equalities an allocation minted for one
     // set of terms could back an admission citing another.
-    if context.backing.body.terms_envelope_sha256 != admission.terms_envelope_sha256
-        || context.backing.body.profile_envelope_sha256 != admission.profile_envelope_sha256
-        || context.backing.body.fee_schedule_envelope_sha256
-            != admission.fee_schedule_envelope_sha256
-        || context.backing.body.authorization_envelope_sha256
-            != admission.seller_authorization_envelope_sha256
+    if context.backing.body.terms_ref != admission.terms_ref
+        || context.backing.body.profile_ref != admission.profile_ref
+        || context.backing.body.fee_schedule_ref != admission.fee_schedule_ref
+        || context.backing.body.authorization_ref != admission.seller_authorization_ref
     {
         return Err(FindingAdmissionError::BackingBindingMismatch);
     }
 
-    let admission_envelope_sha256 =
-        signed_envelope_sha256(signed).map_err(FindingAdmissionError::AdmissionEnvelope)?;
+    let admission_ref =
+        statement_ref(signed, "admission").map_err(FindingAdmissionError::AdmissionEnvelope)?;
     Ok(VerifiedFindingAdmission {
         admission: admission.clone(),
-        admission_envelope_sha256,
+        admission_ref,
+        listing_signer: context.authority.listing,
+        finding_issuer: *context.finding_issuer,
+        authorized_seller: seller_authorization.seller,
+        seller_capability: context.seller_capability,
         provider_tool: seller_authorization.provider_tool.clone(),
     })
 }
@@ -690,14 +731,21 @@ pub fn bid_with_finding_admission(
     if bid_context.listing.listing_id() != admission.listing_id() {
         return Err(FindingAdmissionError::ListingMismatch);
     }
-    let listing_digest = signed_envelope_sha256(&bid_context.listing.listing)
+    if bid_context.issuer_id != admission.seller_capability.issuer
+        || bid_context.listing_signer != admission.listing_signer
+        || bid_context.listing.publisher.operator_id != admission.admission().publisher_operator_id
+        || bid_context.listing.listing.body.subject.actor_id != admission.admission().server_id
+    {
+        return Err(FindingAdmissionError::ProviderAuthorityMismatch);
+    }
+    let listing_digest = statement_ref(&bid_context.listing.listing, "listing")
         .map_err(FindingAdmissionError::AdmissionEnvelope)?;
-    if listing_digest != admission.admission().listing_envelope_sha256 {
+    if listing_digest != admission.admission().listing_ref {
         return Err(FindingAdmissionError::ListingMismatch);
     }
-    let hint_digest = signed_envelope_sha256(&bid_context.listing.pricing)
+    let hint_digest = statement_ref(&bid_context.listing.pricing, "pricing_hint")
         .map_err(FindingAdmissionError::AdmissionEnvelope)?;
-    if hint_digest != admission.admission().pricing_hint_envelope_sha256 {
+    if hint_digest != admission.admission().pricing_hint_ref {
         return Err(FindingAdmissionError::PricingHintMismatch);
     }
     bid(request, bid_context).map_err(FindingAdmissionError::Bidding)
@@ -713,15 +761,14 @@ fn is_lowercase_sha256_hex(value: &str) -> bool {
 fn verify_admitted_finding(
     admission: &VerifiedFindingAdmission,
     finding: &chio_finding::Finding,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingAdmissionError> {
-    verify_finding(finding).map_err(FindingAdmissionError::FindingArtifact)?;
+    let reference = verify_finding(finding, &admission.finding_issuer, keys)
+        .map_err(FindingAdmissionError::FindingArtifact)?;
     if finding.finding_id != admission.finding_id() {
         return Err(FindingAdmissionError::FindingMismatch);
     }
-    let digest = crate::canonical_json_bytes(finding)
-        .map(|bytes| sha256_hex(&bytes))
-        .map_err(|_| FindingAdmissionError::FindingArtifactCanonical)?;
-    if digest != admission.admission().finding_artifact_sha256 {
+    if reference != admission.admission().finding_artifact_ref {
         return Err(FindingAdmissionError::FindingArtifactDigestMismatch);
     }
     Ok(())
@@ -745,11 +792,12 @@ pub fn bid_with_finding_purchase(
     mut bid_context: BidMintContext<'_>,
     admission: &VerifiedFindingAdmission,
     finding: &chio_finding::Finding,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedFindingPurchaseAsk, FindingAdmissionError> {
     if !bid_context.grant_constraints.is_empty() || bid_context.dpop_required.is_some() {
         return Err(FindingAdmissionError::MintContextPreoccupied);
     }
-    verify_admitted_finding(admission, finding)?;
+    verify_admitted_finding(admission, finding, keys)?;
     if !is_lowercase_sha256_hex(&finding.payload_sha256) {
         return Err(FindingAdmissionError::FindingDigestMalformed);
     }
@@ -767,16 +815,14 @@ pub fn bid_with_finding_purchase(
     {
         return Err(FindingAdmissionError::ProviderToolMismatch);
     }
-    if bid_context.issuer_keypair.public_key()
-        != bid_context
-            .listing
-            .listing
-            .body
-            .namespace_ownership
-            .signer_public_key
-    {
-        return Err(FindingAdmissionError::ProviderAuthorityMismatch);
-    }
+    admission
+        .seller_capability
+        .verify_for_finding(
+            &admission.finding_issuer,
+            &admission.authorized_seller,
+            keys,
+        )
+        .map_err(FindingAdmissionError::Bidding)?;
     bid_context.grant_constraints = vec![
         Constraint::OutputDigestSha256(finding.payload_sha256.clone()),
         Constraint::RequireFindingPurchase(Box::new(FindingPurchaseMarkerV1 {
@@ -790,7 +836,7 @@ pub fn bid_with_finding_purchase(
         VerifiedFindingPurchaseAsk {
             ask,
             minting_admission_id: admission.admission().admission_id.clone(),
-            minting_admission_envelope_sha256: admission.admission_envelope_sha256().to_owned(),
+            minting_admission_ref: admission.admission_ref(),
             provider_tool: admission.provider_tool().to_owned(),
         }
     })
@@ -798,8 +844,9 @@ pub fn bid_with_finding_purchase(
 
 /// Accept a delivery-committed purchase ask against the authoritative
 /// reservation, enforcing the exact single-grant delivery profile and
-/// exact amount equality before delegating to the unchanged pure
-/// [`accept`](crate::bidding::accept).
+/// exact amount equality before [`accept`](crate::bidding::accept)
+/// checks the original ask and token. Purchase authorization remains
+/// unavailable while v1 lacks the required independent evidence.
 ///
 /// The pure accept path tolerates a reservation that covers at least the
 /// token liability; a purchase requires exact equality across the quoted
@@ -808,14 +855,15 @@ pub fn bid_with_finding_purchase(
 pub fn accept_finding_purchase(
     ask: &VerifiedFindingPurchaseAsk,
     reservation: &crate::bidding::VerifiedReservationReceipt,
-    acceptor_keypair: &crate::crypto::Keypair,
+    acceptor: &RoleSigner,
     accepted_at: u64,
     admission: &VerifiedFindingAdmission,
     finding: &chio_finding::Finding,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<crate::bidding::SignedAcceptedBid, FindingAdmissionError> {
-    verify_admitted_finding(admission, finding)?;
+    verify_admitted_finding(admission, finding, keys)?;
     if ask.minting_admission_id != admission.admission().admission_id
-        || ask.minting_admission_envelope_sha256 != admission.admission_envelope_sha256()
+        || ask.minting_admission_ref != admission.admission_ref()
         || ask.provider_tool != admission.provider_tool()
     {
         return Err(FindingAdmissionError::MintingAdmissionMismatch);
@@ -882,6 +930,24 @@ pub fn accept_finding_purchase(
     {
         return Err(FindingAdmissionError::AmountMismatch);
     }
-    crate::bidding::accept(ask, reservation, acceptor_keypair, accepted_at)
-        .map_err(FindingAdmissionError::Bidding)
+    let policy = &admission.admission().reservation_authority;
+    if *reservation.signer() != policy.key {
+        return Err(FindingAdmissionError::Bidding(
+            BiddingError::ReservationReceiptInvalid,
+        ));
+    }
+    let expected = admission.seller_capability.issuer;
+    let issuer = enrolled_key(keys, AuthorityRole::Capability, &expected)
+        .map_err(|_| FindingAdmissionError::ProviderAuthorityMismatch)?;
+    let side_keys = KeySet::from_untrusted_entries([(expected, issuer)])
+        .map_err(|_| FindingAdmissionError::ProviderAuthorityMismatch)?;
+    crate::bidding::accept(
+        ask,
+        reservation,
+        acceptor,
+        accepted_at,
+        &expected,
+        &side_keys,
+    )
+    .map_err(FindingAdmissionError::Bidding)
 }

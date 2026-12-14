@@ -1,12 +1,12 @@
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use std::collections::BTreeSet;
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{KeyId, RoleSigner};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    fiscal_signer_key_id, FiscalDomain, FiscalError, SignedFiscalSchedule, VerifiedFiscalCharter,
-    VerifiedFiscalSchedule,
+    FiscalDomain, FiscalError, SignedFiscalSchedule, VerifiedFiscalCharter, VerifiedFiscalSchedule,
 };
 
 use crate::fiscal::verify_schedule_issuer;
@@ -17,7 +17,7 @@ use super::proposal::{
     FiscalProposalTarget, VerifiedFiscalProposal, VerifiedFiscalProposalAdmission,
 };
 use super::support::{
-    lifecycle_digest, require_digest, require_positive, signed_envelope_digest, verify_envelope,
+    lifecycle_digest, require_digest, require_positive, statement_ref, verify_envelope,
 };
 
 pub const FISCAL_APPROVAL_SCHEMA: &str = "chio.fiscal.approval.v1";
@@ -30,7 +30,7 @@ pub const FISCAL_APPROVAL_SET_DIGEST_DOMAIN: &str = "chio.fiscal.approval-set.di
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FiscalScheduleHead {
     pub schedule_id: String,
-    pub schedule_digest: String,
+    pub schedule_ref: SignedBodyRef,
     pub sequence: u64,
 }
 
@@ -38,14 +38,13 @@ impl FiscalScheduleHead {
     pub fn from_signed(schedule: &SignedFiscalSchedule) -> Result<Self, FiscalError> {
         Ok(Self {
             schedule_id: schedule.body.schedule_id.clone(),
-            schedule_digest: signed_envelope_digest(schedule)?,
+            schedule_ref: statement_ref(schedule)?,
             sequence: schedule.body.sequence,
         })
     }
 
     pub(super) fn validate(&self) -> Result<(), FiscalError> {
         require_digest(&self.schedule_id, "schedule_head.schedule_id")?;
-        require_digest(&self.schedule_digest, "schedule_head.schedule_digest")?;
         require_positive(self.sequence, "schedule_head.sequence")
     }
 }
@@ -55,11 +54,11 @@ impl FiscalScheduleHead {
 pub struct FiscalApproval {
     pub schema: String,
     pub approval_id: String,
-    pub signer_key_id: String,
+    pub signer_key_id: KeyId,
     pub proposal_id: String,
-    pub proposal_digest: String,
+    pub proposal_ref: SignedBodyRef,
     pub admission_id: String,
-    pub admission_digest: String,
+    pub admission_ref: SignedBodyRef,
     pub approved_at: u64,
     pub approval_expires_at: u64,
 }
@@ -68,11 +67,11 @@ pub struct FiscalApproval {
 #[serde(rename_all = "camelCase")]
 struct FiscalApprovalIdPreimage<'a> {
     schema: &'a str,
-    signer_key_id: &'a str,
+    signer_key_id: &'a KeyId,
     proposal_id: &'a str,
-    proposal_digest: &'a str,
+    proposal_ref: &'a SignedBodyRef,
     admission_id: &'a str,
-    admission_digest: &'a str,
+    admission_ref: &'a SignedBodyRef,
     approved_at: u64,
     approval_expires_at: u64,
 }
@@ -85,9 +84,9 @@ impl FiscalApproval {
                 schema: &self.schema,
                 signer_key_id: &self.signer_key_id,
                 proposal_id: &self.proposal_id,
-                proposal_digest: &self.proposal_digest,
+                proposal_ref: &self.proposal_ref,
                 admission_id: &self.admission_id,
-                admission_digest: &self.admission_digest,
+                admission_ref: &self.admission_ref,
                 approved_at: self.approved_at,
                 approval_expires_at: self.approval_expires_at,
             },
@@ -108,7 +107,7 @@ impl FiscalApprovalBuilder {
         proposal: &VerifiedFiscalProposal,
         admission: &VerifiedFiscalProposalAdmission,
         current_charter: &VerifiedFiscalCharter,
-        keypair: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<SignedFiscalApproval, FiscalError> {
         let approval_expires_at = self
             .approved_at
@@ -117,16 +116,16 @@ impl FiscalApprovalBuilder {
         let mut body = FiscalApproval {
             schema: FISCAL_APPROVAL_SCHEMA.to_owned(),
             approval_id: String::new(),
-            signer_key_id: fiscal_signer_key_id(&keypair.public_key())?,
+            signer_key_id: crate::fiscal::signer_id(signer)?,
             proposal_id: proposal.body().proposal_id.clone(),
-            proposal_digest: proposal.digest().to_owned(),
+            proposal_ref: proposal.body_ref(),
             admission_id: admission.body().admission_id.clone(),
-            admission_digest: admission.digest().to_owned(),
+            admission_ref: admission.body_ref(),
             approved_at: self.approved_at,
             approval_expires_at,
         };
         body.approval_id = body.expected_id()?;
-        SignedFiscalApproval::sign(body, keypair)
+        SignedFiscalApproval::sign(body, signer)
             .map_err(|error| FiscalError::Canonicalization(error.to_string()))
     }
 }
@@ -134,7 +133,7 @@ impl FiscalApprovalBuilder {
 #[derive(Debug, Clone)]
 pub struct VerifiedFiscalApproval {
     signed: SignedFiscalApproval,
-    digest: String,
+    digest: SignedBodyRef,
 }
 
 impl VerifiedFiscalApproval {
@@ -161,12 +160,12 @@ impl VerifiedFiscalApproval {
             .checked_add(current_charter.body().approval_ttl_seconds)
             .ok_or(FiscalError::InvalidField("approval.approval_expires_at"))?;
         if body.approval_id != body.expected_id()?
-            || body.signer_key_id != fiscal_signer_key_id(&signed.signer_key)?
-            || signed.signer_key != member.public_key
+            || body.signer_key_id != signed.signer
+            || signed.signer != member.key_id
             || body.proposal_id != proposal.body().proposal_id
-            || body.proposal_digest != proposal.digest()
+            || body.proposal_ref != proposal.body_ref()
             || body.admission_id != admission.body().admission_id
-            || body.admission_digest != admission.digest()
+            || body.admission_ref != admission.body_ref()
             || body.approved_at < admission.body().admitted_at
             || body.approved_at > verify_at
             || body.approval_expires_at != expected_expiry
@@ -177,8 +176,7 @@ impl VerifiedFiscalApproval {
         {
             return Err(FiscalError::InvalidField("approval.binding"));
         }
-        verify_envelope(&signed)?;
-        let digest = signed_envelope_digest(&signed)?;
+        let digest = verify_envelope(&signed, current_charter.enrollment.keys())?;
         Ok(Self { signed, digest })
     }
 
@@ -193,8 +191,8 @@ impl VerifiedFiscalApproval {
     }
 
     #[must_use]
-    pub fn digest(&self) -> &str {
-        &self.digest
+    pub fn body_ref(&self) -> SignedBodyRef {
+        self.digest
     }
 }
 
@@ -205,16 +203,16 @@ impl VerifiedFiscalApproval {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub enum FiscalActivationTarget {
+pub enum FiscalActivationTarget<S = SignedFiscalSchedule> {
     Schedule {
         schedule_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         supersedes_schedule_id: Option<String>,
     },
     CharterRotation {
-        successor_charter_digest: String,
-        predecessor_charter_digest: String,
-        successor_schedules: Vec<SignedFiscalSchedule>,
+        successor_charter_ref: SignedBodyRef,
+        predecessor_charter_ref: SignedBodyRef,
+        successor_schedules: Vec<S>,
     },
 }
 
@@ -224,17 +222,16 @@ pub struct FiscalActivation {
     pub schema: String,
     pub activation_id: String,
     pub proposal_id: String,
-    pub proposal_digest: String,
+    pub proposal_ref: SignedBodyRef,
     pub admission_id: String,
-    pub admission_digest: String,
+    pub admission_ref: SignedBodyRef,
     pub charter_id: String,
-    pub charter_digest: String,
+    pub charter_ref: SignedBodyRef,
     pub approval_set_digest: String,
-    pub target: FiscalActivationTarget,
-    pub approvals: Vec<SignedFiscalApproval>,
+    pub target: FiscalActivationTarget<SignedBodyRef>,
     pub activation_not_before: u64,
     pub activated_at: u64,
-    pub issued_by: String,
+    pub issued_by: KeyId,
 }
 
 #[derive(Serialize)]
@@ -242,17 +239,16 @@ pub struct FiscalActivation {
 struct FiscalActivationIdPreimage<'a> {
     schema: &'a str,
     proposal_id: &'a str,
-    proposal_digest: &'a str,
+    proposal_ref: &'a SignedBodyRef,
     admission_id: &'a str,
-    admission_digest: &'a str,
+    admission_ref: &'a SignedBodyRef,
     charter_id: &'a str,
-    charter_digest: &'a str,
+    charter_ref: &'a SignedBodyRef,
     approval_set_digest: &'a str,
-    target: &'a FiscalActivationTarget,
-    approvals: &'a [SignedFiscalApproval],
+    target: &'a FiscalActivationTarget<SignedBodyRef>,
     activation_not_before: u64,
     activated_at: u64,
-    issued_by: &'a str,
+    issued_by: &'a KeyId,
 }
 
 impl FiscalActivation {
@@ -262,14 +258,13 @@ impl FiscalActivation {
             &FiscalActivationIdPreimage {
                 schema: &self.schema,
                 proposal_id: &self.proposal_id,
-                proposal_digest: &self.proposal_digest,
+                proposal_ref: &self.proposal_ref,
                 admission_id: &self.admission_id,
-                admission_digest: &self.admission_digest,
+                admission_ref: &self.admission_ref,
                 charter_id: &self.charter_id,
-                charter_digest: &self.charter_digest,
+                charter_ref: &self.charter_ref,
                 approval_set_digest: &self.approval_set_digest,
                 target: &self.target,
-                approvals: &self.approvals,
                 activation_not_before: self.activation_not_before,
                 activated_at: self.activated_at,
                 issued_by: &self.issued_by,
@@ -278,7 +273,40 @@ impl FiscalActivation {
     }
 }
 
-pub type SignedFiscalActivation = SignedExportEnvelope<FiscalActivation>;
+impl FiscalActivationTarget {
+    fn reference(&self) -> Result<FiscalActivationTarget<SignedBodyRef>, FiscalError> {
+        Ok(match self {
+            Self::Schedule {
+                schedule_id,
+                supersedes_schedule_id,
+            } => FiscalActivationTarget::Schedule {
+                schedule_id: schedule_id.clone(),
+                supersedes_schedule_id: supersedes_schedule_id.clone(),
+            },
+            Self::CharterRotation {
+                successor_charter_ref,
+                predecessor_charter_ref,
+                successor_schedules,
+            } => FiscalActivationTarget::CharterRotation {
+                successor_charter_ref: *successor_charter_ref,
+                predecessor_charter_ref: *predecessor_charter_ref,
+                successor_schedules: successor_schedules
+                    .iter()
+                    .map(statement_ref)
+                    .collect::<Result<_, _>>()?,
+            },
+        })
+    }
+}
+
+/// The signed target and approval set commit to statements, excluding all signatures.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SignedFiscalActivation {
+    pub statement: SignedExportEnvelope<FiscalActivation>,
+    pub target: FiscalActivationTarget,
+    pub approvals: Vec<SignedFiscalApproval>,
+}
 
 #[derive(Debug, Clone)]
 pub struct FiscalActivationBuilder {
@@ -293,10 +321,10 @@ impl FiscalActivationBuilder {
         proposal: &VerifiedFiscalProposal,
         admission: &VerifiedFiscalProposalAdmission,
         current_charter: &VerifiedFiscalCharter,
-        keypair: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<SignedFiscalActivation, FiscalError> {
         self.approvals
-            .sort_by(|left, right| left.body.signer_key_id.cmp(&right.body.signer_key_id));
+            .sort_by_key(|approval| approval.body.signer_key_id);
         let approval_set_digest = approval_set_digest(&self.approvals)?;
         let activation_not_before = admission
             .body()
@@ -309,28 +337,32 @@ impl FiscalActivationBuilder {
             schema: FISCAL_ACTIVATION_SCHEMA.to_owned(),
             activation_id: String::new(),
             proposal_id: proposal.body().proposal_id.clone(),
-            proposal_digest: proposal.digest().to_owned(),
+            proposal_ref: proposal.body_ref(),
             admission_id: admission.body().admission_id.clone(),
-            admission_digest: admission.digest().to_owned(),
+            admission_ref: admission.body_ref(),
             charter_id: current_charter.body().charter_id.clone(),
-            charter_digest: current_charter.digest().to_owned(),
+            charter_ref: current_charter.body_ref(),
             approval_set_digest,
-            target: self.target,
-            approvals: self.approvals,
+            target: self.target.reference()?,
             activation_not_before,
             activated_at: self.activated_at,
-            issued_by: fiscal_signer_key_id(&keypair.public_key())?,
+            issued_by: crate::fiscal::signer_id(signer)?,
         };
         body.activation_id = body.expected_id()?;
-        SignedFiscalActivation::sign(body, keypair)
-            .map_err(|error| FiscalError::Canonicalization(error.to_string()))
+        let statement = SignedExportEnvelope::sign(body, signer)
+            .map_err(|error| FiscalError::Canonicalization(error.to_string()))?;
+        Ok(SignedFiscalActivation {
+            statement,
+            target: self.target,
+            approvals: self.approvals,
+        })
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct VerifiedFiscalActivation {
     signed: SignedFiscalActivation,
-    digest: String,
+    digest: SignedBodyRef,
     pub(super) admission_consumed: bool,
     pub(super) schedule_transition: Option<VerifiedFiscalScheduleTransition>,
     pub(super) rotation_predecessors: Vec<VerifiedFiscalRotationPredecessor>,
@@ -362,14 +394,18 @@ impl VerifiedFiscalActivation {
         rotation_predecessors: &[VerifiedFiscalSchedule],
         verify_at: u64,
     ) -> Result<Self, FiscalError> {
-        let body = &signed.body;
+        let body = &signed.statement.body;
         if body.schema != FISCAL_ACTIVATION_SCHEMA {
             return Err(FiscalError::UnknownSchema(body.schema.clone()));
         }
         if body.activation_id != body.expected_id()? {
             return Err(FiscalError::InvalidSelfId);
         }
-        verify_envelope(&signed)?;
+        super::support::check_size(&signed)?;
+        let digest = verify_envelope(&signed.statement, current_charter.enrollment.keys())?;
+        if body.target != signed.target.reference()? {
+            return Err(FiscalError::InvalidField("activation.target"));
+        }
         let issuer = current_charter
             .body()
             .signer_set
@@ -377,20 +413,18 @@ impl VerifiedFiscalActivation {
             .ok()
             .and_then(|index| current_charter.body().signer_set.get(index))
             .ok_or(FiscalError::InvalidField("activation.issuer"))?;
-        if body.issued_by != fiscal_signer_key_id(&signed.signer_key)?
-            || signed.signer_key != issuer.public_key
-        {
+        if body.issued_by != signed.statement.signer || signed.statement.signer != issuer.key_id {
             return Err(FiscalError::InvalidField("activation.issuer"));
         }
         let nested_admission = VerifiedFiscalProposalAdmission::verify(
-            admission.signed().clone(),
+            admission_state.signed_admission.clone(),
             proposal,
             current_charter,
             admission_trust,
             verify_at,
         )?;
-        if nested_admission.digest() != admission.digest() {
-            return Err(FiscalError::InvalidField("activation.admission_digest"));
+        if nested_admission.body_ref() != admission.body_ref() {
+            return Err(FiscalError::InvalidField("activation.admission_ref"));
         }
         let activation_not_before = admission
             .body()
@@ -400,29 +434,24 @@ impl VerifiedFiscalActivation {
                 "activation.activation_not_before",
             ))?;
         if body.proposal_id != proposal.body().proposal_id
-            || body.proposal_digest != proposal.digest()
+            || body.proposal_ref != proposal.body_ref()
             || body.admission_id != admission.body().admission_id
-            || body.admission_digest != admission.digest()
+            || body.admission_ref != admission.body_ref()
             || body.charter_id != current_charter.body().charter_id
-            || body.charter_digest != current_charter.digest()
+            || body.charter_ref != current_charter.body_ref()
             || body.activation_not_before != activation_not_before
             || body.activated_at != verify_at
             || verify_at < activation_not_before
             || verify_at >= admission.body().proposal_expires_at
             || verify_at >= current_charter.body().expires_at
-            || admission_state.signed_admission != *admission.signed()
-            || admission_state.admission_digest != admission.digest()
+            || admission_state.admission_ref != admission.body_ref()
         {
             return Err(FiscalError::InvalidField("activation.binding"));
         }
         let mut signer_ids = BTreeSet::new();
-        let mut approval_digests = BTreeSet::new();
-        let mut previous_signer = None::<String>;
-        for approval in &body.approvals {
-            if previous_signer
-                .as_deref()
-                .is_some_and(|previous| previous >= approval.body.signer_key_id.as_str())
-            {
+        let mut previous_signer = None::<KeyId>;
+        for approval in &signed.approvals {
+            if previous_signer.is_some_and(|previous| previous >= approval.body.signer_key_id) {
                 return Err(FiscalError::InvalidField("activation.approvals.order"));
             }
             let verified = VerifiedFiscalApproval::verify(
@@ -432,29 +461,27 @@ impl VerifiedFiscalActivation {
                 current_charter,
                 verify_at,
             )?;
-            if !signer_ids.insert(verified.body().signer_key_id.clone())
-                || !approval_digests.insert(verified.digest().to_owned())
-            {
+            if !signer_ids.insert(verified.body().signer_key_id) {
                 return Err(FiscalError::InvalidField("activation.approvals.duplicate"));
             }
-            previous_signer = Some(verified.body().signer_key_id.clone());
+            previous_signer = Some(verified.body().signer_key_id);
         }
         let approval_count = u32::try_from(signer_ids.len())
             .map_err(|_| FiscalError::InvalidField("activation.approvals.size"))?;
         if approval_count < current_charter.body().approval_threshold
-            || body.approval_set_digest != approval_set_digest(&body.approvals)?
+            || body.approval_set_digest != approval_set_digest(&signed.approvals)?
         {
             return Err(FiscalError::InvalidField("activation.threshold"));
         }
         verify_activation_target(
-            &body.target,
+            &signed.target,
             proposal,
             current_charter,
             predecessor_schedule,
             rotation_predecessors,
             verify_at,
         )?;
-        let schedule_transition = match &proposal.body().target {
+        let schedule_transition = match &proposal.signed().target {
             FiscalProposalTarget::Schedule { candidate } => {
                 Some(VerifiedFiscalScheduleTransition {
                     domain: candidate.body.domain,
@@ -475,10 +502,9 @@ impl VerifiedFiscalActivation {
                 })
             })
             .collect::<Result<Vec<_>, FiscalError>>()?;
-        let digest = signed_envelope_digest(&signed)?;
         let admission_consumed = match admission_state.status {
             FiscalProposalAdmissionStatus::Admitted => {
-                if admission_state.activation_digest.is_some()
+                if admission_state.activation_ref.is_some()
                     || admission_state.activated_sequence.is_some()
                 {
                     return Err(FiscalError::InvalidField("activation.admission_state"));
@@ -486,9 +512,9 @@ impl VerifiedFiscalActivation {
                 false
             }
             FiscalProposalAdmissionStatus::Activated => {
-                if admission_state.activation_digest.as_deref() != Some(digest.as_str())
+                if admission_state.activation_ref != Some(digest)
                     || admission_state.activated_sequence
-                        != Some(activation_sequence(&body.target, proposal)?)
+                        != Some(activation_sequence(&signed.target, proposal)?)
                 {
                     return Err(FiscalError::InvalidField("activation.admission_state"));
                 }
@@ -506,7 +532,7 @@ impl VerifiedFiscalActivation {
 
     #[must_use]
     pub const fn body(&self) -> &FiscalActivation {
-        &self.signed.body
+        &self.signed.statement.body
     }
 
     #[must_use]
@@ -515,8 +541,8 @@ impl VerifiedFiscalActivation {
     }
 
     #[must_use]
-    pub fn digest(&self) -> &str {
-        &self.digest
+    pub fn body_ref(&self) -> SignedBodyRef {
+        self.digest
     }
 
     fn schedule_transitions(&self) -> Result<Vec<VerifiedFiscalScheduleTransition>, FiscalError> {
@@ -526,7 +552,7 @@ impl VerifiedFiscalActivation {
         let FiscalActivationTarget::CharterRotation {
             successor_schedules,
             ..
-        } = &self.signed.body.target
+        } = &self.signed.target
         else {
             return Err(FiscalError::InvalidLineage);
         };
@@ -561,7 +587,7 @@ impl FiscalActivationHistory {
             .into_iter()
             .map(VerifiedFiscalActivationAuthority::into_activation)
             .collect::<Vec<_>>();
-        let mut activation_digests = BTreeSet::new();
+        let mut activation_refs = BTreeSet::new();
         let mut candidates = BTreeSet::new();
         for activation in &activations {
             if !activation.admission_consumed {
@@ -569,14 +595,14 @@ impl FiscalActivationHistory {
                     "activation_history.unconsumed_admission",
                 ));
             }
-            if !activation_digests.insert(activation.digest().to_owned()) {
+            if !activation_refs.insert(activation.body_ref()) {
                 return Err(FiscalError::InvalidField("activation_history.duplicate"));
             }
             for transition in activation.schedule_transitions()? {
                 if !candidates.insert((
                     transition.domain,
                     transition.candidate.schedule_id,
-                    transition.candidate.schedule_digest,
+                    transition.candidate.schedule_ref,
                 )) {
                     return Err(FiscalError::InvalidField(
                         "activation_history.candidate_duplicate",
@@ -592,30 +618,30 @@ impl FiscalActivationHistory {
         checkpoints: &[super::continuity::VerifiedFiscalContinuityCheckpoint],
         current: &super::continuity::VerifiedFiscalContinuityCheckpoint,
     ) -> Result<Self, FiscalError> {
-        let mut by_digest = checkpoints
+        let mut by_ref = checkpoints
             .iter()
-            .map(|checkpoint| (checkpoint.digest(), checkpoint))
+            .map(|checkpoint| (checkpoint.body_ref(), checkpoint))
             .collect::<std::collections::BTreeMap<_, _>>();
-        if by_digest.len() != checkpoints.len() {
+        if by_ref.len() != checkpoints.len() {
             return Err(FiscalError::InvalidLineage);
         }
-        by_digest
-            .remove(current.digest())
+        by_ref
+            .remove(&current.body_ref())
             .ok_or(FiscalError::InvalidLineage)?;
         let mut chain = BTreeSet::new();
         let mut cursor = current;
         loop {
-            if !chain.insert(cursor.digest().to_owned()) {
+            if !chain.insert(cursor.body_ref()) {
                 return Err(FiscalError::InvalidLineage);
             }
-            let Some(previous) = cursor.body().previous_checkpoint_digest.as_deref() else {
+            let Some(previous) = cursor.body().previous_checkpoint_ref else {
                 break;
             };
-            cursor = by_digest
-                .remove(previous)
+            cursor = by_ref
+                .remove(&previous)
                 .ok_or(FiscalError::InvalidLineage)?;
         }
-        if !by_digest.is_empty() {
+        if !by_ref.is_empty() {
             return Err(FiscalError::InvalidLineage);
         }
         let authorities = activations
@@ -623,12 +649,12 @@ impl FiscalActivationHistory {
             .map(|activation| {
                 let transition = FiscalStagedTransition::new(
                     activation.body().activation_id.clone(),
-                    activation.digest().to_owned(),
+                    activation.body_ref(),
                 )?;
                 let checkpoint = checkpoints
                     .iter()
                     .find(|checkpoint| {
-                        chain.contains(checkpoint.digest())
+                        chain.contains(&checkpoint.body_ref())
                             && checkpoint.body().staged_transition.as_ref() == Some(&transition)
                             && checkpoint.body().trusted_clock_high_water
                                 >= activation.body().activated_at
@@ -636,7 +662,7 @@ impl FiscalActivationHistory {
                     .ok_or(FiscalError::InvalidLineage)?;
                 Ok(VerifiedFiscalActivationAuthority {
                     activation,
-                    checkpoint_digest: checkpoint.digest().to_owned(),
+                    checkpoint_ref: checkpoint.body_ref(),
                 })
             })
             .collect::<Result<Vec<_>, FiscalError>>()?;
@@ -653,7 +679,7 @@ impl FiscalActivationHistory {
         let mut visited = BTreeSet::new();
         loop {
             current.validate()?;
-            if !visited.insert((current.schedule_id.clone(), current.schedule_digest.clone())) {
+            if !visited.insert((current.schedule_id.clone(), current.schedule_ref)) {
                 return Err(FiscalError::InvalidLineage);
             }
             match self.predecessor_for_head(&current, domain, verify_at)? {
@@ -703,7 +729,7 @@ fn verify_activation_target(
     rotation_predecessors: &[VerifiedFiscalSchedule],
     verify_at: u64,
 ) -> Result<(), FiscalError> {
-    match (target, &proposal.body().target) {
+    match (target, &proposal.signed().target) {
         (
             FiscalActivationTarget::Schedule {
                 schedule_id,
@@ -726,15 +752,18 @@ fn verify_activation_target(
         }
         (
             FiscalActivationTarget::CharterRotation {
-                successor_charter_digest,
-                predecessor_charter_digest,
+                successor_charter_ref,
+                predecessor_charter_ref,
                 successor_schedules,
             },
             FiscalProposalTarget::CharterRotation { successor },
         ) => {
-            let successor = VerifiedFiscalCharter::verify(successor.as_ref().clone())?;
-            if successor_charter_digest != successor.digest()
-                || predecessor_charter_digest != current_charter.digest()
+            let successor = VerifiedFiscalCharter::verify(
+                successor.as_ref().clone(),
+                &current_charter.enrollment,
+            )?;
+            if *successor_charter_ref != successor.body_ref()
+                || *predecessor_charter_ref != current_charter.body_ref()
                 || successor_schedules.len() != rotation_predecessors.len()
                 || successor_schedules
                     .windows(2)
@@ -763,7 +792,6 @@ fn verify_rotation_replacement(
 ) -> Result<(), FiscalError> {
     signed.body.validate_against(successor_charter)?;
     verify_schedule_issuer(signed, successor_charter)?;
-    verify_envelope(signed)?;
     let expected_sequence = predecessor
         .body()
         .sequence
@@ -786,7 +814,7 @@ fn activation_sequence(
     target: &FiscalActivationTarget,
     proposal: &VerifiedFiscalProposal,
 ) -> Result<u64, FiscalError> {
-    match (target, &proposal.body().target) {
+    match (target, &proposal.signed().target) {
         (FiscalActivationTarget::Schedule { .. }, FiscalProposalTarget::Schedule { candidate }) => {
             Ok(candidate.body.sequence)
         }
@@ -808,30 +836,26 @@ fn activation_sequence(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FiscalApprovalSetEntry<'a> {
-    signer_key_id: &'a str,
-    envelope_digest: String,
+    signer_key_id: &'a KeyId,
+    approval_ref: SignedBodyRef,
 }
 
 fn approval_set_digest(approvals: &[SignedFiscalApproval]) -> Result<String, FiscalError> {
     let mut previous = None;
     let mut signer_ids = BTreeSet::new();
-    let mut envelope_digests = BTreeSet::new();
     let mut entries = Vec::with_capacity(approvals.len());
     for approval in approvals {
-        if previous.is_some_and(|value| value >= approval.body.signer_key_id.as_str())
-            || !signer_ids.insert(approval.body.signer_key_id.as_str())
+        if previous.is_some_and(|value| value >= approval.body.signer_key_id)
+            || !signer_ids.insert(approval.body.signer_key_id)
         {
             return Err(FiscalError::InvalidField("approval_set.order"));
         }
-        let envelope_digest = signed_envelope_digest(approval)?;
-        if !envelope_digests.insert(envelope_digest.clone()) {
-            return Err(FiscalError::InvalidField("approval_set.duplicate"));
-        }
+        let approval_ref = statement_ref(approval)?;
         entries.push(FiscalApprovalSetEntry {
             signer_key_id: &approval.body.signer_key_id,
-            envelope_digest,
+            approval_ref,
         });
-        previous = Some(approval.body.signer_key_id.as_str());
+        previous = Some(approval.body.signer_key_id);
     }
     lifecycle_digest(FISCAL_APPROVAL_SET_DIGEST_DOMAIN, &entries)
 }

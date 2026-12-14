@@ -1,4 +1,6 @@
 use super::*;
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+
 /// Sibling-sum delegation fixture whose child capabilities target a tool server
 /// that returns `UrlElicitationsRequired` after dispatch entry. Parent share
 /// is 5000 bps and each child claims 4000 bps, so child_a alone fits but
@@ -34,33 +36,32 @@ fn make_sibling_sum_url_fixture(prefix: &str) -> SiblingSumInvocationFixture {
     kernel
         .register_budget_parent(parent.id.clone(), 5_000)
         .unwrap();
-    kernel.set_capability_trust_root(
-        kernel.config.keypair.public_key(),
-        scope_hash(&parent_scope).unwrap(),
-    );
+    set_capability_trust_root_for_scope(&kernel, &parent_scope);
+    let snapshot = kernel.authority_snapshot();
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp));
 
     let child_a_id = format!("cap-{prefix}-child-a");
     let child_a = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_a_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_a_kp.public_key(),
         child_scope: child_scope.clone(),
         id: &child_a_id,
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling A");
     let child_b_id = format!("cap-{prefix}-child-b");
     let child_b = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_b_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_b_kp.public_key(),
         child_scope,
         id: &child_b_id,
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling B");
 
     SiblingSumInvocationFixture {
         kernel,
@@ -145,12 +146,12 @@ fn non_durable_url_elicitation_retains_sibling_budget_nested_flow(
     assert!(first, "the first admission must acquire child_a's lease");
 
     let session_id =
-        kernel.open_session(child_a_kp.public_key().to_hex(), vec![child_a.clone()])?;
+        kernel.open_session(child_a_kp.public_key().id().to_hex(), vec![child_a.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-url-idempotent-readmit-nested",
-        &child_a_kp.public_key().to_hex(),
+        &child_a_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(

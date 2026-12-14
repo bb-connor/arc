@@ -1,6 +1,21 @@
 use super::credentials::evaluate;
 use super::*;
+use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_security_types::clock::{Clock, ClockError, ClockReading};
+
+fn selected_receipt_key(kernel: &ChioKernel) -> Result<PublicKey, Box<dyn std::error::Error>> {
+    let snapshot = kernel.authority_snapshot();
+    let id = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Receipt)
+        .ok_or("missing Receipt slot")?;
+    let key = snapshot
+        .resolve(AuthorityRole::Receipt, &id)
+        .ok_or("missing Receipt pin")?;
+    assert_eq!(key.id(), id);
+    assert_ne!(id, snapshot.dispatch_id());
+    Ok(key)
+}
 
 struct UnavailableClock;
 impl Clock for UnavailableClock {
@@ -25,9 +40,11 @@ fn nonce_clock_failure_keeps_its_code_in_the_signed_denial() -> TestResult {
                 Arc::new(UnavailableClock),
             )),
         );
+        let receipt_key = selected_receipt_key(&kernel)?;
         let response = evaluate(&kernel, &request, nested)?;
         assert_eq!(response.verdict, Verdict::Deny);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert_eq!(response.receipt.signer, receipt_key.id());
+        assert!(response.receipt.verify_signature(&receipt_key)?);
         assert_eq!(
             response
                 .receipt
@@ -72,13 +89,14 @@ fn governed_window_refusals_keep_their_code_in_root_and_nested_receipts() -> Tes
                 .body();
             body.issued_at = now.checked_add_signed(issued_delta).ok_or("issued at")?;
             body.expires_at = now.checked_add_signed(expiry_delta).ok_or("expires at")?;
-            fixture.request.approval_token = Some(GovernedApprovalToken::sign(
-                body,
-                &fixture.kernel.config.keypair,
-            )?);
+            fixture.request.approval_token =
+                Some(GovernedApprovalToken::sign(body, &fixture.approver)?);
+            let receipt_key = selected_receipt_key(&fixture.kernel)?;
+            assert_ne!(fixture.approver.public_key().id(), receipt_key.id());
             let response = evaluate(&fixture.kernel, &fixture.request, nested)?;
             assert_eq!(response.verdict, Verdict::Deny);
-            assert!(response.receipt.verify_integrity_embedded_key()?);
+            assert_eq!(response.receipt.signer, receipt_key.id());
+            assert!(response.receipt.verify_signature(&receipt_key)?);
             assert_eq!(
                 response
                     .receipt
@@ -114,22 +132,28 @@ fn dpop_rule_codes_survive_root_and_nested_signed_denials() -> TestResult {
                 "srv-a",
                 "read_file",
                 &request.arguments,
-                "nonce",
+                "denial-proof-nonce",
             );
             match kind {
-                0 => proof.body.action_hash = "wrong-action".into(),
+                0 => {
+                    let wrong = chio_core_types::sha256_hex(b"wrong-action");
+                    assert_ne!(proof.body.action_hash, wrong);
+                    proof.body.action_hash = wrong;
+                }
                 1 => proof.body.issued_at = 1,
                 2 => {
                     proof.signature =
                         crate::wrapper_refusals::unrelated_signature(&Keypair::generate())
                 }
-                3 => proof.body.replay_authority = crate::dpop::test_authority(),
+                3 => proof.body.replay_authority = crate::dpop::test_authority().proof_authority(),
                 _ => {}
             }
             request.dpop_proof = (kind != 4).then_some(proof);
+            let receipt_key = selected_receipt_key(&kernel)?;
             let response = evaluate(&kernel, &request, nested)?;
             assert_eq!(response.verdict, Verdict::Deny);
-            assert!(response.receipt.verify_integrity_embedded_key()?);
+            assert_eq!(response.receipt.signer, receipt_key.id());
+            assert!(response.receipt.verify_signature(&receipt_key)?);
             assert_eq!(
                 response
                     .receipt
@@ -148,7 +172,7 @@ fn dpop_rule_codes_survive_root_and_nested_signed_denials() -> TestResult {
 fn default_approval_store_follows_the_kernel_clock() -> TestResult {
     use crate::replay_retention::tests::TestClock;
     let clock = Arc::new(TestClock::new(100));
-    let kernel = ChioKernel::new_with_clock(make_config(), clock.clone());
+    let kernel = ChioKernel::new_with_clock(make_config(), clock.clone())?;
     let approval = kernel
         .approval_replay_store
         .as_ref()
@@ -173,11 +197,12 @@ fn default_approval_store_follows_the_kernel_clock() -> TestResult {
 fn dropped_dispatch_retains_operation_owned_dpop() -> TestResult {
     use crate::admission_operation::dpop_claim::DpopReplayClaimDisposition;
     let agent = Keypair::generate();
-    let (kernel, cap, store) = super::super::support_monetary::make_dpop_kernel_and_cap_with_store(
-        &agent,
-        "srv-a",
-        "read_file",
-    );
+    let (kernel, cap, store, enroll) =
+        super::super::support_monetary::make_dpop_kernel_and_cap_with_enrollment(
+            &agent,
+            "srv-a",
+            "read_file",
+        );
     let mut request = make_request("dropped-dpop", &cap, "read_file", "srv-a");
     request.dpop_proof = Some(make_dpop_proof(
         &agent,
@@ -185,10 +210,13 @@ fn dropped_dispatch_retains_operation_owned_dpop() -> TestResult {
         "srv-a",
         "read_file",
         &request.arguments,
-        "nonce",
+        "dropped-proof-nonce",
     ));
+    enroll(&kernel, &request)?;
+    let snapshot = kernel.authority_snapshot();
     let admission = super::super::durable_admission::dpop_acquisition::claim(&kernel, &request);
     let mut reservation = kernel.reserve_admitted_dispatch_credentials(
+        &snapshot,
         &request,
         true,
         current_unix_timestamp(),

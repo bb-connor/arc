@@ -244,8 +244,6 @@ mod crash_cutpoints {
 
     const CHILD_ENV: &str = "CHIO_REMOTE_DELIVERY_CHILD";
     const DIRECTORY_ENV: &str = "CHIO_REMOTE_DELIVERY_DIRECTORY";
-    const SIGNER_ENV: &str = "CHIO_REMOTE_DELIVERY_SIGNER_SEED";
-    const AGENT_ENV: &str = "CHIO_REMOTE_DELIVERY_AGENT_SEED";
     const SERVER_ENV: &str = "CHIO_REMOTE_DELIVERY_SERVER";
     const REQUEST_FILE: &str = "execution-request.json";
 
@@ -257,11 +255,7 @@ mod crash_cutpoints {
         };
         let crash_at = CrashPoint::parse(&point).ok_or("crash point")?;
         let directory = PathBuf::from(std::env::var(DIRECTORY_ENV)?);
-        let mut fixture = Fixture::attach(
-            directory.clone(),
-            &std::env::var(SIGNER_ENV)?,
-            &std::env::var(AGENT_ENV)?,
-        )?;
+        let mut fixture = Fixture::attach(directory.clone(), &std::env::var(FIXTURE_SEEDS_ENV)?)?;
         let address: std::net::SocketAddr = std::env::var(SERVER_ENV)?.parse()?;
         let abort_at = match crash_at {
             CrashPoint::Transport(point) => Some(point),
@@ -310,8 +304,7 @@ mod crash_cutpoints {
             .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
             .env(CHILD_ENV, point.name())
             .env(DIRECTORY_ENV, fixture.directory.path())
-            .env(SIGNER_ENV, fixture.signer.seed_hex())
-            .env(AGENT_ENV, fixture.agent.seed_hex())
+            .env(FIXTURE_SEEDS_ENV, fixture.child_seeds()?)
             .env(SERVER_ENV, server.address().to_string())
             .output()?;
         assert_eq!(

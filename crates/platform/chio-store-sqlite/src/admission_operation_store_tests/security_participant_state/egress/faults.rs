@@ -20,7 +20,7 @@ fn nested_label_write_is_rejected_and_rollback_disables_egress_callback() -> Anc
     assert!(connection.is_autocommit());
     connection.execute_batch("DROP TRIGGER temp.native_test_egress_label")?;
     assert!(connection.execute("UPDATE security_participant_state_flow_sequences SET last_generation = last_generation + 1 WHERE security_authority_id = 'source'", []).is_err());
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     let acquired = pending.acquire(&fixture)?;
     pending.commit(&fixture, &commitment(&acquired)?)?;
@@ -68,7 +68,10 @@ fn acquisition_and_commit_errors_recover_exactly_one_event_per_phase() -> Anchor
                 }
             }
             assert_eq!(counts(&fixture)?.0, before.0 + 1);
-            native::verify_coverage(&*fixture.store.connection()?)?;
+            native::verify_coverage(
+                &*fixture.store.connection()?,
+                fixture.store.original_authorities(),
+            )?;
         }
     }
     Ok(())
@@ -95,7 +98,7 @@ fn nested_commitment_field_substitution_rolls_back_the_whole_commit() -> Anchore
     assert!(connection.is_autocommit());
     connection.execute_batch("DROP TRIGGER temp.native_test_egress_expiry")?;
     assert_eq!(connection.query_row("SELECT COUNT(*) FROM security_participant_state_egress_fences WHERE tenant_id = 'native-tenant' AND dispatch_commitment_id IS NOT NULL", [], |row| row.get::<_, i64>(0))?, 0);
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     pending.commit(&fixture, &commitment)?;
     Ok(())
@@ -123,7 +126,7 @@ fn nested_operation_claim_change_cannot_commit_egress_under_stale_custody() -> A
     let connection = fixture.store.connection()?;
     assert_eq!(connection.query_row("SELECT recovery_expires_at_unix_ms FROM admission_operations WHERE request_id = 'egress-lease-escape'", [], |row| row.get::<_, i64>(0))?, i64::try_from(pending.lease.expires_at_unix_ms())?);
     connection.execute_batch("DROP TRIGGER temp.native_test_egress_claim")?;
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     pending.acquire(&fixture)?;
     Ok(())
@@ -150,7 +153,7 @@ fn nested_unrelated_operation_claim_change_is_denied_by_sql_scope() -> AnchoredT
     let connection = fixture.store.connection()?;
     assert_eq!(connection.query_row("SELECT recovery_expires_at_unix_ms FROM admission_operations WHERE request_id = 'egress-unrelated-owner'", [], |row| row.get::<_, i64>(0))?, i64::try_from(other_lease.expires_at_unix_ms())?);
     connection.execute_batch("DROP TRIGGER temp.native_test_egress_other_claim")?;
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     pending.acquire(&fixture)?;
     Ok(())

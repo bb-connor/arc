@@ -1,4 +1,5 @@
 use super::*;
+use chio_core_types::crypto::{AuthorityRole, KeySet, RoleKeyResolver, RoleSigner};
 
 #[test]
 fn kg2_receipt_key_cannot_issue_after_distinct_authority_configuration(
@@ -34,38 +35,6 @@ fn kg2_receipt_key_cannot_issue_after_distinct_authority_configuration(
             || reason.contains("not a trusted CA")));
     assert!(response.receipt.verify_integrity_embedded_key()?);
     Ok(())
-}
-
-#[test]
-fn kernel_rejects_classical_capability_under_pq_required_floor() {
-    let keypair = make_keypair();
-    let token = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "cap-classical-floor".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
-            scope: ChioScope::default(),
-            issued_at: 100,
-            expires_at: 200,
-            delegation_chain: Vec::new(),
-            aggregate_invocation_budget: None,
-        },
-        &keypair,
-    )
-    .expect("sign classical capability");
-    let mut config = make_config();
-    config.keypair = keypair;
-    let mut kernel = make_kernel(config);
-    kernel.set_capability_crypto_floor(KernelCryptoFloor::PqRequired);
-
-    let error = kernel
-        .verify_capability_full_pre_admit(&token, None, 150)
-        .expect_err("classical capability must fail under pq_required");
-
-    assert!(
-        error.contains("crypto_floor=pq_required"),
-        "expected crypto floor rejection, got {error}"
-    );
 }
 
 #[test]
@@ -386,15 +355,24 @@ fn production_evaluate_rejects_direct_attenuated_without_trust_root_resolver() {
     let issuer = make_keypair();
     let subject = make_keypair();
     let mut config = make_config();
-    config.ca_public_keys = vec![issuer.public_key()];
+    let issuer_pin = issuer.public_key();
+    config.capability_issuers = KeySet::from_untrusted_keys([issuer_pin.clone()]).unwrap();
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
     let mut kernel = make_kernel(config);
     kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
 
     let capability = make_direct_attenuated_capability(
-        &issuer,
-        &subject.public_key(),
+        &signer,
+        subject.public_key().id(),
         make_scope(vec![make_grant("srv-a", "read_file")]),
-    );
+    )
+    .unwrap();
+    assert!(capability.verify_signature(&issuer_pin).unwrap());
+    let snapshot = kernel.authority_snapshot();
+    assert!(snapshot
+        .current_capability_issuer(&issuer_pin.id())
+        .is_some());
+    assert!(snapshot.trusted_scope_hash(&issuer_pin.id()).is_none());
     let response = kernel
         .evaluate_tool_call_blocking(&make_request(
             "req-direct-attenuated",
@@ -423,19 +401,27 @@ fn local_default_without_store_invokes_tool() {
     )));
 
     let subject = make_keypair();
-    let capability = make_capability(
-        &kernel,
-        &subject,
-        make_scope(vec![make_grant("srv-a", "read_file")]),
-        60,
+    let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let subject_id = subject.public_key().id();
+    let capability = make_capability(&kernel, &subject, scope, 60);
+    let request = make_request("req-local-no-store", &capability, "read_file", "srv-a");
+    assert_eq!(
+        Some(request.capability.issuer),
+        snapshot.authorities().key_id(AuthorityRole::Capability)
     );
+    assert_eq!(request.capability.subject, subject_id);
+    assert_eq!(request.agent_id, subject_id.to_hex());
+    let original = OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("enroll original local evaluation");
     let response = kernel
-        .evaluate_tool_call_blocking(&make_request(
-            "req-local-no-store",
-            &capability,
-            "read_file",
-            "srv-a",
-        ))
+        .evaluate_tool_call_blocking(original, &request)
         .expect("local default without a receipt store should invoke the tool");
 
     assert_eq!(response.verdict, Verdict::Allow);
@@ -451,6 +437,29 @@ fn local_default_without_store_invokes_tool() {
 fn admit_capability_budget_fails_closed_on_a_poisoned_registry() {
     let kernel = make_kernel(make_config());
 
+    // Prepare a real parent and a narrower Invoke-only child before damaging
+    // the registry. No policy is inferred from the submitted capability.
+    let parent_key = make_keypair();
+    let mut grant = make_grant("srv-a", "read_file");
+    grant.operations.push(Operation::Delegate);
+    let policy = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &policy);
+    let parent = make_capability(&kernel, &parent_key, policy, 300);
+    kernel
+        .register_budget_parent(parent.id.clone(), 10_000)
+        .unwrap();
+    let snapshot = kernel.authority_snapshot();
+    let delegated = make_chain_bound_capability(
+        &snapshot,
+        "cap-delegated-poison",
+        &parent,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_key)),
+        &make_keypair().public_key(),
+        make_scope(vec![make_grant("srv-a", "read_file")]),
+        Some(5_000),
+    )
+    .unwrap();
+
     // Poison the monetary lock by panicking while it is held: the exact hazard a
     // panicking critical section leaves behind.
     let poison = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -463,32 +472,14 @@ fn admit_capability_budget_fails_closed_on_a_poisoned_registry() {
         "the budget registry lock must now be poisoned"
     );
 
-    // A delegated capability drives admission through the poisoned lock. It must
-    // fail closed with an error rather than recover the half-mutated guard, and
-    // the kernel-wide degraded flag must trip.
-    let subject = make_keypair();
-    let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let link = make_chain_bound_delegation_link(
-        "cap-parent",
-        &kernel.config.keypair,
-        &subject.public_key(),
-        &scope,
-        1,
-    );
-    let delegated = make_chain_bound_capability(
-        &kernel,
-        "cap-delegated-poison",
-        subject.public_key(),
-        scope.clone(),
-        vec![link],
-        &scope,
-        Some(5_000),
-    );
-
     let result = kernel.admit_capability_budget(&delegated);
     assert!(
         result.is_err(),
         "a poisoned monetary lock must deny admission, got {result:?}"
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        "budget registry lock poisoned; failing closed"
     );
     assert!(kernel.ensure_tcb_locks_healthy().is_err());
 }
@@ -504,12 +495,9 @@ fn poisoned_tcb_lock_denies_at_the_pre_dispatch_gate() {
     )));
 
     let subject = make_keypair();
-    let capability = make_capability(
-        &kernel,
-        &subject,
-        make_scope(vec![make_grant("srv-a", "read_file")]),
-        60,
-    );
+    let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let capability = make_capability(&kernel, &subject, scope, 60);
 
     // A prior panic poisoned a TCB lock; the kernel recorded it.
     kernel.record_tcb_lock_poison("budget_registry");
@@ -537,10 +525,35 @@ fn issue_and_use_capability() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let subject_id = agent_kp.public_key().id();
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-1", &cap, "read_file", "srv-a");
+    assert_eq!(
+        Some(request.capability.issuer),
+        snapshot.authorities().key_id(AuthorityRole::Capability)
+    );
+    assert_eq!(request.capability.subject, subject_id);
+    assert_eq!(request.agent_id, subject_id.to_hex());
+    let original = OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("enroll original local evaluation");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let receipt_id = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Receipt)
+        .unwrap();
+    let receipt_key = snapshot
+        .resolve(AuthorityRole::Receipt, &receipt_id)
+        .unwrap();
+    let response = kernel
+        .evaluate_tool_call_blocking(original, &request)
+        .unwrap();
     assert_eq!(
         response.verdict,
         Verdict::Allow,
@@ -556,7 +569,8 @@ fn issue_and_use_capability() {
     // Receipt signature verifies.
     let receipt_log = kernel.receipt_log();
     let r = receipt_log.get(0).unwrap();
-    assert!(r.verify_integrity_embedded_key().unwrap());
+    assert_eq!(r.signer, receipt_id);
+    assert!(r.verify_signature(&receipt_key).unwrap());
 }
 
 struct FixedIssuanceAuthority {
@@ -635,81 +649,75 @@ fn kernel_rejects_historical_issuance_key() {
     assert!(matches!(result, Err(KernelError::UntrustedIssuer)));
 }
 
-struct FixedCapabilityIssuanceAdmission {
-    deny: bool,
-}
-
-impl CapabilityIssuanceAdmissionAuthority for FixedCapabilityIssuanceAdmission {
-    fn ensure_ready(&self) -> chio_security_types::ports::PortResult<()> {
-        Ok(())
-    }
-
-    fn authorize(
-        &self,
-        _: &chio_security_types::ports::IssuanceFreezeAdmissionQuery,
-    ) -> chio_security_types::ports::PortResult<()> {
-        if self.deny {
-            Err(chio_security_types::ports::PortError::conflict())
-        } else {
-            Ok(())
-        }
-    }
-}
+#[path = "capability_validation/issuance_admission.rs"]
+mod issuance_admission;
+use issuance_admission::FreezeChecks;
 
 fn issuance_security_context(subject: &PublicKey) -> SecurityInvocationContext {
+    issuance_security_context_at(subject, 1)
+}
+
+fn issuance_security_context_at(subject: &PublicKey, generation: u64) -> SecurityInvocationContext {
     SecurityInvocationContext::V1(SecurityInvocationContextV1::new(
         chio_security_types::ports::TenantId::new("tenant-issuance")
             .unwrap_or_else(|error| panic!("tenant: {error}")),
         chio_security_types::ports::SessionId::new("session-issuance")
             .unwrap_or_else(|error| panic!("session: {error}")),
-        chio_security_types::PrincipalId::new(subject.to_hex())
+        chio_security_types::PrincipalId::new(subject.id().to_hex())
             .unwrap_or_else(|error| panic!("principal: {error}")),
         chio_security_types::ports::IsolationEpochId::new("epoch-issuance")
             .unwrap_or_else(|error| panic!("epoch: {error}")),
         chio_security_types::ports::LineageId::new("lineage-issuance")
             .unwrap_or_else(|error| panic!("lineage: {error}")),
-        1,
+        generation,
     ))
 }
 
 #[test]
-fn installed_issuance_admission_requires_context_and_allows_exact_subject() {
+fn installed_issuance_admission_requires_context_and_allows_exact_subject(
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut kernel = make_kernel(make_config());
+    let kernel_checks = Arc::new(FreezeChecks::default());
     kernel
-        .set_capability_issuance_admission_authority(Arc::new(FixedCapabilityIssuanceAdmission {
-            deny: false,
-        }))
+        .set_capability_issuance_admission_authority(kernel_checks.clone())
         .unwrap_or_else(|error| panic!("install issuance admission: {error}"));
     let subject = Keypair::generate().public_key();
 
     assert!(matches!(
         kernel.issue_capability(&subject, ChioScope::default(), 60),
-        Err(KernelError::CapabilityIssuanceDenied(_))
+        Err(KernelError::CapabilityIssuanceDenied(reason))
+            if reason == "authoritative tenant and lineage context is required for capability issuance"
     ));
     assert!(matches!(
         kernel.issue_aggregate_family_root(&subject, ChioScope::default(), 60, 2),
         Err(KernelError::CapabilityIssuanceDenied(reason))
             if reason.contains("tenant and lineage context")
     ));
-    let capability = kernel
-        .issue_capability_with_security_context(
-            &subject,
-            ChioScope::default(),
-            60,
-            &issuance_security_context(&subject),
-        )
-        .unwrap_or_else(|error| panic!("security-bound issuance: {error}"));
-    assert_eq!(capability.subject, subject);
+    let context = issuance_security_context(&subject);
+    kernel_checks.assert_checks(&context, 0);
+    let issuer = issuance_admission::selected_issuer(&kernel);
+    let capability = kernel.issue_capability_with_security_context(
+        &subject,
+        ChioScope::default(),
+        60,
+        &context,
+    )?;
+    kernel_checks.assert_checks(&context, 2);
+    assert_eq!(capability.subject, subject.id());
+    assert_eq!(capability.issuer, issuer.id());
+    assert!(capability.verify_signature(&issuer)?);
+    // The local admission checks do not create a signed workload binding.
+    assert!(capability.security_binding()?.is_none());
+    Ok(())
 }
 
 #[test]
 fn installed_issuance_admission_rejects_freeze_and_principal_substitution() {
     let subject = Keypair::generate().public_key();
     let mut frozen_kernel = make_kernel(make_config());
+    let frozen_kernel_checks = Arc::new(FreezeChecks::denying(1));
     frozen_kernel
-        .set_capability_issuance_admission_authority(Arc::new(FixedCapabilityIssuanceAdmission {
-            deny: true,
-        }))
+        .set_capability_issuance_admission_authority(frozen_kernel_checks.clone())
         .unwrap_or_else(|error| panic!("install issuance admission: {error}"));
     assert!(matches!(
         frozen_kernel.issue_capability_with_security_context(
@@ -718,14 +726,15 @@ fn installed_issuance_admission_rejects_freeze_and_principal_substitution() {
             60,
             &issuance_security_context(&subject),
         ),
-        Err(KernelError::CapabilityIssuanceDenied(_))
+        Err(KernelError::CapabilityIssuanceDenied(reason))
+            if reason.starts_with("active issuance freeze rejected capability admission:")
     ));
+    frozen_kernel_checks.assert_checks(&issuance_security_context(&subject), 1);
 
     let mut open_kernel = make_kernel(make_config());
+    let open_kernel_checks = Arc::new(FreezeChecks::default());
     open_kernel
-        .set_capability_issuance_admission_authority(Arc::new(FixedCapabilityIssuanceAdmission {
-            deny: false,
-        }))
+        .set_capability_issuance_admission_authority(open_kernel_checks.clone())
         .unwrap_or_else(|error| panic!("install issuance admission: {error}"));
     let substituted = Keypair::generate().public_key();
     assert!(matches!(
@@ -735,27 +744,32 @@ fn installed_issuance_admission_rejects_freeze_and_principal_substitution() {
             60,
             &issuance_security_context(&substituted),
         ),
-        Err(KernelError::CapabilityIssuanceDenied(_))
+        Err(KernelError::CapabilityIssuanceDenied(reason))
+            if reason == "capability issuance context does not bind the requested subject"
     ));
+    open_kernel_checks.assert_checks(&issuance_security_context(&substituted), 0);
 }
 
 #[test]
 fn kernel_accepts_capabilities_from_configured_authority() {
-    let authority_keypair = make_keypair();
-    let mut kernel = make_kernel(make_config());
-    kernel.set_capability_authority(Box::new(LocalCapabilityAuthority::new_with_clock(
-        authority_keypair.clone(),
-        chio_test_support::clock::clock(),
-    )));
+    let config = make_config();
+    let issuer_id = config
+        .authorities
+        .key_id(AuthorityRole::Capability)
+        .unwrap();
+    let mut kernel = make_kernel(config);
     kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let issuer_pin = issuance_admission::selected_issuer(&kernel);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-authority-1", &cap, "read_file", "srv-a");
 
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
-    assert_eq!(cap.issuer, authority_keypair.public_key());
+    assert_eq!(cap.issuer, issuer_id);
+    assert!(cap.verify_signature(&issuer_pin).unwrap());
     assert_eq!(
         response.verdict,
         Verdict::Allow,
@@ -766,17 +780,18 @@ fn kernel_accepts_capabilities_from_configured_authority() {
 
 #[test]
 fn kernel_reports_capability_issuer_trust() {
-    let authority_keypair = make_keypair();
-    let untrusted_keypair = make_keypair();
-    let mut kernel = make_kernel(make_config());
-    kernel.set_capability_authority(Box::new(LocalCapabilityAuthority::new_with_clock(
-        authority_keypair.clone(),
-        chio_test_support::clock::clock(),
-    )));
+    let config = make_config();
+    let authority = config
+        .authorities
+        .key_id(AuthorityRole::Capability)
+        .unwrap();
+    let receipt = config.authorities.key_id(AuthorityRole::Receipt).unwrap();
+    let untrusted = make_keypair().public_key().id();
+    let kernel = make_kernel(config);
 
-    assert!(kernel.capability_issuer_is_trusted(&authority_keypair.public_key()));
-    assert!(!kernel.capability_issuer_is_trusted(&kernel.public_key()));
-    assert!(!kernel.capability_issuer_is_trusted(&untrusted_keypair.public_key()));
+    assert!(kernel.capability_issuer_is_trusted(&authority));
+    assert!(!kernel.capability_issuer_is_trusted(&receipt));
+    assert!(!kernel.capability_issuer_is_trusted(&untrusted));
 }
 
 #[test]
@@ -786,19 +801,25 @@ fn expired_capability_denied() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let issuer = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Capability)
+        .unwrap();
     let now = current_unix_timestamp();
     let cap = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-expired".to_string(),
-            issuer: kernel.config.keypair.public_key(),
-            subject: agent_kp.public_key(),
+            issuer,
+            subject: agent_kp.public_key().id(),
             scope,
-            issued_at: now,
+            issued_at: now.checked_sub(60).unwrap(),
             expires_at: now,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &kernel.config.keypair,
+        snapshot.authorities().capability(),
     )
     .unwrap();
     let request = make_request("req-1", &cap, "read_file", "srv-a");
@@ -820,6 +841,7 @@ fn revoked_capability_denied() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     kernel.revoke_capability(&cap.id).unwrap();
@@ -834,16 +856,14 @@ fn revoked_capability_denied() {
 #[test]
 fn sqlite_revocation_store_survives_kernel_restart() {
     let path = unique_receipt_db_path("chio-kernel-revocations");
-    let authority_keypair = make_keypair();
+    let config = make_config();
+    let original_slots = Arc::clone(&config.authorities);
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
 
     let cap = {
-        let mut kernel = make_kernel(make_config());
-        kernel.set_capability_authority(Box::new(LocalCapabilityAuthority::new_with_clock(
-            authority_keypair.clone(),
-            chio_test_support::clock::clock(),
-        )));
+        let mut kernel = make_kernel(config);
+        set_capability_trust_root_for_scope(&kernel, &scope);
         kernel.set_revocation_store(Box::new(SqliteRevocationStore::open(&path).unwrap()));
         kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
 
@@ -852,11 +872,10 @@ fn sqlite_revocation_store_survives_kernel_restart() {
         cap
     };
 
-    let mut restarted = make_kernel(make_config());
-    restarted.set_capability_authority(Box::new(LocalCapabilityAuthority::new_with_clock(
-        authority_keypair,
-        chio_test_support::clock::clock(),
-    )));
+    let mut restored_config = make_config();
+    restored_config.authorities = original_slots;
+    let mut restarted = make_kernel(restored_config);
+    set_capability_trust_root_for_scope(&restarted, &scope);
     restarted.set_revocation_store(Box::new(SqliteRevocationStore::open(&path).unwrap()));
     restarted.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
 
@@ -883,6 +902,7 @@ fn out_of_scope_tool_denied() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     // Request write_file, but capability only grants read_file.
@@ -903,9 +923,10 @@ fn subject_mismatch_denied() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let mut request = make_request("req-1", &cap, "read_file", "srv-a");
-    request.agent_id = make_keypair().public_key().to_hex();
+    request.agent_id = make_keypair().public_key().id().to_hex();
 
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
@@ -932,6 +953,7 @@ fn path_prefix_constraint_is_enforced() {
         }],
         ..ChioScope::default()
     };
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let allowed = make_request_with_arguments(
@@ -984,6 +1006,7 @@ fn domain_exact_constraint_is_enforced() {
         }],
         ..ChioScope::default()
     };
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let allowed = make_request_with_arguments(
@@ -1021,6 +1044,7 @@ fn unregistered_server_denied() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-missing", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-1", &cap, "read_file", "srv-missing");
 
@@ -1041,22 +1065,36 @@ fn untrusted_issuer_denied() {
     // Sign a capability with the rogue key (not trusted by this kernel).
     let body = CapabilityTokenBody {
         id: "cap-rogue".to_string(),
-        issuer: rogue_kp.public_key(),
-        subject: agent_kp.public_key(),
+        issuer: rogue_kp.public_key().id(),
+        subject: agent_kp.public_key().id(),
         scope: make_scope(vec![make_grant("srv-a", "read_file")]),
         issued_at: current_unix_timestamp(),
         expires_at: current_unix_timestamp() + 300,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let cap = CapabilityToken::sign(body, &rogue_kp).unwrap();
+    let snapshot = kernel.authority_snapshot();
+    let receipt_id = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Receipt)
+        .unwrap();
+    let receipt_key = snapshot
+        .resolve(AuthorityRole::Receipt, &receipt_id)
+        .unwrap();
+    let rogue_pin = rogue_kp.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(rogue_kp));
+    let cap = CapabilityToken::sign(body, &signer).unwrap();
+    assert!(cap.verify_signature(&rogue_pin).unwrap());
+    assert!(snapshot
+        .current_capability_issuer(&rogue_pin.id())
+        .is_none());
 
     let request = ToolCallRequest {
         request_id: "req-rogue".to_string(),
         capability: cap,
         tool_name: "read_file".to_string(),
         server_id: "srv-a".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1077,11 +1115,8 @@ fn untrusted_issuer_denied() {
         reason.contains("not found among trusted") || reason.contains("not a trusted CA"),
         "reason was: {reason}"
     );
-    assert_eq!(
-        response.receipt.kernel_key,
-        kernel.receipt_signing_public_key().unwrap()
-    );
-    assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+    assert_eq!(response.receipt.signer, receipt_id);
+    assert!(response.receipt.verify_signature(&receipt_key).unwrap());
     assert!(matches!(
         response.receipt.decision,
         Some(chio_core::receipt::decision::Decision::Deny { .. })
@@ -1104,7 +1139,7 @@ fn supplemental_authorization_is_rejected_before_dispatch_when_unconfigured() {
         capability,
         tool_name: "read_file".to_string(),
         server_id: "srv-a".to_string(),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1139,6 +1174,7 @@ fn wildcard_server_grant_allows_real_server() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("*", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let request = make_request("req-1", &cap, "read_file", "filesystem");
@@ -1172,22 +1208,18 @@ fn revoked_ancestor_capability_denies_descendant() {
         .register_budget_parent(parent.id.clone(), 10_000)
         .unwrap();
 
-    let link = make_chain_bound_delegation_link(
-        &parent.id,
-        &parent_kp,
-        &child_kp.public_key(),
-        &scope,
-        current_unix_timestamp(),
-    );
+    let snapshot = kernel.authority_snapshot();
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp));
     let child = make_chain_bound_capability(
-        &kernel,
+        &snapshot,
         "cap-child",
-        child_kp.public_key(),
+        &parent,
+        &delegator,
+        &child_kp.public_key(),
         scope.clone(),
-        vec![link],
-        &scope,
         None,
-    );
+    )
+    .expect("issue child under independently pinned parent policy");
 
     kernel.revoke_capability(&parent.id).unwrap();
 
@@ -1231,23 +1263,18 @@ fn delegated_tool_call_records_observed_capability_lineage() {
         .register_budget_parent(parent.id.clone(), 10_000)
         .unwrap();
 
-    let link_timestamp = current_unix_timestamp();
-    let link = make_chain_bound_delegation_link(
-        &parent.id,
-        &parent_kp,
-        &child_kp.public_key(),
-        &parent_scope,
-        link_timestamp,
-    );
+    let snapshot = kernel.authority_snapshot();
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp));
     let child = make_chain_bound_capability(
-        &kernel,
+        &snapshot,
         "cap-observed-child",
-        child_kp.public_key(),
+        &parent,
+        &delegator,
+        &child_kp.public_key(),
         child_scope,
-        vec![link],
-        &parent_scope,
         None,
-    );
+    )
+    .expect("issue child under independently pinned parent policy");
 
     let response = kernel
         .evaluate_tool_call_blocking(&make_request("req-observed", &child, "read_file", "srv-a"))
@@ -1296,22 +1323,18 @@ fn delegated_tool_call_without_parent_snapshot_denies() {
         .unwrap();
 
     let child_scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let link = make_chain_bound_delegation_link(
-        &parent.id,
-        &parent_kp,
-        &child_kp.public_key(),
-        &parent_scope,
-        current_unix_timestamp(),
-    );
+    let snapshot = kernel.authority_snapshot();
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp));
     let child = make_chain_bound_capability(
-        &kernel,
+        &snapshot,
         "cap-missing-parent",
-        child_kp.public_key(),
+        &parent,
+        &delegator,
+        &child_kp.public_key(),
         child_scope,
-        vec![link],
-        &parent_scope,
         None,
-    );
+    )
+    .expect("issue child under independently pinned parent policy");
 
     let response = kernel
         .evaluate_tool_call_blocking(&make_request(
@@ -1329,6 +1352,32 @@ fn delegated_tool_call_without_parent_snapshot_denies() {
     );
 
     let _ = std::fs::remove_file(path);
+}
+
+// Strict issuance rejects malformed links before signing. Limit this path to
+// admission refusal tests and check both the issuer and the expected refusal.
+fn sign_refusal_fixture(
+    snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+    token: &mut CapabilityToken,
+    expected_refusal: &str,
+) {
+    let id = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Capability)
+        .unwrap();
+    let issuer = snapshot.current_capability_issuer(&id).unwrap();
+    assert_eq!(token.issuer, id);
+    let (outcome, _) = chio_core_types::crypto::sign_wrapped_for_identity(
+        snapshot.authorities().capability(),
+        &issuer,
+        chio_core_types::capability::token::CHIO_CAPABILITY_SCHEMA,
+        &token.signing_body(),
+    )
+    .unwrap();
+    token.signature = outcome.signature;
+    assert!(token.verify_signature(&issuer).unwrap());
+    let error = token.validate_ordinary_delegation().unwrap_err();
+    assert!(error.to_string().contains(expected_refusal), "{error}");
 }
 
 #[test]
@@ -1357,21 +1406,34 @@ fn delegated_tool_call_without_delegate_operation_denies() {
         .unwrap();
 
     let child_scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    let snapshot = kernel.authority_snapshot();
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp.clone()));
     let link = make_chain_bound_delegation_link(
         &parent.id,
-        &parent_kp,
-        &child_kp.public_key(),
+        &delegator,
+        child_kp.public_key().id(),
         &parent_scope,
         current_unix_timestamp(),
-    );
-    let child = make_chain_bound_capability(
-        &kernel,
-        "cap-missing-delegate",
-        child_kp.public_key(),
+    )
+    .unwrap();
+    assert!(link.verify_signature(&parent_kp.public_key()).unwrap());
+    // Preserve the Invoke-only policy. A valid identity witness cannot
+    // authorize delegation on a grant that lacks Delegate.
+    let mut child = make_direct_attenuated_capability(
+        snapshot.authorities().capability(),
+        child_kp.public_key().id(),
         child_scope,
-        vec![link],
-        &parent_scope,
-        None,
+    )
+    .unwrap();
+    child.id = "cap-missing-delegate".into();
+    child.issued_at = link.timestamp;
+    child.expires_at = parent.expires_at;
+    child.delegation_chain = vec![link];
+    child.keys = Some(KeySet::from_untrusted_keys([parent_kp.public_key()]).unwrap());
+    sign_refusal_fixture(
+        &snapshot,
+        &mut child,
+        "parent capability scope does not authorize delegation",
     );
 
     let response = kernel
@@ -1491,21 +1553,27 @@ fn delegated_tool_call_with_delegatee_subject_mismatch_denies() {
         .unwrap();
 
     let child_scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let link = make_chain_bound_delegation_link(
-        &parent.id,
-        &parent_kp,
-        &other_child_kp.public_key(),
-        &parent_scope,
-        current_unix_timestamp(),
-    );
-    let child = make_chain_bound_capability(
-        &kernel,
+    let snapshot = kernel.authority_snapshot();
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp.clone()));
+    let mut child = make_chain_bound_capability(
+        &snapshot,
         "cap-delegatee-mismatch",
-        child_kp.public_key(),
+        &parent,
+        &delegator,
+        &other_child_kp.public_key(),
         child_scope,
-        vec![link],
-        &parent_scope,
         None,
+    )
+    .unwrap();
+    assert!(child.delegation_chain[0]
+        .verify_signature(&parent_kp.public_key())
+        .unwrap());
+    child.subject = child_kp.public_key().id();
+    assert_ne!(child.subject, child.delegation_chain[0].delegatee);
+    sign_refusal_fixture(
+        &snapshot,
+        &mut child,
+        "final delegatee does not match token subject",
     );
 
     let response = kernel
@@ -1627,25 +1695,33 @@ fn delegated_tool_call_with_truncated_ancestor_chain_denies() {
     let root = make_capability(&kernel, &root_kp, delegable_scope.clone(), 300);
     seed_store.record_capability_snapshot(&root, None).unwrap();
 
+    set_capability_trust_root_for_scope(&kernel, &delegable_scope);
+    let snapshot = kernel.authority_snapshot();
+    let issuer = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Capability)
+        .unwrap();
     let root_to_parent = make_chain_bound_delegation_link(
         &root.id,
-        &root_kp,
-        &parent_kp.public_key(),
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(root_kp.clone())),
+        parent_kp.public_key().id(),
         &delegable_scope,
         current_unix_timestamp(),
-    );
-    let parent = CapabilityToken::sign(
+    )
+    .unwrap();
+    let parent = CapabilityToken::sign_with_keys(
         CapabilityTokenBody {
-            id: "cap-truncated-parent".to_string(),
-            issuer: kernel.config.keypair.public_key(),
-            subject: parent_kp.public_key(),
+            id: "cap-truncated-parent".into(),
+            issuer,
+            subject: parent_kp.public_key().id(),
             scope: delegable_scope.clone(),
-            issued_at: current_unix_timestamp(),
-            expires_at: current_unix_timestamp() + 300,
+            issued_at: root_to_parent.timestamp,
+            expires_at: root.expires_at,
             delegation_chain: vec![root_to_parent],
             aggregate_invocation_budget: None,
         },
-        &kernel.config.keypair,
+        KeySet::from_untrusted_keys([root_kp.public_key()]).unwrap(),
+        snapshot.authorities().capability(),
     )
     .unwrap();
     seed_store
@@ -1656,28 +1732,48 @@ fn delegated_tool_call_with_truncated_ancestor_chain_denies() {
     kernel
         .set_receipt_store(Box::new(SqliteReceiptStore::open(&path).unwrap()))
         .unwrap();
-    set_capability_trust_root_for_scope(&kernel, &delegable_scope);
     kernel
         .register_budget_parent(parent.id.clone(), 10_000)
         .unwrap();
 
     let child_scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    // Deliberately omit the signed first hop from the leaf while keeping
+    // the parent's genuine two-generation lineage in the store.
     let parent_to_child = make_chain_bound_delegation_link(
         &parent.id,
-        &parent_kp,
-        &child_kp.public_key(),
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp.clone())),
+        child_kp.public_key().id(),
         &delegable_scope,
         current_unix_timestamp(),
-    );
-    let child = make_chain_bound_capability(
-        &kernel,
-        "cap-truncated-child",
-        child_kp.public_key(),
-        child_scope,
-        vec![parent_to_child],
-        &delegable_scope,
-        None,
-    );
+    )
+    .unwrap();
+    let proof = AttenuationProof {
+        parent_scope_hash: scope_hash(&delegable_scope).unwrap(),
+        child_scope_hash: scope_hash(&child_scope).unwrap(),
+        normalized_subset_proof: compute_attenuation_witness(&delegable_scope, &child_scope)
+            .unwrap(),
+    };
+    let child = CapabilityToken::sign_attenuated_with_keys(
+        CapabilityTokenAttenuationBody {
+            body: CapabilityTokenBody {
+                id: "cap-truncated-child".into(),
+                issuer,
+                subject: child_kp.public_key().id(),
+                scope: child_scope,
+                issued_at: parent_to_child.timestamp,
+                expires_at: parent.expires_at,
+                delegation_chain: vec![parent_to_child],
+                aggregate_invocation_budget: None,
+            },
+            caveats: vec![],
+            scope_attenuations: vec![],
+            attenuation_proof: proof,
+            budget_share_bps: None,
+        },
+        KeySet::from_untrusted_keys([parent_kp.public_key()]).unwrap(),
+        snapshot.authorities().capability(),
+    )
+    .unwrap();
 
     let response = kernel
         .evaluate_tool_call_blocking(&make_request(
@@ -1704,6 +1800,7 @@ fn wildcard_tool_grant_allows_any_tool() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "*")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let request = make_request("req-1", &cap, "anything", "srv-a");
@@ -1740,7 +1837,7 @@ fn dpop_required_grant_allows_when_valid_proof_provided() {
         capability: cap,
         tool_name: tool.to_string(),
         server_id: server.to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments,
         dpop_proof: Some(proof),
         execution_nonce: None,
@@ -1775,7 +1872,7 @@ fn dpop_required_grant_denies_when_no_proof_provided() {
         capability: cap,
         tool_name: tool.to_string(),
         server_id: server.to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({"action": "read"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1825,7 +1922,7 @@ fn dpop_required_grant_denies_when_proof_has_wrong_tool_name() {
         capability: cap,
         tool_name: tool.to_string(),
         server_id: server.to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments,
         dpop_proof: Some(proof),
         execution_nonce: None,
@@ -1855,8 +1952,10 @@ fn dpop_not_required_grant_allows_without_proof() {
     kernel.register_tool_server(Box::new(EchoServer::new("srv", vec!["echo"])));
 
     let grant = make_grant("srv", "echo");
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let request = make_request("req-no-dpop", &cap, "echo", "srv");
@@ -1919,28 +2018,38 @@ impl chio_security_types::clock::Clock for AdmissionTestClock {
 fn admission_clock_fixture(
     clock: Arc<AdmissionTestClock>,
 ) -> Result<(ChioKernel, CapabilityToken), Box<dyn std::error::Error>> {
-    let config = make_config();
+    let mut config = make_config();
+    let scope = ChioScope::default();
+    let issuer = config
+        .authorities
+        .key_id(AuthorityRole::Capability)
+        .unwrap();
+    assert!(config
+        .capability_trust_roots
+        .insert(issuer, scope_hash(&scope)?)
+        .is_none());
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "pre-admit-owned-clock".into(),
-            issuer: config.keypair.public_key(),
-            subject: make_keypair().public_key(),
-            scope: ChioScope::default(),
+            issuer,
+            subject: make_keypair().public_key().id(),
+            scope,
             issued_at: 100,
             expires_at: 110,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &config.keypair,
+        config.authorities.capability(),
     )?;
-    Ok((ChioKernel::new_with_clock(config, clock), token))
+    Ok((ChioKernel::new_with_clock(config, clock)?, token))
 }
 
 #[test]
 fn pre_admit_clock_accepts_before_exact_expiry() -> Result<(), Box<dyn std::error::Error>> {
     let (kernel, token) =
         admission_clock_fixture(Arc::new(AdmissionTestClock(AtomicU64::new(109_999))))?;
-    kernel.verify_capability_full_pre_admit(&token, None, 109)?;
+    let _verified =
+        kernel.verify_capability_full_pre_admit(&kernel.authority_snapshot(), &token, None, 109)?;
     Ok(())
 }
 
@@ -1948,7 +2057,8 @@ fn pre_admit_clock_accepts_before_exact_expiry() -> Result<(), Box<dyn std::erro
 fn pre_admit_clock_rejects_fresh_exact_expiry() -> Result<(), Box<dyn std::error::Error>> {
     let (kernel, token) =
         admission_clock_fixture(Arc::new(AdmissionTestClock(AtomicU64::new(110_000))))?;
-    let result = kernel.verify_capability_full_pre_admit(&token, None, 109);
+    let result =
+        kernel.verify_capability_full_pre_admit(&kernel.authority_snapshot(), &token, None, 109);
     assert!(matches!(result, Err(reason) if reason.contains("expired")));
     Ok(())
 }
@@ -1957,7 +2067,8 @@ fn pre_admit_clock_rejects_fresh_exact_expiry() -> Result<(), Box<dyn std::error
 fn pre_admit_clock_retains_later_caller_floor() -> Result<(), Box<dyn std::error::Error>> {
     let (kernel, token) =
         admission_clock_fixture(Arc::new(AdmissionTestClock(AtomicU64::new(109_000))))?;
-    let result = kernel.verify_capability_full_pre_admit(&token, None, 110);
+    let result =
+        kernel.verify_capability_full_pre_admit(&kernel.authority_snapshot(), &token, None, 110);
     assert!(matches!(result, Err(reason) if reason.contains("expired")));
     Ok(())
 }
@@ -1966,7 +2077,9 @@ fn pre_admit_clock_retains_later_caller_floor() -> Result<(), Box<dyn std::error
 fn pre_admit_clock_preserves_unavailable_cause() -> Result<(), Box<dyn std::error::Error>> {
     let (kernel, token) = admission_clock_fixture(Arc::new(AdmissionTestClock(AtomicU64::new(0))))?;
     assert_eq!(
-        kernel.verify_capability_full_pre_admit(&token, None, 109),
+        kernel
+            .verify_capability_full_pre_admit(&kernel.authority_snapshot(), &token, None, 109)
+            .map(|_| ()),
         Err(KernelError::Clock(chio_security_types::clock::ClockError::Unavailable).to_string()),
     );
     Ok(())
@@ -1979,7 +2092,9 @@ fn pre_admit_clock_preserves_regression_cause() -> Result<(), Box<dyn std::error
     assert_eq!(kernel.read_authority_time()?.get(), 109_000);
     clock.0.store(108_000, Ordering::SeqCst);
     assert_eq!(
-        kernel.verify_capability_full_pre_admit(&token, None, 109),
+        kernel
+            .verify_capability_full_pre_admit(&kernel.authority_snapshot(), &token, None, 109)
+            .map(|_| ()),
         Err(
             KernelError::Clock(chio_security_types::clock::ClockError::WallClockRegression)
                 .to_string()

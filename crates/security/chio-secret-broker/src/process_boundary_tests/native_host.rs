@@ -11,6 +11,7 @@ use chio_core_types::capability::aggregate_invocation::{
 };
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core_types::{AuthorityRole, RoleSigner, Signer};
 use chio_flow::CategoryLabelMap;
 use chio_kernel::admission_operation::{AdmissionIdentifier, NativeSecurityAuthorityBindingV1};
 use chio_kernel::{
@@ -18,8 +19,8 @@ use chio_kernel::{
     SecurityInvocationContextV1, SecurityPreDispatchPolicy, ToolCallRequest,
 };
 use chio_manifest::{
-    sign_manifest, AuthoritativeToolPolicy, RuntimeToolTopology, ToolAnnotations, ToolDefinition,
-    ToolFlowDeclaration, ToolManifest, VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
+    sign_manifest, RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolFlowDeclaration,
+    ToolManifest, VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
 };
 use chio_security_kernel::SystemClock;
 use chio_security_types::ports::{
@@ -314,9 +315,17 @@ fn initialize_native(
 }
 
 pub(super) fn manifests(
-    signer: &Keypair,
+    signer: &RoleSigner,
+    registered_key: &PublicKey,
     confined: bool,
 ) -> TestResult<Arc<VerifiedManifestRegistry>> {
+    if signer.role() != AuthorityRole::Manifest {
+        return Err("native broker requires a Manifest signer".into());
+    }
+    let active = signer.public_key()?;
+    if active.id() != registered_key.id() || active.as_bytes() != registered_key.as_bytes() {
+        return Err("native broker manifest signer differs from its registration".into());
+    }
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.into(),
         server_id: SERVER.into(),
@@ -360,27 +369,16 @@ pub(super) fn manifests(
             environment_variables: None,
             native_syscall_profile: chio_manifest::NativeSyscallProfile::BrokeredNativeV1,
         }),
-        public_key: signer.public_key().to_hex(),
+        signer: registered_key.id(),
     };
-    let policy = AuthoritativeToolPolicy::new(
-        vec![InformationLabel::bottom()],
-        InformationLabel::bottom(),
-        BTreeSet::new(),
-    )?;
+    let signed = sign_manifest(&manifest, signer)?;
+    let topology = if confined {
+        RuntimeToolTopology::brokered()
+    } else {
+        RuntimeToolTopology::remote()
+    };
     let mut registry = VerifiedManifestRegistry::default();
-    registry.register(
-        sign_manifest(&manifest, signer)?,
-        &signer.public_key(),
-        &BTreeMap::from([(TOOL.into(), policy)]),
-        &BTreeMap::from([(
-            TOOL.into(),
-            if confined {
-                RuntimeToolTopology::brokered()
-            } else {
-                RuntimeToolTopology::remote()
-            },
-        )]),
-    )?;
+    registry.register_public_only(signed, SERVER, registered_key, topology)?;
     Ok(Arc::new(registry))
 }
 

@@ -8,7 +8,10 @@ mod challenge;
 mod helpers;
 #[path = "challenge_families/outcome.rs"]
 mod outcome;
+#[path = "support/reference.rs"]
+mod refs;
 #[path = "challenge_families/schema.rs"]
 mod schema;
 #[path = "challenge_families/settlement.rs"]
 mod settlement;
+mod support;

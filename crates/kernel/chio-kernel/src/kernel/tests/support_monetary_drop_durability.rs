@@ -44,7 +44,7 @@ async fn dropping_async_evaluate_after_monetary_dispatch_retains_budget_and_paym
         capability: cap.clone(),
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -139,12 +139,12 @@ fn dropping_nested_evaluate_after_monetary_dispatch_retains_budget_and_payment_h
     let mut grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
     grant.max_invocations = Some(1);
     let cap = kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)?;
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-nested-drop-after-dispatch",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(
@@ -207,12 +207,12 @@ fn dropping_nested_evaluate_after_monetary_dispatch_retains_budget_and_payment_h
     assert_payment_authorization_retained(receipt)?;
 
     let replay_session_id =
-        kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+        kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&replay_session_id)?;
     let replay_context = make_operation_context(
         &replay_session_id,
         &request.request_id,
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&replay_context, OperationKind::ToolCall, true)?;
     let retry = rt

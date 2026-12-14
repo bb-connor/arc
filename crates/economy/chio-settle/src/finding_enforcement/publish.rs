@@ -270,7 +270,9 @@ impl FindingImpairmentTransport for HttpsFindingImpairmentTransport {
     }
 }
 
-/// Production remote publisher for a service that durably fences each intent.
+/// Remote observation adapter. Dispatch requires an authenticated allocation
+/// hold and qualified operator offer, neither of which a caller-supplied
+/// intent or raw prepared call establishes.
 pub struct RemoteFindingImpairmentPublisher {
     transport: Arc<dyn FindingImpairmentTransport>,
 }
@@ -300,12 +302,11 @@ impl RemoteFindingImpairmentPublisher {
         Self { transport }
     }
 
-    fn execute(
-        &self,
+    fn encode_request(
         operation: FindingImpairmentPublisherOperation,
         intent: &FindingImpairmentIntent,
         call: &PreparedEvmCall,
-    ) -> Result<FindingImpairmentAttempt, FindingImpairmentPublishError> {
+    ) -> Result<Vec<u8>, FindingImpairmentPublishError> {
         let request = FindingImpairmentPublisherRequest {
             schema: FINDING_IMPAIRMENT_PUBLISHER_REQUEST_SCHEMA.to_owned(),
             operation,
@@ -322,10 +323,16 @@ impl RemoteFindingImpairmentPublisher {
                 "remote impairment request exceeds its bound".to_owned(),
             ));
         }
-        let request_sha256 = sha256_hex(&request_bytes);
-        let response_bytes = self.transport.post(operation, &request_bytes)?;
+        Ok(request_bytes)
+    }
+
+    fn decode_response(
+        request_bytes: &[u8],
+        response_bytes: &[u8],
+    ) -> Result<FindingImpairmentAttempt, FindingImpairmentPublishError> {
+        let request_sha256 = sha256_hex(request_bytes);
         let response: FindingImpairmentPublisherResponse =
-            crate::input::external_canonical(&response_bytes, MAX_PUBLISHER_RESPONSE_BYTES)?;
+            crate::input::external_canonical(response_bytes, MAX_PUBLISHER_RESPONSE_BYTES)?;
         if response.schema != FINDING_IMPAIRMENT_PUBLISHER_RESPONSE_SCHEMA
             || response.request_sha256 != request_sha256
         {
@@ -344,6 +351,9 @@ impl RemoteFindingImpairmentPublisher {
 /// where it was; it never manufactures an attempt.
 #[derive(Debug, Error)]
 pub enum FindingImpairmentPublishError {
+    /// No authenticated allocation hold can be presented for this dispatch.
+    #[error("authenticated finding allocation hold unavailable")]
+    AllocationHoldUnavailable,
     /// Invalid original response; replay cannot authorize it.
     #[error("invalid impairment publisher response: {0}")]
     Input(#[from] chio_core::canonical::SharedUntrustedJsonError),
@@ -400,9 +410,12 @@ impl FindingImpairmentPublisher for RemoteFindingImpairmentPublisher {
     fn publish(
         &self,
         intent: &FindingImpairmentIntent,
-        call: &PreparedEvmCall,
+        _call: &PreparedEvmCall,
     ) -> Result<FindingImpairmentAttempt, FindingImpairmentPublishError> {
-        self.execute(FindingImpairmentPublisherOperation::Dispatch, intent, call)
+        require_dispatch_hold(intent)?;
+        Err(FindingImpairmentPublishError::Permanent(
+            "remote dispatch requires a qualified operator offer".to_owned(),
+        ))
     }
 
     fn observe(
@@ -410,8 +423,18 @@ impl FindingImpairmentPublisher for RemoteFindingImpairmentPublisher {
         intent: &FindingImpairmentIntent,
         call: &PreparedEvmCall,
     ) -> Result<FindingImpairmentAttempt, FindingImpairmentPublishError> {
-        self.execute(FindingImpairmentPublisherOperation::Observe, intent, call)
+        let operation = FindingImpairmentPublisherOperation::Observe;
+        let request = Self::encode_request(operation, intent, call)?;
+        let response = self.transport.post(operation, &request)?;
+        Self::decode_response(&request, &response)
     }
+}
+
+fn require_dispatch_hold(
+    intent: &FindingImpairmentIntent,
+) -> Result<(), FindingImpairmentPublishError> {
+    super::require_authenticated_allocation_hold(intent.bond_snapshot_body_ref)
+        .map_err(|_| FindingImpairmentPublishError::AllocationHoldUnavailable)
 }
 
 /// Dispatch a planned impairment through a publisher and reconcile the
@@ -424,6 +447,7 @@ pub fn dispatch_finding_impairment(
     planned: &PlannedFindingImpairment,
     publisher: &dyn FindingImpairmentPublisher,
 ) -> Result<FindingImpairmentOutcome, FindingImpairmentPublishError> {
+    require_dispatch_hold(planned.intent())?;
     let attempt = publisher.publish(planned.intent(), planned.call())?;
     Ok(reconcile_finding_impairment(planned.intent(), &attempt))
 }
@@ -457,7 +481,7 @@ mod remote_tests {
     use crate::{FindingImpairmentDestination, FindingVaultRejection, StoredImpairmentTransaction};
     use chio_core::capability::scope::MonetaryAmount;
     use chio_egress_contract::ContractLookup;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct OversizedTransport;
 
@@ -548,7 +572,10 @@ mod remote_tests {
             intent_id: "intent-1".to_owned(),
             enforcement_id: "enforcement-1".to_owned(),
             liability_key: "liability-1".to_owned(),
-            bond_snapshot_envelope_sha256: "1".repeat(64),
+            bond_snapshot_body_ref: chio_core::receipt::lineage::SignedBodyRef::from_hex(
+                &"1".repeat(64),
+            )
+            .unwrap_or_else(|error| panic!("valid bond snapshot body reference: {error}")),
             chain_id: "eip155:1".to_owned(),
             target_contract: "0x1000000000000000000000000000000000000001".to_owned(),
             vault_id: format!("0x{}", "2".repeat(64)),
@@ -579,15 +606,63 @@ mod remote_tests {
         }
     }
 
-    #[test]
-    fn remote_response_is_bound_to_exact_canonical_request() {
-        let publisher =
-            RemoteFindingImpairmentPublisher::with_transport(Arc::new(ResponseTransport {
+    struct CountingObserver(AtomicUsize);
+
+    impl FindingImpairmentTransport for CountingObserver {
+        fn post(
+            &self,
+            operation: FindingImpairmentPublisherOperation,
+            body: &[u8],
+        ) -> Result<Vec<u8>, FindingImpairmentPublishError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(operation, FindingImpairmentPublisherOperation::Observe);
+            ResponseTransport {
                 corrupt_binding: false,
                 append_newline: false,
-            }));
+            }
+            .post(operation, body)
+        }
+    }
 
-        let attempt = publisher.publish(&intent(), &call());
+    #[test]
+    fn public_impairment_dispatch_requires_authenticated_hold_before_transport() {
+        let transport = Arc::new(CountingObserver(AtomicUsize::new(0)));
+        let publisher = RemoteFindingImpairmentPublisher::with_transport(transport.clone());
+        let intent = intent();
+        let call = call();
+        assert!(matches!(
+            publisher.publish(&intent, &call),
+            Err(FindingImpairmentPublishError::AllocationHoldUnavailable)
+        ));
+        assert_eq!(transport.0.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            publisher.observe(&intent, &call),
+            Ok(FindingImpairmentAttempt::Rejected {
+                rejection: FindingVaultRejection::BondNotLive,
+                stored: None
+            })
+        ));
+        assert_eq!(transport.0.load(Ordering::SeqCst), 1);
+    }
+
+    // Exercise the unsigned Dispatch codec in memory without granting any
+    // public path the authority to submit a call.
+    fn dispatch_codec_attempt(
+        response: &ResponseTransport,
+    ) -> Result<FindingImpairmentAttempt, FindingImpairmentPublishError> {
+        let operation = FindingImpairmentPublisherOperation::Dispatch;
+        let request =
+            RemoteFindingImpairmentPublisher::encode_request(operation, &intent(), &call())?;
+        let reply = response.post(operation, &request)?;
+        RemoteFindingImpairmentPublisher::decode_response(&request, &reply)
+    }
+
+    #[test]
+    fn remote_response_is_bound_to_exact_canonical_request() {
+        let attempt = dispatch_codec_attempt(&ResponseTransport {
+            corrupt_binding: false,
+            append_newline: false,
+        });
 
         assert_eq!(
             attempt.ok(),
@@ -600,13 +675,10 @@ mod remote_tests {
 
     #[test]
     fn remote_response_with_another_request_digest_fails_closed() {
-        let publisher =
-            RemoteFindingImpairmentPublisher::with_transport(Arc::new(ResponseTransport {
-                corrupt_binding: true,
-                append_newline: false,
-            }));
-
-        let error = publisher.publish(&intent(), &call());
+        let error = dispatch_codec_attempt(&ResponseTransport {
+            corrupt_binding: true,
+            append_newline: false,
+        });
 
         assert!(matches!(
             error,

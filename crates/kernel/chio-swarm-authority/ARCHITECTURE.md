@@ -44,7 +44,7 @@ Global task, edge, and join ceilings bound the accepted graph profile.
 Graph and evidence expiry are checked against `now_unix_ms`.
 Issuer identities must correspond to pinned witness keys.
 Signing helpers reject a key that differs from the artifact issuer.
-Canonical signature bodies and SHA-256 digests bind structured evidence.
+Graph and witness references exclude signatures. Graph references bind the schema and issuer ID. The pool ledger uses the verified allocation body reference.
 Root-only evidence without continuation tokens or witness chains is rejected.
 `validate_swarm_budget_pool_accounting` checks allocation states and rollups.
 The budget pool is an unsigned planning object.
@@ -55,7 +55,7 @@ Replay protection for single-use continuations requires store reservation at adm
 
 ## Dependencies
 
-`chio-core-types` provides Ed25519 keys, canonical serialization, and hashing.
+`chio-core-types` provides role-bound keys, canonical serialization, and hashing.
 Serde defines strict artifact decoding; `thiserror` provides typed failures.
 Development dependencies include `proptest` and `chio-test-support` for generated
 malformed cases and deterministic credentials.

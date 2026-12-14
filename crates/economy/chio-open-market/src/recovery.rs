@@ -10,6 +10,11 @@
 //! finding. The grant carries the same output-digest commitment, no
 //! monetary ceilings, a mandatory proof-of-possession binding, a short
 //! expiry, and a bounded retry count.
+//!
+//! The current delivery metadata contains envelope hashes. It cannot
+//! establish the independent signed-body links required for recovery.
+//! Until those links and purchase consent are available, no public path
+//! produces a recovery authorization.
 
 use base64::Engine as _;
 use chio_core_types::canonical::{SharedUntrustedJsonError, UntrustedJsonError, UntrustedJsonText};
@@ -25,11 +30,13 @@ use chio_finding::{
     FINDING_RECOVERY_CONTEXT_MAX_CANONICAL_BYTES,
 };
 
+use crate::authority::enrolled_key;
 use crate::capability::{
     scope::{ChioScope, Constraint, FindingRecoveryMarkerV1, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use crate::crypto::{Keypair, PublicKey};
+use crate::crypto::{AuthorityRole, KeyId, RoleSigner, Signer};
+use chio_kernel_core::VerifiedCapability;
 
 /// Typed rejection from full recovery-carrier verification.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -50,6 +57,10 @@ pub enum RecoveryVerificationError {
     Member(&'static str),
     #[error("original capability signature is invalid")]
     CapabilitySignature,
+    #[error("no enrolled Capability key for the original purchase")]
+    UnresolvedIssuer,
+    #[error("v1 delivery metadata does not bind the signed purchase statements")]
+    DeliveryEvidenceUnavailable,
     #[error("original capability is not the purchase authority named by the marker")]
     CapabilityBinding,
     #[error("original capability does not carry the exact purchase delivery profile")]
@@ -76,17 +87,20 @@ pub enum RecoveryVerificationError {
 #[derive(Clone)]
 pub struct RecoveryVerificationAuthorities {
     pub purchase: crate::purchase_verification::PurchaseVerificationAuthorities,
-    pub purchase_authority: PublicKey,
-    pub kernel_receipt_authority: PublicKey,
-    pub recovery_authority: PublicKey,
+    pub kernel_receipt_authority: KeyId,
+    pub recovery_authority: KeyId,
 }
 
 /// Pure inputs supplied by the kernel recovery seam.
 pub struct RecoveryVerificationInputs<'a> {
     pub marker: &'a FindingRecoveryMarkerV1,
     pub context_b64: &'a str,
-    pub recovery_subject: &'a PublicKey,
-    pub recovery_issuer: &'a PublicKey,
+    /// The caller supplies the full admission retained for the original
+    /// purchase, independently of this recovery carrier.
+    pub original_admission: &'a VerifiedCapability,
+    /// Subject independently authenticated by the kernel for this request.
+    pub recovery_subject: KeyId,
+    pub recovery_issuer: KeyId,
     pub server_id: &'a str,
     pub tool_name: &'a str,
     pub arguments: &'a serde_json::Value,
@@ -104,7 +118,8 @@ pub struct RecoveryVerificationOutcome {
     original_capability_id: String,
     original_delivery_receipt_id: String,
     purchase_key: String,
-    original_subject: PublicKey,
+    original_subject: KeyId,
+    recovery_issuer: KeyId,
     server_id: String,
     tool_name: String,
 }
@@ -156,7 +171,7 @@ impl RecoveryVerificationOutcome {
     }
 
     #[must_use]
-    pub fn original_subject(&self) -> &PublicKey {
+    pub fn original_subject(&self) -> &KeyId {
         &self.original_subject
     }
 
@@ -196,7 +211,16 @@ pub fn verify_finding_recovery_context(
     inputs: &RecoveryVerificationInputs<'_>,
     authorities: &RecoveryVerificationAuthorities,
 ) -> Result<RecoveryVerificationOutcome, RecoveryVerificationError> {
-    if inputs.recovery_issuer != &authorities.recovery_authority {
+    let keys = authorities.purchase.keys.as_ref();
+    if inputs.recovery_issuer != authorities.recovery_authority
+        || inputs.recovery_subject == inputs.recovery_issuer
+        || enrolled_key(
+            keys,
+            AuthorityRole::Capability,
+            &authorities.recovery_authority,
+        )
+        .is_err()
+    {
         return Err(RecoveryVerificationError::RecoveryIssuer);
     }
     let max_encoded = FINDING_RECOVERY_CONTEXT_MAX_CANONICAL_BYTES
@@ -215,15 +239,7 @@ pub fn verify_finding_recovery_context(
         &context.original_capability_json,
         "original_capability_json",
     )?;
-    if !matches!(
-        original_capability.verify_integrity_embedded_key(),
-        Ok(true)
-    ) {
-        return Err(RecoveryVerificationError::CapabilitySignature);
-    }
-    if original_capability.id != inputs.marker.original_capability_id {
-        return Err(RecoveryVerificationError::CapabilityBinding);
-    }
+    verify_original_capability(&original_capability, inputs, authorities)?;
     let matching_grants: Vec<_> = original_capability
         .scope
         .grants
@@ -246,38 +262,21 @@ pub fn verify_finding_recovery_context(
         return Err(RecoveryVerificationError::CapabilityProfile);
     }
 
-    let purchase_context_b64 =
-        base64::engine::general_purpose::STANDARD.encode(context.purchase_context_json.as_bytes());
-    let purchase = crate::purchase_verification::verify_purchase_context_pure(
-        &crate::purchase_verification::PurchaseVerificationInputs {
-            marker_finding_id: &inputs.marker.finding_id,
-            marker_listing_id: &inputs.marker.listing_id,
-            expected_output_digest: inputs.expected_output_digest,
-            context_b64: &purchase_context_b64,
-            capability: &original_capability,
-            server_id: inputs.server_id,
-            tool_name: inputs.tool_name,
-            arguments: inputs.arguments,
-        },
-        &authorities.purchase,
-    )
-    .map_err(|error| RecoveryVerificationError::PurchaseContext(Box::new(error)))?;
-
     let purchase_record: SignedFindingPurchaseRecord = strict_member(
         &context.purchase_record_envelope_json,
         "purchase_record_envelope_json",
     )?;
-    verify_signed_purchase_record(&purchase_record, &authorities.purchase_authority)
-        .map_err(|_| RecoveryVerificationError::PurchaseRecord)?;
+    verify_signed_purchase_record(
+        &purchase_record,
+        &authorities.purchase.purchase_authority.key,
+        keys,
+    )
+    .map_err(|_| RecoveryVerificationError::PurchaseRecord)?;
     let record = &purchase_record.body;
     if record.purchase_key != inputs.marker.purchase_key
-        || record.finding_id != purchase.finding.finding_id
+        || record.finding_id != inputs.marker.finding_id
         || record.listing_id != inputs.marker.listing_id
         || record.buyer != original_capability.subject
-        || record.purchase_intent_id != purchase.purchase_intent_id
-        || record.authoritative_payment_operation_id != purchase.authoritative_payment_operation_id
-        || record.accepted_bid_envelope_sha256 != purchase.accepted_bid_envelope_sha256
-        || record.venue_admission_envelope_sha256 != purchase.venue_admission_envelope_sha256
         || record.realized_spend.units == 0
     {
         return Err(RecoveryVerificationError::PurchaseRecordBinding);
@@ -287,8 +286,17 @@ pub fn verify_finding_recovery_context(
         &context.original_delivery_receipt_json,
         "original_delivery_receipt_json",
     )?;
-    if receipt.kernel_key != authorities.kernel_receipt_authority
-        || !matches!(receipt.verify_integrity_embedded_key(), Ok(true))
+    let receipt_key = enrolled_key(
+        keys,
+        AuthorityRole::Receipt,
+        &authorities.kernel_receipt_authority,
+    )
+    .map_err(|_| RecoveryVerificationError::DeliveryReceiptSignature)?;
+    if receipt.signer != authorities.kernel_receipt_authority
+        || !matches!(
+            receipt.verify_signature_for_subject(&receipt_key, &inputs.recovery_subject),
+            Ok(true)
+        )
     {
         return Err(RecoveryVerificationError::DeliveryReceiptSignature);
     }
@@ -314,22 +322,20 @@ pub fn verify_finding_recovery_context(
             .parameters
             .get("finding_id")
             .and_then(serde_json::Value::as_str)
-            != Some(purchase.finding.finding_id.as_str())
+            != Some(record.finding_id.as_str())
         || receipt.id != inputs.marker.original_delivery_receipt_id
         || receipt.id != record.delivery_receipt_id
         || receipt.capability_id != original_capability.id
         || receipt.tool_server != inputs.server_id
         || receipt.tool_name != inputs.tool_name
-        || receipt.content_hash != purchase.finding.payload_sha256
-        || delivery.finding_id != purchase.finding.finding_id
+        || receipt.content_hash != inputs.expected_output_digest
+        || delivery.finding_id != record.finding_id
         || delivery.listing_id != inputs.marker.listing_id
         || delivery.transform_profile != FindingTransformProfile::Identity
         || delivery.digest_check != DeliveryResult::Matched
         || delivery.media_type_check != FindingMediaTypeCheck::Matched
         || delivery.purchase_intent_id != record.purchase_intent_id
         || delivery.authoritative_payment_operation_id != record.authoritative_payment_operation_id
-        || delivery.accepted_bid_envelope_sha256 != record.accepted_bid_envelope_sha256
-        || delivery.venue_admission_envelope_sha256 != record.venue_admission_envelope_sha256
     {
         return Err(RecoveryVerificationError::DeliveryReceiptBinding);
     }
@@ -338,23 +344,69 @@ pub fn verify_finding_recovery_context(
     if recovery_id != context.recovery_id || recovery_id != inputs.marker.recovery_id {
         return Err(RecoveryVerificationError::RecoveryIdentity);
     }
-    if inputs.recovery_subject != &original_capability.subject {
+    let purchase_context_b64 =
+        base64::engine::general_purpose::STANDARD.encode(context.purchase_context_json.as_bytes());
+    let purchase = crate::purchase_verification::verify_purchase_context_pure(
+        &crate::purchase_verification::PurchaseVerificationInputs {
+            marker_finding_id: &inputs.marker.finding_id,
+            marker_listing_id: &inputs.marker.listing_id,
+            expected_output_digest: inputs.expected_output_digest,
+            context_b64: &purchase_context_b64,
+            caller_subject: inputs.recovery_subject,
+            capability: &original_capability,
+            server_id: inputs.server_id,
+            tool_name: inputs.tool_name,
+            arguments: inputs.arguments,
+        },
+        &authorities.purchase,
+    )
+    .map_err(|error| RecoveryVerificationError::PurchaseContext(Box::new(error)))?;
+
+    if record.purchase_intent_id != purchase.purchase_intent_id
+        || record.authoritative_payment_operation_id != purchase.authoritative_payment_operation_id
+        || record.accepted_bid_ref != purchase.accepted_bid_ref
+        || record.venue_admission_ref != purchase.venue_admission_ref
+        || record.seller_backing_ref != purchase.admission.body.backing_ref
+        || record.accepted_price != purchase.accepted_price
+        || record.payer != purchase.payer
+    {
+        return Err(RecoveryVerificationError::PurchaseRecordBinding);
+    }
+    // The delivery must bind the same signed statements as the record.
+    // Two legacy envelope hashes cannot prove these signed-body links.
+    Err(RecoveryVerificationError::DeliveryEvidenceUnavailable)
+}
+
+fn verify_original_capability(
+    token: &CapabilityToken,
+    inputs: &RecoveryVerificationInputs<'_>,
+    authorities: &RecoveryVerificationAuthorities,
+) -> Result<(), RecoveryVerificationError> {
+    let keys = authorities.purchase.keys.as_ref();
+    let expected = authorities.purchase.seller_capability.issuer;
+    let admitted = inputs.original_admission;
+    if token.id != inputs.marker.original_capability_id
+        || token.issuer != expected
+        || admitted.issuer() != expected
+        || !admitted.matches_verified_token_body(token)
+    {
+        return Err(RecoveryVerificationError::CapabilityBinding);
+    }
+    let pin = enrolled_key(keys, AuthorityRole::Capability, &expected)
+        .map_err(|_| RecoveryVerificationError::UnresolvedIssuer)?;
+    if !matches!(
+        token.verify_signature_at(&pin, admitted.evaluated_at()),
+        Ok(true)
+    ) {
+        return Err(RecoveryVerificationError::CapabilitySignature);
+    }
+    if admitted.subject() != inputs.recovery_subject
+        || token.subject != inputs.recovery_subject
+        || enrolled_key(keys, AuthorityRole::Subject, &inputs.recovery_subject).is_err()
+    {
         return Err(RecoveryVerificationError::SubjectMismatch);
     }
-    Ok(RecoveryVerificationOutcome {
-        context,
-        recovery_id,
-        finding_id: purchase.finding.finding_id,
-        listing_id: inputs.marker.listing_id.clone(),
-        payload_sha256: purchase.finding.payload_sha256,
-        status_feed_id: purchase.finding.status_feed_ref,
-        original_capability_id: original_capability.id,
-        original_delivery_receipt_id: receipt.id,
-        purchase_key: record.purchase_key.clone(),
-        original_subject: original_capability.subject,
-        server_id: inputs.server_id.to_owned(),
-        tool_name: inputs.tool_name.to_owned(),
-    })
+    Ok(())
 }
 
 /// Mint a first-class no-charge recovery capability from already-verified
@@ -362,7 +414,7 @@ pub fn verify_finding_recovery_context(
 /// `recovery_id` and the durable issuer store preserve one shared quota.
 pub fn mint_verified_finding_recovery_grant(
     verified: &RecoveryVerificationOutcome,
-    issuer_keypair: &Keypair,
+    issuer: &RoleSigner,
     token_id: String,
     max_recoveries: u32,
     issued_at: u64,
@@ -374,11 +426,20 @@ pub fn mint_verified_finding_recovery_grant(
     if expires_at <= issued_at {
         return Err(RecoveryMintError::WindowOutOfBounds);
     }
-    CapabilityToken::sign(
+    if issuer.role() != AuthorityRole::Capability
+        || issuer
+            .public_key()
+            .map_err(|_| RecoveryMintError::Signing)?
+            .id()
+            != verified.recovery_issuer
+    {
+        return Err(RecoveryMintError::WrongIssuer);
+    }
+    let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: token_id,
-            issuer: issuer_keypair.public_key(),
-            subject: verified.original_subject.clone(),
+            issuer: verified.recovery_issuer,
+            subject: verified.original_subject,
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: verified.server_id.clone(),
@@ -411,9 +472,13 @@ pub fn mint_verified_finding_recovery_grant(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        issuer_keypair,
+        issuer,
     )
-    .map_err(|_| RecoveryMintError::Signing)
+    .map_err(|_| RecoveryMintError::Signing)?;
+    if token.issuer != verified.recovery_issuer {
+        return Err(RecoveryMintError::WrongIssuer);
+    }
+    Ok(token)
 }
 
 /// Typed rejections from [`mint_verified_finding_recovery_grant`]. Every
@@ -426,14 +491,20 @@ pub enum RecoveryMintError {
     WindowOutOfBounds,
     #[error("recovery grant signing failed")]
     Signing,
+    #[error("recovery mint requires the originally authorized Capability signer")]
+    WrongIssuer,
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::capability::{attenuation::scope_hash, features::CapabilityNegotiation};
+    use crate::crypto::DisjointRoleKeys;
+    use crate::purchase_verification::test_support::{signer, Fixture, TestResult};
+    use chio_kernel_core::{verify_capability_full, FixedClock, NoopBudgetRegistry};
+    use std::sync::Arc;
 
-    fn outcome(subject: &Keypair) -> RecoveryVerificationOutcome {
+    fn outcome(subject: KeyId, recovery_issuer: KeyId) -> RecoveryVerificationOutcome {
         RecoveryVerificationOutcome {
             context: FindingRecoveryContext {
                 schema: chio_finding::FINDING_RECOVERY_CONTEXT_SCHEMA_V1.to_owned(),
@@ -451,17 +522,18 @@ mod tests {
             original_capability_id: "capability-original".to_owned(),
             original_delivery_receipt_id: "receipt-original".to_owned(),
             purchase_key: "d".repeat(64),
-            original_subject: subject.public_key(),
+            original_subject: subject,
+            recovery_issuer,
             server_id: "finding-server".to_owned(),
             tool_name: "read_finding".to_owned(),
         }
     }
 
     #[test]
-    fn deterministic_remints_share_first_class_no_charge_authority() {
-        let issuer = Keypair::from_seed(&[1; 32]);
-        let subject = Keypair::from_seed(&[2; 32]);
-        let verified = outcome(&subject);
+    fn deterministic_remints_share_first_class_no_charge_authority() -> TestResult {
+        let issuer = signer(AuthorityRole::Capability);
+        let subject = signer(AuthorityRole::Subject).public_key()?.id();
+        let verified = outcome(subject, issuer.public_key()?.id());
         let first = mint_verified_finding_recovery_grant(
             &verified,
             &issuer,
@@ -469,8 +541,7 @@ mod tests {
             2,
             100,
             200,
-        )
-        .expect("first mint");
+        )?;
         let second = mint_verified_finding_recovery_grant(
             &verified,
             &issuer,
@@ -478,12 +549,14 @@ mod tests {
             2,
             110,
             200,
-        )
-        .expect("second mint");
+        )?;
         assert_ne!(first.id, second.id);
-        assert_eq!(first.subject, subject.public_key());
+        assert_eq!(first.subject, subject);
         for token in [&first, &second] {
-            let grant = &token.scope.grants[0];
+            assert!(token.verify_signature(&issuer.public_key()?)?);
+            let [grant] = token.scope.grants.as_slice() else {
+                return Err("expected one recovery grant".into());
+            };
             assert_eq!(grant.max_cost_per_invocation, None);
             assert_eq!(grant.max_total_cost, None);
             assert_eq!(grant.max_invocations, Some(2));
@@ -504,48 +577,147 @@ mod tests {
             );
             assert_eq!(marker.map(|marker| marker.max_recoveries), Some(2));
         }
+        for other in [
+            signer(AuthorityRole::Subject),
+            signer(AuthorityRole::Capability),
+        ] {
+            assert!(matches!(
+                mint_verified_finding_recovery_grant(
+                    &verified,
+                    &other,
+                    "wrong-authority".into(),
+                    2,
+                    110,
+                    200
+                ),
+                Err(RecoveryMintError::WrongIssuer)
+            ));
+        }
+        Ok(())
+    }
+
+    struct Original {
+        admission: VerifiedCapability,
+        token: CapabilityToken,
+        authorities: RecoveryVerificationAuthorities,
+        marker: FindingRecoveryMarkerV1,
+        arguments: serde_json::Value,
+        subject: KeyId,
+    }
+
+    impl Original {
+        fn new() -> TestResult<Self> {
+            let fixture = Fixture::new()?;
+            let expected = fixture.authorities.seller_capability.issuer;
+            let root_scope = scope_hash(&fixture.token_body.scope)?;
+            let resolver = |issuer: &KeyId| (*issuer == expected).then(|| root_scope.clone());
+            let token = fixture.ask.body.token_offer;
+            let admission = verify_capability_full(
+                &token,
+                fixture.authorities.keys.as_ref(),
+                &FixedClock::new(150),
+                &CapabilityNegotiation::v1_default(),
+                &resolver,
+                &mut NoopBudgetRegistry,
+            )
+            .map_err(|error| format!("fixture admission: {error:?}"))?;
+            let authorities = RecoveryVerificationAuthorities {
+                purchase: fixture.authorities,
+                kernel_receipt_authority: signer(AuthorityRole::Receipt).public_key()?.id(),
+                recovery_authority: expected,
+            };
+            let marker = FindingRecoveryMarkerV1 {
+                recovery_id: "a".repeat(64),
+                finding_id: "b".repeat(64),
+                listing_id: "listing-1".to_owned(),
+                original_capability_id: "capability-original".to_owned(),
+                original_delivery_receipt_id: "receipt-original".to_owned(),
+                purchase_key: "c".repeat(64),
+                max_recoveries: 2,
+            };
+            let arguments = serde_json::json!({"finding_id": marker.finding_id});
+            Ok(Self {
+                admission,
+                token,
+                authorities,
+                marker,
+                arguments,
+                subject: fixture.token_body.subject,
+            })
+        }
+
+        fn inputs(&self) -> RecoveryVerificationInputs<'_> {
+            RecoveryVerificationInputs {
+                marker: &self.marker,
+                context_b64: "unused",
+                original_admission: &self.admission,
+                recovery_subject: self.subject,
+                recovery_issuer: self.authorities.recovery_authority,
+                server_id: "finding-server",
+                tool_name: "read_finding",
+                arguments: &self.arguments,
+                expected_output_digest:
+                    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            }
+        }
     }
 
     #[test]
-    fn buyer_self_minted_recovery_authority_is_rejected_before_carrier_use() {
-        let recovery_authority = Keypair::from_seed(&[3; 32]);
-        let buyer = Keypair::from_seed(&[4; 32]);
-        let marker = FindingRecoveryMarkerV1 {
-            recovery_id: "a".repeat(64),
-            finding_id: "b".repeat(64),
-            listing_id: "listing-1".to_owned(),
-            original_capability_id: "capability-original".to_owned(),
-            original_delivery_receipt_id: "receipt-original".to_owned(),
-            purchase_key: "c".repeat(64),
-            max_recoveries: 2,
-        };
-        let authorities = RecoveryVerificationAuthorities {
-            purchase: crate::purchase_verification::PurchaseVerificationAuthorities {
-                venue_authority: Keypair::from_seed(&[5; 32]).public_key(),
-                venue_id: "venue".to_owned(),
-                reservation_authority: Keypair::from_seed(&[6; 32]).public_key(),
-            },
-            purchase_authority: Keypair::from_seed(&[7; 32]).public_key(),
-            kernel_receipt_authority: Keypair::from_seed(&[8; 32]).public_key(),
-            recovery_authority: recovery_authority.public_key(),
-        };
-        let arguments = serde_json::json!({"finding_id": marker.finding_id});
-        let error = verify_finding_recovery_context(
-            &RecoveryVerificationInputs {
-                marker: &marker,
-                context_b64: "not-used-for-an-untrusted-issuer",
-                recovery_subject: &buyer.public_key(),
-                recovery_issuer: &buyer.public_key(),
-                server_id: "finding-server",
-                tool_name: "read_finding",
-                arguments: &arguments,
-                expected_output_digest: &"d".repeat(64),
-            },
-            &authorities,
-        )
-        .err()
-        .expect("buyer must not self-authorize recovery");
-        assert_eq!(error, RecoveryVerificationError::RecoveryIssuer);
+    fn buyer_self_minted_recovery_authority_is_rejected_before_carrier_use() -> TestResult {
+        let original = Original::new()?;
+        let mut inputs = original.inputs();
+        inputs.recovery_issuer = original.subject;
+        assert!(matches!(
+            verify_finding_recovery_context(&inputs, &original.authorities),
+            Err(RecoveryVerificationError::RecoveryIssuer)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_capability_from_an_unresolved_issuer_is_refused() -> TestResult {
+        let original = Original::new()?;
+        let inputs = original.inputs();
+        verify_original_capability(&original.token, &inputs, &original.authorities)?;
+        let mut missing = original.authorities.clone();
+        let subject = enrolled_key(
+            missing.purchase.keys.as_ref(),
+            AuthorityRole::Subject,
+            &original.subject,
+        )?;
+        missing.purchase.keys = Arc::new(DisjointRoleKeys::from_pins([(
+            AuthorityRole::Subject,
+            subject,
+        )])?);
+        assert_eq!(
+            verify_original_capability(&original.token, &inputs, &missing),
+            Err(RecoveryVerificationError::UnresolvedIssuer)
+        );
+        assert!(matches!(
+            verify_finding_recovery_context(&inputs, &missing),
+            Err(RecoveryVerificationError::RecoveryIssuer)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn original_admission_requires_both_the_body_and_a_valid_signature() -> TestResult {
+        let original = Original::new()?;
+        let inputs = original.inputs();
+        verify_original_capability(&original.token, &inputs, &original.authorities)?;
+        let mut other = original.token.clone();
+        other.expires_at += 1;
+        assert_eq!(
+            verify_original_capability(&other, &inputs, &original.authorities),
+            Err(RecoveryVerificationError::CapabilityBinding)
+        );
+        let mut bad_signature = original.token.clone();
+        bad_signature.signature = Fixture::new()?.ask.body.token_offer.signature;
+        assert_eq!(
+            verify_original_capability(&bad_signature, &inputs, &original.authorities),
+            Err(RecoveryVerificationError::CapabilitySignature)
+        );
+        Ok(())
     }
 }
 

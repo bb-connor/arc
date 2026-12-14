@@ -1,4 +1,4 @@
-//! Validated model frames for codec tests, not qualified storage provenance.
+//! The codec model supplies its own unsigned input to the production frame encoder.
 //! Live capture, replay and restart are tested in the SQLite integration suite.
 
 use super::*;
@@ -9,7 +9,10 @@ use crate::admission_operation::{
     UntrustedAdmissionRecoveryClaim,
 };
 use crate::execution_nonce::ExecutionNonceConfig;
+use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core_types::capability::attenuation::scope_hash;
+use chio_core_types::crypto::{Keypair, RoleSigner};
 
 fn identifier(field: &'static str, value: impl Into<String>) -> TestResult<AdmissionIdentifier> {
     Ok(AdmissionIdentifier::try_new(field, value.into())?)
@@ -48,12 +51,45 @@ fn advance(
     Ok(operation.apply_command(&command, now)?.into_operation())
 }
 
+pub(super) fn slots(receipt: u8, dispatch: u8) -> TestResult<Arc<KernelAuthorities>> {
+    let role = |role, seed| RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])));
+    Ok(Arc::new(KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role(AuthorityRole::Receipt, receipt),
+            dispatch: role(AuthorityRole::Dispatch, dispatch),
+            capability: role(AuthorityRole::Capability, 73),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )?))
+}
+
 pub(super) fn fixture() -> TestResult<Fixture> {
-    let key = chio_core::Keypair::generate();
+    let policy = ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "caller-context-server".into(),
+            tool_name: "mutate".into(),
+            operations: vec![Operation::Invoke],
+            constraints: vec![],
+            max_invocations: Some(1),
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    };
+    let authorities = slots(71, 72)?;
+    let issuer = authorities
+        .key_id(AuthorityRole::Capability)
+        .ok_or("Capability slot")?;
     let kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: key.clone(),
-            ca_public_keys: vec![key.public_key()],
+            authorities,
+            capability_issuers: Default::default(),
+            capability_trust_roots: [(issuer, scope_hash(&policy)?)].into(),
+            verify_only_keys: Default::default(),
             max_delegation_depth: 5,
             policy_hash: sha256_hex(b"caller-context-codec-test"),
             allow_sampling: false,
@@ -64,35 +100,28 @@ pub(super) fn fixture() -> TestResult<Fixture> {
             require_web3_evidence: false,
             allow_ephemeral_receipt_log: true,
             allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+            checkpoint_batch_size: 0,
             retention_config: None,
             memory_budget: MemoryBudgetConfig::defaults(),
             deadlines: HotPathDeadlineConfig::default(),
         },
         chio_test_support::clock::clock(),
-    );
-    let subject = chio_core::Keypair::generate().public_key();
-    let capability = kernel.issue_capability(
-        &subject,
-        ChioScope {
-            grants: vec![ToolGrant {
-                server_id: "caller-context-server".into(),
-                tool_name: "mutate".into(),
-                operations: vec![Operation::Invoke],
-                constraints: vec![],
-                max_invocations: Some(1),
-                max_cost_per_invocation: None,
-                max_total_cost: None,
-                dpop_required: None,
-            }],
-            ..ChioScope::default()
-        },
-        600,
     )?;
+    let snapshot = kernel.authority_snapshot();
+    let receipt = snapshot.authorities().freeze(AuthorityRole::Receipt)?;
+    let subject = Keypair::from_seed(&[75; 32]).public_key();
+    let capability = kernel.issue_capability(&subject, policy, 600)?;
+    let verified = kernel.verify_capability_full_pre_admit(
+        &snapshot,
+        &capability,
+        None,
+        kernel.read_authority_time()?.as_secs(),
+    )?;
+    assert_eq!(verified.subject(), subject.id());
     let mut request: ToolCallRequest = serde_json::from_value(serde_json::json!({
         "request_id": "caller-context-request", "capability": capability,
         "tool_name": "mutate", "server_id": "caller-context-server",
-        "agent_id": subject.to_hex(), "arguments": {"protected_input": "private-request-input"}
+        "agent_id": subject.id().to_hex(), "arguments": {"protected_input": "private-request-input"}
     }))?;
     let matching = resolve_required_matching_grants(
         &request.capability,
@@ -108,7 +137,7 @@ pub(super) fn fixture() -> TestResult<Fixture> {
         &post_return_steps,
         None,
         &crate::admission_operation::AdmissionAuthorityProfileV1::unconfigured_for_test()?,
-        &kernel.freeze_receipt_signing_identity()?,
+        &receipt,
         None,
     )?;
     let binding = AdmissionOperationBindingV1::new(AdmissionOperationBindingInputV1 {
@@ -152,7 +181,7 @@ pub(super) fn fixture() -> TestResult<Fixture> {
     let nonce = AdmissionExecutionNonceReservationV1::mint_for_operation(
         &operation,
         &original,
-        &chio_core::crypto::Ed25519Backend::new(key.clone()),
+        &snapshot,
         &ExecutionNonceConfig::default(),
         now,
     )?;
@@ -205,26 +234,40 @@ pub(super) fn fixture() -> TestResult<Fixture> {
         issued_nonce: Some(nonce.clone()),
         nonce_preflight: None,
     };
-    let frozen = kernel.freeze_durable_tool_return_context(
-        &admission,
-        DurableToolReturnContextInput {
-            request: &request,
-            matched_grant_index: 0,
-            extra_receipt_metadata: None,
-            pre_invocation_guard_output: &crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
-            verified_purchase: None,
-            verified_recovery: None,
-            trusted_now_unix_ms: now,
-            security_invocation_context: None,
-            security_release_required: false,
-        },
-    )?;
+    // Model the pre-dispatch facts directly. A codec fixture has no physical
+    // store or independent live admission owner and cannot claim a dispatch.
+    let frozen = DurableToolReturnContext {
+        operation_id: admission.operation.binding().operation_id().clone(),
+        request_binding_hash: admission.operation.binding().request_binding_hash().clone(),
+        request_id: request.request_id.clone(),
+        request_material_digest: RetainedToolAdmissionRequestV1::request_material_digest(&request)?,
+        matched_grant_index: 0,
+        stream_limits: kernel.durable_stream_limits()?,
+        admitted_metadata: None,
+        purchase_replay_metadata: None,
+        recovery_replay_metadata: None,
+        pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
+        security_invocation_context: None,
+        security_release_required: false,
+        original_security_dispatch_binding: None,
+        caller_delivery_evidence: None,
+        federation_context: None,
+        receipt_signing_identity: receipt,
+        participants: Box::new(FrozenDispatchParticipants::from_operation(
+            &admission.operation,
+        )?),
+        caller_participant_custody: Some(
+            kernel.read_caller_participant_custody(&admission, 0, now)?,
+        ),
+    };
+    frozen.validate_binding(&admission, &request)?;
     let frame = kernel
-        .frame_caller_return_context(&admission, &request, &frozen, now)?
+        .frame_caller_return_context(&snapshot, &admission, &request, &frozen, now)?
         .ok_or("caller model frame")?;
     Ok(Fixture {
         kernel,
+        snapshot,
+        verified,
         admission,
         frame,
         nonce: nonce.signed_nonce().clone(),

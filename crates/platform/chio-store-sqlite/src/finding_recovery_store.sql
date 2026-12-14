@@ -11,10 +11,11 @@ CREATE TABLE IF NOT EXISTS finding_recovery_issuances (
     purchase_key TEXT NOT NULL REFERENCES purchase_records(purchase_key),
     original_subject_key_hex TEXT NOT NULL CHECK (
         typeof(original_subject_key_hex) = 'text'
-        AND length(original_subject_key_hex) = 64
+        AND length(original_subject_key_hex) = 3460
         AND instr(original_subject_key_hex, char(0)) = 0
-        AND octet_length(original_subject_key_hex) <= 256
-        AND original_subject_key_hex NOT GLOB '*[^0-9a-f]*'
+        AND octet_length(original_subject_key_hex) = 3460 * octet_length('0')
+        AND substr(original_subject_key_hex, 1, 4) = 'pk1.'
+        AND substr(original_subject_key_hex, 5) NOT GLOB '*[^A-Za-z0-9_-]*'
     ),
     max_recoveries INTEGER NOT NULL CHECK (max_recoveries BETWEEN 1 AND 8),
     issued_at INTEGER NOT NULL CHECK (issued_at > 0)

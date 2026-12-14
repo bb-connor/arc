@@ -1,9 +1,12 @@
-use chio_fincred::FINANCIAL_SOURCE_ARTIFACT_DIGEST_DOMAIN;
-use chio_fincred::FINANCIAL_SOURCE_DISCLOSURE_DIGEST_DOMAIN;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
-use chio_core_types::{canonical_json_bytes, sha256_hex, Hash, Keypair, MerkleProof, MerkleTree};
+use chio_core_types::{
+    canonical_json_bytes,
+    crypto::{AuthorityRole, DisjointRoleKeys, KeyId, RoleSigner},
+    receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload},
+    sha256_hex, Hash, MerkleProof, MerkleTree,
+};
 use chio_did::DidChio;
 use chio_fincred::{
     CreditScorecardConfidenceV1, CreditScorecardCredentialSubjectV1,
@@ -37,6 +40,7 @@ const EXPOSURE_RECEIPT_MEMBER_SCHEMA_V1: &str = "chio.fincred.exposure-receipt-m
 const EXPOSURE_DECISION_MEMBER_SCHEMA_V1: &str = "chio.fincred.exposure-decision-member.v1";
 const MAX_SOURCE_ARTIFACTS: usize = 256;
 const MAX_SOURCE_ARTIFACT_BYTES: usize = 512 * 1024;
+const MAX_SOURCE_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum FinancialCredentialProjectionError {
@@ -76,6 +80,62 @@ pub enum FinancialCredentialProjectionError {
     SourceEvidenceClassOverclaim,
     #[error("financial credential source is invalid: {0}")]
     InvalidSource(String),
+}
+
+/// Independently selected keys for one source. Credit reports require an
+/// attester and a distinct member signer. Native decisions and lifecycle
+/// events come from a Capability authority.
+pub struct FinancialSourceTrustV1 {
+    source_signer: KeyId,
+    member_signer: Option<KeyId>,
+    keys: DisjointRoleKeys,
+}
+
+impl FinancialSourceTrustV1 {
+    /// Select both keys from trusted configuration before reading a disclosure.
+    pub fn new(
+        source: PublicKey,
+        member: Option<PublicKey>,
+    ) -> Result<Self, FinancialCredentialProjectionError> {
+        let source_signer = source.id();
+        let member_signer = member.as_ref().map(PublicKey::id);
+        let source_role = if member.is_some() {
+            AuthorityRole::TrustServiceAttestation
+        } else {
+            AuthorityRole::Capability
+        };
+        let pins = std::iter::once((source_role, source))
+            .chain(member.map(|key| (AuthorityRole::Subject, key)));
+        let keys = DisjointRoleKeys::from_pins(pins)
+            .map_err(|_| FinancialCredentialProjectionError::InvalidSourceAuthority)?;
+        Ok(Self {
+            source_signer,
+            member_signer,
+            keys,
+        })
+    }
+
+    fn verify_source<T: SignedExportPayload + Clone>(
+        &self,
+        envelope: &SignedExportEnvelope<T>,
+    ) -> Result<SignedBodyRef, FinancialCredentialProjectionError> {
+        self.verify_as(envelope, self.source_signer)
+    }
+
+    fn verify_as<T: SignedExportPayload + Clone>(
+        &self,
+        envelope: &SignedExportEnvelope<T>,
+        expected: KeyId,
+    ) -> Result<SignedBodyRef, FinancialCredentialProjectionError> {
+        if envelope.signer != expected {
+            return Err(FinancialCredentialProjectionError::InvalidSourceAuthority);
+        }
+        envelope
+            .clone()
+            .verify(&self.keys)
+            .map(|verified| verified.body_ref())
+            .map_err(|_| FinancialCredentialProjectionError::InvalidSourceSignature)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +196,7 @@ impl FinancialSourceAuthorityPinV1 {
 pub struct QualifiedFinancialSourceCheckpointV1 {
     body: FinancialSourceCheckpointBodyV1,
     checkpoint_digest: String,
+    authority: PublicKey,
 }
 
 impl QualifiedFinancialSourceCheckpointV1 {
@@ -148,6 +209,29 @@ impl QualifiedFinancialSourceCheckpointV1 {
     pub fn checkpoint_digest(&self) -> &str {
         &self.checkpoint_digest
     }
+
+    fn verify_attestation(
+        &self,
+        proof: &SignedFinancialSourceCompletenessAttestationV1,
+    ) -> Result<(), FinancialCredentialProjectionError> {
+        verify_checkpoint_signature(proof, &self.authority)
+    }
+}
+
+fn verify_checkpoint_signature<T: SignedExportPayload + Clone>(
+    envelope: &SignedExportEnvelope<T>,
+    authority: &PublicKey,
+) -> Result<(), FinancialCredentialProjectionError> {
+    if envelope.signer != authority.id() {
+        return Err(FinancialCredentialProjectionError::InvalidSourceAuthority);
+    }
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, authority.clone())])
+        .map_err(|_| FinancialCredentialProjectionError::InvalidSourceAuthority)?;
+    envelope
+        .clone()
+        .verify(&keys)
+        .map(|_| ())
+        .map_err(|_| FinancialCredentialProjectionError::InvalidSourceAttestationSignature)
 }
 
 pub fn qualify_financial_source_checkpoint(
@@ -159,17 +243,15 @@ pub fn qualify_financial_source_checkpoint(
     if body.schema != FINANCIAL_SOURCE_CHECKPOINT_SCHEMA_V1
         || body.source_id != authority_pin.source_id
         || body.checkpoint_authority_epoch != authority_pin.checkpoint_authority_epoch
-        || body.checkpoint_authority_key != authority_pin.checkpoint_authority_key
-        || checkpoint.signer_key != authority_pin.checkpoint_authority_key
+        || body.checkpoint_authority_key != authority_pin.checkpoint_authority_key.id()
     {
         return Err(FinancialCredentialProjectionError::InvalidSourceAuthority);
     }
-    if !checkpoint
-        .verify_signature(&authority_pin.checkpoint_authority_key)
-        .map_err(|_| FinancialCredentialProjectionError::InvalidSourceAttestationSignature)?
-    {
-        return Err(FinancialCredentialProjectionError::InvalidSourceAttestationSignature);
+    verification::preflight_boundaries(&body.lower_boundary, &body.upper_boundary)?;
+    if !valid_digest(&body.range_root) || !valid_digest(&body.index_root) {
+        return Err(FinancialCredentialProjectionError::InvalidSourceAuthority);
     }
+    verify_checkpoint_signature(checkpoint, &authority_pin.checkpoint_authority_key)?;
     validate_source_checkpoint_body(body, now)?;
     let checkpoint_digest = domain_digest(
         SOURCE_CHECKPOINT_DIGEST_DOMAIN,
@@ -188,6 +270,7 @@ pub fn qualify_financial_source_checkpoint(
     Ok(QualifiedFinancialSourceCheckpointV1 {
         body: body.clone(),
         checkpoint_digest,
+        authority: authority_pin.checkpoint_authority_key.clone(),
     })
 }
 
@@ -195,10 +278,10 @@ pub fn qualify_financial_source_checkpoint(
 pub struct FinancialSourceCompletenessAttestationRequestV1 {
     pub source_family: FinancialCredentialFamilyV1,
     pub subject: String,
-    pub source_signer_key: PublicKey,
+    pub source_signer_key: KeyId,
     pub cutoff: u64,
     pub window: FinancialCredentialWindowV1,
-    pub source_artifact_digests: Vec<String>,
+    pub source_artifact_digests: Vec<SignedBodyRef>,
     pub disclosure: FinancialSourceDisclosureV1,
     pub disclosure_digest: String,
     pub maximum_source_evidence_class: ProvenanceEvidenceClass,
@@ -208,20 +291,20 @@ pub struct FinancialSourceCompletenessAttestationRequestV1 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinancialSourceExpectedMemberV1 {
     pub query_key: FinancialSourceQueryKeyV1,
-    pub source_artifact_digest: String,
+    pub source_artifact_digest: SignedBodyRef,
     pub evidence_class: ProvenanceEvidenceClass,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedFinancialSourceDisclosureV1 {
-    source_artifact_digests: Vec<String>,
+    source_artifact_digests: Vec<SignedBodyRef>,
     expected_members: Vec<FinancialSourceExpectedMemberV1>,
     source_evidence_class: ProvenanceEvidenceClass,
 }
 
 impl ValidatedFinancialSourceDisclosureV1 {
     #[must_use]
-    pub fn source_artifact_digests(&self) -> &[String] {
+    pub fn source_artifact_digests(&self) -> &[SignedBodyRef] {
         &self.source_artifact_digests
     }
 
@@ -289,8 +372,10 @@ pub fn prepare_credit_scorecard_financial_source(
     report: &SignedCreditScorecardReport,
     exposure_report: &SignedExposureLedgerReport,
     members: &[SignedFinancialSourceMemberV1],
+    trust: &FinancialSourceTrustV1,
 ) -> Result<FinancialSourceCompletenessAttestationRequestV1, FinancialCredentialProjectionError> {
-    inspect_source_signature(report.verify_signature(&report.signer_key))?;
+    disclosure::preflight_report(Some(report), exposure_report, members)?;
+    trust.verify_source(report)?;
     if report.body.schema != CREDIT_SCORECARD_SCHEMA {
         return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
     }
@@ -308,11 +393,12 @@ pub fn prepare_credit_scorecard_financial_source(
         report.body.summary.matching_decisions,
         report.body.summary.returned_decisions,
     )?;
-    validate_scorecard_exposure_binding(report, exposure_report)?;
+    validate_scorecard_exposure_binding(report, exposure_report, trust)?;
     let (mut artifacts, expected_members) = validate_exposure_report_members(
         exposure_report,
         FinancialCredentialFamilyV1::CreditScorecard,
         members,
+        trust,
     )?;
     artifacts.push(source_bundle_artifact(
         FinancialSourceArtifactRoleV1::Claim,
@@ -327,7 +413,7 @@ pub fn prepare_credit_scorecard_financial_source(
     prepare_request(
         FinancialCredentialFamilyV1::CreditScorecard,
         subject.id.clone(),
-        report.signer_key.clone(),
+        trust,
         window,
         artifacts,
         ProvenanceEvidenceClass::Asserted,
@@ -342,18 +428,23 @@ pub fn verify_credit_scorecard_financial_credential_input(
     proof: &SignedFinancialSourceCompletenessAttestationV1,
     checkpoint: &QualifiedFinancialSourceCheckpointV1,
     now: u64,
+    trust: &FinancialSourceTrustV1,
 ) -> Result<VerifiedFinancialCredentialIssuanceV1, FinancialCredentialProjectionError> {
-    let request = prepare_credit_scorecard_financial_source(report, exposure_report, members)?;
+    verification::preflight_attestation(proof, members.len())?;
+    let request =
+        prepare_credit_scorecard_financial_source(report, exposure_report, members, trust)?;
     let subject =
         FinancialCredentialSubjectV1::CreditScorecard(project_credit_scorecard_subject(report)?);
-    verify_issuance_input(subject, request, proof, checkpoint, now)
+    verify_issuance_input(subject, request, proof, checkpoint, now, trust)
 }
 
 pub fn prepare_exposure_history_financial_source(
     report: &SignedExposureLedgerReport,
     members: &[SignedFinancialSourceMemberV1],
+    trust: &FinancialSourceTrustV1,
 ) -> Result<FinancialSourceCompletenessAttestationRequestV1, FinancialCredentialProjectionError> {
-    inspect_source_signature(report.verify_signature(&report.signer_key))?;
+    disclosure::preflight_report(None, report, members)?;
+    trust.verify_source(report)?;
     if report.body.schema != EXPOSURE_LEDGER_SCHEMA {
         return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
     }
@@ -378,6 +469,7 @@ pub fn prepare_exposure_history_financial_source(
         report,
         FinancialCredentialFamilyV1::ExposureHistory,
         members,
+        trust,
     )?;
     artifacts.push(source_bundle_artifact(
         FinancialSourceArtifactRoleV1::Claim,
@@ -387,7 +479,7 @@ pub fn prepare_exposure_history_financial_source(
     prepare_request(
         FinancialCredentialFamilyV1::ExposureHistory,
         subject.id.clone(),
-        report.signer_key.clone(),
+        trust,
         window,
         artifacts,
         ProvenanceEvidenceClass::Asserted,
@@ -401,22 +493,23 @@ pub fn verify_exposure_history_financial_credential_input(
     proof: &SignedFinancialSourceCompletenessAttestationV1,
     checkpoint: &QualifiedFinancialSourceCheckpointV1,
     now: u64,
+    trust: &FinancialSourceTrustV1,
 ) -> Result<VerifiedFinancialCredentialIssuanceV1, FinancialCredentialProjectionError> {
-    let request = prepare_exposure_history_financial_source(report, members)?;
+    verification::preflight_attestation(proof, members.len())?;
+    let request = prepare_exposure_history_financial_source(report, members, trust)?;
     let subject =
         FinancialCredentialSubjectV1::ExposureHistory(project_exposure_history_subject(report)?);
-    verify_issuance_input(subject, request, proof, checkpoint, now)
+    verify_issuance_input(subject, request, proof, checkpoint, now, trust)
 }
 
 pub fn prepare_premium_history_financial_source(
     decisions: &[SignedUnderwritingDecision],
     window: FinancialCredentialWindowV1,
+    trust: &FinancialSourceTrustV1,
 ) -> Result<FinancialSourceCompletenessAttestationRequestV1, FinancialCredentialProjectionError> {
-    let subject = project_premium_history_subject(decisions)?;
-    let ordered = ordered_underwriting_decisions(decisions)?;
-    let first = ordered
-        .first()
-        .ok_or(FinancialCredentialProjectionError::IncompleteSource)?;
+    disclosure::preflight_native_sources(decisions)?;
+    let subject = project_premium_history_subject(decisions, trust)?;
+    let ordered = ordered_underwriting_decisions(decisions, trust)?;
     let mut artifacts = Vec::with_capacity(ordered.len());
     let mut expected_members = Vec::with_capacity(ordered.len());
     for decision in &ordered {
@@ -435,7 +528,7 @@ pub fn prepare_premium_history_financial_source(
     prepare_request(
         FinancialCredentialFamilyV1::PremiumHistory,
         subject.id.clone(),
-        first.signer_key.clone(),
+        trust,
         window,
         artifacts,
         ProvenanceEvidenceClass::Asserted,
@@ -449,23 +542,25 @@ pub fn verify_premium_history_financial_credential_input(
     proof: &SignedFinancialSourceCompletenessAttestationV1,
     checkpoint: &QualifiedFinancialSourceCheckpointV1,
     now: u64,
+    trust: &FinancialSourceTrustV1,
 ) -> Result<VerifiedFinancialCredentialIssuanceV1, FinancialCredentialProjectionError> {
-    let request = prepare_premium_history_financial_source(decisions, window)?;
-    let subject =
-        FinancialCredentialSubjectV1::PremiumHistory(project_premium_history_subject(decisions)?);
-    verify_issuance_input(subject, request, proof, checkpoint, now)
+    verification::preflight_attestation(proof, decisions.len())?;
+    let request = prepare_premium_history_financial_source(decisions, window, trust)?;
+    let subject = FinancialCredentialSubjectV1::PremiumHistory(project_premium_history_subject(
+        decisions, trust,
+    )?);
+    verify_issuance_input(subject, request, proof, checkpoint, now, trust)
 }
 
 pub fn prepare_loss_history_financial_source(
     events: &[SignedCreditLossLifecycle],
     window: FinancialCredentialWindowV1,
+    trust: &FinancialSourceTrustV1,
 ) -> Result<FinancialSourceCompletenessAttestationRequestV1, FinancialCredentialProjectionError> {
-    let ordered = ordered_loss_events(events)?;
+    disclosure::preflight_native_sources(events)?;
+    let ordered = ordered_loss_events(events, trust)?;
     validate_loss_lifecycle_continuity(&ordered)?;
     let subject = project_loss_history_subject(&ordered)?;
-    let first = ordered
-        .first()
-        .ok_or(FinancialCredentialProjectionError::IncompleteSource)?;
     let mut artifacts = Vec::with_capacity(ordered.len());
     let mut expected_members = Vec::with_capacity(ordered.len());
     for event in &ordered {
@@ -484,7 +579,7 @@ pub fn prepare_loss_history_financial_source(
     prepare_request(
         FinancialCredentialFamilyV1::LossHistory,
         subject.id.clone(),
-        first.signer_key.clone(),
+        trust,
         window,
         artifacts,
         ProvenanceEvidenceClass::Observed,
@@ -498,13 +593,15 @@ pub fn verify_loss_history_financial_credential_input(
     proof: &SignedFinancialSourceCompletenessAttestationV1,
     checkpoint: &QualifiedFinancialSourceCheckpointV1,
     now: u64,
+    trust: &FinancialSourceTrustV1,
 ) -> Result<VerifiedFinancialCredentialIssuanceV1, FinancialCredentialProjectionError> {
-    let ordered = ordered_loss_events(events)?;
+    verification::preflight_attestation(proof, events.len())?;
+    let request = prepare_loss_history_financial_source(events, window, trust)?;
+    let ordered = ordered_loss_events(events, trust)?;
     validate_loss_lifecycle_continuity(&ordered)?;
     let subject =
         FinancialCredentialSubjectV1::LossHistory(project_loss_history_subject(&ordered)?);
-    let request = prepare_loss_history_financial_source(events, window)?;
-    verify_issuance_input(subject, request, proof, checkpoint, now)
+    verify_issuance_input(subject, request, proof, checkpoint, now, trust)
 }
 
 #[path = "financial_credentials/projection.rs"]
@@ -513,7 +610,7 @@ mod projection;
 mod verification;
 
 use projection::{
-    complete_report_window, ensure_complete_counts, inspect_source_signature, ordered_loss_events,
+    complete_report_window, ensure_complete_counts, ordered_loss_events,
     ordered_underwriting_decisions, project_credit_scorecard_subject,
     project_exposure_history_subject, project_loss_history_subject,
     project_premium_history_subject, validate_loss_lifecycle_continuity,
@@ -522,11 +619,25 @@ use verification::{prepare_request, validate_source_checkpoint_body, verify_issu
 #[cfg(test)]
 use verification::{verify_completeness_boundary, verify_source_completeness_attestation};
 
-fn source_bundle_artifact<T: Serialize>(
+fn source_disclosure_digest(
+    disclosure: &FinancialSourceDisclosureV1,
+) -> Result<String, FinancialCredentialProjectionError> {
+    disclosure
+        .statement_digest()
+        .map_err(|error| FinancialCredentialProjectionError::InvalidSource(error.to_string()))
+}
+
+fn source_bundle_artifact<T: SignedExportPayload + Clone>(
     role: FinancialSourceArtifactRoleV1,
     artifact_schema: &str,
-    artifact: &T,
+    artifact: &SignedExportEnvelope<T>,
 ) -> Result<FinancialSourceBundleArtifactV1, FinancialCredentialProjectionError> {
+    if artifact_schema != T::SCHEMA_ID {
+        return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
+    }
+    let artifact_digest = artifact
+        .body_ref()
+        .map_err(|error| FinancialCredentialProjectionError::InvalidSource(error.to_string()))?;
     let canonical = canonical_json_bytes(artifact)
         .map_err(|error| FinancialCredentialProjectionError::InvalidSource(error.to_string()))?;
     if canonical.len() > MAX_SOURCE_ARTIFACT_BYTES {
@@ -534,60 +645,38 @@ fn source_bundle_artifact<T: Serialize>(
             "source artifact exceeds the bounded bundle limit".to_string(),
         ));
     }
-    let canonical_artifact = String::from_utf8(canonical.clone())
+    let canonical_artifact = String::from_utf8(canonical)
         .map_err(|error| FinancialCredentialProjectionError::InvalidSource(error.to_string()))?;
     Ok(FinancialSourceBundleArtifactV1 {
         role,
         artifact_schema: artifact_schema.to_string(),
-        artifact_digest: domain_digest(FINANCIAL_SOURCE_ARTIFACT_DIGEST_DOMAIN, &canonical),
+        artifact_digest,
         canonical_artifact,
     })
 }
 
+/// The flattened ledger entry cannot prove direct receipt attribution.
+/// Even a canonical DID may have come from a lineage lookup.
 pub fn sign_exposure_receipt_financial_source_member(
-    source_family: FinancialCredentialFamilyV1,
-    receipt: &ExposureLedgerReceiptEntry,
-    signer: &Keypair,
+    _source_family: FinancialCredentialFamilyV1,
+    _receipt: &ExposureLedgerReceiptEntry,
+    _signer: &RoleSigner,
 ) -> Result<SignedFinancialSourceMemberV1, FinancialCredentialProjectionError> {
-    let subject = source_subject_did(receipt.subject_key.as_deref())?;
-    sign_financial_source_member(
-        FinancialSourceQueryKeyV1 {
-            source_family,
-            subject,
-            occurred_at: receipt.timestamp,
-            artifact_id: receipt.receipt_id.clone(),
-        },
-        EXPOSURE_RECEIPT_MEMBER_SCHEMA_V1,
-        receipt,
-        signer,
-    )
+    Err(FinancialCredentialProjectionError::InvalidSourceSubject)
 }
 
 pub fn sign_exposure_decision_financial_source_member(
     source_family: FinancialCredentialFamilyV1,
     decision: &ExposureLedgerDecisionEntry,
-    signer: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<SignedFinancialSourceMemberV1, FinancialCredentialProjectionError> {
     let subject = source_subject_did(decision.agent_subject.as_deref())?;
-    sign_financial_source_member(
-        FinancialSourceQueryKeyV1 {
-            source_family,
-            subject,
-            occurred_at: decision.issued_at,
-            artifact_id: decision.decision_id.clone(),
-        },
-        EXPOSURE_DECISION_MEMBER_SCHEMA_V1,
-        decision,
-        signer,
-    )
-}
-
-fn sign_financial_source_member<T: Serialize>(
-    query_key: FinancialSourceQueryKeyV1,
-    artifact_schema: &str,
-    artifact: &T,
-    signer: &Keypair,
-) -> Result<SignedFinancialSourceMemberV1, FinancialCredentialProjectionError> {
+    let query_key = FinancialSourceQueryKeyV1 {
+        source_family,
+        subject,
+        occurred_at: decision.issued_at,
+        artifact_id: decision.decision_id.clone(),
+    };
     if !matches!(
         query_key.source_family,
         FinancialCredentialFamilyV1::CreditScorecard | FinancialCredentialFamilyV1::ExposureHistory
@@ -598,17 +687,12 @@ fn sign_financial_source_member<T: Serialize>(
     if !valid_identifier(&query_key.subject) || !valid_identifier(&query_key.artifact_id) {
         return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
     }
-    let canonical_artifact =
-        String::from_utf8(canonical_json_bytes(artifact).map_err(|error| {
-            FinancialCredentialProjectionError::InvalidSource(error.to_string())
-        })?)
-        .map_err(|error| FinancialCredentialProjectionError::InvalidSource(error.to_string()))?;
     SignedFinancialSourceMemberV1::sign(
         FinancialSourceMemberBodyV1 {
             schema: FINANCIAL_SOURCE_MEMBER_SCHEMA_V1.to_string(),
             query_key,
-            artifact_schema: artifact_schema.to_string(),
-            canonical_artifact,
+            artifact_schema: EXPOSURE_DECISION_MEMBER_SCHEMA_V1.to_string(),
+            canonical_artifact: canonical_json_string(decision)?,
         },
         signer,
     )
@@ -618,12 +702,14 @@ fn sign_financial_source_member<T: Serialize>(
 fn inspect_financial_source_member(
     member: &SignedFinancialSourceMemberV1,
     expected_family: FinancialCredentialFamilyV1,
-    expected_signer: &PublicKey,
+    trust: &FinancialSourceTrustV1,
 ) -> Result<FinancialSourceExpectedMemberV1, FinancialCredentialProjectionError> {
-    inspect_source_signature(member.verify_signature(&member.signer_key))?;
+    let expected = trust
+        .member_signer
+        .ok_or(FinancialCredentialProjectionError::InvalidSourceAuthority)?;
+    trust.verify_as(member, expected)?;
     if member.body.schema != FINANCIAL_SOURCE_MEMBER_SCHEMA_V1
         || member.body.query_key.source_family != expected_family
-        || &member.signer_key != expected_signer
     {
         return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
     }
@@ -659,6 +745,10 @@ fn inspect_financial_source_member(
     if member.body.query_key != query_key {
         return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
     }
+    // A signed member binds the flattened value but cannot prove its origin.
+    if member.body.artifact_schema == EXPOSURE_RECEIPT_MEMBER_SCHEMA_V1 {
+        return Err(FinancialCredentialProjectionError::InvalidSourceSubject);
+    }
     let artifact = source_bundle_artifact(
         FinancialSourceArtifactRoleV1::Member,
         FINANCIAL_SOURCE_MEMBER_SCHEMA_V1,
@@ -681,6 +771,7 @@ fn validate_exposure_report_members(
     report: &SignedExposureLedgerReport,
     source_family: FinancialCredentialFamilyV1,
     members: &[SignedFinancialSourceMemberV1],
+    trust: &FinancialSourceTrustV1,
 ) -> Result<
     (
         Vec<FinancialSourceBundleArtifactV1>,
@@ -702,6 +793,7 @@ fn validate_exposure_report_members(
     if members.is_empty() || members.len() > MAX_SOURCE_ARTIFACTS {
         return Err(FinancialCredentialProjectionError::IncompleteSource);
     }
+    let report_subject = source_subject_did(report.body.filters.agent_subject.as_deref())?;
     let mut report_members = BTreeSet::new();
     for receipt in &report.body.receipts {
         report_members.insert((
@@ -730,11 +822,11 @@ fn validate_exposure_report_members(
         )) {
             return Err(FinancialCredentialProjectionError::IncompleteSource);
         }
-        expected.push(inspect_financial_source_member(
-            member,
-            source_family,
-            &report.signer_key,
-        )?);
+        let inspected = inspect_financial_source_member(member, source_family, trust)?;
+        if inspected.query_key.subject != report_subject {
+            return Err(FinancialCredentialProjectionError::InvalidSourceSubject);
+        }
+        expected.push(inspected);
         artifacts.push(source_bundle_artifact(
             FinancialSourceArtifactRoleV1::Member,
             FINANCIAL_SOURCE_MEMBER_SCHEMA_V1,
@@ -755,10 +847,14 @@ fn validate_exposure_report_members(
 fn validate_scorecard_exposure_binding(
     scorecard: &SignedCreditScorecardReport,
     exposure: &SignedExposureLedgerReport,
+    trust: &FinancialSourceTrustV1,
 ) -> Result<(), FinancialCredentialProjectionError> {
-    inspect_source_signature(exposure.verify_signature(&exposure.signer_key))?;
+    trust.verify_source(exposure)?;
+    if exposure.body.filters.agent_subject != scorecard.body.filters.agent_subject {
+        return Err(FinancialCredentialProjectionError::InvalidSourceSubject);
+    }
     if exposure.body.schema != EXPOSURE_LEDGER_SCHEMA
-        || exposure.signer_key != scorecard.signer_key
+        || exposure.signer != scorecard.signer
         || exposure.body.filters != scorecard.body.filters
         || exposure.body.summary.truncated_receipts
         || exposure.body.summary.truncated_decisions
@@ -788,13 +884,13 @@ fn canonical_json_string<T: Serialize>(
     .map_err(|error| FinancialCredentialProjectionError::InvalidSource(error.to_string()))
 }
 
-fn expected_native_member<T: Serialize>(
+fn expected_native_member<T: SignedExportPayload + Clone>(
     source_family: FinancialCredentialFamilyV1,
     subject: String,
     occurred_at: u64,
     artifact_id: String,
     artifact_schema: &str,
-    artifact: &T,
+    artifact: &SignedExportEnvelope<T>,
     evidence_class: ProvenanceEvidenceClass,
 ) -> Result<
     (
@@ -808,8 +904,9 @@ fn expected_native_member<T: Serialize>(
         artifact_schema,
         artifact,
     )?;
+    let source_artifact_digest = bundled.artifact_digest;
     Ok((
-        bundled.clone(),
+        bundled,
         FinancialSourceExpectedMemberV1 {
             query_key: FinancialSourceQueryKeyV1 {
                 source_family,
@@ -817,7 +914,7 @@ fn expected_native_member<T: Serialize>(
                 occurred_at,
                 artifact_id,
             },
-            source_artifact_digest: bundled.artifact_digest,
+            source_artifact_digest,
             evidence_class,
         },
     ))
@@ -830,16 +927,14 @@ pub use disclosure::validate_financial_source_disclosure;
 
 fn source_subject_did(subject: Option<&str>) -> Result<String, FinancialCredentialProjectionError> {
     let subject = subject.ok_or(FinancialCredentialProjectionError::InvalidSourceSubject)?;
-    if subject.starts_with("did:chio:") {
-        return DidChio::from_str(subject)
-            .map(|did| did.to_string())
-            .map_err(|_| FinancialCredentialProjectionError::InvalidSourceSubject);
+    // This checks the asserted name only. Key enrollment is independent.
+    let canonical = DidChio::from_str(subject)
+        .map_err(|_| FinancialCredentialProjectionError::InvalidSourceSubject)?
+        .to_string();
+    if canonical != subject {
+        return Err(FinancialCredentialProjectionError::InvalidSourceSubject);
     }
-    let public_key = PublicKey::from_hex(subject)
-        .map_err(|_| FinancialCredentialProjectionError::InvalidSourceSubject)?;
-    DidChio::from_public_key(public_key)
-        .map(|did| did.to_string())
-        .map_err(|_| FinancialCredentialProjectionError::InvalidSourceSubject)
+    Ok(canonical)
 }
 
 fn bind_subject(

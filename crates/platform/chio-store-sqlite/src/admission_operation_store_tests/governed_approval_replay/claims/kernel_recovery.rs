@@ -50,10 +50,9 @@ fn kernel_restart_releases_expired_approval_custody_from_original_history() -> A
     ] {
         let fixture = fixture();
         let binding = install(&fixture)?;
-        let (operation, lease, mut credential) =
-            setup_for_phase(&fixture, "kernel-recovery", phase)?;
         let expires = now_ms() / 1000 + 60;
-        credential.expires_at_unix_secs = expires;
+        let (operation, lease, credential) =
+            setup_with_expiry(&fixture, "kernel-recovery", phase, expires)?;
         let mut intent =
             serde_json::to_value(candidate(&operation, &binding, "owned", credential)?)?;
         intent["phase"] = serde_json::to_value(phase)?;

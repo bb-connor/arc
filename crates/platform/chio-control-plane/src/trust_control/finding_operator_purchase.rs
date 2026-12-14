@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use chio_core::capability::governance::{GovernedTransactionIntent, GovernedTransactionIntentBody};
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::merkle::MerkleTree;
 use chio_core::receipt::decision::Decision;
 use chio_core::{canonical_json_bytes, sha256_hex};
@@ -15,12 +15,14 @@ use chio_finding::{
     FindingFacetKind, FindingFacetOutcome, FindingPurchaseContext, PURCHASE_CONTEXT_SCHEMA,
 };
 use chio_kernel::checkpoint::build_checkpoint;
+use chio_kernel::dpop::sign_dpop_proof;
 use chio_kernel::finding_purchase::{
     FINDING_PURCHASE_CONTEXT_KEY, FINDING_STATUS_PROOF_CONTEXT_KEY,
 };
+use chio_kernel::receipt_store::ReceiptTrustSource;
 use chio_kernel::{
-    ChioKernel, DpopProof, DpopProofBody, KernelConfig, ReceiptStore, ToolCallOutput,
-    ToolCallRequest, Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    ChioKernel, DpopProofBody, KernelConfig, ReceiptStore, ToolCallOutput, ToolCallRequest,
+    Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES, DPOP_SCHEMA,
 };
 use chio_kernel_core::evidence_verify::build_inclusion_proof;
@@ -140,6 +142,8 @@ pub struct FindingOperatorPurchaseStorage {
     pub authority: Arc<SqliteAuthorityStore>,
     pub operator_db_path: PathBuf,
     pub receipt_db_path: PathBuf,
+    /// Runtime reader shared with the service's operator-configured Receipt enrollment.
+    pub receipt_trust: ReceiptTrustSource,
     pub payload_tenant_id: TenantId,
     pub payload_key: TenantKey,
 }
@@ -186,7 +190,20 @@ impl FindingOperatorPurchaseExecutor {
         buyers: Vec<FindingOperatorBuyerCredential>,
         global_service_token: &str,
     ) -> Result<Self, String> {
+        let trust_error = |error| {
+            super::TrustServiceConfig::receipt_trust_error(error)
+                .report()
+                .message
+        };
+        let selected = storage.receipt_trust.snapshot().map_err(trust_error)?;
+        let require_current = || {
+            storage
+                .receipt_trust
+                .require_current(&selected)
+                .map_err(trust_error)
+        };
         market.validate().map_err(|error| error.to_string())?;
+        require_current()?;
         storage
             .authority
             .admission_operation_store()
@@ -250,6 +267,7 @@ impl FindingOperatorPurchaseExecutor {
                 return Err("buyer credentials must have distinct ids, tokens, and keys".to_owned());
             }
         }
+        require_current()?;
         chio_store_sqlite::initialize_finding_operator_database(&storage.operator_db_path)
             .map_err(|error| error.to_string())?;
         let bundle_store = SqliteFindingOperatorBundleStore::open(&storage.operator_db_path)
@@ -260,13 +278,15 @@ impl FindingOperatorPurchaseExecutor {
         );
         let payment_adapter = SqliteFindingOperatorPaymentAdapter::open(&storage.operator_db_path)
             .map_err(|error| error.to_string())?;
+        require_current()?;
         let receipt_store = Arc::new(
-            SqliteReceiptStore::open(&storage.receipt_db_path)
+            SqliteReceiptStore::open(&storage.receipt_db_path, storage.receipt_trust.clone())
                 .map_err(|error| error.to_string())?,
         );
         receipt_store
             .wait_for_writer_ready(std::time::Duration::from_secs(30))
             .map_err(|error| error.to_string())?;
+        require_current()?;
         Ok(Self {
             stop: TrustStop::for_authority(Some(&storage.authority)),
             authority: storage.authority,
@@ -1385,9 +1405,14 @@ impl FindingOperatorPurchaseExecutor {
         let status_proof_b64 = STANDARD.encode(status.proof_bytes);
         let arguments = serde_json::json!({"finding_id": request.finding_id});
         let capability = ask.body.token_offer.clone();
-        let dpop = DpopProof::sign(
+        let agent_key_id = credential.signing_key.public_key().id();
+        let subject_signer = RoleSigner::new(
+            AuthorityRole::Subject,
+            Arc::new(credential.signing_key.clone()),
+        );
+        let dpop = sign_dpop_proof(
             DpopProofBody {
-                replay_authority: self.dpop_authority.clone(),
+                replay_authority: self.dpop_authority.proof_authority(),
                 schema: DPOP_SCHEMA.to_owned(),
                 capability_id: capability.id.clone(),
                 tool_server: bundle.admission.body.server_id.clone(),
@@ -1398,9 +1423,9 @@ impl FindingOperatorPurchaseExecutor {
                 ),
                 nonce: request.request_id.clone(),
                 issued_at: now,
-                agent_key: credential.signing_key.public_key(),
+                agent_key_id,
             },
-            &credential.signing_key,
+            &subject_signer,
         )
         .map_err(|error| release_predispatch(execution_internal(error)))?;
         let kernel = self.build_kernel(&bundle).map_err(&release_predispatch)?;
@@ -1410,7 +1435,7 @@ impl FindingOperatorPurchaseExecutor {
                 capability,
                 tool_name: READ_FINDING_TOOL.to_owned(),
                 server_id: bundle.admission.body.server_id.clone(),
-                agent_id: credential.signing_key.public_key().to_hex(),
+                agent_id: agent_key_id.to_hex(),
                 arguments,
                 dpop_proof: Some(dpop),
                 execution_nonce: None,

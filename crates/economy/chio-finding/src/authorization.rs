@@ -6,11 +6,10 @@
 //! must equal the embedded issuer, which in turn must equal the Finding's
 //! issuer at the surface that resolves both artifacts.
 
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::validate::{require_bounded_id, require_hex64, require_window, FindingError};
 
 /// Finding-issuer-signed seller authorization.
@@ -22,8 +21,7 @@ pub const FINDING_SELLER_AUTHORIZATION_SCHEMA_V1: &str =
 pub const FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1: u64 = 1;
 
 /// Where sale proceeds go. Either a direct rail-tagged beneficiary
-/// destination or a provider-signed payee mapping committed by envelope
-/// digest.
+/// destination or a provider-signed payee mapping identified by its signed body reference.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum FindingPayee {
@@ -32,7 +30,7 @@ pub enum FindingPayee {
         currency: String,
     },
     ProviderPayeeMapping {
-        mapping_envelope_sha256: String,
+        mapping_ref: SignedBodyRef,
     },
 }
 
@@ -46,9 +44,7 @@ impl FindingPayee {
                 require_bounded_id(destination, "payee.destination")?;
                 crate::validate::require_currency(currency, "payee.currency")
             }
-            FindingPayee::ProviderPayeeMapping {
-                mapping_envelope_sha256,
-            } => require_hex64(mapping_envelope_sha256, "payee.mapping_envelope_sha256"),
+            FindingPayee::ProviderPayeeMapping { .. } => Ok(()),
         }
     }
 }
@@ -62,12 +58,12 @@ pub struct FindingSellerAuthorization {
     /// `authorization_id` cleared.
     pub authorization_id: String,
     pub finding_id: String,
-    pub finding_artifact_sha256: String,
+    pub finding_artifact_ref: SignedBodyRef,
     pub listing_id: String,
     /// Finding issuer; must sign the enclosing envelope.
-    pub issuer: PublicKey,
+    pub issuer: KeyId,
     /// Authorized seller or delegate.
-    pub seller: PublicKey,
+    pub seller: KeyId,
     pub provider_server_id: String,
     pub provider_tool: String,
     pub payee: FindingPayee,
@@ -86,10 +82,8 @@ impl FindingSellerAuthorization {
         }
         require_hex64(&self.authorization_id, "authorization_id")?;
         require_hex64(&self.finding_id, "finding_id")?;
-        require_hex64(&self.finding_artifact_sha256, "finding_artifact_sha256")?;
+
         require_bounded_id(&self.listing_id, "listing_id")?;
-        require_ed25519(&self.issuer, "issuer")?;
-        require_ed25519(&self.seller, "seller")?;
         require_bounded_id(&self.provider_server_id, "provider_server_id")?;
         require_bounded_id(&self.provider_tool, "provider_tool")?;
         self.payee.validate()?;
@@ -126,9 +120,14 @@ pub fn compute_authorization_id(
 /// the embedded issuer equals the resolved Finding's issuer.
 pub fn verify_signed_seller_authorization(
     signed: &SignedFindingSellerAuthorization,
+    pinned_issuer: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
-    crate::envelope::verify_pinned_envelope(signed, &signed.body.issuer, "seller_authorization")
+    if signed.body.issuer != *pinned_issuer {
+        return Err(FindingError::AuthorityMismatch("seller_authorization"));
+    }
+    crate::envelope::verify_pinned_envelope(signed, pinned_issuer, "seller_authorization", keys)
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingSellerAuthorization {

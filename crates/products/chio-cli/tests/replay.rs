@@ -26,12 +26,13 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
 };
-use chio_core::Keypair;
 use serde_json::{json, Value};
 
 // All six exit-code tests are active; cmd_replay is wired and fixtures exist.
@@ -55,24 +56,21 @@ fn fixture_path(family: &str) -> PathBuf {
     fixtures_root().join(family).join("receipts.ndjson")
 }
 
-/// Stable Ed25519 seed used to sign every fixture receipt. Pinned so
-/// regenerating the fixtures via `bless_fixtures` produces byte-equal
-/// output across machines. The seed itself is deliberately non-zero
-/// to avoid `Keypair::from_seed(&[0; 32])` collisions in unrelated
-/// fixtures; the value below is the SHA-256 prefix of the literal
-/// string `chio.replay.fixtures/v1` (truncated to 32 bytes) so the
-/// derivation is reproducible without committing the key material as
-/// a secret.
+/// Public test seed for the independently pinned Receipt key. The key
+/// is stable across runs even though hedged signatures can differ.
 const FIXTURE_SEED: [u8; 32] = [
     0xd4, 0x7e, 0x7c, 0x46, 0x83, 0x55, 0xa9, 0xab, 0xee, 0x7e, 0xc5, 0x29, 0x6f, 0xc8, 0x88, 0x9c,
     0x12, 0x21, 0xc0, 0x97, 0xb7, 0xfe, 0x32, 0xa4, 0x4d, 0xe6, 0xc4, 0xc4, 0xea, 0xfb, 0x21, 0x33,
 ];
 
-/// Build a signed `ChioReceipt` with the fixture-pinned signing key.
-/// The body contents are deterministic given the inputs so re-blessing
-/// the fixtures produces byte-equal receipts.
-fn signed_receipt(id: &str, decision: Decision) -> ChioReceipt {
+fn fixture_receipt_pin() -> PublicKey {
+    Keypair::from_seed(&FIXTURE_SEED).public_key()
+}
+
+fn signed_receipt(id: &str, decision: Decision, metadata: Option<Value>) -> ChioReceipt {
+    let pin = fixture_receipt_pin();
     let keypair = Keypair::from_seed(&FIXTURE_SEED);
+    let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair));
     let body = ChioReceiptBody {
         id: id.to_string(),
         timestamp: 1_700_000_000,
@@ -91,13 +89,16 @@ fn signed_receipt(id: &str, decision: Decision) -> ChioReceipt {
         content_hash: "0".repeat(64),
         policy_hash: "0".repeat(64),
         evidence: Vec::new(),
-        metadata: None,
+        metadata,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: pin.id(),
+        subject: None,
     };
-    ChioReceipt::sign(body, &keypair).expect("fixture sign must succeed")
+    let receipt = ChioReceipt::sign(body, &signer).expect("fixture sign must succeed");
+    assert_eq!(receipt.signer, pin.id());
+    assert!(matches!(receipt.verify_signature(&pin), Ok(true)));
+    receipt
 }
 
 // --------------------------------------------------------------------
@@ -114,9 +115,9 @@ struct ReplayRun {
 
 /// Spawn `chio replay <log> --json` and capture the result.
 fn run_replay_json(log_path: &Path) -> ReplayRun {
-    let keypair = Keypair::from_seed(&FIXTURE_SEED);
+    let pin = fixture_receipt_pin();
     let trusted_key = tempfile::NamedTempFile::new().expect("trusted key tempfile");
-    std::fs::write(trusted_key.path(), keypair.public_key_bytes()).expect("write trusted key");
+    std::fs::write(trusted_key.path(), pin.to_text()).expect("write trusted key");
     let output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .arg("replay")
         .arg(log_path)
@@ -207,9 +208,8 @@ mod replay {
         assert_eq!(report["first_divergence"]["kind"], "verdict_drift");
     }
 
-    /// Exit code 20: an Ed25519 signature does not verify against the embedded `kernel_key`.
-    /// The fixture has a single flipped byte in `content_hash`, so the re-canonicalized body
-    /// no longer matches the signature.
+    /// Exit code 20: changing the content hash after signing invalidates
+    /// the receipt under the independently pinned Receipt key.
     #[test]
     fn bad_signature_exits_twenty() {
         let fixture = fixture_path("20-bad-signature");
@@ -225,6 +225,13 @@ mod replay {
         let report = parsed_report(&run);
         assert_eq!(report["exit_code"], 20);
         assert_eq!(report["first_divergence"]["kind"], "signature_mismatch");
+        assert_eq!(
+            report["first_divergence"]["detail"],
+            format!(
+                "signer={} signature mismatch",
+                fixture_receipt_pin().id().to_hex()
+            )
+        );
     }
 
     /// Exit code 30: a line in the NDJSON log is not valid JSON. The
@@ -340,13 +347,14 @@ fn ndjson_line(receipt: &ChioReceipt) -> String {
 }
 
 fn write_clean_fixture() {
-    let r0 = signed_receipt("rcpt-clean-0001", Decision::Allow);
+    let r0 = signed_receipt("rcpt-clean-0001", Decision::Allow, None);
     let r1 = signed_receipt(
         "rcpt-clean-0002",
         Decision::Deny {
             reason: "policy violation".to_string(),
             guard: "policy".to_string(),
         },
+        None,
     );
     let body = format!("{}\n{}\n", ndjson_line(&r0), ndjson_line(&r1));
     write_fixture("00-clean", &body);
@@ -365,6 +373,7 @@ fn write_verdict_drift_fixture() {
             reason: "stored deny that current build would allow".to_string(),
             guard: "drift-marker".to_string(),
         },
+        None,
     );
     let body = format!("{}\n", ndjson_line(&r0));
     write_fixture("10-verdict-drift", &body);
@@ -374,7 +383,7 @@ fn write_verdict_drift_fixture() {
 /// `content_hash` after signing so the verifier re-canonicalises a
 /// body that no longer matches the signature.
 fn write_bad_signature_fixture() {
-    let r0 = signed_receipt("rcpt-bad-sig-0001", Decision::Allow);
+    let r0 = signed_receipt("rcpt-bad-sig-0001", Decision::Allow, None);
     let mut value: Value = serde_json::to_value(&r0).expect("to_value");
     value["content_hash"] = Value::String("ff".repeat(32));
     let body = format!("{}\n", value);
@@ -390,7 +399,7 @@ fn write_malformed_json_fixture() {
 
 /// Schema mismatch: a JSON object that parses but advertises an
 /// unsupported `schema_version`. The receipt also lacks the required
-/// `kernel_key` and `signature` fields so the schema validator
+/// `signer` and `signature` fields so the schema validator
 /// rejects it before signature verification.
 fn write_schema_mismatch_fixture() {
     let value = json!({
@@ -407,15 +416,13 @@ fn write_schema_mismatch_fixture() {
 /// well-formed and signed so the comparator can attribute the
 /// failure to redaction (not signature or schema).
 fn write_redaction_mismatch_fixture() {
-    let r0 = signed_receipt("rcpt-redaction-0001", Decision::Allow);
-    let mut value: Value = serde_json::to_value(&r0).expect("to_value");
     let metadata = json!({
         "redaction_pass_id": "redaction-pass-not-resolvable-by-current-build",
         "redaction_manifest": [
             {"pointer": "/action/parameters/path", "kind": "path-tail"},
         ],
     });
-    value["metadata"] = metadata;
-    let body = format!("{}\n", value);
+    let r0 = signed_receipt("rcpt-redaction-0001", Decision::Allow, Some(metadata));
+    let body = format!("{}\n", ndjson_line(&r0));
     write_fixture("50-redaction-mismatch", &body);
 }

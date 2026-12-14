@@ -1,13 +1,18 @@
+use std::sync::Arc;
+
 use chio_core::{
     canonical_json_bytes,
     capability::{
         attenuation::{
-            validate_attenuation, validate_delegation_chain, DelegationLink, DelegationLinkBody,
+            scope_hash, validate_attenuation, DelegationLink, DelegationLinkBody, ScopeHash,
         },
         scope::{ChioScope, Constraint, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     },
-    Keypair, MerkleTree,
+    crypto::DisjointRoleKeys,
+    receipt::body::CHIO_RECEIPT_SCHEMA,
+    sign_wrapped_bytes, AuthorityRole, KeyId, KeySet, Keypair, MerkleTree, PublicKey,
+    RoleKeyResolver, RoleSigner,
 };
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use serde_json::json;
@@ -73,16 +78,24 @@ fn make_scope(grants: Vec<ToolGrant>) -> ChioScope {
     }
 }
 
-fn build_validation_fixture() -> (
-    CapabilityToken,
-    ChioScope,
-    ChioScope,
-    Vec<DelegationLink>,
-    u64,
-) {
-    let root = Keypair::from_seed(&[0x11; 32]);
-    let delegate_one = Keypair::from_seed(&[0x22; 32]);
-    let delegate_two = Keypair::from_seed(&[0x33; 32]);
+fn bench_signer(role: AuthorityRole, seed: u8) -> (RoleSigner, PublicKey) {
+    let pair = Keypair::from_seed(&[seed; 32]);
+    let pin = pair.public_key();
+    (RoleSigner::new(role, Arc::new(pair)), pin)
+}
+
+struct ValidationPins {
+    roles: DisjointRoleKeys,
+    delegators: KeySet,
+    subject: KeyId,
+    scope_hash: ScopeHash,
+}
+
+fn build_validation_fixture() -> (CapabilityToken, ChioScope, ChioScope, ValidationPins, u64) {
+    let (root, root_key) = bench_signer(AuthorityRole::Subject, 0x11);
+    let (delegate_one, first_key) = bench_signer(AuthorityRole::Subject, 0x22);
+    let (_, final_key) = bench_signer(AuthorityRole::Subject, 0x33);
+    let (issuer, issuer_key) = bench_signer(AuthorityRole::Capability, 0x55);
 
     let parent_scope = make_scope(vec![
         make_grant(
@@ -116,14 +129,21 @@ fn build_validation_fixture() -> (
         Some(8),
     )]);
 
+    // Both plain hops must pass through one delegable scope. Keep the
+    // original parent-to-child attenuation check separate from those hops.
+    let mut delegated_scope = child_scope.clone();
+    for grant in &mut delegated_scope.grants {
+        grant.operations.push(Operation::Delegate);
+    }
+    let delegated_hash = scope_hash(&delegated_scope).bench_unwrap("hash delegated scope");
     let link_one = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "cap-root".to_string(),
-            delegator: root.public_key(),
-            delegatee: delegate_one.public_key(),
+            delegator: root_key.id(),
+            delegatee: first_key.id(),
             attenuations: Vec::new(),
             timestamp: 1_710_000_000,
-            scope_hash: None,
+            scope_hash: delegated_hash.clone(),
             aggregate_budget: None,
             cumulative_approval: None,
         },
@@ -133,11 +153,11 @@ fn build_validation_fixture() -> (
     let link_two = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "cap-child".to_string(),
-            delegator: delegate_one.public_key(),
-            delegatee: delegate_two.public_key(),
+            delegator: first_key.id(),
+            delegatee: final_key.id(),
             attenuations: Vec::new(),
             timestamp: 1_710_000_060,
-            scope_hash: None,
+            scope_hash: delegated_hash.clone(),
             aggregate_budget: None,
             cumulative_approval: None,
         },
@@ -145,61 +165,75 @@ fn build_validation_fixture() -> (
     )
     .bench_unwrap("sign second delegation link");
 
+    let pins = ValidationPins {
+        subject: final_key.id(),
+        delegators: KeySet::from_untrusted_keys([root_key.clone(), first_key.clone()])
+            .bench_unwrap("index the two delegators"),
+        roles: DisjointRoleKeys::from_pins([
+            (AuthorityRole::Subject, root_key),
+            (AuthorityRole::Subject, first_key),
+            (AuthorityRole::Subject, final_key),
+            (AuthorityRole::Capability, issuer_key.clone()),
+        ])
+        .bench_unwrap("enroll benchmark authorities"),
+        scope_hash: delegated_hash,
+    };
     let now = 1_710_000_120;
-    let token = CapabilityToken::sign(
+    let token = CapabilityToken::sign_with_keys(
         CapabilityTokenBody {
             id: "cap-bench".to_string(),
-            issuer: delegate_two.public_key(),
-            subject: delegate_two.public_key(),
-            scope: child_scope.clone(),
+            issuer: issuer_key.id(),
+            subject: pins.subject,
+            scope: delegated_scope,
             issued_at: now - 60,
             expires_at: now + 600,
-            delegation_chain: vec![link_one.clone(), link_two.clone()],
+            delegation_chain: vec![link_one, link_two],
             aggregate_invocation_budget: None,
         },
-        &delegate_two,
+        pins.delegators.clone(),
+        &issuer,
     )
     .bench_unwrap("sign capability token");
 
-    (
-        token,
-        parent_scope,
-        child_scope,
-        vec![link_one, link_two],
-        now,
-    )
+    (token, parent_scope, child_scope, pins, now)
 }
 
 fn capability_validation_pass(
     token: &CapabilityToken,
     parent_scope: &ChioScope,
     child_scope: &ChioScope,
-    delegation_chain: &[DelegationLink],
+    pins: &ValidationPins,
     now: u64,
 ) -> bool {
+    let Some(issuer) = pins.roles.resolve(AuthorityRole::Capability, &token.issuer) else {
+        return false;
+    };
     token
-        .verify_integrity_embedded_key()
+        .verify_signature(&issuer)
         .bench_unwrap("verify capability signature")
         && token.validate_time(now).is_ok()
-        && validate_delegation_chain(delegation_chain, Some(8)).is_ok()
+        && token.subject == pins.subject
+        && token.keys.as_ref() == Some(&pins.delegators)
+        && token.delegation_chain.len() <= 8
+        && token.validate_ordinary_scope(&pins.scope_hash).is_ok()
         && validate_attenuation(parent_scope, child_scope).is_ok()
 }
 
 fn bench_signature_verification(c: &mut Criterion) {
-    let keypair = Keypair::from_seed(&[0x44; 32]);
+    let (signer, public_key) = bench_signer(AuthorityRole::Receipt, 0x44);
     let payload = make_payload();
     let canonical = chio_core::CanonicalBytes::from_serializable(&payload)
         .bench_unwrap("canonicalize signature payload");
-    let signature = keypair
-        .sign_wrapped("chio.receipt.v1", &canonical)
+    let outcome = sign_wrapped_bytes(&signer, CHIO_RECEIPT_SCHEMA, &canonical)
         .bench_unwrap("sign signature payload");
-    let public_key = keypair.public_key();
+    assert_eq!(outcome.public_key, public_key);
+    let signature = outcome.signature;
 
     c.bench_function("chio_core/signature_verification", |b| {
         b.iter(|| {
             black_box(chio_core::crypto::verify_wrapped_bytes(
                 black_box(&public_key),
-                "chio.receipt.v1",
+                CHIO_RECEIPT_SCHEMA,
                 black_box(&canonical),
                 black_box(&signature),
             ))
@@ -261,12 +295,12 @@ fn bench_merkle_paths(c: &mut Criterion) {
 }
 
 fn bench_capability_validation(c: &mut Criterion) {
-    let (token, parent_scope, child_scope, delegation_chain, now) = build_validation_fixture();
+    let (token, parent_scope, child_scope, pins, now) = build_validation_fixture();
     assert!(capability_validation_pass(
         &token,
         &parent_scope,
         &child_scope,
-        &delegation_chain,
+        &pins,
         now,
     ));
 
@@ -276,7 +310,7 @@ fn bench_capability_validation(c: &mut Criterion) {
                 black_box(&token),
                 black_box(&parent_scope),
                 black_box(&child_scope),
-                black_box(&delegation_chain),
+                black_box(&pins),
                 black_box(now),
             ))
         })

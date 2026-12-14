@@ -124,6 +124,20 @@ impl SqliteRevocationOracle {
         Self::with_connection(Connection::open_with_flags(path, flags)?)
     }
 
+    /// Opens an existing stamped oracle with SQLite mode=ro. Use native flags
+    /// so path bytes are never interpreted as URI options. Keep WAL visibility
+    /// for subsequent commits by independent writers.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let mut connection = Connection::open_with_flags(path, flags)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        if !validate_existing(&transaction)? {
+            return Err(SqliteRevocationOracleError::UnstampedDatabase);
+        }
+        transaction.commit()?;
+        Self::replay(connection)
+    }
+
     /// Opens a private in-memory oracle database.
     pub fn open_in_memory() -> Result<Self> {
         Self::with_connection(Connection::open_in_memory()?)
@@ -139,6 +153,10 @@ impl SqliteRevocationOracle {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         initialize(&transaction)?;
         transaction.commit()?;
+        Self::replay(connection)
+    }
+
+    fn replay(connection: Connection) -> Result<Self> {
         let replayed = Replayed {
             oracle: InMemoryRevocationOracle::new(),
             seq: 0,
@@ -196,6 +214,15 @@ impl SqliteRevocationOracle {
         body: impl FnOnce(&mut RevocationTransaction<'_>) -> core::result::Result<T, E>,
     ) -> core::result::Result<(T, EpochRoot), E> {
         let mut connection = self.lock_connection()?;
+        // Reject even a no-op transaction before BEGIN IMMEDIATE or user code.
+        if connection
+            .is_readonly(rusqlite::MAIN_DB)
+            .map_err(SqliteRevocationOracleError::from)?
+        {
+            return Err(
+                SqliteRevocationOracleError::Storage("read-only revocation oracle".into()).into(),
+            );
+        }
         let mut replayed = self.lock_replayed()?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -215,7 +242,7 @@ impl SqliteRevocationOracle {
         transaction
             .commit()
             .map_err(SqliteRevocationOracleError::from)?;
-        let root = published.oracle.epoch_root();
+        let root = published.oracle.current_root();
         *replayed = published;
         Ok((value, root))
     }
@@ -290,7 +317,7 @@ impl SqliteRevocationOracle {
     }
 
     pub fn current_epoch_root(&self) -> Result<EpochRoot> {
-        Ok(self.current()?.epoch_root())
+        Ok(self.current()?.current_root())
     }
 
     pub fn prove_inclusion(&self, key: &RevocationKey) -> Result<InclusionProof> {
@@ -317,14 +344,8 @@ impl RevocationOracle for SqliteRevocationOracle {
         self.is_revoked(key).unwrap_or(true)
     }
 
-    fn epoch_root(&self) -> EpochRoot {
-        match self.current() {
-            Ok(oracle) => oracle.epoch_root(),
-            Err(_) => match self.lock_replayed() {
-                Ok(replayed) => replayed.oracle.epoch_root(),
-                Err(_) => InMemoryRevocationOracle::new().epoch_root(),
-            },
-        }
+    fn epoch_root(&self) -> crate::api::Result<EpochRoot> {
+        self.current_epoch_root().map_err(to_oracle_error)
     }
 
     fn inclusion_proof(&self, key: &RevocationKey) -> crate::api::Result<InclusionProof> {
@@ -371,7 +392,7 @@ impl RevocationTransaction<'_> {
     /// transaction.
     #[must_use]
     pub fn epoch_root(&self) -> EpochRoot {
-        self.oracle.epoch_root()
+        self.oracle.current_root()
     }
 
     /// Revokes `key` within the transaction. Returns `false` when the key is
@@ -402,7 +423,8 @@ impl RevocationTransaction<'_> {
     }
 }
 
-fn initialize(transaction: &Transaction<'_>) -> Result<()> {
+/// False only when the stamp table is absent. Only the writer may initialize.
+fn validate_existing(transaction: &Transaction<'_>) -> Result<bool> {
     let stamped = transaction.query_row(
         "SELECT count(*) FROM sqlite_schema
              WHERE type = 'table' AND name = 'chio_revocation_oracle_meta'",
@@ -424,6 +446,12 @@ fn initialize(transaction: &Transaction<'_>) -> Result<()> {
         if oracle_catalog(transaction)? != canonical_catalog()? {
             return Err(SqliteRevocationOracleError::CatalogMismatch);
         }
+    }
+    Ok(stamped)
+}
+
+fn initialize(transaction: &Transaction<'_>) -> Result<()> {
+    if validate_existing(transaction)? {
         return Ok(());
     }
     let tables = transaction.query_row(

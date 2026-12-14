@@ -3,6 +3,7 @@ use super::receipt_scopes::{
 };
 use crate::kernel::VerifiedGovernedPayeeBinding;
 use crate::operator_report::GovernedTransactionDiagnostics;
+use crate::runtime::ApprovalArtifactEvidence;
 use crate::*;
 use chio_appraisal::{verify_runtime_attestation_record, VerifiedRuntimeAttestationRecord};
 use chio_core::capability::governance::{
@@ -18,7 +19,6 @@ fn governed_call_chain_provenance(
         return GovernedCallChainProvenance::asserted(context);
     };
 
-    let upstream_proof = evidence.upstream_proof.clone();
     let mut evidence_sources = Vec::new();
 
     if evidence.local_parent_request_id.as_deref() == Some(context.parent_request_id.as_str()) {
@@ -36,33 +36,12 @@ fn governed_call_chain_provenance(
     if evidence.capability_origin_subject.as_deref() == Some(context.origin_subject.as_str()) {
         evidence_sources.push(GovernedCallChainEvidenceSource::CapabilityOriginSubject);
     }
-    if upstream_proof.is_some() {
-        evidence_sources.push(GovernedCallChainEvidenceSource::UpstreamDelegatorProof);
-    }
 
-    let mut provenance = GovernedCallChainProvenance::new(
-        context,
-        if upstream_proof.is_some() {
-            GovernedProvenanceEvidenceClass::Verified
-        } else if evidence_sources.is_empty() {
-            GovernedProvenanceEvidenceClass::Asserted
-        } else {
-            GovernedProvenanceEvidenceClass::Observed
-        },
-    )
-    .with_evidence_sources(evidence_sources);
-
-    if let Some(upstream_proof) = upstream_proof {
-        provenance = provenance.with_upstream_proof(upstream_proof);
+    if evidence_sources.is_empty() {
+        GovernedCallChainProvenance::asserted(context)
+    } else {
+        GovernedCallChainProvenance::observed(context).with_evidence_sources(evidence_sources)
     }
-    if let Some(continuation_token_id) = evidence.continuation_token_id {
-        provenance = provenance.with_continuation_token_id(continuation_token_id);
-    }
-    if let Some(session_anchor_id) = evidence.session_anchor_id {
-        provenance = provenance.with_session_anchor_id(session_anchor_id);
-    }
-
-    provenance
 }
 
 fn governed_transaction_diagnostics(
@@ -292,18 +271,82 @@ fn governed_runtime_assurance_receipt_metadata(
     verified_runtime_assurance_receipt_metadata(&verified_runtime_attestation)
 }
 
+/// Only a refusal made before authentication may omit the approval claim
+/// when the request contains unverified credentials.
+#[derive(Clone, Copy)]
+pub(crate) enum ReceiptApprovalEvidence<'a> {
+    UnauthenticatedRefusal,
+    Authenticated(Option<&'a ApprovalArtifactEvidence<'a>>),
+}
+
+impl ReceiptApprovalEvidence<'_> {
+    fn verify(
+        self,
+        request: &ToolCallRequest,
+    ) -> Result<Option<GovernedApprovalReceiptMetadata>, KernelError> {
+        let Self::Authenticated(evidence) = self else {
+            return Ok(None);
+        };
+        // Check even absence against the submitted fields. Reject mixed and
+        // incomplete evidence before projecting an identity.
+        let digest = request
+            .approval_artifact_digest(evidence)
+            .map_err(|error| {
+                KernelError::ReceiptSigningFailed(format!(
+                    "failed to verify governed approval for receipt metadata: {error}"
+                ))
+            })?;
+        match (evidence, digest) {
+            (None, None) => Ok(None),
+            (
+                Some(ApprovalArtifactEvidence::Singular {
+                    expected_approver, ..
+                }),
+                Some(digest),
+            ) => {
+                let token = request.approval_token.as_ref().ok_or_else(|| {
+                    KernelError::ReceiptSigningFailed("verified approval token is absent".into())
+                })?;
+                Ok(Some(GovernedApprovalReceiptMetadata {
+                    token_id: token.id.clone(),
+                    approver_key: expected_approver.to_hex(),
+                    approval_artifact_digest: Some(digest),
+                    approved: token.decision == GovernedApprovalDecision::Approved,
+                }))
+            }
+            (
+                Some(ApprovalArtifactEvidence::Threshold {
+                    retained,
+                    expected_policy_authority,
+                    ..
+                }),
+                Some(digest),
+            ) => Ok(Some(GovernedApprovalReceiptMetadata {
+                token_id: retained.proposal().body().proposal_id.clone(),
+                approver_key: expected_policy_authority.to_hex(),
+                approval_artifact_digest: Some(digest),
+                approved: true,
+            })),
+            _ => Err(KernelError::ReceiptSigningFailed(
+                "governed approval evidence does not match the verified artifact".into(),
+            )),
+        }
+    }
+}
+
 fn governed_economic_authorization_metadata(
     request: &ToolCallRequest,
-    financial: &FinancialReceiptMetadata,
+    financial: Option<&FinancialReceiptMetadata>,
     payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+    approval: Option<&GovernedApprovalReceiptMetadata>,
 ) -> Result<Option<chio_core::receipt::economics::EconomicAuthorizationReceiptMetadata>, KernelError>
 {
-    let Some(intent) = request.governed_intent.as_ref() else {
-        return Ok(None);
-    };
     let Some(payee_binding) = payee_binding else {
         return Ok(None);
     };
+    let intent = request.governed_intent.as_ref().ok_or_else(|| {
+        KernelError::ReceiptSigningFailed("verified governed payee binding has no intent".into())
+    })?;
     let commerce = intent.commerce.as_ref().ok_or_else(|| {
         KernelError::ReceiptSigningFailed(
             "verified governed payee binding has no commerce context".to_string(),
@@ -314,13 +357,9 @@ fn governed_economic_authorization_metadata(
             "failed to hash governed transaction intent for payee binding: {error}"
         ))
     })?;
-    let approval_artifact_digest = request
-        .approval_artifact_digest()
-        .map_err(|error| {
-            KernelError::ReceiptSigningFailed(format!(
-                "failed to hash governed approval for payee binding: {error}"
-            ))
-        })?
+    let approval_artifact_digest = approval
+        .filter(|approval| approval.approved)
+        .and_then(|approval| approval.approval_artifact_digest.as_deref())
         .ok_or_else(|| {
             KernelError::ReceiptSigningFailed(
                 "verified governed payee binding has no approval artifact".to_string(),
@@ -330,13 +369,16 @@ fn governed_economic_authorization_metadata(
         || payee_binding.beneficiary_id() != commerce.seller
         || commerce.settlement_destination_ref.as_deref()
             != Some(payee_binding.settlement_destination_ref())
-        || payee_binding.pre_action_authority_digest() != approval_artifact_digest.as_str()
+        || payee_binding.pre_action_authority_digest() != approval_artifact_digest
     {
         return Err(KernelError::ReceiptSigningFailed(
             "verified governed payee binding does not match the request".to_string(),
         ));
     }
 
+    let Some(financial) = financial else {
+        return Ok(None);
+    };
     let approved_max =
         intent
             .max_amount
@@ -485,77 +527,43 @@ fn governed_economic_authorization_metadata(
     ))
 }
 
-fn inject_governed_economic_authorization_metadata(
-    metadata: Option<serde_json::Value>,
-    economic_authorization: Option<
-        chio_core::receipt::economics::EconomicAuthorizationReceiptMetadata,
-    >,
-) -> Result<Option<serde_json::Value>, KernelError> {
-    let Some(economic_authorization) = economic_authorization else {
-        return Ok(metadata);
-    };
-    let Some(mut metadata) = metadata else {
-        return Ok(None);
-    };
-    let Some(metadata_object) = metadata.as_object_mut() else {
-        return Ok(Some(metadata));
-    };
-    let Some(governed_transaction) = metadata_object.get_mut("governed_transaction") else {
-        return Ok(Some(metadata));
-    };
-    let Some(governed_transaction_object) = governed_transaction.as_object_mut() else {
-        return Err(KernelError::ReceiptSigningFailed(
-            "governed receipt metadata was not an object while attaching economic authorization"
-                .to_string(),
-        ));
-    };
-
-    governed_transaction_object.insert(
-        "economic_authorization".to_string(),
-        serde_json::to_value(economic_authorization).map_err(|error| {
-            KernelError::ReceiptSigningFailed(format!(
-                "failed to serialize governed economic receipt metadata: {error}"
-            ))
-        })?,
-    );
-
-    Ok(Some(metadata))
-}
-
+#[cfg(test)]
 pub(crate) fn governed_request_metadata(
     request: &ToolCallRequest,
     attestation_trust_policy: Option<&AttestationTrustPolicy>,
     now: u64,
+    approval: ReceiptApprovalEvidence<'_>,
 ) -> Result<Option<serde_json::Value>, KernelError> {
+    governed_request_metadata_with_payee_binding(
+        request,
+        attestation_trust_policy,
+        now,
+        None,
+        None,
+        approval,
+    )
+}
+
+fn governed_request_metadata_with_payee_binding(
+    request: &ToolCallRequest,
+    attestation_trust_policy: Option<&AttestationTrustPolicy>,
+    now: u64,
+    financial: Option<&FinancialReceiptMetadata>,
+    payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+    approval: ReceiptApprovalEvidence<'_>,
+) -> Result<Option<serde_json::Value>, KernelError> {
+    // Share one verification result between the approval and payee projections.
+    let approval = approval.verify(request)?;
+    let economic_authorization = governed_economic_authorization_metadata(
+        request,
+        financial,
+        payee_binding,
+        approval.as_ref(),
+    )?;
     let Some(intent) = request.governed_intent.as_ref() else {
         return Ok(None);
     };
 
-    let approval = if let Some(approval_token) = request.approval_token.as_ref() {
-        Some(GovernedApprovalReceiptMetadata {
-            token_id: approval_token.id.clone(),
-            approver_key: approval_token.approver.to_hex(),
-            approval_artifact_digest: request.approval_artifact_digest().map_err(|error| {
-                KernelError::ReceiptSigningFailed(format!(
-                    "failed to hash governed approval for receipt metadata: {error}"
-                ))
-            })?,
-            approved: approval_token.decision == GovernedApprovalDecision::Approved,
-        })
-    } else if let Some(proposal) = request.threshold_approval_proposal.as_ref() {
-        Some(GovernedApprovalReceiptMetadata {
-            token_id: proposal.body.proposal_id.clone(),
-            approver_key: proposal.body.policy_authority.to_hex(),
-            approval_artifact_digest: request.approval_artifact_digest().map_err(|error| {
-                KernelError::ReceiptSigningFailed(format!(
-                    "failed to hash threshold approval set for receipt metadata: {error}"
-                ))
-            })?,
-            approved: true,
-        })
-    } else {
-        None
-    };
     let commerce = intent
         .commerce
         .as_ref()
@@ -623,7 +631,7 @@ pub(crate) fn governed_request_metadata(
         runtime_assurance,
         call_chain: call_chain.clone(),
         autonomy,
-        economic_authorization: None,
+        economic_authorization,
     };
 
     let mut metadata_object = serde_json::Map::from_iter([(
@@ -653,6 +661,7 @@ pub(crate) fn request_receipt_metadata(
     attestation_trust_policy: Option<&AttestationTrustPolicy>,
     now: u64,
     extra_metadata: Option<&serde_json::Value>,
+    approval: ReceiptApprovalEvidence<'_>,
 ) -> Result<Option<serde_json::Value>, KernelError> {
     request_receipt_metadata_with_payee_binding(
         request,
@@ -660,6 +669,7 @@ pub(crate) fn request_receipt_metadata(
         now,
         extra_metadata,
         None,
+        approval,
     )
 }
 
@@ -669,23 +679,41 @@ pub(crate) fn request_receipt_metadata_with_payee_binding(
     now: u64,
     extra_metadata: Option<&serde_json::Value>,
     payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+    approval: ReceiptApprovalEvidence<'_>,
 ) -> Result<Option<serde_json::Value>, KernelError> {
-    let governed_metadata = governed_request_metadata(request, attestation_trust_policy, now)?;
     let financial = extra_metadata
-        .and_then(serde_json::Value::as_object)
-        .and_then(|extra_metadata| extra_metadata.get("financial"))
-        .cloned()
-        .and_then(|financial| serde_json::from_value::<FinancialReceiptMetadata>(financial).ok());
-    let governed_metadata = inject_governed_economic_authorization_metadata(
-        governed_metadata,
-        financial
-            .as_ref()
-            .map(|financial| {
-                governed_economic_authorization_metadata(request, financial, payee_binding)
-            })
-            .transpose()?
-            .flatten(),
+        .and_then(|metadata| metadata.get("financial"))
+        .filter(|_| payee_binding.is_some())
+        .map(|financial| serde_json::from_value::<FinancialReceiptMetadata>(financial.clone()))
+        .transpose()
+        .map_err(|_| {
+            KernelError::ReceiptSigningFailed(
+                "invalid financial metadata for verified governed payee binding".into(),
+            )
+        })?;
+    let governed_metadata = governed_request_metadata_with_payee_binding(
+        request,
+        attestation_trust_policy,
+        now,
+        financial.as_ref(),
+        payee_binding,
+        approval,
     )?;
+    // Callers merge extra metadata after this projection. Retained fields
+    // cannot introduce or replace approval or economic authority.
+    if extra_metadata
+        .and_then(|metadata| metadata.get("governed_transaction"))
+        .is_some_and(|existing| {
+            governed_metadata
+                .as_ref()
+                .and_then(|value| value.get("governed_transaction"))
+                != Some(existing)
+        })
+    {
+        return Err(KernelError::ReceiptSigningFailed(
+            "extra metadata conflicts with the governed receipt projection".into(),
+        ));
+    }
     let provenance_metadata = receipt_provenance_metadata(extra_metadata)?;
 
     Ok(merge_metadata_objects(

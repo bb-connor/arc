@@ -48,6 +48,7 @@ pub(super) struct Journal<'a> {
     plan: &'a Plan,
     run_id: String,
     binding: String,
+    receipt_key: chio_core::KeyId,
     pub workers: Vec<Worker>,
     /// The parent each adaptive child was submitted by.
     parents: BTreeMap<String, String>,
@@ -57,11 +58,72 @@ pub(super) struct Journal<'a> {
 
 /// Each active container owns a connection so engine I/O cannot block the
 /// scheduler while preserving the durable create/start boundary.
-pub(super) struct ContainerWriter(Connection);
+pub(super) struct ContainerWriter {
+    db: Connection,
+    binding: String,
+    receipt_key: chio_core::KeyId,
+    launch: Option<RecordedLaunch>,
+}
+
+// Use the same durable predicates at insert, profile binding and bootstrap.
+// No engine or worker I/O runs inside a journal transaction.
+const LIVE_LEASE: &str = "SELECT c.process,c.attempt
+    FROM run_containers AS c
+    JOIN run_workers AS w ON w.process=c.process AND w.attempts=c.attempt
+    JOIN run_binding AS b ON b.singleton=1
+    WHERE c.owner=?1 AND c.engine=?2 AND c.container_id=?3 AND c.create_rejected=0
+      AND c.process=?4 AND c.attempt=?5 AND b.binding=?6 AND w.state='running'
+    GROUP BY c.process,c.attempt HAVING COUNT(*)=1";
+
+/// The exact verified write from this attempt, never reconstructed from a journal row.
+struct RecordedLaunch {
+    owner: String,
+    body: chio_process::ContainerLaunchRecord,
+    envelope: String,
+}
+
+impl RecordedLaunch {
+    fn verified(
+        lease: &Lease,
+        signed: &chio_process::SignedContainerLaunchRecord,
+        trusted: &chio_core::PublicKey,
+        receipt_key: chio_core::KeyId,
+    ) -> Result<Self, CliError> {
+        if trusted.id() != receipt_key {
+            return Err(error(
+                "container launch signer differs from the run authority",
+            ));
+        }
+        let body = signed.verify(trusted).map_err(error)?;
+        if !Self::matches_container(lease, body) {
+            return Err(error("container launch does not match its created lease"));
+        }
+        Ok(Self {
+            owner: lease.owner.clone(),
+            body: body.clone(),
+            envelope: serde_json::to_string(signed).map_err(error)?,
+        })
+    }
+
+    fn matches_container(lease: &Lease, body: &chio_process::ContainerLaunchRecord) -> bool {
+        !lease.create_rejected
+            && !lease.owner.is_empty()
+            && lease.engine == body.engine_identity
+            && lease.id.as_deref() == Some(body.container_id.as_str())
+    }
+
+    fn permits(&self, lease: &Lease, process: &str, attempt: u32) -> bool {
+        self.body.state == chio_cage::CageEnforcementState::FullyEnforced
+            && self.owner == lease.owner
+            && Self::matches_container(lease, &self.body)
+            && self.body.process_id == process
+            && self.body.attempt == attempt
+    }
+}
 
 impl ContainerWriter {
     pub fn create_rejected(&mut self, lease: &mut Lease) -> Result<(), CliError> {
-        let changed = self.0.execute("UPDATE run_containers SET create_rejected=1 WHERE owner=?1 AND container_id IS NULL", [&lease.owner]).map_err(error)?;
+        let changed = self.db.execute("UPDATE run_containers SET create_rejected=1 WHERE owner=?1 AND container_id IS NULL", [&lease.owner]).map_err(error)?;
         if changed != 1 {
             return Err(error(
                 "create rejection does not match a create-only intent",
@@ -72,7 +134,7 @@ impl ContainerWriter {
     }
     pub fn created(&mut self, lease: &mut Lease, id: String) -> Result<(), CliError> {
         let changed = self
-            .0
+            .db
             .execute(
                 "UPDATE run_containers SET container_id=?1 WHERE owner=?2 AND container_id IS NULL",
                 params![id, lease.owner],
@@ -90,25 +152,84 @@ impl ContainerWriter {
     /// At most one signed launch record exists per worker attempt.
     pub fn launch_recorded(
         &mut self,
+        lease: &Lease,
         signed: &chio_process::SignedContainerLaunchRecord,
+        trusted: &chio_core::PublicKey,
     ) -> Result<(), CliError> {
-        self.0
+        let launch = RecordedLaunch::verified(lease, signed, trusted, self.receipt_key)?;
+        let changed = self
+            .db
             .execute(
-                "INSERT INTO run_container_launches(process,attempt,record) VALUES(?1,?2,?3)",
+                &format!(
+                    "INSERT INTO run_container_launches(process,attempt,record)
+                          SELECT process,attempt,?7 FROM ({LIVE_LEASE})"
+                ),
                 params![
-                    signed.record.process_id,
-                    signed.record.attempt,
-                    serde_json::to_string(signed).map_err(error)?
+                    lease.owner,
+                    lease.engine,
+                    lease.id,
+                    launch.body.process_id,
+                    launch.body.attempt,
+                    self.binding,
+                    launch.envelope,
                 ],
             )
             .map_err(error)?;
+        if changed != 1 {
+            return Err(error(
+                "container launch has no matching active worker lease",
+            ));
+        }
+        self.launch = Some(launch);
+        Ok(())
+    }
+
+    /// Recheck immediately before both profile binding and bootstrap release.
+    /// Envelope equality here checks that this exact write survived. LaunchRef
+    /// identity remains the verified body digest, independent of the signature.
+    pub(super) fn require_launch(
+        &self,
+        lease: &Lease,
+        process: &str,
+        attempt: u32,
+    ) -> Result<(), CliError> {
+        let launch = self
+            .launch
+            .as_ref()
+            .filter(|launch| launch.permits(lease, process, attempt))
+            .ok_or_else(|| error("worker requires its own fully enforced container launch"))?;
+        let matches: i64 = self
+            .db
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM ({LIVE_LEASE}) AS active
+                      JOIN run_container_launches AS r
+                        ON r.process=active.process AND r.attempt=active.attempt
+                      WHERE r.record=?7 COLLATE BINARY"
+                ),
+                params![
+                    lease.owner,
+                    lease.engine,
+                    lease.id,
+                    process,
+                    attempt,
+                    self.binding,
+                    launch.envelope
+                ],
+                |row| row.get(0),
+            )
+            .map_err(error)?;
+        if matches != 1 {
+            return Err(error("container launch or active worker lease changed"));
+        }
         Ok(())
     }
 
     pub fn removed(&mut self, lease: &Lease) -> Result<(), CliError> {
-        self.0
+        self.db
             .execute("DELETE FROM run_containers WHERE owner=?1", [&lease.owner])
             .map_err(error)?;
+        self.launch = None;
         Ok(())
     }
 }
@@ -198,9 +319,13 @@ impl<'a> Journal<'a> {
                 )));
             }
         }
+        let receipt_key = host
+            .kernel
+            .key_id(chio_core::AuthorityRole::Receipt)
+            .ok_or_else(|| error("run journal requires the host Receipt authority"))?;
         let binding = chio_core_types::crypto::canonical_json_bytes(&serde_json::json!({
             "version": 1, "authority": host.kernel.durable_admission_store_uuid(),
-            "kernel_key": host.kernel.public_key().to_hex(), "plan": plan,
+            "kernel_key": receipt_key, "plan": plan,
         }))
         .map_err(error)?;
         let binding = chio_core_types::crypto::sha256_hex(&binding);
@@ -253,6 +378,7 @@ impl<'a> Journal<'a> {
             plan,
             run_id: uuid::Uuid::new_v4().to_string(),
             binding,
+            receipt_key,
             workers,
             parents,
             registry,
@@ -646,7 +772,12 @@ impl<'a> Journal<'a> {
         db.busy_timeout(Duration::from_secs(5)).map_err(error)?;
         db.pragma_update(None, "synchronous", "FULL")
             .map_err(error)?;
-        Ok(ContainerWriter(db))
+        Ok(ContainerWriter {
+            db,
+            binding: self.binding.clone(),
+            receipt_key: self.receipt_key,
+            launch: None,
+        })
     }
 
     pub fn containers(&self) -> Result<Vec<Lease>, CliError> {
@@ -735,3 +866,6 @@ fn accounted(value: i64, column: usize) -> rusqlite::Result<u64> {
 #[cfg(test)]
 #[path = "journal_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod launch_tests;

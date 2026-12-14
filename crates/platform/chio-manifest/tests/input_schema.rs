@@ -1,4 +1,6 @@
-use chio_core::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_manifest::{
     sign_manifest, RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolInputSchemaError,
     ToolManifest, VerifiedManifestAdmissionError, VerifiedManifestInvocationError,
@@ -7,7 +9,7 @@ use chio_manifest::{
 use serde_json::{json, Value};
 
 fn signed_manifest(
-    signer: &Keypair,
+    keypair: Keypair,
     input_schema: Value,
 ) -> Result<chio_manifest::SignedManifest, chio_manifest::ManifestError> {
     sign_manifest(
@@ -29,17 +31,18 @@ fn signed_manifest(
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: signer.public_key().to_hex(),
+            signer: keypair.public_key().id(),
         },
-        signer,
+        &RoleSigner::new(AuthorityRole::Manifest, Arc::new(keypair)),
     )
 }
 
 #[test]
 fn verified_registry_rejects_local_recursive_ref() -> Result<(), Box<dyn std::error::Error>> {
     let signer = Keypair::from_seed(&[31; 32]);
+    let registered_key = signer.public_key();
     let signed = signed_manifest(
-        &signer,
+        signer,
         json!({
             "type": "object",
             "properties": {
@@ -51,7 +54,8 @@ fn verified_registry_rejects_local_recursive_ref() -> Result<(), Box<dyn std::er
 
     let error = match registry.register_public_only(
         signed,
-        &signer.public_key(),
+        "schema-server",
+        &registered_key,
         RuntimeToolTopology::local(),
     ) {
         Ok(()) => panic!("Draft 2020-12 admission must reject $recursiveRef"),
@@ -70,8 +74,9 @@ fn verified_registry_rejects_local_recursive_ref() -> Result<(), Box<dyn std::er
 #[test]
 fn verified_registry_binds_arguments_to_signed_schema() -> Result<(), Box<dyn std::error::Error>> {
     let signer = Keypair::from_seed(&[32; 32]);
+    let registered_key = signer.public_key();
     let signed = signed_manifest(
-        &signer,
+        signer,
         json!({
             "type": "object",
             "properties": {
@@ -82,7 +87,12 @@ fn verified_registry_binds_arguments_to_signed_schema() -> Result<(), Box<dyn st
         }),
     )?;
     let mut registry = VerifiedManifestRegistry::default();
-    registry.register_public_only(signed, &signer.public_key(), RuntimeToolTopology::local())?;
+    registry.register_public_only(
+        signed,
+        "schema-server",
+        &registered_key,
+        RuntimeToolTopology::local(),
+    )?;
     let security = match registry.bridge_security("schema-server", "echo") {
         Some(security) => security,
         None => panic!("registered tool must retain bridge security"),

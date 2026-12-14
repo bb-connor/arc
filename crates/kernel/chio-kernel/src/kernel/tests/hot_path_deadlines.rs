@@ -233,8 +233,8 @@ fn receipt_append_timeout_releases_write_lock_within_budget() {
     let mut config = make_config();
     config.checkpoint_batch_size = 0;
     config.deadlines.receipt_append_budget_ms = MIN_RECEIPT_APPEND_BUDGET_MS;
-    let keypair = config.keypair.clone();
     let mut kernel = make_kernel(config);
+    let receipt_snapshot = kernel.authority_snapshot();
     kernel
         .set_receipt_store(Box::new(FirstReceiptAppendTimesOutStore {
             calls: Arc::clone(&calls),
@@ -243,14 +243,16 @@ fn receipt_append_timeout_releases_write_lock_within_budget() {
         }))
         .expect("install timeout store");
     let kernel = Arc::new(kernel);
-    let first_receipt = make_signed_receipt(&keypair, "timeout-first");
+    let first_receipt = make_signed_receipt(&receipt_snapshot, "timeout-first");
     let first_id = first_receipt.id.clone();
-    let second_receipt = make_signed_receipt(&keypair, "timeout-second");
+    let second_receipt = make_signed_receipt(&receipt_snapshot, "timeout-second");
     let second_id = second_receipt.id.clone();
 
     let first_kernel = Arc::clone(&kernel);
+    let first_snapshot = Arc::clone(&receipt_snapshot);
     let started = std::time::Instant::now();
-    let first = thread::spawn(move || first_kernel.record_chio_receipt(&first_receipt));
+    let first =
+        thread::spawn(move || first_kernel.record_chio_receipt(&first_snapshot, &first_receipt));
     entered_rx
         .recv_timeout(Duration::from_secs(1))
         .expect("bounded receipt append did not start");
@@ -258,7 +260,8 @@ fn receipt_append_timeout_releases_write_lock_within_budget() {
     let (second_tx, second_rx) = mpsc::channel();
     let second_kernel = Arc::clone(&kernel);
     let second = thread::spawn(move || {
-        let _ = second_tx.send(second_kernel.record_chio_receipt(&second_receipt));
+        let _ =
+            second_tx.send(second_kernel.record_chio_receipt(&receipt_snapshot, &second_receipt));
     });
 
     let first_result = first.join().expect("first receipt thread panicked");
@@ -294,6 +297,59 @@ fn receipt_append_timeout_releases_write_lock_within_budget() {
     assert!(receipt_ids.contains(&second_id));
 }
 
+/// Plain, non-session requests only. Keep qualification outside the timer
+/// and before any counter baseline or blocking-pool occupation.
+struct DeadlineRequest {
+    snapshot: Arc<crate::KernelAuthoritySnapshot>,
+    tenant: crate::kernel::receipt_identity::ReceiptTenant<'static>,
+    request: ToolCallRequest,
+}
+
+impl DeadlineRequest {
+    fn issue(kernel: &ChioKernel, id: &str, server: &str) -> Result<Self, KernelError> {
+        use chio_core_types::crypto::AuthorityRole;
+
+        let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
+        let subject = make_keypair().public_key();
+        let policy = make_scope(vec![make_grant(server, "noop")]);
+        set_capability_trust_root_for_scope(kernel, &policy);
+        let snapshot = kernel.authority_snapshot();
+        let roles = snapshot.authorities();
+        let issuer = roles
+            .key_id(AuthorityRole::Capability)
+            .ok_or(KernelError::UntrustedIssuer)?;
+        let receipt = roles.key_id(AuthorityRole::Receipt).ok_or_else(|| {
+            KernelError::ReceiptSigningFailed("deadline fixture requires a Receipt slot".into())
+        })?;
+        assert_ne!(issuer, receipt);
+        assert!(roles.slot_keys().all(|(_, key)| key.id() != subject.id()));
+
+        // Preserve normal issuance, including the issuer-side snapshot write.
+        let token = kernel.issue_capability(&subject, policy, 300)?;
+        assert_eq!(token.issuer, issuer);
+        assert_eq!(token.subject, subject.id());
+        let request = make_request(id, &token, "noop", server);
+        assert_eq!(request.agent_id, subject.id().to_hex());
+        Ok(Self {
+            snapshot,
+            tenant,
+            request,
+        })
+    }
+
+    fn original<'a>(
+        &'a self,
+        owner: &'a ChioKernel,
+    ) -> Result<crate::OriginalEvaluationAuthority<'a>, KernelError> {
+        crate::OriginalEvaluationAuthority::for_test_evaluation(
+            owner,
+            &self.snapshot,
+            &self.request,
+            self.tenant,
+        )
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guard_pipeline_budget_denies_hung_guard_and_frees_worker(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -304,18 +360,14 @@ async fn guard_pipeline_budget_denies_hung_guard_and_frees_worker(
         label: "sleeping".to_string(),
     }));
     kernel.register_tool_server(Box::new(EchoServer::new("srv-hpd", vec!["noop"])));
-    let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-hpd", "noop")]),
-        300,
-    );
-    let request = make_request("req-hpd-guard", &cap, "noop", "srv-hpd");
     let kernel = Arc::new(kernel);
+    let fixture = DeadlineRequest::issue(&kernel, "req-hpd-guard", "srv-hpd")?;
+    let original = fixture.original(&kernel)?;
 
     let start = std::time::Instant::now();
-    let response = kernel.evaluate_tool_call(&request).await?;
+    let response = kernel
+        .evaluate_tool_call(original, &fixture.request)
+        .await?;
     let elapsed = start.elapsed();
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -345,18 +397,14 @@ async fn per_guard_budget_bounds_single_guard_not_pipeline(
         label: "slow".to_string(),
     }));
     kernel.register_tool_server(Box::new(EchoServer::new("srv-pg", vec!["noop"])));
-    let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-pg", "noop")]),
-        300,
-    );
-    let request = make_request("req-pg", &cap, "noop", "srv-pg");
     let kernel = Arc::new(kernel);
+    let fixture = DeadlineRequest::issue(&kernel, "req-pg", "srv-pg")?;
+    let original = fixture.original(&kernel)?;
 
     let start = std::time::Instant::now();
-    let response = kernel.evaluate_tool_call(&request).await?;
+    let response = kernel
+        .evaluate_tool_call(original, &fixture.request)
+        .await?;
     assert_eq!(response.verdict, Verdict::Deny);
     assert!(start.elapsed() < Duration::from_secs(1));
     // The fast guard ran before the slow guard tripped its override.
@@ -383,18 +431,14 @@ async fn pipeline_budget_bounds_the_per_guard_loop() -> Result<(), Box<dyn std::
         label: "slow".to_string(),
     }));
     kernel.register_tool_server(Box::new(EchoServer::new("srv-pipeline", vec!["noop"])));
-    let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-pipeline", "noop")]),
-        300,
-    );
-    let request = make_request("req-pipeline", &cap, "noop", "srv-pipeline");
     let kernel = Arc::new(kernel);
+    let fixture = DeadlineRequest::issue(&kernel, "req-pipeline", "srv-pipeline")?;
+    let original = fixture.original(&kernel)?;
 
     let start = std::time::Instant::now();
-    let response = kernel.evaluate_tool_call(&request).await?;
+    let response = kernel
+        .evaluate_tool_call(original, &fixture.request)
+        .await?;
     let elapsed = start.elapsed();
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -417,18 +461,14 @@ async fn dispatch_budget_expiry_runs_full_unwind_and_emits_cancelled_receipt(
         tools: vec!["noop".to_string()],
         invocations: Arc::clone(&invocations),
     }));
-    let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-hang", "noop")]),
-        300,
-    );
-    let request = make_request("req-dispatch-deadline", &cap, "noop", "srv-hang");
     let kernel = Arc::new(kernel);
+    let fixture = DeadlineRequest::issue(&kernel, "req-dispatch-deadline", "srv-hang")?;
+    let original = fixture.original(&kernel)?;
 
     let start = std::time::Instant::now();
-    let response = kernel.evaluate_tool_call(&request).await?;
+    let response = kernel
+        .evaluate_tool_call(original, &fixture.request)
+        .await?;
     assert!(
         start.elapsed() < Duration::from_secs(1),
         "deadline must fire near 200ms"
@@ -458,17 +498,13 @@ async fn wedged_writer_watchdog_denies_before_side_effect() -> Result<(), Box<dy
         Arc::clone(&invocations),
     )));
     kernel.refresh_receipt_writer_liveness_for_test();
-    let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-wedged", "noop")]),
-        300,
-    );
-    let request = make_request("req-wedged", &cap, "noop", "srv-wedged");
     let kernel = Arc::new(kernel);
+    let fixture = DeadlineRequest::issue(&kernel, "req-wedged", "srv-wedged")?;
+    let original = fixture.original(&kernel)?;
 
-    let response = kernel.evaluate_tool_call(&request).await?;
+    let response = kernel
+        .evaluate_tool_call(original, &fixture.request)
+        .await?;
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -495,17 +531,13 @@ async fn wedged_writer_denies_before_dispatch_without_a_running_watchdog(
         vec!["noop"],
         Arc::clone(&invocations),
     )));
-    let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-no-watchdog", "noop")]),
-        300,
-    );
-    let request = make_request("req-no-watchdog", &cap, "noop", "srv-no-watchdog");
     let kernel = Arc::new(kernel);
+    let fixture = DeadlineRequest::issue(&kernel, "req-no-watchdog", "srv-no-watchdog")?;
+    let original = fixture.original(&kernel)?;
 
-    let response = kernel.evaluate_tool_call(&request).await?;
+    let response = kernel
+        .evaluate_tool_call(original, &fixture.request)
+        .await?;
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -584,21 +616,17 @@ async fn wedged_writer_denies_before_evaluation_capability_snapshot(
         vec!["noop"],
         Arc::clone(&invocations),
     )));
-    let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-snapshot", "noop")]),
-        300,
-    );
+    let kernel = Arc::new(kernel);
+    let fixture = DeadlineRequest::issue(&kernel, "req-snapshot", "srv-snapshot")?;
+    let original = fixture.original(&kernel)?;
     // Publish the wedged verdict only now, so the snapshot that capability
     // issuance above records is not what this test measures.
     kernel.refresh_receipt_writer_liveness_for_test();
     let snapshots_before_dispatch = snapshot_writes.load(Ordering::SeqCst);
-    let request = make_request("req-snapshot", &cap, "noop", "srv-snapshot");
-    let kernel = Arc::new(kernel);
 
-    let response = kernel.evaluate_tool_call(&request).await?;
+    let response = kernel
+        .evaluate_tool_call(original, &fixture.request)
+        .await?;
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -695,20 +723,16 @@ async fn healthy_writer_records_capability_snapshot_through_the_bounded_path(
         unbounded_calls: Arc::clone(&unbounded_calls),
     }))?;
     kernel.register_tool_server(Box::new(EchoServer::new("srv-snap-budget", vec!["noop"])));
-    let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-snap-budget", "noop")]),
-        300,
-    );
+    let kernel = Arc::new(kernel);
+    let fixture = DeadlineRequest::issue(&kernel, "req-snap-budget", "srv-snap-budget")?;
+    let original = fixture.original(&kernel)?;
     // Isolate the dispatch-time snapshot from the issuance-time snapshot above.
     bounded_budget_ms.store(0, Ordering::SeqCst);
     unbounded_calls.store(0, Ordering::SeqCst);
-    let request = make_request("req-snap-budget", &cap, "noop", "srv-snap-budget");
-    let kernel = Arc::new(kernel);
 
-    let response = kernel.evaluate_tool_call(&request).await?;
+    let response = kernel
+        .evaluate_tool_call(original, &fixture.request)
+        .await?;
 
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(
@@ -741,18 +765,14 @@ async fn dispatch_budget_bounds_a_connection_that_blocks_before_awaiting(
         tools: vec!["noop".to_string()],
         invocations: Arc::clone(&invocations),
     }));
-    let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-blocking", "noop")]),
-        300,
-    );
-    let request = make_request("req-blocking-dispatch", &cap, "noop", "srv-blocking");
     let kernel = Arc::new(kernel);
+    let fixture = DeadlineRequest::issue(&kernel, "req-blocking-dispatch", "srv-blocking")?;
+    let original = fixture.original(&kernel)?;
 
     let start = std::time::Instant::now();
-    let response = kernel.evaluate_tool_call(&request).await?;
+    let response = kernel
+        .evaluate_tool_call(original, &fixture.request)
+        .await?;
     let elapsed = start.elapsed();
 
     assert!(
@@ -1048,15 +1068,9 @@ fn timed_out_dispatch_aborts_a_queued_blocking_task_before_it_runs_the_tool(
         vec!["noop"],
         Arc::clone(&invocations),
     )));
-    let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-abort", "noop")]),
-        300,
-    );
-    let request = make_request("req-abort", &cap, "noop", "srv-abort");
     let kernel = Arc::new(kernel);
+    let fixture = DeadlineRequest::issue(&kernel, "req-abort", "srv-abort")?;
+    let original = fixture.original(&kernel)?;
 
     // A multi-thread runtime with a single blocking thread: occupying it forces
     // the dispatch offload to queue behind the blocker rather than start.
@@ -1080,7 +1094,7 @@ fn timed_out_dispatch_aborts_a_queued_blocking_task_before_it_runs_the_tool(
 
         let start = std::time::Instant::now();
         let response = kernel
-            .evaluate_tool_call(&request)
+            .evaluate_tool_call(original, &fixture.request)
             .await
             .unwrap_or_else(|e| panic!("evaluate should return a deny response, not error: {e}"));
         assert!(

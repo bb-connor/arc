@@ -64,8 +64,11 @@ impl SqliteAdmissionOperationStore {
                 .ok_or_else(|| invalid("native nonce preflight head absent"))?
                 .digest()?
         };
-        let (mut current_rows, mut current_bytes) =
-            super::super::history::ordered::latest_totals(&tx, &actual)?;
+        let (mut current_rows, mut current_bytes) = super::super::history::ordered::latest_totals(
+            &tx,
+            &actual,
+            self.original_authorities(),
+        )?;
         // Read all inherited labels in this same write transaction. A current
         // lineage or principal may be more restrictive than the classified label.
         let request = crate::security_state::resolve_native_label_join(
@@ -229,8 +232,9 @@ impl SqliteAdmissionOperationStore {
         let tx = self.begin_read(&mut connection)?;
         verify_active_owner(&tx, &self.serving_owner, Some(fence))?;
         observed_time(&tx, now, &self.serving_owner)?;
-        super::super::verify_coverage(&tx).map_err(map_owner_error)?;
-        let Some(stored) = load_by_operation_id_tx(&tx, operation)? else {
+        super::super::verify_coverage(&tx, self.original_authorities()).map_err(map_owner_error)?;
+        let Some(stored) = load_by_operation_id_tx(&tx, operation, self.original_authorities())?
+        else {
             return Ok(None);
         };
         stored.verify_decision_time(now)?;

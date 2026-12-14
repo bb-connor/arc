@@ -21,16 +21,9 @@ pub(crate) async fn handle_local_reputation(
     };
 
     let read_context = ReceiptReadContext::admin_service();
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
-                    "trust service authority material is configured but could not be loaded: {error}"
-                ),
-            );
-        }
+    let selection = match ReportReceiptTrust::select(receipt_store, &state.config.receipt_trust) {
+        Ok(selection) => selection,
+        Err(error) => return error.into_response(),
     };
     match issuance::inspect_local_reputation_with_store(
         &subject_key,
@@ -39,7 +32,7 @@ pub(crate) async fn handle_local_reputation(
         query.since,
         query.until,
         state.config.issuance_policy.as_ref(),
-        &trusted_kernel_keys,
+        &state.config.receipt_trust,
         &read_context,
     ) {
         Ok(mut inspection) => {
@@ -55,6 +48,9 @@ pub(crate) async fn handle_local_reputation(
                 Err(error) => {
                     return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
                 }
+            }
+            if let Err(error) = selection.current() {
+                return error.into_response();
             }
             Json(inspection).into_response()
         }
@@ -83,16 +79,9 @@ pub(crate) async fn handle_reputation_compare(
     };
 
     let read_context = ReceiptReadContext::admin_service();
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
-                    "trust service authority material is configured but could not be loaded: {error}"
-                ),
-            );
-        }
+    let selection = match ReportReceiptTrust::select(receipt_store, &state.config.receipt_trust) {
+        Ok(selection) => selection,
+        Err(error) => return error.into_response(),
     };
     let local = match issuance::inspect_local_reputation_with_store(
         &subject_key,
@@ -101,7 +90,7 @@ pub(crate) async fn handle_reputation_compare(
         request.since,
         request.until,
         state.config.issuance_policy.as_ref(),
-        &trusted_kernel_keys,
+        &state.config.receipt_trust,
         &read_context,
     ) {
         Ok(local) => local,
@@ -146,6 +135,9 @@ pub(crate) async fn handle_reputation_compare(
         imported_trust,
     ) {
         Ok(comparison) => {
+            if let Err(error) = selection.current() {
+                return error.into_response();
+            }
             Json::<reputation::PortableReputationComparison>(comparison).into_response()
         }
         Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),

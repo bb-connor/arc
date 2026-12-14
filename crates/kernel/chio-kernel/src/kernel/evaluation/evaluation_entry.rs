@@ -1,8 +1,11 @@
 use super::*;
+use crate::kernel::kernel_scopes::RECEIPT_EVALUATION_SCOPE_KEY;
+use crate::kernel::responses::ResponseAuthority;
 
 impl ChioKernel {
     pub(super) async fn evaluate_tool_call_async_with_session_context(
         &self,
+        authority: super::EvaluationAuthority<'_>,
         request: &ToolCallRequest,
         session_filesystem_roots: Option<&[String]>,
         extra_metadata: Option<serde_json::Value>,
@@ -15,6 +18,7 @@ impl ChioKernel {
         // copy through bounded native-history verification on the caller stack.
         scope_async_receipt_context(Box::pin(
             self.evaluate_tool_call_async_with_session_context_scoped(
+                authority,
                 request,
                 session_filesystem_roots,
                 extra_metadata,
@@ -45,9 +49,22 @@ impl ChioKernel {
     /// the budget.
     pub(crate) fn validate_non_tool_capability(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         capability: &CapabilityToken,
         agent_id: &str,
-    ) -> Result<(), KernelError> {
+    ) -> Result<chio_kernel_core::VerifiedCapability, KernelError> {
+        let verified = self.verify_non_tool_lineage(snapshot, capability)?;
+        check_verified_identity(&verified, capability, agent_id)?;
+        Ok(verified)
+    }
+
+    /// Verify signed lineage for retention without authenticating a caller.
+    /// Operations on behalf of an agent must additionally bind that agent.
+    pub(in crate::kernel) fn verify_non_tool_lineage(
+        &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+        capability: &CapabilityToken,
+    ) -> Result<chio_kernel_core::VerifiedCapability, KernelError> {
         // Emergency kill switch: resource/prompt operations that go
         // through this helper must also deny-fast so the kill switch applies
         // to every capability-backed surface, not just tool calls.
@@ -71,12 +88,12 @@ impl ChioKernel {
         }
         let now_unix_ms = self.read_authority_time()?.get();
         let now = now_unix_ms / 1000;
-        self.verify_capability_full_pre_admit(capability, None, now)
+        let verified = self
+            .verify_capability_full_pre_admit(snapshot, capability, None, now)
             .map_err(KernelError::GuardDenied)?;
         self.check_revocation(capability)?;
         self.validate_delegation_admission(capability)?;
-        check_subject_binding(capability, agent_id)?;
-        Ok(())
+        Ok(verified)
     }
 
     /// Evaluate a tool call request.
@@ -97,9 +114,12 @@ impl ChioKernel {
     /// receipt.
     pub async fn evaluate_tool_call(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             None,
@@ -112,11 +132,14 @@ impl ChioKernel {
 
     pub async fn evaluate_tool_call_with_metadata(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         validate_caller_receipt_metadata(extra_metadata.as_ref())?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             extra_metadata,
@@ -130,10 +153,13 @@ impl ChioKernel {
     /// Evaluate a tool call with identity and isolation state from a trusted host.
     pub async fn evaluate_tool_call_with_security_context(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             None,
@@ -147,12 +173,15 @@ impl ChioKernel {
     /// Evaluate a trusted-host tool call with caller-supplied receipt metadata.
     pub async fn evaluate_tool_call_with_metadata_and_security_context(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         extra_metadata: Option<serde_json::Value>,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         validate_caller_receipt_metadata(extra_metadata.as_ref())?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             extra_metadata,
@@ -163,31 +192,63 @@ impl ChioKernel {
         .await
     }
 
+    /// Refuse a plan before capability verification, under the exact original selection.
     pub fn sign_planned_deny_response(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         code: ClientDenialCode,
         reason: &str,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         validate_caller_receipt_metadata(extra_metadata.as_ref())?;
-        self.build_deny_response_with_metadata(
+        self.sign_planned_refusal(
+            authority,
             request,
             &Denial::new(code, reason),
-            self.read_authority_time()?.as_secs(),
-            None,
-            RefusalReceiptMetadata::new(extra_metadata, IdentityDisposition::Reusable),
+            extra_metadata,
         )
+    }
+
+    fn sign_planned_refusal(
+        &self,
+        authority: super::EvaluationAuthority<'_>,
+        request: &ToolCallRequest,
+        denial: &Denial,
+        metadata: Option<serde_json::Value>,
+    ) -> Result<ToolCallResponse, KernelError> {
+        let tenant = authority.checked_session_tenant(self, None)?;
+        // A planner has no session, negotiated peer or guard results. Do not
+        // borrow a surrounding evaluation's receipt context, even for the same ID.
+        RECEIPT_EVALUATION_SCOPE_KEY.sync_scope(uuid::Uuid::now_v7().to_string(), || {
+            let _request_tenant =
+                self.scope_receipt_tenant_id_for_request(&request.request_id, tenant.clone());
+            let _tenant = scope_receipt_tenant_id(tenant);
+            let _peer = scope_receipt_federation_admission(None);
+            let _pre = scope_pre_invocation_guard_output(PreInvocationGuardOutput::default());
+            let _post = scope_post_invocation_guard_evidence(Vec::new());
+            self.build_deny_response_with_metadata(
+                ResponseAuthority::unverified(authority.snapshot.as_ref()),
+                request,
+                denial,
+                self.read_authority_time()?.as_secs(),
+                None,
+                RefusalReceiptMetadata::new(metadata, IdentityDisposition::Reusable),
+            )
+        })
     }
 
     /// Evaluate a bridge request only after exact live-registry sidecar validation.
     pub async fn evaluate_tool_call_with_manifest_security(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security: &chio_manifest::BridgeSecurityMetadata,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         self.require_manifest_flow_runtime(registry)?;
         let metadata = registry_validated_manifest_security_metadata(
             request,
@@ -196,6 +257,7 @@ impl ChioKernel {
             extra_metadata,
         )?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             Some(metadata),
@@ -210,12 +272,14 @@ impl ChioKernel {
     /// authoritative identity and isolation state from a trusted runtime.
     pub async fn evaluate_tool_call_with_manifest_security_and_security_context(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security: &chio_manifest::BridgeSecurityMetadata,
         extra_metadata: Option<serde_json::Value>,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         self.require_manifest_flow_runtime(registry)?;
         let metadata = registry_validated_manifest_security_metadata(
             request,
@@ -224,6 +288,7 @@ impl ChioKernel {
             extra_metadata,
         )?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             Some(metadata),
@@ -237,25 +302,25 @@ impl ChioKernel {
     /// Sign a planned bridge denial after exact live-registry sidecar validation.
     pub fn sign_planned_deny_response_with_manifest_security(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
-        code: ClientDenialCode,
-        reason: &str,
+        (code, reason): (ClientDenialCode, &str),
         registry: &chio_manifest::VerifiedManifestRegistry,
         security: &chio_manifest::BridgeSecurityMetadata,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         let metadata = registry_validated_manifest_security_metadata(
             request,
             registry,
             security,
             extra_metadata,
         )?;
-        self.build_deny_response_with_metadata(
+        self.sign_planned_refusal(
+            authority,
             request,
             &Denial::new(code, reason),
-            self.read_authority_time()?.as_secs(),
-            None,
-            RefusalReceiptMetadata::new(Some(metadata), IdentityDisposition::Reusable),
+            Some(metadata),
         )
     }
 
@@ -367,8 +432,11 @@ impl ChioKernel {
             };
         }
 
+        // Keep one authority selection across the plan, even if a guard
+        // triggers a reload. Time and revocation remain per-step checks.
+        let snapshot = self.authority_snapshot();
         for (index, step) in req.steps.iter().enumerate() {
-            let verdict = self.evaluate_plan_step(req, step, index);
+            let verdict = self.evaluate_plan_step(&snapshot, req, step, index);
             step_verdicts.push(verdict);
         }
 
@@ -389,6 +457,7 @@ impl ChioKernel {
 
     fn evaluate_plan_step(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         req: &chio_core_types::PlanEvaluationRequest,
         step: &chio_core_types::PlannedToolCall,
         index: usize,
@@ -423,14 +492,17 @@ impl ChioKernel {
         // Capability-wide checks repeat per-step so a failure here is
         // still reflected in every step's verdict, keeping the per-step
         // output self-contained.
-        if let Err(reason) = self.verify_capability_full_pre_admit(cap, None, now) {
-            return StepVerdict {
-                step_index: index,
-                verdict: StepVerdictKind::Denied,
-                reason: Some(format!("capability verification failed: {reason}")),
-                guard: None,
-            };
-        }
+        let verified = match self.verify_capability_full_pre_admit(snapshot, cap, None, now) {
+            Ok(verified) => verified,
+            Err(reason) => {
+                return StepVerdict {
+                    step_index: index,
+                    verdict: StepVerdictKind::Denied,
+                    reason: Some(format!("capability verification failed: {reason}")),
+                    guard: None,
+                };
+            }
+        };
         if let Err(error) = check_time_bounds(cap, now) {
             return StepVerdict {
                 step_index: index,
@@ -447,7 +519,7 @@ impl ChioKernel {
                 guard: None,
             };
         }
-        if let Err(error) = check_subject_binding(cap, &req.agent_id) {
+        if let Err(error) = check_verified_identity(&verified, cap, &req.agent_id) {
             return StepVerdict {
                 step_index: index,
                 verdict: StepVerdictKind::Denied,
@@ -480,6 +552,8 @@ impl ChioKernel {
             declassification_grant: None,
         };
 
+        // The matcher borrows the exact token passed to pre-admission.
+        // Guards use the scope retained by that same verification.
         let matching_grants = match resolve_required_matching_grants(
             cap,
             &synthesised.tool_name,
@@ -516,7 +590,7 @@ impl ChioKernel {
         // sees a per-step reason string.
         if let Err(error) = self.run_guards(
             &synthesised,
-            &cap.scope,
+            verified.scope(),
             None,
             Some(matched_grant_index),
             None,
@@ -542,4 +616,20 @@ impl ChioKernel {
             guard: None,
         }
     }
+}
+
+fn check_verified_identity(
+    verified: &chio_kernel_core::VerifiedCapability,
+    capability: &CapabilityToken,
+    agent_id: &str,
+) -> Result<(), KernelError> {
+    if verified.id() != capability.id
+        || verified.issuer() != capability.issuer
+        || verified.subject() != capability.subject
+    {
+        return Err(KernelError::GuardDenied(
+            "verified capability identity differs from the presented token".into(),
+        ));
+    }
+    check_subject_binding(capability, agent_id)
 }

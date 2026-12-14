@@ -43,6 +43,7 @@ pub(crate) fn dispatch_receipt(
             &expected_target_sha256,
         ),
         ReceiptCommands::List {
+            receipt_keys,
             capability,
             tool_server,
             tool_name,
@@ -57,6 +58,7 @@ pub(crate) fn dispatch_receipt(
             tenant,
             admin_all,
         } => cmd_receipt_list(
+            receipt_keys.select(control_url.as_deref())?,
             ReceiptListArgs {
                 capability: capability.as_deref(),
                 tool_server: tool_server.as_deref(),
@@ -79,13 +81,20 @@ pub(crate) fn dispatch_receipt(
                 control_token: control_token.as_deref(),
             },
         ),
-        ReceiptCommands::Health => cmd_receipt_health(QueryBackend {
-            json_output,
-            receipt_db_path: receipt_db.as_deref(),
-            control_url: control_url.as_deref(),
-            control_token: control_token.as_deref(),
-        }),
-        ReceiptCommands::Audit { repair } => cmd_receipt_audit(
+        ReceiptCommands::Health { receipt_keys } => cmd_receipt_health(
+            receipt_keys.select(control_url.as_deref())?,
+            QueryBackend {
+                json_output,
+                receipt_db_path: receipt_db.as_deref(),
+                control_url: control_url.as_deref(),
+                control_token: control_token.as_deref(),
+            },
+        ),
+        ReceiptCommands::Audit {
+            receipt_keys,
+            repair,
+        } => cmd_receipt_audit(
+            receipt_keys.select(control_url.as_deref())?,
             repair,
             QueryBackend {
                 json_output,
@@ -95,7 +104,11 @@ pub(crate) fn dispatch_receipt(
             },
         ),
         ReceiptCommands::Retention { command } => match command {
-            ReceiptRetentionCommands::Repair { archive } => cmd_receipt_retention_repair(
+            ReceiptRetentionCommands::Repair {
+                receipt_keys,
+                archive,
+            } => cmd_receipt_retention_repair(
+                receipt_keys.select(control_url.as_deref())?,
                 &archive,
                 QueryBackend {
                     json_output,
@@ -105,7 +118,11 @@ pub(crate) fn dispatch_receipt(
                 },
             ),
         },
-        ReceiptCommands::Flush { timeout_ms } => cmd_receipt_flush(
+        ReceiptCommands::Flush {
+            receipt_keys,
+            timeout_ms,
+        } => cmd_receipt_flush(
+            receipt_keys.select(control_url.as_deref())?,
             timeout_ms,
             QueryBackend {
                 json_output,
@@ -115,7 +132,11 @@ pub(crate) fn dispatch_receipt(
             },
         ),
         ReceiptCommands::Checkpoint { command } => match command {
-            ReceiptCheckpointCommands::Status { max_batch } => cmd_receipt_checkpoint_status(
+            ReceiptCheckpointCommands::Status {
+                receipt_keys,
+                max_batch,
+            } => cmd_receipt_checkpoint_status(
+                receipt_keys.select(control_url.as_deref())?,
                 max_batch,
                 QueryBackend {
                     json_output,
@@ -125,9 +146,11 @@ pub(crate) fn dispatch_receipt(
                 },
             ),
             ReceiptCheckpointCommands::Create {
+                receipt_keys,
                 kernel_seed_file,
                 max_batch,
             } => cmd_receipt_checkpoint_create(
+                receipt_keys.select(control_url.as_deref())?,
                 &kernel_seed_file,
                 max_batch,
                 QueryBackend {
@@ -139,6 +162,7 @@ pub(crate) fn dispatch_receipt(
             ),
         },
         ReceiptCommands::Explain {
+            receipt_keys,
             receipt_id,
             input_file,
             depth,
@@ -148,6 +172,7 @@ pub(crate) fn dispatch_receipt(
             admin_all,
             trusted_kernel_pubkey,
         } => cmd_receipt_explain(
+            receipt_keys.select_for_explanation(control_url.as_deref(), input_file.as_deref())?,
             ReceiptExplainArgs {
                 receipt_id: &receipt_id,
                 input_file: input_file.as_deref(),

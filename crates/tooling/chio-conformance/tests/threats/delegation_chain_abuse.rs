@@ -4,8 +4,8 @@
 // Surfaces: trust_control, native_chio, hosted_mcp.
 //
 // Coverage strategy: import the production
-// `chio_kernel_core::capability_verify::verify_capability_with_floor`
-// and `verify_capability_with_trusted_and_floor` functions directly.
+// `chio_kernel_core::capability_verify::verify_capability_with_budgets`
+// and `verify_capability_with_trusted` functions directly.
 // Drive them with attacker inputs that EXERCISE THE DELEGATION CHAIN
 // (non-empty `delegation_chain` plus a real `InMemoryBudgetRegistry`
 // so the sibling-sum / unknown-parent deny branches fire) as well as
@@ -13,21 +13,20 @@
 //
 // Production call sites:
 //   `crates/kernel/chio-kernel-core/src/capability_verify.rs`
-//     (`verify_capability_with_floor`).
+//     (`verify_capability_with_budgets`).
 //   `crates/kernel/chio-kernel-core/src/capability_verify.rs`
-//     (`verify_capability_with_trusted_and_floor`).
+//     (`verify_capability_with_trusted`).
 //   `crates/kernel/chio-kernel-core/src/budget_split.rs`
 //     (`InMemoryBudgetRegistry::verify_child_admission`).
 
 use chio_core::capability::{
     attenuation::{DelegationLink, DelegationLinkBody},
-    crypto_floor::CapabilityCryptoFloor,
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
 use chio_core::crypto::Keypair;
 use chio_kernel_core::capability_verify::{
-    verify_capability_with_floor, verify_capability_with_trusted_and_floor, CapabilityError,
+    verify_capability_with_budgets, verify_capability_with_trusted, CapabilityError,
 };
 use chio_kernel_core::clock::FixedClock;
 use chio_kernel_core::{
@@ -124,15 +123,14 @@ fn threat_delegation_chain_abuse_unknown_parent_in_registry_rejected() {
     let clock = FixedClock::new(150);
     let mut budgets = InMemoryBudgetRegistry::new();
 
-    let err = match verify_capability_with_floor(
+    let err = match verify_capability_with_budgets(
         &token,
         &[authority.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &mut budgets,
     ) {
         Ok(_) => panic!(
-            "verify_capability_with_floor MUST fail closed when a \
+            "verify_capability_with_budgets MUST fail closed when a \
              delegated token's parent is not in the budget registry; got Ok"
         ),
         Err(err) => err,
@@ -165,13 +163,9 @@ fn threat_delegation_chain_abuse_registered_parent_round_trips() {
         panic!("registered-parent fixture must register: {err:?}");
     }
 
-    if let Err(err) = verify_capability_with_floor(
-        &token,
-        &[authority.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    ) {
+    if let Err(err) =
+        verify_capability_with_budgets(&token, &[authority.public_key()], &clock, &mut budgets)
+    {
         panic!("delegated token with a registered parent must verify: {err:?}");
     }
 
@@ -187,7 +181,7 @@ fn threat_delegation_chain_abuse_untrusted_issuer_rejected() {
     //
     // Attacker scenario: a delegated capability is signed by an
     // attacker key that is not in the verifier's trust root set.
-    // Production verify_capability_with_trusted_and_floor MUST deny
+    // Production verify_capability_with_trusted MUST deny
     // before even reaching the chain-binding / budget step.
     let authority = Keypair::generate();
     let attacker = Keypair::generate();
@@ -205,14 +199,13 @@ fn threat_delegation_chain_abuse_untrusted_issuer_rejected() {
     assert!(!token.delegation_chain.is_empty());
     let clock = FixedClock::new(150);
 
-    let err = match verify_capability_with_trusted_and_floor(
+    let err = match verify_capability_with_trusted(
         &token,
         std::iter::once(authority.public_key()),
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
     ) {
         Ok(_) => panic!(
-            "verify_capability_with_trusted_and_floor MUST reject when the \
+            "verify_capability_with_trusted MUST reject when the \
              token's issuer is not in the trusted set; got Ok"
         ),
         Err(err) => err,
@@ -248,14 +241,13 @@ fn threat_delegation_chain_abuse_tampered_signature_rejected() {
     assert!(!token.delegation_chain.is_empty());
 
     let clock = FixedClock::new(150);
-    let err = match verify_capability_with_trusted_and_floor(
+    let err = match verify_capability_with_trusted(
         &token,
         std::iter::once(authority.public_key()),
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
     ) {
         Ok(_) => panic!(
-            "verify_capability_with_trusted_and_floor MUST reject a \
+            "verify_capability_with_trusted MUST reject a \
              tampered signed body; got Ok"
         ),
         Err(err) => err,
@@ -286,14 +278,13 @@ fn threat_delegation_chain_abuse_expired_capability_rejected() {
     );
 
     let clock = FixedClock::new(300);
-    let err = match verify_capability_with_trusted_and_floor(
+    let err = match verify_capability_with_trusted(
         &token,
         std::iter::once(authority.public_key()),
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
     ) {
         Ok(_) => panic!(
-            "verify_capability_with_trusted_and_floor MUST reject a \
+            "verify_capability_with_trusted MUST reject a \
              capability past its expires_at; got Ok"
         ),
         Err(err) => err,
@@ -320,12 +311,9 @@ fn threat_delegation_chain_abuse_legitimate_root_capability_round_trips() {
     let token = signed_root_cap(&authority, &subject, "cap-legit", 100, 200);
 
     let clock = FixedClock::new(150);
-    if let Err(err) = verify_capability_with_trusted_and_floor(
-        &token,
-        std::iter::once(authority.public_key()),
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-    ) {
+    if let Err(err) =
+        verify_capability_with_trusted(&token, std::iter::once(authority.public_key()), &clock)
+    {
         panic!(
             "legitimate root capability MUST verify (otherwise the deny \
              guard is over-rejecting); got {err:?}"

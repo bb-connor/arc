@@ -1,66 +1,105 @@
 //! Signing-wrapper calls shared by every key-log artifact.
+//!
+//! Every role-bound artifact is signed through a [`RoleSigner`] whose role
+//! must be the one the caller names, and verified only after
+//! [`ensure_schema_role`] has accepted that role for the schema id. The two
+//! any-role ids (key authorizations and the router fence) are verified with
+//! [`ensure_own_custody_statement`] instead, at their call sites.
 
-use chio_core_types::crypto::{sign_wrapped, verify_wrapped, verify_wrapped_bytes};
-use chio_core_types::{CanonicalBytes, PublicKey, Signature, SigningBackend, SigningOutcome};
+use chio_core_types::crypto::{
+    ensure_own_custody_statement, ensure_schema_role, verify_wrapped, verify_wrapped_bytes,
+};
+use chio_core_types::{
+    sign_wrapped, sign_wrapped_bytes, AuthorityRole, CanonicalBytes, KeyId, PublicKey, RoleSigner,
+    Signature, Signer, SigningOutcome,
+};
 use serde::Serialize;
 
 use crate::{KeyringError, Result};
 
-/// Signs the wrapper over the canonical `value` under `schema_id` and refuses
-/// an outcome whose signature algorithm differs from its public key.
-pub(crate) fn sign_wrapped_value<T: Serialize>(
-    backend: &dyn SigningBackend,
+/// Refuses a [`RoleSigner`] bound to any role but `role`.
+pub(crate) fn require_role(signer: &RoleSigner, role: AuthorityRole) -> Result<()> {
+    if signer.role() == role {
+        Ok(())
+    } else {
+        Err(KeyringError::RoleRefused)
+    }
+}
+
+/// Signs the wrapper over the canonical `value` under `schema_id` with a
+/// signer bound to `role`. The core helper verifies the outcome under the
+/// key it reports before returning it.
+pub(crate) fn sign_role_value<T: Serialize>(
+    signer: &RoleSigner,
+    role: AuthorityRole,
     schema_id: &str,
     value: &T,
 ) -> Result<SigningOutcome> {
-    let (outcome, _) = sign_wrapped(backend, schema_id, value)?;
-    if outcome.signature.algorithm() != outcome.public_key.algorithm() {
-        return Err(KeyringError::AlgorithmMismatch);
-    }
+    require_role(signer, role)?;
+    let (outcome, _) = sign_wrapped(signer, schema_id, value)?;
     Ok(outcome)
 }
 
-/// Verifies the wrapper signature against `key`. An algorithm mismatch is
-/// `AlgorithmMismatch`; a rejected signature is `InvalidSignature`.
-pub(crate) fn verify_wrapped_value<T: Serialize>(
+/// [`sign_role_value`] over canonical bytes the caller already holds.
+pub(crate) fn sign_role_canonical(
+    signer: &RoleSigner,
+    role: AuthorityRole,
+    schema_id: &str,
+    canonical: &CanonicalBytes,
+) -> Result<SigningOutcome> {
+    require_role(signer, role)?;
+    Ok(sign_wrapped_bytes(signer, schema_id, canonical)?)
+}
+
+/// Signs an any-role statement about the signer's own custody. The caller
+/// checks the statement names the key that signed it.
+pub(crate) fn sign_own_custody_value<T: Serialize>(
+    signer: &dyn Signer,
+    schema_id: &str,
+    value: &T,
+) -> Result<SigningOutcome> {
+    let (outcome, _) = sign_wrapped(signer, schema_id, value)?;
+    Ok(outcome)
+}
+
+/// Verifies a role-bound wrapper signature against the key the policy pins
+/// for `role`. The role is checked against the schema-to-role table first.
+pub(crate) fn verify_role_value<T: Serialize>(
+    role: AuthorityRole,
     key: &PublicKey,
     schema_id: &str,
     value: &T,
     signature: &Signature,
 ) -> Result<()> {
-    map_verification(verify_wrapped(key, schema_id, value, signature))
+    ensure_schema_role(schema_id, role)?;
+    verify_wrapped(key, schema_id, value, signature)?;
+    Ok(())
 }
 
-fn map_verification(result: chio_core_types::Result<()>) -> Result<()> {
-    match result {
-        Ok(()) => Ok(()),
-        Err(chio_core_types::Error::SignatureAlgorithmMismatch { .. }) => {
-            Err(KeyringError::AlgorithmMismatch)
-        }
-        Err(chio_core_types::Error::SignatureRejected) => Err(KeyringError::InvalidSignature),
-        Err(error) => Err(error.into()),
-    }
+/// Verifies an any-role own-custody statement: the statement must name
+/// `key` as its signer (`statement_key`), and the signature must verify
+/// under `key`.
+pub(crate) fn verify_own_custody_value<T: Serialize>(
+    key: &PublicKey,
+    statement_key: &KeyId,
+    schema_id: &str,
+    value: &T,
+    signature: &Signature,
+) -> Result<()> {
+    ensure_own_custody_statement(schema_id, statement_key, key)?;
+    verify_wrapped(key, schema_id, value, signature)?;
+    Ok(())
 }
 
-/// [`verify_wrapped_value`] over canonical bytes the caller already holds.
-pub(crate) fn verify_wrapped_canonical(
+/// [`verify_role_value`] over canonical bytes the caller already holds.
+pub(crate) fn verify_role_canonical(
+    role: AuthorityRole,
     key: &PublicKey,
     schema_id: &str,
     canonical: &CanonicalBytes,
     signature: &Signature,
 ) -> Result<()> {
-    map_verification(verify_wrapped_bytes(key, schema_id, canonical, signature))
-}
-
-/// Signs the wrapper over canonical bytes the caller already holds.
-pub(crate) fn sign_wrapped_canonical(
-    backend: &dyn SigningBackend,
-    schema_id: &str,
-    canonical: &CanonicalBytes,
-) -> Result<SigningOutcome> {
-    let outcome = backend.sign_wrapped(schema_id, canonical)?;
-    if outcome.signature.algorithm() != outcome.public_key.algorithm() {
-        return Err(KeyringError::AlgorithmMismatch);
-    }
-    Ok(outcome)
+    ensure_schema_role(schema_id, role)?;
+    verify_wrapped_bytes(key, schema_id, canonical, signature)?;
+    Ok(())
 }

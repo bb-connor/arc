@@ -1,332 +1,194 @@
-//! Cosign bundle helper for model cards.
+//! A single signed model card, verified against independently supplied publisher keys.
 //!
-//! Wraps [`chio_attest_verify::SigstoreVerifier::verify_bundle`] so that
-//! callers presenting a `(card_bytes, bundle_json)` pair can verify the
-//! bundle without reaching into `sigstore-rs` directly. The model-card
-//! binding does not introduce a new trust root or a new signature path;
-//! the existing cosign bundle verifier (and the PQ-hybrid surface) is
-//! consumed verbatim.
-//!
-//! # Trust contract
-//!
-//! - `card_bytes` MUST be the RFC 8785 canonical-JSON encoding of the
-//!   [`crate::card::ModelCard`]. The cosign bundle's signature is taken
-//!   over those bytes, so re-encoding through any non-canonical serializer
-//!   produces a different digest and the bundle rejects fail-closed.
-//! - `expected` is an [`ExpectedIdentity`] supplied by the caller. The
-//!   helper does not synthesise a default identity; deployments that flip
-//!   `policy.weights_card_required = required_with_pin` provide the SAN
-//!   regex from the provider matrix.
-//! - `now` is the verifier-side current time used to enforce the card's
-//!   `expires_at`. The cosign verifier's certificate-window check is
-//!   independent of this and runs against the cert's `notBefore` /
-//!   `notAfter`.
-//!
-//! # Trust boundary
-//!
-//! Every public method that returns `Ok(_)` MUST mean:
-//!
-//! 1. the cosign bundle verified against the supplied card bytes,
-//! 2. the bundle's certificate identity matched [`ExpectedIdentity`] and
-//!    its OIDC issuer matched [`ExpectedIdentity::certificate_oidc_issuer`],
-//! 3. the card decoded cleanly from the canonical bytes, and
-//! 4. the card's `expires_at` is strictly after `now`.
-//!
-//! Any failing precondition surfaces as a [`crate::error::WeightsError`].
+//! The host must configure its publisher keys before opening any card file.
+//! The issuer text in the body is a publisher statement. It cannot select a key.
 
-use chio_attest_verify::{AttestVerifier, ExpectedIdentity, VerifiedAttestation};
+use chio_core_types::canonical::UntrustedJsonText;
+use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
+use chio_core_types::{registered_wrapper_schema_role, AuthorityRole, KeyId, KeySet, PublicKey};
+use chio_security_types::clock::{Clock, ClockError, SystemClock};
 use chrono::{DateTime, Utc};
 
-use crate::card::ModelCard;
+use crate::card::{weights_hash_of, ModelCard};
 use crate::error::WeightsError;
 
-/// Successful verification result. Pairs the parsed [`ModelCard`] with the
-/// upstream [`VerifiedAttestation`] so receipt consumers can correlate the
-/// Rekor log index, the Fulcio identity, and the model card's logical
-/// fields without re-parsing the bundle.
-#[derive(Debug, Clone)]
-pub struct VerifiedModelCard {
-    /// Parsed model card decoded from the canonical-JSON byte slice the
-    /// cosign bundle was signed over.
-    pub card: ModelCard,
-    /// Upstream attestation metadata (cert identity, OIDC issuer, Rekor
-    /// log index, signing time).
-    pub attestation: VerifiedAttestation,
+/// Wrapper registration belongs to the coordinated body freeze.
+pub const MODEL_CARD_SCHEMA: &str = "chio.weights.model-card.v1";
+const MAX_ENVELOPE_BYTES: usize = 1024 * 1024;
+
+impl SignedExportPayload for ModelCard {
+    const SCHEMA_ID: &'static str = MODEL_CARD_SCHEMA;
 }
 
-/// Verify a cosign-signed model card. Delegates the cryptographic verify
-/// path to [`AttestVerifier::verify_bundle`]; this helper does not fork
-/// it.
+/// Publisher key material supplied by operator configuration.
 ///
-/// On success, returns the parsed [`ModelCard`] alongside the upstream
-/// [`VerifiedAttestation`]. Fail-closed: any failing precondition returns
-/// a [`WeightsError`] whose [`WeightsError::urn`] gives the stable
-/// `urn:chio:error:weights:*` code.
+/// Construct this set before reading the envelope. There is no default key,
+/// public insertion method or way to deserialize a trusted set from a card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustedModelCardKeys(KeySet);
+
+impl TrustedModelCardKeys {
+    /// Reject empty and duplicate configurations. Each key determines its own ID.
+    pub fn new(keys: impl IntoIterator<Item = PublicKey>) -> Result<Self, WeightsError> {
+        let keys =
+            KeySet::from_untrusted_keys(keys).map_err(|_| WeightsError::InvalidTrustedSigners)?;
+        if keys.is_empty() {
+            return Err(WeightsError::TrustedSignersUnconfigured);
+        }
+        Ok(Self(keys))
+    }
+
+    /// Recheck a previously verified publisher against the current operator pins.
+    /// Membership alone cannot authenticate an envelope.
+    pub fn require_signer(&self, signer: &KeyId) -> Result<(), WeightsError> {
+        self.publisher(signer).map(|_| ())
+    }
+
+    fn publisher(&self, signer: &KeyId) -> Result<&PublicKey, WeightsError> {
+        self.0.get(signer).ok_or(WeightsError::SignerUntrusted)
+    }
+}
+
+/// A live, authenticated publisher statement at the supplied verification time.
 ///
-/// # Liveness
+/// Only successful envelope verification creates this value. A host that
+/// retains it for a later bind must check liveness again against its clock.
+#[derive(Debug, Clone)]
+pub struct VerifiedModelCard {
+    card: ModelCard,
+    signer: KeyId,
+    body_digest: String,
+}
+
+impl VerifiedModelCard {
+    /// The exact validated statement covered by the publisher signature.
+    #[must_use]
+    pub fn card(&self) -> &ModelCard {
+        &self.card
+    }
+
+    /// ID of the publisher key that verified the envelope.
+    #[must_use]
+    pub fn signer(&self) -> &KeyId {
+        &self.signer
+    }
+
+    /// Lowercase, domain-separated hash of the canonical card body.
+    #[must_use]
+    pub fn body_digest(&self) -> &str {
+        &self.body_digest
+    }
+
+    /// Recheck issuance and exclusive expiry at the supplied authority time.
+    pub fn require_live(&self, now: DateTime<Utc>) -> Result<(), WeightsError> {
+        validate_time(now)?;
+        self.card.require_live(now)
+    }
+
+    /// Compare the actual loaded bytes with the verified weights commitment.
+    pub fn verify_weights(&self, weights: &[u8]) -> Result<(), WeightsError> {
+        let found = weights_hash_of(weights);
+        if self.card.weights_hash != found {
+            return Err(WeightsError::CardMismatch {
+                expected: self.card.weights_hash.clone(),
+                found,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Verify using the native nonregressing clock. An embedding with an
+/// authority clock should pass its own reading to [`verify_signed_model_card_at`].
+pub fn verify_signed_model_card(
+    envelope_bytes: &[u8],
+    trusted: &TrustedModelCardKeys,
+) -> Result<VerifiedModelCard, WeightsError> {
+    verify_signed_model_card_at(envelope_bytes, trusted, clock_time(&SystemClock)?)
+}
+
+fn clock_time(clock: &dyn Clock) -> Result<DateTime<Utc>, WeightsError> {
+    let millis = i64::try_from(clock.unix_millis()?.get()).map_err(|_| ClockError::Overflow)?;
+    DateTime::<Utc>::from_timestamp_millis(millis).ok_or_else(|| ClockError::Overflow.into())
+}
+
+fn validate_time(now: DateTime<Utc>) -> Result<(), WeightsError> {
+    if now.timestamp() < 0 {
+        return Err(ClockError::BeforeEpoch.into());
+    }
+    if now.timestamp_subsec_nanos() >= 1_000_000_000 {
+        return Err(ClockError::InvalidWindow.into());
+    }
+    Ok(())
+}
+
+/// Authenticate a canonical envelope at the host's trusted time.
 ///
-/// The card's `expires_at` field is enforced against `now`. A card whose
-/// cosign signature would otherwise verify but whose `expires_at` has
-/// already passed surfaces as [`WeightsError::Expired`].
-pub fn verify_model_card_bundle<V: AttestVerifier + ?Sized>(
-    verifier: &V,
-    card_bytes: &[u8],
-    bundle_json: &[u8],
-    expected: &ExpectedIdentity,
+/// The registered role must be [`AuthorityRole::OperatorConfig`]. Until the
+/// schema is registered the verification gate remains closed. The signed body
+/// binds neither a certificate identity nor an external attestation file.
+pub fn verify_signed_model_card_at(
+    envelope_bytes: &[u8],
+    trusted: &TrustedModelCardKeys,
     now: DateTime<Utc>,
 ) -> Result<VerifiedModelCard, WeightsError> {
-    let attestation = verifier
-        .verify_bundle(card_bytes, bundle_json, expected)
-        .map_err(|err| WeightsError::BundleRejected(format!("{err}")))?;
-
-    let card = ModelCard::from_canonical_json(card_bytes)?;
-    if card.issuer != attestation.certificate_identity {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card issuer {:?} does not match verified certificate identity {:?}",
-            card.issuer, attestation.certificate_identity
-        )));
+    validate_time(now)?;
+    match registered_wrapper_schema_role(MODEL_CARD_SCHEMA) {
+        Some(AuthorityRole::OperatorConfig) => {}
+        Some(_) => return Err(WeightsError::SignatureRejected),
+        None => return Err(WeightsError::SchemaUnavailable),
     }
+    let envelope: SignedExportEnvelope<ModelCard> =
+        UntrustedJsonText::from_wire(envelope_bytes, MAX_ENVELOPE_BYTES)?.decode_canonical()?;
+    let publisher = trusted.publisher(&envelope.signer)?;
+    let verified = envelope
+        .verify_as(&publisher.id(), &trusted.0)
+        .map_err(|_| WeightsError::SignatureRejected)?;
+    let signer = *verified.signer();
+    let card = verified.into_body();
+    card.validate()?;
     card.require_live(now)?;
-
-    Ok(VerifiedModelCard { card, attestation })
+    let body_digest = card.body_digest()?;
+    Ok(VerifiedModelCard {
+        card,
+        signer,
+        body_digest,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-    use std::time::SystemTime;
+    use chio_security_types::clock::{ClockReading, FixedClock};
 
-    use chio_attest_verify::AttestError;
-    use chrono::TimeZone;
+    struct Unavailable;
 
-    use crate::card::StringSet;
-
-    /// Fake verifier that records the inputs it was called with and emits
-    /// a configurable response. Used in unit tests to lock the helper's
-    /// behaviour without standing up the real Sigstore TUF root.
-    #[derive(Default)]
-    struct FakeVerifier {
-        last_artifact: Mutex<Option<Vec<u8>>>,
-        last_bundle: Mutex<Option<Vec<u8>>>,
-        last_expected: Mutex<Option<ExpectedIdentity>>,
-        outcome: Mutex<Outcome>,
-    }
-
-    enum Outcome {
-        Ok(VerifiedAttestation),
-        Reject(AttestError),
-    }
-
-    impl Default for Outcome {
-        fn default() -> Self {
-            Self::Reject(AttestError::SignatureMismatch)
-        }
-    }
-
-    impl AttestVerifier for FakeVerifier {
-        fn verify_bytes(
-            &self,
-            _artifact: &[u8],
-            _signature: &[u8],
-            _certificate_pem: &[u8],
-            _expected: &ExpectedIdentity,
-        ) -> Result<VerifiedAttestation, AttestError> {
-            Err(AttestError::Malformed(
-                "verify_bytes not used in tests".into(),
-            ))
-        }
-        fn verify_bundle(
-            &self,
-            artifact: &[u8],
-            bundle_json: &[u8],
-            expected: &ExpectedIdentity,
-        ) -> Result<VerifiedAttestation, AttestError> {
-            if let Ok(mut slot) = self.last_artifact.lock() {
-                *slot = Some(artifact.to_vec());
-            }
-            if let Ok(mut slot) = self.last_bundle.lock() {
-                *slot = Some(bundle_json.to_vec());
-            }
-            if let Ok(mut slot) = self.last_expected.lock() {
-                *slot = Some(expected.clone());
-            }
-            let outcome = match self.outcome.lock() {
-                Ok(g) => g,
-                Err(_) => return Err(AttestError::SignatureMismatch),
-            };
-            match &*outcome {
-                Outcome::Ok(att) => Ok(att.clone()),
-                Outcome::Reject(err) => Err(match err {
-                    AttestError::SignatureMismatch => AttestError::SignatureMismatch,
-                    AttestError::IdentityMismatch => AttestError::IdentityMismatch,
-                    AttestError::IssuerMismatch => AttestError::IssuerMismatch,
-                    AttestError::RekorInclusion => AttestError::RekorInclusion,
-                    AttestError::CertificateExpired => AttestError::CertificateExpired,
-                    AttestError::TrustRoot => AttestError::TrustRoot,
-                    AttestError::Malformed(s) => AttestError::Malformed(s.clone()),
-                    AttestError::ReportDataMismatch => AttestError::ReportDataMismatch,
-                    AttestError::QuoteRejected(s) => AttestError::QuoteRejected(s.clone()),
-                    AttestError::Io(_) => AttestError::Malformed("io error stand-in".into()),
-                    _ => AttestError::SignatureMismatch,
-                }),
-            }
-        }
-    }
-
-    fn fixed_now() -> DateTime<Utc> {
-        match Utc.with_ymd_and_hms(2026, 4, 30, 12, 0, 0) {
-            chrono::LocalResult::Single(t) => t,
-            _ => panic!("fixed_now fixture must construct"),
-        }
-    }
-
-    fn card_bytes_with_issuer(issuer: &str) -> Vec<u8> {
-        let now = fixed_now();
-        let card = match ModelCard::new(
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            StringSet::new(["tool:read"]),
-            StringSet::default(),
-            "public-internet",
-            issuer,
-            now,
-            now + chrono::Duration::days(30),
-        ) {
-            Ok(c) => c,
-            Err(e) => panic!("good card must construct: {e}"),
-        };
-        match card.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("canonical-json encode must succeed: {e}"),
-        }
-    }
-
-    fn good_card_bytes() -> Vec<u8> {
-        card_bytes_with_issuer("https://example.com/issuer")
-    }
-
-    fn ok_outcome() -> Outcome {
-        Outcome::Ok(VerifiedAttestation {
-            subject_digest_sha256: [0u8; 32],
-            certificate_identity: "https://example.com/issuer".into(),
-            certificate_oidc_issuer: "https://token.example.com".into(),
-            rekor_log_index: 0,
-            rekor_inclusion_verified: true,
-            signed_at: SystemTime::UNIX_EPOCH,
-        })
-    }
-
-    fn expected_identity() -> ExpectedIdentity {
-        ExpectedIdentity {
-            certificate_identity_regexp: "https://example\\.com/.*".into(),
-            certificate_oidc_issuer: "https://token.example.com".into(),
+    impl Clock for Unavailable {
+        fn read(&self) -> Result<ClockReading, ClockError> {
+            Err(ClockError::Unavailable)
         }
     }
 
     #[test]
-    fn verify_passes_through_to_underlying_verifier() {
-        let verifier = FakeVerifier::default();
-        if let Ok(mut slot) = verifier.outcome.lock() {
-            *slot = ok_outcome();
-        }
-        let bytes = good_card_bytes();
-        let bundle = b"{\"fake-bundle\":true}";
-        let expected = expected_identity();
-
-        let res = match verify_model_card_bundle(&verifier, &bytes, bundle, &expected, fixed_now())
-        {
-            Ok(v) => v,
-            Err(e) => panic!("ok outcome must verify: {e}"),
-        };
-        assert_eq!(
-            res.card.weights_hash,
-            "0000000000000000000000000000000000000000000000000000000000000001"
-        );
-
-        let last_artifact = match verifier.last_artifact.lock() {
-            Ok(g) => match g.clone() {
-                Some(b) => b,
-                None => panic!("artifact slot must be populated"),
-            },
-            Err(_) => panic!("artifact mutex must lock"),
-        };
-        assert_eq!(
-            last_artifact, bytes,
-            "helper must forward exact card bytes to verify_bundle"
-        );
-        let last_bundle = match verifier.last_bundle.lock() {
-            Ok(g) => match g.clone() {
-                Some(b) => b,
-                None => panic!("bundle slot must be populated"),
-            },
-            Err(_) => panic!("bundle mutex must lock"),
-        };
-        assert_eq!(last_bundle, bundle);
+    fn trusted_clock_failures_cannot_produce_a_verification_time() {
+        assert!(matches!(
+            clock_time(&Unavailable),
+            Err(WeightsError::Clock(ClockError::Unavailable))
+        ));
+        assert!(matches!(
+            clock_time(&FixedClock::from_millis(u64::MAX)),
+            Err(WeightsError::Clock(ClockError::Overflow))
+        ));
+        assert!(matches!(
+            clock_time(&FixedClock::from_millis(i64::MAX as u64)),
+            Err(WeightsError::Clock(ClockError::Overflow))
+        ));
     }
 
     #[test]
-    fn verify_rejects_when_underlying_verifier_rejects() {
-        let verifier = FakeVerifier::default();
-        if let Ok(mut slot) = verifier.outcome.lock() {
-            *slot = Outcome::Reject(AttestError::SignatureMismatch);
-        }
-        let bytes = good_card_bytes();
-        let bundle = b"{\"fake-bundle\":true}";
-        let expected = expected_identity();
-
-        let res = verify_model_card_bundle(&verifier, &bytes, bundle, &expected, fixed_now());
-        assert!(matches!(res, Err(WeightsError::BundleRejected(_))));
-    }
-
-    #[test]
-    fn verify_rejects_expired_card_even_if_bundle_verifies() {
-        let verifier = FakeVerifier::default();
-        if let Ok(mut slot) = verifier.outcome.lock() {
-            *slot = ok_outcome();
-        }
-        let bytes = good_card_bytes();
-        let bundle = b"{\"fake-bundle\":true}";
-        let expected = expected_identity();
-
-        // Far past expiry.
-        let later = fixed_now() + chrono::Duration::days(365);
-        let res = verify_model_card_bundle(&verifier, &bytes, bundle, &expected, later);
-        assert!(matches!(res, Err(WeightsError::Expired { .. })));
-    }
-
-    #[test]
-    fn verify_rejects_card_issuer_mismatch() {
-        let verifier = FakeVerifier::default();
-        if let Ok(mut slot) = verifier.outcome.lock() {
-            *slot = ok_outcome();
-        }
-        let bytes = card_bytes_with_issuer("https://example.com/other-issuer");
-        let bundle = b"{\"fake-bundle\":true}";
-        let expected = expected_identity();
-
-        let res = verify_model_card_bundle(&verifier, &bytes, bundle, &expected, fixed_now());
-        assert!(matches!(res, Err(WeightsError::BundleRejected(_))));
-    }
-
-    #[test]
-    fn verify_rejects_malformed_card_bytes() {
-        let verifier = FakeVerifier::default();
-        if let Ok(mut slot) = verifier.outcome.lock() {
-            *slot = ok_outcome();
-        }
-        let bundle = b"{\"fake-bundle\":true}";
-        let expected = expected_identity();
-
-        // Non-JSON byte slice. Bundle verifier fakes success, but the
-        // helper still must reject because the canonical-JSON decoder
-        // rejects malformed input.
-        let res = verify_model_card_bundle(
-            &verifier,
-            b"not json at all",
-            bundle,
-            &expected,
-            fixed_now(),
-        );
-        assert!(matches!(res, Err(WeightsError::Input(_))));
+    fn clock_reading_retains_subsecond_precision() -> Result<(), WeightsError> {
+        let now = clock_time(&FixedClock::from_millis(1_700_000_000_999))?;
+        assert_eq!(now.timestamp_millis(), 1_700_000_000_999);
+        Ok(())
     }
 }

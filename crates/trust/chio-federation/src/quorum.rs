@@ -1,20 +1,18 @@
-use std::collections::HashSet;
+//! Publisher visibility and observation records. These are independent of
+//! the execution certificates in [`crate::quorum_cert`].
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::artifacts::{FederationArtifactKind, FederationArtifactReference};
 use crate::error::FederationContractError;
 use crate::listing::{
-    GenericListingFreshnessState, GenericListingReplicaFreshness, GenericRegistryPublisher,
-    GenericRegistryPublisherRole,
+    GenericListingReplicaFreshness, GenericRegistryPublisher, GenericRegistryPublisherRole,
 };
-use crate::receipt::lineage::SignedExportEnvelope;
 use crate::validation::{
-    ensure_non_empty, ensure_unique_strings, validate_anti_eclipse_policy,
-    validate_federation_artifact_reference, validate_hex_digest,
+    ensure_non_empty, ensure_unique_strings, validate_federation_artifact_reference,
+    validate_hex_digest,
 };
-
-pub const CHIO_FEDERATION_QUORUM_REPORT_SCHEMA: &str = "chio.federation-quorum-report.v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,198 +62,103 @@ impl Default for FederationAntiEclipsePolicy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FederationQuorumReport {
-    pub schema: String,
-    pub report_id: String,
-    pub generated_at: u64,
-    pub namespace: String,
-    pub listing_id: String,
-    pub origin_operator_id: String,
-    pub quorum_threshold: u32,
-    pub max_replica_age_secs: u64,
-    pub publishers: Vec<FederationPublisherObservation>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conflicts: Vec<FederationConflictEvidence>,
-    pub anti_eclipse_policy: FederationAntiEclipsePolicy,
-    pub final_state: FederationQuorumState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+impl FederationAntiEclipsePolicy {
+    /// Check the declared publisher identities, references and hop bounds.
+    /// Callers must authenticate the observations and assess freshness.
+    pub fn validate_observations(
+        &self,
+        origin_operator_id: &str,
+        publishers: &[FederationPublisherObservation],
+    ) -> Result<(), FederationContractError> {
+        self.validate()?;
+        ensure_non_empty(origin_operator_id, "federation_quorum.origin_operator_id")?;
+        if publishers.is_empty() {
+            return Err(FederationContractError::MissingField(
+                "federation_quorum.publishers",
+            ));
+        }
+        let mut publisher_ids = HashSet::new();
+        let mut has_origin = false;
+        let mut has_indexer = false;
+        for publisher in publishers {
+            publisher
+                .publisher
+                .validate()
+                .map_err(FederationContractError::InvalidQuorum)?;
+            validate_federation_artifact_reference(
+                &publisher.report_ref,
+                "federation_quorum.publishers.report_ref",
+            )?;
+            if publisher.report_ref.kind != FederationArtifactKind::ListingReport {
+                return Err(FederationContractError::InvalidQuorum(
+                    "publisher report_ref must reference a listing report".to_string(),
+                ));
+            }
+            if publisher.report_ref.operator_id != publisher.publisher.operator_id {
+                return Err(FederationContractError::InvalidQuorum(
+                    "publisher report_ref operator_id must match publisher.operator_id".to_string(),
+                ));
+            }
+            validate_hex_digest(
+                &publisher.observed_listing_sha256,
+                "federation_quorum.publishers.observed_listing_sha256",
+            )?;
+            publisher
+                .freshness
+                .validate()
+                .map_err(FederationContractError::InvalidQuorum)?;
+            if publisher.upstream_hop_count > self.max_upstream_hops {
+                return Err(FederationContractError::InvalidQuorum(
+                    "publisher upstream_hop_count exceeds anti-eclipse policy".to_string(),
+                ));
+            }
+            if !publisher_ids.insert(publisher.publisher.operator_id.as_str()) {
+                return Err(FederationContractError::DuplicateValue(
+                    publisher.publisher.operator_id.clone(),
+                ));
+            }
+            if publisher.publisher.role == GenericRegistryPublisherRole::Origin
+                && publisher.publisher.operator_id == origin_operator_id
+            {
+                has_origin = true;
+            }
+            if publisher.publisher.role == GenericRegistryPublisherRole::Indexer {
+                has_indexer = true;
+            }
+        }
+
+        if self.require_origin_publisher && !has_origin {
+            return Err(FederationContractError::InvalidQuorum(
+                "anti-eclipse policy requires an origin publisher observation".to_string(),
+            ));
+        }
+        if self.require_indexer_observation && !has_indexer {
+            return Err(FederationContractError::InvalidQuorum(
+                "anti-eclipse policy requires an indexer observation".to_string(),
+            ));
+        }
+        if publisher_ids.len() < self.minimum_distinct_operators as usize {
+            return Err(FederationContractError::InvalidQuorum(
+                "insufficient distinct operators for anti-eclipse policy".to_string(),
+            ));
+        }
+
+        Ok(())
+    }
 }
 
-pub type SignedFederationQuorumReport = SignedExportEnvelope<FederationQuorumReport>;
-
-impl chio_core_types::receipt::lineage::SignedExportPayload for FederationQuorumReport {
-    const SCHEMA_ID: &'static str = CHIO_FEDERATION_QUORUM_REPORT_SCHEMA;
-}
-
-pub fn validate_federation_quorum_report(
-    report: &FederationQuorumReport,
-) -> Result<(), FederationContractError> {
-    if report.schema != CHIO_FEDERATION_QUORUM_REPORT_SCHEMA {
-        return Err(FederationContractError::UnsupportedSchema(
-            report.schema.clone(),
-        ));
-    }
-    ensure_non_empty(&report.report_id, "federation_quorum.report_id")?;
-    ensure_non_empty(&report.namespace, "federation_quorum.namespace")?;
-    ensure_non_empty(&report.listing_id, "federation_quorum.listing_id")?;
-    ensure_non_empty(
-        &report.origin_operator_id,
-        "federation_quorum.origin_operator_id",
-    )?;
-    if report.quorum_threshold == 0 {
-        return Err(FederationContractError::InvalidQuorum(
-            "quorum_threshold must be non-zero".to_string(),
-        ));
-    }
-    if report.max_replica_age_secs == 0 {
-        return Err(FederationContractError::InvalidQuorum(
-            "max_replica_age_secs must be non-zero".to_string(),
-        ));
-    }
-    if report.publishers.is_empty() {
-        return Err(FederationContractError::MissingField(
-            "federation_quorum.publishers",
-        ));
-    }
-    validate_anti_eclipse_policy(&report.anti_eclipse_policy)?;
-
-    let mut publisher_ids = HashSet::new();
-    let mut fresh_count = 0_u32;
-    let mut stale_count = 0_u32;
-    let mut has_origin = false;
-    let mut has_indexer = false;
-    for publisher in &report.publishers {
-        publisher
-            .publisher
-            .validate()
-            .map_err(FederationContractError::InvalidQuorum)?;
-        validate_federation_artifact_reference(
-            &publisher.report_ref,
-            "federation_quorum.publishers.report_ref",
-        )?;
-        if publisher.report_ref.kind != FederationArtifactKind::ListingReport {
-            return Err(FederationContractError::InvalidQuorum(
-                "publisher report_ref must reference a listing report".to_string(),
-            ));
-        }
-        if publisher.report_ref.operator_id != publisher.publisher.operator_id {
-            return Err(FederationContractError::InvalidQuorum(
-                "publisher report_ref operator_id must match publisher.operator_id".to_string(),
-            ));
-        }
-        validate_hex_digest(
-            &publisher.observed_listing_sha256,
-            "federation_quorum.publishers.observed_listing_sha256",
-        )?;
-        publisher
-            .freshness
-            .validate()
-            .map_err(FederationContractError::InvalidQuorum)?;
-        if publisher.freshness.age_secs > report.max_replica_age_secs
-            || publisher.freshness.state == GenericListingFreshnessState::Stale
-        {
-            stale_count += 1;
-        } else {
-            fresh_count += 1;
-        }
-        if publisher.upstream_hop_count > report.anti_eclipse_policy.max_upstream_hops {
-            return Err(FederationContractError::InvalidQuorum(
-                "publisher upstream_hop_count exceeds anti-eclipse policy".to_string(),
-            ));
-        }
-        if !publisher_ids.insert(publisher.publisher.operator_id.as_str()) {
-            return Err(FederationContractError::DuplicateValue(
-                publisher.publisher.operator_id.clone(),
-            ));
-        }
-        if publisher.publisher.role == GenericRegistryPublisherRole::Origin
-            && publisher.publisher.operator_id == report.origin_operator_id
-        {
-            has_origin = true;
-        }
-        if publisher.publisher.role == GenericRegistryPublisherRole::Indexer {
-            has_indexer = true;
-        }
-    }
-
-    if report.anti_eclipse_policy.require_origin_publisher && !has_origin {
-        return Err(FederationContractError::InvalidQuorum(
-            "anti-eclipse policy requires an origin publisher observation".to_string(),
-        ));
-    }
-    if report.anti_eclipse_policy.require_indexer_observation && !has_indexer {
-        return Err(FederationContractError::InvalidQuorum(
-            "anti-eclipse policy requires an indexer observation".to_string(),
-        ));
-    }
-    if publisher_ids.len() < report.anti_eclipse_policy.minimum_distinct_operators as usize {
-        return Err(FederationContractError::InvalidQuorum(
-            "insufficient distinct operators for anti-eclipse policy".to_string(),
-        ));
-    }
-
-    let mut divergence_keys = HashSet::new();
-    for conflict in &report.conflicts {
+impl FederationConflictEvidence {
+    /// Check one declared conflict without judging either publisher.
+    pub fn validate(&self) -> Result<(), FederationContractError> {
         ensure_non_empty(
-            &conflict.divergence_key,
+            &self.divergence_key,
             "federation_quorum.conflicts.divergence_key",
         )?;
-        ensure_non_empty(&conflict.reason, "federation_quorum.conflicts.reason")?;
+        ensure_non_empty(&self.reason, "federation_quorum.conflicts.reason")?;
         ensure_unique_strings(
-            &conflict.publisher_operator_ids,
+            &self.publisher_operator_ids,
             "federation_quorum.conflicts.publisher_operator_ids",
         )?;
-        if !divergence_keys.insert(conflict.divergence_key.as_str()) {
-            return Err(FederationContractError::DuplicateValue(
-                conflict.divergence_key.clone(),
-            ));
-        }
+        Ok(())
     }
-
-    match report.final_state {
-        FederationQuorumState::Converged => {
-            if !report.conflicts.is_empty() {
-                return Err(FederationContractError::InvalidQuorum(
-                    "converged quorum reports cannot include conflicts".to_string(),
-                ));
-            }
-            if fresh_count < report.quorum_threshold {
-                return Err(FederationContractError::InvalidQuorum(
-                    "converged quorum reports require fresh observations meeting the quorum threshold"
-                        .to_string(),
-                ));
-            }
-        }
-        FederationQuorumState::Conflicting => {
-            if report.conflicts.is_empty() {
-                return Err(FederationContractError::InvalidQuorum(
-                    "conflicting quorum reports require conflict evidence".to_string(),
-                ));
-            }
-        }
-        FederationQuorumState::InsufficientQuorum => {
-            if fresh_count >= report.quorum_threshold
-                && publisher_ids.len()
-                    >= report.anti_eclipse_policy.minimum_distinct_operators as usize
-                && (!report.anti_eclipse_policy.require_origin_publisher || has_origin)
-                && (!report.anti_eclipse_policy.require_indexer_observation || has_indexer)
-            {
-                return Err(FederationContractError::InvalidQuorum(
-                    "insufficient_quorum requires a real quorum shortfall".to_string(),
-                ));
-            }
-        }
-        FederationQuorumState::Stale => {
-            if stale_count != report.publishers.len() as u32 {
-                return Err(FederationContractError::InvalidQuorum(
-                    "stale quorum reports require all observations to be stale".to_string(),
-                ));
-            }
-        }
-    }
-
-    Ok(())
 }

@@ -29,8 +29,9 @@ manifest_path="${output_root}/artifact-manifest.signed.json"
 release_secret_root="$(mktemp -d "${TMPDIR:-/tmp}/chio-release-qualification.XXXXXX")"
 chmod 0700 "${release_secret_root}"
 certify_seed="${release_secret_root}/certify-release.seed"
+signer_pin="${release_secret_root}/signer.pk1"
 cleanup_release_secrets() {
-  rm -f "${certify_seed}"
+  rm -f "${certify_seed}" "${signer_pin}"
   rmdir "${release_secret_root}" || true
 }
 trap cleanup_release_secrets EXIT
@@ -327,12 +328,14 @@ cp -R coverage/. "${coverage_root}/"
 cargo run -p chio-release-evidence --bin chio-release-qualification-manifest -- \
   --repo-root . \
   --artifact-root "${output_root}" \
+  --signer-output "${output_root}/signer.pk1" \
   --signing-seed "${certify_seed}" \
   --output "${manifest_path}" \
   --checksums "${checksum_path}" \
-  --expected-candidate "${candidate_sha}"
+  --expected-candidate "${candidate_sha}" > "${signer_pin}"
 cargo run -p chio-release-evidence --bin chio-release-qualification-manifest -- \
   --verify \
+  --expected-signer "${signer_pin}" \
   --repo-root . \
   --artifact-root "${output_root}" \
   --output "${manifest_path}" \

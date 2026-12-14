@@ -106,10 +106,10 @@ fn versions_with_join() -> Result<(SwarmAuthorityBundle, SwarmAuthorityBundle), 
 #[test]
 fn extension_preserves_an_issued_join_and_receipt() -> Result<(), Box<dyn Error>> {
     let (prior, next) = versions_with_join()?;
-    verify_swarm_authority_for_admission(&prior, &trusted_witness_keys())?;
-    verify_swarm_authority_for_admission(&next, &trusted_witness_keys())?;
+    verify_swarm_authority_for_admission(&prior, &trusted_witness_keys()?)?;
+    verify_swarm_authority_for_admission(&next, &trusted_witness_keys()?)?;
     let report =
-        verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys(), NOW_UNIX_MS)?;
+        verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys()?, NOW_UNIX_MS)?;
     assert_eq!(report.task_count, 4);
     assert_eq!(report.join_count, 1);
     assert!(report
@@ -154,10 +154,10 @@ fn extension_rejects_individually_valid_join_rewrites() -> Result<(), Box<dyn Er
             _ => unreachable!(),
         }
         refresh_continuation_graph_digests(&mut next)?;
-        verify_swarm_authority_for_admission(&prior, &trusted_witness_keys())?;
-        verify_swarm_authority_for_admission(&next, &trusted_witness_keys())?;
+        verify_swarm_authority_for_admission(&prior, &trusted_witness_keys()?)?;
+        verify_swarm_authority_for_admission(&next, &trusted_witness_keys()?)?;
         assert_rejected(
-            verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys(), NOW_UNIX_MS),
+            verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys()?, NOW_UNIX_MS),
             &format!("swarm extension rejected: {expected}"),
         );
     }
@@ -167,7 +167,7 @@ fn extension_rejects_individually_valid_join_rewrites() -> Result<(), Box<dyn Er
 #[test]
 fn extension_adds_live_work_with_original_authority() -> Result<(), Box<dyn Error>> {
     let (prior, next) = versions()?;
-    let keys = trusted_witness_keys();
+    let keys = trusted_witness_keys()?;
     verify_swarm_authority_for_admission(&prior, &keys)?;
     verify_swarm_authority_for_admission(&next, &keys)?;
     let report = verify_swarm_authority_extension(&prior, &next, &keys, NOW_UNIX_MS)?;
@@ -237,10 +237,10 @@ fn extension_rejects_individually_valid_rewrites() -> Result<(), Box<dyn Error>>
             _ => unreachable!(),
         }
         refresh_continuation_graph_digests(&mut next)?;
-        verify_swarm_authority_for_admission(&prior, &trusted_witness_keys())?;
-        verify_swarm_authority_for_admission(&next, &trusted_witness_keys())?;
+        verify_swarm_authority_for_admission(&prior, &trusted_witness_keys()?)?;
+        verify_swarm_authority_for_admission(&next, &trusted_witness_keys()?)?;
         assert_rejected(
-            verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys(), NOW_UNIX_MS),
+            verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys()?, NOW_UNIX_MS),
             &format!("swarm extension rejected: {expected}"),
         );
     }
@@ -252,14 +252,14 @@ fn extension_uses_local_time_and_trusted_keys() -> Result<(), Box<dyn Error>> {
     let (mut prior, mut next) = versions()?;
     prior.now_unix_ms = 0;
     next.now_unix_ms = u64::MAX;
-    verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys(), NOW_UNIX_MS)?;
+    verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys()?, NOW_UNIX_MS)?;
     assert_eq!(prior.now_unix_ms, 0);
     assert_eq!(next.now_unix_ms, u64::MAX);
     assert_rejected(
         verify_swarm_authority_extension(
             &prior,
             &next,
-            &trusted_witness_keys(),
+            &trusted_witness_keys()?,
             NOW_UNIX_MS + 61_000,
         ),
         "swarm task graph is expired",
@@ -268,10 +268,13 @@ fn extension_uses_local_time_and_trusted_keys() -> Result<(), Box<dyn Error>> {
         verify_swarm_authority_extension(
             &prior,
             &next,
-            &[Keypair::generate().public_key()],
+            &DisjointRoleKeys::from_pins([(
+                AuthorityRole::Swarm,
+                chio_core_types::crypto::Keypair::generate().public_key(),
+            )])?,
             NOW_UNIX_MS,
         ),
-        "swarm task graph issuer is not trusted: swarm-graph-proof-valid",
+        "trusted swarm witness keys missing: check CHIO_SWARM_TRUSTED_WITNESS_KEYS",
     );
     Ok(())
 }
@@ -321,10 +324,10 @@ fn extension_cannot_reset_or_reallocate_an_existing_task() -> Result<(), Box<dyn
             _ => unreachable!(),
         }
         refresh_continuation_graph_digests(&mut next)?;
-        verify_swarm_authority_for_admission(&prior, &trusted_witness_keys())?;
-        verify_swarm_authority_for_admission(&next, &trusted_witness_keys())?;
+        verify_swarm_authority_for_admission(&prior, &trusted_witness_keys()?)?;
+        verify_swarm_authority_for_admission(&next, &trusted_witness_keys()?)?;
         assert_rejected(
-            verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys(), NOW_UNIX_MS),
+            verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys()?, NOW_UNIX_MS),
             &format!("swarm extension rejected: {expected}"),
         );
     }
@@ -335,13 +338,13 @@ fn extension_cannot_reset_or_reallocate_an_existing_task() -> Result<(), Box<dyn
 fn extension_rejects_no_growth_and_budget_overflow() -> Result<(), Box<dyn Error>> {
     let (prior, mut next) = versions()?;
     assert_rejected(
-        verify_swarm_authority_extension(&prior, &prior, &trusted_witness_keys(), NOW_UNIX_MS),
+        verify_swarm_authority_extension(&prior, &prior, &trusted_witness_keys()?, NOW_UNIX_MS),
         "swarm extension rejected: extension must add a task",
     );
     next.budget_pool.allocations[1].max_units = 9_000;
     next.budget_pool.allocations[1].active_units = 9_000;
     assert_rejected(
-        verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys(), NOW_UNIX_MS),
+        verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys()?, NOW_UNIX_MS),
         "swarm budget allocations exceed pool total",
     );
     Ok(())
@@ -352,16 +355,16 @@ fn extension_rejects_either_completed_snapshot() -> Result<(), Box<dyn Error>> {
     for completed_prior in [false, true] {
         let (mut prior, mut next) = versions()?;
         let completed = sample_swarm_bundle()?;
-        verify_swarm_authority_bundle(&completed, &trusted_witness_keys())?;
+        verify_swarm_authority_bundle(&completed, &trusted_witness_keys()?)?;
         if completed_prior {
             prior = completed;
         } else {
             next = completed;
         }
-        verify_swarm_authority_for_admission(&prior, &trusted_witness_keys())?;
-        verify_swarm_authority_for_admission(&next, &trusted_witness_keys())?;
+        verify_swarm_authority_for_admission(&prior, &trusted_witness_keys()?)?;
+        verify_swarm_authority_for_admission(&next, &trusted_witness_keys()?)?;
         assert_rejected(
-            verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys(), NOW_UNIX_MS),
+            verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys()?, NOW_UNIX_MS),
             "swarm extension rejected: terminal graph cannot participate in a live extension",
         );
     }
@@ -401,7 +404,7 @@ fn extension_rejects_one_over_each_ceiling_in_either_snapshot() -> Result<(), Bo
                 verify_swarm_authority_extension(
                     &prior,
                     &next,
-                    &trusted_witness_keys(),
+                    &trusted_witness_keys()?,
                     NOW_UNIX_MS,
                 ),
                 expected,
@@ -424,9 +427,26 @@ fn extension_preflights_candidate_ceilings_before_prior_authentication(
         let join = next.task_graph.joins[0].clone();
         exceed_ceiling(&mut next, kind, &join);
         assert_rejected(
-            verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys(), NOW_UNIX_MS),
+            verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys()?, NOW_UNIX_MS),
             expected,
         );
     }
+    Ok(())
+}
+
+#[test]
+fn extension_accepts_independently_signed_retained_work() -> Result<(), Box<dyn Error>> {
+    let (prior, mut next) = versions_with_join()?;
+    for chain in &mut next.witness_chains {
+        sign_witness_chain(chain)?;
+    }
+    for route in &mut next.route_plan_receipts {
+        sign_route_plan_receipt(route)?;
+    }
+    for join in &mut next.join_receipts {
+        sign_join_receipt(join)?;
+    }
+    sign_revocation_epoch(&mut next.revocation_epoch)?;
+    verify_swarm_authority_extension(&prior, &next, &trusted_witness_keys()?, NOW_UNIX_MS)?;
     Ok(())
 }

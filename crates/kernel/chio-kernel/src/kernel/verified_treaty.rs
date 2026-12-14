@@ -231,8 +231,10 @@ impl VerifiedFederationTreatyMaterial {
     ) -> Result<(), KernelError> {
         if self.origin_kernel_id != origin_kernel_id
             || self.origin_public_key != *origin_public_key
+            || self.origin_public_key.as_bytes() != origin_public_key.as_bytes()
             || self.local_kernel_id != local_kernel_id
             || self.local_public_key != *local_public_key
+            || self.local_public_key.as_bytes() != local_public_key.as_bytes()
         {
             return Err(KernelError::Internal(
                 "verified federation treaty participants do not match the admitted peer snapshot"

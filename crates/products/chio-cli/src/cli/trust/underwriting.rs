@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_cli::receipt_trust::ReportReceiptTrust;
 
 pub(crate) struct UnderwritingPolicyInputArgs<'a> {
     pub(crate) capability_id: Option<&'a str>,
@@ -55,6 +56,7 @@ pub(crate) fn build_underwriting_policy_input_query(
 }
 
 pub(crate) fn cmd_trust_underwriting_input_export(
+    report_trust: ReportReceiptTrust,
     args: UnderwritingPolicyInputArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -71,7 +73,9 @@ pub(crate) fn cmd_trust_underwriting_input_export(
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::build_signed_underwriting_policy_input(
             &receipt_store,
             backend.budget_db_path,
@@ -79,6 +83,7 @@ pub(crate) fn cmd_trust_underwriting_input_export(
             backend.authority_db_path,
             backend.certification_registry_file,
             &query,
+            receipt_trust,
         )?
     };
 
@@ -125,6 +130,7 @@ pub(crate) fn cmd_trust_underwriting_input_export(
 }
 
 pub(crate) fn cmd_trust_underwriting_decision_evaluate(
+    report_trust: ReportReceiptTrust,
     args: UnderwritingPolicyInputArgs<'_>,
     backend: BudgetQueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -141,14 +147,15 @@ pub(crate) fn cmd_trust_underwriting_decision_evaluate(
                     .to_string(),
             )
         })?;
-        let trusted_kernel_keys = trusted_kernel_keys_from_authority(backend.authority_seed_path)?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::build_underwriting_decision_report(
             &receipt_store,
             backend.budget_db_path,
             backend.certification_registry_file,
             &query,
-            &trusted_kernel_keys,
+            receipt_trust,
         )?
     };
 
@@ -180,6 +187,7 @@ pub(crate) fn cmd_trust_underwriting_decision_evaluate(
 }
 
 pub(crate) fn cmd_trust_underwriting_decision_simulate(
+    report_trust: ReportReceiptTrust,
     args: UnderwritingDecisionSimulateArgs<'_>,
     backend: BudgetQueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -199,14 +207,15 @@ pub(crate) fn cmd_trust_underwriting_decision_simulate(
                     .to_string(),
             )
         })?;
-        let trusted_kernel_keys = trusted_kernel_keys_from_authority(backend.authority_seed_path)?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::build_underwriting_simulation_report(
             &receipt_store,
             backend.budget_db_path,
             backend.certification_registry_file,
             &request,
-            &trusted_kernel_keys,
+            receipt_trust,
         )?
     };
 
@@ -307,6 +316,7 @@ pub(crate) fn load_underwriting_decision_policy(
 }
 
 pub(crate) fn cmd_trust_underwriting_decision_issue(
+    report_trust: ReportReceiptTrust,
     args: UnderwritingDecisionIssueArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -326,7 +336,9 @@ pub(crate) fn cmd_trust_underwriting_decision_issue(
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             backend.authority_seed_path,
             backend.authority_db_path,
@@ -339,6 +351,7 @@ pub(crate) fn cmd_trust_underwriting_decision_issue(
             backend.certification_registry_file,
             &request.query,
             request.supersedes_decision_id.as_deref(),
+            receipt_trust,
         )?
     };
 
@@ -362,6 +375,7 @@ pub(crate) fn cmd_trust_underwriting_decision_issue(
 }
 
 pub(crate) fn cmd_trust_underwriting_decision_list(
+    report_trust: ReportReceiptTrust,
     args: UnderwritingDecisionListArgs<'_>,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -397,7 +411,9 @@ pub(crate) fn cmd_trust_underwriting_decision_list(
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::list_underwriting_decisions(&receipt_store, &query)?
     };
 
@@ -428,6 +444,7 @@ pub(crate) fn cmd_trust_underwriting_decision_list(
 }
 
 pub(crate) fn cmd_trust_underwriting_appeal_create(
+    report_trust: ReportReceiptTrust,
     decision_id: &str,
     requested_by: &str,
     reason: &str,
@@ -454,7 +471,9 @@ pub(crate) fn cmd_trust_underwriting_appeal_create(
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::create_underwriting_appeal(&receipt_store, &request)?
     };
 
@@ -470,6 +489,7 @@ pub(crate) fn cmd_trust_underwriting_appeal_create(
 }
 
 pub(crate) fn cmd_trust_underwriting_appeal_resolve(
+    report_trust: ReportReceiptTrust,
     args: UnderwritingAppealResolveArgs<'_>,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -491,7 +511,9 @@ pub(crate) fn cmd_trust_underwriting_appeal_resolve(
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::resolve_underwriting_appeal(&receipt_store, &request)?
     };
 

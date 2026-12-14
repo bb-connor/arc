@@ -6,20 +6,25 @@
 //! signed task graph. The bundle is verified before any worker starts and
 //! again after the run, with the pool released and a terminal receipt.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::io::Read;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_core_types::capability::attenuation::{compute_attenuation_witness, scope_hash};
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, Keypair, PublicKey};
+use chio_core_types::crypto::{
+    canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver,
+    RoleSigner, PUBLIC_KEY_TEXT_LEN, SEED_LEN,
+};
 use chio_swarm_authority::{
     release_swarm_budget_fanin, reserve_swarm_budget_fanout, sign_swarm_continuation_token,
     sign_swarm_delegation_witness_hop, sign_swarm_join_receipt, sign_swarm_revocation_epoch,
     sign_swarm_route_plan_receipt, sign_swarm_task_graph, sign_swarm_terminal_graph_receipt,
-    verify_swarm_authority_bundle, SwarmAuthorityBundle, SwarmAuthorityError,
-    SwarmAuthorityVerifierReport, SwarmBudgetAllocation, SwarmBudgetAllocationState,
-    SwarmBudgetFanInReleaseRequest, SwarmBudgetFanoutAllocationRequest,
+    swarm_task_graph_ref, swarm_witness_chain_ref, verify_swarm_authority_bundle,
+    SwarmAuthorityBundle, SwarmAuthorityError, SwarmAuthorityVerifierReport, SwarmBudgetAllocation,
+    SwarmBudgetAllocationState, SwarmBudgetFanInReleaseRequest, SwarmBudgetFanoutAllocationRequest,
     SwarmBudgetFanoutReservationRequest, SwarmBudgetPool, SwarmContinuationMode,
     SwarmContinuationToken, SwarmDelegationWitnessChain, SwarmDelegationWitnessHop, SwarmGraphEdge,
     SwarmGraphJoin, SwarmGraphNode, SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmRevocationEpoch,
@@ -45,13 +50,17 @@ pub struct WorkerGrant {
     pub server_id: String,
     pub tools: Vec<String>,
     pub route_target: String,
+    /// Provisioned by the operator independently of the receipts being counted.
+    pub receipt_pin: PublicKey,
 }
 
 /// The verified delegation of one run.
 pub struct SwarmPlan {
     pub run_id: String,
     pub bundle: SwarmAuthorityBundle,
-    keypair: Keypair,
+    signer: RoleSigner,
+    keys: DisjointRoleKeys,
+    receipt_keys: WorkerReceiptKeys,
     parent_scope: ChioScope,
 }
 
@@ -109,13 +118,90 @@ fn short(task_id: &str) -> &str {
     task_id.trim_start_matches("task-")
 }
 
-/// Build and sign the bundle for `workers` under a fresh orchestrator key.
-pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> {
+struct WorkerReceiptKeys(BTreeMap<String, DisjointRoleKeys>);
+
+impl WorkerReceiptKeys {
+    fn enroll(workers: &[WorkerGrant], swarm: &PublicKey) -> Fallible<Self> {
+        // Check uniqueness across the entire run before separating the resolvers.
+        let mut key_ids = BTreeSet::from([swarm.id()]);
+        // Route, budget and receipt IDs all use the shortened task name.
+        let mut tasks = BTreeSet::from([short(ROOT_TASK)]);
+        let mut servers = BTreeMap::new();
+        for worker in workers {
+            let name = short(&worker.task_id);
+            if name.is_empty() || !tasks.insert(name) {
+                return Err("ambiguous worker task ID".into());
+            }
+            if !key_ids.insert(worker.receipt_pin.id()) {
+                return Err("worker receipt key shared with another worker or orchestrator".into());
+            }
+            let pins = DisjointRoleKeys::from_pins([(
+                AuthorityRole::Receipt,
+                worker.receipt_pin.clone(),
+            )])?;
+            if worker.server_id.is_empty()
+                || servers.insert(worker.server_id.clone(), pins).is_some()
+            {
+                return Err("ambiguous worker server ID".into());
+            }
+        }
+        Ok(Self(servers))
+    }
+
+    fn for_server(&self, server: &str) -> Fallible<&dyn RoleKeyResolver> {
+        Ok(self.0.get(server).ok_or("no pin for worker server")?)
+    }
+}
+
+fn read_key_text(path: &Path, limit: usize) -> Fallible<String> {
+    if !path.metadata()?.is_file() {
+        return Err("key input must be a regular file".into());
+    }
+    let file = std::fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err("key input must be a regular file".into());
+    }
+    let mut text = String::new();
+    file.take(u64::try_from(limit)? + 1)
+        .read_to_string(&mut text)?;
+    if text.len() > limit {
+        return Err("key input exceeds the expected length".into());
+    }
+    Ok(text)
+}
+
+pub fn read_receipt_pin(path: &Path) -> Fallible<PublicKey> {
+    Ok(PublicKey::from_text(&read_key_text(
+        path,
+        PUBLIC_KEY_TEXT_LEN,
+    )?)?)
+}
+
+pub fn build_plan_from_file(
+    run_id: &str,
+    workers: &[WorkerGrant],
+    seed_file: &Path,
+) -> Fallible<SwarmPlan> {
+    // Hex seed, optional 0x prefix, and at most a CRLF terminator.
+    let text = read_key_text(seed_file, 2 * SEED_LEN + 4)?;
+    let hex = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(&text);
+    build_plan(run_id, workers, hex)
+}
+
+/// Build and sign the bundle for `workers` under the configured orchestrator key.
+pub fn build_plan(run_id: &str, workers: &[WorkerGrant], swarm_seed: &str) -> Fallible<SwarmPlan> {
     if workers.len() < 2 {
         return Err("a swarm needs at least two workers".into());
     }
-    let keypair = Keypair::generate();
-    let issuer = format!("did:chio:{}", keypair.public_key().to_hex());
+    let key = chio_core_types::crypto::Keypair::from_seed_hex(swarm_seed)?;
+    let public = key.public_key();
+    let receipt_keys = WorkerReceiptKeys::enroll(workers, &public)?;
+    let issuer = format!("did:chio:{}", public.id());
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Swarm, public)])?;
+    let signer = RoleSigner::new(AuthorityRole::Swarm, std::sync::Arc::new(key));
     let now = now_unix_ms();
     let graph_id = format!("reference-swarm-{run_id}");
     let pool_id = format!("budget-pool-{run_id}");
@@ -183,8 +269,8 @@ pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> 
             .map(|worker| format!("route-{}", short(&worker.task_id)))
             .collect(),
     };
-    task_graph.signature = sign_swarm_task_graph(&task_graph, &keypair)?;
-    let graph_sha256 = canonical_hash(&task_graph)?;
+    task_graph.signature = sign_swarm_task_graph(&task_graph, &signer)?;
+    let graph_sha256 = swarm_task_graph_ref(&task_graph)?;
     let epoch_root = revocation_epoch_root_hash(&[], &[])?;
 
     let mut witness_chains = Vec::new();
@@ -212,7 +298,7 @@ pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> 
                 witness_signature: String::new(),
             }],
         };
-        let signature = sign_swarm_delegation_witness_hop(&chain, &chain.hops[0], &keypair)?;
+        let signature = sign_swarm_delegation_witness_hop(&chain, &chain.hops[0], &signer)?;
         chain.hops[0].witness_signature = signature;
 
         let mut route = SwarmRoutePlanReceipt {
@@ -241,7 +327,7 @@ pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> 
             issuer: issuer.clone(),
             signature: String::new(),
         };
-        route.signature = sign_swarm_route_plan_receipt(&route, &keypair)?;
+        route.signature = sign_swarm_route_plan_receipt(&route, &signer)?;
 
         let mut token = SwarmContinuationToken {
             schema: CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA.to_string(),
@@ -255,7 +341,7 @@ pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> 
             route_plan_receipt_id: route.route_plan_id.clone(),
             budget_allocation_id: format!("budget-{}", short(&worker.task_id)),
             witness_chain_ref: Some(chain.chain_id.clone()),
-            witness_chain_sha256: Some(canonical_hash(&chain)?),
+            witness_chain_sha256: Some(swarm_witness_chain_ref(&chain)?),
             revocation_epoch_ref: epoch_id.clone(),
             revocation_epoch_root_hash: epoch_root.clone(),
             session_anchor_ref: format!("session-anchor-{run_id}"),
@@ -266,7 +352,7 @@ pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> 
             issuer: issuer.clone(),
             signature: String::new(),
         };
-        token.signature = sign_swarm_continuation_token(&token, &keypair)?;
+        token.signature = sign_swarm_continuation_token(&token, &signer)?;
 
         allocations.push(SwarmBudgetAllocation {
             allocation_id: format!("budget-{}", short(&worker.task_id)),
@@ -317,7 +403,7 @@ pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> 
         issuer: issuer.clone(),
         signature: String::new(),
     };
-    join.signature = sign_swarm_join_receipt(&join, &keypair)?;
+    join.signature = sign_swarm_join_receipt(&join, &signer)?;
 
     let mut epoch = SwarmRevocationEpoch {
         schema: CHIO_SWARM_REVOCATION_EPOCH_SCHEMA.to_string(),
@@ -330,7 +416,7 @@ pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> 
         issuer: issuer.clone(),
         signature: String::new(),
     };
-    epoch.signature = sign_swarm_revocation_epoch(&epoch, &keypair)?;
+    epoch.signature = sign_swarm_revocation_epoch(&epoch, &signer)?;
 
     let total_units =
         CALLS_PER_WORKER.saturating_mul(u64::try_from(workers.len()).unwrap_or(u64::MAX));
@@ -357,7 +443,7 @@ pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> 
         .map(|worker| worker.task_id.clone())
         .collect();
     let pending = sign_terminal_receipt(
-        &keypair,
+        &signer,
         run_id,
         &bundle,
         &planned_tasks,
@@ -368,7 +454,9 @@ pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> 
     Ok(SwarmPlan {
         run_id: run_id.to_string(),
         bundle,
-        keypair,
+        signer,
+        keys,
+        receipt_keys,
         parent_scope,
     })
 }
@@ -376,7 +464,7 @@ pub fn build_plan(run_id: &str, workers: &[WorkerGrant]) -> Fallible<SwarmPlan> 
 /// The terminal receipt over the bundle's graph, joins and pool as they
 /// stand, with one budget rollup per dimension summed from the allocations.
 fn sign_terminal_receipt(
-    keypair: &Keypair,
+    signer: &RoleSigner,
     run_id: &str,
     bundle: &SwarmAuthorityBundle,
     completed_task_ids: &[String],
@@ -444,20 +532,26 @@ fn sign_terminal_receipt(
         issuer: graph.issuer.clone(),
         signature: String::new(),
     };
-    receipt.signature = sign_swarm_terminal_graph_receipt(&receipt, keypair)?;
+    receipt.signature = sign_swarm_terminal_graph_receipt(&receipt, signer)?;
     Ok(receipt)
 }
 
+/// Other failures, including invalid signatures on the epoch, do not
+/// demonstrate that the verifier actually enforced the reader revocation.
+pub fn reader_is_revoked(error: &SwarmAuthorityError) -> bool {
+    matches!(error, SwarmAuthorityError::Rejected(reason) if reason == "swarm task is revoked: task-reader")
+}
+
 impl SwarmPlan {
-    pub fn trusted_keys(&self) -> Vec<PublicKey> {
-        vec![self.keypair.public_key()]
+    pub fn receipt_keys(&self, server: &str) -> Fallible<&dyn RoleKeyResolver> {
+        self.receipt_keys.for_server(server)
     }
 
     /// Verify the bundle as the runtime admission path would.
     pub fn verify(&self) -> Result<SwarmAuthorityVerifierReport, SwarmAuthorityError> {
         let mut bundle = self.bundle.clone();
         bundle.now_unix_ms = now_unix_ms();
-        verify_swarm_authority_bundle(&bundle, &self.trusted_keys())
+        verify_swarm_authority_bundle(&bundle, &self.keys)
     }
 
     /// A worker scope that adds a tool the orchestrator never held has no
@@ -504,10 +598,10 @@ impl SwarmPlan {
         let root_hash =
             revocation_epoch_root_hash(&epoch.revoked_subjects, &epoch.revoked_task_ids)?;
         epoch.root_hash = root_hash.clone();
-        epoch.signature = sign_swarm_revocation_epoch(epoch, &self.keypair)?;
+        epoch.signature = sign_swarm_revocation_epoch(epoch, &self.signer)?;
         for token in &mut self.bundle.continuation_tokens {
             token.revocation_epoch_root_hash = root_hash.clone();
-            token.signature = sign_swarm_continuation_token(token, &self.keypair)?;
+            token.signature = sign_swarm_continuation_token(token, &self.signer)?;
         }
         Ok(())
     }
@@ -521,7 +615,7 @@ impl SwarmPlan {
         })?;
         self.bundle.budget_pool = released;
         let receipt = sign_terminal_receipt(
-            &self.keypair,
+            &self.signer,
             &self.run_id,
             &self.bundle,
             completed_task_ids,
@@ -529,5 +623,126 @@ impl SwarmPlan {
         )?;
         self.bundle.terminal_receipts = vec![receipt];
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pin(tag: u8) -> PublicKey {
+        chio_core_types::crypto::Keypair::from_seed(&[tag; 32]).public_key()
+    }
+
+    fn worker(name: &str, receipt_pin: PublicKey) -> WorkerGrant {
+        WorkerGrant {
+            task_id: format!("task-{name}"),
+            server_id: name.into(),
+            tools: vec!["stat".into()],
+            route_target: format!("https://{name}.invalid"),
+            receipt_pin,
+        }
+    }
+
+    #[test]
+    fn verified_plan_rejects_only_the_revoked_reader_before_and_after_completion() -> Fallible<()> {
+        let workers = [worker("reader", pin(19)), worker("writer", pin(20))];
+        let mut plan = build_plan("test", &workers, &"12".repeat(32))?;
+        plan.verify()?;
+        assert!(plan
+            .receipt_keys("reader")?
+            .resolve(AuthorityRole::Receipt, &workers[1].receipt_pin.id())
+            .is_none());
+        plan.revoke_task("task-reader")?;
+        assert!(matches!(plan.verify(), Err(ref error) if reader_is_revoked(error)));
+        plan.complete(&["task-writer".to_owned()], &sha256_hex(b"done"))?;
+        assert!(matches!(plan.verify(), Err(ref error) if reader_is_revoked(error)));
+
+        let signature = &mut plan.bundle.revocation_epoch.signature;
+        signature.clear();
+        assert!(matches!(plan.verify(), Err(ref error) if !reader_is_revoked(error)));
+        Ok(())
+    }
+
+    #[test]
+    fn unrelated_refusals_do_not_prove_revocation() {
+        let reason = "swarm task is revoked: task-reader".to_owned();
+        assert!(!reader_is_revoked(&SwarmAuthorityError::SignatureInvalid(
+            reason.clone()
+        )));
+        assert!(!reader_is_revoked(&SwarmAuthorityError::DigestMismatch(
+            reason
+        )));
+        assert!(!reader_is_revoked(&SwarmAuthorityError::Rejected(
+            "swarm task is revoked: task-writer".into(),
+        )));
+    }
+
+    #[test]
+    fn pin_file_is_bounded_canonical_public_text() -> Fallible<()> {
+        let path = std::env::temp_dir().join(format!(
+            "chio-swarm-test-{}-{}.pk1",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        let public = pin(19);
+        let mut file = std::fs::File::create_new(&path)?;
+        std::io::Write::write_all(&mut file, public.to_text().as_bytes())?;
+        let exact = read_receipt_pin(&path);
+        std::io::Write::write_all(&mut file, b"\n")?;
+        drop(file);
+        let overlong = read_receipt_pin(&path);
+        std::fs::remove_file(&path)?;
+        assert_eq!(exact?, public);
+        assert!(overlong.is_err());
+        assert!(read_receipt_pin(&std::env::temp_dir()).is_err());
+        assert!(read_receipt_pin(&path).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn each_worker_resolves_only_its_own_receipt_pin() -> Fallible<()> {
+        let swarm = pin(18);
+        let workers = [worker("reader", pin(19)), worker("writer", pin(20))];
+        let keys = WorkerReceiptKeys::enroll(&workers, &swarm)?;
+        for (local, other) in [(&workers[0], &workers[1]), (&workers[1], &workers[0])] {
+            let resolver = keys.for_server(&local.server_id)?;
+            let receipt = AuthorityRole::Receipt;
+            assert_eq!(
+                resolver.resolve(receipt, &local.receipt_pin.id()).as_ref(),
+                Some(&local.receipt_pin)
+            );
+            assert!(resolver.resolve(receipt, &other.receipt_pin.id()).is_none());
+            assert!(resolver.resolve(receipt, &swarm.id()).is_none());
+            assert!(resolver
+                .resolve(AuthorityRole::Swarm, &swarm.id())
+                .is_none());
+        }
+        assert!(keys.for_server("unknown").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn enrollment_refuses_reused_worker_and_orchestrator_keys() {
+        let swarm = pin(18);
+        let reader = worker("reader", pin(19));
+        for reused in [reader.receipt_pin.clone(), swarm.clone()] {
+            let workers = [reader.clone(), worker("writer", reused)];
+            assert!(WorkerReceiptKeys::enroll(&workers, &swarm).is_err());
+        }
+    }
+
+    #[test]
+    fn enrollment_refuses_duplicate_servers_tasks_and_derived_ids() {
+        let swarm = pin(18);
+        let reader = worker("reader", pin(19));
+        let mut writer = worker("writer", pin(20));
+        writer.server_id.clone_from(&reader.server_id);
+        assert!(WorkerReceiptKeys::enroll(&[reader.clone(), writer.clone()], &swarm).is_err());
+        writer.server_id = "writer".into();
+        for task in ["task-reader", "reader", ROOT_TASK, "orchestrator"] {
+            writer.task_id = task.into();
+            assert!(WorkerReceiptKeys::enroll(&[reader.clone(), writer.clone()], &swarm).is_err());
+        }
     }
 }

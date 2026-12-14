@@ -1,8 +1,6 @@
-//! Signed seeds projected from regenerated vectors: the browser demo receipt,
-//! the `capability_receipt` and `fuzz_merkle_checkpoint` fuzz seeds from the
-//! bindings receipt and capability vectors, and the `frost_round2_envelope`
-//! fuzz seeds from the sealed FROST round-two vectors, with their
-//! `fuzz/corpus_metadata.toml` digests.
+//! Project the browser demo receipt and the capability and Merkle fuzz seeds
+//! from the receipt and capability binding vectors. Update the matching
+//! digest rows in `fuzz/corpus_metadata.toml`.
 //!
 //! Each seed is a vector case copied unchanged, except the tenant receipt,
 //! which re-signs the allow receipt body with a tenant id under the vectors'
@@ -10,10 +8,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chio_core_types::canonical::UntrustedJsonText;
-use chio_core_types::crypto::Keypair;
-use chio_core_types::receipt::body::ChioReceipt;
+use chio_core_types::crypto::{ensure_schema_role, AuthorityRole, Keypair, RoleSigner, Signer};
+use chio_core_types::receipt::body::{ChioReceipt, CHIO_RECEIPT_SCHEMA};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -25,9 +24,6 @@ const DEMO_RECEIPT: &str = "docs/demo/fixtures/allow-receipt.json";
 const CORPUS_METADATA: &str = "fuzz/corpus_metadata.toml";
 const CAPABILITY_RECEIPT_CORPUS: &str = "fuzz/corpus/capability_receipt";
 const MERKLE_CHECKPOINT_CORPUS: &str = "fuzz/corpus/fuzz_merkle_checkpoint";
-const FROST_SEALED_VECTORS: &str =
-    "crates/trust/chio-federation-authority/tests/fixtures/frost-round2-sealed-v1.json";
-const FROST_ROUND2_CORPUS: &str = "fuzz/corpus/frost_round2_envelope";
 const VECTOR_KERNEL_SEED: [u8; 32] = [7; 32];
 const SEED_TENANT_ID: &str = "tenant-fuzz";
 
@@ -85,17 +81,6 @@ pub fn run(check_only: bool) -> Result<(), XtaskError> {
         evidence_row,
     ));
 
-    let frost_path = root.join(FROST_SEALED_VECTORS);
-    let frost: Vec<Value> = serde_json::from_str(&read(&frost_path)?)
-        .map_err(|err| XtaskError::Json(display_path(&frost_path), err))?;
-    for (index, envelope) in frost.iter().enumerate() {
-        outputs.push((
-            root.join(FROST_ROUND2_CORPUS)
-                .join(format!("pair-{index:02}.json")),
-            serde_json::to_string(envelope).map_err(json_error)?,
-        ));
-    }
-
     let metadata_path = root.join(CORPUS_METADATA);
     let mut metadata = read(&metadata_path)?;
     for (path, contents) in &outputs {
@@ -150,10 +135,19 @@ fn demo_receipt(case: &Value) -> Result<Value, XtaskError> {
     }))
 }
 
+// The binding fixture producer pins this key independently of the input JSON.
+// The tenant projection uses the same Receipt authority as the original.
+fn vector_receipt_signer() -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Receipt,
+        Arc::new(Keypair::from_seed(&VECTOR_KERNEL_SEED)),
+    )
+}
+
 fn tenant_receipt(allow: &ChioReceipt) -> Result<ChioReceipt, XtaskError> {
     let mut body = allow.body();
     body.tenant_id = Some(SEED_TENANT_ID.to_owned());
-    ChioReceipt::sign(body, &Keypair::from_seed(&VECTOR_KERNEL_SEED))
+    ChioReceipt::sign(body, &vector_receipt_signer())
         .map_err(|err| XtaskError::Validation(format!("tenant receipt signing failed: {err}")))
 }
 
@@ -166,7 +160,11 @@ fn receipt_of(case: &Value) -> Result<ChioReceipt, XtaskError> {
     let receipt: ChioReceipt = UntrustedJsonText::new(&text)
         .decode_signed()
         .map_err(|err| XtaskError::Validation(format!("allow_receipt does not decode: {err}")))?;
-    match receipt.verify_integrity_embedded_key() {
+    let signer = vector_receipt_signer();
+    let pin = ensure_schema_role(CHIO_RECEIPT_SCHEMA, signer.role())
+        .and_then(|()| signer.public_key())
+        .map_err(|err| XtaskError::Validation(format!("receipt vector authority: {err}")))?;
+    match receipt.verify_signature(&pin) {
         Ok(true) => Ok(receipt),
         _ => Err(XtaskError::Validation(
             "allow_receipt signature does not verify".to_owned(),
@@ -247,7 +245,103 @@ fn json_error(err: serde_json::Error) -> XtaskError {
 
 #[cfg(test)]
 mod tests {
-    use super::with_seed_digest;
+    use super::{
+        receipt_of, tenant_receipt, vector_receipt_signer, with_seed_digest, AuthorityRole,
+        ChioReceipt, Keypair, RoleSigner, Signer, XtaskError, SEED_TENANT_ID, VECTOR_KERNEL_SEED,
+    };
+    use chio_core_types::crypto::sha256_hex;
+    use chio_core_types::receipt::{
+        body::ChioReceiptBody,
+        decision::{Decision, ToolCallAction},
+        kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
+    };
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn signed_allow(seed: [u8; 32]) -> ChioReceipt {
+        let key = Keypair::from_seed(&seed);
+        let body = ChioReceiptBody {
+            id: String::new(),
+            timestamp: 1_710_000_000,
+            capability_id: "fixture-capability".into(),
+            tool_server: "files".into(),
+            tool_name: "read".into(),
+            action: ToolCallAction::from_parameters(json!({"name": "example.txt"}))
+                .unwrap_or_else(|err| panic!("{err}")),
+            decision: Some(Decision::Allow),
+            receipt_kind: ReceiptKind::MediatedDecision,
+            boundary_class: BoundaryClass::Prevent,
+            observation_outcome: None,
+            tool_origin: ToolOrigin::CallerExecuted,
+            redaction_mode: RedactionMode::None,
+            actor_chain: Vec::new(),
+            content_hash: sha256_hex(b"example"),
+            policy_hash: sha256_hex(b"fixture policy"),
+            evidence: Vec::new(),
+            metadata: None,
+            trust_level: TrustLevel::Mediated,
+            tenant_id: None,
+            signer: key.public_key().id(),
+            subject: None,
+        };
+        ChioReceipt::sign(
+            body,
+            &RoleSigner::new(AuthorityRole::Receipt, Arc::new(key)),
+        )
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    #[test]
+    fn receipt_projection_verifies_and_resigns_under_the_pinned_receipt_key() {
+        let authority = vector_receipt_signer();
+        assert_eq!(authority.role(), AuthorityRole::Receipt);
+        let pin = authority.public_key().unwrap_or_else(|err| panic!("{err}"));
+        let case = json!({"receipt": signed_allow(VECTOR_KERNEL_SEED)});
+        let original = receipt_of(&case).unwrap_or_else(|err| panic!("{err}"));
+        let projected = tenant_receipt(&original).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(projected.tenant_id.as_deref(), Some(SEED_TENANT_ID));
+        assert_eq!(projected.signer, pin.id());
+        assert!(projected
+            .verify_signature(&pin)
+            .unwrap_or_else(|err| panic!("{err}")));
+    }
+
+    #[test]
+    fn receipt_projection_rejects_another_valid_signer_and_changed_body() {
+        let other_seed = [8; 32];
+        let foreign = signed_allow(other_seed);
+        assert!(foreign
+            .verify_signature(&Keypair::from_seed(&other_seed).public_key())
+            .unwrap_or_else(|err| panic!("{err}")));
+        let mut changed = signed_allow(VECTOR_KERNEL_SEED);
+        changed.tool_name.push_str("-changed");
+        for receipt in [foreign, changed] {
+            assert!(matches!(
+                receipt_of(&json!({"receipt": receipt})),
+                Err(XtaskError::Validation(reason)) if reason == "allow_receipt signature does not verify"
+            ));
+        }
+    }
+
+    #[test]
+    fn receipt_seed_digest_updates_distinguish_the_two_corpus_paths() {
+        let receipt = "fuzz/corpus/capability_receipt/minimal-receipts.ndjson";
+        let checkpoint = "fuzz/corpus/fuzz_merkle_checkpoint/minimal-receipts.ndjson";
+        let first = format!("[[seed]]\npath = \"{receipt}\"\nsha256 = \"00\"\n");
+        let second = format!("[[seed]]\npath = \"{checkpoint}\"\nsha256 = \"11\"\n");
+        let metadata = format!("{first}\n{second}");
+        let updated =
+            with_seed_digest(&metadata, receipt, "abc").unwrap_or_else(|err| panic!("{err}"));
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let updated_first = first.replace("00", digest);
+        assert_eq!(updated, format!("{updated_first}\n{second}"));
+        let both =
+            with_seed_digest(&updated, checkpoint, "abc").unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(
+            both,
+            format!("{updated_first}\n{}", second.replace("11", digest))
+        );
+    }
 
     #[test]
     fn seed_digest_rewrite_keeps_alignment_and_touches_only_its_entry() {

@@ -235,9 +235,8 @@ pub struct ReceivableClaimInputV1 {
     pub receipt_id: String,
     pub receipt_digest: String,
     pub iou_id: String,
-    pub iou_digest: String,
+    pub iou_ref: SignedBodyRef,
     pub payee_binding_digest: String,
-    pub status_proof_digest: String,
     pub face_value: MonetaryAmount,
     pub due_at_unix_ms: u64,
     pub built_at_unix_ms: u64,
@@ -254,9 +253,8 @@ pub struct ReceivableClaimV1 {
     receipt_id: String,
     receipt_digest: String,
     iou_id: String,
-    iou_digest: String,
+    iou_ref: SignedBodyRef,
     payee_binding_digest: String,
-    status_proof_digest: String,
     face_value: MonetaryAmount,
     due_at_unix_ms: u64,
     built_at_unix_ms: u64,
@@ -272,9 +270,8 @@ struct ReceivableClaimIdPreimage<'a> {
     receipt_id: &'a str,
     receipt_digest: &'a str,
     iou_id: &'a str,
-    iou_digest: &'a str,
+    iou_ref: SignedBodyRef,
     payee_binding_digest: &'a str,
-    status_proof_digest: &'a str,
     face_value: &'a MonetaryAmount,
     due_at_unix_ms: u64,
     built_at_unix_ms: u64,
@@ -291,9 +288,8 @@ impl ReceivableClaimV1 {
             receipt_id: input.receipt_id,
             receipt_digest: input.receipt_digest,
             iou_id: input.iou_id,
-            iou_digest: input.iou_digest,
+            iou_ref: input.iou_ref,
             payee_binding_digest: input.payee_binding_digest,
-            status_proof_digest: input.status_proof_digest,
             face_value: input.face_value,
             due_at_unix_ms: input.due_at_unix_ms,
             built_at_unix_ms: input.built_at_unix_ms,
@@ -312,9 +308,7 @@ impl ReceivableClaimV1 {
             ("obligation_id", &self.obligation_id),
             ("obligation_atom_digest", &self.obligation_atom_digest),
             ("receipt_digest", &self.receipt_digest),
-            ("iou_digest", &self.iou_digest),
             ("payee_binding_digest", &self.payee_binding_digest),
-            ("status_proof_digest", &self.status_proof_digest),
         ] {
             validate_digest(field, value)?;
         }
@@ -347,9 +341,8 @@ impl ReceivableClaimV1 {
                 receipt_id: &self.receipt_id,
                 receipt_digest: &self.receipt_digest,
                 iou_id: &self.iou_id,
-                iou_digest: &self.iou_digest,
+                iou_ref: self.iou_ref,
                 payee_binding_digest: &self.payee_binding_digest,
-                status_proof_digest: &self.status_proof_digest,
                 face_value: &self.face_value,
                 due_at_unix_ms: self.due_at_unix_ms,
                 built_at_unix_ms: self.built_at_unix_ms,
@@ -422,18 +415,13 @@ impl ReceivableClaimV1 {
     }
 
     #[must_use]
-    pub fn iou_digest(&self) -> &str {
-        &self.iou_digest
+    pub const fn iou_ref(&self) -> SignedBodyRef {
+        self.iou_ref
     }
 
     #[must_use]
     pub fn payee_binding_digest(&self) -> &str {
         &self.payee_binding_digest
-    }
-
-    #[must_use]
-    pub fn status_proof_digest(&self) -> &str {
-        &self.status_proof_digest
     }
 
     #[must_use]

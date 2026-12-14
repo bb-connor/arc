@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::budget_store::{
     budget_snapshot_anchor_chain_digest, BudgetSnapshotAnchorCommitment,
@@ -8,7 +9,9 @@ use chio_core::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::{Keypair, PublicKey, Signature};
+#[cfg(test)]
+use chio_core::crypto::Keypair;
+use chio_core::crypto::{DisjointRoleKeys, KeyId, PublicKey, RoleSigner, Signature};
 use chio_kernel::authority::lifecycle::AuthorityKeyLifecycle;
 use chio_kernel::authority::replication::AuthorityEnvelopeClockPolicy;
 use chio_kernel::{
@@ -19,10 +22,19 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use uuid::Uuid;
 
 mod boundaries;
+mod budget;
+mod enrollment;
+mod issuance;
+mod opening;
+pub use enrollment::{
+    AuthorityEnrollment, AuthorityHeadLease, AuthorityHeadSource, AuthorityPublication,
+    AuthorityRotationGuard, AuthoritySignerSource, AuthoritySigningLease,
+};
 mod custody;
 mod lifecycle;
 mod read_only;
 mod replication;
+mod startup;
 use boundaries::*;
 pub use read_only::{
     AuthorityInspectionError, AuthorityPeerChainEvidence, AuthorityPeerHistory,
@@ -30,9 +42,46 @@ pub use read_only::{
 };
 
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod transaction_tests;
 
+// The scope ends before any assertion or follow-up read. Inject only on the
+// current test thread, after the on-disk catalog has passed normal checks.
+#[cfg(test)]
+mod test_fault {
+    use std::cell::Cell;
+    thread_local! {
+        static TRIGGER: Cell<Option<&'static str>> = const { Cell::new(None) };
+    }
+
+    pub(crate) fn during<R>(sql: &'static str, run: impl FnOnce() -> R) -> R {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                TRIGGER.with(|pending| pending.set(None));
+            }
+        }
+        assert!(sql.trim_start().starts_with("CREATE TEMP TRIGGER "));
+        TRIGGER.with(|pending| {
+            assert!(pending.get().is_none());
+            pending.set(Some(sql));
+        });
+        let _reset = Reset;
+        run()
+    }
+
+    pub(super) fn install(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
+        TRIGGER.with(|pending| match pending.get() {
+            Some(sql) => connection.execute_batch(sql),
+            None => Ok(()),
+        })
+    }
+}
+
 pub struct SqliteCapabilityAuthority {
+    enrollment: Arc<AuthorityEnrollment>,
+    signers: Option<Arc<dyn AuthoritySignerSource>>,
     clock: crate::store_clock::StoreClock,
     replication_clock_policy: AuthorityEnvelopeClockPolicy,
     custody: custody::AuthorityCustody,
@@ -50,288 +99,149 @@ pub struct AuthorityClusterFence {
     pub authority_rotated_at: u64,
 }
 
+impl AuthorityClusterFence {
+    fn matches_head(&self, snapshot: &AuthoritySnapshot) -> bool {
+        self.authority_generation == snapshot.generation
+            && self.authority_rotated_at == snapshot.rotated_at
+    }
+
+    fn stale(&self, snapshot: &AuthoritySnapshot) -> bool {
+        (self.election_term > 0 || self.leader_url.is_some()) && !self.matches_head(snapshot)
+    }
+
+    fn may_seed(
+        &self,
+        snapshot: &AuthoritySnapshot,
+        leader_url: Option<&str>,
+        election_term: u64,
+    ) -> bool {
+        let same_term = election_term == self.election_term;
+        let same_leader = self.leader_url.as_deref() == leader_url;
+        election_term > self.election_term
+            || (same_term && self.leader_url.is_none() && leader_url.is_some())
+            || (same_term && same_leader && self.stale(snapshot))
+    }
+
+    fn require_transition(
+        &self,
+        snapshot: &AuthoritySnapshot,
+        leader_url: &str,
+        election_term: u64,
+    ) -> Result<(), AuthorityStoreError> {
+        if self.stale(snapshot) {
+            return Err(AuthorityStoreError::Fence(format!(
+                "persisted authority fence generation `{}` rotated_at `{}` does not match current authority generation `{}` rotated_at `{}`",
+                self.authority_generation, self.authority_rotated_at, snapshot.generation, snapshot.rotated_at
+            )));
+        }
+        if election_term < self.election_term {
+            return Err(AuthorityStoreError::Fence(format!(
+                "stale authority term `{election_term}` is below persisted term `{}`",
+                self.election_term
+            )));
+        }
+        if election_term == self.election_term
+            && self
+                .leader_url
+                .as_deref()
+                .is_some_and(|current_leader| current_leader != leader_url)
+        {
+            return Err(AuthorityStoreError::Fence(format!(
+                "authority term `{election_term}` is already fenced to leader `{}`",
+                self.leader_url.as_deref().unwrap_or_default()
+            )));
+        }
+        Ok(())
+    }
+}
+
 impl SqliteCapabilityAuthority {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, AuthorityStoreError> {
-        Self::open_with_clock(
-            path,
-            std::sync::Arc::new(chio_security_types::clock::SystemClock),
-        )
-    }
-
-    pub fn open_with_clock(
-        path: impl AsRef<Path>,
-        clock: std::sync::Arc<dyn chio_security_types::clock::Clock>,
-    ) -> Result<Self, AuthorityStoreError> {
-        Self::open_with_clock_and_replication_policy(
-            path,
-            clock,
-            AuthorityEnvelopeClockPolicy::default(),
-        )
-    }
-
-    /// Configure a bounded peer skew without relaxing local signing time or
-    /// the persisted local clock floor. Existing opens remain strict by default.
-    pub fn open_with_clock_and_replication_policy(
-        path: impl AsRef<Path>,
-        clock: std::sync::Arc<dyn chio_security_types::clock::Clock>,
-        replication_clock_policy: AuthorityEnvelopeClockPolicy,
-    ) -> Result<Self, AuthorityStoreError> {
-        let custody = custody::AuthorityCustody::prepare(path.as_ref())?;
-
-        let clock = crate::store_clock::StoreClock::new(clock);
-        let bootstrap = Keypair::generate();
-        let bootstrap_time = clock.unix_millis()?;
-        let bootstrap_at = bootstrap_time.as_secs();
-        let mut connection = custody.open_connection()?;
-        let schema = crate::schema_version::SchemaTransaction::begin(
-            &mut connection,
-            &[AUTHORITY_STORE_SCHEMA_KEY],
-        )
-        .map_err(AuthorityStoreError::from)?;
-        if schema.is_fresh() {
-            schema.connection().execute_batch(AUTHORITY_SCHEMA)?;
-            schema.connection().execute(
-                "INSERT INTO authority_cluster_fence (singleton_id, leader_url, election_term, updated_at) VALUES (1, NULL, 0, 0)", [],
-            )?;
-            schema.connection().execute(
-                "INSERT INTO authority_state (singleton_id, seed_hex, public_key_hex, generation, rotated_at) VALUES (1, ?1, ?2, 1, ?3)",
-                params![bootstrap.seed_hex(), bootstrap.public_key().to_hex(), authority_sqlite_integer(bootstrap_at, "rotation time")?],
-            )?;
-        }
-        schema
-            .validate_catalog(AUTHORITY_SCHEMA)
-            .map_err(AuthorityStoreError::from)?;
-        Self::validate_required_rows(schema.connection())?;
-        let transaction = schema.connection();
-        let current_public_key = transaction
-            .query_row(
-                r#"
-                SELECT seed_hex
-                FROM authority_state
-                WHERE singleton_id = 1
-                "#,
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .map(|seed_hex| Keypair::from_seed_hex(seed_hex.trim()))
-            .map_err(AuthorityStoreError::from)??;
-        if schema.is_fresh() {
-            persist_trusted_key(
-                transaction,
-                &current_public_key.public_key().to_hex(),
-                1,
-                bootstrap_at,
-                &AuthorityKeyLifecycle::Active,
-            )?;
-        }
-        let status = Self::read_status_from_connection(transaction)?;
-        // A head without persisted issuer history is not evidence of issuer
-        // trust. Never repair it by inserting a follower's local key.
-        if !status.trusted_public_keys.contains(&status.public_key) {
-            return Err(AuthorityStoreError::MissingIssuerHistory);
-        }
-        replication::observe_replication_time(
-            transaction,
-            bootstrap_time,
-            replication_clock_policy,
-        )?;
-        custody.validate(transaction)?;
-        if schema.is_fresh() {
-            schema
-                .stamp(AUTHORITY_STORE_SCHEMA_KEY)
-                .map_err(AuthorityStoreError::from)?;
-        }
-        schema.commit().map_err(AuthorityStoreError::from)?;
-        connection.execute_batch(
-            "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;",
-        )?;
-        Ok(Self {
-            clock,
-            replication_clock_policy,
-            custody,
-        })
-    }
-
+    /// Inspect authenticated history. The verifier-facing reader also
+    /// requires fresh evidence before treating a remote issuer as live.
     pub fn status(&self) -> Result<AuthorityStatus, AuthorityStoreError> {
+        self.status_and_cluster_fence().map(|(status, _)| status)
+    }
+
+    /// Read the authenticated authority head and its persisted election fence
+    /// together. A prior generation's fence remains visible for stale-term
+    /// detection. This inspection never acquires a signer.
+    ///
+    /// # Errors
+    /// Reject unavailable or changed custody, invalid history, a malformed
+    /// fence, clock failures and an owner that no longer holds the head.
+    pub fn status_and_cluster_fence(
+        &self,
+    ) -> Result<(AuthorityStatus, AuthorityClusterFence), AuthorityStoreError> {
+        let local = self.enrollment.observe_head()?;
+        if self.signers.is_some() && local.is_none() {
+            return Err(AuthorityStoreError::Fence(
+                "authority signing owner has no live head lease".into(),
+            ));
+        }
         let mut connection = Self::open_connection(&self.custody)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = self.clock.unix_millis()?;
-        replication::observe_replication_time(&transaction, now, self.replication_clock_policy)?;
-        let snapshot = replication::read_snapshot(&transaction)?;
-        let mut status = Self::read_status_from_connection(&transaction)?;
-        status.trusted_public_keys = lifecycle::live_public_keys(&snapshot, now.as_secs())?;
+        let mut status = Self::read_status_from_connection(&transaction, &self.enrollment)?;
+        let snapshot = &status.issuer_state;
+        replication::authenticated_read(
+            &transaction,
+            snapshot,
+            now,
+            self.replication_clock_policy,
+            &self.enrollment,
+            local.as_ref(),
+            false,
+        )?;
+        status.trusted_public_keys =
+            lifecycle::live_public_keys(snapshot, now.as_secs(), &self.enrollment)?;
+        let fence = Self::read_cluster_fence_from_connection(&transaction)?;
+        lifecycle::persist_observed_time(&transaction, now)?;
+        if Self::read_cluster_fence_from_connection(&transaction)? != fence
+            || replication::read_snapshot(&transaction)? != *snapshot
+            || lifecycle::persisted_time_floor(&transaction)? != (now.get(), snapshot.rotated_at)
+        {
+            return Err(AuthorityStoreError::Fence(
+                "authority or election fence changed during status inspection".into(),
+            ));
+        }
+        self.custody.validate(&transaction)?;
+        if let Some(head) = &local {
+            head.require_current(snapshot)?;
+        }
         transaction.commit()?;
-        Ok(status)
+        self.custody.validate(&connection)?;
+        if let Some(head) = &local {
+            head.require_current(snapshot)?;
+        }
+        Ok((status, fence))
     }
 
-    pub fn rotate(&self) -> Result<AuthorityStatus, AuthorityStoreError> {
-        self.mutate_lifecycle(None, None)
+    pub fn rotate(
+        &self,
+        successor: AuthoritySigningLease,
+    ) -> Result<AuthorityStatus, AuthorityStoreError> {
+        self.mutate_lifecycle(None, Some(successor))
     }
 
     pub fn snapshot(&self) -> Result<AuthoritySnapshot, AuthorityStoreError> {
+        Ok(self.status()?.issuer_state)
+    }
+
+    /// Historical inspection must still work during a clock outage. A fence
+    /// read never confers authority to sign or proves a current election.
+    pub fn cluster_fence(&self) -> Result<AuthorityClusterFence, AuthorityStoreError> {
         let mut connection = Self::open_connection(&self.custody)?;
         let transaction = connection.transaction()?;
-        let (public_key, generation, rotated_at) =
-            Self::read_public_state_from_connection(&transaction)?;
-        let snapshot = AuthoritySnapshot {
-            public_key_hex: public_key.to_hex(),
-            generation,
-            rotated_at,
-            trusted_keys: Self::read_trusted_key_snapshots(&transaction)?,
-        };
-        transaction.commit()?;
-        Ok(snapshot)
-    }
-
-    pub fn current_keypair(&self) -> Result<Keypair, AuthorityStoreError> {
-        self.read_current_keypair()
-    }
-
-    pub fn local_keypair(&self) -> Result<Keypair, AuthorityStoreError> {
-        let connection = Self::open_connection(&self.custody)?;
-        Self::read_keypair_from_connection(&connection)
-    }
-
-    pub fn commit_budget_snapshot_anchor_set(
-        &self,
-        anchor_set_digest: &str,
-        leader_url: &str,
-        election_term: u64,
-        committed_at: u64,
-    ) -> Result<Vec<SignedBudgetSnapshotAnchorCommitment>, AuthorityStoreError> {
-        if anchor_set_digest.len() != 64
-            || !anchor_set_digest
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || leader_url.is_empty()
-            || election_term == 0
-        {
-            return Err(AuthorityStoreError::Fence(
-                "budget snapshot anchor commitment identity is invalid".to_string(),
-            ));
-        }
-        let election_term_sqlite = i64::try_from(election_term).map_err(|_| {
-            AuthorityStoreError::Fence(
-                "budget snapshot anchor election term exceeds SQLite range".to_string(),
-            )
-        })?;
-        let committed_at_sqlite = i64::try_from(committed_at).map_err(|_| {
-            AuthorityStoreError::Fence(
-                "budget snapshot anchor commit time exceeds SQLite range".to_string(),
-            )
-        })?;
-        let mut connection = Self::open_connection(&self.custody)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        lifecycle::observe_time(&transaction, self.clock.unix_millis()?)?;
-        chio_kernel::authority::replication::validate_state(&replication::read_snapshot(
+        let snapshot = replication::read_snapshot(&transaction)?;
+        let _ = replication::authenticated_chain_commitments(
             &transaction,
-        )?)?;
-        let keypair = Self::read_keypair_from_connection(&transaction)?;
-        let signer_public_key = keypair.public_key().to_hex();
-        let latest = transaction
-            .query_row(
-                r#"
-                SELECT commit_sequence, anchor_set_digest, leader_url, election_term,
-                       signer_public_key
-                FROM authority_budget_anchor_commits
-                ORDER BY commit_sequence DESC LIMIT 1
-                "#,
-                [],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, String>(4)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let already_committed = latest
-            .as_ref()
-            .is_some_and(|(_, digest, leader, term, signer)| {
-                digest == anchor_set_digest
-                    && leader == leader_url
-                    && *term == election_term_sqlite
-                    && signer == &signer_public_key
-            });
-        if !already_committed {
-            let (previous_sequence, previous_chain_digest) = transaction
-                .query_row(
-                    r#"
-                    SELECT commit_sequence, chain_digest
-                    FROM authority_budget_anchor_commits
-                    ORDER BY commit_sequence DESC LIMIT 1
-                    "#,
-                    [],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-                )
-                .optional()?
-                .unwrap_or((
-                    0,
-                    "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
-                ));
-            let commit_sequence = u64::try_from(previous_sequence)
-                .ok()
-                .and_then(|value| value.checked_add(1))
-                .ok_or_else(|| {
-                    AuthorityStoreError::Fence(
-                        "budget snapshot anchor commitment sequence overflowed".to_string(),
-                    )
-                })?;
-            let mut body = BudgetSnapshotAnchorCommitment {
-                schema: "chio.budget-snapshot-anchor-commitment.v1".to_string(),
-                commit_sequence,
-                previous_chain_digest,
-                chain_digest: String::new(),
-                anchor_set_digest: anchor_set_digest.to_string(),
-                leader_url: leader_url.to_string(),
-                election_term,
-                committed_at,
-                signer_public_key,
-            };
-            body.chain_digest = budget_snapshot_anchor_chain_digest(&body)
-                .map_err(|error| AuthorityStoreError::Fence(error.to_string()))?;
-            let signature = chio_core::CanonicalBytes::from_serializable(&body)
-                .and_then(|canonical| {
-                    keypair.sign_wrapped("chio.budget-snapshot-anchor-commitment.v1", &canonical)
-                })
-                .map_err(|error| AuthorityStoreError::Fence(error.to_string()))?;
-            let commit_sequence_sqlite = i64::try_from(commit_sequence).map_err(|_| {
-                AuthorityStoreError::Fence(
-                    "budget snapshot anchor commitment sequence exceeds SQLite range".to_string(),
-                )
-            })?;
-            transaction.execute(
-                r#"
-                INSERT INTO authority_budget_anchor_commits (
-                    commit_sequence, previous_chain_digest, chain_digest,
-                    anchor_set_digest, leader_url, election_term, committed_at,
-                    signer_public_key, signature
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                "#,
-                params![
-                    commit_sequence_sqlite,
-                    &body.previous_chain_digest,
-                    &body.chain_digest,
-                    &body.anchor_set_digest,
-                    &body.leader_url,
-                    election_term_sqlite,
-                    committed_at_sqlite,
-                    &body.signer_public_key,
-                    signature.to_hex(),
-                ],
-            )?;
-        }
-        let chain = Self::read_budget_anchor_commit_chain(&transaction)?;
+            &snapshot,
+            &self.enrollment,
+        )?;
+        let fence = Self::read_cluster_fence_from_connection(&transaction)?;
+        self.custody.validate(&transaction)?;
         transaction.commit()?;
-        Ok(chain)
-    }
-
-    pub fn cluster_fence(&self) -> Result<AuthorityClusterFence, AuthorityStoreError> {
-        let connection = Self::open_connection(&self.custody)?;
-        Self::read_cluster_fence_from_connection(&connection)
+        Ok(fence)
     }
 
     pub fn seed_cluster_fence(
@@ -339,34 +249,9 @@ impl SqliteCapabilityAuthority {
         leader_url: Option<&str>,
         election_term: u64,
     ) -> Result<bool, AuthorityStoreError> {
-        authority_sqlite_integer(election_term, "election term")?;
-        let mut connection = Self::open_connection(&self.custody)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let current = Self::read_cluster_fence_from_connection(&transaction)?;
-        let (_, authority_generation, authority_rotated_at) =
-            Self::read_public_state_from_connection(&transaction)?;
-        let next_leader = leader_url.map(ToOwned::to_owned);
-        let same_term_same_leader = election_term == current.election_term
-            && current.leader_url.as_deref() == next_leader.as_deref();
-        let fence_authority_state_is_stale = (current.election_term > 0
-            || current.leader_url.is_some())
-            && (current.authority_generation != authority_generation
-                || current.authority_rotated_at != authority_rotated_at);
-        let should_update = election_term > current.election_term
-            || (election_term == current.election_term
-                && current.leader_url.is_none()
-                && next_leader.is_some())
-            || (same_term_same_leader && fence_authority_state_is_stale);
-        if should_update {
-            Self::write_cluster_fence_to_connection(
-                &transaction,
-                next_leader,
-                election_term,
-                self.clock.unix_millis()?.as_secs(),
-            )?;
-        }
-        transaction.commit()?;
-        Ok(should_update)
+        self.update_fence(leader_url, election_term, |current, snapshot| {
+            Ok(current.may_seed(snapshot, leader_url, election_term))
+        })
     }
 
     pub fn enforce_cluster_fence(
@@ -374,46 +259,69 @@ impl SqliteCapabilityAuthority {
         leader_url: &str,
         election_term: u64,
     ) -> Result<(), AuthorityStoreError> {
+        self.update_fence(Some(leader_url), election_term, |current, snapshot| {
+            current.require_transition(snapshot, leader_url, election_term)?;
+            Ok(true)
+        })?;
+        Ok(())
+    }
+
+    fn update_fence(
+        &self,
+        leader_url: Option<&str>,
+        election_term: u64,
+        decide: impl FnOnce(
+            &AuthorityClusterFence,
+            &AuthoritySnapshot,
+        ) -> Result<bool, AuthorityStoreError>,
+    ) -> Result<bool, AuthorityStoreError> {
         authority_sqlite_integer(election_term, "election term")?;
+        if leader_url.is_some_and(|url| url.trim().is_empty() || election_term == 0) {
+            return Err(AuthorityStoreError::Fence(
+                "invalid authority leader or election term".into(),
+            ));
+        }
+        let local = self.enrollment.observe_head()?;
         let mut connection = Self::open_connection(&self.custody)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let current = Self::read_cluster_fence_from_connection(&transaction)?;
-        let (_, authority_generation, authority_rotated_at) =
-            Self::read_public_state_from_connection(&transaction)?;
-        if (current.election_term > 0 || current.leader_url.is_some())
-            && (current.authority_generation != authority_generation
-                || current.authority_rotated_at != authority_rotated_at)
-        {
-            return Err(AuthorityStoreError::Fence(format!(
-                "persisted authority fence generation `{}` rotated_at `{}` does not match current authority generation `{authority_generation}` rotated_at `{authority_rotated_at}`",
-                current.authority_generation, current.authority_rotated_at
-            )));
-        }
-        if election_term < current.election_term {
-            return Err(AuthorityStoreError::Fence(format!(
-                "stale authority term `{election_term}` is below persisted term `{}`",
-                current.election_term
-            )));
-        }
-        if election_term == current.election_term
-            && current
-                .leader_url
-                .as_deref()
-                .is_some_and(|current_leader| current_leader != leader_url)
-        {
-            return Err(AuthorityStoreError::Fence(format!(
-                "authority term `{election_term}` is already fenced to leader `{}`",
-                current.leader_url.unwrap_or_default()
-            )));
-        }
-        Self::write_cluster_fence_to_connection(
+        let now = self.clock.unix_millis()?;
+        let snapshot = replication::read_snapshot(&transaction)?;
+        replication::authenticated_read(
             &transaction,
-            Some(leader_url.to_string()),
-            election_term,
-            self.clock.unix_millis()?.as_secs(),
+            &snapshot,
+            now,
+            self.replication_clock_policy,
+            &self.enrollment,
+            local.as_ref(),
+            false,
         )?;
+        let current = Self::read_cluster_fence_from_connection(&transaction)?;
+        let update = decide(&current, &snapshot)?;
+        if update {
+            let next = AuthorityClusterFence {
+                leader_url: leader_url.map(ToOwned::to_owned),
+                election_term,
+                updated_at: now.as_secs(),
+                authority_generation: snapshot.generation,
+                authority_rotated_at: snapshot.rotated_at,
+            };
+            lifecycle::persist_observed_time(&transaction, now)?;
+            Self::write_cluster_fence_to_connection(&transaction, &next)?;
+            if replication::read_snapshot(&transaction)? != snapshot
+                || lifecycle::persisted_time_floor(&transaction)?
+                    != (now.get(), snapshot.rotated_at)
+            {
+                return Err(AuthorityStoreError::Fence(
+                    "authority changed during fence update".into(),
+                ));
+            }
+        }
+        self.custody.validate(&transaction)?;
+        if let Some(head) = &local {
+            head.require_current(&snapshot)?;
+        }
         transaction.commit()?;
-        Ok(())
+        Ok(update)
     }
 
     fn validate_required_rows(connection: &Connection) -> Result<(), AuthorityStoreError> {
@@ -424,6 +332,14 @@ impl SqliteCapabilityAuthority {
         )?;
         if !identity {
             return Err(AuthorityStoreError::MissingIdentity);
+        }
+        let history: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM authority_state s JOIN authority_trusted_keys k ON k.key_id = s.signer_key_id WHERE s.singleton_id = 1)",
+            [],
+            |row| row.get(0),
+        )?;
+        if !history {
+            return Err(AuthorityStoreError::MissingIssuerHistory);
         }
         let fence: bool = connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM authority_cluster_fence WHERE singleton_id = 1)",
@@ -447,93 +363,47 @@ impl SqliteCapabilityAuthority {
         {
             return Err(AuthorityStoreError::MissingIdentity);
         }
+        crate::schema_version::validate_catalog(&snapshot, AUTHORITY_SCHEMA)?;
+        let mode: String = snapshot.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(AuthorityStoreError::UnsupportedJournalMode { found: mode });
+        }
         Self::validate_required_rows(&snapshot)?;
         custody.validate(&snapshot)?;
         snapshot.commit()?;
         connection.execute_batch("PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;")?;
+        #[cfg(test)]
+        test_fault::install(&connection)?;
         Ok(connection)
     }
 
     fn read_status_from_connection(
         connection: &Connection,
+        enrollment: &AuthorityEnrollment,
     ) -> Result<AuthorityStatus, AuthorityStoreError> {
-        let (public_key, generation, rotated_at) =
-            Self::read_public_state_from_connection(connection)?;
+        let state = replication::read_snapshot(connection)?;
+        chio_kernel::authority::replication::validate_enrolled_state(&state, enrollment.keys())?;
+        let public_key = enrollment.issuer(&state.key_id)?;
+        let trusted_public_keys = state
+            .trusted_keys
+            .iter()
+            .map(|record| enrollment.issuer(&record.key_id))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(AuthorityStatus {
-            issuer_state: replication::read_snapshot(connection)?,
+            generation: state.generation,
+            rotated_at: state.rotated_at,
+            issuer_state: state,
             public_key,
-            generation,
-            rotated_at,
-            trusted_public_keys: Self::read_trusted_public_keys(connection)?,
+            trusted_public_keys,
         })
-    }
-
-    fn read_keypair_from_connection(
-        connection: &Connection,
-    ) -> Result<Keypair, AuthorityStoreError> {
-        let seed_hex = connection.query_row(
-            r#"
-            SELECT seed_hex
-            FROM authority_state
-            WHERE singleton_id = 1
-            "#,
-            [],
-            |row| row.get::<_, String>(0),
-        )?;
-        Keypair::from_seed_hex(seed_hex.trim()).map_err(Into::into)
-    }
-
-    fn read_budget_anchor_commit_chain(
-        connection: &Connection,
-    ) -> Result<Vec<SignedBudgetSnapshotAnchorCommitment>, AuthorityStoreError> {
-        let mut statement = connection.prepare(
-            r#"
-            SELECT commit_sequence, previous_chain_digest, chain_digest,
-                   anchor_set_digest, leader_url, election_term, committed_at,
-                   signer_public_key, signature
-            FROM authority_budget_anchor_commits
-            ORDER BY commit_sequence
-            "#,
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, i64>(6)?,
-                row.get::<_, String>(7)?,
-                row.get::<_, String>(8)?,
-            ))
-        })?;
-        rows.map(|row| {
-            let (sequence, previous, chain, anchors, leader, term, at, signer, signature) = row?;
-            Ok(SignedBudgetSnapshotAnchorCommitment {
-                body: BudgetSnapshotAnchorCommitment {
-                    schema: "chio.budget-snapshot-anchor-commitment.v1".to_string(),
-                    commit_sequence: authority_unsigned(sequence, "anchor sequence")?,
-                    previous_chain_digest: previous,
-                    chain_digest: chain,
-                    anchor_set_digest: anchors,
-                    leader_url: leader,
-                    election_term: authority_unsigned(term, "anchor election term")?,
-                    committed_at: authority_unsigned(at, "anchor commit time")?,
-                    signer_public_key: signer,
-                },
-                signature: Signature::from_hex(&signature)?,
-            })
-        })
-        .collect()
     }
 
     fn read_public_state_from_connection(
         connection: &Connection,
-    ) -> Result<(PublicKey, u64, u64), AuthorityStoreError> {
-        let (public_key_hex, generation, rotated_at) = connection.query_row(
+    ) -> Result<(KeyId, u64, u64), AuthorityStoreError> {
+        let (signer_key_id, generation, rotated_at) = connection.query_row(
             r#"
-            SELECT public_key_hex, generation, rotated_at
+            SELECT signer_key_id, generation, rotated_at
             FROM authority_state
             WHERE singleton_id = 1
             "#,
@@ -546,9 +416,9 @@ impl SqliteCapabilityAuthority {
                 ))
             },
         )?;
-        let public_key = PublicKey::from_hex(public_key_hex.trim())?;
+        let key_id = KeyId::from_hex(&signer_key_id)?;
         Ok((
-            public_key,
+            key_id,
             authority_unsigned(
                 authority_generation(authority_unsigned(generation, "generation")?)?,
                 "generation",
@@ -557,43 +427,14 @@ impl SqliteCapabilityAuthority {
         ))
     }
 
-    fn read_current_keypair(&self) -> Result<Keypair, AuthorityStoreError> {
-        let mut connection = Self::open_connection(&self.custody)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        lifecycle::observe_time(&transaction, self.clock.unix_millis()?)?;
-        chio_kernel::authority::replication::validate_state(&replication::read_snapshot(
-            &transaction,
-        )?)?;
-        let keypair = Self::read_keypair_from_connection(&transaction)?;
-        let status = Self::read_status_from_connection(&transaction)?;
-        if keypair.public_key() != status.public_key {
-            return Err(AuthorityStoreError::Fence(format!(
-                "local signing seed public key {} does not match replicated authority public key {}",
-                keypair.public_key().to_hex(),
-                status.public_key.to_hex(),
-            )));
-        }
-        transaction.commit()?;
-        Ok(keypair)
-    }
-
-    fn read_trusted_public_keys(
-        connection: &Connection,
-    ) -> Result<Vec<PublicKey>, AuthorityStoreError> {
-        Self::read_trusted_key_snapshots(connection)?
-            .into_iter()
-            .map(|key| PublicKey::from_hex(&key.public_key_hex).map_err(AuthorityStoreError::from))
-            .collect()
-    }
-
     fn read_trusted_key_snapshots(
         connection: &Connection,
     ) -> Result<Vec<AuthorityTrustedKeySnapshot>, AuthorityStoreError> {
         let mut statement = connection.prepare(
             r#"
-            SELECT public_key_hex, generation, activated_at, lifecycle_json
+            SELECT key_id, generation, activated_at, lifecycle_json
             FROM authority_trusted_keys
-            ORDER BY generation ASC, activated_at ASC, public_key_hex ASC
+            ORDER BY generation ASC, activated_at ASC, key_id ASC
             "#,
         )?;
         let rows = statement.query_map([], |row| {
@@ -606,8 +447,9 @@ impl SqliteCapabilityAuthority {
         })?;
         rows.map(|row| {
             let (key, generation, at, lifecycle) = row?;
+            let key_id = KeyId::from_hex(&key)?;
             Ok(AuthorityTrustedKeySnapshot {
-                public_key_hex: PublicKey::from_hex(key.trim())?.to_hex(),
+                key_id,
                 generation: authority_unsigned(
                     authority_generation(authority_unsigned(
                         generation,
@@ -654,13 +496,10 @@ impl SqliteCapabilityAuthority {
 
     fn write_cluster_fence_to_connection(
         connection: &Connection,
-        leader_url: Option<String>,
-        election_term: u64,
-        now: u64,
+        next: &AuthorityClusterFence,
     ) -> Result<(), AuthorityStoreError> {
-        let (_, authority_generation, authority_rotated_at) =
-            Self::read_public_state_from_connection(connection)?;
-        connection.execute(
+        write_authority_row(
+            connection,
             r#"
             UPDATE authority_cluster_fence
             SET
@@ -672,81 +511,19 @@ impl SqliteCapabilityAuthority {
             WHERE singleton_id = 1
             "#,
             params![
-                leader_url,
-                authority_sqlite_integer(election_term, "election term")?,
-                authority_sqlite_integer(now, "fence update time")?,
-                authority_sqlite_integer(authority_generation, "fence generation")?,
-                authority_sqlite_integer(authority_rotated_at, "fence rotation time")?,
+                next.leader_url,
+                authority_sqlite_integer(next.election_term, "election term")?,
+                authority_sqlite_integer(next.updated_at, "fence update time")?,
+                authority_sqlite_integer(next.authority_generation, "fence generation")?,
+                authority_sqlite_integer(next.authority_rotated_at, "fence rotation time")?,
             ],
         )?;
+        if &Self::read_cluster_fence_from_connection(connection)? != next {
+            return Err(AuthorityStoreError::Fence(
+                "authority fence readback mismatch".into(),
+            ));
+        }
         Ok(())
-    }
-}
-
-impl CapabilityAuthority for SqliteCapabilityAuthority {
-    fn authority_public_key(&self) -> Result<PublicKey, KernelError> {
-        self.status()
-            .map(|status| status.public_key)
-            .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
-    }
-
-    fn trusted_public_keys(&self) -> Vec<PublicKey> {
-        self.status()
-            .map(|status| status.trusted_public_keys)
-            .unwrap_or_default()
-    }
-
-    fn check_issuer_lifecycle(
-        &self,
-        issuer: &PublicKey,
-        issued_at: u64,
-        now: u64,
-    ) -> Result<(), KernelError> {
-        self.check_managed_issuer(issuer, issued_at, now)
-    }
-
-    fn issue_capability(
-        &self,
-        subject: &PublicKey,
-        scope: ChioScope,
-        ttl_seconds: u64,
-    ) -> Result<CapabilityToken, KernelError> {
-        ensure_capability_issuance_supported(&scope)?;
-        let issue = || -> Result<CapabilityToken, AuthorityStoreError> {
-            let mut connection = Self::open_connection(&self.custody)?;
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let observed = self.clock.unix_millis()?;
-            lifecycle::observe_time(&transaction, observed)?;
-            let keypair = Self::read_keypair_from_connection(&transaction)?;
-            let snapshot = replication::read_snapshot(&transaction)?;
-            chio_kernel::authority::replication::validate_state(&snapshot)?;
-            if keypair.public_key().to_hex() != snapshot.public_key_hex {
-                return Err(AuthorityStoreError::Fence(
-                    "issuance requires custody of the current head".into(),
-                ));
-            }
-            let now = observed.as_secs();
-            let body = CapabilityTokenBody {
-                id: format!("cap-{}", Uuid::now_v7()),
-                issuer: keypair.public_key(),
-                subject: subject.clone(),
-                scope,
-                issued_at: now,
-                expires_at: now.checked_add(ttl_seconds).ok_or_else(|| {
-                    AuthorityStoreError::Fence(
-                        "capability expiry overflows the timestamp domain".into(),
-                    )
-                })?,
-                delegation_chain: vec![],
-                aggregate_invocation_budget: None,
-            };
-
-            let capability = CapabilityToken::sign(body, &keypair)?;
-            transaction.commit()?;
-            Ok(capability)
-        };
-        issue().map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
     }
 }
 
@@ -756,219 +533,4 @@ impl CapabilityAuthority for SqliteCapabilityAuthority {
     clippy::unwrap_used,
     reason = "Test and proof fixtures deliberately fail on violated setup invariants."
 )]
-mod tests {
-    use std::fs;
-
-    use super::*;
-    use chio_core::capability::scope::{Operation, ToolGrant};
-    use chio_kernel::LocalCapabilityAuthority;
-
-    fn authority_db_path(prefix: &str) -> (tempfile::TempDir, std::path::PathBuf) {
-        let (directory, _) = chio_test_support::temp_sqlite_path(prefix);
-        let path = directory.path().join("authority").join("authority.sqlite3");
-        (directory, path)
-    }
-
-    #[test]
-    fn local_capability_authority_signs_capabilities() {
-        let authority = LocalCapabilityAuthority::new(Keypair::generate());
-        let subject = Keypair::generate().public_key();
-        let capability = authority
-            .issue_capability(
-                &subject,
-                ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: "srv-a".to_string(),
-                        tool_name: "read_file".to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    resource_grants: vec![],
-                    prompt_grants: vec![],
-                },
-                300,
-            )
-            .unwrap();
-
-        assert_eq!(capability.subject, subject);
-        assert_eq!(capability.issuer, authority.authority_public_key().unwrap());
-        assert!(capability.id.starts_with("cap-"));
-        assert!(capability.verify_integrity_embedded_key().unwrap());
-    }
-
-    #[test]
-    fn sqlite_capability_authority_persists_and_rotates_across_handles() {
-        let (_path_dir, path) = authority_db_path("chio-authority");
-        let authority_a = SqliteCapabilityAuthority::open(&path).unwrap();
-        let authority_b = SqliteCapabilityAuthority::open(&path).unwrap();
-
-        let before = authority_a.status().unwrap();
-        assert_eq!(before.generation, 1);
-        assert_eq!(authority_b.status().unwrap().public_key, before.public_key);
-
-        let rotated = authority_a.rotate().unwrap();
-        assert_eq!(rotated.generation, 2);
-        assert_ne!(rotated.public_key, before.public_key);
-
-        let observed = authority_b.status().unwrap();
-        assert_eq!(observed.public_key, rotated.public_key);
-        assert_eq!(observed.generation, rotated.generation);
-
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn sqlite_capability_authority_issues_with_current_rotated_key() {
-        let (_path_dir, path) = authority_db_path("chio-authority-issue");
-        let authority = SqliteCapabilityAuthority::open(&path).unwrap();
-        let subject = Keypair::generate().public_key();
-        let first = authority
-            .issue_capability(
-                &subject,
-                ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: "srv-a".to_string(),
-                        tool_name: "read_file".to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    resource_grants: vec![],
-                    prompt_grants: vec![],
-                },
-                300,
-            )
-            .unwrap();
-        let rotated = authority.rotate().unwrap();
-        let second = authority
-            .issue_capability(
-                &subject,
-                ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: "srv-a".to_string(),
-                        tool_name: "read_file".to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    resource_grants: vec![],
-                    prompt_grants: vec![],
-                },
-                300,
-            )
-            .unwrap();
-
-        assert_ne!(first.issuer, second.issuer);
-        assert_eq!(second.issuer, rotated.public_key);
-        assert!(second.verify_integrity_embedded_key().unwrap());
-
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn sqlite_capability_authority_snapshot_updates_public_view_without_copying_seed() {
-        let (_source_path_dir, source_path) = authority_db_path("chio-authority-source");
-        let (_follower_path_dir, follower_path) = authority_db_path("chio-authority-follower");
-        let source = SqliteCapabilityAuthority::open(&source_path).unwrap();
-        let follower = SqliteCapabilityAuthority::open(&follower_path).unwrap();
-
-        let follower_local_key = follower.current_keypair().unwrap().public_key();
-        let anchor = source.initialize_replication("test-custody").unwrap();
-        follower.pin_replication_anchor(&anchor).unwrap();
-        let rotated = source.rotate().unwrap();
-        let snapshot = source.signed_snapshot().unwrap();
-
-        assert!(follower.apply_signed_snapshot(&snapshot).unwrap());
-
-        let follower_status = follower.status().unwrap();
-        assert_eq!(follower_status.public_key, rotated.public_key);
-        assert_eq!(follower_status.generation, rotated.generation);
-        let error = match follower.current_keypair() {
-            Ok(_) => panic!("mismatched follower keypair should be rejected"),
-            Err(error) => error.to_string(),
-        };
-        assert!(error.contains("does not match replicated authority public key"));
-        assert!(error.contains(&follower_local_key.to_hex()));
-
-        let _ = fs::remove_file(source_path);
-        let _ = fs::remove_file(follower_path);
-    }
-
-    #[test]
-    fn sqlite_capability_authority_same_term_snapshot_does_not_clear_fenced_leader() {
-        let (_path_dir, path) = authority_db_path("chio-authority-fence");
-        let authority = SqliteCapabilityAuthority::open(&path).unwrap();
-
-        assert!(authority
-            .seed_cluster_fence(Some("http://leader-a"), 7)
-            .unwrap());
-        assert!(!authority.seed_cluster_fence(None, 7).unwrap());
-
-        let fence = authority.cluster_fence().unwrap();
-        let status = authority.status().unwrap();
-        assert_eq!(fence.election_term, 7);
-        assert_eq!(fence.leader_url.as_deref(), Some("http://leader-a"));
-        assert_eq!(fence.authority_generation, status.generation);
-        assert_eq!(fence.authority_rotated_at, status.rotated_at);
-
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn sqlite_capability_authority_enforce_cluster_fence_rejects_stale_rotation() {
-        let (_path_dir, path) = authority_db_path("chio-authority-fence-stale-rotation");
-        let authority = SqliteCapabilityAuthority::open(&path).unwrap();
-
-        assert!(authority
-            .seed_cluster_fence(Some("http://leader-a"), 7)
-            .unwrap());
-        let fence = authority.cluster_fence().unwrap();
-        authority.rotate().unwrap();
-
-        let error = authority
-            .enforce_cluster_fence("http://leader-a", 7)
-            .expect_err("stale persisted fence should fail closed")
-            .to_string();
-        assert!(error.contains("persisted authority fence generation"));
-        assert!(error.contains(&fence.authority_generation.to_string()));
-
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn sqlite_capability_authority_seed_cluster_fence_refreshes_same_term_authority_state() {
-        let (_path_dir, path) = authority_db_path("chio-authority-fence-same-term-refresh");
-        let authority = SqliteCapabilityAuthority::open(&path).unwrap();
-
-        assert!(authority
-            .seed_cluster_fence(Some("http://leader-a"), 7)
-            .unwrap());
-        authority.rotate().unwrap();
-
-        assert!(authority
-            .seed_cluster_fence(Some("http://leader-a"), 7)
-            .unwrap());
-        authority
-            .enforce_cluster_fence("http://leader-a", 7)
-            .expect("same-term reseed should refresh authority generation");
-
-        let fence = authority.cluster_fence().unwrap();
-        let status = authority.status().unwrap();
-        assert_eq!(fence.election_term, 7);
-        assert_eq!(fence.leader_url.as_deref(), Some("http://leader-a"));
-        assert_eq!(fence.authority_generation, status.generation);
-        assert_eq!(fence.authority_rotated_at, status.rotated_at);
-
-        let _ = fs::remove_file(path);
-    }
-}
+mod tests;
