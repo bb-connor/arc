@@ -12,18 +12,20 @@ fn strict_nonce_state(routes: Vec<RouteEntry>) -> Arc<ProxyState> {
 }
 
 fn strict_nonce_state_with_upstream(routes: Vec<RouteEntry>, upstream: String) -> Arc<ProxyState> {
-    let keypair = Keypair::generate();
+    let signers = test_custody::signers();
     let approval_store: Arc<dyn ApprovalStore> = Arc::new(InMemoryApprovalStore::new());
-    let signer_public_key = keypair.public_key();
-    let trusted_capability_issuers = vec![signer_public_key.clone()];
-    let trusted_receipt_signers = vec![signer_public_key];
-    let mut evaluator = RequestEvaluator::new_ephemeral_with_approval_store(
-        routes,
-        keypair.clone(),
-        "test-policy".to_string(),
-        Arc::clone(&approval_store),
-    )
-    .with_anonymous_reads(true);
+    let trusted_capability_issuers = vec![test_custody::issuer_key()];
+    let receipt_signers = signers.receipt_signers().test_unwrap();
+    let mut evaluator =
+        RequestEvaluator::new_ephemeral_with_approval_store_and_trusted_capability_issuers(
+            routes,
+            signers.http_authority_signers(),
+            "test-policy".to_string(),
+            Arc::clone(&approval_store),
+            trusted_capability_issuers.clone(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
     evaluator.enable_strict_execution_nonce_for_tests();
     let egress_contract = default_upstream_egress_contract(&upstream).test_unwrap();
     let http_client = client_builder_with_contract(&egress_contract)
@@ -34,7 +36,7 @@ fn strict_nonce_state_with_upstream(routes: Vec<RouteEntry>, upstream: String) -
         clock: clock::ProxyClock::default(),
         stop: evaluator.stop_control().clone(),
         evaluator,
-        signer_keypair: keypair,
+        signers,
         upstream,
         http_client,
         egress_contract,
@@ -50,7 +52,7 @@ fn strict_nonce_state_with_upstream(routes: Vec<RouteEntry>, upstream: String) -
         revocation_store: None,
         revoked_capability_ids: Mutex::new(HashSet::new()),
         trusted_capability_issuers,
-        trusted_receipt_signers,
+        receipt_signers,
         sidecar_control_token: None,
         budget_store: None,
         mediation_hold_capable: false,

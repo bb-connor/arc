@@ -118,7 +118,7 @@ impl ApprovalHarness {
         let evidence = Arc::new(chio_store_sqlite::SqliteReceiptStore::open(&evidence_path)?);
         let policy_hash = chio_core_types::sha256_hex(policy.as_bytes());
         let mut kernel = build_mediation_kernel(
-            &self.signer,
+            &crate::proxy::test_custody::signers_with_capability(&self.signer),
             super::super::MediationBudget::Durable(durable),
             super::super::MediationPolicy {
                 dpop_replay_authority: None,

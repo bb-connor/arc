@@ -88,7 +88,7 @@ fn mediation_refuses_mismatched_dpop_descriptor_without_replacing_activation() {
     let signer = Keypair::generate();
     let build = |configured: &DpopReplayAuthority| {
         build_mediation_kernel(
-            &signer,
+            &crate::proxy::test_custody::signers_with_capability(&signer),
             MediationBudget::Durable(DurableAdmissionStores::serving(&authority)),
             MediationPolicy {
                 dpop_replay_authority: Some(configured),

@@ -6,7 +6,7 @@ fn product_default_guards_mediation_preserves_authority_policy_identity() {
     let provided = chio_core_types::sha256_hex(b"authority-policy-with-configured-guards");
     for hash in [Some(provided.as_str()), None] {
         let kernel = build_mediation_kernel(
-            &signer,
+            &crate::proxy::test_custody::signers_with_capability(&signer),
             MediationBudget::Configured(Arc::new(InMemoryBudgetStore::new())),
             MediationPolicy {
                 dpop_replay_authority: None,

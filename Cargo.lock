@@ -2578,6 +2578,7 @@ dependencies = [
  "chio-http-core",
  "chio-http-serve",
  "chio-kernel",
+ "chio-kernel-core",
  "chio-metrics-spec",
  "chio-openapi",
  "chio-pki",
