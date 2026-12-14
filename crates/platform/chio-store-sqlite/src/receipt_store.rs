@@ -2536,34 +2536,6 @@ fn resync_head_after_write(
     verify_head_against_latest_checkpoint(connection, head, trusted, checkpoints)
 }
 
-#[cfg(test)]
-fn commit_receipt_batch(
-    pool: &Pool<SqliteConnectionManager>,
-    head_state: &mut WriterHeadState,
-    incremental_verification: bool,
-    rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
-    requests: Vec<ReceiptCommitRequest>,
-    health: &ReceiptCommitWriterHealth,
-    trust: &ReceiptTrustSource,
-    checkpoint_keys: &CheckpointKeySlot,
-) -> Option<ReceiptStoreError> {
-    commit_receipt_batch_with_completions(
-        pool,
-        head_state,
-        ReceiptWriterQualification {
-            trust,
-            incremental_verification,
-            rollback_anchor,
-            sink_qualification: None,
-            checkpoint_keys,
-        },
-        requests,
-        health,
-        Vec::new(),
-        Vec::new(),
-    )
-}
-
 fn commit_receipt_batch_with_completions(
     pool: &Pool<SqliteConnectionManager>,
     head_state: &mut WriterHeadState,
