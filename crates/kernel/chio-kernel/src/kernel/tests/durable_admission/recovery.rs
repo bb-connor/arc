@@ -5,7 +5,6 @@ mod returned_output_guard;
 
 use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
-use crate::kernel::receipt_identity::ReceiptTenant;
 use chio_core_types::crypto::AuthorityRole;
 use chio_kernel_core::VerifiedCapability;
 
@@ -233,7 +232,7 @@ fn top_level_durable_admission_commits_before_dispatch_and_blocks_replay() {
     // Independently prepare the same challenger twice. Only the first
     // capture happens before dispatch. The second must fail after the row
     // exists even with the right issuer, request and an unused registry.
-    let (other, other_snapshot, registry) =
+    let (other, _, registry) =
         competing_owner(&original, &conflict, &store, &invocations);
     let (late, _, late_registry) = competing_owner(&original, &conflict, &store, &invocations);
     let mut wrong = conflict.clone();
@@ -312,7 +311,7 @@ fn durable_completion_projects_the_canonical_receipt_idempotently() {
         request,
         store: _,
         calls: invocations,
-        original,
+        original: _,
     } = plain("durable-receipt-projection").expect("independent plain admission");
     let projection = AdmissionReceiptProjectionStore::default();
     kernel
@@ -343,7 +342,7 @@ fn completed_replay_heals_a_failed_receipt_projection_without_redispatch() {
         request,
         store,
         calls: invocations,
-        original,
+        original: _,
     } = plain("durable-receipt-projection-recovery").expect("independent plain admission");
     let projection = AdmissionReceiptProjectionStore::default();
     projection.fail_next_append();
@@ -517,7 +516,7 @@ fn failed_terminal_projection_retains_finalizing_operation_and_blocks_redispatch
         request,
         store,
         calls: invocations,
-        original,
+        original: _,
     } = plain("durable-terminal-projection-failure").expect("independent plain admission");
     store.fail_next_terminal_projection();
 
@@ -610,7 +609,6 @@ fn finalization_recovers_after_store_owner_rotation() {
     recovered_kernel.set_budget_store_handle(store.budget_store());
     checking_server(&mut recovered_kernel, &store, &invocations);
 
-    let second_snapshot = recovered_kernel.authority_snapshot();
     store.fail_next_evaluation_begin();
 
     kernel

@@ -6,7 +6,8 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use chio_core::canonical_json_bytes;
-use chio_tee_frame::{Frame, Verdict};
+use chio_core::crypto::KeyId;
+use chio_tee_frame::{UnverifiedFrame, Verdict, VerifiedFrame};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -76,6 +77,14 @@ pub enum WriterError {
     /// Input capture did not contain any frames.
     #[error("cannot bless an empty capture")]
     EmptyCapture,
+    /// A frame verified under a tenant other than the capture's tenant.
+    #[error("capture mixes tenants: expected {expected}, found {found}")]
+    CrossTenant {
+        /// Tenant the first frame verified under.
+        expected: KeyId,
+        /// Tenant of the refused frame.
+        found: KeyId,
+    },
     /// Target path does not contain a `<family>/<name>` suffix.
     #[error("fixture directory must end in <family>/<name>: {0}")]
     InvalidScenarioDir(PathBuf),
@@ -156,15 +165,26 @@ pub fn validate_scenario_dir(dir: &Path) -> Result<ReplayScenario, WriterError> 
 }
 
 /// Write a capture into one fixture directory.
+///
+/// Every frame must already have verified under its tenant's pinned
+/// `CaptureFrame` key, and all frames must share one tenant.
 pub fn write_fixture<I>(dir: impl AsRef<Path>, frames: I) -> Result<FixtureSummary, WriterError>
 where
-    I: IntoIterator<Item = Frame>,
+    I: IntoIterator<Item = VerifiedFrame>,
 {
     let dir = dir.as_ref();
     let scenario = validate_scenario_dir(dir)?;
-    let frames: Vec<Frame> = frames.into_iter().collect();
-    if frames.is_empty() {
-        return Err(WriterError::EmptyCapture);
+    let frames: Vec<VerifiedFrame> = frames.into_iter().collect();
+    let expected = frames
+        .first()
+        .map(VerifiedFrame::tenant)
+        .ok_or(WriterError::EmptyCapture)?;
+    if let Some(found) = frames
+        .iter()
+        .map(VerifiedFrame::tenant)
+        .find(|tenant| *tenant != expected)
+    {
+        return Err(WriterError::CrossTenant { expected, found });
     }
     let frames_in = frames.len();
     let retained = dedupe_last_wins(frames)?;
@@ -177,7 +197,7 @@ where
     let mut redaction_pass_ids = BTreeSet::new();
 
     for retained_frame in &retained {
-        let stripped = stripped_receipt(&retained_frame.frame)?;
+        let stripped = stripped_receipt(retained_frame.frame.frame())?;
         redaction_pass_ids.insert(stripped.redaction_pass_id);
         if !root_receipts.is_empty() {
             root_receipts.push(b'\n');
@@ -287,7 +307,7 @@ struct StrippedReceipt {
     redaction_pass_id: String,
 }
 
-fn stripped_receipt(frame: &Frame) -> Result<StrippedReceipt, WriterError> {
+fn stripped_receipt(frame: &UnverifiedFrame) -> Result<StrippedReceipt, WriterError> {
     let invocation_bytes = canonical_json_bytes(&frame.invocation)?;
     let redacted = reredact_default(&invocation_bytes)?;
     let invocation: Value = chio_core::canonical::UntrustedJsonText::from_wire(
@@ -466,13 +486,32 @@ fn io_error(path: impl Into<PathBuf>, source: io::Error) -> WriterError {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
-    use chio_tee_frame::{FrameInputs, Otel, Provenance, Upstream, UpstreamSystem};
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer};
+    use chio_tee_frame::{
+        sign_frame_body, verify_tenant_sig, FrameInputs, Otel, Provenance, UnsignedFrame, Upstream,
+        UpstreamSystem,
+    };
     use chio_test_support::prelude::*;
     use serde_json::json;
 
-    fn frame(event_id: &str, invocation: Value, verdict: Verdict) -> Frame {
-        Frame::build(FrameInputs {
+    fn frame(event_id: &str, invocation: Value, verdict: Verdict) -> VerifiedFrame {
+        tenant_frame(1, event_id, invocation, verdict)
+    }
+
+    fn tenant_frame(
+        tenant_seed: u8,
+        event_id: &str,
+        invocation: Value,
+        verdict: Verdict,
+    ) -> VerifiedFrame {
+        let signer = RoleSigner::new(
+            AuthorityRole::CaptureFrame,
+            Arc::new(Keypair::from_seed(&[tenant_seed; 32])),
+        );
+        let unsigned = UnsignedFrame::build(FrameInputs {
             event_id: event_id.to_string(),
             ts: "2026-04-25T18:02:11.418Z".to_string(),
             tee_id: "tee-test-1".to_string(),
@@ -498,9 +537,13 @@ mod tests {
                 Verdict::Deny | Verdict::Rewrite => Some("guard:pii.email".to_string()),
             },
             would_have_blocked: !matches!(verdict, Verdict::Allow),
-            tenant_sig: format!("ed25519:{}", "A".repeat(86)),
         })
-        .test_unwrap()
+        .test_unwrap();
+        let signed = sign_frame_body(unsigned, &signer).test_unwrap();
+        let tenant = signer.public_key().test_unwrap();
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::CaptureFrame, tenant.clone())])
+            .test_unwrap();
+        verify_tenant_sig(signed, tenant.id(), &keys).test_unwrap()
     }
 
     #[test]
@@ -546,6 +589,31 @@ mod tests {
         let checkpoint = fs::read_to_string(dir.join(CHECKPOINT_FILENAME)).test_unwrap();
         assert!(checkpoint.starts_with("{\"family\""));
         assert!(checkpoint.contains("\"scenario\":\"openai_responses_shadow/tool_call_with_pii\""));
+    }
+
+    #[test]
+    fn cross_tenant_stream_is_refused() {
+        let tmp = tempfile::TempDir::new().test_unwrap();
+        let dir = tmp.path().join("family").join("name");
+        let frames = vec![
+            tenant_frame(
+                1,
+                "01H7ZZZZZZZZZZZZZZZZZZZZZD",
+                json!({"tool":"a"}),
+                Verdict::Allow,
+            ),
+            tenant_frame(
+                2,
+                "01H7ZZZZZZZZZZZZZZZZZZZZZE",
+                json!({"tool":"b"}),
+                Verdict::Allow,
+            ),
+        ];
+
+        let err = write_fixture(&dir, frames).test_unwrap_err();
+
+        assert!(matches!(err, WriterError::CrossTenant { .. }));
+        assert!(!dir.join(RECEIPTS_FILENAME).exists());
     }
 
     #[test]

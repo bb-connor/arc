@@ -113,11 +113,11 @@ mod tests {
     use super::*;
 
     use chio_core_types::capability::{
-        attenuation::{DelegationLink, DelegationLinkBody},
+        attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
         scope::{ChioScope, Operation, ToolGrant},
         token::CapabilityTokenBody,
     };
-    use chio_core_types::crypto::Keypair;
+    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
     use chio_kernel_core::{RevocationSnapshot, RevocationViewSubject};
     use std::collections::BTreeSet;
 
@@ -146,29 +146,31 @@ mod tests {
             let next_kp = Keypair::generate();
             let body = DelegationLinkBody {
                 capability_id: (*cap_id).to_string(),
-                delegator: last_kp.public_key(),
-                delegatee: next_kp.public_key(),
+                delegator: last_kp.public_key().id(),
+                delegatee: next_kp.public_key().id(),
                 attenuations: vec![],
                 timestamp: 1500,
-                scope_hash: None,
+                scope_hash: scope_hash(&scope).unwrap(),
                 aggregate_budget: None,
                 cumulative_approval: None,
             };
-            let link = DelegationLink::sign(body, &last_kp).unwrap();
+            let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(last_kp));
+            let link = DelegationLink::sign(body, &delegator).unwrap();
             chain.push(link);
             last_kp = next_kp;
         }
         let body = CapabilityTokenBody {
             id: id.to_string(),
-            issuer: kp.public_key(),
-            subject: subject.public_key(),
+            issuer: kp.public_key().id(),
+            subject: subject.public_key().id(),
             scope,
             issued_at: 1000,
             expires_at: 2000,
             delegation_chain: chain,
             aggregate_invocation_budget: None,
         };
-        CapabilityToken::sign(body, &kp).unwrap()
+        let issuer = RoleSigner::new(AuthorityRole::Capability, Arc::new(kp));
+        CapabilityToken::sign(body, &issuer).unwrap()
     }
 
     const NOW_MS: u64 = 1_700_000_000_000;

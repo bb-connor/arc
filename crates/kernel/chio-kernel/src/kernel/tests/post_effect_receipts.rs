@@ -153,7 +153,7 @@ fn equal_request_ids_in_distinct_tenants_keep_separate_terminal_bindings() {
         .unwrap();
         assert_eq!(response.verdict, Verdict::Allow);
         assert_eq!(response.receipt.tenant_id.as_deref(), Some(tenant));
-        assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+        assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel)).unwrap());
         receipts.push(response.receipt);
     }
     assert_eq!(invocations.load(Ordering::SeqCst), 2);
@@ -435,6 +435,7 @@ fn a_nonce_delivery_error_keeps_its_stage_and_original_receipt() {
 
 struct PanicAfterCommitStore {
     receipts: Arc<Mutex<Vec<ChioReceipt>>>,
+    receipt_key: PublicKey,
     panic_first: AtomicBool,
     recovery_ready: Arc<AtomicBool>,
 }
@@ -509,7 +510,7 @@ impl ReceiptStore for PanicAfterCommitStore {
                     entry_seq: 1,
                     receipt_id: receipt.id,
                     receipt_sha256: chio_core::crypto::sha256_hex(&canonical),
-                    kernel_key: receipt.kernel_key,
+                    kernel_key: self.receipt_key.clone(),
                 })
             })
             .transpose()
@@ -524,6 +525,7 @@ fn a_store_panic_after_commit_retains_identity_without_poisoning_publication() {
     kernel
         .set_receipt_store(Box::new(PanicAfterCommitStore {
             receipts: Arc::clone(&receipts),
+            receipt_key: kernel_receipt_key(&kernel),
             panic_first: AtomicBool::new(true),
             recovery_ready: Arc::clone(&recovery_ready),
         }))

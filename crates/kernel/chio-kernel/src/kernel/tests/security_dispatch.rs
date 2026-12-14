@@ -1,5 +1,6 @@
 //! Exercise the same security owner checks through nested dispatch.
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -142,6 +143,7 @@ fn nested_security_callbacks_preserve_the_effect_boundary() -> TestResult {
             1,
         ));
         let result = kernel.evaluate_tool_call_with_nested_flow_client_and_security_context(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent,
             &request,
             &mut NoopNestedFlowClient,

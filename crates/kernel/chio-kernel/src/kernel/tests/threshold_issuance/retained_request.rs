@@ -41,7 +41,7 @@ fn cumulative_admission_retains_the_original_request_and_capability() -> TestRes
     fixture.approve(proposal)?;
     let response = fixture
         .kernel
-        .evaluate_tool_call_blocking(fixture.direct_attempt()?, &fixture.request)?;
+        .evaluate_tool_call_blocking(&fixture.request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     let state = fixture
         .store
@@ -91,7 +91,7 @@ fn cumulative_retry_cannot_backfill_missing_original_authority() -> TestResult {
     let receipts = fixture.kernel.receipt_log().len();
     let error = fixture
         .kernel
-        .evaluate_tool_call_blocking(fixture.direct_attempt()?, &fixture.request)
+        .evaluate_tool_call_blocking(&fixture.request)
         .expect_err("missing authority cannot create a terminal receipt");
     assert!(
         matches!(&error, KernelError::AdmissionRecovery(failure)

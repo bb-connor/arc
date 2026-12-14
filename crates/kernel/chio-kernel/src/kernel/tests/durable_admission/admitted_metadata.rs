@@ -30,9 +30,16 @@ fn begin_admitted(
         request.model_metadata.as_ref(),
     )?;
     let snapshot = kernel.authority_snapshot();
+    let verified = kernel.verify_capability_full_pre_admit(
+        &snapshot,
+        &request.capability,
+        None,
+        kernel.read_authority_time()?.as_secs(),
+    )?;
     Ok(kernel
         .begin_durable_tool_admission_for_transport(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             request,
             &matching,
@@ -75,7 +82,7 @@ fn recovery_refusal_signs_the_admitted_caller_metadata() -> TestResult {
         .receipt
         .clone()
         .ok_or("recovery refusal receipt")?;
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     let metadata = receipt.metadata.as_ref().ok_or("receipt metadata")?;
     assert_eq!(metadata.get("chio_process"), admitted().get("chio_process"));
     assert_eq!(
@@ -214,7 +221,7 @@ fn a_relaunched_caller_replays_the_admission_named_by_its_admitting_launch() -> 
     drop(admission);
     assert_eq!(kernel.reconcile_recoverable_admissions()?, 1);
     let receipt = stored_receipt(&store)?;
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     let metadata = receipt.metadata.as_ref().ok_or("receipt metadata")?;
     assert_eq!(
         metadata.get("native_launch"),

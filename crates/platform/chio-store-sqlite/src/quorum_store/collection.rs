@@ -12,7 +12,7 @@ use chio_federation::quorum_cert::{
     verify_quorum_authorization_slot_bind, verify_quorum_authorization_slot_burn,
     verify_quorum_authorization_slot_completion, verify_roster_chain, MemberId,
     QuorumAuthorizationBodyV1, QuorumAuthorizationV1, QuorumExecutionContext,
-    QuorumMemberSignatureV1, QuorumSlotAnchor, QuorumSlotAnchorWriter, QuorumSlotCheckpointV1,
+    QuorumMemberSignatureV1, QuorumSlotAnchorWriter, QuorumSlotCheckpointV1,
     QuorumSlotState,
     VerifiedQuorumRoster, VerifiedRosterCache,
 };

@@ -195,6 +195,7 @@ struct Serving {
     authority: SqliteAuthorityStore,
     operations: Arc<chio_store_sqlite::SqliteAdmissionOperationStore>,
     fence: StoreMutationFence,
+    origins: Arc<RetainedTestOrigins>,
 }
 
 impl Serving {
@@ -202,6 +203,7 @@ impl Serving {
         database: &std::path::Path,
         locks: &std::path::Path,
         clock: &Arc<SweepClock>,
+        origins: &Arc<RetainedTestOrigins>,
     ) -> TestResult<Self> {
         let authority = SqliteAuthorityStore::open_serving_with_clock(
             database,
@@ -214,6 +216,7 @@ impl Serving {
             authority,
             operations,
             fence,
+            origins: Arc::clone(origins),
         })
     }
 
@@ -233,6 +236,8 @@ impl Serving {
             self.operations.clone(),
             Arc::new(self.authority.tool_outcome_store()),
             self.fence.clone(),
+            self.origins.clone(),
+            self.origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(self.authority.budget_store()));
         kernel.authority_clock_reading()?;

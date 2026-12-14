@@ -3,6 +3,7 @@
 //! Every struct uses `deny_unknown_fields` so that typos in config keys
 //! are caught at parse time rather than silently ignored.
 
+use chio_core::crypto::Signer as _;
 use serde::Deserialize;
 
 /// Root configuration parsed from `chio.yaml`.
@@ -53,23 +54,25 @@ impl ChioConfig {
     /// This is the bridge that makes a loaded `chio.yaml` actually govern kernel
     /// behavior: the operator's `[kernel.deadlines]` budgets flow through
     /// [`KernelDeadlinesFileConfig::to_hot_path_deadline_config`] into the
-    /// constructed kernel's `deadlines`, `kernel.signing_key` becomes the
-    /// receipt-signing keypair, and the `[receipts]` section governs the
-    /// checkpoint cadence (`checkpoint_interval`) and retention window
-    /// (`retention_days`) rather than silently defaulting them.
+    /// constructed kernel's `deadlines`, `kernel.authorities` loads one
+    /// role-bound seed per kernel authority slot, and the `[receipts]` section
+    /// governs the checkpoint cadence (`checkpoint_interval`) and retention
+    /// window (`retention_days`) rather than silently defaulting them.
     ///
     /// Fields the file schema does not yet express take the kernel's own
     /// defaults, chosen fail-closed: nested sampling and elicitation stay
-    /// disabled, no external capability authorities are trusted, and ephemeral
-    /// receipt logs and revocation stores are refused so successful dispatch
-    /// requires durable receipt persistence and revocation state. Deployments
-    /// that need those knobs configure them on the returned value before
-    /// construction.
+    /// disabled, no external capability issuers or verify-only keys are
+    /// trusted, and ephemeral receipt logs and revocation stores are refused so
+    /// successful dispatch requires durable receipt persistence and revocation
+    /// state. Deployments that need those knobs configure them on the returned
+    /// value before construction.
     pub fn to_kernel_config(&self) -> Result<chio_kernel::KernelConfig, crate::ConfigError> {
-        let keypair = self.kernel.signing_keypair()?;
+        let authorities = self.kernel.authorities.load()?;
         Ok(chio_kernel::KernelConfig {
-            keypair,
-            ca_public_keys: Vec::new(),
+            authorities: std::sync::Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: DEFAULT_MAX_DELEGATION_DEPTH,
             policy_hash: String::new(),
             allow_sampling: false,
@@ -105,8 +108,8 @@ impl ChioConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KernelConfig {
-    /// Ed25519 signing key (hex or "generate" for dev mode).
-    pub signing_key: String,
+    /// Role seed files for the kernel's authority slots.
+    pub authorities: KernelAuthoritiesFileConfig,
 
     /// Receipt store URI (e.g., "sqlite:///var/chio/receipts.db").
     #[serde(default = "default_receipt_store")]
@@ -121,16 +124,83 @@ pub struct KernelConfig {
     pub deadlines: KernelDeadlinesFileConfig,
 }
 
-impl KernelConfig {
-    /// Resolve `signing_key` into the receipt-signing keypair. The literal
-    /// `"generate"` mints a fresh ephemeral key for dev mode; any other value is
-    /// parsed as a 32-byte Ed25519 seed in lowercase hex.
-    pub fn signing_keypair(&self) -> Result<chio_core::crypto::Keypair, crate::ConfigError> {
-        if self.signing_key == "generate" {
-            return Ok(chio_core::crypto::Keypair::generate());
+/// One kernel authority slot: a role-bound seed and the key ID it must derive.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleSeedFileConfig {
+    /// Owner-only seed file or verified systemd credential path. The seed
+    /// must be bound to this slot's role.
+    pub seed_path: String,
+
+    /// Pinned key ID (hex) of the slot's public key. A seed that derives any
+    /// other key is refused.
+    pub key_id: String,
+}
+
+/// Role seeds for the kernel authority slots. Receipt, Dispatch and Capability
+/// are always required. Checkpoint is required when receipts are checkpointed.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KernelAuthoritiesFileConfig {
+    pub receipt: RoleSeedFileConfig,
+    pub dispatch: RoleSeedFileConfig,
+    pub capability: RoleSeedFileConfig,
+    #[serde(default)]
+    pub checkpoint: Option<RoleSeedFileConfig>,
+    #[serde(default)]
+    pub finding_pool: Option<RoleSeedFileConfig>,
+}
+
+impl RoleSeedFileConfig {
+    fn load(
+        &self,
+        role: chio_core::crypto::AuthorityRole,
+    ) -> Result<chio_core::crypto::RoleSigner, crate::ConfigError> {
+        let slot = role.as_str();
+        let pinned = chio_core::crypto::KeyId::from_hex(&self.key_id).map_err(|error| {
+            crate::ConfigError::Kernel(format!("invalid kernel.authorities.{slot}.key_id: {error}"))
+        })?;
+        let signer = chio_keyring::load_role_seed_signer(&self.seed_path, role).map_err(|error| {
+            crate::ConfigError::Kernel(format!("kernel.authorities.{slot}.seed_path: {error}"))
+        })?;
+        let derived = signer
+            .public_key()
+            .map_err(|error| crate::ConfigError::Kernel(format!("kernel.authorities.{slot}: {error}")))?
+            .id();
+        if derived != pinned {
+            return Err(crate::ConfigError::Kernel(format!(
+                "kernel.authorities.{slot}.seed_path derives a key other than the pinned key_id"
+            )));
         }
-        chio_core::crypto::Keypair::from_seed_hex(&self.signing_key)
-            .map_err(|e| crate::ConfigError::Kernel(format!("invalid kernel.signing_key: {e}")))
+        Ok(signer)
+    }
+}
+
+impl KernelAuthoritiesFileConfig {
+    /// Load every configured slot and install them under the matching profile.
+    pub fn load(&self) -> Result<chio_kernel::KernelAuthorities, crate::ConfigError> {
+        use chio_core::crypto::AuthorityRole;
+        use chio_kernel::AuthorityProfile;
+
+        let load_optional = |slot: &Option<RoleSeedFileConfig>, role| {
+            slot.as_ref().map(|slot| slot.load(role)).transpose()
+        };
+        let spec = chio_kernel::KernelAuthoritiesSpec {
+            receipt: self.receipt.load(AuthorityRole::Receipt)?,
+            dispatch: self.dispatch.load(AuthorityRole::Dispatch)?,
+            capability: self.capability.load(AuthorityRole::Capability)?,
+            checkpoint: load_optional(&self.checkpoint, AuthorityRole::Checkpoint)?,
+            finding_pool: load_optional(&self.finding_pool, AuthorityRole::FindingPool)?,
+            exempt_dsse: None,
+        };
+        let profile = match (spec.checkpoint.is_some(), spec.finding_pool.is_some()) {
+            (false, false) => AuthorityProfile::Local,
+            (true, false) => AuthorityProfile::Checkpointing,
+            (false, true) => AuthorityProfile::FindingMarket,
+            (true, true) => AuthorityProfile::CheckpointingFindingMarket,
+        };
+        chio_kernel::KernelAuthorities::new(spec, profile)
+            .map_err(|error| crate::ConfigError::Kernel(format!("kernel.authorities: {error}")))
     }
 }
 
@@ -424,7 +494,7 @@ mod tests {
     #[test]
     fn deny_unknown_fields_kernel() {
         let yaml = r#"
-            signing_key: "generate"
+            receipt_store: "sqlite:///tmp/receipts.db"
             bogus_field: true
         "#;
         let result: Result<KernelConfig, _> = yaml_serde::from_str(yaml);
@@ -463,6 +533,61 @@ mod tests {
             auth.header.unwrap_or_else(|| panic!("header missing")),
             "Authorization"
         );
+    }
+
+    /// Write one owner-only role seed per kernel slot and return the
+    /// `authorities:` block that pins each derived key ID.
+    fn seeded_authorities(dir: &std::path::Path) -> String {
+        use chio_core::crypto::{AuthorityRole, Keypair};
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        let mut block = String::from("  authorities:\n");
+        let slots = [
+            ("receipt", AuthorityRole::Receipt, 11u8),
+            ("dispatch", AuthorityRole::Dispatch, 12),
+            ("capability", AuthorityRole::Capability, 13),
+            ("checkpoint", AuthorityRole::Checkpoint, 14),
+        ];
+        for (slot, role, fill) in slots {
+            let seed = [fill; 32];
+            let hex: String = seed.iter().map(|byte| format!("{byte:02x}")).collect();
+            let path = dir.join(format!("{slot}.seed"));
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .unwrap_or_else(|e| panic!("create {slot} seed: {e}"));
+            file.write_all(format!("chio-seed.v1 {} {hex}\n", role.as_str()).as_bytes())
+                .unwrap_or_else(|e| panic!("write {slot} seed: {e}"));
+            let key_id = Keypair::from_seed(&seed).public_key().id().to_hex();
+            block.push_str(&format!(
+                "    {slot}:\n      seed_path: \"{}\"\n      key_id: \"{key_id}\"\n",
+                path.display()
+            ));
+        }
+        block
+    }
+
+    #[test]
+    fn a_seed_that_derives_another_key_is_refused() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let block = seeded_authorities(dir.path());
+        let swapped = block.replacen(
+            &format!("{}", dir.path().join("receipt.seed").display()),
+            &format!("{}", dir.path().join("dispatch.seed").display()),
+            1,
+        );
+        let yaml = format!(
+            "kernel:\n{swapped}\nadapters:\n  - id: \"petstore\"\n    protocol: \"openapi\"\n    upstream: \"http://localhost:8000\"\n"
+        );
+        let config =
+            crate::load_from_str(&yaml).unwrap_or_else(|e| panic!("config should load: {e}"));
+        assert!(matches!(
+            config.to_kernel_config(),
+            Err(crate::ConfigError::Kernel(_))
+        ));
     }
 
     #[test]
@@ -512,10 +637,12 @@ mod tests {
         // `KernelConfig` the kernel is built from. A bridge that lowered
         // `HotPathDeadlineConfig::default()` instead would leave configured
         // budgets disabled; this asserts the operator's values win.
-        let yaml = r#"
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let authorities = seeded_authorities(dir.path());
+        let yaml = format!(
+            r#"
 kernel:
-  signing_key: "generate"
-  deadlines:
+{authorities}  deadlines:
     guard_pipeline_budget_ms: 1500
     dispatch_budget_ms: 2500
     receipt_append_budget_ms: 750
@@ -526,9 +653,10 @@ adapters:
   - id: "petstore"
     protocol: "openapi"
     upstream: "http://localhost:8000"
-"#;
+"#
+        );
         let config =
-            crate::load_from_str(yaml).unwrap_or_else(|e| panic!("config should load: {e}"));
+            crate::load_from_str(&yaml).unwrap_or_else(|e| panic!("config should load: {e}"));
         let kernel_config = config
             .to_kernel_config()
             .unwrap_or_else(|e| panic!("kernel config should build: {e}"));
@@ -541,7 +669,7 @@ adapters:
 
         // The lowered config must actually construct a kernel through the
         // validated entrypoint, proving the budgets reach a live kernel.
-        chio_kernel::ChioKernel::try_new(kernel_config)
+        chio_kernel::ChioKernel::new(kernel_config)
             .unwrap_or_else(|e| panic!("kernel should construct from config deadlines: {e}"));
     }
 
@@ -552,10 +680,12 @@ adapters:
         // runtime `KernelConfig`. A bridge that hard-coded the checkpoint
         // default and dropped retention would leave the operator's values
         // unenforced; this asserts they win.
-        let yaml = r#"
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let authorities = seeded_authorities(dir.path());
+        let yaml = format!(
+            r#"
 kernel:
-  signing_key: "generate"
-
+{authorities}
 receipts:
   checkpoint_interval: 250
   retention_days: 30
@@ -564,9 +694,10 @@ adapters:
   - id: "petstore"
     protocol: "openapi"
     upstream: "http://localhost:8000"
-"#;
+"#
+        );
         let config =
-            crate::load_from_str(yaml).unwrap_or_else(|e| panic!("config should load: {e}"));
+            crate::load_from_str(&yaml).unwrap_or_else(|e| panic!("config should load: {e}"));
         assert_eq!(config.receipts.checkpoint_interval, 250);
         assert_eq!(config.receipts.retention_days, 30);
 
@@ -581,7 +712,7 @@ adapters:
             .unwrap_or_else(|| panic!("retention config should be honored, not dropped"));
         assert_eq!(retention.retention_days, 30);
 
-        chio_kernel::ChioKernel::try_new(kernel_config)
+        chio_kernel::ChioKernel::new(kernel_config)
             .unwrap_or_else(|e| panic!("kernel should construct from config receipts: {e}"));
     }
 }

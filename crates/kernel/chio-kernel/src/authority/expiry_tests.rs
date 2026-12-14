@@ -1,5 +1,6 @@
+use super::tests::local_snapshot;
 use super::*;
-use chio_core::crypto::SigningOutcome;
+use chio_core::crypto::{RoleKeyResolver, SigningOutcome};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Clock;
@@ -35,14 +36,19 @@ impl Signer for CountingBackend {
 }
 
 #[test]
-fn all_issuers_refuse_unrepresentable_expiry_before_signing() {
+fn all_issuers_refuse_unrepresentable_expiry_before_signing(
+) -> Result<(), Box<dyn std::error::Error>> {
     let subject = Keypair::generate().public_key();
-    let local = LocalCapabilityAuthority::new_with_clock(Keypair::generate(), Arc::new(Clock));
+    let snapshot = local_snapshot()?;
+    let local = LocalCapabilityAuthority::new_with_clock(&snapshot, Arc::new(Clock));
     let backend = Arc::new(CountingBackend {
         key: Keypair::generate(),
         signs: AtomicUsize::new(0),
     });
-    let governed = GovernedCapabilityAuthority::new(backend.clone(), Arc::new(Clock));
+    let governed = GovernedCapabilityAuthority::new(
+        RoleSigner::new(AuthorityRole::Capability, backend.clone()),
+        Arc::new(Clock),
+    );
     for result in [
         local.issue_capability(&subject, ChioScope::default(), u64::MAX),
         local.issue_aggregate_family_root(&subject, ChioScope::default(), u64::MAX, 5),
@@ -64,6 +70,7 @@ fn all_issuers_refuse_unrepresentable_expiry_before_signing() {
     let valid = governed.issue_capability(&subject, ChioScope::default(), 60);
     assert!(matches!(valid, Ok(ref token) if token.expires_at == 1_700_000_060));
     assert_eq!(backend.signs.load(Ordering::SeqCst), 1);
+    Ok(())
 }
 
 #[test]
@@ -77,22 +84,27 @@ fn exact_maximum_expiry_is_representable_but_the_next_tick_is_not() {
 }
 
 #[test]
-fn response_validation_refuses_unrepresentable_requested_lifetime() -> Result<(), KernelError> {
+fn response_validation_refuses_unrepresentable_requested_lifetime(
+) -> Result<(), Box<dyn std::error::Error>> {
     let subject = Keypair::generate().public_key();
-    let authority = LocalCapabilityAuthority::new_with_clock(Keypair::generate(), Arc::new(Clock));
+    let snapshot = local_snapshot()?;
+    let authority = LocalCapabilityAuthority::new_with_clock(&snapshot, Arc::new(Clock));
     let scope = ChioScope::default();
     let token = authority.issue_capability(&subject, scope.clone(), 60)?;
+    let issuer = snapshot
+        .resolve(AuthorityRole::Capability, &token.issuer)
+        .ok_or("missing Capability pin")?;
     validate_issued_capability_response_at(
         &token,
         &subject,
         &scope,
         60,
-        &token.issuer,
+        &issuer,
         token.issued_at,
         0,
     )?;
     assert!(matches!(validate_issued_capability_response_at(
-        &token, &subject, &scope, u64::MAX, &token.issuer, token.issued_at, 30,
+        &token, &subject, &scope, u64::MAX, &issuer, token.issued_at, 30,
     ), Err(KernelError::CapabilityIssuanceFailed(message))
         if message == "capability expiry overflows the timestamp domain"));
     Ok(())

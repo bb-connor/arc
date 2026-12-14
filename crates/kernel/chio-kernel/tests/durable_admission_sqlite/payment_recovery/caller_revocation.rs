@@ -298,6 +298,8 @@ fn sqlite_review_caller_recovery_original_stale_fence_remains_global() -> TestRe
         pending.operations.clone(),
         Arc::new(pending.authority.tool_outcome_store()),
         stale,
+        pending.origins.clone(),
+        pending.origins.clone(),
     )?;
     for _ in 0..2 {
         let error = pending

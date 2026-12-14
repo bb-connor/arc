@@ -29,6 +29,8 @@ default = ["delegation"]
 finding-market = ["dep:chio-swarm-authority"]
 dhat-heap = []
 admission-test-support = []
+# Host custody fixture for tests that drive the real durable admission path.
+test-support = []
 otel = ["dep:opentelemetry-semantic-conventions"]
 tokio-console-smoke = ["tokio/tracing"]
 # Recursive-delegation kernel integration. Default OFF for the
@@ -116,7 +118,7 @@ libc = "0.2"
 loom = { workspace = true }
 
 [target.'cfg(not(loom))'.dev-dependencies]
-chio-kernel = { workspace = true, features = ["admission-test-support"] }
+chio-kernel = { workspace = true, features = ["admission-test-support", "test-support"] }
 chio-store-sqlite = { workspace = true }
 chio-test-support = { workspace = true }
 criterion = { workspace = true }

@@ -141,7 +141,19 @@ mod tests {
     fn minimal_yaml() -> &'static str {
         r#"
 kernel:
-  signing_key: "generate"
+  authorities:
+    receipt:
+      seed_path: "/etc/chio/receipt.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    dispatch:
+      seed_path: "/etc/chio/dispatch.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    capability:
+      seed_path: "/etc/chio/capability.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    checkpoint:
+      seed_path: "/etc/chio/checkpoint.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
 
 adapters:
   - id: "petstore"
@@ -161,7 +173,7 @@ adapters:
     fn load_minimal_yaml() {
         let config =
             load_from_str(minimal_yaml()).unwrap_or_else(|e| panic!("load should work: {e}"));
-        assert_eq!(config.kernel.signing_key, "generate");
+        assert_eq!(config.kernel.authorities.receipt.seed_path, "/etc/chio/receipt.seed");
         assert_eq!(config.adapters.len(), 1);
         assert_eq!(config.adapters[0].id, "petstore");
         // Defaults applied
@@ -175,7 +187,19 @@ adapters:
     fn load_full_yaml() {
         let yaml = r#"
 kernel:
-  signing_key: "deadbeef"
+  authorities:
+    receipt:
+      seed_path: "/etc/chio/receipt.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    dispatch:
+      seed_path: "/etc/chio/dispatch.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    capability:
+      seed_path: "/etc/chio/capability.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    checkpoint:
+      seed_path: "/etc/chio/checkpoint.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
   receipt_store: "sqlite:///tmp/test.db"
   log_level: "debug"
 
@@ -203,7 +227,7 @@ logging:
   format: "text"
 "#;
         let config = load_from_str(yaml).unwrap_or_else(|e| panic!("load should work: {e}"));
-        assert_eq!(config.kernel.signing_key, "deadbeef");
+        assert_eq!(config.kernel.authorities.receipt.seed_path, "/etc/chio/receipt.seed");
         assert_eq!(config.kernel.log_level, "debug");
         assert_eq!(config.adapters[0].id, "petstore");
         assert_eq!(config.edges.len(), 1);
@@ -217,7 +241,19 @@ logging:
         env::set_var("CHIO_TEST_KEY", "my-secret-key");
         let yaml = r#"
 kernel:
-  signing_key: "${CHIO_TEST_KEY}"
+  authorities:
+    receipt:
+      seed_path: "${CHIO_TEST_KEY}"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    dispatch:
+      seed_path: "/etc/chio/dispatch.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    capability:
+      seed_path: "/etc/chio/capability.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    checkpoint:
+      seed_path: "/etc/chio/checkpoint.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
 
 adapters:
   - id: "test"
@@ -225,7 +261,7 @@ adapters:
     upstream: "http://localhost:8000"
 "#;
         let config = load_from_str(yaml).unwrap_or_else(|e| panic!("load should work: {e}"));
-        assert_eq!(config.kernel.signing_key, "my-secret-key");
+        assert_eq!(config.kernel.authorities.receipt.seed_path, "my-secret-key");
         env::remove_var("CHIO_TEST_KEY");
     }
 
@@ -234,7 +270,19 @@ adapters:
         env::remove_var("CHIO_TEST_LOG_LEVEL");
         let yaml = r#"
 kernel:
-  signing_key: "generate"
+  authorities:
+    receipt:
+      seed_path: "/etc/chio/receipt.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    dispatch:
+      seed_path: "/etc/chio/dispatch.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    capability:
+      seed_path: "/etc/chio/capability.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    checkpoint:
+      seed_path: "/etc/chio/checkpoint.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
   log_level: "${CHIO_TEST_LOG_LEVEL:-warn}"
 
 adapters:
@@ -249,12 +297,24 @@ adapters:
     #[test]
     fn unsafe_interpolation_value_is_rejected_before_yaml_parse() {
         env::set_var(
-            "CHIO_TEST_INJECTED_SIGNING_KEY",
+            "CHIO_TEST_INJECTED_SEED_PATH",
             "generate\"\nadapters:\n  - id: injected",
         );
         let yaml = r#"
 kernel:
-  signing_key: "${CHIO_TEST_INJECTED_SIGNING_KEY}"
+  authorities:
+    receipt:
+      seed_path: "${CHIO_TEST_INJECTED_SEED_PATH}"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    dispatch:
+      seed_path: "/etc/chio/dispatch.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    capability:
+      seed_path: "/etc/chio/capability.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    checkpoint:
+      seed_path: "/etc/chio/checkpoint.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
 
 adapters:
   - id: "test"
@@ -264,19 +324,31 @@ adapters:
         let err = load_error(load_from_str(yaml));
         match err {
             ConfigError::Interpolation(msg) => {
-                assert!(msg.contains("CHIO_TEST_INJECTED_SIGNING_KEY"));
+                assert!(msg.contains("CHIO_TEST_INJECTED_SEED_PATH"));
                 assert!(msg.contains("unsafe interpolation values"));
             }
             other => panic!("wrong error variant: {other}"),
         }
-        env::remove_var("CHIO_TEST_INJECTED_SIGNING_KEY");
+        env::remove_var("CHIO_TEST_INJECTED_SEED_PATH");
     }
 
     #[test]
     fn unknown_field_rejected() {
         let yaml = r#"
 kernel:
-  signing_key: "generate"
+  authorities:
+    receipt:
+      seed_path: "/etc/chio/receipt.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    dispatch:
+      seed_path: "/etc/chio/dispatch.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    capability:
+      seed_path: "/etc/chio/capability.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    checkpoint:
+      seed_path: "/etc/chio/checkpoint.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
   mystery: true
 
 adapters:
@@ -319,7 +391,7 @@ adapters:
         }
         let config =
             load_from_file(&path).unwrap_or_else(|e| panic!("load from file should work: {e}"));
-        assert_eq!(config.kernel.signing_key, "generate");
+        assert_eq!(config.kernel.authorities.receipt.seed_path, "/etc/chio/receipt.seed");
         let _ = fs::remove_file(&path);
     }
 
@@ -338,7 +410,19 @@ adapters:
         // Valid YAML but no adapters -- validation should reject.
         let yaml = r#"
 kernel:
-  signing_key: "generate"
+  authorities:
+    receipt:
+      seed_path: "/etc/chio/receipt.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    dispatch:
+      seed_path: "/etc/chio/dispatch.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    capability:
+      seed_path: "/etc/chio/capability.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    checkpoint:
+      seed_path: "/etc/chio/checkpoint.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
 "#;
         let err = load_error(load_from_str(yaml));
         assert!(
@@ -351,7 +435,19 @@ kernel:
     fn load_yaml_with_guards_and_wasm() {
         let yaml = r#"
 kernel:
-  signing_key: "generate"
+  authorities:
+    receipt:
+      seed_path: "/etc/chio/receipt.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    dispatch:
+      seed_path: "/etc/chio/dispatch.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    capability:
+      seed_path: "/etc/chio/capability.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    checkpoint:
+      seed_path: "/etc/chio/checkpoint.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
 
 adapters:
   - id: "petstore"
@@ -415,7 +511,19 @@ e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d,*d]
 f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e,*e]
 g: &g [*f,*f,*f,*f,*f,*f,*f,*f,*f,*f]
 kernel:
-  signing_key: "generate"
+  authorities:
+    receipt:
+      seed_path: "/etc/chio/receipt.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    dispatch:
+      seed_path: "/etc/chio/dispatch.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    capability:
+      seed_path: "/etc/chio/capability.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
+    checkpoint:
+      seed_path: "/etc/chio/checkpoint.seed"
+      key_id: "abababababababababababababababababababababababababababababababab"
 adapters:
   - id: "a"
     protocol: "openapi"
@@ -468,7 +576,19 @@ adapters:
         let yaml = concat!(
             "# top-level comment with\tliteral tab\n",
             "kernel:\n",
-            "  signing_key: \"generate\"\n",
+            "  authorities:\n",
+            "    receipt:\n",
+            "      seed_path: \"/etc/chio/receipt.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
+            "    dispatch:\n",
+            "      seed_path: \"/etc/chio/dispatch.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
+            "    capability:\n",
+            "      seed_path: \"/etc/chio/capability.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
+            "    checkpoint:\n",
+            "      seed_path: \"/etc/chio/checkpoint.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
             "\n",
             "adapters:\n",
             "  - id: \"petstore\"\n",
@@ -491,7 +611,19 @@ adapters:
     fn tabs_in_block_scalars_are_allowed() {
         let yaml = concat!(
             "kernel:\n",
-            "  signing_key: \"generate\"\n",
+            "  authorities:\n",
+            "    receipt:\n",
+            "      seed_path: \"/etc/chio/receipt.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
+            "    dispatch:\n",
+            "      seed_path: \"/etc/chio/dispatch.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
+            "    capability:\n",
+            "      seed_path: \"/etc/chio/capability.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
+            "    checkpoint:\n",
+            "      seed_path: \"/etc/chio/checkpoint.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
             "\n",
             "adapters:\n",
             "  - id: \"petstore\"\n",
@@ -513,7 +645,19 @@ adapters:
     fn quote_after_plain_scalar_does_not_hide_tab_syntax() {
         let yaml = concat!(
             "kernel:\n",
-            "  signing_key: \"generate\"\n",
+            "  authorities:\n",
+            "    receipt:\n",
+            "      seed_path: \"/etc/chio/receipt.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
+            "    dispatch:\n",
+            "      seed_path: \"/etc/chio/dispatch.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
+            "    capability:\n",
+            "      seed_path: \"/etc/chio/capability.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
+            "    checkpoint:\n",
+            "      seed_path: \"/etc/chio/checkpoint.seed\"\n",
+            "      key_id: \"abababababababababababababababababababababababababababababababab\"\n",
             "\n",
             "adapters:\n",
             "  - id: \"petstore\"\n",
