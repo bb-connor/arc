@@ -37,8 +37,9 @@ arbitrary = { version = "1", features = ["derive"], optional = true }
 fuzz = ["dep:arbitrary"]
 
 [dev-dependencies]
-rcgen = "0.13"
-ureq = "2.10"
+chio-tls = { workspace = true }
+rcgen = { workspace = true }
+ureq = { workspace = true }
 tokio = { workspace = true }
 
 [lints]

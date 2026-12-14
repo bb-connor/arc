@@ -71,7 +71,11 @@ pub trait QuorumEpochAnchor {
 }
 
 impl QuorumAnchoredEpoch {
-    pub(super) fn verify(
+    /// Verify the anchor signature, the checkpoint's sealed inclusion and
+    /// the chain of the roster it activates, and return that roster. The
+    /// roster precedes the checkpoint in the log and is current at the
+    /// checkpoint's clock.
+    pub fn verify(
         &self,
         ctx: &QuorumHistoryContext<'_>,
     ) -> Result<VerifiedQuorumRoster, Error> {

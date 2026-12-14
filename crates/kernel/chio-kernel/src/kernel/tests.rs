@@ -112,7 +112,7 @@ use crate::budget_store::{
 };
 
 #[path = "tests/support.rs"]
-mod support;
+pub(in crate::kernel) mod support;
 use support::{
     assert_content_addressed_receipt_id, make_capability, make_chain_bound_capability,
     make_chain_bound_delegation_link, make_config, make_direct_attenuated_capability,

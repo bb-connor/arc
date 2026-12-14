@@ -65,7 +65,7 @@ fn sqlite_review_payment_prepaid_refusal_persists_confirmed_refund() -> Result<(
     let operations = Arc::new(authority.admission_operation_store());
     let budget = Arc::new(authority.budget_store());
     let mut kernel = ChioKernel::new_with_clock(
-        kernel_config(Keypair::generate()),
+        kernel_config(Keypair::generate())?,
         chio_test_support::clock::clock(),
     );
     kernel.set_durable_admission_store(
@@ -115,7 +115,7 @@ fn sqlite_review_payment_missing_original_adapter_isolates_other_requests(
         let fence = authority.mutation_fence();
         let operations = Arc::new(authority.admission_operation_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(keypair.clone()),
+            kernel_config(keypair.clone())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(
@@ -163,7 +163,7 @@ fn sqlite_review_payment_missing_original_adapter_isolates_other_requests(
     let fence = authority.mutation_fence();
     let operations = Arc::new(authority.admission_operation_store());
     let mut recovered =
-        ChioKernel::new_with_clock(kernel_config(keypair), chio_test_support::clock::clock());
+        ChioKernel::new_with_clock(kernel_config(keypair)?, chio_test_support::clock::clock());
     recovered.set_durable_admission_store(
         operations.clone(),
         Arc::new(authority.tool_outcome_store()),

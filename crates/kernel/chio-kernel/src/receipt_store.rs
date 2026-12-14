@@ -5,11 +5,12 @@ use chio_core::capability::governance::{
 use chio_core::capability::threshold_approval::ThresholdApprovalRequirement;
 use chio_core::capability::token::CapabilityToken;
 use chio_core::credit::CreditBondRow;
-use chio_core::crypto::{KeyId, Keypair, PublicKey, RoleKeyResolver};
+use chio_core::crypto::{KeyId, PublicKey, RoleKeyResolver, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt,
     lineage::{ChildRequestReceipt, ReceiptLineageStatement},
 };
+use chio_kernel_core::evidence_verify::CheckpointSigner;
 use chio_log_redact::redacted;
 
 pub use chio_core::receipt::disclosure::{
@@ -817,7 +818,7 @@ pub trait ReceiptStore: Send + Sync {
     fn create_next_receipt_checkpoint(
         &self,
         _max_batch: u64,
-        _keypair: &Keypair,
+        _signer: CheckpointSigner<'_>,
     ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
         Err(ReceiptStoreError::Conflict(
             "receipt checkpoint creation is not supported by this receipt store".to_string(),
@@ -862,11 +863,13 @@ pub trait ReceiptStore: Send + Sync {
     }
 
     /// Install a background checkpoint signer on stores that build their own
-    /// checkpoints on the writer thread. Returns `Ok(false)` when
-    /// the store does not support background checkpointing (default).
+    /// checkpoints on the writer thread. The signer is bound to the
+    /// Checkpoint role; the kernel supplies one that follows its current
+    /// authority snapshot. Returns `Ok(false)` when the store does not
+    /// support background checkpointing (default).
     fn enable_background_checkpoints(
         &self,
-        _keypair: Keypair,
+        _signer: RoleSigner,
         _max_batch: u64,
     ) -> Result<bool, ReceiptStoreError> {
         Ok(false)
@@ -1709,7 +1712,7 @@ mod threshold_replay_tests {
         THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
     };
     use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
-    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner, Signer};
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer};
     use std::sync::Arc;
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

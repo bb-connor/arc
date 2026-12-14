@@ -30,6 +30,7 @@ zeroize = { workspace = true }
 chio-file-custody = { workspace = true }
 
 [dev-dependencies]
+chio-core-types = { version = "=0.1.0", path = "../../core/chio-core-types", features = ["kat"] }
 chio-test-support = { workspace = true }
 proptest = { workspace = true }
 tempfile = { workspace = true }

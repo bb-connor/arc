@@ -375,9 +375,9 @@ pub fn verify_channel_receipt_binding(
     validate_currency(&actual_charge.currency)?;
     if !metadata.is_valid()
         || actual_charge.units > I_JSON_MAX_SAFE_INTEGER
-        || &receipt.kernel_key != trusted_kernel_key
+        || receipt.signer != trusted_kernel_key.id()
         || !receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(trusted_kernel_key)
             .map_err(|_| ChannelError::AuthorityVerification)?
         || reservation.body.receipt_authority_digest != receipt_authority_digest
         || reservation.body.channel_id != open_artifact.body.channel_id

@@ -21,12 +21,18 @@ fn with_pq_keys(mut value: serde_json::Value) -> serde_json::Value {
         seed += 1;
         serde_json::Value::String(Keypair::from_seed(&[seed; 32]).public_key().to_text())
     };
-    for role in [
-        "kernel_keys",
-        "exchange_keys",
-        "root_policy_keys",
-        "checkpoint_keys",
-    ] {
+    if let Some(kernels) = value
+        .get_mut("kernels")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for kernel in kernels
+            .iter_mut()
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            kernel.values_mut().for_each(|key| *key = next_key());
+        }
+    }
+    for role in ["exchange_keys", "root_policy_keys"] {
         if let Some(keys) = value
             .get_mut(role)
             .and_then(serde_json::Value::as_array_mut)
@@ -48,13 +54,13 @@ fn load(value: &serde_json::Value) -> Result<VerifierTrust, VerifierTrustError> 
 }
 
 fn kernel_key(value: &serde_json::Value) -> serde_json::Value {
-    value["kernel_keys"][0].clone()
+    value["kernels"][0]["receipt"].clone()
 }
 
 #[test]
 fn staged_valid_example_loads() {
     let trust = load(&example("valid/verifier-trust.json")).test_unwrap();
-    assert_eq!(trust.kernel_keys.len(), 1);
+    assert_eq!(trust.kernels.len(), 1);
     assert_eq!(
         trust.required_columns,
         vec![
@@ -77,7 +83,7 @@ fn staged_invalid_examples_refuse() {
 }
 
 #[test]
-fn rootless_trust_with_only_kernel_keys_loads() {
+fn rootless_trust_with_only_kernels_loads() {
     let mut value = example("valid/verifier-trust.json");
     value["exchange_keys"] = serde_json::json!([]);
     value["root_policy_keys"] = serde_json::json!([]);
@@ -120,10 +126,73 @@ fn key_pinned_in_two_roles_refuses() {
 }
 
 #[test]
+fn kernel_keys_pin_one_role_each() {
+    // One key as a kernel's Receipt and Checkpoint key.
+    let mut same = example("valid/verifier-trust.json");
+    same["kernels"][0]["checkpoint"] = kernel_key(&same);
+    assert!(matches!(
+        load(&same),
+        Err(VerifierTrustError::KeyInTwoRoles)
+    ));
+
+    // A distinct Checkpoint key loads and pairs with its kernel.
+    let mut paired = example("valid/verifier-trust.json");
+    let checkpoint = Keypair::from_seed(&[200; 32]).public_key();
+    paired["kernels"][0]["checkpoint"] = serde_json::json!(checkpoint.to_text());
+    let trust = load(&paired).test_unwrap();
+    assert_eq!(trust.checkpoint_keys().collect::<Vec<_>>(), [&checkpoint]);
+
+    // One Checkpoint key shared by two kernels.
+    let mut shared = paired.clone();
+    let second = Keypair::from_seed(&[201; 32]).public_key().to_text();
+    let kernel = serde_json::json!({"receipt": second, "checkpoint": checkpoint.to_text()});
+    shared["kernels"].as_array_mut().test_unwrap().push(kernel);
+    assert!(matches!(
+        load(&shared),
+        Err(VerifierTrustError::KeyInTwoRoles)
+    ));
+}
+
+#[test]
+fn kernels_hold_at_most_sixty_four() {
+    let mut value = example("valid/verifier-trust.json");
+    let kernels = |count: u8| {
+        (0..count)
+            .map(|index| {
+                let key = Keypair::from_seed(&[100 + index; 32]).public_key();
+                serde_json::json!({"receipt": key.to_text()})
+            })
+            .collect::<Vec<_>>()
+    };
+    value["kernels"] = serde_json::json!(kernels(64));
+    assert_eq!(load(&value).test_unwrap().kernels.len(), 64);
+    value["kernels"] = serde_json::json!(kernels(65));
+    assert!(matches!(
+        load(&value),
+        Err(VerifierTrustError::Shape(
+            chio_core_types::root_authority::RootAuthorityShapeError::Items {
+                field: "kernels",
+                max: 64,
+                actual: 65,
+                ..
+            }
+        ))
+    ));
+}
+
+#[test]
 fn duplicate_key_and_column_refuse() {
     let mut keys = example("valid/verifier-trust.json");
-    keys["kernel_keys"] = serde_json::json!([kernel_key(&keys), kernel_key(&keys)]);
-    assert!(load(&keys).is_err());
+    let kernel = keys["kernels"][0].clone();
+    keys["kernels"] = serde_json::json!([kernel, {"receipt": kernel_key(&keys)}]);
+    assert!(matches!(
+        load(&keys),
+        Err(VerifierTrustError::Shape(
+            chio_core_types::root_authority::RootAuthorityShapeError::Duplicate {
+                field: "kernels"
+            }
+        ))
+    ));
 
     let mut columns = example("valid/verifier-trust.json");
     columns["required_columns"] = serde_json::json!(["decision", "decision"]);

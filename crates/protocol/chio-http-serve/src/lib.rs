@@ -42,7 +42,8 @@ mod signal;
 mod transport;
 pub use private_pem::PemError;
 pub use transport::{
-    PreparedServerTransport, ServerTransportConfig, TransportError, TransportListener,
+    ListenerProfile, PreparedServerTransport, ServerTransportConfig, TransportError,
+    TransportListener,
 };
 #[cfg(test)]
 mod transport_tests;

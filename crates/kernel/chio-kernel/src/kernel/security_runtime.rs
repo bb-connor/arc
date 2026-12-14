@@ -51,7 +51,6 @@ pub struct GovernedSecurityRuntimeStatus {
     pub threshold_approval_enabled: bool,
     pub capability_issuance_admission_enabled: bool,
     pub executor_authority: Option<ActiveResponseExecutorAuthorityIdentity>,
-    pub active_response_submission_authority: Option<PublicKey>,
     pub threshold_policy_authorities: Vec<PublicKey>,
     pub admission_operation_store_profile: Option<AdmissionOperationStoreProfile>,
     pub approval_store_profile: Option<ApprovalStoreProfile>,
@@ -77,7 +76,6 @@ impl ChioKernel {
             })?;
         let threshold_policy_authorities =
             Self::validate_threshold_policy_authorities(&publication.threshold_policy_authorities)?;
-        self.ensure_active_response_submission_authority_configured()?;
         if !publication
             .admission_operation_store
             .authority_profile()
@@ -214,7 +212,6 @@ impl ChioKernel {
                 .active_response_executor
                 .as_ref()
                 .map(|installed| installed.identity.clone()),
-            active_response_submission_authority: self.active_response_submission_authority.clone(),
             threshold_policy_authorities: self.threshold_approval_policy_authorities.clone(),
             admission_operation_store_profile: self
                 .admission_operation_store

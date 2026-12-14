@@ -2402,42 +2402,49 @@
     },
     {
       "schema": "chio.autonomous-comparison-report.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_comparison_report",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-comparison-report.schema.json"
     },
     {
       "schema": "chio.autonomous-drift-report.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_drift_report",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-drift-report.schema.json"
     },
     {
       "schema": "chio.autonomous-execution-decision.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_execution_decision",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-execution-decision.schema.json"
     },
     {
       "schema": "chio.autonomous-pricing-authority-envelope.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_pricing_authority_envelope",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-pricing-authority-envelope.schema.json"
     },
     {
       "schema": "chio.autonomous-pricing-decision.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_pricing_decision",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-pricing-decision.schema.json"
     },
     {
       "schema": "chio.autonomous-pricing-input.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_pricing_input",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-pricing-input.schema.json"
     },
     {
       "schema": "chio.autonomous-rollback-plan.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_rollback_plan",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-rollback-plan.schema.json"
@@ -2504,12 +2511,14 @@
     },
     {
       "schema": "chio.capital-pool-optimization.v1",
+      "kind": "unsigned-body",
       "artifactKind": "capital_pool_optimization",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/capital-pool-optimization.schema.json"
     },
     {
       "schema": "chio.capital-pool-simulation-report.v1",
+      "kind": "unsigned-body",
       "artifactKind": "capital_pool_simulation_report",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/capital-pool-simulation-report.schema.json"
@@ -2875,12 +2884,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/credit/scorecard.schema.json"
     },
     {
-      "schema": "chio.cross-issuer-migration.v1",
-      "artifactKind": "cross_issuer_migration",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/cross-issuer-migration.schema.json"
-    },
-    {
       "schema": "chio.cumulative-approval-root.v1",
       "artifactKind": "cumulative_approval_root_binding",
       "introducedBy": "protocol-primitives-v1",
@@ -3043,68 +3046,6 @@
       "artifactKind": "federation_transport_iroh_peer_directory_bundle",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/federation/transport-iroh-peer-directory-bundle.schema.json"
-    },
-    {
-      "schema": "chio.financial-agent-passport-presentation-challenge.v1",
-      "artifactKind": "agent_passport_presentation_challenge",
-      "introducedBy": "financial-credentials-v1",
-      "schemaFile": "spec/schemas/chio-trust/v1/financial-passport-presentation-challenge.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/trust/financial-agent-passport-presentation-challenge-body.schema.json"
-    },
-    {
-      "schema": "chio.financial-agent-passport-presentation-response.v1",
-      "artifactKind": "financial_agent_passport_presentation_response",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/trust/financial-agent-passport-presentation-response.schema.json"
-    },
-    {
-      "schema": "chio.financial-agent-passport.source-manifest.v1",
-      "artifactKind": "agent_passport_source_manifest",
-      "introducedBy": "financial-credentials-v1",
-      "schemaFile": "spec/schemas/chio-trust/v1/financial-agent-passport-source-manifest.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/trust/financial-agent-passport-source-manifest-body.schema.json"
-    },
-    {
-      "schema": "chio.financial.cross-issuer-entry-activation-decision.v1",
-      "artifactKind": "financial_cross_issuer_entry_activation_decision",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-entry-activation-decision.schema.json"
-    },
-    {
-      "schema": "chio.financial.cross-issuer-migration.v1",
-      "artifactKind": "financial_cross_issuer_migration",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-migration.schema.json"
-    },
-    {
-      "schema": "chio.financial.cross-issuer-trust-pack.v1",
-      "artifactKind": "financial_cross_issuer_trust_pack",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-trust-pack.schema.json"
-    },
-    {
-      "schema": "chio.financial.cross-issuer.lifecycle-checkpoint-pin.v1",
-      "artifactKind": "financial_cross_issuer_lifecycle_checkpoint_pin",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-checkpoint-pin.schema.json"
-    },
-    {
-      "schema": "chio.financial.cross-issuer.lifecycle-checkpoint.v1",
-      "artifactKind": "financial_cross_issuer_lifecycle_checkpoint",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-checkpoint.schema.json"
-    },
-    {
-      "schema": "chio.financial.cross-issuer.lifecycle-generation-pin.v1",
-      "artifactKind": "financial_cross_issuer_lifecycle_generation_pin",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-generation-pin.schema.json"
-    },
-    {
-      "schema": "chio.financial.cross-issuer.lifecycle-result.v1",
-      "artifactKind": "financial_cross_issuer_lifecycle_result",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-result.schema.json"
     },
     {
       "schema": "chio.fincred.premium-history.v1",

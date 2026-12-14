@@ -19,12 +19,13 @@ axum = "0.8"
 tower = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
+chio-tls = { workspace = true }
 base64 = { workspace = true }
 zeroize = { workspace = true }
 tower-http = { version = "0.6", features = ["timeout"] }
 
 [dev-dependencies]
-rcgen = "0.13.2"
+chio-pki = { workspace = true, features = ["fixtures"] }
 
 [lints]
 workspace = true

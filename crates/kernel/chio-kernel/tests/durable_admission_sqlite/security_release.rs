@@ -75,7 +75,7 @@ fn run(zero_charge: bool, allowed: bool) -> TestResult {
             chio_test_support::clock::clock(),
         )?;
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(keypair.clone()),
+            kernel_config(keypair.clone())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(

@@ -3,13 +3,15 @@
 use std::collections::BTreeSet;
 
 use alloy::sol_types::SolCall;
-use chio_core::web3::anchors::CHIO_LINK_ORACLE_AUTHORITY;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
+use chio_core::web3::anchors::{Web3OperatorPins, CHIO_LINK_ORACLE_AUTHORITY};
 use chio_core::web3::chain::{
     validate_web3_chain_configuration, Web3ChainConfiguration, Web3ChainRole,
 };
 use chio_core::web3::contracts::{
     validate_web3_contract_package, Web3BindingLanguage, Web3ContractPackage,
 };
+use chio_core::web3::credit::TrustedCapitalAuthority;
 use chio_core::web3::settlement::{
     validate_web3_settlement_execution_receipt, Web3SettlementExecutionReceiptArtifact,
 };
@@ -220,8 +222,35 @@ fn standards_and_runtime_constants_remain_in_sync() {
         include_str!("../../../../docs/standards/CHIO_WEB3_SETTLEMENT_RECEIPT_EXAMPLE.json"),
     )
     .unwrap_or_else(|error| panic!("parse web3 settlement receipt standard: {error}"));
-    validate_web3_settlement_execution_receipt(&settlement_receipt)
-        .unwrap_or_else(|error| panic!("validate web3 settlement receipt standard: {error:?}"));
+    // The reference receipt is signed by chio-web3's fixture keys; these seeds mirror them.
+    let seed = |byte: u8| Keypair::from_seed(&[byte; 32]);
+    let operator_pins = Web3OperatorPins {
+        subject: seed(7).public_key().id(),
+        receipt: seed(17).public_key().id(),
+        checkpoint: seed(19).public_key().id(),
+    };
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, seed(7).public_key()),
+        (AuthorityRole::Subject, seed(13).public_key()),
+        (AuthorityRole::Receipt, seed(17).public_key()),
+        (AuthorityRole::Checkpoint, seed(19).public_key()),
+        (AuthorityRole::Capability, seed(9).public_key()),
+        (
+            AuthorityRole::TrustServiceAttestation,
+            seed(21).public_key(),
+        ),
+    ])
+    .unwrap_or_else(|error| panic!("pin web3 fixture keys: {error:?}"));
+    let capital_authority =
+        TrustedCapitalAuthority::new(vec![seed(23).public_key(), seed(11).public_key()])
+            .unwrap_or_else(|error| panic!("pin web3 capital authority: {error:?}"));
+    validate_web3_settlement_execution_receipt(
+        &settlement_receipt,
+        &operator_pins,
+        &keys,
+        &capital_authority,
+    )
+    .unwrap_or_else(|error| panic!("validate web3 settlement receipt standard: {error:?}"));
 
     assert_eq!(contract_package.version, "0.2.0");
     assert_eq!(contract_package.chio_contract_version, "3.0");
