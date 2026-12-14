@@ -2,13 +2,12 @@ use std::error::Error;
 
 use std::sync::Arc;
 
+use crate::admission_operation::remote_projection::test_signing::TestOriginalReceipt;
 use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
 use chio_credit::factor::*;
 use chio_credit::obligation::*;
 
 use super::*;
-use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
-use crate::{KernelAuthorities, KernelAuthoritySnapshot, LocalRootSeed};
 
 #[path = "../../../../../economy/chio-credit/tests/factor_claim_support/mod.rs"]
 mod factor_claim_support;
@@ -557,32 +556,16 @@ fn fixture() -> TestResult<ProjectionFixture> {
     })
 }
 
-/// Sign under the original Receipt slot and verify for fresh use.
 fn sign_and_verify(
     source: &AdmissionOperationV1,
     projection: &AdmissionTerminalProjection,
     seed: u8,
 ) -> TestResult<VerifiedAdmissionTerminalProjectionV1> {
-    let slots = KernelAuthorities::derive_local(&LocalRootSeed::new([seed; 32]))?;
-    let original = Arc::new(KernelAuthoritySnapshot::new(
-        Arc::new(slots),
-        &Default::default(),
-        &Default::default(),
-    )?);
-    let authority = OriginalAdmissionAuthority::for_test(
-        source.binding(),
-        Arc::clone(&original),
-        AdmissionAuthorityUse::Fresh,
-    )?;
-    let signer = original.authorities().receipt()?;
-    Ok(SignedAdmissionTerminalProjectionV1::from_verified(
+    TestOriginalReceipt::from_seed(seed)?.sign_and_verify(
         source,
         projection,
         &economic_terminal_capabilities(),
-        &signer,
-        &authority,
-    )?
-    .verify(&authority, AdmissionAuthorityUse::Fresh)?)
+    )
 }
 
 #[test]
