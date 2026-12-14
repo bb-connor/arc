@@ -688,6 +688,14 @@ impl ChioKernel {
         binding: &PreparedActiveResponseDispatchBinding,
         current_request: Option<&super::ActiveResponseAdmissionRequest>,
     ) -> Result<(), KernelError> {
+        let ResponseDispatchApproval::Governed {
+            admission_operation_id,
+            admission_operation_version,
+            approval_set_hash,
+        } = &binding.approval
+        else {
+            return Err(never_committed_denied(AUTOMATIC_TERMINATION_REFUSAL));
+        };
         let retained = original.require_plan(self, response_plan, binding)?;
         if current_request.is_some_and(|request| !std::ptr::eq(request, retained)) {
             return Err(never_committed_denied(
@@ -729,61 +737,44 @@ impl ChioKernel {
                 "installed executor authority does not match the prepared dispatch",
             ));
         }
-        match &binding.approval {
-            ResponseDispatchApproval::Automatic => {
-                fence_automatic_dispatch(installed, response_plan, binding)
-            }
-            ResponseDispatchApproval::Governed {
-                admission_operation_id,
-                admission_operation_version,
-                approval_set_hash,
-            } => {
-                if installed
-                    .authority
-                    .load_committed_active_response_dispatch(
-                        &binding.tenant_id,
-                        &binding.dispatch_id,
-                    )
-                    .map_err(map_executor_lookup_error)?
-                    .is_some()
-                {
-                    return Err(never_committed_denied(
-                        "durable executor readback found a committed dispatch",
-                    ));
-                }
-                if installed.authority.identity() != installed.identity {
-                    return Err(never_committed_internal(
-                        "executor authority identity changed during durable readback",
-                    ));
-                }
-                self.terminate_never_committed_governed_operation(
-                    response_plan,
-                    binding,
-                    admission_operation_id,
-                    *admission_operation_version,
-                    approval_set_hash,
-                )?;
-                if installed
-                    .authority
-                    .load_committed_active_response_dispatch(
-                        &binding.tenant_id,
-                        &binding.dispatch_id,
-                    )
-                    .map_err(map_executor_lookup_error)?
-                    .is_some()
-                {
-                    return Err(never_committed_internal(
-                        "active-response dispatch committed during pre-dispatch termination",
-                    ));
-                }
-                if installed.authority.identity() != installed.identity {
-                    return Err(never_committed_internal(
-                        "executor authority identity changed during pre-dispatch termination",
-                    ));
-                }
-                Ok(())
-            }
+        if installed
+            .authority
+            .load_committed_active_response_dispatch(&binding.tenant_id, &binding.dispatch_id)
+            .map_err(map_executor_lookup_error)?
+            .is_some()
+        {
+            return Err(never_committed_denied(
+                "durable executor readback found a committed dispatch",
+            ));
         }
+        if installed.authority.identity() != installed.identity {
+            return Err(never_committed_internal(
+                "executor authority identity changed during durable readback",
+            ));
+        }
+        self.terminate_never_committed_governed_operation(
+            response_plan,
+            binding,
+            admission_operation_id,
+            *admission_operation_version,
+            approval_set_hash,
+        )?;
+        if installed
+            .authority
+            .load_committed_active_response_dispatch(&binding.tenant_id, &binding.dispatch_id)
+            .map_err(map_executor_lookup_error)?
+            .is_some()
+        {
+            return Err(never_committed_internal(
+                "active-response dispatch committed during pre-dispatch termination",
+            ));
+        }
+        if installed.authority.identity() != installed.identity {
+            return Err(never_committed_internal(
+                "executor authority identity changed during pre-dispatch termination",
+            ));
+        }
+        Ok(())
     }
 
     fn terminate_never_committed_governed_operation(
@@ -1123,6 +1114,9 @@ fn try_automatic_recovery_gate<'a>(
         }
     }
 }
+
+const AUTOMATIC_TERMINATION_REFUSAL: &str =
+    "an automatic dispatch is closed with fence_never_committed_automatic_active_response";
 
 /// Fence an automatic dispatch on the installed executor. The caller holds the
 /// dispatch gate and has matched the executor ID and generation.
