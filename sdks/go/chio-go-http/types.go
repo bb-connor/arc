@@ -2,7 +2,7 @@
 // or 'cargo xtask codegen --lang go'.
 //
 // Source: spec/schemas/chio-wire/v1/**/*.schema.json
-// Schema content SHA-256: 0b1f1d925f6dd912ddb2189d15019a9383c40c25d539866ac4044dee98cbdb78
+// Schema content SHA-256: a052defa7ee79fa8076e69e687eab3314515d19a5e411444edeaa5d8862607bd
 // Tool:   oapi-codegen v2.4.1 (see xtask/codegen-tools.lock.toml)
 //
 // The Schema content SHA-256 is computed from the lex-sorted schema bytes
@@ -1028,26 +1028,6 @@ const (
 // Defines values for FiscalFiscalScheduleBodySchema.
 const (
 	FiscalFiscalScheduleBodySchemaChioFiscalScheduleV1 FiscalFiscalScheduleBodySchema = "chio.fiscal.schedule.v1"
-)
-
-// Defines values for FrostDkgPackageSchema.
-const (
-	FrostDkgPackageSchemaChioFrostDkgPackageV1 FrostDkgPackageSchema = "chio.frost.dkg-package.v1"
-)
-
-// Defines values for FrostFrostAuthorizationSlotCheckpointBodySchema.
-const (
-	FrostFrostAuthorizationSlotCheckpointBodySchemaChioFrostAuthorizationSlotCheckpointV1 FrostFrostAuthorizationSlotCheckpointBodySchema = "chio.frost.authorization-slot-checkpoint.v1"
-)
-
-// Defines values for FrostFrostEpochCheckpointBodySchema.
-const (
-	FrostFrostEpochCheckpointBodySchemaChioFrostEpochCheckpointV1 FrostFrostEpochCheckpointBodySchema = "chio.frost.epoch-checkpoint.v1"
-)
-
-// Defines values for FrostFrostRosterBodySchema.
-const (
-	FrostFrostRosterBodySchemaChioFrostRosterV1 FrostFrostRosterBodySchema = "chio.frost.roster.v1"
 )
 
 // Defines values for JsonrpcNotificationJsonrpc.
@@ -4345,6 +4325,23 @@ const (
 // Defines values for RuntimeTrustedTimeProofSignatureSchema.
 const (
 	RuntimeTrustedTimeProofSignatureSchemaChioRuntimeTrustedTimeProofSignatureV1 RuntimeTrustedTimeProofSignatureSchema = "chio.runtime.trusted-time-proof-signature.v1"
+)
+
+// Defines values for SealSealKeyDelegationBodyAction.
+const (
+	SealSealKeyDelegationBodyActionDelegate SealSealKeyDelegationBodyAction = "delegate"
+	SealSealKeyDelegationBodyActionRevoke   SealSealKeyDelegationBodyAction = "revoke"
+)
+
+// Defines values for SealSealKeyDelegationBodyKeyClass.
+const (
+	SealSealKeyDelegationBodyKeyClassCheckpointSeal SealSealKeyDelegationBodyKeyClass = "checkpoint_seal"
+	SealSealKeyDelegationBodyKeyClassReleaseSeal    SealSealKeyDelegationBodyKeyClass = "release_seal"
+)
+
+// Defines values for SealSealKeyDelegationBodySchema.
+const (
+	SealSealKeyDelegationBodySchemaChioSealKeyDelegationV1 SealSealKeyDelegationBodySchema = "chio.seal.key-delegation.v1"
 )
 
 // Defines values for SecurityBrokerAdminControlReceiptBodyV1Operation.
@@ -13680,116 +13677,6 @@ type FiscalFiscalScheduleBody struct {
 // FiscalFiscalScheduleBodySchema defines model for FiscalFiscalScheduleBody.Schema.
 type FiscalFiscalScheduleBodySchema string
 
-// FrostDkgPackage defines model for FrostDkgPackage.
-type FrostDkgPackage struct {
-	CeremonyId           string                `json:"ceremonyId"`
-	KeyEpoch             int64                 `json:"keyEpoch"`
-	PackageDigest        string                `json:"packageDigest"`
-	ParticipantSetDigest string                `json:"participantSetDigest"`
-	Round                string                `json:"round"`
-	Schema               FrostDkgPackageSchema `json:"schema"`
-	SenderParticipantId  string                `json:"senderParticipantId"`
-	TransportKeyId       string                `json:"transportKeyId"`
-}
-
-// FrostDkgPackageSchema defines model for FrostDkgPackage.Schema.
-type FrostDkgPackageSchema string
-
-// FrostFrostAuthorizationSlotCheckpointBody defines model for FrostFrostAuthorizationSlotCheckpointBody.
-type FrostFrostAuthorizationSlotCheckpointBody struct {
-	ActionDigest             string                                          `json:"actionDigest"`
-	AggregateSignatureDigest *string                                         `json:"aggregateSignatureDigest,omitempty"`
-	AnchorId                 string                                          `json:"anchorId"`
-	AnchorKeyId              string                                          `json:"anchorKeyId"`
-	AuthorizationBlobDigest  *string                                         `json:"authorizationBlobDigest,omitempty"`
-	AuthorizationId          string                                          `json:"authorizationId"`
-	AvailabilityReceipt      *string                                         `json:"availabilityReceipt,omitempty"`
-	ClockHighWater           int64                                           `json:"clockHighWater"`
-	Domain                   string                                          `json:"domain"`
-	KeyEpoch                 int64                                           `json:"keyEpoch"`
-	LadderActionClass        string                                          `json:"ladderActionClass"`
-	PredecessorDigest        *string                                         `json:"predecessorDigest,omitempty"`
-	ResourceFence            int64                                           `json:"resourceFence"`
-	ResourceId               string                                          `json:"resourceId"`
-	ResourceVersion          int64                                           `json:"resourceVersion"`
-	RosterDigest             string                                          `json:"rosterDigest"`
-	Schema                   FrostFrostAuthorizationSlotCheckpointBodySchema `json:"schema"`
-	ScopeId                  string                                          `json:"scopeId"`
-	SessionId                string                                          `json:"sessionId"`
-	SigningMessageDigest     string                                          `json:"signingMessageDigest"`
-	SlotId                   string                                          `json:"slotId"`
-	SlotVersion              int64                                           `json:"slotVersion"`
-	State                    string                                          `json:"state"`
-}
-
-// FrostFrostAuthorizationSlotCheckpointBodySchema defines model for FrostFrostAuthorizationSlotCheckpointBody.Schema.
-type FrostFrostAuthorizationSlotCheckpointBodySchema string
-
-// FrostFrostDkgRound2SealedBody defines model for FrostFrostDkgRound2SealedBody.
-type FrostFrostDkgRound2SealedBody struct {
-	Ciphertext string `json:"ciphertext"`
-	Metadata   struct {
-		CeremonyId               string  `json:"ceremonyId"`
-		KeyEpoch                 int64   `json:"keyEpoch"`
-		ParticipantSetDigest     string  `json:"participantSetDigest"`
-		RecipientParticipantId   string  `json:"recipientParticipantId"`
-		RecipientSealingKeyId    string  `json:"recipientSealingKeyId"`
-		Round                    int64   `json:"round"`
-		Schema                   string  `json:"schema"`
-		SenderEphemeralPublicKey []int64 `json:"senderEphemeralPublicKey"`
-		SenderParticipantId      string  `json:"senderParticipantId"`
-		Suite                    string  `json:"suite"`
-		TransportKeyId           string  `json:"transportKeyId"`
-	} `json:"metadata"`
-}
-
-// FrostFrostEpochCheckpointBody defines model for FrostFrostEpochCheckpointBody.
-type FrostFrostEpochCheckpointBody struct {
-	ActivationFence             int64                               `json:"activationFence"`
-	ActiveRosterDigest          string                              `json:"activeRosterDigest"`
-	ActiveRosterId              string                              `json:"activeRosterId"`
-	AnchorId                    string                              `json:"anchorId"`
-	AnchorKeyId                 string                              `json:"anchorKeyId"`
-	CheckpointSequence          int64                               `json:"checkpointSequence"`
-	ClockHighWater              int64                               `json:"clockHighWater"`
-	GroupPublicKeyDigest        string                              `json:"groupPublicKeyDigest"`
-	KeyEpoch                    int64                               `json:"keyEpoch"`
-	PredecessorDigest           *string                             `json:"predecessorDigest,omitempty"`
-	RotationAuthorizationDigest *string                             `json:"rotationAuthorizationDigest,omitempty"`
-	Schema                      FrostFrostEpochCheckpointBodySchema `json:"schema"`
-	ScopeId                     string                              `json:"scopeId"`
-}
-
-// FrostFrostEpochCheckpointBodySchema defines model for FrostFrostEpochCheckpointBody.Schema.
-type FrostFrostEpochCheckpointBodySchema string
-
-// FrostFrostRosterBody defines model for FrostFrostRosterBody.
-type FrostFrostRosterBody struct {
-	AllowedDomains           []string `json:"allowedDomains"`
-	AuthorityScope           string   `json:"authorityScope"`
-	CeremonyTranscriptDigest string   `json:"ceremonyTranscriptDigest"`
-	GroupPublicKey           string   `json:"groupPublicKey"`
-	KeyEpoch                 int64    `json:"keyEpoch"`
-	KeyOrigin                string   `json:"keyOrigin"`
-	ParticipantCount         int64    `json:"participantCount"`
-	Participants             []struct {
-		ParticipantId     string `json:"participantId"`
-		VerificationShare string `json:"verificationShare"`
-	} `json:"participants"`
-	PredecessorRosterDigest *string                    `json:"predecessorRosterDigest,omitempty"`
-	RosterAuthorityKeyId    string                     `json:"rosterAuthorityKeyId"`
-	RosterId                string                     `json:"rosterId"`
-	Schema                  FrostFrostRosterBodySchema `json:"schema"`
-	ScopeId                 string                     `json:"scopeId"`
-	SuiteId                 string                     `json:"suiteId"`
-	Threshold               int64                      `json:"threshold"`
-	ValidFrom               int64                      `json:"validFrom"`
-	ValidUntil              int64                      `json:"validUntil"`
-}
-
-// FrostFrostRosterBodySchema defines model for FrostFrostRosterBody.Schema.
-type FrostFrostRosterBodySchema string
-
 // IrohRevocationSignerEndorsement defines model for IrohRevocationSignerEndorsement.
 type IrohRevocationSignerEndorsement struct {
 	KernelId        string `json:"kernel_id"`
@@ -14393,13 +14280,12 @@ type KernelCheckpointStatement struct {
 	BatchEndSeq              int64                           `json:"batch_end_seq"`
 	BatchStartSeq            int64                           `json:"batch_start_seq"`
 	ChainRoot                *string                         `json:"chain_root,omitempty"`
-	CheckpointSeq            *int64                          `json:"checkpoint_seq,omitempty"`
+	CheckpointSeq            int64                           `json:"checkpoint_seq"`
 	IssuedAt                 int64                           `json:"issued_at"`
-	KernelKey                string                          `json:"kernel_key"`
 	MerkleRoot               string                          `json:"merkle_root"`
-	PreviousCheckpointSha256 *string                         `json:"previous_checkpoint_sha256"`
+	PreviousCheckpointSha256 *string                         `json:"previous_checkpoint_sha256,omitempty"`
 	Schema                   KernelCheckpointStatementSchema `json:"schema"`
-	Smuggled                 *string                         `json:"smuggled,omitempty"`
+	Signer                   string                          `json:"signer"`
 	TreeSize                 int64                           `json:"tree_size"`
 }
 
@@ -33903,6 +33789,31 @@ type RuntimeWasmModule struct {
 	SignerPublicKey string `json:"signer_public_key"`
 	Version         string `json:"version"`
 }
+
+// SealSealKeyDelegation A cold-root SLH-DSA-SHA2-256s seal over the signing wrapper of a seal-key delegation or revocation body. A checkpoint_seal statement names one key log and the first log position it covers; a release_seal statement names neither. A revoke carries delegation_body_digest, the 0x-prefixed SHA-256 of the granting statement's signing wrapper. The seal is not a role signature: the cold root has no role.
+type SealSealKeyDelegation struct {
+	Body struct {
+		Action               SealSealKeyDelegationBodyAction   `json:"action"`
+		DelegationBodyDigest *string                           `json:"delegation_body_digest,omitempty"`
+		EffectivePosition    *int64                            `json:"effective_position,omitempty"`
+		IssuedAt             int64                             `json:"issued_at"`
+		KeyClass             SealSealKeyDelegationBodyKeyClass `json:"key_class"`
+		LogId                *string                           `json:"log_id,omitempty"`
+		Schema               SealSealKeyDelegationBodySchema   `json:"schema"`
+		Scopes               []string                          `json:"scopes"`
+		SealKey              string                            `json:"seal_key"`
+	} `json:"body"`
+	Seal string `json:"seal"`
+}
+
+// SealSealKeyDelegationBodyAction defines model for SealSealKeyDelegation.Body.Action.
+type SealSealKeyDelegationBodyAction string
+
+// SealSealKeyDelegationBodyKeyClass defines model for SealSealKeyDelegation.Body.KeyClass.
+type SealSealKeyDelegationBodyKeyClass string
+
+// SealSealKeyDelegationBodySchema defines model for SealSealKeyDelegation.Body.Schema.
+type SealSealKeyDelegationBodySchema string
 
 // SecurityBrokerAdminControlReceiptBodyV1 defines model for SecurityBrokerAdminControlReceiptBodyV1.
 type SecurityBrokerAdminControlReceiptBodyV1 struct {
