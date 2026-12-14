@@ -25,6 +25,8 @@ pub mod quorum;
 pub mod quorum_cert;
 pub mod reputation;
 pub mod revocation_gossip;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 pub mod treaty;
 pub mod trust_establishment;
 pub(crate) mod validation;
