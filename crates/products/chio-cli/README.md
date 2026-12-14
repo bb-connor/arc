@@ -50,7 +50,7 @@ Use `chio <command> [<subcommand>...] --help` for the flag reference.
 | `proof`, `commerce`, `workflow` | Verify Transaction Passport and commerce evidence; preflight workflow plans. |
 | `cert`, `certify` | Generate session compliance certificates or evaluate conformance certification artifacts. |
 | `finding` | Publish, search, verify, buy, challenge, inspect status, and operate finding packages. |
-| `federation`, `runtime`, `pheromone` | Operate federation artifacts, runtime admission/orchestration, and pheromone relays. |
+| `federation`, `runtime` | Operate federation artifacts and runtime admission/orchestration. |
 | `security` | Provision native runtime inputs, validate authority artifacts, preflight, and supervise services. |
 | `policy analyze` | Analyze HushSpec rules and compare admission refinement against another policy. |
 | `guard`, `bind` | Author, inspect, test, package, sign, and distribute guards; bind model-card weights. |
@@ -60,13 +60,12 @@ Use `chio <command> [<subcommand>...] --help` for the flag reference.
 
 ## Features
 
-There is no `default` feature set. All three declared features are opt-in.
+There is no `default` feature set. Both declared features are opt-in.
 
 | Feature | Default | Effect |
 |---|---|---|
 | `real-linux-enforcement` | Off | Enables `chio-cage/real-linux-enforcement` and the feature-required native discovery/process tests. |
 | `tee-quotes` | Off | Enables `chio-attest-verify/tee-quotes` for runtime-quote TEE backend verification. |
-| `iroh` | Off | Links the optional federation transport and iroh dependency for the pheromone relay's P2P lane. |
 
 Dependency features enable Wasmtime guards, marketplace, worker-server/mailboxes,
 BBS disclosure, and native MCP secret-broker support independently of CLI features.
@@ -109,8 +108,7 @@ supervision requires Linux. Its stores belong to `--state`; global store and
 control URL overrides are rejected. Native enforcement additionally depends
 on the selected feature, platform, and signed launch policy.
 
-Runtime-quote backend verification requires `tee-quotes`; requesting the
-relay's iroh lane requires `iroh`. Guard publishing, hosted edges, and remote
+Runtime-quote backend verification requires `tee-quotes`. Guard publishing, hosted edges, and remote
 administration need their respective credentials, services, and operator
 configuration. CLI tests exercise parsing, rejection paths, fixtures, and
 selected real process/HTTP round trips; they do not certify a deployment.

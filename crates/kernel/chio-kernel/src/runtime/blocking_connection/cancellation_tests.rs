@@ -437,9 +437,7 @@ fn adapter_without_runtime_preserves_synchronous_execution() -> TestResult {
 
 #[test]
 fn healthy_adapter_through_kernel_completes_with_one_blocking_slot() -> TestResult {
-    use crate::{
-        AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, OriginalEvaluationAuthority,
-    };
+    use crate::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
     use chio_core::capability::attenuation::scope_hash;
     use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver, RoleSigner};
 
@@ -522,9 +520,6 @@ fn healthy_adapter_through_kernel_completes_with_one_blocking_slot() -> TestResu
         Some(&receipt_key)
     );
     let subject_id = subject.id();
-    let bind = OriginalEvaluationAuthority::for_test_local_blocking_adapter(
-        &kernel, &snapshot, subject_id,
-    );
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "adapter-capability".into(),
@@ -556,13 +551,12 @@ fn healthy_adapter_through_kernel_completes_with_one_blocking_slot() -> TestResu
         federated_origin_kernel_id: None,
         declassification_grant: None,
     };
-    let original = bind(&request)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .max_blocking_threads(1)
         .enable_all()
         .build()?;
-    let response = runtime.block_on(kernel.evaluate_tool_call(original, &request))?;
+    let response = runtime.block_on(kernel.evaluate_tool_call(&request))?;
     runtime.block_on(drain_pool())?;
     assert_eq!(
         response.verdict,

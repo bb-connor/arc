@@ -18,24 +18,6 @@ pub(crate) enum ChioRuntimeCommands {
         out: PathBuf,
     },
 
-    /// Sign verifier-owned runtime pheromone policy material.
-    Policy {
-        #[command(subcommand)]
-        command: ChioRuntimePolicyCommands,
-    },
-
-    /// Sign verifier-owned runtime peer weights material.
-    PeerWeights {
-        #[command(subcommand)]
-        command: ChioRuntimePeerWeightsCommands,
-    },
-
-    /// Sign runtime pheromone query reports.
-    Pheromone {
-        #[command(subcommand)]
-        command: ChioRuntimePheromoneCommands,
-    },
-
     /// Run production local Chio runtime orchestration checks.
     Orchestrate {
         #[command(subcommand)]
@@ -375,70 +357,5 @@ pub(crate) enum ChioRuntimeOrchestrateCommands {
         /// Output path for proof drift report JSON.
         #[arg(long, value_name = "PATH")]
         report: PathBuf,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ChioRuntimePolicyCommands {
-    /// Sign a runtime pheromone policy body.
-    Sign {
-        /// Runtime pheromone policy body JSON.
-        #[arg(long, value_name = "PATH")]
-        body: PathBuf,
-
-        /// Hex-encoded 32-byte Ed25519 signing seed file.
-        #[arg(long = "signing-seed-file", value_name = "PATH")]
-        signing_seed_file: PathBuf,
-
-        /// Output path for signed runtime pheromone policy JSON.
-        #[arg(long, value_name = "PATH")]
-        out: PathBuf,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ChioRuntimePeerWeightsCommands {
-    /// Compute the canonical hash of a runtime peer weights body.
-    Hash {
-        /// Runtime peer weights body JSON.
-        #[arg(long, value_name = "PATH")]
-        body: PathBuf,
-
-        /// Output path for the canonical hash.
-        #[arg(long, value_name = "PATH")]
-        out: PathBuf,
-    },
-
-    /// Sign a runtime peer weights body.
-    Sign {
-        /// Runtime peer weights body JSON.
-        #[arg(long, value_name = "PATH")]
-        body: PathBuf,
-
-        /// Hex-encoded 32-byte Ed25519 signing seed file.
-        #[arg(long = "signing-seed-file", value_name = "PATH")]
-        signing_seed_file: PathBuf,
-
-        /// Output path for signed runtime peer weights JSON.
-        #[arg(long, value_name = "PATH")]
-        out: PathBuf,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ChioRuntimePheromoneCommands {
-    /// Sign a pheromone query report for runtime admission.
-    SignQueryReport {
-        /// Pheromone query report body JSON.
-        #[arg(long, value_name = "PATH")]
-        body: PathBuf,
-
-        /// Hex seed file for the verifier signing key.
-        #[arg(long = "signing-seed-file", value_name = "PATH")]
-        signing_seed_file: PathBuf,
-
-        /// Output path for signed pheromone query report JSON.
-        #[arg(long, value_name = "PATH")]
-        out: PathBuf,
     },
 }

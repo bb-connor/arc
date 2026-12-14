@@ -18,11 +18,11 @@ fn native_swarm_evolution_preserves_treaty_and_original_physical_claim() -> Test
     let fixture = CombinedFixture::with_swarm_input(|_, _, _| Ok(()), prior.clone())?;
     // A restart must retain the owner's verifier configuration, not generate a
     // fresh trust root as the default independent-test fixture does.
-    let policy_inputs = signed_policy_inputs(0.1)?;
+    let trust_inputs = signed_trust_inputs()?;
     let hook = Arc::new(
         fixture
             .inner
-            .hook_with_inputs(policy_inputs.clone())?
+            .hook_with_inputs(trust_inputs.clone())?
             .with_swarm_witness_keys(trusted_swarm_witness_keys()),
     );
     let kernel = fixture.kernel(SharedHook(hook.clone()))?;
@@ -268,24 +268,16 @@ fn native_runtime_revalidation_binds_nonempty_signed_treaty_swarm_and_original_p
 fn native_runtime_deadline_includes_every_selected_signed_time_bound() -> TestResult {
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     const UNTIL: u64 = NOW + 10_000;
-    for selected in ["profile", "trust", "key", "policy", "weights", "report"] {
+    for selected in ["profile", "trust", "key"] {
         let fixture = Fixture::new(true)?;
         let verifier = Keypair::generate();
         let mut profile = profile();
         let mut trust = trust_body(1, None);
         let mut keys = trusted_keys(&verifier);
-        let mut weights = peer_weights();
-        if selected == "weights" {
-            weights.expires_at_unix_ms = UNTIL;
-        }
-        let mut policy = policy(runtime_peer_weights_sha256(&weights)?);
         match selected {
             "profile" => profile.expires_at_unix_ms = UNTIL,
             "trust" => trust.expires_at_unix_ms = UNTIL,
             "key" => keys[0].valid_until_unix_ms = UNTIL,
-            "policy" => policy.expires_at_unix_ms = UNTIL,
-            "report" => policy.max_query_report_age_ms = UNTIL - NOW - 1,
-            "weights" => {}
             _ => unreachable!(),
         }
         let mut unrelated = keys[0].clone();
@@ -300,15 +292,7 @@ fn native_runtime_deadline_includes_every_selected_signed_time_bound() -> TestRe
                 )?,
                 fixture.binding.clone(),
             )
-            .with_runtime_trust_input(
-                SignedExportEnvelope::sign(trust, &operator_signer(&verifier))?,
-                keys,
-            )
-            .with_pheromone_query_report(signed_query_report(advisory(0.1), &verifier)?)
-            .with_runtime_pheromone_policy(
-                SignedExportEnvelope::sign(policy, &operator_signer(&verifier))?,
-                SignedExportEnvelope::sign(weights, &operator_signer(&verifier))?,
-            ),
+            .with_runtime_trust_input(SignedExportEnvelope::sign(trust, &operator_signer(&verifier))?, keys),
         );
         let kernel = fixture.kernel(SharedHook(hook.clone()), true, false)?;
         let response = kernel.evaluate_tool_call_blocking(&fixture.request)?;
