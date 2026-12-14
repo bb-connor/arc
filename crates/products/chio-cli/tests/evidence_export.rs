@@ -68,13 +68,17 @@ fn unique_path(prefix: &str, suffix: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{prefix}-{nonce}{suffix}"))
 }
 
-/// A `chio.verifier-trust.v1` file pinning `kernel_keys` and, when given, a
+/// A `chio.verifier-trust.v1` file pinning one kernel per key in `kernel_keys`
+/// and, when given, a
 /// checkpoint trust anchor.
 fn trust_file(kernel_keys: &[String], anchor: Option<serde_json::Value>) -> PathBuf {
     let path = unique_path("verifier-trust", ".json");
     let mut trust = serde_json::json!({
         "schema": "chio.verifier-trust.v1",
-        "kernel_keys": kernel_keys,
+        "kernels": kernel_keys
+            .iter()
+            .map(|key| serde_json::json!({"receipt": key}))
+            .collect::<Vec<_>>(),
         "exchange_keys": [],
         "root_policy_keys": [],
     });

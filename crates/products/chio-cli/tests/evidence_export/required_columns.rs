@@ -205,7 +205,7 @@ fn remote_import_request(output: &Path) -> serde_json::Value {
         },
         "trust": {
             "schema": "chio.verifier-trust.v1",
-            "kernel_keys": [fixture_keypair().public_key().to_hex()],
+            "kernels": [{"receipt": fixture_keypair().public_key().to_hex()}],
             "exchange_keys": [],
             "root_policy_keys": [],
         }
