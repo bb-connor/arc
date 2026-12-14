@@ -228,8 +228,8 @@ fn verifies_single_call_authority_bundle_runs_guard_deny_negative() -> Result<()
 #[test]
 fn rejects_source_family_verifier_policy_missing_schema_field() -> Result<(), Box<dyn Error>> {
     let root = repo_root()?;
-    let source = root
-        .join("fixtures/proof-room/public-stages/commerce-transaction-passport/proof-room-bundle");
+    let source =
+        root.join("fixtures/proof-room/public-stages/recursive-runtime-swarm/proof-room-bundle");
     let work = tempfile::tempdir()?;
     copy_dir_all(&source, work.path())?;
     remove_verifier_policy_field_and_rehash(work.path(), "omitted_claims")?;

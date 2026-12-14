@@ -1,1 +1,0 @@
-{"id":"reputation-snapshot-commerce-001","issued_at":"2026-06-10T00:08:00Z","provider_subject":"merchant:stripe:coffee-shop","schema":"chio.commerce.reputation-snapshot.v1","score_bps":8600,"signature":"a4c22736ed32b4df41f7bb19d6b0ca7296e0c799bf72f65eae0c11e6a97d82cfc643df4ca7dbf601e41cfd2853278ae770d228157f977c83f5535b435561f405","status":"accepted"}

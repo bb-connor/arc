@@ -104,15 +104,12 @@ pub(crate) fn proof_room_fixture_policy_error_message(error: &str) -> String {
 
 #[derive(Clone, Copy)]
 pub(crate) enum ProofRoomFixtureReportRoute {
-    Commerce,
     DisclosureLineage,
     Swarm,
     PublicSettlement,
     StandaloneRisk,
-    TrustMarket,
-    Enterprise,
-    AgentWeb,
-    Runtime,
+    /// A removed family the policy requires: refused with its code.
+    Retired(&'static str),
     MinimalPassport,
 }
 
@@ -122,10 +119,6 @@ pub(crate) struct ProofRoomFixtureClaimRoute {
 }
 
 pub(crate) const PRIMARY_PROOF_ROOM_FIXTURE_ROUTES: &[ProofRoomFixtureClaimRoute] = &[
-    ProofRoomFixtureClaimRoute {
-        prefix: CLAIM_PREFIX_COMMERCE,
-        route: ProofRoomFixtureReportRoute::Commerce,
-    },
     ProofRoomFixtureClaimRoute {
         prefix: CLAIM_PREFIX_DISCLOSURE,
         route: ProofRoomFixtureReportRoute::DisclosureLineage,
@@ -137,17 +130,6 @@ pub(crate) const PRIMARY_PROOF_ROOM_FIXTURE_ROUTES: &[ProofRoomFixtureClaimRoute
     ProofRoomFixtureClaimRoute {
         prefix: CLAIM_PREFIX_PUBLIC_SETTLEMENT,
         route: ProofRoomFixtureReportRoute::PublicSettlement,
-    },
-];
-
-pub(crate) const SECONDARY_PROOF_ROOM_FIXTURE_ROUTES: &[ProofRoomFixtureClaimRoute] = &[
-    ProofRoomFixtureClaimRoute {
-        prefix: CLAIM_PREFIX_AGENT_WEB,
-        route: ProofRoomFixtureReportRoute::AgentWeb,
-    },
-    ProofRoomFixtureClaimRoute {
-        prefix: CLAIM_PREFIX_RUNTIME,
-        route: ProofRoomFixtureReportRoute::Runtime,
     },
 ];
 
@@ -753,38 +735,20 @@ pub(crate) fn proof_room_fixture_report_route(
     requirements: &SourceVerifierClaimRequirements,
     evidence_graph_bytes: &[u8],
 ) -> Result<ProofRoomFixtureReportRoute, (StatusCode, String)> {
-    let requires_risk = requirements.requires(CLAIM_PREFIX_RISK);
-    let route_risk_through_trust_market = requires_risk
-        && embedded_evidence_graph_has_role(
-            evidence_graph_bytes,
-            is_trust_market_risk_context_role,
-        )
-        .map_err(|error| proof_room_fixture_invalid(fixture_id, "evidence-graph", error))?;
-    let route_risk_through_enterprise = requires_risk
-        && embedded_evidence_graph_has_role(evidence_graph_bytes, is_enterprise_risk_context_role)
-            .map_err(|error| proof_room_fixture_invalid(fixture_id, "evidence-graph", error))?;
-
+    if let Some(code) = requirements
+        .retired_family(evidence_graph_bytes)
+        .map_err(|error| proof_room_fixture_invalid(fixture_id, "evidence-graph", error))?
+    {
+        return Ok(ProofRoomFixtureReportRoute::Retired(code));
+    }
     if let Some(route) =
         first_required_fixture_claim_route(requirements, PRIMARY_PROOF_ROOM_FIXTURE_ROUTES)
     {
         return Ok(route);
     }
-
-    if requires_risk && !route_risk_through_enterprise && !route_risk_through_trust_market {
+    if requirements.requires(CLAIM_PREFIX_RISK) {
         return Ok(ProofRoomFixtureReportRoute::StandaloneRisk);
     }
-    if requirements.requires(CLAIM_PREFIX_TRUST_MARKET) || route_risk_through_trust_market {
-        return Ok(ProofRoomFixtureReportRoute::TrustMarket);
-    }
-    if requirements.requires(CLAIM_PREFIX_ENTERPRISE) || route_risk_through_enterprise {
-        return Ok(ProofRoomFixtureReportRoute::Enterprise);
-    }
-    if let Some(route) =
-        first_required_fixture_claim_route(requirements, SECONDARY_PROOF_ROOM_FIXTURE_ROUTES)
-    {
-        return Ok(route);
-    }
-
     Ok(ProofRoomFixtureReportRoute::MinimalPassport)
 }
 
@@ -807,16 +771,6 @@ pub(crate) fn proof_room_fixture_route_report_bytes(
     artifacts: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Vec<u8>, (StatusCode, String)> {
     match route {
-        ProofRoomFixtureReportRoute::Commerce => {
-            let commerce_bundle =
-                embedded_commerce_order_bundle(evidence_graph_bytes, artifacts, None)
-                    .map_err(|error| proof_room_fixture_invalid(fixture_id, "commerce", error))?;
-            proof_room_fixture_verified_report_bytes(
-                fixture_id,
-                passport,
-                chio_commerce_order::verify_commerce_order(&commerce_bundle),
-            )
-        }
         ProofRoomFixtureReportRoute::DisclosureLineage => {
             let disclosure_bundle =
                 embedded_disclosure_lineage_bundle(evidence_graph_bytes, artifacts).map_err(
@@ -868,7 +822,9 @@ pub(crate) fn proof_room_fixture_route_report_bytes(
                     ),
                 ));
             }
-            let (mut trust, role_keys) = crate::public_settlement_verifier_trust_from_env(
+            // No verified trust-market context exists: a bundle carrying
+            // trust-market refs is refused by the settlement verifier.
+            let (trust, role_keys) = crate::public_settlement_verifier_trust_from_env(
                 &proof_bundle,
             )
             .map_err(|error| {
@@ -877,33 +833,6 @@ pub(crate) fn proof_room_fixture_route_report_bytes(
                     format!("proof-room.fixture.public-settlement-invalid: {fixture_id}: {error}"),
                 )
             })?;
-            if proof_bundle.has_trust_market_refs() {
-                let trust_market_evidence_graph_bytes = source_scoped_evidence_graph_bytes(
-                    evidence_graph_bytes,
-                    is_trust_market_evidence_graph_node,
-                )
-                .map_err(|error| proof_room_fixture_invalid(fixture_id, "trust-market", error))?;
-                let trust_market_passport = source_passport_for_evidence_graph(
-                    passport,
-                    &trust_market_evidence_graph_bytes,
-                );
-                let report = chio_trust_market_context::verify_trust_market_context(
-                    &chio_trust_market_context::TrustMarketBundle {
-                        passport: trust_market_passport,
-                        evidence_graph_bytes: trust_market_evidence_graph_bytes,
-                        root_evidence_graph_bytes: Some(evidence_graph_bytes.to_vec()),
-                        verifier_policy_bytes: verifier_policy_bytes.to_vec(),
-                        artifacts: artifacts.clone(),
-                        trusted_passport_signer_keys:
-                            crate::transaction_trusted_root_keys_from_env().map_err(|error| {
-                                proof_room_fixture_invalid(fixture_id, "trust-market", error)
-                            })?,
-                    },
-                )
-                .map_err(|error| proof_room_fixture_invalid(fixture_id, "trust-market", error))?;
-                trust.expected_trust_market_context =
-                    Some(public_settlement_trust_market_context_from_trust_market_report(&report));
-            }
             proof_room_fixture_verified_report_bytes(
                 fixture_id,
                 passport,
@@ -920,76 +849,13 @@ pub(crate) fn proof_room_fixture_route_report_bytes(
             evidence_graph_bytes,
             artifacts,
         ),
-        ProofRoomFixtureReportRoute::TrustMarket => proof_room_fixture_verified_report_bytes(
-            fixture_id,
-            passport,
-            chio_trust_market_context::verify_trust_market_context(
-                &chio_trust_market_context::TrustMarketBundle {
-                    passport: passport.clone(),
-                    evidence_graph_bytes: evidence_graph_bytes.to_vec(),
-                    root_evidence_graph_bytes: None,
-                    verifier_policy_bytes: verifier_policy_bytes.to_vec(),
-                    artifacts: artifacts.clone(),
-                    trusted_passport_signer_keys: crate::transaction_trusted_root_keys_from_env()
-                        .map_err(|error| {
-                        proof_room_fixture_invalid(fixture_id, "trust-market", error)
-                    })?,
-                },
-            ),
-        ),
-        ProofRoomFixtureReportRoute::Enterprise => proof_room_fixture_verified_report_bytes(
-            fixture_id,
-            passport,
-            chio_enterprise_export::verify_enterprise_export(
-                &chio_enterprise_export::EnterpriseExportBundle {
-                    passport: passport.clone(),
-                    evidence_graph_bytes: evidence_graph_bytes.to_vec(),
-                    root_evidence_graph_bytes: None,
-                    verifier_policy_bytes: verifier_policy_bytes.to_vec(),
-                    artifacts: artifacts.clone(),
-                    trusted_passport_signer_keys: crate::transaction_trusted_root_keys_from_env()
-                        .map_err(|error| {
-                        proof_room_fixture_invalid(fixture_id, "enterprise", error)
-                    })?,
-                    trusted_receipt_kernel_keys:
-                        crate::enterprise_trusted_receipt_kernel_keys_from_env().map_err(
-                            |error| proof_room_fixture_invalid(fixture_id, "enterprise", error),
-                        )?,
-                },
-            ),
-        ),
-        ProofRoomFixtureReportRoute::AgentWeb => proof_room_fixture_verified_report_bytes(
-            fixture_id,
-            passport,
-            match agent_web_verifier_trust_from_env() {
-                Ok(agent_web_trust) => chio_agent_web_interop::verify_agent_web_interop_with_trust(
-                    &chio_agent_web_interop::AgentWebInteropBundle {
-                        passport: passport.clone(),
-                        evidence_graph_bytes: evidence_graph_bytes.to_vec(),
-                        root_evidence_graph_bytes: None,
-                        verifier_policy_bytes: verifier_policy_bytes.to_vec(),
-                        artifacts: artifacts.clone(),
-                    },
-                    &agent_web_trust.with_trusted_passport_signer_keys(
-                        crate::transaction_trusted_root_keys_from_env().map_err(|error| {
-                            proof_room_fixture_invalid(fixture_id, "agent-web", error)
-                        })?,
-                    ),
-                ),
-                Err(error) => Err(
-                    chio_transaction_passport::TransactionPassportError::AgentWebClaimFailed(error),
-                ),
-            },
-        ),
-        // The runtime-security family is removed (#2054); its claims are
-        // refused, never passed by skipping their only check.
-        ProofRoomFixtureReportRoute::Runtime => {
-            proof_room_fixture_verified_report_bytes::<serde_json::Value, _>(
-                fixture_id,
-                passport,
-                Err(RUNTIME_SECURITY_REMOVED),
-            )
-        }
+        // A removed family (runtime-security #2054, and the D2 families
+        // trust-market, commerce-order, enterprise-export and agent-web):
+        // its claims are refused, never passed by skipping their only check.
+        ProofRoomFixtureReportRoute::Retired(code) => proof_room_fixture_verified_report_bytes::<
+            serde_json::Value,
+            _,
+        >(fixture_id, passport, Err(code)),
         ProofRoomFixtureReportRoute::MinimalPassport => {
             let trusted_root_signer_keys = crate::transaction_trusted_root_keys_from_env()
                 .map_err(|error| {
@@ -1081,6 +947,27 @@ pub(crate) fn proof_room_fixture_standalone_risk_report(
 /// The runtime-security family was removed with its profile (#2054).
 pub(crate) const RUNTIME_SECURITY_REMOVED: &str =
     "proof-room.runtime-security.removed: runtime-security claims are no longer verifiable";
+/// The D2 families were removed: each was signed only by the fixture
+/// generator and has no production signer.
+pub(crate) const TRUST_MARKET_REMOVED: &str =
+    "proof-room.trust-market.removed: trust-market claims are no longer verifiable";
+pub(crate) const COMMERCE_ORDER_REMOVED: &str =
+    "proof-room.commerce-order.removed: commerce-order claims are no longer verifiable";
+pub(crate) const ENTERPRISE_EXPORT_REMOVED: &str =
+    "proof-room.enterprise-export.removed: enterprise-export claims are no longer verifiable";
+pub(crate) const AGENT_WEB_REMOVED: &str =
+    "proof-room.agent-web.removed: agent-web claims are no longer verifiable";
+
+/// Each removed claim family with its registered refusal code. The
+/// `claim.market.` claims were proved only through trust-market context.
+pub(crate) const RETIRED_CLAIM_FAMILIES: &[(&str, &str)] = &[
+    (CLAIM_PREFIX_RUNTIME, RUNTIME_SECURITY_REMOVED),
+    (CLAIM_PREFIX_TRUST_MARKET, TRUST_MARKET_REMOVED),
+    (CLAIM_PREFIX_MARKET, TRUST_MARKET_REMOVED),
+    (CLAIM_PREFIX_COMMERCE, COMMERCE_ORDER_REMOVED),
+    (CLAIM_PREFIX_ENTERPRISE, ENTERPRISE_EXPORT_REMOVED),
+    (CLAIM_PREFIX_AGENT_WEB, AGENT_WEB_REMOVED),
+];
 
 /// Decode and shape-check an unsigned risk comptroller report. A
 /// shape-valid report authorizes nothing (D2); callers label the result
@@ -1106,17 +993,6 @@ pub(crate) fn proof_room_fixture_invalid(
         StatusCode::UNPROCESSABLE_ENTITY,
         format!("proof-room.fixture.{label}-invalid: {fixture_id}: {error}"),
     )
-}
-
-fn public_settlement_trust_market_context_from_trust_market_report(
-    report: &chio_trust_market_context::TrustMarketVerifierReport,
-) -> chio_web3::settlement_proof::PublicSettlementTrustMarketContext {
-    chio_web3::settlement_proof::PublicSettlementTrustMarketContext {
-        collateral_position_ref: report.trust_market_sections.collateral_position_ref.clone(),
-        guarantee_decision_ref: report.trust_market_sections.guarantee_decision_ref.clone(),
-        sla_remedy_ref: report.trust_market_sections.sla_remedy_ref.clone(),
-        slash_authority_ref: report.trust_market_sections.slash_authority_ref.clone(),
-    }
 }
 
 pub(crate) fn proof_room_workflow_preflight_report(

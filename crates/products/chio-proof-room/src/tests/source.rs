@@ -2,8 +2,7 @@ use super::support::*;
 use super::*;
 use crate::{
     embedded_swarm_authority_bundle, ensure_source_policy_required_claims_verified,
-    is_agent_web_evidence_graph_node, merge_source_family_verifier_reports,
-    source_verifier_context_with_options,
+    merge_source_family_verifier_reports, source_verifier_context_with_options,
 };
 use chio_core_types::PublicKey;
 
@@ -85,108 +84,19 @@ fn expire_swarm_artifact_before_verification_time(value: &mut serde_json::Value)
     }
 }
 
-#[tokio::test]
-async fn quickstart_router_serves_trust_market_fixture_verifier_report(
-) -> Result<(), Box<dyn Error>> {
-    let bundle =
-        repo_root()?.join("fixtures/proof-room/first-run/single-call-authority/proof-room-bundle");
-    let ui = tempfile::tempdir()?;
-    fs::write(
-        ui.path().join("index.html"),
-        "<!doctype html><main>Proof Room</main>",
-    )?;
-    let router = proof_room_router_with_repo_fixture_root(bundle, ui.path().to_path_buf())?;
-
-    let response = router
-        .oneshot(
-            Request::builder()
-                .uri("/proof-room-fixtures/trust-market-context/verifier-report.json")
-                .body(Body::empty())?,
-        )
-        .await?;
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), 1024 * 1024).await?;
-    let report: serde_json::Value = serde_json::from_slice(&body)?;
-    assert_eq!(report["schema"], "chio.transaction.verifier-report.v1");
-    assert_eq!(report["verdict"], "verified");
-    assert_eq!(report["passport_id"], "passport-trust-market-valid");
-    assert_eq!(
-        report["trust_market_sections"]["risk_comptroller_report_ref"],
-        "risk-comptroller-market-valid"
-    );
-    assert_eq!(
-        report["trust_market_sections"]["selected_provider_subject"],
-        "did:chio:provider-alpha"
-    );
-    assert!(report["verified_claims"]
-        .as_array()
-        .ok_or("verified_claims missing")?
-        .iter()
-        .any(|claim| claim == "claim.trust_market.provider_selection_bound"));
-    Ok(())
-}
-
-#[test]
-fn source_trust_market_report_ignores_unrelated_family_graph_nodes() -> Result<(), Box<dyn Error>> {
-    let root = repo_root()?;
-    let source = root.join("fixtures/proof-room/trust-market/valid-marketplace-context");
-    let work = tempfile::tempdir()?;
-    copy_dir_all(&source, work.path())?;
-
-    let unrelated_bytes = fs::read(
-        root.join("fixtures/proof-room/commerce-payments/offline-psp-valid/order-context.json"),
-    )?;
-    fs::write(
-        work.path().join("commerce-order-context.json"),
-        &unrelated_bytes,
-    )?;
-
-    let evidence_graph_path = work.path().join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value =
-        serde_json::from_slice(&fs::read(&evidence_graph_path)?)?;
-    evidence_graph["nodes"]
-        .as_array_mut()
-        .ok_or("evidence graph nodes missing")?
-        .push(serde_json::json!({
-            "id": "commerce-order-context-unrelated",
-            "schema": "chio.commerce.order-context.v1",
-            "path": "commerce-order-context.json",
-            "sha256": sha256_hex(&unrelated_bytes),
-            "role": "commerce-order-context"
-        }));
-    fs::write(&evidence_graph_path, json_bytes(&evidence_graph)?)?;
-
-    let evidence_graph_sha256 = sha256_file(&evidence_graph_path)?;
-    let passport_path = work.path().join("transaction-passport.json");
-    let mut passport: serde_json::Value = serde_json::from_slice(&fs::read(&passport_path)?)?;
-    passport["evidence_graph_sha256"] = serde_json::Value::String(evidence_graph_sha256);
-    fs::write(&passport_path, json_bytes(&passport)?)?;
-
-    let report = verify_transaction_passport_family_report(work.path(), &passport_path)?;
-
-    assert_eq!(report["schema"], "chio.transaction.verifier-report.v1");
-    assert_eq!(report["verdict"], "verified");
-    assert!(report["verified_claims"]
-        .as_array()
-        .ok_or("verified_claims missing")?
-        .iter()
-        .any(|claim| claim == "claim.trust_market.provider_selection_bound"));
-    Ok(())
-}
-
 #[test]
 fn source_verifier_accepts_single_family_cli_report_without_wrapper() -> Result<(), Box<dyn Error>>
 {
+    configure_proof_room_fixture_trust();
     let root = repo_root()?;
-    let fixture = root.join("fixtures/proof-room/commerce-payments/offline-psp-valid");
+    let fixture = root.join("fixtures/proof-room/swarm-authority/valid-recursive-delegation");
     let passport_path = fixture.join("transaction-passport.json");
     let expected_report = verify_transaction_passport_family_report(&fixture, &passport_path)?;
-    let commerce_report = expected_report["family_reports"]
+    let swarm_report = expected_report["family_reports"]
         .as_array()
         .ok_or("family_reports missing")?
         .first()
-        .ok_or("commerce report missing")?
+        .ok_or("swarm report missing")?
         .clone();
     let transaction_passport_artifact = VerifiedManifestArtifact {
         bytes: fs::read(&passport_path)?,
@@ -196,7 +106,7 @@ fn source_verifier_accepts_single_family_cli_report_without_wrapper() -> Result<
     verify_source_verifier_report(
         &fixture,
         &transaction_passport_artifact,
-        &commerce_report,
+        &swarm_report,
         true,
     )
     .map_err(|error| format!("single-family source report rejected: {error}"))?;
@@ -206,8 +116,8 @@ fn source_verifier_accepts_single_family_cli_report_without_wrapper() -> Result<
 #[test]
 fn source_family_verifier_rejects_tampered_claim_set_artifact() -> Result<(), Box<dyn Error>> {
     let root = repo_root()?;
-    let source = root
-        .join("fixtures/proof-room/public-stages/commerce-transaction-passport/proof-room-bundle");
+    let source =
+        root.join("fixtures/proof-room/public-stages/recursive-runtime-swarm/proof-room-bundle");
     let work = tempfile::tempdir()?;
     copy_dir_all(&source, work.path())?;
 
@@ -235,8 +145,8 @@ fn source_family_verifier_rejects_claim_set_required_claim_not_verified(
 ) -> Result<(), Box<dyn Error>> {
     configure_proof_room_fixture_trust();
     let root = repo_root()?;
-    let source = root
-        .join("fixtures/proof-room/public-stages/commerce-transaction-passport/proof-room-bundle");
+    let source =
+        root.join("fixtures/proof-room/public-stages/recursive-runtime-swarm/proof-room-bundle");
     let work = tempfile::tempdir()?;
     copy_dir_all(&source, work.path())?;
 
@@ -249,9 +159,9 @@ fn source_family_verifier_rejects_claim_set_required_claim_not_verified(
         .iter_mut()
         .find(|claim| {
             claim.get("claim_id").and_then(serde_json::Value::as_str)
-                == Some("claim.commerce.order_replay_consistent")
+                == Some("claim.swarm.task_graph_bound")
         })
-        .ok_or("commerce replay claim missing")?;
+        .ok_or("swarm task graph claim missing")?;
     claim["status"] = serde_json::Value::String("omitted".to_string());
     fs::write(&claim_set_path, json_bytes(&claim_set)?)?;
 
@@ -329,112 +239,15 @@ fn source_family_required_claims_accept_verified_transaction_root_claims(
     let report = serde_json::json!({
         "schema": "chio.transaction.verifier-report.v1",
         "verdict": "verified",
-        "verified_claims": ["claim.commerce.order_replay_consistent"]
+        "verified_claims": ["claim.swarm.task_graph_bound"]
     });
     let required_claims = vec![
         "claim.transaction.passport_root_verified".to_string(),
-        "claim.commerce.order_replay_consistent".to_string(),
+        "claim.swarm.task_graph_bound".to_string(),
     ];
 
     ensure_source_policy_required_claims_verified(&required_claims, &report)
         .map_err(|error| format!("verified transaction root claim rejected: {error}"))?;
-    Ok(())
-}
-
-#[test]
-fn source_agent_web_receipt_scope_uses_schema_not_fixture_filename() {
-    let node = serde_json::json!({
-        "id": "receipt-webhook-allow",
-        "schema": "chio.receipt.v1",
-        "path": "receipts/webhook-allow.json",
-        "sha256": "4b53ccf5a08beb7e3331e90d6f782b6b2dc77ba29d1324481802ade3c775fba4",
-        "role": "receipt"
-    });
-
-    assert!(is_agent_web_evidence_graph_node(&node));
-}
-
-#[tokio::test]
-async fn quickstart_router_serves_enterprise_fixture_verifier_report() -> Result<(), Box<dyn Error>>
-{
-    let bundle =
-        repo_root()?.join("fixtures/proof-room/first-run/single-call-authority/proof-room-bundle");
-    let ui = tempfile::tempdir()?;
-    fs::write(
-        ui.path().join("index.html"),
-        "<!doctype html><main>Proof Room</main>",
-    )?;
-    let router = proof_room_router_with_repo_fixture_root(bundle, ui.path().to_path_buf())?;
-
-    let response = router
-        .oneshot(
-            Request::builder()
-                .uri("/proof-room-fixtures/enterprise-autonomous-commerce/verifier-report.json")
-                .body(Body::empty())?,
-        )
-        .await?;
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), 1024 * 1024).await?;
-    let report: serde_json::Value = serde_json::from_slice(&body)?;
-    assert_eq!(report["schema"], "chio.transaction.verifier-report.v1");
-    assert_eq!(report["verdict"], "verified");
-    assert_eq!(report["passport_id"], "passport-enterprise-valid");
-    assert_eq!(
-        report["risk_comptroller_report_ref"],
-        "risk-comptroller-enterprise-valid"
-    );
-    assert_eq!(
-        report["enterprise_sections"]["data_governance_report_ref"],
-        "data-governance-enterprise-valid"
-    );
-    assert_eq!(
-        report["enterprise_sections"]["control_evidence_map_ref"],
-        "control-map-enterprise-valid"
-    );
-    assert!(report["verified_claims"]
-        .as_array()
-        .ok_or("verified_claims missing")?
-        .iter()
-        .any(|claim| claim == "claim.enterprise.control_map_bound"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn quickstart_router_serves_enterprise_risk_only_fixture_verifier_report(
-) -> Result<(), Box<dyn Error>> {
-    let bundle =
-        repo_root()?.join("fixtures/proof-room/first-run/single-call-authority/proof-room-bundle");
-    let ui = tempfile::tempdir()?;
-    fs::write(
-        ui.path().join("index.html"),
-        "<!doctype html><main>Proof Room</main>",
-    )?;
-    let router = proof_room_router_with_repo_fixture_root(bundle, ui.path().to_path_buf())?;
-
-    let response = router
-        .oneshot(
-            Request::builder()
-                .uri("/proof-room-fixtures/enterprise-risk-only-comptroller/verifier-report.json")
-                .body(Body::empty())?,
-        )
-        .await?;
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), 1024 * 1024).await?;
-    let report: serde_json::Value = serde_json::from_slice(&body)?;
-    assert_eq!(report["schema"], "chio.transaction.verifier-report.v1");
-    assert_eq!(report["verdict"], "verified");
-    assert_eq!(report["passport_id"], "passport-enterprise-valid");
-    assert_eq!(
-        report["risk_comptroller_report_ref"],
-        "risk-comptroller-enterprise-valid"
-    );
-    assert!(report["verified_claims"]
-        .as_array()
-        .ok_or("verified_claims missing")?
-        .iter()
-        .any(|claim| claim == "claim.risk.comptroller_report_bound"));
     Ok(())
 }
 
@@ -534,53 +347,6 @@ fn merge_source_family_reports_rejects_ok_but_unverified_family_report(
 }
 
 #[tokio::test]
-async fn quickstart_router_serves_agent_web_fixture_verifier_report() -> Result<(), Box<dyn Error>>
-{
-    let bundle =
-        repo_root()?.join("fixtures/proof-room/first-run/single-call-authority/proof-room-bundle");
-    let ui = tempfile::tempdir()?;
-    fs::write(
-        ui.path().join("index.html"),
-        "<!doctype html><main>Proof Room</main>",
-    )?;
-    let router = proof_room_router_with_repo_fixture_root(bundle, ui.path().to_path_buf())?;
-
-    let response = router
-        .oneshot(
-            Request::builder()
-                .uri("/proof-room-fixtures/agent-web-interop/verifier-report.json")
-                .body(Body::empty())?,
-        )
-        .await?;
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), 1024 * 1024).await?;
-    let report: serde_json::Value = serde_json::from_slice(&body)?;
-    assert_eq!(
-        report["schema"],
-        "chio.agent-web.interop-verifier-report.v1"
-    );
-    assert_eq!(report["verdict"], "verified");
-    assert_eq!(report["passport_id"], "passport-agent-web-valid");
-    assert!(report["verified_claims"]
-        .as_array()
-        .ok_or("verified_claims missing")?
-        .iter()
-        .any(|claim| claim == "claim.agent_web.sidecar_not_native_authority"));
-    assert!(report["projections"]
-        .as_array()
-        .ok_or("projections missing")?
-        .iter()
-        .any(|projection| projection["source_protocol"] == "mcp"));
-    assert!(report["unsupported_claims"]
-        .as_array()
-        .ok_or("unsupported_claims missing")?
-        .iter()
-        .any(|claim| claim == "claim.external.mcp_tool_call_is_chio_authority"));
-    Ok(())
-}
-
-#[tokio::test]
 async fn quickstart_router_explains_negative_fixture_verifier_failure() -> Result<(), Box<dyn Error>>
 {
     let bundle =
@@ -595,7 +361,9 @@ async fn quickstart_router_explains_negative_fixture_verifier_failure() -> Resul
     let response = router
         .oneshot(
             Request::builder()
-                .uri("/proof-room-fixtures/agent-web-external-digest-mismatch/verifier-report.json")
+                .uri(
+                    "/proof-room-fixtures/recursive-runtime-swarm-graph-cycle/verifier-report.json",
+                )
                 .body(Body::empty())?,
         )
         .await?;
@@ -612,12 +380,12 @@ async fn quickstart_router_explains_negative_fixture_verifier_failure() -> Resul
     let report: serde_json::Value = serde_json::from_slice(&body)?;
     assert_eq!(report["schema"], "chio.transaction.verifier-report.v1");
     assert_eq!(report["verdict"], "failed");
-    assert_eq!(report["passport_id"], "passport-agent-web-valid");
+    assert_eq!(report["passport_id"], "passport-swarm-valid");
     assert_eq!(report["failure_code"], "proof-room.fixture.verify-failed");
     assert!(report["error"]
         .as_str()
         .ok_or("error missing")?
-        .contains("external subject digest mismatch"));
+        .contains("swarm task graph cycle"));
     Ok(())
 }
 
@@ -733,12 +501,12 @@ fn rejects_source_report_for_non_transaction_required_claim() -> Result<(), Box<
 #[test]
 fn rejects_source_report_for_misspelled_required_claim_prefix() -> Result<(), Box<dyn Error>> {
     let root = repo_root()?;
-    let source = root
-        .join("fixtures/proof-room/public-stages/commerce-transaction-passport/proof-room-bundle");
+    let source =
+        root.join("fixtures/proof-room/public-stages/recursive-runtime-swarm/proof-room-bundle");
     let work = tempfile::tempdir()?;
     copy_dir_all(&source, work.path())?;
 
-    add_required_claim_to_verifier_policy(work.path(), "claim.commerc.order_replay_consistent")?;
+    add_required_claim_to_verifier_policy(work.path(), "claim.swar.task_graph_bound")?;
 
     let error = verify_proof_room_bundle(&work.path().join("manifest.json"))
         .err()
@@ -747,51 +515,72 @@ fn rejects_source_report_for_misspelled_required_claim_prefix() -> Result<(), Bo
     assert!(
         error
             .to_string()
-            .contains("unsupported required proof claim: claim.commerc.order_replay_consistent"),
+            .contains("unsupported required proof claim: claim.swar.task_graph_bound"),
         "{error}"
     );
     Ok(())
 }
 
 #[test]
-fn rejects_source_report_for_unhandled_market_required_claim() -> Result<(), Box<dyn Error>> {
+fn source_policy_requiring_a_removed_family_is_refused_with_its_code() -> Result<(), Box<dyn Error>>
+{
     let root = repo_root()?;
-    let source = root
-        .join("fixtures/proof-room/public-stages/commerce-transaction-passport/proof-room-bundle");
-    let work = tempfile::tempdir()?;
-    copy_dir_all(&source, work.path())?;
+    let source =
+        root.join("fixtures/proof-room/public-stages/recursive-runtime-swarm/proof-room-bundle");
+    for (claim, code) in [
+        (
+            "claim.trust_market.provider_selection_bound",
+            "proof-room.trust-market.removed",
+        ),
+        ("claim.market.not_routed", "proof-room.trust-market.removed"),
+        (
+            "claim.public_settlement.trust_market_refs_bound",
+            "proof-room.trust-market.removed",
+        ),
+        (
+            "claim.commerce.order_replay_consistent",
+            "proof-room.commerce-order.removed",
+        ),
+        (
+            "claim.enterprise.control_map_bound",
+            "proof-room.enterprise-export.removed",
+        ),
+        (
+            "claim.agent_web.sidecar_not_native_authority",
+            "proof-room.agent-web.removed",
+        ),
+        (
+            "claim.runtime.execution_lease_bound",
+            "proof-room.runtime-security.removed",
+        ),
+    ] {
+        let work = tempfile::tempdir()?;
+        copy_dir_all(&source, work.path())?;
+        add_required_claim_to_verifier_policy(work.path(), claim)?;
+        let claim_set_path = work.path().join("roots/claim-set.json");
+        let mut claim_set: serde_json::Value = serde_json::from_slice(&fs::read(&claim_set_path)?)?;
+        claim_set["claims"]
+            .as_array_mut()
+            .ok_or("claim set claims missing")?
+            .push(serde_json::json!({
+                "claim_id": claim,
+                "status": "verified",
+                "verifier_module": "chio proof verify",
+                "evidence_refs": ["transaction-passport.json"],
+                "required_evidence": ["transaction-passport.json"]
+            }));
+        fs::write(&claim_set_path, json_bytes(&claim_set)?)?;
+        let claim_set_sha256 = sha256_file(&claim_set_path)?;
+        update_evidence_graph_node_hash(work.path(), "claim-set.json", &claim_set_sha256)?;
+        refresh_source_roots_and_manifest(work.path(), Some(("claim-set.json", claim_set_sha256)))?;
 
-    add_required_claim_to_verifier_policy(work.path(), "claim.market.not_routed")?;
-    let claim_set_path = work.path().join("roots/claim-set.json");
-    let mut claim_set: serde_json::Value = serde_json::from_slice(&fs::read(&claim_set_path)?)?;
-    claim_set["claims"]
-        .as_array_mut()
-        .ok_or("claim set claims missing")?
-        .push(serde_json::json!({
-            "claim_id": "claim.market.not_routed",
-            "status": "verified",
-            "verifier_module": "chio proof verify",
-            "evidence_refs": ["transaction-passport.json"],
-            "required_evidence": ["transaction-passport.json"]
-        }));
-    fs::write(&claim_set_path, json_bytes(&claim_set)?)?;
-    let claim_set_sha256 = sha256_file(&claim_set_path)?;
-    update_evidence_graph_node_hash(work.path(), "claim-set.json", &claim_set_sha256)?;
-    refresh_source_roots_and_manifest(work.path(), Some(("claim-set.json", claim_set_sha256)))?;
-
-    let error = verify_proof_room_bundle(&work.path().join("manifest.json"))
-        .err()
-        .ok_or("mutated proof room bundle unexpectedly verified")?;
-
-    assert!(
-        error
-            .to_string()
-            .contains("required proof claim not verified: claim.market.not_routed"),
-        "{error}"
-    );
+        let error = verify_proof_room_bundle(&work.path().join("manifest.json"))
+            .err()
+            .ok_or_else(|| format!("policy requiring {claim} unexpectedly verified"))?;
+        assert!(error.to_string().contains(code), "{claim}: {error}");
+    }
     Ok(())
 }
-
 #[test]
 fn rejects_evidence_graph_that_transaction_verifier_rejects() -> Result<(), Box<dyn Error>> {
     let root = repo_root()?;

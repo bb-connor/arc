@@ -1,11 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    error::Error,
-    fs,
-    path::Path,
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{collections::BTreeMap, error::Error, fs, path::Path};
 
 use chio_core_types::Keypair;
 
@@ -17,15 +10,10 @@ use crate::{
 
 pub(crate) const TEST_SIGNATURE_SEED: [u8; 32] = [7; 32];
 pub(crate) const TEST_RECEIPT_SEED: [u8; 32] = [23; 32];
-pub(crate) const STANDARD_WEBHOOKS_VERIFIER_SECRET: &str =
-    "chio-agent-web-standard-webhooks-fixture-secret-v1";
-const STANDARD_WEBHOOKS_FIXTURE_TIMESTAMP: u64 = 1_770_508_800;
-pub(crate) const AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS: &[u8] = &[31, 43, 37, 18, 41];
 pub(crate) const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &[u8] = &[31];
 pub(crate) const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
 pub(crate) const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[7, 11];
 pub(crate) const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[7, 11, 54];
-pub(crate) const COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS: &[u8] = &[7];
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS: &[u8] = &[9];
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS: &[u8] = &[7];
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BENEFICIARY_IDENTITY_KEYS: &[u8] = &[13];
@@ -54,48 +42,6 @@ pub(crate) fn fixture_keys(seeds: &[u8]) -> String {
         .join(",")
 }
 
-pub(crate) fn configure_agent_web_fixture_secret() {
-    static NEXT_REPLAY_STORE: AtomicU64 = AtomicU64::new(0);
-    let (verifier_now, max_age_seconds) = standard_webhooks_clock_env();
-    std::env::set_var(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET",
-        STANDARD_WEBHOOKS_VERIFIER_SECRET,
-    );
-    std::env::set_var(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS",
-        verifier_now,
-    );
-    std::env::set_var(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS",
-        max_age_seconds,
-    );
-    std::env::set_var(
-        "CHIO_AGENT_WEB_REPLAY_STORE_PATH",
-        std::env::temp_dir().join(format!(
-            "chio-agent-web-proof-room-replay-{}-{}.sqlite",
-            std::process::id(),
-            NEXT_REPLAY_STORE.fetch_add(1, Ordering::Relaxed)
-        )),
-    );
-    std::env::set_var(
-        "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS",
-        &fixture_keys(AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS),
-    );
-    configure_proof_room_fixture_trust();
-}
-
-fn standard_webhooks_clock_env() -> (String, String) {
-    let Ok(host_elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-        panic!("host clock is before Unix epoch");
-    };
-    let host_now = host_elapsed.as_secs();
-    let verifier_now = host_now.saturating_add(60);
-    let max_age_seconds = verifier_now
-        .saturating_sub(STANDARD_WEBHOOKS_FIXTURE_TIMESTAMP)
-        .saturating_add(300);
-    (verifier_now.to_string(), max_age_seconds.to_string())
-}
-
 pub(crate) fn configure_proof_room_fixture_trust() {
     std::env::set_var(
         "CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS",
@@ -108,14 +54,6 @@ pub(crate) fn configure_proof_room_fixture_trust() {
     std::env::set_var(
         "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
         &fixture_keys(TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS),
-    );
-    std::env::set_var(
-        "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS",
-        &fixture_keys(PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS),
-    );
-    std::env::set_var(
-        "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS",
-        &fixture_keys(COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS),
     );
     std::env::set_var(
         "CHIO_SWARM_TRUSTED_WITNESS_KEYS",
@@ -194,7 +132,7 @@ pub(crate) fn proof_room_router(
     bundle: std::path::PathBuf,
     ui_dir: std::path::PathBuf,
 ) -> axum::Router {
-    configure_agent_web_fixture_secret();
+    configure_proof_room_fixture_trust();
     match build_proof_room_router(bundle, ui_dir) {
         Ok(router) => router,
         Err(error) => panic!("proof room router builds: {error}"),
@@ -206,7 +144,7 @@ pub(crate) fn proof_room_router_with_fixture_root(
     ui_dir: std::path::PathBuf,
     fixture_root: std::path::PathBuf,
 ) -> axum::Router {
-    configure_agent_web_fixture_secret();
+    configure_proof_room_fixture_trust();
     match build_proof_room_router_with_fixture_root(bundle, ui_dir, Some(fixture_root)) {
         Ok(router) => router,
         Err(error) => panic!("proof room router builds: {error}"),

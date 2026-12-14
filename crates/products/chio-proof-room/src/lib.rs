@@ -132,18 +132,8 @@ const CLAIM_PREFIX_DISCLOSURE: &str = "claim.disclosure.";
 const CLAIM_PREFIX_COMMERCE: &str = "claim.commerce.";
 const CLAIM_PREFIX_TRANSACTION: &str = "claim.transaction.";
 const CLAIM_PREFIX_MARKET: &str = "claim.market.";
-const AGENT_WEB_STANDARD_WEBHOOKS_SECRET_ENV: &str = "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET";
-const AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS_ENV: &str =
-    "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS";
-const AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS_ENV: &str =
-    "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS";
-const AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV: &str = "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS";
 const TRANSACTION_TRUSTED_ROOT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS";
 const TRANSACTION_TRUSTED_CHECKPOINT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_CHECKPOINT_KEYS";
-const ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS_ENV: &str =
-    "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS";
-const COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS_ENV: &str =
-    "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS";
 const SWARM_TRUSTED_WITNESS_KEYS_ENV: &str = "CHIO_SWARM_TRUSTED_WITNESS_KEYS";
 const PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS";
@@ -195,57 +185,6 @@ const SOURCE_VERIFIER_CLAIM_PREFIXES: [&str; 11] = [
     CLAIM_PREFIX_TRANSACTION,
     CLAIM_PREFIX_MARKET,
 ];
-pub(crate) fn agent_web_verifier_trust_from_env(
-) -> Result<chio_agent_web_interop::AgentWebVerifierTrust, String> {
-    let mut trust = match env::var(AGENT_WEB_STANDARD_WEBHOOKS_SECRET_ENV) {
-        Ok(secret) => chio_agent_web_interop::AgentWebVerifierTrust::new()
-            .with_standard_webhooks_secret(secret.into_bytes()),
-        Err(env::VarError::NotPresent) => chio_agent_web_interop::AgentWebVerifierTrust::new(),
-        Err(env::VarError::NotUnicode(_)) => {
-            return Err(format!(
-                "{AGENT_WEB_STANDARD_WEBHOOKS_SECRET_ENV} must be valid UTF-8"
-            ))
-        }
-    };
-    if let Some((now_unix_seconds, max_age_seconds)) = standard_webhooks_replay_window_from_env()? {
-        trust = trust.with_standard_webhooks_replay_window(now_unix_seconds, max_age_seconds);
-    }
-    match env::var(AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV) {
-        Ok(keys) => {
-            trust = trust.with_trusted_receipt_kernel_keys(parse_public_keys(
-                AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV,
-                &keys,
-            )?);
-        }
-        Err(env::VarError::NotPresent) => {}
-        Err(env::VarError::NotUnicode(_)) => {
-            return Err(format!(
-                "{AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV} must be valid UTF-8"
-            ))
-        }
-    }
-    Ok(trust)
-}
-
-fn standard_webhooks_replay_window_from_env() -> Result<Option<(u64, u64)>, String> {
-    match (
-        optional_u64_from_env(AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS_ENV)?,
-        optional_u64_from_env(AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS_ENV)?,
-    ) {
-        (None, None) => Ok(None),
-        (Some(now_unix_seconds), Some(max_age_seconds)) => Ok(Some((
-            now_unix_seconds,
-            max_age_seconds,
-        ))),
-        (None, Some(_)) => Err(format!(
-            "{AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS_ENV} must be set with {AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS_ENV}"
-        )),
-        (Some(_), None) => Err(format!(
-            "{AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS_ENV} must be set with {AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS_ENV}"
-        )),
-    }
-}
-
 fn optional_u64_from_env(env_name: &str) -> Result<Option<u64>, String> {
     match env::var(env_name) {
         Ok(value) => value
@@ -288,21 +227,6 @@ fn pinned_keys(env_name: &str, keys: Vec<PublicKey>) -> Result<PinnedKeys, Strin
         }
     }
     Ok(pinned)
-}
-
-pub(crate) fn enterprise_trusted_receipt_kernel_keys_from_env() -> Result<Vec<PublicKey>, String> {
-    required_public_keys_from_env(
-        ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS_ENV,
-        "enterprise receipt kernel",
-    )
-}
-
-pub(crate) fn commerce_trusted_event_authority_receipt_kernel_keys_from_env(
-) -> Result<Vec<PublicKey>, String> {
-    required_public_keys_from_env(
-        COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS_ENV,
-        "commerce event authority receipt kernel",
-    )
 }
 
 fn required_public_keys_from_env(env_name: &str, label: &str) -> Result<Vec<PublicKey>, String> {

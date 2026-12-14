@@ -200,12 +200,7 @@ async fn quickstart_router_serves_fixture_catalog() -> Result<(), Box<dyn Error>
         .iter()
         .filter_map(|fixture| fixture.get("id").and_then(serde_json::Value::as_str))
         .collect::<Vec<_>>();
-    for public_stage_id in [
-        "single-call-authority",
-        "commerce-transaction-passport",
-        "recursive-runtime-swarm",
-        "disclosure-and-agent-web-envelope",
-    ] {
+    for public_stage_id in ["single-call-authority", "recursive-runtime-swarm"] {
         assert!(
             available_fixture_ids
                 .iter()
@@ -213,55 +208,20 @@ async fn quickstart_router_serves_fixture_catalog() -> Result<(), Box<dyn Error>
             "served fixture catalog missing public stage fixture: {public_stage_id}"
         );
     }
-    for runtime_assurance_id in [
-        "runtime-attack-simulation-confused-deputy-route-metadata",
-        "runtime-attack-simulation-replayed-continuation-token",
-        "runtime-attack-simulation-stale-revocation-epoch",
-        "runtime-attack-simulation-policy-hot-reload-widening",
-        "runtime-attack-simulation-advisory-evidence-laundering",
-        "runtime-attack-simulation-external-payment-success-laundering",
-        "runtime-attack-simulation-route-plan-registry-downgrade",
-        "runtime-attack-simulation-tool-server-bypass-without-kernel-allow",
-        "runtime-attack-simulation-missing-denial-receipt",
-        "runtime-attack-simulation-sandbox-profile-mismatch",
-        "runtime-chaos-revocation-oracle-unavailable",
-        "runtime-chaos-receipt-log-unavailable",
-        "runtime-chaos-policy-reload-during-dispatch",
-        "runtime-chaos-duplicate-nonce-race",
-        "runtime-chaos-tool-restart-lost-lease-cache",
-        "runtime-chaos-registry-split-brain",
-        "runtime-chaos-clock-skew-expiry-bypass",
-        "runtime-chaos-sandbox-profile-drift",
-    ] {
-        let fixture = available_fixtures
-            .iter()
-            .find(|fixture| fixture["id"] == runtime_assurance_id)
-            .ok_or_else(|| format!("runtime assurance fixture missing: {runtime_assurance_id}"))?;
-        assert_eq!(
-            fixture["verifier_report"]["status"], 200,
-            "{runtime_assurance_id}: {}",
-            fixture["verifier_report"]
-        );
-        assert_eq!(
-            fixture["verifier_report"]["verdict"], "verified",
-            "{runtime_assurance_id}: {}",
-            fixture["verifier_report"]
-        );
-    }
-    let commerce_stage = available_fixtures
+    let swarm_stage = available_fixtures
         .iter()
-        .find(|fixture| fixture["id"] == "commerce-transaction-passport")
-        .ok_or("commerce public stage fixture missing")?;
-    let commerce_stage_negative_cases = commerce_stage["negative_cases"]
+        .find(|fixture| fixture["id"] == "recursive-runtime-swarm")
+        .ok_or("swarm public stage fixture missing")?;
+    let swarm_stage_negative_cases = swarm_stage["negative_cases"]
         .as_array()
-        .ok_or("commerce public stage negative cases missing")?;
+        .ok_or("swarm public stage negative cases missing")?;
     assert!(
-        commerce_stage_negative_cases.iter().any(|negative_case| {
-            negative_case["id"] == "commerce-payment-wrong-merchant"
+        swarm_stage_negative_cases.iter().any(|negative_case| {
+            negative_case["id"] == "recursive-runtime-swarm-graph-cycle"
                 && negative_case["path"]
-                    == "proof-room-bundle/negatives/catalog/commerce-payment-wrong-merchant/transaction-passport.json"
+                    == "proof-room-bundle/negatives/catalog/recursive-runtime-swarm-graph-cycle/transaction-passport.json"
         }),
-        "commerce public stage should expose manifest negative cases"
+        "swarm public stage should expose manifest negative cases"
     );
     for fixture in available_fixtures {
         assert!(
@@ -276,55 +236,55 @@ async fn quickstart_router_serves_fixture_catalog() -> Result<(), Box<dyn Error>
         .ok_or("minimal passport fixture missing")?;
     assert_eq!(minimal_fixture["verifier_report"]["status"], 200);
     assert_eq!(minimal_fixture["verifier_report"]["verdict"], "verified");
-    let commerce_fixture = available_fixtures
+    let settlement_fixture = available_fixtures
         .iter()
-        .find(|fixture| fixture["id"] == "commerce-offline-psp")
-        .ok_or("commerce fixture missing")?;
-    let commerce_negative_cases = commerce_fixture["negative_cases"]
+        .find(|fixture| fixture["id"] == "public-settlement-offline-finality")
+        .ok_or("settlement fixture missing")?;
+    let settlement_negative_cases = settlement_fixture["negative_cases"]
         .as_array()
-        .ok_or("commerce negative cases missing")?;
-    let commerce_wrong_merchant = commerce_negative_cases
+        .ok_or("settlement negative cases missing")?;
+    let wrong_chain = settlement_negative_cases
         .iter()
-        .find(|negative_case| negative_case["id"] == "commerce-payment-wrong-merchant")
-        .ok_or("commerce wrong merchant negative case missing")?;
-    assert_eq!(commerce_wrong_merchant["path"], "transaction-passport.json");
-    let commerce_wrong_merchant_asset = router
+        .find(|negative_case| negative_case["id"] == "public-settlement-wrong-chain-id")
+        .ok_or("settlement wrong chain negative case missing")?;
+    assert_eq!(wrong_chain["path"], "transaction-passport.json");
+    let wrong_chain_asset = router
         .oneshot(
             Request::builder()
                 .uri(format!(
                     "/proof-room-fixtures/{}/{}",
-                    commerce_wrong_merchant["id"]
+                    wrong_chain["id"]
                         .as_str()
-                        .ok_or("commerce wrong merchant id missing")?,
-                    commerce_wrong_merchant["path"]
+                        .ok_or("settlement wrong chain id missing")?,
+                    wrong_chain["path"]
                         .as_str()
-                        .ok_or("commerce wrong merchant path missing")?
+                        .ok_or("settlement wrong chain path missing")?
                 ))
                 .body(Body::empty())?,
         )
         .await?;
-    assert_eq!(commerce_wrong_merchant_asset.status(), StatusCode::OK);
-    assert!(commerce_wrong_merchant["observed_failure_code"]
+    assert_eq!(wrong_chain_asset.status(), StatusCode::OK);
+    assert!(wrong_chain["observed_failure_code"]
         .as_str()
-        .ok_or("commerce wrong merchant observed failure missing")?
-        .contains("proof-room.negative.payment-merchant-mismatch"));
-    let agent_web_negative = available_fixtures
+        .ok_or("settlement wrong chain observed failure missing")?
+        .contains("proof-room.negative.settlement-chain-id-mismatch"));
+    let swarm_negative = available_fixtures
         .iter()
-        .find(|fixture| fixture["id"] == "agent-web-external-digest-mismatch")
-        .ok_or("agent web negative fixture missing")?;
+        .find(|fixture| fixture["id"] == "recursive-runtime-swarm-graph-cycle")
+        .ok_or("swarm negative fixture missing")?;
     assert_eq!(
-        agent_web_negative["verifier_report"]["status"],
+        swarm_negative["verifier_report"]["status"],
         StatusCode::UNPROCESSABLE_ENTITY.as_u16()
     );
-    assert_eq!(agent_web_negative["verifier_report"]["verdict"], "failed");
+    assert_eq!(swarm_negative["verifier_report"]["verdict"], "failed");
     assert_eq!(
-        agent_web_negative["verifier_report"]["failure_code"],
+        swarm_negative["verifier_report"]["failure_code"],
         "proof-room.fixture.verify-failed"
     );
-    assert!(agent_web_negative["verifier_report"]["error"]
+    assert!(swarm_negative["verifier_report"]["error"]
         .as_str()
-        .ok_or("agent web negative error missing")?
-        .contains("external subject digest mismatch"));
+        .ok_or("swarm negative error missing")?
+        .contains("swarm task graph cycle"));
     Ok(())
 }
 
@@ -474,9 +434,9 @@ fn fixture_catalog_schema_rejects_uninspectable_available_fixture() {
         "fixtures": [],
         "available_fixtures": [
             {
-                "id": "commerce-transaction-passport",
+                "id": "recursive-runtime-swarm",
                 "kind": "generated-proof-room",
-                "path": "generated/commerce-transaction-passport",
+                "path": "generated/recursive-runtime-swarm",
                 "description": "Generated Proof Room stage"
             }
         ]
@@ -539,9 +499,7 @@ async fn quickstart_router_serves_public_stage_bundle_readme() -> Result<(), Box
     let response = router
         .oneshot(
             Request::builder()
-                .uri(
-                    "/proof-room-fixtures/commerce-transaction-passport/proof-room-bundle/README.md",
-                )
+                .uri("/proof-room-fixtures/recursive-runtime-swarm/proof-room-bundle/README.md")
                 .body(Body::empty())?,
         )
         .await?;
@@ -549,7 +507,7 @@ async fn quickstart_router_serves_public_stage_bundle_readme() -> Result<(), Box
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), 1024 * 1024).await?;
     let body = String::from_utf8(body.to_vec())?;
-    assert!(body.contains("commerce-transaction-passport"));
+    assert!(body.contains("recursive-runtime-swarm"));
     Ok(())
 }
 
@@ -569,7 +527,7 @@ async fn quickstart_router_serves_public_stage_negative_sibling_assets(
         .oneshot(
             Request::builder()
                 .uri(
-                    "/proof-room-fixtures/commerce-transaction-passport/proof-room-bundle/negatives/catalog/commerce-payment-wrong-merchant/evidence-graph.json",
+                    "/proof-room-fixtures/recursive-runtime-swarm/proof-room-bundle/negatives/catalog/recursive-runtime-swarm-graph-cycle/evidence-graph.json",
                 )
                 .body(Body::empty())?,
         )
@@ -874,11 +832,11 @@ async fn quickstart_catalog_summarizes_configured_fixture_root_reports(
 async fn quickstart_catalog_fails_public_stage_with_corrupt_nested_bundle(
 ) -> Result<(), Box<dyn Error>> {
     let root = repo_root()?;
-    let source = root.join("fixtures/proof-room/public-stages/commerce-transaction-passport");
+    let source = root.join("fixtures/proof-room/public-stages/recursive-runtime-swarm");
     let installed = tempfile::tempdir()?;
     let installed_fixture = installed
         .path()
-        .join("public-stages/commerce-transaction-passport");
+        .join("public-stages/recursive-runtime-swarm");
     copy_dir_all(&source, &installed_fixture)?;
     fs::write(
         installed.path().join("catalog.json"),
@@ -886,9 +844,9 @@ async fn quickstart_catalog_fails_public_stage_with_corrupt_nested_bundle(
   "schema": "chio.proof-room.fixture-root-catalog.v1",
   "fixtures": [
 {
-  "id": "commerce-transaction-passport",
+  "id": "recursive-runtime-swarm",
   "kind": "proof-room",
-  "path": "fixtures/proof-room/public-stages/commerce-transaction-passport",
+  "path": "fixtures/proof-room/public-stages/recursive-runtime-swarm",
   "description": "Installed public stage"
 }
   ]
@@ -925,8 +883,8 @@ async fn quickstart_catalog_fails_public_stage_with_corrupt_nested_bundle(
         .as_array()
         .ok_or("available_fixtures missing")?
         .iter()
-        .find(|fixture| fixture["id"] == "commerce-transaction-passport")
-        .ok_or("commerce-transaction-passport fixture missing")?;
+        .find(|fixture| fixture["id"] == "recursive-runtime-swarm")
+        .ok_or("recursive-runtime-swarm fixture missing")?;
     assert_eq!(fixture["verifier_report"]["verdict"], "failed");
     assert_eq!(
         fixture["verifier_report"]["failure_code"],
@@ -1034,40 +992,6 @@ async fn quickstart_router_serves_first_run_fixture_verifier_report() -> Result<
 }
 
 #[tokio::test]
-async fn quickstart_router_serves_domain_fixture_verifier_report() -> Result<(), Box<dyn Error>> {
-    let bundle =
-        repo_root()?.join("fixtures/proof-room/first-run/single-call-authority/proof-room-bundle");
-    let ui = tempfile::tempdir()?;
-    fs::write(
-        ui.path().join("index.html"),
-        "<!doctype html><main>Proof Room</main>",
-    )?;
-    let router = proof_room_router_with_repo_fixture_root(bundle, ui.path().to_path_buf())?;
-
-    let response = router
-        .oneshot(
-            Request::builder()
-                .uri("/proof-room-fixtures/commerce-offline-psp/verifier-report.json")
-                .body(Body::empty())?,
-        )
-        .await?;
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), 1024 * 1024).await?;
-    let report: serde_json::Value = serde_json::from_slice(&body)?;
-    assert_eq!(report["schema"], "chio.commerce.order-passport.v1");
-    assert_eq!(report["verdict"], "verified");
-    assert_eq!(report["order_id"], "order-commerce-001");
-    assert_eq!(report["current_state"], "completed");
-    assert!(report["verified_claims"]
-        .as_array()
-        .ok_or("verified_claims missing")?
-        .iter()
-        .any(|claim| claim == "claim.commerce.order_replay_consistent"));
-    Ok(())
-}
-
-#[tokio::test]
 async fn quickstart_router_serves_swarm_fixture_verifier_report() -> Result<(), Box<dyn Error>> {
     let bundle =
         repo_root()?.join("fixtures/proof-room/first-run/single-call-authority/proof-room-bundle");
@@ -1156,7 +1080,8 @@ async fn quickstart_router_serves_public_settlement_fixture_verifier_report(
 }
 
 #[tokio::test]
-async fn quickstart_router_serves_runtime_fixture_verifier_report() -> Result<(), Box<dyn Error>> {
+async fn quickstart_router_refuses_removed_runtime_fixture_verifier_report(
+) -> Result<(), Box<dyn Error>> {
     let bundle =
         repo_root()?.join("fixtures/proof-room/first-run/single-call-authority/proof-room-bundle");
     let ui = tempfile::tempdir()?;
@@ -1174,20 +1099,16 @@ async fn quickstart_router_serves_runtime_fixture_verifier_report() -> Result<()
         )
         .await?;
 
-    assert_eq!(response.status(), StatusCode::OK);
+    // The runtime-security family is removed (#2054): its fixture is
+    // refused with the registered code, never verified.
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = to_bytes(response.into_body(), 1024 * 1024).await?;
     let report: serde_json::Value = serde_json::from_slice(&body)?;
-    assert_eq!(
-        report["schema"],
-        "chio.transaction.runtime-security-report.v1"
-    );
-    assert_eq!(report["verdict"], "verified");
-    assert_eq!(report["passport_id"], "runtime-passport-valid");
-    assert!(report["verified_claims"]
-        .as_array()
-        .ok_or("verified_claims missing")?
-        .iter()
-        .any(|claim| claim == "claim.runtime.execution_lease_valid"));
+    assert_eq!(report["verdict"], "failed");
+    assert!(report["error"]
+        .as_str()
+        .ok_or("error missing")?
+        .contains("proof-room.runtime-security.removed"));
     Ok(())
 }
 

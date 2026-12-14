@@ -21,12 +21,9 @@ path = "src/main.rs"
 [dependencies]
 libc = { workspace = true }
 axum = "0.8"
-chio-agent-web-interop = { workspace = true }
-chio-commerce-order = { workspace = true }
 chio-core-types = { workspace = true }
 chio-disclosure-lineage = { workspace = true }
 chio-egress-contract = { workspace = true, features = ["reqwest-egress"] }
-chio-enterprise-export = { workspace = true }
 chio-http-serve = { workspace = true }
 chio-risk-comptroller = { workspace = true }
 chio-runtime-proof-parity = { workspace = true }
@@ -34,7 +31,6 @@ chio-selective-disclosure = { workspace = true }
 chio-swarm-authority = { workspace = true }
 chio-tls = { workspace = true }
 chio-transaction-passport = { workspace = true }
-chio-trust-market-context = { workspace = true }
 chio-web3 = { workspace = true }
 chio-workflow-preflight = { workspace = true }
 hex = { workspace = true }
