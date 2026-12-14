@@ -211,7 +211,7 @@ mod tests {
         bare.signature = authority.sign_exempt(
             chio_core_types::crypto::ExemptFormat::JwsSigningInput,
             &chio_core_types::crypto::canonical_json_bytes(&body)?,
-        );
+        )?;
         assert!(matches!(
             verify_treaty_epoch_update(bare, &authority.public_key()),
             Err(TreatyEpochError::InvalidSignature)
