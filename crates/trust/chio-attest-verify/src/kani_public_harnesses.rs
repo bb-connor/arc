@@ -86,23 +86,18 @@ extern crate alloc;
 
 use alloc::string::ToString;
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::KeyId;
 
 use crate::quote::{expect_report_data, QuoteTcbStatus, QuoteVerificationContext};
 use crate::AttestError;
 
-/// Build a deterministic uncompressed-SEC1 P-256 public key fixture.
+/// Build a deterministic kernel `KeyId` fixture from a u8 seed.
 ///
-/// Matches the same fixture pattern used in
-/// `crates/kernel/chio-kernel-core/src/kani_public_harnesses.rs` so the two
-/// crates' Kani modules share key construction conventions. The fixture
-/// is a pure constructor over a u8 seed and contains no
-/// nondeterministic clocks or system calls; safe to drive symbolically.
-pub(super) fn public_key(seed: u8) -> PublicKey {
-    let mut bytes = [seed; 65];
-    bytes[0] = 0x04;
-    PublicKey::from_p256_sec1(&bytes)
-        .unwrap_or_else(|_| unreachable!("deterministic P-256 key fixture is well-formed"))
+/// `expect_report_data` binds the 32-byte key id, so the symbolic domain
+/// is the id itself. The fixture is a pure constructor with no clocks or
+/// system calls; safe to drive symbolically.
+pub(super) fn kernel_key_id(seed: u8) -> KeyId {
+    KeyId::from_bytes([seed; 32])
 }
 
 /// Real SHA-256 determinism, zero padding and context-wrapper equivalence
@@ -124,10 +119,10 @@ pub fn public_expect_report_data_determinism_and_binding() {
     kani::assume((flip_index as usize) < receipt_root.len());
     receipt_root[flip_index as usize] = 1;
 
-    let kernel_pk = public_key(kernel_seed);
+    let kernel_key = kernel_key_id(kernel_seed);
 
-    let first = expect_report_data(&kernel_pk, &receipt_root);
-    let second = expect_report_data(&kernel_pk, &receipt_root);
+    let first = expect_report_data(&kernel_key, &receipt_root);
+    let second = expect_report_data(&kernel_key, &receipt_root);
     assert_eq!(first, second);
 
     // (2) Right-pad invariant. Bytes 32..64 of the slot MUST be zero
@@ -147,10 +142,9 @@ pub fn public_expect_report_data_determinism_and_binding() {
     // `pub fn` thin wrapper around `expect_report_data`. Pin the
     // invariant that the wrapper agrees with the free function so a
     // future regression that diverged the two paths is caught here.
-    let context = QuoteVerificationContext::new(&kernel_pk, &receipt_root);
+    let context = QuoteVerificationContext::new(&kernel_key, &receipt_root);
     let via_context = context.expected_report_data();
     assert_eq!(via_context, first);
-    core::mem::forget(kernel_pk);
     kani::cover!(true, "public_expect_report_data_determinism_and_binding");
 }
 

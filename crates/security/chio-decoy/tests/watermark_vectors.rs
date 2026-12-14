@@ -1,9 +1,10 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use chio_core_types::crypto::{verify_wrapped_bytes, SigningWrapper};
+use chio_core_types::crypto::kat::KatSigner;
+use chio_core_types::crypto::{sign_wrapped_bytes, verify_wrapped_bytes, SigningWrapper};
 use chio_core_types::{
-    canonical_json_bytes, canonical_json_bytes_from_str, CanonicalBytes, Keypair, PublicKey,
-    Signature,
+    canonical_json_bytes, canonical_json_bytes_from_str, CanonicalBytes, PublicKey, Signature,
+    Signer,
 };
 use chio_decoy::{SignedWatermarkEnvelope, WatermarkPayload, MAX_IJSON_INTEGER};
 use chio_test_support::prelude::*;
@@ -20,6 +21,15 @@ const REJECTION_VECTORS: &str =
 const SIGNING_KEY_SEED_HEX: &str =
     "0909090909090909090909090909090909090909090909090909090909090909";
 
+/// Deterministic ML-DSA-87 signer, so the committed vector reproduces byte for byte.
+fn kat_signer(seed_hex: &str) -> KatSigner {
+    let seed: [u8; 32] = hex::decode(seed_hex)
+        .test_expect("hex seed")
+        .try_into()
+        .unwrap_or_else(|_| panic!("seed is 32 bytes"));
+    KatSigner::from_seed(&seed)
+}
+
 #[derive(Deserialize)]
 struct WatermarkVectors {
     schema: String,
@@ -34,8 +44,8 @@ struct WatermarkVector {
     canonical_payload_json: String,
     signing_message_hex: String,
     encoded_payload: String,
-    public_key_hex: String,
-    signature_hex: String,
+    public_key: String,
+    signature: String,
     envelope: SignedWatermarkEnvelope,
     canonical_envelope_json: String,
     token: String,
@@ -72,8 +82,8 @@ struct GeneratedVector {
     canonical_payload_json: String,
     signing_message_hex: String,
     encoded_payload: String,
-    public_key_hex: String,
-    signature_hex: String,
+    public_key: String,
+    signature: String,
     envelope: SignedWatermarkEnvelope,
     canonical_envelope_json: String,
     token: String,
@@ -98,15 +108,14 @@ fn max_safe_sequence_payload() -> WatermarkPayload {
 
 fn generated_positive_vectors() -> String {
     let payload = max_safe_sequence_payload();
-    let keypair =
-        Keypair::from_seed_hex(SIGNING_KEY_SEED_HEX).test_expect("valid fixed Ed25519 seed");
+    let signer = kat_signer(SIGNING_KEY_SEED_HEX);
     let canonical_payload = canonical_json_bytes(&payload).test_expect("canonical payload");
     let wrapper_body = CanonicalBytes::from_serializable(&payload).test_expect("wrapper body");
     let wrapper = SigningWrapper::new(WATERMARK_ENVELOPE_SCHEMA, &wrapper_body)
         .test_expect("registered watermark schema id");
-    let signature = keypair
-        .sign_wrapped(WATERMARK_ENVELOPE_SCHEMA, &wrapper_body)
-        .test_expect("sign watermark wrapper");
+    let signature = sign_wrapped_bytes(&signer, WATERMARK_ENVELOPE_SCHEMA, &wrapper_body)
+        .test_expect("sign watermark wrapper")
+        .signature;
     let encoded_payload =
         SignedWatermarkEnvelope::encode_payload(&payload).test_expect("encode watermark payload");
     let envelope = SignedWatermarkEnvelope {
@@ -125,8 +134,8 @@ fn generated_positive_vectors() -> String {
                 .test_expect("canonical payload is UTF-8"),
             signing_message_hex: hex::encode(wrapper.as_bytes()),
             encoded_payload,
-            public_key_hex: keypair.public_key().to_hex(),
-            signature_hex: signature.to_hex(),
+            public_key: signer.public_key().test_expect("signer key").to_text(),
+            signature: signature.to_text(),
             canonical_envelope_json: String::from_utf8(
                 canonical_json_bytes(&envelope).test_expect("canonical envelope"),
             )
@@ -197,19 +206,21 @@ fn shared_watermark_vector_pins_rust_bytes_and_signature() {
     let wrapper = SigningWrapper::new(WATERMARK_ENVELOPE_SCHEMA, &wrapper_body)
         .test_expect("registered watermark schema id");
     assert_eq!(hex::encode(wrapper.as_bytes()), vector.signing_message_hex);
-    let keypair = Keypair::from_seed_hex(&vectors.signing_key_seed_hex)
-        .test_expect("valid fixed Ed25519 seed");
-    assert_eq!(keypair.public_key().to_hex(), vector.public_key_hex);
+    let signer = kat_signer(&vectors.signing_key_seed_hex);
     assert_eq!(
-        keypair
-            .sign_wrapped(WATERMARK_ENVELOPE_SCHEMA, &wrapper_body)
+        signer.public_key().test_expect("signer key").to_text(),
+        vector.public_key
+    );
+    assert_eq!(
+        sign_wrapped_bytes(&signer, WATERMARK_ENVELOPE_SCHEMA, &wrapper_body)
             .test_expect("sign watermark wrapper")
-            .to_hex(),
-        vector.signature_hex
+            .signature
+            .to_text(),
+        vector.signature
     );
 
-    let public_key = PublicKey::from_hex(&vector.public_key_hex).test_expect("valid public key");
-    let signature = Signature::from_hex(&vector.signature_hex).test_expect("valid signature");
+    let public_key = PublicKey::from_text(&vector.public_key).test_expect("valid public key");
+    let signature = Signature::from_text(&vector.signature).test_expect("valid signature");
     verify_wrapped_bytes(
         &public_key,
         WATERMARK_ENVELOPE_SCHEMA,
@@ -229,7 +240,7 @@ fn shared_watermark_vector_pins_rust_bytes_and_signature() {
 
     assert_eq!(vector.envelope.payload, vector.payload);
     assert_eq!(vector.envelope.encoded_payload, vector.encoded_payload);
-    assert_eq!(vector.envelope.signature.to_hex(), vector.signature_hex);
+    assert_eq!(vector.envelope.signature.to_text(), vector.signature);
     assert_eq!(vector.envelope.schema, "chio.signed-watermark-envelope.v1");
     let canonical_envelope =
         canonical_json_bytes(&vector.envelope).test_expect("canonical watermark envelope");

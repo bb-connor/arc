@@ -158,7 +158,7 @@ fn manifest_pins_match_on_disk_sha256() {
 fn positive_fixtures_verify_with_kernel_pk_and_receipt_root() {
     let manifest = manifest_text();
     let entries = parse_fixture_entries(&manifest);
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     let expected = expect_report_data(&kernel, &receipt_root);
@@ -195,7 +195,7 @@ fn positive_fixtures_verify_with_kernel_pk_and_receipt_root() {
 fn negative_fixtures_reject_with_expected_reason() {
     let manifest = manifest_text();
     let entries = parse_fixture_entries(&manifest);
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
 
@@ -234,9 +234,9 @@ fn negative_fixtures_reject_with_expected_reason() {
 fn integration_binds_kernel_pk_and_receipt_root_into_report_data() {
     // The headline integration assertion. Mirrors the trust-boundary
     // contract: a positive fixture's verified report_data MUST equal
-    // SHA256(kernel_pk_canonical_bytes || receipt_root) padded with 32
+    // SHA256(domain || kernel KeyId || receipt_root) padded with 32
     // zero bytes. Anything else is a regression.
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     let verifier = TdxDcapVerifier::with_verification_time(collateral_at(now, "p256"), 7, now);
@@ -250,7 +250,8 @@ fn integration_binds_kernel_pk_and_receipt_root_into_report_data() {
         .unwrap();
 
     let mut hasher = Sha256::new();
-    hasher.update(kernel.to_hex().as_bytes());
+    hasher.update(b"chio.tee.report-data.v1\0");
+    hasher.update(kernel.as_bytes());
     hasher.update(receipt_root);
     let digest = hasher.finalize();
     assert_eq!(&verified.report_data[..32], digest.as_slice());
@@ -259,7 +260,7 @@ fn integration_binds_kernel_pk_and_receipt_root_into_report_data() {
 
 #[test]
 fn integration_rejects_when_kernel_pk_does_not_match_fixture_binding() {
-    let wrong_kernel = Keypair::from_seed(&[0xFE; 32]).public_key();
+    let wrong_kernel = Keypair::from_seed(&[0xFE; 32]).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     let verifier = TdxDcapVerifier::with_verification_time(collateral_at(now, "p256"), 7, now);
@@ -277,7 +278,7 @@ fn integration_rejects_when_kernel_pk_does_not_match_fixture_binding() {
 
 #[test]
 fn integration_rejects_when_receipt_root_does_not_match_fixture_binding() {
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let wrong_root = [0xFE; 32];
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     let verifier = TdxDcapVerifier::with_verification_time(collateral_at(now, "p256"), 7, now);
