@@ -2,11 +2,12 @@ use super::*;
 
 pub(crate) fn export_selective_account_activation(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercurySelectiveAccountActivationExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let broader_distribution_dir = output.join("broader-distribution");
-    let broader_distribution = export_broader_distribution(&broader_distribution_dir)?;
+    let broader_distribution = export_broader_distribution(&broader_distribution_dir, authorities)?;
     let workflow_id = broader_distribution.workflow_id.clone();
 
     let profile = build_selective_account_activation_profile(&workflow_id)?;
@@ -420,12 +421,13 @@ fn build_delivery_continuity_profile(
 
 pub(crate) fn export_delivery_continuity(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryDeliveryContinuityExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let selective_account_activation_dir = output.join("selective-account-activation");
     let selective_account_activation =
-        export_selective_account_activation(&selective_account_activation_dir)?;
+        export_selective_account_activation(&selective_account_activation_dir, authorities)?;
     let workflow_id = selective_account_activation.workflow_id.clone();
 
     let profile = build_delivery_continuity_profile(&workflow_id)?;

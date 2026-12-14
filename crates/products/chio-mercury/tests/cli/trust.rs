@@ -15,11 +15,10 @@ const FEATURE_UNSUPPORTED_HELP: &str =
     "Use a verifier that supports the feature, or remove it from the trust file requirements.";
 
 const TRUSTED_KERNEL_AUTHORITY: &str =
-    "every tool receipt, child receipt, and checkpoint signer is present in the trusted Mercury kernel-key set";
+    "every tool and child receipt signer resolved to a pinned Receipt key and every checkpoint signer to a pinned Checkpoint key";
 
 fn mercury(args: &[&std::ffi::OsStr]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    mercury_command()
         .args(args)
         .output()
         .test_expect("run mercury")
@@ -30,11 +29,11 @@ fn stderr(output: &Output) -> String {
 }
 
 fn trusted_signer() -> PathBuf {
-    kernel_trust_file(&Keypair::from_seed(&[58; 32]).public_key())
+    operator_trust_file()
 }
 
 fn untrusted_signer() -> PathBuf {
-    kernel_trust_file(&Keypair::from_seed(&[59; 32]).public_key())
+    kernel_trust_file(&pin(59), &pin(61))
 }
 
 fn cleanup(paths: impl IntoIterator<Item = PathBuf>) {
@@ -83,16 +82,11 @@ fn assert_untrusted_receipt_refusal(output: &Output, proof_package_path: &Path) 
     );
 }
 
-/// The run kernel key a pipeline summary records for one run.
+/// The Receipt key a pipeline summary records for one run.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RunKernelKey {
     kernel_public_key: chio_core::crypto::PublicKey,
-}
-
-#[derive(serde::Deserialize)]
-struct ExportSummary {
-    export: RunKernelKey,
 }
 
 #[derive(serde::Deserialize)]
@@ -106,19 +100,9 @@ fn read_summary<T: serde::de::DeserializeOwned>(path: &Path) -> T {
         .test_expect("run summary carries the run kernel key")
 }
 
-/// A trust file pinning the kernel key recorded in a pipeline summary's `export` paths.
-pub(super) fn run_kernel_trust_file(summary_path: &Path) -> PathBuf {
-    let summary: ExportSummary = read_summary(summary_path);
-    kernel_trust_file(&summary.export.kernel_public_key)
-}
-
-/// A trust file pinning `key` that also sets `member` to `value`.
-fn trust_file_with(
-    key: &chio_core::crypto::PublicKey,
-    member: &str,
-    value: serde_json::Value,
-) -> PathBuf {
-    let path = kernel_trust_file(key);
+/// The operator trust file with `member` also set to `value`.
+fn trust_file_with(member: &str, value: serde_json::Value) -> PathBuf {
+    let path = operator_trust_file();
     let mut trust: serde_json::Value =
         serde_json::from_slice(&fs::read(&path).test_expect("read trust file"))
             .test_expect("trust file json");
@@ -134,7 +118,8 @@ fn trust_file_with(
 fn unenforced_member_refusal(member: &str) -> String {
     format!(
         "urn:chio:error:attest:bundle-feature-unsupported [attest:error]: Mercury enforces only \
-         `kernels[].receipt`; the trust file sets `{member}` ({FEATURE_UNSUPPORTED_HELP})"
+         `kernels[].receipt` and `kernels[].checkpoint`; the trust file sets `{member}` \
+         ({FEATURE_UNSUPPORTED_HELP})"
     )
 }
 
@@ -352,21 +337,25 @@ fn mercury_verify_refuses_missing_trust_file_path() {
     cleanup(paths);
 }
 
-fn kernel_keys(value: &serde_json::Value, keys: &mut Vec<String>) {
+fn receipt_signers(value: &serde_json::Value, keys: &mut Vec<String>) {
     match value {
         serde_json::Value::Object(map) => {
-            if let Some(serde_json::Value::String(key)) = map.get("kernel_key") {
+            if let (Some(serde_json::Value::String(key)), true) =
+                (map.get("signer"), map.contains_key("action"))
+            {
                 keys.push(key.clone());
             }
-            map.values().for_each(|child| kernel_keys(child, keys));
+            map.values().for_each(|child| receipt_signers(child, keys));
         }
-        serde_json::Value::Array(items) => items.iter().for_each(|item| kernel_keys(item, keys)),
+        serde_json::Value::Array(items) => {
+            items.iter().for_each(|item| receipt_signers(item, keys))
+        }
         _ => {}
     }
 }
 
 #[test]
-fn mercury_pilot_export_pins_run_kernel_key() {
+fn mercury_pilot_export_signs_under_the_registered_receipt_key() {
     let output_dir = unique_path("chio-mercury-pilot-pin", "");
     let output = mercury(&[
         "pilot".as_ref(),
@@ -377,7 +366,8 @@ fn mercury_pilot_export_pins_run_kernel_key() {
     assert!(output.status.success(), "stderr={}", stderr(&output));
     let keys: PilotSummary = read_summary(&output_dir.join("pilot-summary.json"));
     for (run, run_key) in [("primary", keys.primary), ("rollback", keys.rollback)] {
-        let run_key = run_key.kernel_public_key.to_hex();
+        assert_eq!(run_key.kernel_public_key, pin(RECEIPT_SEED));
+        let run_key = pin(RECEIPT_SEED).id().to_hex();
         let report: serde_json::Value = serde_json::from_slice(
             &fs::read(output_dir.join(run).join("proof-verification.json"))
                 .test_expect("read proof verification"),
@@ -390,7 +380,7 @@ fn mercury_pilot_export_pins_run_kernel_key() {
         )
         .test_expect("proof package json");
         let mut signers = Vec::new();
-        kernel_keys(&package, &mut signers);
+        receipt_signers(&package, &mut signers);
         assert!(!signers.is_empty(), "{run} package carries signed records");
         assert!(
             signers.iter().all(|key| *key == run_key),
@@ -404,15 +394,11 @@ fn mercury_pilot_export_pins_run_kernel_key() {
 #[test]
 fn mercury_refuses_trust_members_it_does_not_enforce() {
     let (proof_package_path, mut paths) = export_signed_proof_package("chio-mercury-unenforced");
-    let kernel = Keypair::from_seed(&[58; 32]).public_key();
     let members = [
         (
-            "kernels[].checkpoint",
-            "kernels",
-            serde_json::json!([{
-                "receipt": kernel.to_hex(),
-                "checkpoint": Keypair::from_seed(&[60; 32]).public_key().to_hex(),
-            }]),
+            "root_policy_keys",
+            "root_policy_keys",
+            serde_json::json!([pin(62)]),
         ),
         (
             "checkpoint_trust_anchor",
@@ -432,7 +418,7 @@ fn mercury_refuses_trust_members_it_does_not_enforce() {
         ),
     ];
     for (member, json_member, value) in members {
-        let trust = trust_file_with(&kernel, json_member, value);
+        let trust = trust_file_with(json_member, value);
         let output = mercury(&[
             "verify".as_ref(),
             "--input".as_ref(),
@@ -449,6 +435,32 @@ fn mercury_refuses_trust_members_it_does_not_enforce() {
         );
         paths.push(trust);
     }
+    cleanup(paths);
+}
+
+#[test]
+fn mercury_refuses_a_kernel_without_a_checkpoint_pin() {
+    let (proof_package_path, mut paths) =
+        export_signed_proof_package("chio-mercury-no-checkpoint-pin");
+    let trust = trust_file_with(
+        "kernels",
+        serde_json::json!([{ "receipt": pin(RECEIPT_SEED) }]),
+    );
+    let output = mercury(&[
+        "verify".as_ref(),
+        "--input".as_ref(),
+        proof_package_path.as_os_str(),
+        "--trust".as_ref(),
+        trust.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "stderr={}", stderr(&output));
+    assert!(output.stdout.is_empty());
+    assert!(
+        stderr(&output).contains("requires `kernels[].checkpoint` for every pinned kernel"),
+        "stderr={}",
+        stderr(&output)
+    );
+    paths.push(trust);
     cleanup(paths);
 }
 
@@ -481,12 +493,7 @@ fn mercury_and_chio_verify_agree_on_the_same_trust_file() {
     let output = mercury_verify(&evidence.trust);
     assert_eq!(output.status.code(), Some(0), "stderr={}", stderr(&output));
 
-    let kernel = Keypair::from_seed(&[58; 32]).public_key();
-    let identity_root = trust_file_with(
-        &kernel,
-        "required_columns",
-        serde_json::json!(["identity_root"]),
-    );
+    let identity_root = trust_file_with("required_columns", serde_json::json!(["identity_root"]));
     let refused = chio_verify(&identity_root).test_expect("chio-verify reports");
     assert_eq!(refused.code(), 10);
     let output = mercury_verify(&identity_root);

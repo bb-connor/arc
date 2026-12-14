@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_control_plane::{evidence_export, CliError};
@@ -8,12 +9,13 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{PublicKey, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
 };
 use chio_core::{canonical_json_bytes, sha256_hex};
 use chio_kernel::build_checkpoint;
+use chio_kernel_core::evidence_verify::CheckpointSigner;
 use chio_mercury_core::proof_package::MercuryInquiryPackageArgs;
 use chio_mercury_core::{
     MercuryAssuranceArtifactKind, MercuryAssuranceAudience, MercuryAssuranceDisclosureProfile,
@@ -244,4 +246,5 @@ pub use core_cli::{
     cmd_mercury_supervised_live_export, cmd_mercury_supervised_live_qualify,
     cmd_mercury_trust_network_export, cmd_mercury_trust_network_validate, cmd_mercury_verify,
 };
+pub(crate) use shared::MercuryAuthorities;
 use shared::*;
