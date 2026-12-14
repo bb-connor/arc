@@ -113,7 +113,9 @@ impl AuthoritySignerSource for Installation {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Intent {
     Rotate,
+    RotateUntil(u64),
     Alternate,
+    Retire(KeyId),
     Revoke(KeyId),
 }
 
@@ -126,6 +128,10 @@ impl Intent {
                     .ok_or_else(|| refused("fixture rotation deadline overflow"))?;
                 Ok(AuthorityLifecycleChange::Rotate { verify_until })
             }
+            Self::RotateUntil(verify_until) => {
+                Ok(AuthorityLifecycleChange::Rotate { verify_until })
+            }
+            Self::Retire(key_id) => Ok(AuthorityLifecycleChange::Retire { key_id }),
             Self::Revoke(key_id) => Ok(AuthorityLifecycleChange::Revoke { key_id }),
         }
     }
@@ -253,6 +259,22 @@ impl TestAuthorityHost {
         self.prepare(Intent::Alternate)
     }
 
+    /// A rotation whose previous issuer verifies only until `verify_until`.
+    pub fn successor_with_deadline(
+        &self,
+        verify_until: u64,
+    ) -> Result<AuthoritySigningLease, AuthorityStoreError> {
+        self.prepare(Intent::RotateUntil(verify_until))
+    }
+
+    /// A lease for the unchanged active key that retires `issuer`.
+    pub fn retirement_successor(
+        &self,
+        issuer: &KeyId,
+    ) -> Result<AuthoritySigningLease, AuthorityStoreError> {
+        self.prepare(Intent::Retire(*issuer))
+    }
+
     pub fn revocation_successor(
         &self,
         issuer: &KeyId,
@@ -270,12 +292,12 @@ impl TestAuthorityHost {
                 .checked_add(1)
                 .ok_or_else(|| refused("fixture generation exhausted"))?;
             let index = match intent {
-                Intent::Rotate => u8::try_from(state.snapshot.generation)
+                Intent::Rotate | Intent::RotateUntil(_) => u8::try_from(state.snapshot.generation)
                     .ok()
                     .filter(|&index| index < ALTERNATE)
                     .ok_or_else(|| refused("no more fixture successors"))?,
                 Intent::Alternate => ALTERNATE,
-                Intent::Revoke(_) => state.active.index,
+                Intent::Retire(_) | Intent::Revoke(_) => state.active.index,
             };
             let id = self
                 .pins
@@ -314,7 +336,7 @@ impl TestAuthorityHost {
         AuthoritySigningLease::acquire(installation.lease()?, installation)
     }
 
-    /// Call only after a successful default rotation or revocation. Commit
+    /// Call only after a successful prepared rotation, retirement or revocation. Commit
     /// time is the only input from outside the original host plan.
     pub fn activate_successor(
         &self,
