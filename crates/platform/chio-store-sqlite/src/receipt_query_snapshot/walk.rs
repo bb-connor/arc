@@ -30,7 +30,8 @@ use crate::capability_lineage::{snapshot_from_row, LineageReaderRefusal};
 use crate::receipt_store::support::{
     checkpoint_error_to_receipt_store, decode_indexed_chio_receipt, decode_verified_child_receipt,
     latest_watermark_archive_path, parse_persisted_checkpoint_row, validate_checkpoint_base,
-    validate_checkpoint_projection_rows, ArchiveCheckpointReader, PersistedCheckpointRow,
+    validate_checkpoint_projection_rows, verify_trusted_checkpoint_predecessor,
+    ArchiveCheckpointReader, CheckpointKeys, PersistedCheckpointRow,
 };
 use crate::receipt_store::SqliteReceiptStore;
 
@@ -528,6 +529,7 @@ pub(super) fn authenticate(
     checkpoint: Option<&OwnedCheckpoint>,
 ) -> Result<Vec<AuthenticatedEntry>, WalkError> {
     let mut entries = Vec::with_capacity(rows.len());
+    let mut range_signer: Option<String> = None;
     for (index, row) in rows.into_iter().enumerate() {
         if index % 64 == 0 {
             ctx.check_cancel()?;
@@ -591,14 +593,19 @@ pub(super) fn authenticate(
             )));
         }
         let signer = signer.to_text();
+        // The checkpoint signer is a `Checkpoint` key verified when the
+        // snapshot took ownership of the checkpoint. Its receipts must share
+        // one enrolled `Receipt` signer.
         if let Some(checkpoint) = checkpoint {
-            if signer != checkpoint.kernel_key {
-                return Err(WalkError::Integrity(format!(
-                    "checkpoint {} kernel key {} does not match receipt signer key {} at entry_seq {entry_seq}",
-                    checkpoint.seq,
-                    checkpoint.kernel_key,
-                    signer,
-                )));
+            match range_signer.as_ref() {
+                Some(expected) if *expected != signer => {
+                    return Err(WalkError::Integrity(format!(
+                        "checkpoint {} covers mixed receipt signer range at entry_seq {entry_seq}",
+                        checkpoint.seq,
+                    )));
+                }
+                Some(_) => {}
+                None => range_signer = Some(signer.clone()),
             }
         }
         entries.push(AuthenticatedEntry {
@@ -642,6 +649,10 @@ fn check_sources_in(
     live: &Connection,
     entries: &[AuthenticatedEntry],
 ) -> Result<(Vec<ProjectedToolRow>, Vec<ChildCursor>), CopyError> {
+    let capability_keys = ctx
+        .store
+        .capability_issuer_keys()
+        .map_err(CopyError::Store)?;
     let watermark = Boundary::read(live).map_err(CopyError::Store)?.end;
     let archive = if entries.iter().any(|entry| entry.row.entry_seq <= watermark) {
         let archive = open_archive(live, ctx.limits.busy_timeout).map_err(CopyError::Store)?;
@@ -729,7 +740,8 @@ fn check_sources_in(
                 }
                 retained = retained.saturating_add(charge);
                 let projection =
-                    SignedToolProjection::derive(receipt, live).map_err(CopyError::Store)?;
+                    SignedToolProjection::derive(receipt, live, &*capability_keys)
+                        .map_err(CopyError::Store)?;
                 let statement = match (archived, archive_statements.as_mut()) {
                     (true, Some((tools, _))) => tools,
                     (true, None) => return Err(drift(row.entry_seq)),
@@ -1020,6 +1032,8 @@ pub(super) fn authenticate_checkpoints(
     let integrity = |error: ReceiptStoreError| WalkError::Integrity(error.to_string());
     let mut next_previous = previous.clone();
     let mut next_chain = chain.clone();
+    let checkpoint_resolver = ctx.store.checkpoint_signer_keys();
+    let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &ctx.trusted);
     for (row, archived) in rows {
         ctx.check_cancel()?;
         if let Some(archived) = archived {
@@ -1030,14 +1044,11 @@ pub(super) fn authenticate_checkpoints(
                 )));
             }
         }
-        let checkpoint = parse_persisted_checkpoint_row(row.clone()).map_err(integrity)?;
+        let checkpoint = parse_persisted_checkpoint_row(row.clone(), &checkpoints).map_err(integrity)?;
         match next_previous.as_ref() {
             Some(predecessor) => {
-                chio_kernel_core::evidence_verify::verify_integrity_embedded_key_predecessor(
-                    predecessor,
-                    &checkpoint,
-                )
-                .map_err(|error| integrity(checkpoint_error_to_receipt_store(error)))?
+                verify_trusted_checkpoint_predecessor(predecessor, &checkpoint, &checkpoints)
+                    .map_err(integrity)?
             }
             None => validate_checkpoint_base(&checkpoint).map_err(integrity)?,
         }
@@ -1062,7 +1073,7 @@ pub(super) fn authenticate_checkpoints(
         .map_err(|error| classify(sql(error), None))?;
     let guard = StepGuard::install(&live_tx, ctx.limits.sql_steps, ctx.cancel)?;
     for (checkpoint, row) in &verified {
-        validate_checkpoint_projection_rows(&live_tx, row, checkpoint)
+        validate_checkpoint_projection_rows(&live_tx, row, checkpoint, &checkpoints)
             .map_err(|error| guard.classify(error))?;
     }
     drop(guard);
@@ -1085,7 +1096,7 @@ pub(super) fn owned_checkpoint(
         batch_end: field(checkpoint.body.batch_end_seq)?,
         tree_size: field(crate::integer::count(checkpoint.body.tree_size))?,
         merkle_root: *checkpoint.body.merkle_root.as_bytes(),
-        kernel_key: checkpoint.body.kernel_key.to_text(),
+        kernel_key: checkpoint.body.signer.to_hex(),
         canonical_sha256: super::export::checkpoint_digest(checkpoint)
             .map_err(|error| WalkError::Integrity(error.to_string()))?,
     })
@@ -1374,6 +1385,10 @@ pub(super) fn copy_lineage(
     through: i64,
     limit: i64,
 ) -> Result<Vec<LineageRow>, WalkError> {
+    let capability_keys = ctx
+        .store
+        .capability_issuer_keys()
+        .map_err(|error| classify(error, None))?;
     let mut connection = live_connection(ctx)?;
     let transaction = connection
         .transaction()
@@ -1429,7 +1444,7 @@ pub(super) fn copy_lineage(
             Ok(LineageRow {
                 rowid: row.get(11)?,
                 capability_id: row.get(0)?,
-                subject: match snapshot_from_row(row) {
+                subject: match snapshot_from_row(row, &*capability_keys) {
                     Ok(snapshot) => Ok(snapshot.subject_key),
                     Err(error) => Err(LineageReaderRefusal::from_sql(error)?),
                 },

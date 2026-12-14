@@ -1081,9 +1081,9 @@ CREATE TABLE IF NOT EXISTS obligation_assignment_results (
         typeof(receipt_json) = 'blob'
         AND typeof(receipt_json) = 'blob' AND length(receipt_json) BETWEEN 1 AND 1048576
     ),
-    iou_digest TEXT NOT NULL CHECK (
-        typeof(iou_digest) = 'text' AND length(iou_digest) = 64 AND instr(iou_digest, char(0)) = 0
-        AND iou_digest NOT GLOB '*[^0-9a-f]*'
+    iou_ref TEXT NOT NULL CHECK (
+        typeof(iou_ref) = 'text' AND length(iou_ref) = 64 AND instr(iou_ref, char(0)) = 0
+        AND iou_ref NOT GLOB '*[^0-9a-f]*'
     ),
     iou_json BLOB NOT NULL CHECK (
         typeof(iou_json) = 'blob'
@@ -1101,9 +1101,9 @@ CREATE TABLE IF NOT EXISTS obligation_assignment_results (
         typeof(bind_authorization_body_digest) = 'text' AND length(bind_authorization_body_digest) = 64 AND instr(bind_authorization_body_digest, char(0)) = 0
         AND bind_authorization_body_digest NOT GLOB '*[^0-9a-f]*'
     ),
-    bind_authorization_envelope_digest TEXT NOT NULL CHECK (
-        typeof(bind_authorization_envelope_digest) = 'text' AND length(bind_authorization_envelope_digest) = 64 AND instr(bind_authorization_envelope_digest, char(0)) = 0
-        AND bind_authorization_envelope_digest NOT GLOB '*[^0-9a-f]*'
+    bind_authorization_ref TEXT NOT NULL CHECK (
+        typeof(bind_authorization_ref) = 'text' AND length(bind_authorization_ref) = 64 AND instr(bind_authorization_ref, char(0)) = 0
+        AND bind_authorization_ref NOT GLOB '*[^0-9a-f]*'
     ),
     bind_authorization_json BLOB NOT NULL CHECK (
         typeof(bind_authorization_json) = 'blob'
@@ -1117,13 +1117,13 @@ CREATE TABLE IF NOT EXISTS obligation_assignment_results (
         typeof(agreement_artifact_digest) = 'text' AND length(agreement_artifact_digest) = 64 AND instr(agreement_artifact_digest, char(0)) = 0
         AND agreement_artifact_digest NOT GLOB '*[^0-9a-f]*'
     ),
-    agreement_seller_signature_digest TEXT NOT NULL CHECK (
-        typeof(agreement_seller_signature_digest) = 'text' AND length(agreement_seller_signature_digest) = 64 AND instr(agreement_seller_signature_digest, char(0)) = 0
-        AND agreement_seller_signature_digest NOT GLOB '*[^0-9a-f]*'
+    agreement_seller_ref TEXT NOT NULL CHECK (
+        typeof(agreement_seller_ref) = 'text' AND length(agreement_seller_ref) = 64 AND instr(agreement_seller_ref, char(0)) = 0
+        AND agreement_seller_ref NOT GLOB '*[^0-9a-f]*'
     ),
-    agreement_buyer_signature_digest TEXT NOT NULL CHECK (
-        typeof(agreement_buyer_signature_digest) = 'text' AND length(agreement_buyer_signature_digest) = 64 AND instr(agreement_buyer_signature_digest, char(0)) = 0
-        AND agreement_buyer_signature_digest NOT GLOB '*[^0-9a-f]*'
+    agreement_buyer_ref TEXT NOT NULL CHECK (
+        typeof(agreement_buyer_ref) = 'text' AND length(agreement_buyer_ref) = 64 AND instr(agreement_buyer_ref, char(0)) = 0
+        AND agreement_buyer_ref NOT GLOB '*[^0-9a-f]*'
     ),
     agreement_json BLOB NOT NULL CHECK (
         typeof(agreement_json) = 'blob'
@@ -1133,18 +1133,6 @@ CREATE TABLE IF NOT EXISTS obligation_assignment_results (
         typeof(assignment_authorization_set_digest) = 'text' AND length(assignment_authorization_set_digest) = 64 AND instr(assignment_authorization_set_digest, char(0)) = 0
         AND assignment_authorization_set_digest NOT GLOB '*[^0-9a-f]*'
     ),
-    status_proof_body_digest TEXT NOT NULL CHECK (
-        typeof(status_proof_body_digest) = 'text' AND length(status_proof_body_digest) = 64 AND instr(status_proof_body_digest, char(0)) = 0
-        AND status_proof_body_digest NOT GLOB '*[^0-9a-f]*'
-    ),
-    status_proof_envelope_digest TEXT NOT NULL CHECK (
-        typeof(status_proof_envelope_digest) = 'text' AND length(status_proof_envelope_digest) = 64 AND instr(status_proof_envelope_digest, char(0)) = 0
-        AND status_proof_envelope_digest NOT GLOB '*[^0-9a-f]*'
-    ),
-    status_proof_json BLOB NOT NULL CHECK (
-        typeof(status_proof_json) = 'blob'
-        AND typeof(status_proof_json) = 'blob' AND length(status_proof_json) BETWEEN 1 AND 1048576
-    ),
     result_id TEXT NOT NULL CHECK (
         typeof(result_id) = 'text' AND length(result_id) = 64 AND instr(result_id, char(0)) = 0
         AND result_id NOT GLOB '*[^0-9a-f]*'
@@ -1153,13 +1141,9 @@ CREATE TABLE IF NOT EXISTS obligation_assignment_results (
         typeof(result_body_digest) = 'text' AND length(result_body_digest) = 64 AND instr(result_body_digest, char(0)) = 0
         AND result_body_digest NOT GLOB '*[^0-9a-f]*'
     ),
-    result_envelope_digest TEXT NOT NULL CHECK (
-        typeof(result_envelope_digest) = 'text' AND length(result_envelope_digest) = 64 AND instr(result_envelope_digest, char(0)) = 0
-        AND result_envelope_digest NOT GLOB '*[^0-9a-f]*'
-    ),
-    result_signature_digest TEXT NOT NULL CHECK (
-        typeof(result_signature_digest) = 'text' AND length(result_signature_digest) = 64 AND instr(result_signature_digest, char(0)) = 0
-        AND result_signature_digest NOT GLOB '*[^0-9a-f]*'
+    result_ref TEXT NOT NULL CHECK (
+        typeof(result_ref) = 'text' AND length(result_ref) = 64 AND instr(result_ref, char(0)) = 0
+        AND result_ref NOT GLOB '*[^0-9a-f]*'
     ),
     result_json BLOB NOT NULL CHECK (
         typeof(result_json) = 'blob'

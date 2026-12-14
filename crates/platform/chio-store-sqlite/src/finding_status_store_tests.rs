@@ -50,6 +50,10 @@ fn secure_temp_directory(path: &Path) {
     let _ = path;
 }
 
+/// Operator key ids, as the status epoch names them.
+const OPERATOR_KEY_V1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const OPERATOR_KEY_V2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
 fn hex64(character: char) -> String {
     character.to_string().repeat(64)
 }
@@ -70,9 +74,9 @@ fn epoch<'a>(
         root_hash,
         signed_epoch_bytes: bytes,
         operator_key: if key_epoch == 1 {
-            "operator-key-v1"
+            OPERATOR_KEY_V1
         } else {
-            "operator-key-v2"
+            OPERATOR_KEY_V2
         },
         operator_key_epoch: key_epoch,
         operator_authorization_sha256: if key_epoch == 1 {
@@ -952,7 +956,7 @@ fn cadence_does_not_reschedule_published_inclusions_after_operator_changes() {
     .is_empty());
 
     for (operator_key, authorization) in [
-        ("operator-key-v2", hex64('b')),
+        (OPERATOR_KEY_V2, hex64('b')),
         (signed_epoch.operator_key, hex64('c')),
     ] {
         let published = publication_candidates(operator_key, &authorization);
@@ -1774,7 +1778,7 @@ fn same_key_authorization_state_update_is_rejected() {
     let floor = store.get_feed_floor(FEED).expect("original floor");
     assert_eq!(floor.map_epoch, 1);
     assert_eq!(floor.operator_key_epoch, 1);
-    assert_eq!(floor.operator_key, "operator-key-v1");
+    assert_eq!(floor.operator_key, OPERATOR_KEY_V1);
     assert_ne!(
         floor.operator_authorization_sha256,
         updated.operator_authorization_sha256

@@ -152,47 +152,47 @@ CREATE TABLE IF NOT EXISTS chio_channel_release_publications (
     escrow_deadline_unix_ms INTEGER NOT NULL CHECK (escrow_deadline_unix_ms > 0),
     publisher_fence INTEGER NOT NULL CHECK (publisher_fence > 0),
     authorized_at_unix_ms INTEGER NOT NULL CHECK (authorized_at_unix_ms > 0),
-    frost_slot_id TEXT NOT NULL UNIQUE CHECK (
-        typeof(frost_slot_id) = 'text'
-        AND length(frost_slot_id) = 64
-        AND instr(frost_slot_id, char(0)) = 0
-        AND octet_length(frost_slot_id) <= 256
-        AND frost_slot_id NOT GLOB '*[^0-9a-f]*'
+    quorum_slot_id TEXT NOT NULL UNIQUE CHECK (
+        typeof(quorum_slot_id) = 'text'
+        AND length(quorum_slot_id) = 64
+        AND instr(quorum_slot_id, char(0)) = 0
+        AND octet_length(quorum_slot_id) <= 256
+        AND quorum_slot_id NOT GLOB '*[^0-9a-f]*'
     ),
-    frost_authorization_id TEXT NOT NULL CHECK (
-        typeof(frost_authorization_id) = 'text'
-        AND length(frost_authorization_id) = 64
-        AND instr(frost_authorization_id, char(0)) = 0
-        AND octet_length(frost_authorization_id) <= 256
-        AND frost_authorization_id NOT GLOB '*[^0-9a-f]*'
+    quorum_authorization_id TEXT NOT NULL CHECK (
+        typeof(quorum_authorization_id) = 'text'
+        AND length(quorum_authorization_id) = 64
+        AND instr(quorum_authorization_id, char(0)) = 0
+        AND octet_length(quorum_authorization_id) <= 256
+        AND quorum_authorization_id NOT GLOB '*[^0-9a-f]*'
     ),
-    frost_action_digest TEXT NOT NULL CHECK (
-        typeof(frost_action_digest) = 'text'
-        AND length(frost_action_digest) = 64
-        AND instr(frost_action_digest, char(0)) = 0
-        AND octet_length(frost_action_digest) <= 256
-        AND frost_action_digest NOT GLOB '*[^0-9a-f]*'
+    quorum_action_digest TEXT NOT NULL CHECK (
+        typeof(quorum_action_digest) = 'text'
+        AND length(quorum_action_digest) = 64
+        AND instr(quorum_action_digest, char(0)) = 0
+        AND octet_length(quorum_action_digest) <= 256
+        AND quorum_action_digest NOT GLOB '*[^0-9a-f]*'
     ),
-    frost_envelope_digest TEXT NOT NULL CHECK (
-        typeof(frost_envelope_digest) = 'text'
-        AND length(frost_envelope_digest) = 64
-        AND instr(frost_envelope_digest, char(0)) = 0
-        AND octet_length(frost_envelope_digest) <= 256
-        AND frost_envelope_digest NOT GLOB '*[^0-9a-f]*'
+    quorum_signer_set_digest TEXT NOT NULL CHECK (
+        typeof(quorum_signer_set_digest) = 'text'
+        AND length(quorum_signer_set_digest) = 64
+        AND instr(quorum_signer_set_digest, char(0)) = 0
+        AND octet_length(quorum_signer_set_digest) <= 256
+        AND quorum_signer_set_digest NOT GLOB '*[^0-9a-f]*'
     ),
-    frost_scope_id TEXT NOT NULL CHECK (frost_scope_id <> ''),
-    frost_resource_id TEXT NOT NULL CHECK (frost_resource_id <> ''),
-    frost_resource_version INTEGER NOT NULL CHECK (frost_resource_version > 0),
-    frost_resource_fence INTEGER NOT NULL CHECK (frost_resource_fence > 0),
-    frost_roster_digest TEXT NOT NULL CHECK (
-        typeof(frost_roster_digest) = 'text'
-        AND length(frost_roster_digest) = 64
-        AND instr(frost_roster_digest, char(0)) = 0
-        AND octet_length(frost_roster_digest) <= 256
-        AND frost_roster_digest NOT GLOB '*[^0-9a-f]*'
+    quorum_scope_id TEXT NOT NULL CHECK (quorum_scope_id <> ''),
+    quorum_resource_id TEXT NOT NULL CHECK (quorum_resource_id <> ''),
+    quorum_resource_version INTEGER NOT NULL CHECK (quorum_resource_version > 0),
+    quorum_resource_fence INTEGER NOT NULL CHECK (quorum_resource_fence > 0),
+    quorum_roster_digest TEXT NOT NULL CHECK (
+        typeof(quorum_roster_digest) = 'text'
+        AND length(quorum_roster_digest) = 64
+        AND instr(quorum_roster_digest, char(0)) = 0
+        AND octet_length(quorum_roster_digest) <= 256
+        AND quorum_roster_digest NOT GLOB '*[^0-9a-f]*'
     ),
-    frost_key_epoch INTEGER NOT NULL CHECK (frost_key_epoch > 0),
-    frost_issued_at_unix_ms INTEGER NOT NULL CHECK (frost_issued_at_unix_ms > 0),
+    quorum_key_epoch INTEGER NOT NULL CHECK (quorum_key_epoch > 0),
+    quorum_issued_at_unix_ms INTEGER NOT NULL CHECK (quorum_issued_at_unix_ms > 0),
     authorization_digest TEXT NOT NULL UNIQUE CHECK (
         typeof(authorization_digest) = 'text'
         AND length(authorization_digest) = 64
@@ -293,10 +293,10 @@ BEFORE UPDATE OF
     asset_binding_digest, original_dispatch_digest,
     close_submission_cutoff_unix_ms, escrow_deadline_unix_ms,
     publisher_fence, authorized_at_unix_ms,
-    frost_slot_id, frost_authorization_id, frost_action_digest,
-    frost_envelope_digest, frost_scope_id, frost_resource_id,
-    frost_resource_version, frost_resource_fence, frost_roster_digest,
-    frost_key_epoch, frost_issued_at_unix_ms,
+    quorum_slot_id, quorum_authorization_id, quorum_action_digest,
+    quorum_signer_set_digest, quorum_scope_id, quorum_resource_id,
+    quorum_resource_version, quorum_resource_fence, quorum_roster_digest,
+    quorum_key_epoch, quorum_issued_at_unix_ms,
     authorization_digest, authorization_json, publication_binding_digest,
     prepared_call_digest, prepared_call_json, created_at_unix_ms
 ON chio_channel_release_publications
