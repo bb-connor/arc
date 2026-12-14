@@ -259,8 +259,8 @@ manifests against this schema before signature verification.
         },
         "consistency_anchor": {
           "type": "string",
-          "enum": ["chio-anchor", "hash-chain", "frost-quorum", "external-checkpoint"],
-          "description": "REQUIRED for `totally-ordered` (hash-chain, chio-anchor, or external-checkpoint) and `quorum-required` (frost-quorum)."
+          "enum": ["chio-anchor", "hash-chain", "quorum-certificate", "external-checkpoint"],
+          "description": "REQUIRED for `totally-ordered` (hash-chain, chio-anchor, or external-checkpoint) and `quorum-required` (quorum-certificate)."
         },
         "aliases": {
           "type": "array",
@@ -454,7 +454,7 @@ commitment is published. The roster, epoch, and slot authority keys are
 role-separated pinned trust roots; embedded authority keys and cross-role key
 reuse are rejected. The verifier rejects a domain/action pair absent from its
 exhaustive registry. The manifest
-uses `consistency_anchor: "frost-quorum"` and declares quorum scope in
+uses `consistency_anchor: "quorum-certificate"` and declares quorum scope in
 `co_sign_quorum`. Bilateral trees are **insufficient** and MUST be rejected for
 this model.
 
@@ -617,7 +617,7 @@ Signature blocks are elided for brevity.
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 2, "m": 3, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     }
   ]
 }
@@ -754,7 +754,7 @@ and [../crates/economy/chio-settle/src/lib.rs](../crates/economy/chio-settle/src
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 2, "m": 3, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     },
     {
       "id": "channel.close",
@@ -766,7 +766,7 @@ and [../crates/economy/chio-settle/src/lib.rs](../crates/economy/chio-settle/src
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 2, "m": 3, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     },
     {
       "id": "settle.commitment",
@@ -778,7 +778,7 @@ and [../crates/economy/chio-settle/src/lib.rs](../crates/economy/chio-settle/src
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 2, "m": 3, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     },
     {
       "id": "settle.rollback",
@@ -935,7 +935,7 @@ and
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 3, "m": 5, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     },
     {
       "id": "governance.roster_rotate",
@@ -947,7 +947,7 @@ and
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 3, "m": 5, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     },
     {
       "id": "credentials.passport_revoke",
@@ -959,7 +959,7 @@ and
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 2, "m": 3, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum",
+      "consistency_anchor": "quorum-certificate",
       "aliases": [
         { "domain": "cybersec", "id": "pouncer.revoke_credential" }
       ]
