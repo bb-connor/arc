@@ -550,10 +550,12 @@ mod tests {
             Err(WorkflowReceiptError::MissingVendorSignature(id)) if id == "vendor-b"
         ));
 
-        receipt.vendor_signatures[0].signature = vendor_b.sign_exempt(
-            chio_core::crypto::ExemptFormat::JwsSigningInput,
-            b"not the workflow body",
-        );
+        receipt.vendor_signatures[0].signature = vendor_b
+            .sign_exempt(
+                chio_core::crypto::ExemptFormat::JwsSigningInput,
+                b"not the workflow body",
+            )
+            .unwrap();
         assert!(matches!(
             receipt.verify_vendor_signatures(&required),
             Err(WorkflowReceiptError::InvalidVendorSignature(id)) if id == "vendor-a"

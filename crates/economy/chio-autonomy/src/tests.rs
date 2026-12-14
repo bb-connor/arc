@@ -687,9 +687,16 @@ fn sign_and_verify<T>(body: T) -> Result<(), Box<dyn std::error::Error>>
 where
     T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
 {
-    let keypair = chio_core_types::crypto::Keypair::from_seed(&[7; 32]);
-    let signed = chio_core_types::receipt::lineage::SignedExportEnvelope::sign(body, &keypair)?;
-    assert!(signed.verify_signature(&keypair.public_key())?);
+    use chio_core_types::crypto::{
+        registered_wrapper_schema_role, DisjointRoleKeys, Keypair, RoleSigner,
+    };
+    use chio_core_types::receipt::lineage::SignedExportEnvelope;
+
+    let role = registered_wrapper_schema_role(T::SCHEMA_ID).ok_or("unregistered export schema")?;
+    let keypair = Keypair::from_seed(&[7; 32]);
+    let keys = DisjointRoleKeys::from_pins([(role, keypair.public_key())])?;
+    let signer = RoleSigner::new(role, std::sync::Arc::new(keypair));
+    SignedExportEnvelope::sign(body, &signer)?.verify(&keys)?;
     Ok(())
 }
 
