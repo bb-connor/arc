@@ -1,4 +1,5 @@
 use super::super::{prepare_runtime_admission, RuntimeAdmissionPreparation};
+use super::operator_signer;
 use crate::*;
 use chio_core_types::crypto::Keypair;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
@@ -192,7 +193,7 @@ fn strict_runtime_trust_input_binds_bundle_and_signer() -> Result<(), Box<dyn st
         issued_at_unix_ms: 1_800_000_000_000,
         expires_at_unix_ms: 1_800_003_600_000,
     };
-    let signed_trust = SignedExportEnvelope::sign(trust_body, &verifier)?;
+    let signed_trust = SignedExportEnvelope::sign(trust_body, &operator_signer(&verifier))?;
     let trusted_keys = vec![RuntimeTrustedVerifierKey {
         verifier_id: "did:chio:buyer-verifier".to_string(),
         key_id: "verifier-key-1".to_string(),
@@ -233,7 +234,8 @@ fn strict_runtime_trust_input_binds_profile_verifier() -> Result<(), Box<dyn std
     store.insert_bundle(bundle())?;
 
     let verifier = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_trust =
+        SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     let mut mismatched_profile = profile();
     mismatched_profile.verifier_id = "did:chio:other-verifier".to_string();
 
@@ -279,7 +281,10 @@ fn runtime_trust_floor_rejects_rollback_after_restart() -> Result<(), Box<dyn st
         store.insert_bundle(bundle_v2)?;
         let v1 = trust_body(1, None);
         let previous_hash = crate::runtime_verifier_trust_bundle_sha256(&v1)?;
-        let signed_v2 = SignedExportEnvelope::sign(trust_body(2, Some(previous_hash)), &verifier)?;
+        let signed_v2 = SignedExportEnvelope::sign(
+            trust_body(2, Some(previous_hash)),
+            &operator_signer(&verifier),
+        )?;
         let accepted = prepare_runtime_admission(RuntimeAdmissionInput {
             profile: &profile(),
             store: &store,
@@ -303,7 +308,7 @@ fn runtime_trust_floor_rejects_rollback_after_restart() -> Result<(), Box<dyn st
     let mut bundle_v1 = bundle();
     bundle_v1.admission_id = "adm-live-v1".to_string();
     store.insert_bundle(bundle_v1)?;
-    let signed_v1 = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_v1 = SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     let rejected = prepare_runtime_admission(RuntimeAdmissionInput {
         profile: &profile(),
         store: &store,
@@ -336,7 +341,8 @@ fn runtime_trust_floor_rejects_same_version_conflict_without_advancing_state(
     let store_path = dir.path().join("runtime-store.json");
     let store = crate::JsonRuntimeAdmissionStore::open(&store_path)?;
     let verifier = Keypair::generate();
-    let signed_trust_v1 = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_trust_v1 =
+        SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
 
     store.insert_bundle(bundle())?;
     let accepted = prepare_runtime_admission(RuntimeAdmissionInput {
@@ -368,7 +374,10 @@ fn runtime_trust_floor_rejects_same_version_conflict_without_advancing_state(
         admission_id: "adm-live-conflict",
         request: &binding(),
         action_class_id: None,
-        runtime_trust_input: Some(&SignedExportEnvelope::sign(conflicting_trust, &verifier)?),
+        runtime_trust_input: Some(&SignedExportEnvelope::sign(
+            conflicting_trust,
+            &operator_signer(&verifier),
+        )?),
         trusted_verifier_keys: &trusted_keys(&verifier),
         now_unix_ms: 1_800_000_002_000,
     })
@@ -417,7 +426,10 @@ fn runtime_trust_floor_commit_propagates_store_error() -> Result<(), Box<dyn std
         admission_id: "adm-live-1",
         request: &binding(),
         action_class_id: None,
-        runtime_trust_input: Some(&SignedExportEnvelope::sign(trust_body(1, None), &verifier)?),
+        runtime_trust_input: Some(&SignedExportEnvelope::sign(
+            trust_body(1, None),
+            &operator_signer(&verifier),
+        )?),
         trusted_verifier_keys: &trusted_keys(&verifier),
         now_unix_ms: 1_800_000_001_000,
     })
@@ -454,7 +466,10 @@ fn layered_store_keeps_trust_floor_separate_from_admission_state(
 
         let v1 = trust_body(1, None);
         let previous_hash = crate::runtime_verifier_trust_bundle_sha256(&v1)?;
-        let signed_v2 = SignedExportEnvelope::sign(trust_body(2, Some(previous_hash)), &verifier)?;
+        let signed_v2 = SignedExportEnvelope::sign(
+            trust_body(2, Some(previous_hash)),
+            &operator_signer(&verifier),
+        )?;
         let accepted = prepare_runtime_admission(RuntimeAdmissionInput {
             profile: &profile(),
             store: &layered_store,
@@ -502,7 +517,7 @@ fn layered_store_keeps_trust_floor_separate_from_admission_state(
     let mut bundle_v1 = bundle();
     bundle_v1.admission_id = "adm-live-v1".to_string();
     admission_store.insert_bundle(bundle_v1)?;
-    let signed_v1 = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_v1 = SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     let rejected = prepare_runtime_admission(RuntimeAdmissionInput {
         profile: &profile(),
         store: &layered_store,
@@ -594,7 +609,7 @@ fn strict_runtime_trust_input_rejects_bundle_hash_mismatch(
             issued_at_unix_ms: 1_800_000_000_000,
             expires_at_unix_ms: 1_800_003_600_000,
         },
-        &verifier,
+        &operator_signer(&verifier),
     )?;
     let trusted_keys = vec![RuntimeTrustedVerifierKey {
         verifier_id: "did:chio:buyer-verifier".to_string(),

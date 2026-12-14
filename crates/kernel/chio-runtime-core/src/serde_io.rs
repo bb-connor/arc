@@ -94,42 +94,6 @@ pub fn runtime_admission_report_json(
     serde_json::to_string_pretty(report).map_err(ChioRuntimeError::Json)
 }
 
-pub fn sign_runtime_admission_report(
-    report: RuntimeAdmissionReport,
-    keypair: &Keypair,
-) -> Result<SignedRuntimeAdmissionReport, ChioRuntimeError> {
-    SignedExportEnvelope::sign(report, keypair)
-        .map_err(|error| ChioRuntimeError::Canonical(error.to_string()))
-}
-
-pub fn signed_runtime_admission_report_from_json(
-    json: &str,
-) -> Result<SignedRuntimeAdmissionReport, ChioRuntimeError> {
-    chio_core_types::canonical::UntrustedJsonText::from_wire((json).as_bytes(), 64 * 1024 * 1024)
-        .and_then(|input| input.decode_signed())
-        .map_err(ChioRuntimeError::from)
-}
-
-pub fn signed_runtime_admission_report_json(
-    report: &SignedRuntimeAdmissionReport,
-) -> Result<String, ChioRuntimeError> {
-    serde_json::to_string_pretty(report).map_err(ChioRuntimeError::Json)
-}
-
-/// Whether `report` is signed by `expected_signer`; a report from any other
-/// signer is `Ok(false)`.
-pub fn verify_signed_runtime_admission_report(
-    report: &SignedRuntimeAdmissionReport,
-    expected_signer: &chio_core_types::crypto::PublicKey,
-) -> Result<bool, ChioRuntimeError> {
-    if &report.signer_key != expected_signer {
-        return Ok(false);
-    }
-    report
-        .verify_signature(expected_signer)
-        .map_err(|error| ChioRuntimeError::Canonical(error.to_string()))
-}
-
 pub fn runtime_workflow_run_report_json(
     report: &RuntimeWorkflowRunReport,
 ) -> Result<String, ChioRuntimeError> {

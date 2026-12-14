@@ -9,6 +9,13 @@ use crate::store::RuntimeAdmissionStore;
 use crate::InMemoryRuntimeAdmissionStore;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn operator_signer(key: &Keypair) -> chio_core_types::crypto::RoleSigner {
+    chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::OperatorConfig,
+        std::sync::Arc::new(key.clone()),
+    )
+}
 #[derive(Default)]
 struct CallbackCountingStore {
     inner: InMemoryRuntimeAdmissionStore,
@@ -130,7 +137,7 @@ fn prepare(
             issued_at_unix_ms: profile.issued_at_unix_ms,
             expires_at_unix_ms: profile.expires_at_unix_ms,
         },
-        &signer,
+        &operator_signer(&signer),
     )?;
     let keys = [RuntimeTrustedVerifierKey {
         verifier_id: profile.verifier_id.clone(),

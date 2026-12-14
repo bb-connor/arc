@@ -109,7 +109,6 @@ pub type RuntimeTrustedVerifierKey = chio_runtime_core::RuntimeTrustedVerifierKe
 pub type RuntimeTrustedVerifierKeysDocument = chio_runtime_core::RuntimeTrustedVerifierKeysDocument;
 pub type RuntimeVerifierTrustBundle = chio_runtime_core::RuntimeVerifierTrustBundle;
 pub type RuntimeWorkflowRunReport = chio_runtime_core::RuntimeWorkflowRunReport;
-pub type SignedRuntimeAdmissionReport = chio_runtime_core::SignedRuntimeAdmissionReport;
 pub type SignedRuntimeVerifierTrustBundle = chio_runtime_core::SignedRuntimeVerifierTrustBundle;
 pub type SwarmAuthorityBundle = chio_swarm_authority::SwarmAuthorityBundle;
 pub type TreatyRuntimeArtifactRecord = chio_runtime_core::TreatyRuntimeArtifactRecord;
@@ -205,39 +204,6 @@ pub fn runtime_admission_report_json(
     report: &RuntimeAdmissionReport,
 ) -> Result<String, ChioRuntimeError> {
     wrap_runtime(chio_runtime_core::runtime_admission_report_json(report))
-}
-
-pub fn sign_runtime_admission_report(
-    report: RuntimeAdmissionReport,
-    keypair: &chio_core_types::crypto::Keypair,
-) -> Result<SignedRuntimeAdmissionReport, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::sign_runtime_admission_report(
-        report, keypair,
-    ))
-}
-
-pub fn signed_runtime_admission_report_from_json(
-    json: &str,
-) -> Result<SignedRuntimeAdmissionReport, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::signed_runtime_admission_report_from_json(json))
-}
-
-pub fn signed_runtime_admission_report_json(
-    report: &SignedRuntimeAdmissionReport,
-) -> Result<String, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::signed_runtime_admission_report_json(
-        report,
-    ))
-}
-
-pub fn verify_signed_runtime_admission_report(
-    report: &SignedRuntimeAdmissionReport,
-    expected_signer: &chio_core_types::crypto::PublicKey,
-) -> Result<bool, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::verify_signed_runtime_admission_report(
-        report,
-        expected_signer,
-    ))
 }
 
 pub fn runtime_workflow_run_report_json(

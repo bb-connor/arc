@@ -26,7 +26,7 @@ fn adapter() -> Result<BedrockAdapter, String> {
         "bedrock-1",
         "Bedrock Converse",
         "0.1.0",
-        signer.public_key().to_hex(),
+        signer.public_key().id(),
         "arn:aws:iam::111122223333:role/chio-bedrock-prod",
         "111122223333",
     );
@@ -53,13 +53,23 @@ fn adapter() -> Result<BedrockAdapter, String> {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
+    let registered_key = signer.public_key();
+    let signer = chio_core::RoleSigner::new(
+        chio_core::AuthorityRole::Manifest,
+        std::sync::Arc::new(signer),
+    );
     let signed = chio_manifest::sign_manifest(&manifest, &signer)
         .map_err(|error| format!("failed to sign Bedrock manifest: {error}"))?;
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered_key,
+            RuntimeToolTopology::remote(),
+        )
         .map_err(|error| format!("failed to admit Bedrock manifest: {error}"))?;
     BedrockAdapter::new_with_registry(config, Arc::new(MockTransport::new()), &registry)
         .map_err(|error| format!("failed to build Bedrock adapter: {error}"))
@@ -513,7 +523,7 @@ async fn documented_converse_sdk_errors_preserve_exception_mapping(
             "sdk-taxonomy",
             "Example",
             "1",
-            "00",
+            chio_core::Keypair::generate().public_key().id(),
             "arn:aws:iam::123456789012:user/example",
             "123456789012",
         );

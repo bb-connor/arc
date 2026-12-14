@@ -1,9 +1,6 @@
 use crate as runtime_api;
 use crate::InMemoryRuntimeAdmissionStore;
-use crate::{
-    sign_runtime_admission_report, verify_signed_runtime_admission_report, RuntimeAdmissionInput,
-    TreatyRuntimeArtifactRecord,
-};
+use crate::{RuntimeAdmissionInput, TreatyRuntimeArtifactRecord};
 use chio_federation::bilateral_dsse::DsseEnvelope;
 #[path = "../support/runtime_admission.rs"]
 mod fixtures;
@@ -1061,7 +1058,8 @@ fn chio_native_runtime_admission_schema_emits_chio_report() -> Result<(), Box<dy
 }
 
 #[test]
-fn signed_runtime_admission_report_detects_tampering() -> Result<(), Box<dyn std::error::Error>> {
+fn unsigned_admission_report_cannot_authorize_or_be_signed(
+) -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryRuntimeAdmissionStore::new();
     store.insert_bundle(bundle())?;
     let (signed_trust, trusted) = signed_trust_inputs()?;
@@ -1082,17 +1080,28 @@ fn signed_runtime_admission_report_detects_tampering() -> Result<(), Box<dyn std
         return Err("valid report inputs did not prepare".into());
     };
     let report = prepared.commit_operation_owned(&store, None)?;
+    // The report is an unsigned diagnostic body: it round-trips unchanged.
+    let json = runtime_api::runtime_admission_report_json(&report)?;
+    let decoded: runtime_api::RuntimeAdmissionReport = serde_json::from_str(&json)?;
+    assert_eq!(decoded, report);
+    // No role may sign it, and a supplied signature is refused at decode.
+    assert!(chio_core_types::crypto::registered_wrapper_schema_role(
+        "chio.runtime.admission-report.v1"
+    )
+    .is_none());
     let signer = Keypair::generate();
-    let mut signed = sign_runtime_admission_report(report, &signer)?;
-    assert!(verify_signed_runtime_admission_report(
-        &signed,
-        &signer.public_key()
-    )?);
-    signed.body.accepted = false;
-    assert!(!verify_signed_runtime_admission_report(
-        &signed,
-        &signer.public_key()
-    )?);
+    let supplied = serde_json::json!({
+        "body": serde_json::to_value(&report)?,
+        "signer": signer.public_key().id(),
+        "signature": signer.sign_exempt(
+            chio_core_types::crypto::ExemptFormat::JwsSigningInput,
+            json.as_bytes(),
+        ),
+    });
+    assert!(serde_json::from_value::<runtime_api::RuntimeAdmissionReport>(supplied).is_err());
+    let mut with_signature = serde_json::to_value(&report)?;
+    with_signature["signature"] = serde_json::json!("sig1.AA");
+    assert!(serde_json::from_value::<runtime_api::RuntimeAdmissionReport>(with_signature).is_err());
     Ok(())
 }
 

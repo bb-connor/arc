@@ -40,14 +40,18 @@ member when present and returns `None` when it is absent.
 
 `MercuryProofPackage::build` reads metadata from every exported tool receipt,
 requires a shared workflow, derives common optional identifiers, and computes
-coverage and publication material. It emits the v2 schema and hashes a
+coverage and publication material from checkpoints verified under the
+producer's pinned Checkpoint keys. It emits the v2 schema and hashes a
 deterministic package identity before structural validation.
 `validate` also recognizes legacy v1 identity derivation.
 
-`verify` validates the package and calls `verify_chio_bundle` to check receipt
-self-signatures, checkpoint signatures, and Merkle inclusion evidence.
-`verify_with_trusted_kernel_keys` adds explicit signer membership, trusted
-checkpoint requirements, and exact signed bundle-manifest coverage.
+`verify_integrity_only` validates the package and checks action hashes,
+sequence bindings and Merkle inclusion evidence. It verifies no signature,
+because receipts name their signer only by KeyId. `verify_with_trusted_kernel_keys`
+takes the operator's `TrustedKernelKeys` for receipts and a separate
+Checkpoint-role resolver. It verifies every tool and child receipt and every
+checkpoint under those pins, re-derives publication material, and checks the
+trusted checkpoint requirements and exact signed bundle-manifest coverage.
 
 `MercuryInquiryPackage::build` chooses the greatest receipt sequence as the
 source of approval and disclosure, authenticates its checkpoint order, and

@@ -408,8 +408,8 @@ impl TreatyArtifacts {
                 metadata: None,
                 trust_level: TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: signer_b.public_key(),
-                bbs_projection_version: None,
+                signer: signer_b.public_key().id(),
+                subject: None,
             },
             &signer_b,
         )?;
@@ -596,8 +596,8 @@ fn treaty_request(
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: CAPABILITY_ID.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "vendor-ledger".to_string(),
@@ -617,7 +617,10 @@ fn treaty_request(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     )?;
     Ok(ToolCallRequest {
         request_id: "req-bench-treaty-deny".to_string(),

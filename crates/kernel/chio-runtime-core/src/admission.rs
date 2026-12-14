@@ -54,21 +54,17 @@ pub(crate) fn validate_runtime_trust_input(
     }
     checks.push(passed("runtime_trust.schema"));
 
-    let signature_valid = envelope
-        .verify_signature(&envelope.signer_key)
-        .map_err(|_| "runtime_trust_signature_invalid")?;
-    if !signature_valid {
-        return Err("runtime_trust_signature_invalid");
-    }
-    checks.push(passed("runtime_trust.signature"));
-
     let Some(trusted_key) = trusted_verifier_keys.iter().find(|trusted| {
         trusted.verifier_id == body.verifier_id
             && trusted.key_id == body.key_id
-            && trusted.public_key == envelope.signer_key
+            && trusted.public_key.id() == envelope.signer
     }) else {
         return Err("runtime_trust_signer_untrusted");
     };
+    crate::verify_operator_config_export(envelope, &trusted_key.public_key)
+        .map_err(|_| "runtime_trust_signature_invalid")?;
+    checks.push(passed("runtime_trust.signature"));
+
     if trusted_key.status != "active" {
         return Err("runtime_trust_signer_inactive");
     }

@@ -87,8 +87,8 @@ pub(super) fn capability(
     Ok(CapabilityToken::sign(
         CapabilityTokenBody {
             id: capability_id.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "vendor-ledger".to_string(),
@@ -108,7 +108,10 @@ pub(super) fn capability(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     )?)
 }
 
@@ -175,9 +178,16 @@ pub(super) type SignedTrustInputs = (
     Vec<RuntimeTrustedVerifierKey>,
 );
 
+pub(crate) fn operator_signer(key: &Keypair) -> chio_core_types::crypto::RoleSigner {
+    chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::OperatorConfig,
+        std::sync::Arc::new(key.clone()),
+    )
+}
+
 pub(super) fn signed_trust_inputs() -> Result<SignedTrustInputs, Box<dyn std::error::Error>> {
     let verifier = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     Ok((signed_trust, trusted_keys(&verifier)))
 }
 
@@ -249,8 +259,8 @@ pub(super) fn treaty_runtime_fixture_with_signers(
         runtime_api::governance_ladder_manifest_sha256(&vendor)?,
     ];
     let epoch_key = Keypair::generate();
-    let epoch_backend = chio_core_types::crypto::Ed25519Backend::new(epoch_key.clone());
-    let epoch_authority = chio_core_types::crypto::SigningBackend::public_key(&epoch_backend)?;
+    let epoch_backend = operator_signer(&epoch_key);
+    let epoch_authority = epoch_key.public_key();
     let epoch_update = runtime_api::treaty_epoch::sign_treaty_epoch_record(
         runtime_api::treaty_epoch::TreatyEpochRecordV1 {
             schema: runtime_api::treaty_epoch::CHIO_TREATY_EPOCH_SCHEMA.into(),
@@ -365,8 +375,8 @@ pub(super) fn treaty_runtime_fixture_with_signers(
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: signer_b.public_key(),
-            bbs_projection_version: None,
+            signer: signer_b.public_key().id(),
+            subject: None,
         },
         &signer_b,
     )?;

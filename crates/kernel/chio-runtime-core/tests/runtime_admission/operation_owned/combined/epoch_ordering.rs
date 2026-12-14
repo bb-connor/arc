@@ -1,5 +1,4 @@
 use super::*;
-use chio_core_types::crypto::Ed25519Backend;
 use chio_runtime_core::treaty_epoch::{
     sign_treaty_epoch_record, TreatyEpochStatusV1, VerifiedTreatyEpochUpdate,
 };
@@ -97,7 +96,7 @@ fn prepared_treaty_admission_observes_epoch_commit_order_and_preserves_custody()
             body.status = TreatyEpochStatusV1::Revoked;
             epoch = Some(sign_treaty_epoch_record(
                 body,
-                &Ed25519Backend::new(treaty.epoch_key.clone()),
+                &operator_signer(&treaty.epoch_key),
                 &treaty.epoch_authority,
             )?);
             Ok(())
