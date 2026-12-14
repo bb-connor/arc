@@ -33,9 +33,9 @@ fn newer_key_log_head_that_rewrites_history_fails_verify_extends() {
     let directory = private_tempdir().test_unwrap();
     let original = LogFixture::new();
     let mut rewritten = LogFixture::new();
-    // Same log, operator, bootstrap and witnesses. Only the genesis subject
-    // changes, followed by a legitimate rotation on each branch.
-    rewritten.old = support::keypair(47);
+    // Same log, genesis, operator, bootstrap and witnesses. Only the rotated
+    // subject changes, so each branch holds a legitimate rotation.
+    rewritten.new = support::keypair(47);
     let (first, retained, next) =
         two_heads(&original, &trusted_temp_path(&directory, "first.sqlite"));
     let (second, fork, candidate) =

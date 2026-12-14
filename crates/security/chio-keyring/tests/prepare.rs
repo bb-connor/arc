@@ -327,3 +327,52 @@ fn role_x_policy_refuses_a_role_y_genesis_with_the_same_keys() {
     assert_ne!(&other.body.log_id, fixture.policy().log_id());
     assert!(fixture.replay(&[&other], None).is_err());
 }
+
+/// The f1-key-log deterministic Genesis hash vector (synthetic bytes, no
+/// signatures).
+#[test]
+fn genesis_hash_vector_matches_f1_key_log() {
+    let leaf = chio_core_types::PublicKey::from_bytes(&[0u8; 2_592]).test_unwrap();
+    let bootstrap = chio_core_types::PublicKey::from_bytes(&[1u8; 2_592]).test_unwrap();
+    assert_eq!(
+        leaf.id().to_string(),
+        "76632ed91b0f550031702f4522757700b37840ad14f6428cf86777ed0962303c"
+    );
+    assert_eq!(
+        bootstrap.id().to_string(),
+        "2a1f1d1bf541c12ec98d55013fa3296f60ff6c098ba5c83f42489f9bd60be017"
+    );
+    let mut body = KeyLogEventBody {
+        schema: chio_keyring::KEY_LOG_EVENT_SCHEMA.to_string(),
+        log_id: chio_keyring::LogId::new(chio_keyring::test_support::UNDERIVED_LOG_ID)
+            .test_unwrap(),
+        sequence: 0,
+        event_id: chio_keyring::EventId::new("g").test_unwrap(),
+        previous_event_hash: None,
+        authority_id: chio_keyring::AuthorityId::new("a").test_unwrap(),
+        key_id: leaf.id(),
+        public_key: leaf,
+        operation: KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt,
+        },
+        effective_at: 1,
+        verify_until: None,
+        reason: None,
+        issued_at: 1,
+    };
+    assert_eq!(
+        genesis_derived_log_id(&body).test_unwrap().as_str(),
+        "0x9d0edbafb2fd45fe4977d3a494294fd0ef63a1d8f87cfa09eb8d459f76cf9f1b"
+    );
+    assert_eq!(
+        body.body_digest().test_unwrap().to_string(),
+        "0x2491bf3e12c4fcaa1ef6e3a7ba00587fbc6a2d16ef55f604f982a06bb480c38e"
+    );
+    body.operation = KeyLogOperation::Genesis {
+        role: AuthorityRole::Dispatch,
+    };
+    assert_eq!(
+        genesis_derived_log_id(&body).test_unwrap().as_str(),
+        "0x98638c90ea857767e6cf8807bb40d2f34a42461b27f33706f6b046862e18bcaf"
+    );
+}

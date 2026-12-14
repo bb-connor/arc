@@ -59,6 +59,7 @@ fn canonical_key_event_reader_preserves_signed_full_width_timestamps() {
     for issued_at in [(1_u64 << 53) - 1, 1_u64 << 53, (1_u64 << 53) + 1, u64::MAX] {
         let mut event = genesis(&signer, &keypair(2));
         event.body.issued_at = issued_at;
+        event.body.log_id = chio_keyring::genesis_derived_log_id(&event.body).test_unwrap();
         event.authorizations = KeyLogAuthorizations::bootstrap(
             BootstrapAuthorization::sign(&event.body, &*signer).test_unwrap(),
         );
