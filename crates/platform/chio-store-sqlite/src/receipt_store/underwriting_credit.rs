@@ -5,14 +5,8 @@ impl SqliteReceiptStore {
         &self,
         decision: &SignedUnderwritingDecision,
     ) -> Result<(), ReceiptStoreError> {
-        if !decision
-            .verify_signature(&decision.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "underwriting decision signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(decision, export_keys.as_ref())?;
 
         let decision_owned = decision.clone();
         self.writer_handle().run_write(move |connection| {
@@ -70,7 +64,7 @@ impl SqliteReceiptStore {
                 "INSERT INTO underwriting_decisions (
                 decision_id, issued_at, capability_id, subject_key, tool_server, tool_name,
                 outcome, lifecycle_state, review_state, risk_class, supersedes_decision_id,
-                superseded_by_decision_id, premium_units, raw_json, signer_key, signature
+                superseded_by_decision_id, premium_units, raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12, ?13, ?14, ?15)",
                 params![
                     artifact.decision_id,
@@ -86,8 +80,8 @@ impl SqliteReceiptStore {
                     artifact.supersedes_decision_id.as_deref(),
                     premium_units,
                     serde_json::to_string(decision)?,
-                    decision.signer_key.to_hex(),
-                    decision.signature.to_hex(),
+                    decision.signer.to_hex(),
+                    decision.signature.to_text(),
                 ],
             )?;
 
@@ -280,6 +274,7 @@ impl SqliteReceiptStore {
         &self,
         query: &UnderwritingDecisionQuery,
     ) -> Result<UnderwritingDecisionListReport, ReceiptStoreError> {
+        let export_keys = self.export_signer_keys()?;
         let normalized = query.normalized();
         let appeals = self.load_underwriting_appeals_by_decision()?;
         let connection = self.connection()?;
@@ -305,7 +300,7 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let (raw_json, lifecycle_state_raw) = row?;
-            let decision: SignedUnderwritingDecision = decode_verified_signed_export(&raw_json)?;
+            let decision: SignedUnderwritingDecision = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let lifecycle_state =
                 parse_underwriting_lifecycle_state(&lifecycle_state_raw).map_err(|error| {
                     ReceiptStoreError::Conflict(format!(
@@ -404,14 +399,8 @@ impl SqliteReceiptStore {
         &self,
         facility: &SignedCreditFacility,
     ) -> Result<(), ReceiptStoreError> {
-        if !facility
-            .verify_signature(&facility.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "credit facility signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(facility, export_keys.as_ref())?;
 
         let facility_owned = facility.clone();
         let clock = self.clock.clone();
@@ -469,7 +458,7 @@ impl SqliteReceiptStore {
                 "INSERT INTO credit_facilities (
                 facility_id, issued_at, expires_at, capability_id, subject_key, tool_server,
                 tool_name, disposition, lifecycle_state, supersedes_facility_id,
-                superseded_by_facility_id, raw_json, signer_key, signature
+                superseded_by_facility_id, raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, ?13)",
                 params![
                     artifact.facility_id,
@@ -483,8 +472,8 @@ impl SqliteReceiptStore {
                     credit_facility_lifecycle_state_label(artifact.lifecycle_state),
                     artifact.supersedes_facility_id.as_deref(),
                     serde_json::to_string(facility)?,
-                    facility.signer_key.to_hex(),
-                    facility.signature.to_hex(),
+                    facility.signer.to_hex(),
+                    facility.signature.to_text(),
                 ],
             )?;
 
@@ -512,6 +501,7 @@ impl SqliteReceiptStore {
         &self,
         query: &CreditFacilityListQuery,
     ) -> Result<CreditFacilityListReport, ReceiptStoreError> {
+        let export_keys = self.export_signer_keys()?;
         let normalized = query.normalized();
         let now = unix_now(&self.clock)?;
         let connection = self.connection()?;
@@ -539,7 +529,7 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let (raw_json, lifecycle_state_raw, superseded_by_facility_id) = row?;
-            let facility: SignedCreditFacility = decode_verified_signed_export(&raw_json)?;
+            let facility: SignedCreditFacility = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let persisted_lifecycle = parse_credit_facility_lifecycle_state(&lifecycle_state_raw)
                 .map_err(|error| {
                 ReceiptStoreError::Conflict(format!(
@@ -593,14 +583,8 @@ impl SqliteReceiptStore {
     }
 
     pub fn record_credit_bond(&self, bond: &SignedCreditBond) -> Result<(), ReceiptStoreError> {
-        if !bond
-            .verify_signature(&bond.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "credit bond signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(bond, export_keys.as_ref())?;
 
         let bond_owned = bond.clone();
         let clock = self.clock.clone();
@@ -657,7 +641,7 @@ impl SqliteReceiptStore {
                 "INSERT INTO credit_bonds (
                 bond_id, issued_at, expires_at, facility_id, capability_id, subject_key,
                 tool_server, tool_name, disposition, lifecycle_state, supersedes_bond_id,
-                superseded_by_bond_id, raw_json, signer_key, signature
+                superseded_by_bond_id, raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12, ?13, ?14)",
                 params![
                     artifact.bond_id,
@@ -672,8 +656,8 @@ impl SqliteReceiptStore {
                     credit_bond_lifecycle_state_label(artifact.lifecycle_state),
                     artifact.supersedes_bond_id.as_deref(),
                     serde_json::to_string(bond)?,
-                    bond.signer_key.to_hex(),
-                    bond.signature.to_hex(),
+                    bond.signer.to_hex(),
+                    bond.signature.to_text(),
                 ],
             )?;
 
@@ -699,6 +683,7 @@ impl SqliteReceiptStore {
         &self,
         query: &CreditBondListQuery,
     ) -> Result<CreditBondListReport, ReceiptStoreError> {
+        let export_keys = self.export_signer_keys()?;
         let normalized = query.normalized();
         let now = unix_now(&self.clock)?;
         let connection = self.connection()?;
@@ -727,7 +712,7 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let (raw_json, lifecycle_state_raw, superseded_by_bond_id) = row?;
-            let bond: SignedCreditBond = decode_verified_signed_export(&raw_json)?;
+            let bond: SignedCreditBond = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let persisted_lifecycle = parse_credit_bond_lifecycle_state(&lifecycle_state_raw)
                 .map_err(|error| {
                     ReceiptStoreError::Conflict(format!(
@@ -786,14 +771,8 @@ impl SqliteReceiptStore {
         &self,
         event: &SignedCreditLossLifecycle,
     ) -> Result<(), ReceiptStoreError> {
-        if !event
-            .verify_signature(&event.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "credit loss lifecycle signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(event, export_keys.as_ref())?;
 
         let event_owned = event.clone();
         self.writer_handle().run_write(move |connection| {
@@ -832,7 +811,7 @@ impl SqliteReceiptStore {
                 "INSERT INTO credit_loss_lifecycle (
                 event_id, issued_at, bond_id, facility_id, capability_id, subject_key,
                 tool_server, tool_name, event_kind, projected_bond_lifecycle_state,
-                raw_json, signer_key, signature
+                raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     artifact.event_id,
@@ -846,8 +825,8 @@ impl SqliteReceiptStore {
                     credit_loss_lifecycle_event_kind_label(artifact.event_kind),
                     credit_bond_lifecycle_state_label(artifact.projected_bond_lifecycle_state),
                     serde_json::to_string(event)?,
-                    event.signer_key.to_hex(),
-                    event.signature.to_hex(),
+                    event.signer.to_hex(),
+                    event.signature.to_text(),
                 ],
             )?;
 
@@ -870,6 +849,7 @@ impl SqliteReceiptStore {
         &self,
         query: &CreditLossLifecycleListQuery,
     ) -> Result<CreditLossLifecycleListReport, ReceiptStoreError> {
+        let export_keys = self.export_signer_keys()?;
         let normalized = query.normalized();
         let connection = self.connection()?;
         let mut statement = connection.prepare(
@@ -889,7 +869,7 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let raw_json = row?;
-            let event: SignedCreditLossLifecycle = decode_verified_signed_export(&raw_json)?;
+            let event: SignedCreditLossLifecycle = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let body = &event.body;
             let summary = &body.report.summary;
             if normalized

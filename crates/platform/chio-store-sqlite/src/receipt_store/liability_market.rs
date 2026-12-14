@@ -5,14 +5,8 @@ impl SqliteReceiptStore {
         &self,
         provider: &SignedLiabilityProvider,
     ) -> Result<(), ReceiptStoreError> {
-        if !provider
-            .verify_signature(&provider.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability provider signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(provider, export_keys.as_ref())?;
         provider
             .body
             .report
@@ -61,7 +55,7 @@ impl SqliteReceiptStore {
                         "superseded liability provider `{supersedes_provider_record_id}` not found"
                     ))
                     })?;
-                let persisted: SignedLiabilityProvider = decode_verified_signed_export(&state.0)?;
+                let persisted: SignedLiabilityProvider = decode_verified_signed_export(&state.0, export_keys.as_ref())?;
                 if persisted.body.report.provider_id != artifact.report.provider_id {
                     return Err(ReceiptStoreError::Conflict(format!(
                         "liability provider `{}` cannot supersede `{}` because provider_id differs",
@@ -84,7 +78,7 @@ impl SqliteReceiptStore {
                 "INSERT INTO liability_providers (
                 provider_record_id, issued_at, provider_id, lifecycle_state,
                 supersedes_provider_record_id, superseded_by_provider_record_id, raw_json,
-                signer_key, signature
+                signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8)",
                 params![
                     artifact.provider_record_id,
@@ -93,8 +87,8 @@ impl SqliteReceiptStore {
                     liability_provider_lifecycle_state_label(artifact.lifecycle_state),
                     artifact.supersedes_provider_record_id.as_deref(),
                     serde_json::to_string(provider)?,
-                    provider.signer_key.to_hex(),
-                    provider.signature.to_hex(),
+                    provider.signer.to_hex(),
+                    provider.signature.to_text(),
                 ],
             )?;
 
@@ -124,6 +118,7 @@ impl SqliteReceiptStore {
         &self,
         query: &LiabilityProviderListQuery,
     ) -> Result<LiabilityProviderListReport, ReceiptStoreError> {
+        let export_keys = self.export_signer_keys()?;
         let normalized = query.normalized();
         let connection = self.connection()?;
         let mut statement = connection.prepare(
@@ -148,7 +143,7 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let (raw_json, lifecycle_state_raw, superseded_by_provider_record_id) = row?;
-            let provider: SignedLiabilityProvider = decode_verified_signed_export(&raw_json)?;
+            let provider: SignedLiabilityProvider = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let lifecycle_state =
                 parse_liability_provider_lifecycle_state(&lifecycle_state_raw).map_err(|error| {
                     ReceiptStoreError::Conflict(format!(
@@ -196,6 +191,7 @@ impl SqliteReceiptStore {
         &self,
         query: &LiabilityProviderResolutionQuery,
     ) -> Result<LiabilityProviderResolutionReport, ReceiptStoreError> {
+        let export_keys = self.export_signer_keys()?;
         query
             .validate()
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
@@ -216,7 +212,7 @@ impl SqliteReceiptStore {
         for row in rows {
             let (raw_json, lifecycle_state_raw) = row?;
             saw_provider = true;
-            let provider: SignedLiabilityProvider = decode_verified_signed_export(&raw_json)?;
+            let provider: SignedLiabilityProvider = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let lifecycle_state =
                 parse_liability_provider_lifecycle_state(&lifecycle_state_raw).map_err(|error| {
                     ReceiptStoreError::Conflict(format!(
@@ -275,14 +271,8 @@ impl SqliteReceiptStore {
         &self,
         request: &SignedLiabilityQuoteRequest,
     ) -> Result<(), ReceiptStoreError> {
-        if !request
-            .verify_signature(&request.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability quote request signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(request, export_keys.as_ref())?;
         request
             .body
             .validate()
@@ -322,7 +312,7 @@ impl SqliteReceiptStore {
                     artifact.provider_policy.provider_record_id
                 ))
             })?;
-        let provider: SignedLiabilityProvider = decode_verified_signed_export(&provider_raw_json)?;
+        let provider: SignedLiabilityProvider = decode_verified_signed_export(&provider_raw_json, export_keys.as_ref())?;
         let lifecycle_state = parse_liability_provider_lifecycle_state(&lifecycle_state_raw)?;
         if lifecycle_state != LiabilityProviderLifecycleState::Active {
             return Err(ReceiptStoreError::Conflict(format!(
@@ -357,7 +347,7 @@ impl SqliteReceiptStore {
         tx.execute(
             "INSERT INTO liability_quote_requests (
                 quote_request_id, issued_at, provider_id, jurisdiction, coverage_class,
-                currency, subject_key, raw_json, signer_key, signature
+                currency, subject_key, raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 artifact.quote_request_id,
@@ -368,8 +358,8 @@ impl SqliteReceiptStore {
                 artifact.provider_policy.currency,
                 artifact.risk_package.body.subject_key,
                 serde_json::to_string(request)?,
-                request.signer_key.to_hex(),
-                request.signature.to_hex(),
+                request.signer.to_hex(),
+                request.signature.to_text(),
             ],
         )?;
 
@@ -382,14 +372,8 @@ impl SqliteReceiptStore {
         &self,
         response: &SignedLiabilityQuoteResponse,
     ) -> Result<(), ReceiptStoreError> {
-        if !response
-            .verify_signature(&response.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability quote response signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(response, export_keys.as_ref())?;
         response
             .body
             .validate()
@@ -430,7 +414,7 @@ impl SqliteReceiptStore {
                 ))
             })?;
         let stored_request: SignedLiabilityQuoteRequest =
-            decode_verified_signed_export(&stored_request_raw_json)?;
+            decode_verified_signed_export(&stored_request_raw_json, export_keys.as_ref())?;
         if stored_request.body != artifact.quote_request.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability quote response quote_request does not match the persisted request"
@@ -454,7 +438,7 @@ impl SqliteReceiptStore {
                         "superseded liability quote response `{supersedes_quote_response_id}` not found"
                     ))
                 })?;
-            let prior: SignedLiabilityQuoteResponse = decode_verified_signed_export(&state.0)?;
+            let prior: SignedLiabilityQuoteResponse = decode_verified_signed_export(&state.0, export_keys.as_ref())?;
             if prior.body.quote_request.body.quote_request_id
                 != artifact.quote_request.body.quote_request_id
             {
@@ -494,7 +478,7 @@ impl SqliteReceiptStore {
             "INSERT INTO liability_quote_responses (
                 quote_response_id, issued_at, quote_request_id, provider_id, disposition,
                 expires_at, supersedes_quote_response_id, superseded_by_quote_response_id,
-                raw_json, signer_key, signature
+                raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10)",
             params![
                 artifact.quote_response_id,
@@ -505,8 +489,8 @@ impl SqliteReceiptStore {
                 expires_at,
                 artifact.supersedes_quote_response_id.as_deref(),
                 serde_json::to_string(response)?,
-                response.signer_key.to_hex(),
-                response.signature.to_hex(),
+                response.signer.to_hex(),
+                response.signature.to_text(),
             ],
         )?;
 
@@ -529,14 +513,8 @@ impl SqliteReceiptStore {
         &self,
         placement: &SignedLiabilityPlacement,
     ) -> Result<(), ReceiptStoreError> {
-        if !placement
-            .verify_signature(&placement.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability placement signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(placement, export_keys.as_ref())?;
         placement
             .body
             .validate()
@@ -589,7 +567,7 @@ impl SqliteReceiptStore {
                     ))
                 })?;
             let stored_request: SignedLiabilityQuoteRequest =
-                decode_verified_signed_export(&stored_request_raw_json)?;
+                decode_verified_signed_export(&stored_request_raw_json, export_keys.as_ref())?;
             if stored_request.body != artifact.quote_response.body.quote_request.body {
                 return Err(ReceiptStoreError::Conflict(
                     "liability placement quote_request does not match the persisted request"
@@ -619,7 +597,7 @@ impl SqliteReceiptStore {
                 )));
             }
             let stored_response: SignedLiabilityQuoteResponse =
-                decode_verified_signed_export(&stored_response_raw_json)?;
+                decode_verified_signed_export(&stored_response_raw_json, export_keys.as_ref())?;
             if stored_response.body != artifact.quote_response.body {
                 return Err(ReceiptStoreError::Conflict(
                     "liability placement quote_response does not match the persisted response"
@@ -658,7 +636,7 @@ impl SqliteReceiptStore {
             tx.execute(
                 "INSERT INTO liability_placements (
                 placement_id, issued_at, quote_request_id, quote_response_id, provider_id,
-                raw_json, signer_key, signature
+                raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     artifact.placement_id,
@@ -678,8 +656,8 @@ impl SqliteReceiptStore {
                         .provider_policy
                         .provider_id,
                     serde_json::to_string(placement)?,
-                    placement.signer_key.to_hex(),
-                    placement.signature.to_hex(),
+                    placement.signer.to_hex(),
+                    placement.signature.to_text(),
                 ],
             )?;
 
@@ -692,14 +670,8 @@ impl SqliteReceiptStore {
         &self,
         authority: &SignedLiabilityPricingAuthority,
     ) -> Result<(), ReceiptStoreError> {
-        if !authority
-            .verify_signature(&authority.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability pricing authority signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(authority, export_keys.as_ref())?;
         authority
             .body
             .validate()
@@ -740,7 +712,7 @@ impl SqliteReceiptStore {
                 ))
             })?;
         let stored_request: SignedLiabilityQuoteRequest =
-            decode_verified_signed_export(&stored_request_raw_json)?;
+            decode_verified_signed_export(&stored_request_raw_json, export_keys.as_ref())?;
         if stored_request.body != artifact.quote_request.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability pricing authority quote_request does not match the persisted request"
@@ -767,7 +739,7 @@ impl SqliteReceiptStore {
         tx.execute(
             "INSERT INTO liability_pricing_authorities (
                 authority_id, issued_at, quote_request_id, provider_id, facility_id,
-                underwriting_decision_id, expires_at, raw_json, signer_key, signature
+                underwriting_decision_id, expires_at, raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 artifact.authority_id,
@@ -778,8 +750,8 @@ impl SqliteReceiptStore {
                 artifact.underwriting_decision.body.decision_id,
                 crate::integer::checked::<_, i64>(artifact.expires_at)?,
                 serde_json::to_string(authority)?,
-                authority.signer_key.to_hex(),
-                authority.signature.to_hex(),
+                authority.signer.to_hex(),
+                authority.signature.to_text(),
             ],
         )?;
 
@@ -792,14 +764,8 @@ impl SqliteReceiptStore {
         &self,
         coverage: &SignedLiabilityBoundCoverage,
     ) -> Result<(), ReceiptStoreError> {
-        if !coverage
-            .verify_signature(&coverage.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability bound coverage signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(coverage, export_keys.as_ref())?;
         coverage
             .body
             .validate()
@@ -840,7 +806,7 @@ impl SqliteReceiptStore {
                 ))
             })?;
         let stored_placement: SignedLiabilityPlacement =
-            decode_verified_signed_export(&stored_placement_raw_json)?;
+            decode_verified_signed_export(&stored_placement_raw_json, export_keys.as_ref())?;
         if stored_placement.body != artifact.placement.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability bound coverage placement does not match the persisted placement"
@@ -867,7 +833,7 @@ impl SqliteReceiptStore {
         tx.execute(
             "INSERT INTO liability_bound_coverages (
                 bound_coverage_id, issued_at, quote_request_id, quote_response_id, placement_id,
-                provider_id, raw_json, signer_key, signature
+                provider_id, raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 artifact.bound_coverage_id,
@@ -897,8 +863,8 @@ impl SqliteReceiptStore {
                     .provider_policy
                     .provider_id,
                 serde_json::to_string(coverage)?,
-                coverage.signer_key.to_hex(),
-                coverage.signature.to_hex(),
+                coverage.signer.to_hex(),
+                coverage.signature.to_text(),
             ],
         )?;
 
@@ -911,14 +877,8 @@ impl SqliteReceiptStore {
         &self,
         decision: &SignedLiabilityAutoBindDecision,
     ) -> Result<(), ReceiptStoreError> {
-        if !decision
-            .verify_signature(&decision.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability auto-bind decision signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(decision, export_keys.as_ref())?;
         decision
             .body
             .validate()
@@ -959,7 +919,7 @@ impl SqliteReceiptStore {
                 ))
             })?;
         let stored_authority: SignedLiabilityPricingAuthority =
-            decode_verified_signed_export(&stored_authority_raw_json)?;
+            decode_verified_signed_export(&stored_authority_raw_json, export_keys.as_ref())?;
         if stored_authority.body != artifact.authority.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability auto-bind authority does not match the persisted authority".to_string(),
@@ -988,7 +948,7 @@ impl SqliteReceiptStore {
             )));
         }
         let stored_response: SignedLiabilityQuoteResponse =
-            decode_verified_signed_export(&stored_response_raw_json)?;
+            decode_verified_signed_export(&stored_response_raw_json, export_keys.as_ref())?;
         if stored_response.body != artifact.quote_response.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability auto-bind quote_response does not match the persisted response"
@@ -1052,7 +1012,7 @@ impl SqliteReceiptStore {
             tx.execute(
                 "INSERT INTO liability_placements (
                     placement_id, issued_at, quote_request_id, quote_response_id, provider_id,
-                    raw_json, signer_key, signature
+                    raw_json, signer_key_id, signature
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     placement_artifact.placement_id,
@@ -1072,8 +1032,8 @@ impl SqliteReceiptStore {
                         .provider_policy
                         .provider_id,
                     serde_json::to_string(placement)?,
-                    placement.signer_key.to_hex(),
-                    placement.signature.to_hex(),
+                    placement.signer.to_hex(),
+                    placement.signature.to_text(),
                 ],
             )?;
         }
@@ -1113,7 +1073,7 @@ impl SqliteReceiptStore {
             tx.execute(
                 "INSERT INTO liability_bound_coverages (
                     bound_coverage_id, issued_at, quote_request_id, quote_response_id, placement_id,
-                    provider_id, raw_json, signer_key, signature
+                    provider_id, raw_json, signer_key_id, signature
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     bound_artifact.bound_coverage_id,
@@ -1143,8 +1103,8 @@ impl SqliteReceiptStore {
                         .provider_policy
                         .provider_id,
                     serde_json::to_string(bound_coverage)?,
-                    bound_coverage.signer_key.to_hex(),
-                    bound_coverage.signature.to_hex(),
+                    bound_coverage.signer.to_hex(),
+                    bound_coverage.signature.to_text(),
                 ],
             )?;
         }
@@ -1152,7 +1112,7 @@ impl SqliteReceiptStore {
         tx.execute(
             "INSERT INTO liability_auto_bind_decisions (
                 decision_id, issued_at, quote_request_id, quote_response_id, authority_id,
-                provider_id, disposition, raw_json, signer_key, signature
+                provider_id, disposition, raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 artifact.decision_id,
@@ -1174,8 +1134,8 @@ impl SqliteReceiptStore {
                     .provider_id,
                 liability_auto_bind_disposition_label(&artifact.disposition),
                 serde_json::to_string(decision)?,
-                decision.signer_key.to_hex(),
-                decision.signature.to_hex(),
+                decision.signer.to_hex(),
+                decision.signature.to_text(),
             ],
         )?;
 
@@ -1188,6 +1148,7 @@ impl SqliteReceiptStore {
         &self,
         query: &LiabilityMarketWorkflowQuery,
     ) -> Result<LiabilityMarketWorkflowReport, ReceiptStoreError> {
+        let export_keys = self.export_signer_keys()?;
         let normalized = query.normalized();
         let connection = self.connection()?;
         let mut statement = connection.prepare(
@@ -1213,7 +1174,7 @@ impl SqliteReceiptStore {
         for row in rows {
             let raw_json = row?;
             let quote_request: SignedLiabilityQuoteRequest =
-                decode_verified_signed_export(&raw_json)?;
+                decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             if !liability_market_workflow_matches_query(&quote_request, &normalized) {
                 continue;
             }
@@ -1233,7 +1194,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityQuoteResponse, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;
@@ -1259,7 +1220,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityPricingAuthority, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;
@@ -1281,7 +1242,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityAutoBindDecision, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;
@@ -1308,7 +1269,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityPlacement, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;
@@ -1330,7 +1291,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityBoundCoverage, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;
