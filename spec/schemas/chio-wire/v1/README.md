@@ -70,7 +70,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.active-response-policy-authority-request.v1`: `kernel/active-response-policy-authority-request.schema.json`
 - `chio.active-response-policy-authority-response.v1`: `kernel/active-response-policy-authority-response.schema.json`
 - `chio.active-response-submission.v1`: `kernel/active-response-submission.schema.json`
-- `chio.ag-ui-receipt.v1`: `receipt/ag-ui-receipt.schema.json`
 - `chio.agent-passport-presentation-response.v1`: `trust/agent-passport-presentation-response.schema.json`
 - `chio.agent-web-proof-envelope.v1`: `agent-web/agent-web-proof-envelope-body.schema.json`
 - `chio.aggregate-budget-root.v1`: `capability/aggregate-budget-root-body.schema.json`
@@ -315,7 +314,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.process.swarm-profile.v1`: `process/swarm-profile.schema.json`
 - `chio.proof-room.receipt-evidence.v1`: `proof-room/proof-room-receipt-evidence-body.schema.json`
 - `chio.proof.first-run.trust-roots.v1`: `proof-room/proof-first-run-trust-roots-body.schema.json`
-- `chio.provenance-stamp.v1`: `provenance/provenance-stamp.schema.json`
 - `chio.public-discovery-transparency.v1`: `trust/public-discovery-transparency.schema.json`
 - `chio.public-issuer-discovery.v1`: `trust/public-issuer-discovery.schema.json`
 - `chio.public-verifier-discovery.v1`: `trust/public-verifier-discovery.schema.json`
@@ -383,7 +381,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.underwriting.decision.v1`: `underwriting/decision.schema.json`
 - `chio.underwriting.policy-input.v1`: `underwriting/policy-input.schema.json`
 - `chio.wasm-module.v1`: `runtime/wasm-module.schema.json`
-- `chio.web3-settlement-proof-bundle.v1`: `web3/web3-settlement-proof-bundle-body.schema.json`
 - `chio.work-dispatch-permit.v1`: `work/work-dispatch-permit.schema.json`
 - `chio.work-offer.v1`: `work/work-offer.schema.json`
 - `chio.work-selection.v1`: `work/work-selection.schema.json`

@@ -78,8 +78,6 @@ pub(crate) enum ClosedKind {
         wrapper_signed: bool,
         pin: &'static str,
     },
-    /// Bytes fixed by an upstream standard or authority at `source`.
-    External { source: &'static str },
     /// Captured from a host run the workspace cannot reproduce, signed under
     /// `wrapper_id`; the reading tests fail, never skip, when stale.
     ManualRecapture {
@@ -925,13 +923,6 @@ pub(crate) const CLOSED_SETS: &[ClosedEntry] = &[
         reason: "benchmark results whose `signatures` member names the scheme in prose",
     },
     ClosedEntry {
-        pattern: "crates/trust/chio-attest-verify/sigstore-root/**",
-        kind: ClosedKind::External {
-            source: "Sigstore public-good TUF trusted_root.json",
-        },
-        reason: "upstream trust root, not Chio-signed",
-    },
-    ClosedEntry {
         pattern: "crates/products/chio-cli/tests/replay_traffic/fixtures/**",
         kind: ClosedKind::FixedPattern {
             fail_closed_test: "chio-cli --test replay_traffic \
@@ -1436,7 +1427,6 @@ mod tests {
                     assert!(!wrapper_signed, "{}", entry.pattern);
                     vec![pin]
                 }
-                ClosedKind::External { source } => vec![source],
                 ClosedKind::ManualRecapture {
                     procedure,
                     wrapper_id,

@@ -43,7 +43,10 @@ fn sqlite_kernel(
         .public_key()
         .map_err(receipt_signing_message)?;
     let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
-    kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(receipts)?))?;
+    kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(
+        receipts,
+        receipt_trust(pin.clone())?,
+    )?))?;
     kernel.register_tool_server(Box::new(MutationServer {
         invocations: Arc::clone(invocations),
     }));
@@ -139,7 +142,7 @@ fn sqlite_persisted_parent_retains_its_signed_session_anchor_and_refuses_retired
         (response.receipt, pin, anchor)
     };
 
-    let stored = SqliteReceiptStore::open(&receipts)?
+    let stored = SqliteReceiptStore::open(&receipts, receipt_trust(parent_pin.clone())?)?
         .load_chio_receipt(&parent.id)?
         .ok_or("persisted session receipt missing")?;
     assert_eq!(

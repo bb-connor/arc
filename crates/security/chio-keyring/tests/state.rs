@@ -107,7 +107,7 @@ impl Fixture {
         KeyLogPolicyConfig {
             role: support::LOG_ROLE,
             cold_root: support::cold_root(),
-            log_id: LogId::new("log.enterprise.test").test_unwrap(),
+            log_id: chio_keyring::genesis_derived_log_id(&self.genesis_body()).test_unwrap(),
             authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
             bootstrap_key: self.bootstrap.public_key(),
             operator_key: role_key(&self.operator),
@@ -121,8 +121,11 @@ impl Fixture {
     }
 
     fn policy_without_auditors(&self) -> KeyLogPolicy {
-        KeyLogPolicy::new(self.policy_config())
-            .test_unwrap()
+        chio_keyring::test_support::enrolled_genesis_policy(
+            self.policy_config(),
+            &mut self.genesis_body(),
+        )
+        .test_unwrap()
             .with_artifact_time_roots(time_roots())
             .test_unwrap()
     }
@@ -167,7 +170,19 @@ impl Fixture {
     }
 
     fn genesis(&self) -> SignedKeyLogEvent {
-        let body = KeyLogEventBody {
+        let mut body = self.genesis_body();
+        body.log_id = chio_keyring::genesis_derived_log_id(&body).test_unwrap();
+        SignedKeyLogEvent {
+            authorizations: KeyLogAuthorizations::bootstrap(
+                BootstrapAuthorization::sign(&body, &*self.bootstrap).test_unwrap(),
+            ),
+            body,
+        }
+    }
+
+    /// The unsigned Genesis, before its log id is derived.
+    fn genesis_body(&self) -> KeyLogEventBody {
+        KeyLogEventBody {
             schema: KEY_LOG_EVENT_SCHEMA.to_string(),
             log_id: LogId::new("log.enterprise.test").test_unwrap(),
             sequence: 0,
@@ -176,17 +191,13 @@ impl Fixture {
             authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
             key_id: self.old.public_key().id(),
             public_key: self.old.public_key(),
-            operation: KeyLogOperation::Genesis,
+            operation: KeyLogOperation::Genesis {
+                role: support::LOG_ROLE,
+            },
             effective_at: 1_000,
             verify_until: None,
             reason: Some(EventReason::new("initial authority key").test_unwrap()),
             issued_at: 1_000,
-        };
-        SignedKeyLogEvent {
-            authorizations: KeyLogAuthorizations::bootstrap(
-                BootstrapAuthorization::sign(&body, &*self.bootstrap).test_unwrap(),
-            ),
-            body,
         }
     }
 

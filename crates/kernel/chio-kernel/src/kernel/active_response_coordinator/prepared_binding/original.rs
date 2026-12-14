@@ -10,6 +10,12 @@ pub(in crate::kernel) use terminal::{GovernedTerminalAttempt, IssuedGovernedTerm
 /// This evidence cannot be reconstructed from a plan, journal, executor
 /// generation or current keys. The original owner must outlive every use.
 /// A restart needs a separate independently authenticated history source.
+///
+/// This token remains because no durable retained active-response request
+/// exists yet. The attested request and the original threshold pins (roster,
+/// approver keys and proposal signer) live only in the preparing kernel, so
+/// termination and committed recovery cannot authenticate from durable state.
+/// A durable retained active-response request is an open plan item.
 #[must_use]
 pub struct OriginalActiveResponseAuthority<'a> {
     selection: &'a FreshSelection,

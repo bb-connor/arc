@@ -526,7 +526,7 @@ mod settlement_routing_tests {
         };
         match sign_receipt(body, &signer, content.as_bytes()) {
             Ok(receipt) => receipt,
-            Err(error) => panic!("test receipt signing failed: {error}"),
+            Err(error) => panic!("test receipt signing failed: {error:?}"),
         }
     }
 

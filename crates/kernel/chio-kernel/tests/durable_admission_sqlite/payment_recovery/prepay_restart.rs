@@ -14,6 +14,7 @@ fn sqlite_review_prepay_restart_retains_exact_debit_and_original_receipt_without
     let keypair = Keypair::generate();
     let invocations = Arc::new(AtomicU64::new(0));
     let facts = Arc::new(PrepayFacts::default());
+    let origins = RetainedTestOrigins::new();
     let (request, operation_id, original_receipt, original_journal) = {
         let authority = SqliteAuthorityStore::open_serving_with_clock(
             &database,
@@ -25,11 +26,13 @@ fn sqlite_review_prepay_restart_retains_exact_debit_and_original_receipt_without
         let mut kernel = ChioKernel::new_with_clock(
             kernel_config(keypair.clone())?,
             chio_test_support::clock::clock(),
-        );
+        )?;
         kernel.set_durable_admission_store(
             operations.clone(),
             Arc::new(authority.tool_outcome_store()),
             fence.clone(),
+            origins.clone(),
+            origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         kernel.set_payment_adapter(Box::new(ExactPrepayRail(facts.clone())));
@@ -48,12 +51,13 @@ fn sqlite_review_prepay_restart_retains_exact_debit_and_original_receipt_without
         attach_original_quote(&kernel, &mut request, &keypair, at / 1_000)?;
         let response = kernel.evaluate_tool_call_blocking(&request)?;
         assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(response.receipt.verify_signature(&keypair.public_key())?);
         let original = ordinary_operation::from_signed_response(
             operations.as_ref(),
             &fence,
             &request,
             &response,
+            &keypair.public_key(),
         )?;
         assert_eq!(original.state(), AdmissionOperationState::Completed);
         let operation_id = original.binding().operation_id().clone();
@@ -109,11 +113,13 @@ fn sqlite_review_prepay_restart_retains_exact_debit_and_original_receipt_without
     let mut kernel = ChioKernel::new_with_clock(
         kernel_config(keypair.clone())?,
         chio_test_support::clock::clock(),
-    );
+    )?;
     kernel.set_durable_admission_store(
         operations.clone(),
         Arc::new(authority.tool_outcome_store()),
         fence.clone(),
+        origins.clone(),
+        origins,
     )?;
     kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
     kernel.set_governed_approval_policy(

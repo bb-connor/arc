@@ -2934,8 +2934,10 @@ dependencies = [
  "arbitrary",
  "chio-core",
  "chio-kernel",
+ "chio-keyring",
  "regex",
  "serde",
+ "tempfile",
  "thiserror 1.0.69",
  "yaml_serde",
 ]
@@ -3583,6 +3585,7 @@ dependencies = [
  "chio-security-types",
  "chio-spec-validate",
  "chio-test-support",
+ "chio-tls",
  "hex",
  "hmac 0.12.1",
  "libc",
