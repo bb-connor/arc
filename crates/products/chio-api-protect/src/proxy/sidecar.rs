@@ -95,9 +95,27 @@ pub(crate) async fn sidecar_verify_handler(
         Err(error) => return input::rejected(error),
     };
 
-    let signer_trusted = receipt.kernel_key.to_hex() == state.signer_keypair.public_key().to_hex();
-    let verification = VerifyReceiptResponse::from_http_receipt(&receipt, signer_trusted);
+    // The signer is resolved by role from the installed authority snapshot,
+    // never taken from the receipt.
+    match chio_http_core::verify_http_receipt(&receipt, &*state.receipt_signers) {
+        Ok(verified) => verification_response(ReceiptVerification::signature_verified(&verified)),
+        Err(error) => refusal_response(ReceiptRefusal::new(
+            RefusalReason::from(&error),
+            chio_http_core::http_receipt_body_ref(&receipt).ok(),
+        )),
+    }
+}
+
+/// A verified receipt: 200 with its level and server-computed body digest.
+fn verification_response(verification: ReceiptVerification) -> Response {
     (StatusCode::OK, axum::Json(verification)).into_response()
+}
+
+/// A refused receipt: 422 with a closed reason, never 200.
+fn refusal_response(refusal: ReceiptRefusal) -> Response {
+    let status =
+        StatusCode::from_u16(refusal.http_status()).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY);
+    (status, axum::Json(refusal)).into_response()
 }
 
 /// Process-only liveness. Returns `200` while the process runs. A dependency blip
@@ -269,15 +287,15 @@ pub(crate) async fn sidecar_mint_handler(
     let capability = match CapabilityToken::sign(
         CapabilityTokenBody {
             id: capability_id,
-            issuer: state.signer_keypair.public_key(),
-            subject,
+            issuer: state.signers.capability_key().id(),
+            subject: subject.id(),
             scope,
             issued_at,
             expires_at,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &state.signer_keypair,
+        state.signers.capability(),
     ) {
         Ok(capability) => capability,
         Err(error) => {
@@ -447,9 +465,9 @@ pub(crate) async fn sidecar_submit_receipt_handler(
             trust_level: chio_core_types::receipt::kinds::TrustLevel::Advisory,
             capability_id,
             metadata: Some(sidecar_submit_receipt_metadata(&receipt_request)),
-            kernel_key: state.signer_keypair.public_key(),
+            kernel_key: state.signers.receipt_key().clone(),
         },
-        &state.signer_keypair,
+        state.signers.receipt(),
     ) {
         Ok(receipt) => receipt,
         Err(error) => {
@@ -592,15 +610,15 @@ pub(crate) async fn sidecar_capabilities_alias_handler(
     let capability = match CapabilityToken::sign(
         CapabilityTokenBody {
             id: capability_id,
-            issuer: state.signer_keypair.public_key(),
-            subject: subject_key,
+            issuer: state.signers.capability_key().id(),
+            subject: subject_key.id(),
             scope,
             issued_at,
             expires_at,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &state.signer_keypair,
+        state.signers.capability(),
     ) {
         Ok(capability) => capability,
         Err(error) => {
@@ -706,7 +724,13 @@ pub(crate) async fn sidecar_validate_capability_handler(
             .into_response();
     }
 
-    if !state.trusted_capability_issuers.contains(&token.issuer) {
+    // The issuer id selects an operator-pinned issuer key; the signature
+    // verifies only under that pinned key.
+    let Some(pinned_issuer) = state
+        .trusted_capability_issuers
+        .iter()
+        .find(|key| key.id() == token.issuer)
+    else {
         return (
             StatusCode::OK,
             axum::Json(SidecarValidateCapabilityResponse {
@@ -717,10 +741,9 @@ pub(crate) async fn sidecar_validate_capability_handler(
             }),
         )
             .into_response();
-    }
+    };
 
-    let signature_valid = token.verify_integrity_embedded_key().unwrap_or(false);
-    if !signature_valid {
+    if !matches!(token.verify_signature(pinned_issuer), Ok(true)) {
         return (
             StatusCode::OK,
             axum::Json(SidecarValidateCapabilityResponse {
@@ -825,9 +848,11 @@ pub(crate) async fn sidecar_validate_capability_handler(
 // which is `HttpReceipt`-shaped)
 // ---------------------------------------------------------------------------
 
+/// `POST /v1/receipts/verify` body: the receipt and optional expectations,
+/// each a named member.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SidecarVerifyReceiptRequest {
-    #[serde(flatten)]
     receipt: ChioReceipt,
     #[serde(default)]
     expected_decision: Option<String>,
@@ -835,87 +860,34 @@ pub(crate) struct SidecarVerifyReceiptRequest {
     expected_capability_id: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-pub(crate) struct SidecarVerifyReceiptResponse {
-    #[serde(flatten)]
-    report: VerifyReceiptResponse,
-    valid: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    decision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    signed_at: Option<u64>,
-    receipt_id: String,
-}
-
-fn sidecar_chio_receipt_report(
+/// Why a signature-verified core receipt is still refused: it is not an
+/// authoritative mediated decision, or it does not match the caller's
+/// expectations.
+fn chio_receipt_refusal(
     receipt: &ChioReceipt,
-    signer_trusted: bool,
-) -> VerifyReceiptResponse {
-    let signature_valid = receipt.verify_integrity_embedded_key().unwrap_or(false);
-    let receipt_id_valid = chio_core_types::receipt::body::chio_receipt_id(&receipt.body())
-        .map(|expected_id| expected_id == receipt.id)
-        .unwrap_or(false);
-    let parameter_hash_valid = receipt.action.verify_hash().unwrap_or(false);
-    let content_hash_valid = is_lower_hex_64(&receipt.content_hash);
-    let policy_hash_valid = is_lower_hex_64(&receipt.policy_hash);
-    let semantic_valid = receipt.receipt_kind == ReceiptKind::MediatedDecision
+    expected_decision: Option<&str>,
+    expected_capability_id: Option<&str>,
+) -> Option<RefusalReason> {
+    if !is_lower_hex_64(&receipt.content_hash) {
+        return Some(RefusalReason::ParameterHashMismatch);
+    }
+    let authoritative = receipt.receipt_kind == ReceiptKind::MediatedDecision
         && receipt.boundary_class == BoundaryClass::Prevent
         && receipt.observation_outcome.is_none()
-        && receipt.trust_level == TrustLevel::Mediated;
-    let ok = signature_valid
-        && signer_trusted
-        && receipt_id_valid
-        && parameter_hash_valid
-        && content_hash_valid
-        && policy_hash_valid
-        && semantic_valid;
-    let authorized = ok && receipt.is_allowed();
-
-    VerifyReceiptResponse {
-        signature_valid,
-        signer_trusted,
-        receipt_id_valid,
-        parameter_hash_valid,
-        receipt_kind: receipt.receipt_kind.as_str().to_string(),
-        boundary_class: receipt.boundary_class.as_str().to_string(),
-        trust_level: receipt.trust_level.as_str().to_string(),
-        result: decision_label(&receipt.decision),
-        authorized,
-        signer_key_hex: receipt.kernel_key.to_hex(),
-        ok,
+        && receipt.trust_level == TrustLevel::Mediated
+        && is_lower_hex_64(&receipt.policy_hash);
+    if !authoritative {
+        return Some(RefusalReason::NotAuthoritative);
     }
-}
-
-fn sidecar_verify_receipt_response(
-    receipt: &ChioReceipt,
-    report: VerifyReceiptResponse,
-    valid: bool,
-    reason: Option<String>,
-) -> SidecarVerifyReceiptResponse {
-    SidecarVerifyReceiptResponse {
-        valid,
-        reason,
-        decision: Some(report.result.clone()),
-        signed_at: Some(receipt.timestamp),
-        receipt_id: receipt.id.clone(),
-        report,
+    if let Some(expected) = expected_decision.map(str::trim) {
+        if !expected.is_empty() && expected != decision_label(&receipt.decision) {
+            return Some(RefusalReason::ExpectedDecisionMismatch);
+        }
     }
-}
-
-fn sidecar_receipt_report_reason(report: &VerifyReceiptResponse) -> Option<String> {
-    if !report.receipt_id_valid {
-        return Some("receipt id does not match body".to_string());
-    }
-    if !report.parameter_hash_valid {
-        return Some("receipt action parameter_hash does not match parameters".to_string());
-    }
-    if report.receipt_kind != ReceiptKind::MediatedDecision.as_str()
-        || report.boundary_class != BoundaryClass::Prevent.as_str()
-        || report.trust_level != TrustLevel::Mediated.as_str()
-    {
-        return Some("receipt semantics are not authoritative".to_string());
+    if let Some(expected) = expected_capability_id.map(str::trim) {
+        if !expected.is_empty() && expected != receipt.capability_id {
+            return Some(RefusalReason::ExpectedCapabilityMismatch);
+        }
     }
     None
 }
@@ -946,89 +918,23 @@ pub(crate) async fn sidecar_verify_receipt_handler(
             Err(error) => return input::rejected(error),
         };
 
-    let receipt = verify_request.receipt;
-    let decision_label = decision_label(&receipt.decision);
-    let signer_trusted = state.trusted_receipt_signers.contains(&receipt.kernel_key);
-    let mut report = sidecar_chio_receipt_report(&receipt, signer_trusted);
-    if !report.signature_valid {
-        return (
-            StatusCode::OK,
-            axum::Json(sidecar_verify_receipt_response(
-                &receipt,
-                report,
-                false,
-                Some("receipt signature did not verify".to_string()),
-            )),
-        )
-            .into_response();
-    }
-
-    if !report.signer_trusted {
-        report.ok = false;
-        report.authorized = false;
-        return (
-            StatusCode::OK,
-            axum::Json(sidecar_verify_receipt_response(
-                &receipt,
-                report,
-                false,
-                Some("receipt signer is not trusted".to_string()),
-            )),
-        )
-            .into_response();
-    }
-
-    if let Some(expected_decision) = verify_request.expected_decision.as_deref() {
-        let expected = expected_decision.trim();
-        if !expected.is_empty() && expected != decision_label {
-            report.ok = false;
-            report.authorized = false;
-            return (
-                StatusCode::OK,
-                axum::Json(sidecar_verify_receipt_response(
-                    &receipt,
-                    report,
-                    false,
-                    Some(format!(
-                        "decision {decision_label} does not match expected {expected}"
-                    )),
-                )),
-            )
-                .into_response();
+    let receipt = &verify_request.receipt;
+    let digest = chio_core_types::receipt::receipt_body_ref(receipt).ok();
+    // The signer is resolved by role from the installed authority snapshot.
+    let verified = match chio_http_core::verify_chio_receipt(receipt, &*state.receipt_signers) {
+        Ok(verified) => verified,
+        Err(error) => {
+            return refusal_response(ReceiptRefusal::new(RefusalReason::from(&error), digest));
         }
-    }
-
-    if let Some(expected_capability_id) = verify_request.expected_capability_id.as_deref() {
-        let expected = expected_capability_id.trim();
-        if !expected.is_empty() && expected != receipt.capability_id {
-            report.ok = false;
-            report.authorized = false;
-            return (
-                StatusCode::OK,
-                axum::Json(sidecar_verify_receipt_response(
-                    &receipt,
-                    report,
-                    false,
-                    Some("receipt capability_id does not match expected_capability_id".to_string()),
-                )),
-            )
-                .into_response();
-        }
-    }
-
-    let valid = report.ok;
-    let reason = if valid {
-        None
-    } else {
-        sidecar_receipt_report_reason(&report)
     };
-    (
-        StatusCode::OK,
-        axum::Json(sidecar_verify_receipt_response(
-            &receipt, report, valid, reason,
-        )),
-    )
-        .into_response()
+    if let Some(reason) = chio_receipt_refusal(
+        verified.receipt(),
+        verify_request.expected_decision.as_deref(),
+        verify_request.expected_capability_id.as_deref(),
+    ) {
+        return refusal_response(ReceiptRefusal::new(reason, Some(verified.body_ref())));
+    }
+    verification_response(ReceiptVerification::signature_verified_chio(&verified))
 }
 
 // ---------------------------------------------------------------------------
@@ -1176,10 +1082,10 @@ pub(crate) async fn sidecar_evaluate_tool_call_handler(
             })),
             trust_level: TrustLevel::Advisory,
             tenant_id: None,
-            kernel_key: state.signer_keypair.public_key(),
-            bbs_projection_version: None,
+            signer: state.signers.receipt_key().id(),
+            subject: None,
         },
-        &state.signer_keypair,
+        state.signers.receipt(),
     ) {
         Ok(receipt) => receipt,
         Err(error) => {
