@@ -36,11 +36,8 @@ const TREATY_EPOCH: &str = "chio.treaty-epoch.v1";
 
 /// `chio.bedrock.iam-principals.v1` joins this list in the change after
 /// main registers it, and `chio.weights.model-card.v1` at the body freeze.
-const OPERATOR_CONFIG_SCHEMAS: [&str; 10] = [
+const OPERATOR_CONFIG_SCHEMAS: [&str; 7] = [
     "chio.runtime.verifier-trust-bundle.v1",
-    "chio.runtime.pheromone-policy.v1",
-    "chio.runtime.peer-weights.v1",
-    "chio.pheromone.query-report.v1",
     "chio.mcp.cage-launch-policy.v1",
     "chio.root-policy.v1",
     TREATY_EPOCH,
@@ -438,8 +435,16 @@ fn cluster_peer_signs_its_schema_and_not_the_deleted_peer_auth() {
     let peer_auth = "chio.federation.transport.peer-auth.v1";
     let cluster = "chio.cluster.peer-signature.v1";
     assert!(signs(AuthorityRole::ClusterPeer, cluster));
-    assert!(!signs(AuthorityRole::ClusterPeer, peer_auth));
-    assert_no_role(peer_auth);
+    assert_unregistered(peer_auth);
+}
+
+/// A deleted id is gone from the registry and has no role.
+fn assert_unregistered(schema_id: &str) {
+    assert!(
+        !KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema_id),
+        "{schema_id} is still registered"
+    );
+    assert_no_role(schema_id);
 }
 
 #[test]
@@ -530,14 +535,15 @@ fn federation_identity_signs_the_handshake_and_not_the_deleted_transport_endorse
         AuthorityRole::FederationIdentity,
         "chio.federation-kernel-handshake.v1"
     ));
-    // Lead ruling Q-D: PeerAuthV1 replaces the transport endorsement.
-    assert_no_role("chio.iroh.transport-endorsement.v1");
+    // Lead ruling Q-D, then W4i: the iroh transport and its endorsements are deleted.
+    assert_unregistered("chio.iroh.transport-endorsement.v1");
+    assert_unregistered("chio.iroh.revocation-signer-endorsement.v1");
 }
 
 #[test]
-fn federation_identity_refuses_the_deleted_peer_auth_and_relay_ids() {
+fn federation_identity_refuses_the_deleted_relay_ids() {
+    assert_unregistered("chio.federation.transport.peer-auth.v1");
     for schema_id in [
-        "chio.federation.transport.peer-auth.v1",
         "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1",
         "chio.pheromone.relay-alert-assurance-export-manifest.v1",
         "chio.pheromone.relay-http-request.v1",
@@ -1353,16 +1359,13 @@ fn key_log_time_anchor_signs_only_its_schema() {
 /// `FederationIdentity` must not pick them up.
 #[test]
 fn federation_identity_refuses_the_deleted_peer_directory_bundles() {
-    for schema_id in [
-        "chio.federation.transport.iroh.peer-directory-bundle.v1",
-        "chio.pheromone.peer-directory-bundle.v1",
-    ] {
-        assert!(
-            refuses(AuthorityRole::FederationIdentity, schema_id),
-            "{schema_id}"
-        );
-        assert_no_role(schema_id);
-    }
+    assert_unregistered("chio.federation.transport.iroh.peer-directory-bundle.v1");
+    let schema_id = "chio.pheromone.peer-directory-bundle.v1";
+    assert!(
+        refuses(AuthorityRole::FederationIdentity, schema_id),
+        "{schema_id}"
+    );
+    assert_no_role(schema_id);
 }
 
 #[test]
@@ -1413,7 +1416,7 @@ fn role_table_matches_the_card() {
         (FederationIdentity, 4),
         (ReleaseBuilder, 1),
         (GovernanceAuthority, 6),
-        (OperatorConfig, 10),
+        (OperatorConfig, 7),
         (SecretBroker, 7),
         (AttestationAuthority, 3),
         (ProofBundleIssuer, 2),
@@ -1434,7 +1437,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 293);
+    assert_eq!(schema_role_rows().len(), 290);
 }
 
 #[test]
@@ -1697,9 +1700,9 @@ fn role_rows_and_lists_partition_the_registry() {
             deleted.len(),
             unsigned.len()
         ),
-        (293, 2, 0, 105, 40)
+        (290, 2, 0, 101, 40)
     );
-    assert_eq!(registry.len(), 440);
+    assert_eq!(registry.len(), 433);
 }
 
 #[test]

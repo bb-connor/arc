@@ -3039,12 +3039,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-reputation-clearing.schema.json"
     },
     {
-      "schema": "chio.federation.transport.iroh.peer-directory-bundle.v1",
-      "artifactKind": "federation_transport_iroh_peer_directory_bundle",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/transport-iroh-peer-directory-bundle.schema.json"
-    },
-    {
       "schema": "chio.financial-agent-passport-presentation-challenge.v1",
       "artifactKind": "agent_passport_presentation_challenge",
       "introducedBy": "financial-credentials-v1",
@@ -3609,18 +3603,6 @@
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot-body.schema.json"
     },
     {
-      "schema": "chio.iroh.revocation-signer-endorsement.v1",
-      "artifactKind": "iroh_revocation_signer_endorsement",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/iroh/revocation-signer-endorsement.schema.json"
-    },
-    {
-      "schema": "chio.iroh.transport-endorsement.v1",
-      "artifactKind": "iroh_transport_endorsement",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/iroh/transport-endorsement.schema.json"
-    },
-    {
       "schema": "chio.key-binding-certificate.v1",
       "artifactKind": "key_binding_certificate",
       "introducedBy": "signing-wrapper-v1",
@@ -3948,13 +3930,6 @@
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/pheromone/pheromone-peer-directory-bundle-body.schema.json"
     },
     {
-      "schema": "chio.pheromone.query-report.v1",
-      "artifactKind": "chio_pheromone_query_report",
-      "introducedBy": "chio-pheromone-runtime/v1",
-      "schemaFile": "spec/schemas/chio-pheromone/v1/query-report.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/pheromone/pheromone-query-report-body.schema.json"
-    },
-    {
       "schema": "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1",
       "artifactKind": "chio_pheromone_relay_alert_assurance_archive_package_manifest",
       "introducedBy": "chio-pheromone-relay-alert-assurance-archive-package/v1",
@@ -4246,20 +4221,6 @@
       "artifactKind": "runtime_execution_lease_signature",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/runtime/execution-lease-signature.schema.json"
-    },
-    {
-      "schema": "chio.runtime.peer-weights.v1",
-      "artifactKind": "chio_runtime_peer_weights",
-      "introducedBy": "chio-runtime-policy-schema-cutover/v1",
-      "schemaFile": "spec/schemas/chio-runtime/v1/peer-weights.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/runtime/runtime-peer-weights-body.schema.json"
-    },
-    {
-      "schema": "chio.runtime.pheromone-policy.v1",
-      "artifactKind": "chio_runtime_pheromone_policy",
-      "introducedBy": "chio-runtime-policy-schema-cutover/v1",
-      "schemaFile": "spec/schemas/chio-runtime/v1/pheromone-policy.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/runtime/runtime-pheromone-policy-body.schema.json"
     },
     {
       "schema": "chio.runtime.revocation-freshness-proof-signature.v1",

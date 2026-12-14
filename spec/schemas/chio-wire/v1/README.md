@@ -174,7 +174,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.federation-qualification-matrix.v1`: `federation/federation-qualification-matrix.schema.json`
 - `chio.federation-quorum-report.v1`: `federation/federation-quorum-report.schema.json`
 - `chio.federation-reputation-clearing.v1`: `federation/federation-reputation-clearing.schema.json`
-- `chio.federation.transport.iroh.peer-directory-bundle.v1`: `federation/transport-iroh-peer-directory-bundle.schema.json`
 - `chio.financial-agent-passport-presentation-challenge.v1`: `trust/financial-agent-passport-presentation-challenge-body.schema.json`
 - `chio.financial-agent-passport-presentation-response.v1`: `trust/financial-agent-passport-presentation-response.schema.json`
 - `chio.financial-agent-passport.source-manifest.v1`: `trust/financial-agent-passport-source-manifest-body.schema.json`
@@ -261,8 +260,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.guard.decision.v1`: `transaction/guard-decision-body.schema.json`
 - `chio.http-receipt.v1`: `receipt/http-receipt.schema.json`
 - `chio.idp-key-snapshot.v1`: `root_authority/idp-key-snapshot-body.schema.json`
-- `chio.iroh.revocation-signer-endorsement.v1`: `iroh/revocation-signer-endorsement.schema.json`
-- `chio.iroh.transport-endorsement.v1`: `iroh/transport-endorsement.schema.json`
 - `chio.key-binding-certificate.v1`: `trust/key-binding-certificate.schema.json`
 - `chio.key-log.checkpoint.v1`: `security/key-log-checkpoint-body.schema.json`
 - `chio.key-log.witness-statement.v1`: `security/witness-statement.schema.json`
@@ -314,7 +311,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.pheromone-observation-cost-verifier-root.v1`: `pheromone/pheromone-observation-cost-verifier-root-body.schema.json`
 - `chio.pheromone-transit-policy.v1`: `pheromone/pheromone-transit-policy-body.schema.json`
 - `chio.pheromone.peer-directory-bundle.v1`: `pheromone/pheromone-peer-directory-bundle-body.schema.json`
-- `chio.pheromone.query-report.v1`: `pheromone/pheromone-query-report-body.schema.json`
 - `chio.pheromone.relay-alert-assurance-archive-package-manifest.v1`: `pheromone/pheromone-relay-alert-assurance-archive-package-manifest-body.schema.json`
 - `chio.pheromone.relay-alert-assurance-export-manifest.v1`: `pheromone/pheromone-relay-alert-assurance-export-manifest-body.schema.json`
 - `chio.pheromone.relay-http-request.v1`: `pheromone/pheromone-relay-http-request-body.schema.json`
@@ -361,8 +357,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.runtime.attack-simulation-report-signature.v1`: `runtime/attack-simulation-report-signature.schema.json`
 - `chio.runtime.chaos-run-report-signature.v1`: `runtime/chaos-run-report-signature.schema.json`
 - `chio.runtime.execution-lease-signature.v1`: `runtime/execution-lease-signature.schema.json`
-- `chio.runtime.peer-weights.v1`: `runtime/runtime-peer-weights-body.schema.json`
-- `chio.runtime.pheromone-policy.v1`: `runtime/runtime-pheromone-policy-body.schema.json`
 - `chio.runtime.revocation-freshness-proof-signature.v1`: `runtime/revocation-freshness-proof-signature.schema.json`
 - `chio.runtime.sandbox-attestation-signature.v1`: `runtime/sandbox-attestation-signature.schema.json`
 - `chio.runtime.terminal-receipt-signature.v1`: `runtime/terminal-receipt-signature.schema.json`
