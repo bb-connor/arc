@@ -23,7 +23,9 @@ use std::time::{Duration, Instant};
 use std::sync::Arc;
 
 use chio_core_types::canonical::UntrustedJsonText;
-use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
+use chio_core_types::crypto::{
+    AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner, Signer,
+};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
 use chio_core_types::receipt::kinds::TrustLevel;
