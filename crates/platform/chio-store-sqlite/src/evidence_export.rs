@@ -15,7 +15,7 @@ use chio_kernel::evidence_export::{EvidenceExportError, EvidenceExportReceiptQue
 use chio_kernel::ReceiptStoreError;
 use chio_kernel_core::evidence_verify::{
     bind_checkpoint_publication_trust_anchor, build_inclusion_proof,
-    validate_checkpoint_transparency, verify_integrity_embedded_key_set,
+    validate_checkpoint_transparency,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -121,8 +121,14 @@ impl SqliteReceiptStore {
         &self,
         checkpoints: &[KernelCheckpoint],
     ) -> Result<CheckpointTransparencySummary, EvidenceExportError> {
-        let carried_kernel_keys = verify_integrity_embedded_key_set(checkpoints)?;
-        let summary = validate_checkpoint_transparency(checkpoints, &carried_kernel_keys)?;
+        let trusted = self.trusted_kernel_keys()?;
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoint_keys = crate::receipt_store::support::CheckpointKeys::from_slot(
+            checkpoint_resolver.as_deref(),
+            &trusted,
+        );
+        checkpoint_keys.require_configured()?;
+        let summary = validate_checkpoint_transparency(checkpoints, &checkpoint_keys)?;
         self.enrich_evidence_export_transparency_summary(summary)
     }
 
@@ -257,6 +263,7 @@ impl SqliteReceiptStore {
                         &raw_json,
                         "retained child receipt",
                         Some(seq),
+                        snapshot.trusted,
                     )?,
                 });
             }
@@ -306,6 +313,11 @@ impl SqliteReceiptStore {
             |row| row.get::<_, i64>(0),
         )?;
 
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoint_keys = crate::receipt_store::support::CheckpointKeys::from_slot(
+            checkpoint_resolver.as_deref(),
+            snapshot.trusted,
+        );
         let mut checkpoints = Vec::new();
         for row in rows {
             let checkpoint_seq = u64::try_from(row?.max(0)).unwrap_or_default();
@@ -313,15 +325,16 @@ impl SqliteReceiptStore {
                 connection,
                 checkpoint_seq,
             )?
-            .map(crate::receipt_store::support::parse_persisted_checkpoint_row)
+            .map(|row| {
+                crate::receipt_store::support::parse_persisted_checkpoint_row(row, &checkpoint_keys)
+            })
             .transpose()?
             {
                 checkpoints.push(checkpoint);
             }
         }
 
-        let carried_kernel_keys = verify_integrity_embedded_key_set(&checkpoints)?;
-        let transparency = validate_checkpoint_transparency(&checkpoints, &carried_kernel_keys)?;
+        let transparency = validate_checkpoint_transparency(&checkpoints, &checkpoint_keys)?;
         Ok((checkpoints, transparency))
     }
 
@@ -331,12 +344,16 @@ impl SqliteReceiptStore {
         tool_receipts: &[EvidenceToolReceiptRecord],
     ) -> Result<Vec<CapabilitySnapshot>, EvidenceExportError> {
         let mut snapshots = BTreeMap::<String, CapabilitySnapshot>::new();
+        let capability_keys = snapshot.capability_keys;
         for record in tool_receipts {
             for snapshot in Self::get_combined_delegation_chain_on_connection(
                 snapshot.live,
                 &record.receipt.capability_id,
+                capability_keys,
             )? {
-                snapshot.validate().map_err(ReceiptStoreError::from)?;
+                snapshot
+                    .validate(capability_keys)
+                    .map_err(ReceiptStoreError::from)?;
                 snapshots
                     .entry(snapshot.capability_id.clone())
                     .or_insert(snapshot);
@@ -514,7 +531,7 @@ fn publication_core_matches(
     publication.schema == persisted.publication_schema
         && publication.merkle_root.to_hex() == persisted.merkle_root
         && publication.published_at == persisted.published_at
-        && publication.kernel_key.to_hex() == persisted.kernel_key
+        && publication.signer.to_hex() == persisted.kernel_key
         && publication.log_tree_size == persisted.log_tree_size
         && publication.entry_start_seq == persisted.entry_start_seq
         && publication.entry_end_seq == persisted.entry_end_seq

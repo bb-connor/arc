@@ -3,6 +3,7 @@ mod refusal;
 pub(crate) use refusal::{lineage_reader_error, LineageReaderRefusal};
 
 use chio_core::capability::token::CapabilityToken;
+use chio_core::crypto::RoleKeyResolver;
 pub use chio_core::receipt::evidence::{CapabilitySnapshot, CapabilitySnapshotProvenance};
 pub use chio_kernel::capability_lineage::{CapabilityLineageError, StoredCapabilitySnapshot};
 use rusqlite::types::Type;
@@ -11,8 +12,11 @@ use rusqlite::{params, OptionalExtension, Row};
 use crate::receipt_store::support::sqlite_i64;
 use crate::receipt_store::SqliteReceiptStore;
 
-pub(crate) fn snapshot_from_row(row: &Row<'_>) -> rusqlite::Result<CapabilitySnapshot> {
-    validate_snapshot_from_row(snapshot_columns_from_row(row)?, 10)
+pub(crate) fn snapshot_from_row(
+    row: &Row<'_>,
+    keys: &dyn RoleKeyResolver,
+) -> rusqlite::Result<CapabilitySnapshot> {
+    validate_snapshot_from_row(snapshot_columns_from_row(row)?, 10, keys)
 }
 
 /// Decode stored columns without validating the resulting lineage. The caller
@@ -37,8 +41,9 @@ pub(crate) fn snapshot_columns_from_row(row: &Row<'_>) -> rusqlite::Result<Capab
 pub(crate) fn validate_snapshot_from_row(
     snapshot: CapabilitySnapshot,
     signed_capability_column: usize,
+    keys: &dyn RoleKeyResolver,
 ) -> rusqlite::Result<CapabilitySnapshot> {
-    snapshot.validate().map_err(|error| {
+    snapshot.validate(keys).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
             signed_capability_column,
             Type::Text,
@@ -103,9 +108,10 @@ pub(crate) fn signed_capability_from_row(
 
 pub(crate) fn validate_snapshot_for_transport(
     snapshot: &CapabilitySnapshot,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), chio_kernel::ReceiptStoreError> {
     snapshot
-        .validate()
+        .validate(keys)
         .map_err(chio_kernel::ReceiptStoreError::from)
 }
 
@@ -167,6 +173,7 @@ pub(crate) fn ensure_snapshots_compatible(
 pub(crate) fn persist_compatible_snapshot(
     transaction: &rusqlite::Transaction<'_>,
     incoming: &CapabilitySnapshot,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), chio_kernel::ReceiptStoreError> {
     let issued_at = sqlite_i64(incoming.issued_at, "capability lineage issued_at")?;
     let expires_at = sqlite_i64(incoming.expires_at, "capability lineage expires_at")?;
@@ -193,7 +200,7 @@ pub(crate) fn persist_compatible_snapshot(
             WHERE capability_id = ?1
             "#,
             params![incoming.capability_id],
-            snapshot_from_row,
+            |row| snapshot_from_row(row, keys),
         )
         .optional()?;
     let signed_capability_json = incoming
@@ -313,6 +320,7 @@ impl SqliteReceiptStore {
         let issued_at = token.issued_at;
         let expires_at = token.expires_at;
         let signed_capability = token.clone();
+        let capability_keys = self.capability_issuer_keys()?;
         validate_snapshot_for_transport(&CapabilitySnapshot {
             capability_id: capability_id.clone(),
             subject_key: subject_key.clone(),
@@ -328,7 +336,7 @@ impl SqliteReceiptStore {
             federated_parent_capability_id: None,
             provenance: CapabilitySnapshotProvenance::SignedToken,
             signed_capability: Some(signed_capability.clone()),
-        })?;
+        }, &*capability_keys)?;
         let parent_capability_id = parent_capability_id.map(ToString::to_string);
         let job = move |transaction: &rusqlite::Transaction<'_>| {
             // Resolve the parent's delegation depth on the writer connection,
@@ -366,8 +374,8 @@ impl SqliteReceiptStore {
                 provenance: CapabilitySnapshotProvenance::SignedToken,
                 signed_capability: Some(signed_capability),
             };
-            validate_snapshot_for_transport(&incoming)?;
-            persist_compatible_snapshot(transaction, &incoming)?;
+            validate_snapshot_for_transport(&incoming, &*capability_keys)?;
+            persist_compatible_snapshot(transaction, &incoming, &*capability_keys)?;
             Ok(())
         };
         match budget {
@@ -388,12 +396,13 @@ impl SqliteReceiptStore {
         &self,
         snapshot: &CapabilitySnapshot,
     ) -> Result<(), CapabilityLineageError> {
-        validate_snapshot_for_transport(snapshot)?;
+        let capability_keys = self.capability_issuer_keys()?;
+        validate_snapshot_for_transport(snapshot, &*capability_keys)?;
         let snapshot = snapshot.clone();
         self.writer_handle().run_write(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            persist_compatible_snapshot(&transaction, &snapshot)?;
+            persist_compatible_snapshot(&transaction, &snapshot, &*capability_keys)?;
             transaction.commit()?;
             Ok(())
         })?;
@@ -407,12 +416,14 @@ impl SqliteReceiptStore {
         &self,
         capability_id: &str,
     ) -> Result<Option<CapabilitySnapshot>, CapabilityLineageError> {
-        Self::get_lineage_on_connection(&*self.connection()?, capability_id)
+        let capability_keys = self.capability_issuer_keys()?;
+        Self::get_lineage_on_connection(&*self.connection()?, capability_id, &*capability_keys)
     }
 
     pub(crate) fn get_lineage_on_connection(
         connection: &rusqlite::Connection,
         capability_id: &str,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Option<CapabilitySnapshot>, CapabilityLineageError> {
         let row = connection
             .query_row(
@@ -433,7 +444,7 @@ impl SqliteReceiptStore {
                 WHERE capability_id = ?1
                 "#,
                 params![capability_id],
-                snapshot_from_row,
+                |row| snapshot_from_row(row, keys),
             )
             .optional()?;
 
@@ -452,6 +463,7 @@ impl SqliteReceiptStore {
         &self,
         capability_id: &str,
     ) -> Result<Vec<CapabilitySnapshot>, CapabilityLineageError> {
+        let capability_keys = self.capability_issuer_keys()?;
         let connection = self.connection()?;
         let mut stmt = connection.prepare(
             r#"
@@ -521,7 +533,9 @@ impl SqliteReceiptStore {
             "#,
         )?;
 
-        let rows = stmt.query_map(params![capability_id], snapshot_from_row)?;
+        let rows = stmt.query_map(params![capability_id], |row| {
+            snapshot_from_row(row, &*capability_keys)
+        })?;
 
         let mut chain = Vec::new();
         for row in rows {
@@ -551,6 +565,7 @@ impl SqliteReceiptStore {
         subject_key: Option<&str>,
         issuer_key: Option<&str>,
     ) -> Result<Vec<CapabilitySnapshot>, CapabilityLineageError> {
+        let capability_keys = self.capability_issuer_keys()?;
         let connection = self.connection()?;
         let mut stmt = connection.prepare(
             r#"
@@ -573,7 +588,9 @@ impl SqliteReceiptStore {
             "#,
         )?;
 
-        let rows = stmt.query_map(params![subject_key, issuer_key], snapshot_from_row)?;
+        let rows = stmt.query_map(params![subject_key, issuer_key], |row| {
+            snapshot_from_row(row, &*capability_keys)
+        })?;
 
         let mut snapshots = Vec::new();
         for row in rows {
@@ -598,6 +615,7 @@ impl SqliteReceiptStore {
                 "capability lineage limit value {limit} exceeds SQLite INTEGER range"
             ))
         })?;
+        let capability_keys = self.capability_issuer_keys()?;
         let connection = self.connection()?;
         let mut stmt = connection.prepare(
             r#"
@@ -639,6 +657,7 @@ impl SqliteReceiptStore {
                         signed_capability: signed_capability_from_row(row, 11)?,
                     },
                     11,
+                    &*capability_keys,
                 )?,
             })
         })?;

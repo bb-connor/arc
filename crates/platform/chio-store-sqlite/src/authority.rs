@@ -41,8 +41,8 @@ pub use read_only::{
     AuthorityVerificationStatus, SqliteAuthorityInspection,
 };
 
-#[cfg(test)]
-mod test_support;
+#[cfg(any(test, feature = "authority-test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod transaction_tests;
 

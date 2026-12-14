@@ -1,52 +1,53 @@
 //! Strict receipt verification for the finding evidence boundary.
 
-use chio_core_types::crypto::SigningAlgorithm;
+use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_core_types::receipt::body::{chio_receipt_id, ChioReceipt};
-use chio_core_types::receipt::signing::{validate_bbs_receipt_binding, ChioReceiptSigningBody};
+use chio_finding::FindingAuthorityKeyPolicy;
+
+use crate::verify::policy_covers;
 
 /// Strict receipt verification failures. Every variant is a rejection.
+///
+/// `SignerNotPinned` and `UnresolvedSigner` are lookup failures: no
+/// signature check ran, so neither establishes that the receipt is invalid.
+/// Only `SignatureInvalid` records a failed check under a resolved key.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ReceiptStrictError {
-    #[error("receipt kernel key must use Ed25519")]
-    UnsupportedKeyAlgorithm,
-    #[error("receipt kernel key is a weak Ed25519 key")]
-    WeakKernelKey,
-    #[error("receipt BBS binding invalid")]
-    BbsBindingInvalid,
+    #[error("receipt signer is not the expected policy key at the receipt timestamp")]
+    SignerNotPinned,
+    #[error("receipt signer is not enrolled for the Receipt role")]
+    UnresolvedSigner,
     #[error("receipt id does not match the canonical body")]
     ReceiptIdMismatch,
     #[error("receipt signature failed strict verification")]
     SignatureInvalid,
 }
 
-/// Verify one receipt strictly against its embedded kernel key: canonical
-/// Ed25519 only, weak keys rejected, BBS binding validated, content
-/// address recomputed, and the signature verified STRICTLY over the exact
-/// signing body (`id` + body + BBS signature). Whether the kernel key is
-/// TRUSTED (admitted, unrevoked, role-pinned) is a separate check at the
-/// caller; this proves only that the bytes are internally authentic.
-pub fn verify_receipt_strict(receipt: &ChioReceipt) -> Result<(), ReceiptStrictError> {
-    if receipt.kernel_key.algorithm() != SigningAlgorithm::Ed25519 {
-        return Err(ReceiptStrictError::UnsupportedKeyAlgorithm);
+/// Verify one receipt under the expected, caller-selected receipt policy.
+///
+/// The receipt must name the policy key, signed inside the policy window.
+/// The key is resolved for the Receipt role from caller configuration,
+/// never taken from the receipt. The content address is recomputed, then
+/// the signature is verified over the exact signing body. Signer status
+/// (revocation and freshness) is a separate check at the caller.
+pub fn verify_receipt_strict(
+    receipt: &ChioReceipt,
+    expected: &FindingAuthorityKeyPolicy,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), ReceiptStrictError> {
+    if receipt.signer != expected.key || !policy_covers(expected, receipt.timestamp) {
+        return Err(ReceiptStrictError::SignerNotPinned);
     }
-    if receipt.kernel_key.is_weak_ed25519() {
-        return Err(ReceiptStrictError::WeakKernelKey);
-    }
-    let body = receipt.body();
-    if validate_bbs_receipt_binding(&body, receipt.bbs_signature.as_ref()).is_err() {
-        return Err(ReceiptStrictError::BbsBindingInvalid);
-    }
-    match chio_receipt_id(&body) {
-        Ok(expected) if expected == receipt.id => {}
+    let key = keys
+        .resolve(AuthorityRole::Receipt, &receipt.signer)
+        .filter(|key| key.id() == receipt.signer)
+        .ok_or(ReceiptStrictError::UnresolvedSigner)?;
+    match chio_receipt_id(&receipt.body()) {
+        Ok(expected_id) if expected_id == receipt.id => {}
         _ => return Err(ReceiptStrictError::ReceiptIdMismatch),
     }
-    let signing_body =
-        ChioReceiptSigningBody::from_body_and_bbs(&body, receipt.bbs_signature.as_ref());
-    chio_core_types::crypto::verify_wrapped(
-        &receipt.kernel_key,
-        chio_core_types::receipt::body::CHIO_RECEIPT_SCHEMA,
-        &signing_body,
-        &receipt.signature,
-    )
-    .map_err(|_| ReceiptStrictError::SignatureInvalid)
+    match receipt.verify_signature(&key) {
+        Ok(true) => Ok(()),
+        _ => Err(ReceiptStrictError::SignatureInvalid),
+    }
 }
