@@ -1319,6 +1319,11 @@ fn write_bundle_signature_to_path(
 ) -> Result<(), CliError> {
     let manifest_bytes = crate::input::read(bundle.join("manifest.json"))?;
     let signed_payload = dsse_pre_auth_encoding(PROOF_ROOM_DSSE_PAYLOAD_TYPE, &manifest_bytes);
+    let sig = keypair
+        .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
+        .map_err(|error| {
+            CliError::cli_other_error(format!("failed to sign collected bundle: {error}"))
+        })?;
     let signature = serde_json::json!({
         "payloadType": PROOF_ROOM_DSSE_PAYLOAD_TYPE,
         "payloadRef": {
@@ -1328,10 +1333,8 @@ fn write_bundle_signature_to_path(
         },
         "signatures": [
             {
-                "keyid": keypair.public_key().to_hex(),
-                "sig": keypair
-                    .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
-                    .to_hex()
+                "keyid": keypair.public_key().id().to_hex(),
+                "sig": sig.to_text()
             }
         ]
     });
@@ -1367,7 +1370,7 @@ fn write_collected_trust_roots(
     passport_id: &str,
     keypair: &chio_core::Keypair,
 ) -> Result<(), CliError> {
-    let public_key = keypair.public_key().to_hex();
+    let public_key = keypair.public_key().id().to_hex();
     let mut trust_roots = serde_json::json!({
         "schema": PROOF_ROOM_TRUST_ROOTS_SCHEMA,
         "id": format!("trust-roots-collected-{passport_id}"),
@@ -1406,7 +1409,7 @@ fn sign_collected_json_artifact(
         .map_err(|error| {
             CliError::cli_other_error(format!("failed to sign collected proof artifact: {error}"))
         })?;
-    value["signature"] = serde_json::Value::String(signature.to_hex());
+    value["signature"] = serde_json::Value::String(signature.to_text());
     Ok(())
 }
 

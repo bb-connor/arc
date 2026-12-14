@@ -47,13 +47,7 @@ pub(super) fn verify_standalone_risk_claim(
     claim_requirements: &VerifierPolicyClaimRequirements,
     passport_report_path: &str,
 ) -> Result<serde_json::Value, CliError> {
-    let trusted_risk_comptroller_signer_keys =
-        enterprise_trusted_risk_comptroller_signer_keys_from_env()?;
-    let risk_report = load_risk_comptroller_report_from_graph(
-        bundle_dir,
-        evidence_graph_bytes,
-        &trusted_risk_comptroller_signer_keys,
-    )?;
+    let risk_report = load_risk_comptroller_report_from_graph(bundle_dir, evidence_graph_bytes)?;
     chio_control_plane::risk_comptroller::validate_risk_report(passport, &risk_report)
         .map_err(map_proof_error)?;
     let risk_evidence_graph = parse_graph_artifact_paths(evidence_graph_bytes)?;
@@ -76,7 +70,7 @@ pub(super) fn verify_standalone_risk_claim(
         evidence_graph_bytes,
     )?;
     let verified_claims = vec![CLAIM_RISK_COMPTROLLER_REPORT_BOUND.to_string()];
-    let report = serde_json::json!({
+    let mut report = serde_json::json!({
         "schema": "chio.transaction.verifier-report.v1",
         "id": format!("verifier-report-{}", passport.id),
         "issued_at": passport.issued_at.clone(),
@@ -93,6 +87,10 @@ pub(super) fn verify_standalone_risk_claim(
         "verified_claims": verified_claims,
     });
     ensure_required_claims_verified(claim_requirements, &report, CLAIM_PREFIX_RISK, "risk")?;
+    // The risk comptroller report is unsigned (w5-sweep unit 1, D2): a
+    // shape-valid report authorizes nothing, so this is a structural check.
+    structural_check::label_structural_check(&mut report)
+        .map_err(|error| artifact_schema_invalid(format!("proof verify: {error}")))?;
     Ok(report)
 }
 
@@ -338,7 +336,6 @@ fn is_trust_market_risk_context_role(role: &str) -> bool {
 fn load_risk_comptroller_report_from_graph(
     bundle_dir: &Path,
     evidence_graph_bytes: &[u8],
-    trusted_authority_keys: &[chio_core_types::PublicKey],
 ) -> Result<chio_control_plane::risk_comptroller::RiskComptrollerReport, CliError> {
     let graph = parse_graph_artifact_paths(evidence_graph_bytes)?;
     let risk_report_nodes = graph_nodes_by_role(&graph.nodes, "risk-comptroller-report");
@@ -376,11 +373,6 @@ fn load_risk_comptroller_report_from_graph(
     }
 
     let value: serde_json::Value = crate::input::json(&bytes)?;
-    chio_control_plane::risk_comptroller::validate_risk_report_signature(
-        &value,
-        trusted_authority_keys,
-    )
-    .map_err(map_proof_error)?;
     crate::input::project(value)
 }
 

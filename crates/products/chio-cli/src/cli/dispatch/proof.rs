@@ -25,14 +25,9 @@ use proof_env::{
     claim_set_bytes_advertise_verified_claim, claim_set_bytes_advertise_verified_prefix,
     cognition_market_proof_trust_from_env,
     commerce_trusted_event_authority_receipt_kernel_keys_from_env,
-    commerce_trusted_payment_signer_keys_from_env, commerce_trusted_provider_keys_from_env,
-    enterprise_trusted_approval_signer_keys_from_env,
-    enterprise_trusted_receipt_kernel_keys_from_env,
-    enterprise_trusted_risk_comptroller_signer_keys_from_env,
-    public_settlement_verifier_trust_from_env, runtime_trust_from_env,
+    enterprise_trusted_receipt_kernel_keys_from_env, public_settlement_verifier_trust_from_env,
     swarm_trusted_witness_keys_for_bundle, transaction_trusted_checkpoint_keys_from_env,
-    transaction_trusted_root_keys_from_env, trust_market_trusted_authority_keys_from_env,
-    AgentWebReplayMode,
+    transaction_trusted_root_keys_from_env, AgentWebReplayMode,
 };
 
 const REQUIRED_RUNTIME_AUTHORITY_CLAIMS: [&str; 6] = [
@@ -922,26 +917,17 @@ fn verify_transaction_passport_file_with_mode(
     .map_err(map_proof_error)?;
 
     let claim_requirements = verifier_policy_claim_requirements(&verifier_policy_bytes)?;
-    if let Err(error) =
-        chio_control_plane::transaction_passport::validate_transaction_evidence_graph(
-            &evidence_graph_bytes,
-        )
-    {
-        if claim_requirements.requires(CLAIM_PREFIX_RUNTIME)
-            && is_advisory_authority_edge_proof_error(&error)
-        {
-            match verify_runtime_security_family_report(
-                &passport,
-                bundle_dir,
-                &evidence_graph_bytes,
-                &verifier_policy_bytes,
-            ) {
-                Ok(_) => return Err(map_proof_error(error)),
-                Err(runtime_error) => return Err(runtime_error),
-            }
-        }
-        return Err(map_proof_error(error));
+    // The runtime-security family is removed with its verifier (#2054). A
+    // policy that requires it is refused, never passed by skipping it.
+    if claim_requirements.requires(CLAIM_PREFIX_RUNTIME) {
+        return Err(verifier_feature_unsupported(
+            "proof verify: runtime-security claims are no longer verifiable",
+        ));
     }
+    chio_control_plane::transaction_passport::validate_transaction_evidence_graph(
+        &evidence_graph_bytes,
+    )
+    .map_err(map_proof_error)?;
     let risk_route = risk::risk_route(
         &evidence_graph_bytes,
         claim_requirements.requires(CLAIM_PREFIX_RISK),
@@ -972,7 +958,6 @@ fn verify_transaction_passport_file_with_mode(
             load_trust_market_artifacts_from_graph(bundle_dir, &trust_market_evidence_graph_bytes)?;
         let trust_market_passport =
             passport_for_evidence_graph(&passport, &trust_market_evidence_graph_bytes);
-        let trusted_market_authority_keys = trust_market_trusted_authority_keys_from_env()?;
         let report = chio_control_plane::trust_market::verify_trust_market_context(
             &chio_control_plane::trust_market::TrustMarketBundle {
                 passport: trust_market_passport,
@@ -981,7 +966,6 @@ fn verify_transaction_passport_file_with_mode(
                 verifier_policy_bytes: verifier_policy_bytes.clone(),
                 artifacts,
                 trusted_passport_signer_keys: trusted_transaction_root_keys.clone(),
-                trusted_market_authority_keys,
             },
         )
         .map_err(map_proof_error)?;
@@ -1076,21 +1060,9 @@ fn verify_transaction_passport_file_with_mode(
                 artifacts,
                 trusted_passport_signer_keys: trusted_transaction_root_keys.clone(),
                 trusted_receipt_kernel_keys: enterprise_trusted_receipt_kernel_keys_from_env()?,
-                trusted_approval_signer_keys: enterprise_trusted_approval_signer_keys_from_env()?,
-                trusted_risk_comptroller_signer_keys:
-                    enterprise_trusted_risk_comptroller_signer_keys_from_env()?,
             },
         )
         .map_err(map_proof_error)?;
-        push_family_report(&mut family_reports, report)?;
-    }
-    if claim_requirements.requires(CLAIM_PREFIX_RUNTIME) {
-        let report = verify_runtime_security_family_report(
-            &passport,
-            bundle_dir,
-            &evidence_graph_bytes,
-            &verifier_policy_bytes,
-        )?;
         push_family_report(&mut family_reports, report)?;
     }
     let finding_claim_set_path =
@@ -1249,8 +1221,6 @@ fn push_local_proof_family_report(
                 bundle_dir,
                 evidence_graph_bytes,
                 &commerce_trusted_event_authority_receipt_kernel_keys_from_env()?,
-                &commerce_trusted_payment_signer_keys_from_env()?,
-                &commerce_trusted_provider_keys_from_env()?,
                 expected_commerce_trust_market_context,
             )?;
             let report = chio_commerce_order::verify_commerce_order(&bundle)
@@ -1284,7 +1254,7 @@ fn push_local_proof_family_report(
         LocalProofFamilyRoute::PublicSettlement => {
             let proof_bundle =
                 load_public_settlement_proof_bundle_from_graph(bundle_dir, evidence_graph_bytes)?;
-            let mut trust = public_settlement_verifier_trust_from_env(&proof_bundle)?;
+            let (mut trust, role_keys) = public_settlement_verifier_trust_from_env(&proof_bundle)?;
             trust.expected_trust_market_context =
                 expected_public_settlement_trust_market_context.cloned();
             if proof_bundle.transaction_passport_id != passport.id {
@@ -1293,9 +1263,12 @@ fn push_local_proof_family_report(
                     passport.id, proof_bundle.transaction_passport_id
                 )));
             }
-            let report =
-                chio_web3::settlement_proof::verify_public_settlement_proof(&proof_bundle, &trust)
-                    .map_err(map_public_settlement_proof_error)?;
+            let report = chio_web3::settlement_proof::verify_public_settlement_proof(
+                &proof_bundle,
+                &trust,
+                &role_keys,
+            )
+            .map_err(map_public_settlement_proof_error)?;
             push_checked_local_family_report(family_reports, claim_requirements, spec, report)
         }
     }
@@ -2011,8 +1984,6 @@ fn load_commerce_order_bundle_from_graph(
     bundle_dir: &Path,
     evidence_graph_bytes: &[u8],
     trusted_event_authority_receipt_kernel_keys: &[chio_core_types::PublicKey],
-    trusted_payment_signer_keys: &[chio_core_types::PublicKey],
-    trusted_provider_trust_signer_keys: &[chio_core_types::PublicKey],
     verified_trust_market_context: Option<&chio_commerce_order::CommerceVerifiedTrustMarketContext>,
 ) -> Result<chio_commerce_order::CommerceOrderVerificationBundle, CliError> {
     let graph = parse_graph_artifact_paths(evidence_graph_bytes)?;
@@ -2135,10 +2106,6 @@ fn load_commerce_order_bundle_from_graph(
         verified_trust_market_context: verified_trust_market_context.cloned(),
         trusted_event_authority_receipt_kernel_keys: trusted_event_authority_receipt_kernel_keys
             .to_vec(),
-        trusted_payment_signer_keys: trusted_payment_signer_keys.to_vec(),
-        trusted_provider_trust_signer_keys: trusted_provider_trust_signer_keys.to_vec(),
-        trusted_risk_comptroller_signer_keys:
-            enterprise_trusted_risk_comptroller_signer_keys_from_env()?,
     })
 }
 
@@ -2463,93 +2430,6 @@ fn load_public_settlement_proof_bundle_from_graph(
     )
 }
 
-fn load_runtime_artifacts_from_graph(
-    bundle_dir: &Path,
-    evidence_graph_bytes: &[u8],
-) -> Result<BTreeMap<String, Vec<u8>>, CliError> {
-    load_graph_artifacts_matching(bundle_dir, evidence_graph_bytes, |node| {
-        is_runtime_artifact_node(&node.role, node.schema.as_deref())
-    })
-}
-
-fn is_runtime_artifact_node(role: &str, schema: Option<&str>) -> bool {
-    if role == "receipt" {
-        return schema == Some("chio.runtime.terminal-receipt.v1");
-    }
-    if role == "trust-root" {
-        return schema == Some("chio.trust.root.v1");
-    }
-    if role == "request" {
-        return schema == Some("chio.request.digest.v1");
-    }
-    if role == "claim-set" {
-        return schema == Some("chio.transaction.claim-set.v1");
-    }
-    is_runtime_artifact_role(role)
-}
-
-fn verify_runtime_security_family_report(
-    passport: &chio_control_plane::transaction_passport::TransactionPassport,
-    bundle_dir: &Path,
-    evidence_graph_bytes: &[u8],
-    verifier_policy_bytes: &[u8],
-) -> Result<chio_control_plane::transaction_passport::RuntimeSecurityReport, CliError> {
-    let runtime_evidence_graph_bytes =
-        scoped_evidence_graph_bytes(evidence_graph_bytes, is_runtime_evidence_graph_node)?;
-    let artifacts = load_runtime_artifacts_from_graph(bundle_dir, &runtime_evidence_graph_bytes)?;
-    let runtime_trust = runtime_trust_from_env()?;
-    chio_control_plane::transaction_passport::verify_runtime_security_claims_with_trust(
-        &chio_control_plane::transaction_passport::RuntimeSecurityBundle {
-            passport: passport.clone(),
-            evidence_graph_bytes: runtime_evidence_graph_bytes,
-            root_evidence_graph_bytes: Some(evidence_graph_bytes.to_vec()),
-            verifier_policy_bytes: verifier_policy_bytes.to_vec(),
-            artifacts,
-        },
-        &runtime_trust,
-    )
-    .map_err(map_proof_error)
-}
-
-fn is_runtime_evidence_graph_node(node: &serde_json::Value) -> bool {
-    let Some(role) = node.get("role").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    if node
-        .get("path")
-        .and_then(serde_json::Value::as_str)
-        .is_none()
-    {
-        return false;
-    }
-    let schema = node.get("schema").and_then(serde_json::Value::as_str);
-    if role == "receipt" {
-        return schema == Some("chio.runtime.terminal-receipt.v1");
-    }
-    matches!(
-        role,
-        "advisory-observation" | "claim-set" | "request" | "trust-root" | "verifier-policy"
-    ) || is_runtime_artifact_role(role)
-}
-
-fn is_runtime_artifact_role(role: &str) -> bool {
-    matches!(
-        role,
-        "execution-lease"
-            | "policy-activation-receipt"
-            | "tool-server-ack"
-            | "trusted-time-proof"
-            | "revocation-freshness-proof"
-            | "sandbox-attestation"
-            | "swarm-task-graph"
-            | "swarm-budget-pool"
-            | "swarm-join-receipt"
-            | "swarm-route-plan-receipt"
-            | "runtime-attack-simulation-report"
-            | "runtime-chaos-run-report"
-    )
-}
-
 fn load_enterprise_artifacts_from_graph(
     bundle_dir: &Path,
     evidence_graph_bytes: &[u8],
@@ -2772,14 +2652,26 @@ fn is_trust_market_evidence_graph_role(role: &str) -> bool {
         || is_trust_market_artifact_role(role)
 }
 
-fn is_advisory_authority_edge_proof_error(
-    error: &chio_control_plane::transaction_passport::TransactionPassportError,
-) -> bool {
-    matches!(
-        error,
-        chio_control_plane::transaction_passport::TransactionPassportError::InvalidEvidenceGraphArtifact(message)
-            if message == "advisory evidence cannot satisfy authority edge"
+/// Set `passport`'s issuer to `did:chio:<KeyId>` of `keypair` and sign it.
+/// The signature member is a placeholder until the body is signed.
+fn sign_transaction_passport_value(
+    passport: &mut serde_json::Value,
+    keypair: &chio_core::Keypair,
+) -> Result<(), CliError> {
+    passport["issuer"] =
+        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().id().to_hex()));
+    let placeholder = chio_core::Signature::from_bytes(&[0; chio_core::crypto::SIGNATURE_LEN])
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    passport["signature"] = serde_json::Value::String(placeholder.to_text());
+    let typed_passport: chio_control_plane::transaction_passport::TransactionPassport =
+        crate::input::project(passport.clone())?;
+    let signature = chio_control_plane::transaction_passport::sign_transaction_passport(
+        &typed_passport,
+        keypair,
     )
+    .map_err(map_proof_error)?;
+    passport["signature"] = serde_json::Value::String(signature.to_text());
+    Ok(())
 }
 
 #[cfg(test)]

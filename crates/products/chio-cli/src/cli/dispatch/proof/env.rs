@@ -13,8 +13,6 @@ const AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS_ENV: &str =
     "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS";
 const AGENT_WEB_REPLAY_STORE_PATH_ENV: &str = "CHIO_AGENT_WEB_REPLAY_STORE_PATH";
 const AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV: &str = "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS";
-const AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS_ENV: &str =
-    "CHIO_AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS";
 const TRANSACTION_TRUSTED_ROOT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS";
 const TRANSACTION_TRUSTED_CHECKPOINT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_CHECKPOINT_KEYS";
 const FINDING_VERIFIER_AUTHORITY_KEY_ENV: &str = "CHIO_FINDING_VERIFIER_AUTHORITY_KEY";
@@ -56,17 +54,10 @@ const FINDING_STATUS_AUTHORIZATION_MAX_BYTES: usize = 64 * 1024;
 const FINDING_VERIFIER_AUTHORITY_STATUS_MAX_BYTES: usize = 64 * 1024;
 const FINDING_AUTHORITY_POLICY_MAX_BYTES: usize = 64 * 1024;
 const FINDING_VERIFIER_PROFILE_MAX_BYTES: usize = 256 * 1024;
-const RUNTIME_TRUSTED_ROOT_KEYS_ENV: &str = "CHIO_RUNTIME_TRUSTED_ROOT_KEYS";
-const ENTERPRISE_TRUSTED_APPROVAL_KEYS_ENV: &str = "CHIO_ENTERPRISE_TRUSTED_APPROVAL_KEYS";
-const ENTERPRISE_TRUSTED_RISK_COMPTROLLER_KEYS_ENV: &str =
-    "CHIO_ENTERPRISE_TRUSTED_RISK_COMPTROLLER_KEYS";
 const ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS_ENV: &str =
     "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS";
-const COMMERCE_TRUSTED_PROVIDER_KEYS_ENV: &str = "CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS";
 const COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS_ENV: &str =
     "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS";
-const COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS_ENV: &str = "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS";
-const TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV: &str = "CHIO_TRUST_MARKET_TRUSTED_AUTHORITY_KEYS";
 const SWARM_TRUSTED_WITNESS_KEYS_ENV: &str = "CHIO_SWARM_TRUSTED_WITNESS_KEYS";
 const PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS";
@@ -74,10 +65,9 @@ const PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS";
 const PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS";
-const PUBLIC_SETTLEMENT_TRUSTED_ORACLE_KEYS_ENV: &str =
-    "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ORACLE_KEYS";
-const PUBLIC_SETTLEMENT_TRUSTED_BUNDLE_SIGNER_KEYS_ENV: &str =
-    "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BUNDLE_SIGNER_KEYS";
+const PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS_ENV: &str =
+    "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS";
+const PUBLIC_SETTLEMENT_TRUSTED_OPERATORS_ENV: &str = "CHIO_PUBLIC_SETTLEMENT_TRUSTED_OPERATORS";
 const PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS_ENV: &str = "CHIO_PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS";
 const PUBLIC_SETTLEMENT_MAINNET_BLOCKED_ENV: &str = "CHIO_PUBLIC_SETTLEMENT_MAINNET_BLOCKED";
 const PUBLIC_SETTLEMENT_MINIMUM_CONFIRMATIONS_ENV: &str =
@@ -146,20 +136,6 @@ pub(super) fn agent_web_verifier_trust_from_env(
         Err(std::env::VarError::NotUnicode(_)) => {
             return Err(verifier_context_invalid(format!(
                 "{AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV} must be valid UTF-8"
-            )))
-        }
-    }
-    match std::env::var(AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS_ENV) {
-        Ok(keys) => {
-            trust = trust.with_trusted_envelope_sidecar_keys(parse_public_keys(
-                AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS_ENV,
-                &keys,
-            )?);
-        }
-        Err(std::env::VarError::NotPresent) => {}
-        Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(verifier_context_invalid(format!(
-                "{AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS_ENV} must be valid UTF-8"
             )))
         }
     }
@@ -675,40 +651,11 @@ fn parse_public_keys(
                     "{env_name} must not contain empty public keys"
                 )));
             }
-            chio_core_types::PublicKey::from_hex(key).map_err(|error| {
+            chio_core_types::PublicKey::from_text(key).map_err(|error| {
                 verifier_context_invalid(format!("{env_name} contains invalid public key: {error}"))
             })
         })
         .collect()
-}
-
-pub(super) fn trust_market_trusted_authority_keys_from_env(
-) -> Result<Vec<chio_core_types::PublicKey>, CliError> {
-    match std::env::var(TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV) {
-        Ok(keys) => parse_public_keys(TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV, &keys),
-        Err(std::env::VarError::NotPresent) => Err(verifier_feature_unsupported(format!(
-            "{TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV} must pin trusted market authority keys"
-        ))),
-        Err(std::env::VarError::NotUnicode(_)) => Err(verifier_context_invalid(format!(
-            "{TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV} must be valid UTF-8"
-        ))),
-    }
-}
-
-pub(super) fn enterprise_trusted_approval_signer_keys_from_env(
-) -> Result<Vec<chio_core_types::PublicKey>, CliError> {
-    required_public_keys_from_env(
-        ENTERPRISE_TRUSTED_APPROVAL_KEYS_ENV,
-        "enterprise approval signer",
-    )
-}
-
-pub(super) fn enterprise_trusted_risk_comptroller_signer_keys_from_env(
-) -> Result<Vec<chio_core_types::PublicKey>, CliError> {
-    required_public_keys_from_env(
-        ENTERPRISE_TRUSTED_RISK_COMPTROLLER_KEYS_ENV,
-        "enterprise risk comptroller signer",
-    )
 }
 
 pub(super) fn enterprise_trusted_receipt_kernel_keys_from_env(
@@ -1057,30 +1004,50 @@ fn required_json_rpc_string<'a>(
         .ok_or_else(|| CliError::cli_io_error(format!("{label}.{field} must be a string")))
 }
 
+/// Settlement verifier trust and the role resolver its key IDs resolve through.
 pub(super) fn public_settlement_verifier_trust_from_env(
     proof_bundle: &chio_web3::settlement_proof::PublicSettlementProofBundle,
-) -> Result<chio_web3::settlement_proof::PublicSettlementVerifierTrust, CliError> {
-    Ok(chio_web3::settlement_proof::PublicSettlementVerifierTrust {
-        trusted_bundle_signer_keys: required_public_keys_from_env(
-            PUBLIC_SETTLEMENT_TRUSTED_BUNDLE_SIGNER_KEYS_ENV,
-            "public settlement bundle signer",
-        )?,
-        trusted_capital_signer_keys: required_public_keys_from_env(
+) -> Result<
+    (
+        chio_web3::settlement_proof::PublicSettlementVerifierTrust,
+        chio_core_types::crypto::DisjointRoleKeys,
+    ),
+    CliError,
+> {
+    let keys = chio_proof_room::settlement_pins::PublicSettlementPins {
+        capital_signers: required_public_keys_from_env(
             PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS_ENV,
             "public settlement capital signer",
         )?,
-        trusted_anchor_kernel_keys: required_public_keys_from_env(
+        capital_authority: required_public_keys_from_env(
+            PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS_ENV,
+            "public settlement capital authority",
+        )?,
+        anchor_kernels: required_public_keys_from_env(
             PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS_ENV,
             "public settlement anchor kernel",
         )?,
-        trusted_beneficiary_identity_keys: required_public_keys_from_env(
+        beneficiaries: required_public_keys_from_env(
             PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS_ENV,
             "public settlement beneficiary identity",
         )?,
-        trusted_oracle_keys: required_public_keys_from_env(
-            PUBLIC_SETTLEMENT_TRUSTED_ORACLE_KEYS_ENV,
-            "public settlement oracle",
-        )?,
+        operators: chio_proof_room::settlement_pins::parse_operators(
+            PUBLIC_SETTLEMENT_TRUSTED_OPERATORS_ENV,
+            &required_string_from_env(
+                PUBLIC_SETTLEMENT_TRUSTED_OPERATORS_ENV,
+                "public settlement operators",
+            )?,
+        )
+        .map_err(verifier_context_invalid)?,
+    }
+    .resolve()
+    .map_err(verifier_context_invalid)?;
+    let trust = chio_web3::settlement_proof::PublicSettlementVerifierTrust {
+        trusted_capital_signer_keys: keys.capital_signers,
+        trusted_capital_authority: keys.capital_authority,
+        trusted_anchor_kernel_keys: keys.anchor_kernels,
+        trusted_beneficiary_identity_keys: keys.beneficiaries,
+        trusted_operators: keys.operators,
         allowed_chain_ids: required_string_list_from_env(
             PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS_ENV,
             "public settlement chain IDs",
@@ -1126,20 +1093,8 @@ pub(super) fn public_settlement_verifier_trust_from_env(
                 )?,
             },
         ),
-    })
-}
-
-pub(super) fn commerce_trusted_provider_keys_from_env(
-) -> Result<Vec<chio_core_types::PublicKey>, CliError> {
-    match std::env::var(COMMERCE_TRUSTED_PROVIDER_KEYS_ENV) {
-        Ok(keys) => parse_public_keys(COMMERCE_TRUSTED_PROVIDER_KEYS_ENV, &keys),
-        Err(std::env::VarError::NotPresent) => Err(verifier_feature_unsupported(format!(
-            "{COMMERCE_TRUSTED_PROVIDER_KEYS_ENV} must pin trusted commerce provider keys"
-        ))),
-        Err(std::env::VarError::NotUnicode(_)) => Err(verifier_context_invalid(format!(
-            "{COMMERCE_TRUSTED_PROVIDER_KEYS_ENV} must be valid UTF-8"
-        ))),
-    }
+    };
+    Ok((trust, keys.role_keys))
 }
 
 pub(super) fn commerce_trusted_event_authority_receipt_kernel_keys_from_env(
@@ -1147,14 +1102,6 @@ pub(super) fn commerce_trusted_event_authority_receipt_kernel_keys_from_env(
     required_public_keys_from_env(
         COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS_ENV,
         "commerce event authority receipt kernel",
-    )
-}
-
-pub(super) fn commerce_trusted_payment_signer_keys_from_env(
-) -> Result<Vec<chio_core_types::PublicKey>, CliError> {
-    required_public_keys_from_env(
-        COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS_ENV,
-        "commerce payment signer",
     )
 }
 
@@ -1182,29 +1129,18 @@ pub(super) fn transaction_trusted_checkpoint_keys_from_env(
     }
 }
 
-pub(super) fn runtime_trust_from_env(
-) -> Result<chio_control_plane::transaction_passport::RuntimeSecurityTrust, CliError> {
-    let trusted_passport_signer_keys = transaction_trusted_root_keys_from_env()?;
-    let trusted_root_signer_keys = match std::env::var(RUNTIME_TRUSTED_ROOT_KEYS_ENV) {
-        Ok(keys) => parse_public_keys(RUNTIME_TRUSTED_ROOT_KEYS_ENV, &keys),
-        Err(std::env::VarError::NotPresent) => Err(verifier_feature_unsupported(format!(
-            "{RUNTIME_TRUSTED_ROOT_KEYS_ENV} must pin trusted runtime root keys"
-        ))),
-        Err(std::env::VarError::NotUnicode(_)) => Err(verifier_context_invalid(format!(
-            "{RUNTIME_TRUSTED_ROOT_KEYS_ENV} must be valid UTF-8"
-        ))),
-    }?;
-    Ok(
-        chio_control_plane::transaction_passport::RuntimeSecurityTrust {
-            trusted_passport_signer_keys,
-            trusted_root_signer_keys,
-        },
-    )
-}
-
-fn swarm_trusted_witness_keys_from_env() -> Result<Vec<chio_core_types::PublicKey>, CliError> {
+/// Pinned `Swarm` role keys for swarm witness issuers.
+fn swarm_trusted_witness_keys_from_env(
+) -> Result<chio_core_types::crypto::DisjointRoleKeys, CliError> {
     match std::env::var(SWARM_TRUSTED_WITNESS_KEYS_ENV) {
-        Ok(keys) => parse_public_keys(SWARM_TRUSTED_WITNESS_KEYS_ENV, &keys),
+        Ok(keys) => chio_core_types::crypto::DisjointRoleKeys::from_pins(
+            parse_public_keys(SWARM_TRUSTED_WITNESS_KEYS_ENV, &keys)?
+                .into_iter()
+                .map(|key| (chio_core_types::crypto::AuthorityRole::Swarm, key)),
+        )
+        .map_err(|error| {
+            verifier_context_invalid(format!("{SWARM_TRUSTED_WITNESS_KEYS_ENV} refused: {error}"))
+        }),
         Err(std::env::VarError::NotPresent) => Err(verifier_feature_unsupported(format!(
             "{SWARM_TRUSTED_WITNESS_KEYS_ENV} must pin trusted swarm witness keys"
         ))),
@@ -1216,7 +1152,7 @@ fn swarm_trusted_witness_keys_from_env() -> Result<Vec<chio_core_types::PublicKe
 
 pub(super) fn swarm_trusted_witness_keys_for_bundle(
     _bundle: &chio_swarm_authority::SwarmAuthorityBundle,
-) -> Result<Vec<chio_core_types::PublicKey>, CliError> {
+) -> Result<chio_core_types::crypto::DisjointRoleKeys, CliError> {
     swarm_trusted_witness_keys_from_env()
 }
 

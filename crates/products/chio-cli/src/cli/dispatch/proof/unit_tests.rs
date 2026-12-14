@@ -735,11 +735,6 @@ fn trust_market_artifact_loader_includes_retained_receipts() {
 }
 
 #[test]
-fn runtime_artifact_loader_includes_policy_activation_receipt() {
-    assert!(is_runtime_artifact_role("policy-activation-receipt"));
-}
-
-#[test]
 fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
     let _env_lock = match AGENT_WEB_ENV_LOCK.lock() {
         Ok(guard) => guard,

@@ -3951,18 +3951,7 @@ fn write_transaction_passport_with_keypair(
     mut passport: serde_json::Value,
     keypair: &Keypair,
 ) -> Result<(), CliError> {
-    passport["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().to_hex()));
-    passport["signature"] = serde_json::Value::String(String::new());
-    let typed_passport: chio_control_plane::transaction_passport::TransactionPassport =
-        crate::input::project(passport.clone())?;
-    passport["signature"] = serde_json::Value::String(
-        chio_control_plane::transaction_passport::sign_transaction_passport(
-            &typed_passport,
-            keypair,
-        )
-        .map_err(map_proof_error)?,
-    );
+    sign_transaction_passport_value(&mut passport, keypair)?;
     write_json_line_file(path, &passport)
 }
 

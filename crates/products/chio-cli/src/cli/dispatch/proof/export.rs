@@ -472,7 +472,7 @@ fn update_export_trust_roots(
 ) -> Result<String, CliError> {
     let bytes = archive_entry_bytes_mut(entries, PROOF_ROOM_TRUST_ROOTS_PATH)?;
     let mut trust_roots: serde_json::Value = crate::input::json(bytes)?;
-    let public_key = keypair.public_key().to_hex();
+    let public_key = keypair.public_key().id().to_hex();
     let roots = trust_roots
         .get_mut("roots")
         .and_then(serde_json::Value::as_array_mut)
@@ -531,7 +531,7 @@ fn sign_export_json_artifact(
         .map_err(|error| {
             CliError::cli_other_error(format!("failed to sign proof archive artifact: {error}"))
         })?;
-    value["signature"] = serde_json::Value::String(signature.to_hex());
+    value["signature"] = serde_json::Value::String(signature.to_text());
     Ok(())
 }
 
@@ -593,18 +593,7 @@ fn update_export_transaction_passport(
     let mut passport: serde_json::Value = crate::input::json(bytes)?;
     passport["evidence_graph_sha256"] =
         serde_json::Value::String(evidence_graph_sha256.to_string());
-    passport["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().to_hex()));
-    passport["signature"] = serde_json::Value::String(String::new());
-    let typed_passport: chio_control_plane::transaction_passport::TransactionPassport =
-        crate::input::project(passport.clone())?;
-    passport["signature"] = serde_json::Value::String(
-        chio_control_plane::transaction_passport::sign_transaction_passport(
-            &typed_passport,
-            keypair,
-        )
-        .map_err(map_proof_error)?,
-    );
+    sign_transaction_passport_value(&mut passport, keypair)?;
     *bytes = pretty_json_line(&passport)?;
     Ok(chio_core::sha256_hex(bytes))
 }
@@ -723,11 +712,14 @@ fn redact_public_bundle_signature(
                 )
             })?;
         signatures.clear();
+        let sig = keypair
+            .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
+            .map_err(|error| {
+                CliError::cli_other_error(format!("failed to sign proof room bundle: {error}"))
+            })?;
         signatures.push(serde_json::json!({
-            "keyid": keypair.public_key().to_hex(),
-            "sig": keypair
-                .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
-                .to_hex()
+            "keyid": keypair.public_key().id().to_hex(),
+            "sig": sig.to_text()
         }));
     }
     pretty_json_line(&signature)
