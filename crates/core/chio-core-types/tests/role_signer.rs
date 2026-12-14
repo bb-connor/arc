@@ -2018,6 +2018,9 @@ fn dump_registered_ids_by_role() {
     for &(id, _) in IDS_WITHOUT_ROLE {
         record(id, None, "none");
     }
+    for &id in COLD_ROOT_SEAL_SCHEMAS {
+        record(id, None, "cold-root-seal");
+    }
 
     let mut out = String::new();
     for (id, home) in homes {
@@ -2042,6 +2045,7 @@ fn dump_registered_ids_by_role() {
     println!("unsigned: {}", UNSIGNED_BODY_SCHEMAS.len());
     println!("pending removal: {}", IDS_DELETED_PENDING_REMOVAL.len());
     println!("without a role: {}", IDS_WITHOUT_ROLE.len());
+    println!("cold-root seal: {}", COLD_ROOT_SEAL_SCHEMAS.len());
 }
 
 #[test]
