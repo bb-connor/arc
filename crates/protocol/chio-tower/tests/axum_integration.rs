@@ -13,7 +13,7 @@ use chio_core_types::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_http_core::{
     http_authority_tool_grant, http_status_scope, HttpReceipt, CHIO_HTTP_STATUS_SCOPE_FINAL,
 };
@@ -26,7 +26,6 @@ use tower_layer::Layer;
 
 /// Fresh Receipt and Dispatch signers; `capability` holds the Capability slot.
 fn signers(capability: &Keypair) -> chio_http_core::HttpAuthoritySigners {
-    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
     let signer =
         |role, keypair: &Keypair| RoleSigner::new(role, std::sync::Arc::new(keypair.clone()));
     chio_http_core::HttpAuthoritySigners {
@@ -41,8 +40,8 @@ fn valid_capability_token_json(id: &str, issuer: &Keypair) -> String {
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: issuer.public_key().id(),
             scope: ChioScope {
                 grants: vec![http_authority_tool_grant()],
                 ..ChioScope::default()
@@ -52,7 +51,10 @@ fn valid_capability_token_json(id: &str, issuer: &Keypair) -> String {
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &RoleSigner::new(
+            AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     )
     .unwrap_or_else(|e| panic!("token sign failed: {e}"));
     serde_json::to_string(&token).unwrap_or_else(|e| panic!("token serialize failed: {e}"))

@@ -587,8 +587,8 @@ mod tests {
         let token = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: id.to_string(),
-                issuer: issuer.public_key(),
-                subject: issuer.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: issuer.public_key().id(),
                 scope: ChioScope {
                     grants: vec![http_authority_tool_grant()],
                     ..ChioScope::default()
@@ -598,7 +598,10 @@ mod tests {
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            issuer,
+            &RoleSigner::new(
+                AuthorityRole::Capability,
+                std::sync::Arc::new(issuer.clone()),
+            ),
         )
         .unwrap_or_else(|e| panic!("token sign failed: {e}"));
         serde_json::to_string(&token).unwrap_or_else(|e| panic!("token serialize failed: {e}"))
