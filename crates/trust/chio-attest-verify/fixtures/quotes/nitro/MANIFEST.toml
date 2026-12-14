@@ -16,7 +16,7 @@ role = "positive"
 role_tag = "aws-nitro-bound-default"
 note = "Bound to KERNEL_SEED=[9;32], RECEIPT_ROOT=[8;32]; default cabundle."
 size_bytes = 1296
-sha256 = "654c779495d9deaa2bb9aab28fb6f9f4effba10ac981fb9c48981d10c2142fa4"
+sha256 = "cbee72ee9897d90db0acb17e6c655d9ae57b3026bbc0cf4df0122f02656266be"
 
 [[fixture]]
 path = "positive/nitro_kernel_seed_09_root_08_alt_module.bin"
@@ -24,7 +24,7 @@ role = "positive"
 role_tag = "aws-nitro-bound-alt-module-id"
 note = "Same binding; alternate module_id exercises text field path."
 size_bytes = 1295
-sha256 = "de6897c96693996874321ddf4e032b13429fb36e73629fda1c3a428fc12f780d"
+sha256 = "da7a4114c1d38cfa49c931a6b0708a78ce8d4ae0ec9c75b8cb7a3c364534b036"
 
 [[fixture]]
 path = "positive/nitro_kernel_seed_09_root_08_long_sig.bin"
@@ -32,7 +32,7 @@ role = "positive"
 role_tag = "aws-nitro-bound-long-sig"
 note = "Bound; alternate timestamp changes the signed COSE payload."
 size_bytes = 1296
-sha256 = "33e929ef40e090a09b2d7193acb756924cdec8097a3253854958985da6ab1b6f"
+sha256 = "3898fe69855e7d1d269aa1dcf9bb5e0804f455699c942386eacd3af7884a57aa"
 
 [[fixture]]
 path = "positive/nitro_kernel_seed_09_root_08_alt_sig_byte.bin"
@@ -40,7 +40,7 @@ role = "positive"
 role_tag = "aws-nitro-bound-alt-sig-byte"
 note = "Bound; alternate module id changes the signed COSE payload."
 size_bytes = 1296
-sha256 = "197a38c1dade2e2b88d804b24f9caf53767d19f7b61fac3487b4f7776cad4c89"
+sha256 = "416d6090bcebfbe18c55b1154f723e2a8441c6b0744ff53d09467c719572f117"
 
 [[fixture]]
 path = "negative/nitro_user_data_unbound.bin"
@@ -48,7 +48,7 @@ role = "negative"
 role_tag = "aws-nitro-user-data-mismatch"
 note = "user_data bound to a different kernel key plus receipt root."
 size_bytes = 1296
-sha256 = "c62e735238e58344c9786aff30f441ee4622ab8235c6ef6ff5c3490a8df7d405"
+sha256 = "cf236afdd2df825e89026d838d7b00c62aa1af635b75248faad17d42fd1e00f2"
 
 [[fixture]]
 path = "negative/nitro_mismatched_pcr0.bin"
@@ -56,7 +56,7 @@ role = "negative"
 role_tag = "aws-nitro-pcr0-mismatch"
 note = "Bound user_data; PCR0 is not the pinned launch image."
 size_bytes = 1296
-sha256 = "88778f39d06f55d00b599951ff7d8e0bdedd14b3457b706baca565b4740769eb"
+sha256 = "50b3762d15873704645a10e4f9f2c26710b1d90213a1e6cb71fb4d7c6a10d1a7"
 
 [[fixture]]
 path = "negative/nitro_certificate_mismatch.bin"
@@ -64,7 +64,7 @@ role = "negative"
 role_tag = "aws-nitro-document-leaf-mismatch"
 note = "Bound; document certificate field is not the trusted chain leaf."
 size_bytes = 1220
-sha256 = "682e5ff7dd76a22bc721fcf9df8b3d96ab856a11c5edec2c937d2c1f1320e0a0"
+sha256 = "4b16983eb6c26706bacdde53131f9b8abcb043ef0fce684ba07f0f35b1c9f3f4"
 
 [[fixture]]
 path = "negative/nitro_root_rotation_signed_under_old_root.bin"
@@ -72,5 +72,5 @@ role = "negative"
 role_tag = "aws-nitro-root-rotation-old-leaf"
 note = "Document presents a leaf that the new (rotated) chain does not vouch for."
 size_bytes = 1228
-sha256 = "d5bc87ed4583c40ad74abf80792d10176c25a543acc325a5f3a4f830c4dd0411"
+sha256 = "351ff9dceb72f1ca19c0b772681e473d42b7a3ad11d743f3ca948bee163c4d62"
 
