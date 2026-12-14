@@ -113,6 +113,9 @@ pub trait ActiveDefenseRuntimeReadiness: Send + Sync {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ActiveDefenseInstallError {
+    #[error(transparent)]
+    Startup(#[from] crate::KernelStartupError),
+
     #[error("active-defense runtime is not ready: {0}")]
     RuntimeNotReady(String),
 
@@ -169,6 +172,10 @@ impl ActiveDefenseRuntime {
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    pub(crate) fn authority_clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
     }
 
     /// Check every external authority and all persistent restrictive stores.
@@ -410,7 +417,8 @@ mod tests {
         let directory = chio_test_support::private_tempdir().expect("create tempdir");
         let kernel = crate::build_kernel_with_active_defense(
             loaded_policy(),
-            &Keypair::generate(),
+            crate::kernel_builder::tests::inputs(Keypair::generate())
+                .expect("distinct test authorities"),
             runtime(&directory, Arc::new(ReadyRuntime)),
         )
         .expect("build active-defense kernel");
@@ -451,7 +459,8 @@ mod tests {
         let directory = chio_test_support::private_tempdir().expect("create tempdir");
         let result = crate::build_kernel_with_active_defense(
             loaded_policy(),
-            &Keypair::generate(),
+            crate::kernel_builder::tests::inputs(Keypair::generate())
+                .expect("distinct test authorities"),
             runtime(&directory, Arc::new(UnreadyRuntime)),
         );
         let error = match result {

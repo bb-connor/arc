@@ -200,33 +200,29 @@ pub fn load_tenant_pubkey(path: &std::path::Path) -> Result<[u8; 32], ValidateEr
     )))
 }
 
-/// Parse a trusted kernel public-key file for receipt replay.
-///
-/// The file may contain raw 32-byte Ed25519 key material, bare Ed25519 hex,
-/// or an algorithm-aware `PublicKey::to_hex()` string such as `p256:<hex>`.
+/// Read one canonical `pk1.` public key from a trusted kernel key file.
+/// The file must contain exactly the key text, without whitespace or a newline.
 pub fn load_trusted_kernel_pubkey(
     path: &std::path::Path,
 ) -> Result<chio_core::PublicKey, ValidateError> {
-    let bytes = std::fs::read(path).map_err(|e| {
-        ValidateError::TenantSig(format!(
-            "failed to read trusted kernel pubkey file {}: {e}",
-            path.display()
-        ))
-    })?;
-    if bytes.len() == 32 {
-        return chio_core::PublicKey::from_hex(&hex::encode(bytes))
-            .map_err(|e| ValidateError::TenantSig(format!("invalid trusted kernel pubkey: {e}")));
-    }
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|e| ValidateError::TenantSig(format!("non-utf8 trusted kernel pubkey: {e}")))?
-        .trim();
-    chio_core::PublicKey::from_hex(text).map_err(|e| {
+    let text = crate::input::read_text_bounded(path, chio_core::crypto::PUBLIC_KEY_TEXT_LEN)
+        .map_err(|e| {
+            ValidateError::TenantSig(format!(
+                "failed to read trusted kernel pubkey file {}: {e}",
+                path.display()
+            ))
+        })?;
+    chio_core::PublicKey::from_text(&text).map_err(|e| {
         ValidateError::TenantSig(format!(
             "invalid trusted kernel pubkey {}: {e}",
             path.display()
         ))
     })
 }
+
+#[cfg(test)]
+#[path = "validate/kernel_key_tests.rs"]
+mod kernel_key_tests;
 
 /// Assert that `frame.invocation` deserializes into a
 /// `chio_tool_call_fabric::ToolInvocation` and that re-canonicalizing the

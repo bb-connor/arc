@@ -43,10 +43,11 @@ impl AuthorityKeyCache {
             // backends): trust only the current key.
             return self.current.as_ref() == Some(issuer);
         };
+        let issuer_text = issuer.to_text();
         state
             .trusted_keys
             .iter()
-            .position(|key| key.public_key_hex == issuer.to_hex())
+            .position(|key| key.public_key_hex == issuer_text)
             .is_some_and(|index| matches!(issuer_is_live(state, index, issued_at, now), Ok(true)))
     }
 }

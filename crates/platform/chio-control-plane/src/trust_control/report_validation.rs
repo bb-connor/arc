@@ -9,6 +9,8 @@ use super::cluster::{
     ClusterAuthorityServingEvidence,
 };
 use super::*;
+use chio_core::crypto::AuthorityRole;
+use chio_keyring::seed_file::SeedBinding;
 
 /// Inspect an admitted authority view on the blocking pool. A term/quorum or
 /// authority-head/live-key-set change before return refuses the result. The
@@ -295,7 +297,7 @@ pub(crate) fn enforce_authority_mutation_fence(
                 "authority replication from the elected leader is unresolved",
             )
         })?;
-        let key = PublicKey::from_hex(public).map_err(|error| {
+        let key = PublicKey::from_text(public).map_err(|error| {
             plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
         })?;
         authority_admission::signing_admission(state, &key)?;
@@ -625,7 +627,7 @@ pub(crate) fn load_authority_status_for_state(
     Ok(TrustAuthorityStatus {
         configured: true,
         backend: Some("enterprise_keyring".to_string()),
-        public_key: Some(status.public_key.to_hex()),
+        public_key: Some(status.public_key.to_text()),
         generation: Some(generation),
         rotated_at: status.activated_at,
         issuer_state: None,
@@ -633,8 +635,26 @@ pub(crate) fn load_authority_status_for_state(
         trusted_public_keys: status
             .witnessed_verification_keys
             .into_iter()
-            .map(|key| key.to_hex())
+            .map(|key| key.to_text())
             .collect(),
+    })
+}
+
+/// Publish verification material from existing Capability custody. Both
+/// fields describe the same key from a single load.
+pub(crate) fn seed_authority_status(path: &Path) -> Result<TrustAuthorityStatus, CliError> {
+    let public_key = crate::load_role_seed(path, SeedBinding::Role(AuthorityRole::Capability))?
+        .public_key()
+        .to_text();
+    Ok(TrustAuthorityStatus {
+        configured: true,
+        backend: Some("seed_file".to_string()),
+        public_key: Some(public_key.clone()),
+        generation: None,
+        rotated_at: None,
+        issuer_state: None,
+        applies_to_future_sessions_only: true,
+        trusted_public_keys: vec![public_key],
     })
 }
 
@@ -662,32 +682,8 @@ pub(crate) fn load_authority_status(
             trusted_public_keys: Vec::new(),
         });
     };
-    match authority_public_key_from_seed_file(path) {
-        Ok(Some(public_key)) => Ok(TrustAuthorityStatus {
-            configured: true,
-            backend: Some("seed_file".to_string()),
-            public_key: Some(public_key.to_hex()),
-            generation: None,
-            rotated_at: None,
-            issuer_state: None,
-            applies_to_future_sessions_only: true,
-            trusted_public_keys: vec![public_key.to_hex()],
-        }),
-        Ok(None) => Ok(TrustAuthorityStatus {
-            configured: true,
-            backend: Some("seed_file".to_string()),
-            public_key: None,
-            generation: None,
-            rotated_at: None,
-            issuer_state: None,
-            applies_to_future_sessions_only: true,
-            trusted_public_keys: Vec::new(),
-        }),
-        Err(error) => Err(plain_http_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.to_string(),
-        )),
-    }
+    seed_authority_status(path)
+        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))
 }
 
 pub(crate) fn rotate_authority(
@@ -702,28 +698,15 @@ pub(crate) fn rotate_authority(
         return Ok(authority_status_response("sqlite".to_string(), status));
     }
 
-    let Some(path) = config.authority_seed_path.as_deref() else {
-        return Err(plain_http_error(
-            StatusCode::CONFLICT,
-            "trust control service requires --authority-seed-file or --authority-db",
-        ));
+    Err(seed_rotation_refusal(config.authority_seed_path.as_deref()))
+}
+
+fn seed_rotation_refusal(seed_path: Option<&Path>) -> Response {
+    let message = match seed_path {
+        Some(_) => "seed-file authority rotates through the key log: chio key rotate",
+        None => "trust control service requires --authority-seed-file or --authority-db",
     };
-    match rotate_authority_keypair(path) {
-        Ok(public_key) => Ok(TrustAuthorityStatus {
-            configured: true,
-            backend: Some("seed_file".to_string()),
-            public_key: Some(public_key.to_hex()),
-            generation: None,
-            rotated_at: None,
-            issuer_state: None,
-            applies_to_future_sessions_only: true,
-            trusted_public_keys: vec![public_key.to_hex()],
-        }),
-        Err(error) => Err(plain_http_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.to_string(),
-        )),
-    }
+    plain_http_error(StatusCode::CONFLICT, message)
 }
 
 pub(crate) fn rotate_authority_for_state(
@@ -767,7 +750,7 @@ pub(crate) fn authority_status_response(
     TrustAuthorityStatus {
         configured: true,
         backend: Some(backend),
-        public_key: Some(status.public_key.to_hex()),
+        public_key: Some(status.public_key.to_text()),
         generation: Some(status.generation),
         rotated_at: Some(status.rotated_at),
         issuer_state: Some(status.issuer_state),
@@ -775,7 +758,11 @@ pub(crate) fn authority_status_response(
         trusted_public_keys: status
             .trusted_public_keys
             .into_iter()
-            .map(|public_key| public_key.to_hex())
+            .map(|public_key| public_key.to_text())
             .collect(),
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "report_validation/seed_status_tests.rs"]
+mod seed_status_tests;

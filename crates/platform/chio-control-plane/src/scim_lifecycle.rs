@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::enterprise_federation::{EnterpriseProviderKind, EnterpriseProviderRecord};
+use crate::passport_verifier::RegistryUpdateError;
+use crate::signed_input::{self, RegistryLock};
 use crate::CliError;
 
 const MAX_REGISTRY_BYTES: usize = 64 * 1024 * 1024;
@@ -177,12 +179,55 @@ impl ScimLifecycleRegistry {
         }
     }
 
+    /// Hold the stable sibling lock from the initial read through the replacement.
+    pub(crate) fn load_for_update(
+        path: &Path,
+    ) -> Result<(RegistryLock, Self), RegistryUpdateError> {
+        let lock = signed_input::lock_registry(path)?;
+        let registry = Self::load(lock.destination()).map_err(RegistryUpdateError::Load)?;
+        Ok((lock, registry))
+    }
+
+    /// Write a supplied snapshot. Service mutations use load_for_update and
+    /// save_locked so they never overwrite changes from a concurrent writer.
     pub fn save(&self, path: &Path) -> Result<(), CliError> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+        let lock = signed_input::lock_registry(path)?;
+        self.save_locked(&lock)
+    }
+
+    pub(crate) fn save_locked(&self, lock: &RegistryLock) -> Result<(), CliError> {
+        // Rename checks directory permissions. It must not silently replace a
+        // read-only registry, transfer its ownership or split a hard link.
+        #[cfg(unix)]
+        match fs::symlink_metadata(lock.destination()) {
+            Ok(metadata) => {
+                use std::os::unix::fs::MetadataExt;
+                if !metadata.is_file()
+                    || metadata.uid() != rustix::process::geteuid().as_raw()
+                    || metadata.nlink() != 1
+                    || metadata.mode() & 0o600 != 0o600
+                {
+                    return Err(CliError::Io(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "scim lifecycle registry must be a singly linked, readable and writable regular file owned by this user",
+                    )));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(CliError::Io(error)),
         }
-        fs::write(path, serde_json::to_vec_pretty(self)?)?;
-        Ok(())
+        signed_input::write_bounded_registry(lock, self, MAX_REGISTRY_BYTES)
+    }
+
+    /// A previous save may have renamed successfully and then failed to sync
+    /// the directory. Confirm the rename before acknowledging an inactive retry.
+    pub(crate) fn confirm_durability(lock: &RegistryLock) -> Result<(), CliError> {
+        let directory = lock.destination().parent().ok_or_else(|| {
+            CliError::cli_io_error("scim lifecycle registry has no parent directory")
+        })?;
+        fs::File::open(directory)
+            .and_then(|directory| directory.sync_all())
+            .map_err(CliError::PersistedWithoutDurability)
     }
 
     pub fn get(&self, user_id: &str) -> Option<&ScimLifecycleUserRecord> {
@@ -615,4 +660,80 @@ fn primary_email(user: &ScimUserResource) -> Option<String> {
 
 fn default_scim_active() -> bool {
     true
+}
+
+#[cfg(all(test, unix))]
+mod registry_write_tests {
+    use super::*;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn scim_writer_excludes_another_update_through_replacement() -> TestResult {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("registry.json");
+        let (lock, registry) = ScimLifecycleRegistry::load_for_update(&path)?;
+        assert!(matches!(
+            ScimLifecycleRegistry::load_for_update(&path),
+            Err(RegistryUpdateError::Busy)
+        ));
+        registry.save_locked(&lock)?;
+        assert!(matches!(
+            ScimLifecycleRegistry::load_for_update(&path),
+            Err(RegistryUpdateError::Busy)
+        ));
+        drop(lock);
+        let (_lock, reloaded) = ScimLifecycleRegistry::load_for_update(&path)?;
+        assert_eq!(reloaded, registry);
+        Ok(())
+    }
+
+    #[test]
+    fn scim_failed_save_preserves_the_original_for_retry() -> TestResult {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("registry.json");
+        let before = serde_json::to_vec_pretty(&ScimLifecycleRegistry::default())?;
+        fs::write(&path, &before)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400))?;
+        let (lock, registry) = ScimLifecycleRegistry::load_for_update(&path)?;
+        assert!(matches!(
+            registry.save_locked(&lock),
+            Err(CliError::Io(error)) if error.kind() == std::io::ErrorKind::PermissionDenied
+        ));
+        drop(lock);
+        assert_eq!(fs::read(&path)?, before);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let (lock, retry) = ScimLifecycleRegistry::load_for_update(&path)?;
+        assert_eq!(retry, registry);
+        retry.save_locked(&lock)?;
+        Ok(())
+    }
+
+    #[test]
+    fn scim_directory_sync_retry_preserves_the_installed_file() -> TestResult {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("registry.json");
+        let (lock, registry) = ScimLifecycleRegistry::load_for_update(&path)?;
+        let bytes = serde_json::to_vec(&registry)?;
+        let result =
+            signed_input::replace_file_with(lock.destination(), &bytes, "retry", &|stage| {
+                if stage == signed_input::ReplaceStage::DirectorySync {
+                    return Err(std::io::Error::other("injected directory sync failure"));
+                }
+                Ok(())
+            });
+        assert!(matches!(
+            result,
+            Err(CliError::PersistedWithoutDurability(_))
+        ));
+        drop(lock);
+        let inode = fs::metadata(&path)?.ino();
+        let (lock, retry) = ScimLifecycleRegistry::load_for_update(&path)?;
+        assert_eq!(retry, registry);
+        ScimLifecycleRegistry::confirm_durability(&lock)?;
+        assert_eq!(fs::metadata(&path)?.ino(), inode);
+        assert_eq!(fs::read(&path)?, bytes);
+        Ok(())
+    }
 }

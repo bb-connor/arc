@@ -61,7 +61,7 @@ pub(crate) fn admitted_signers_from_status(
     if !status.configured {
         return Err(AUTHORITY_NOT_CONFIGURED);
     }
-    let parse = |value: &str| PublicKey::from_hex(value).map_err(|_| AUTHORITY_KEY_MALFORMED);
+    let parse = |value: &str| PublicKey::from_text(value).map_err(|_| AUTHORITY_KEY_MALFORMED);
     let mut trusted = status
         .trusted_public_keys
         .iter()

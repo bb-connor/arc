@@ -63,7 +63,8 @@ pub fn build_pinned_remote_capability_authority_with_clock(
     if !pinned_trusted.contains(&pinned_current) {
         pinned_trusted.push(pinned_current.clone());
     }
-    pinned_trusted.sort_by_key(PublicKey::to_hex);
+    // Operator pins and the remote cache must use the same canonical text order.
+    pinned_trusted.sort_by_cached_key(PublicKey::to_text);
     pinned_trusted.dedup();
 
     let client = build_client(control_url, workload_token)?;
@@ -334,7 +335,7 @@ impl AuthorityKeyCache {
         let current = status
             .public_key
             .as_deref()
-            .map(PublicKey::from_hex)
+            .map(PublicKey::from_text)
             .transpose()?;
         if current.is_none() {
             return Err(CliError::cli_other_error(
@@ -344,7 +345,7 @@ impl AuthorityKeyCache {
         let trusted = status
             .trusted_public_keys
             .iter()
-            .map(|value| PublicKey::from_hex(value))
+            .map(|value| PublicKey::from_text(value))
             .collect::<Result<Vec<_>, _>>()?;
         let mut trusted = trusted;
         if !current.as_ref().is_some_and(|key| trusted.contains(key)) {
@@ -353,7 +354,7 @@ impl AuthorityKeyCache {
             ));
         }
         lifecycle::validate_status_lifecycle(status)?;
-        trusted.sort_by_key(PublicKey::to_hex);
+        trusted.sort_by_cached_key(PublicKey::to_text);
         trusted.dedup();
         Ok(Self {
             current,
@@ -1015,15 +1016,71 @@ mod tests {
         let cache = AuthorityKeyCache::from_status(&TrustAuthorityStatus {
             configured: true,
             backend: Some("sqlite".to_string()),
-            public_key: Some(current.to_hex()),
+            public_key: Some(current.to_text()),
             generation: Some(1),
             rotated_at: Some(10),
             issuer_state: None,
             applies_to_future_sessions_only: true,
-            trusted_public_keys: vec![current.to_hex(), current.to_hex()],
+            trusted_public_keys: vec![current.to_text(), current.to_text()],
         })?;
 
         assert_eq!(cache.trusted, vec![current]);
+        Ok(())
+    }
+
+    #[test]
+    fn status_readers_require_canonical_public_keys() -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::issuance::{admitted_signers_from_status, AUTHORITY_KEY_MALFORMED};
+
+        let current = Keypair::generate().public_key();
+        let text = current.to_text();
+        let mut status = TrustAuthorityStatus {
+            configured: true,
+            backend: Some("sqlite".to_string()),
+            public_key: Some(text.clone()),
+            generation: Some(1),
+            rotated_at: Some(10),
+            issuer_state: None,
+            applies_to_future_sessions_only: true,
+            trusted_public_keys: vec![text.clone()],
+        };
+        assert!(admitted_signers_from_status(&status)?.admits_signer(&current));
+        let cache = AuthorityKeyCache::from_status(&status)?;
+        validate_authority_pins(&cache, &current, std::slice::from_ref(&current))?;
+
+        for invalid in [
+            current.id().to_hex(),
+            hex::encode(current.as_bytes()),
+            format!(" {text}"),
+            format!("{text}\n"),
+            format!("{text}="),
+        ] {
+            status.public_key = Some(invalid.clone());
+            assert_eq!(
+                admitted_signers_from_status(&status).map(|_| ()),
+                Err(AUTHORITY_KEY_MALFORMED)
+            );
+            assert!(AuthorityKeyCache::from_status(&status).is_err());
+
+            status.public_key = Some(text.clone());
+            status.trusted_public_keys = vec![text.clone(), invalid];
+            assert_eq!(
+                admitted_signers_from_status(&status).map(|_| ()),
+                Err(AUTHORITY_KEY_MALFORMED)
+            );
+            assert!(AuthorityKeyCache::from_status(&status).is_err());
+            status.trusted_public_keys.truncate(1);
+        }
+
+        // The wire list can arrive in either order. Compare its normalized
+        // cache with independently ordered pins, including an older issuer.
+        let historical = Keypair::generate().public_key();
+        let mut pins = [current.clone(), historical];
+        if pins[0].to_text() > pins[1].to_text() {
+            pins.swap(0, 1);
+        }
+        status.trusted_public_keys = pins.iter().rev().map(PublicKey::to_text).collect();
+        validate_authority_pins(&AuthorityKeyCache::from_status(&status)?, &current, &pins)?;
         Ok(())
     }
 
@@ -1033,7 +1090,7 @@ mod tests {
         let historical = Keypair::generate().public_key();
         let substituted = Keypair::generate().public_key();
         let mut trusted = vec![current.clone(), historical.clone()];
-        trusted.sort_by_key(PublicKey::to_hex);
+        trusted.sort_by_cached_key(PublicKey::to_text);
         let cache = AuthorityKeyCache {
             current: Some(current.clone()),
             trusted: trusted.clone(),

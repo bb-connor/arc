@@ -193,9 +193,9 @@ pub(crate) async fn handle_scim_create_user(
         Ok(provider) => provider,
         Err(error) => return scim_error_response(StatusCode::BAD_REQUEST, &error.to_string()),
     };
-    let (path, mut registry) = match load_scim_lifecycle_registry_for_admin(&state.config) {
+    let (lock, mut registry) = match load_scim_lifecycle_registry_for_admin(&state.config) {
         Ok(values) => values,
-        Err(error) => return scim_error_response(StatusCode::CONFLICT, &error.to_string()),
+        Err(response) => return response,
     };
     let now = clock_now;
     let mut record = match build_scim_user_record(&provider, payload, now, None) {
@@ -209,9 +209,10 @@ pub(crate) async fn handle_scim_create_user(
     if let Err(error) = registry.insert(record.clone()) {
         return scim_error_response(StatusCode::CONFLICT, &error.to_string());
     }
-    if let Err(error) = registry.save(&path) {
+    if let Err(error) = registry.save_locked(&lock) {
         return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
+    drop(lock);
     scim_json_response(StatusCode::CREATED, &record.scim_user)
 }
 
@@ -233,9 +234,9 @@ pub(crate) async fn handle_scim_delete_user(
         Ok(None) => {}
         Err(response) => return response,
     }
-    let (path, mut registry) = match load_scim_lifecycle_registry_for_admin(&state.config) {
+    let (lock, mut registry) = match load_scim_lifecycle_registry_for_admin(&state.config) {
         Ok(values) => values,
-        Err(error) => return scim_error_response(StatusCode::CONFLICT, &error.to_string()),
+        Err(response) => return response,
     };
     let Some(record) = registry.get(&user_id).cloned() else {
         return scim_error_response(
@@ -253,6 +254,9 @@ pub(crate) async fn handle_scim_delete_user(
         return error.into_response();
     }
     if !record.active() {
+        if let Err(error) = ScimLifecycleRegistry::confirm_durability(&lock) {
+            return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
         return scim_json_response(StatusCode::OK, &record.scim_user);
     }
     let now = clock_now;
@@ -290,9 +294,10 @@ pub(crate) async fn handle_scim_delete_user(
             return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     };
-    if let Err(error) = registry.save(&path) {
+    if let Err(error) = registry.save_locked(&lock) {
         return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
+    drop(lock);
     // Tenant and identity attribution stay in the durable lifecycle record.
     info!(
         event = "scim_deprovision",

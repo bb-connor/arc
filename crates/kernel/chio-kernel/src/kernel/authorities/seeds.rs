@@ -16,9 +16,12 @@ use super::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesError, KernelA
 pub struct SeedSourceError;
 
 /// Read provisioned authority seeds without creating or replacing them.
-pub trait AuthoritySeedSource {
+///
+/// Raw sources retain the original zeroizing output. A custody provider
+/// can return a bound role signer instead, without exporting seed bytes.
+pub trait AuthoritySeedSource<Material = Zeroizing<[u8; 32]>> {
     /// Return `Ok(None)` for an absent seed and `Err` for a failed read.
-    fn seed(&self, role: AuthorityRole) -> Result<Option<Zeroizing<[u8; 32]>>, SeedSourceError>;
+    fn seed(&self, role: AuthorityRole) -> Result<Option<Material>, SeedSourceError>;
 }
 
 /// Root material for the single-node profile only.
@@ -60,12 +63,37 @@ impl KernelAuthorities {
         source: &dyn AuthoritySeedSource,
         profile: AuthorityProfile,
     ) -> Result<Self, KernelAuthoritiesError> {
+        Self::load_slots(profile, |role| {
+            source.seed(role).map(|item| {
+                item.map(|seed| RoleSigner::new(role, Arc::new(Keypair::from_seed(&seed))))
+            })
+        })
+    }
+
+    /// Read role-bound signers without asking the provider for raw keys.
+    /// The provider cannot choose a different role for a requested slot.
+    pub fn from_role_seeds(
+        source: &dyn AuthoritySeedSource<RoleSigner>,
+        profile: AuthorityProfile,
+    ) -> Result<Self, KernelAuthoritiesError> {
+        Self::load_slots(profile, |role| source.seed(role))
+    }
+
+    fn load_slots(
+        profile: AuthorityProfile,
+        read: impl Fn(AuthorityRole) -> Result<Option<RoleSigner>, SeedSourceError>,
+    ) -> Result<Self, KernelAuthoritiesError> {
         let load = |role| -> Result<RoleSigner, KernelAuthoritiesError> {
-            let seed = source
-                .seed(role)
+            let signer = read(role)
                 .map_err(|_| KernelAuthoritiesError::SeedSource { role })?
                 .ok_or(KernelAuthoritiesError::MissingSeed { role })?;
-            Ok(RoleSigner::new(role, Arc::new(Keypair::from_seed(&seed))))
+            if signer.role() != role {
+                return Err(KernelAuthoritiesError::SlotRoleMismatch {
+                    slot: role,
+                    role: signer.role(),
+                });
+            }
+            Ok(signer)
         };
         let optional = |role| profile.requires(role).then(|| load(role)).transpose();
         let spec = KernelAuthoritiesSpec {
@@ -88,3 +116,6 @@ impl KernelAuthorities {
         Self::from_seeds(&source, AuthorityProfile::Local)
     }
 }
+
+#[cfg(test)]
+mod tests;

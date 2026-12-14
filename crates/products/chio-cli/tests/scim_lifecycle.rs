@@ -330,9 +330,9 @@ fn trust_service_scim_post_users_creates_chio_identity_with_attributes_and_entit
 }
 
 #[test]
-fn trust_service_scim_delete_users_deactivates_identity_revokes_capabilities_and_emits_receipt() {
+fn trust_service_scim_delete_revokes_capabilities_without_a_tool_receipt() {
     if skip_when_loopback_bind_denied(
-        "trust_service_scim_delete_users_deactivates_identity_revokes_capabilities_and_emits_receipt",
+        "trust_service_scim_delete_revokes_capabilities_without_a_tool_receipt",
     ) {
         return;
     }
@@ -423,7 +423,22 @@ fn trust_service_scim_delete_users_deactivates_identity_revokes_capabilities_and
     let record = registry.get(user_id).expect("stored deactivated user");
     assert!(!record.active());
     assert_eq!(record.revoked_capability_ids, vec![capability_id.clone()]);
-    assert!(record.deprovision_receipt_id.is_some());
+    assert!(record.deprovision_receipt_id.is_none());
+    assert!(record.deprovisioned_at.is_some());
+    assert_eq!(record.user_id, user_id);
+    assert_eq!(record.scim_user.id.as_deref(), Some(user_id));
+    assert_eq!(record.provider_id, "scim-corp");
+    assert_eq!(
+        record.enterprise_identity.tenant_id.as_deref(),
+        Some("tenant-123")
+    );
+    assert_eq!(record.enterprise_identity.principal, "alice@example.com");
+    assert_eq!(
+        record.enterprise_identity.subject_key,
+        create_body[CHIO_SCIM_USER_EXTENSION_SCHEMA]["subjectKey"]
+            .as_str()
+            .expect("original SCIM subject")
+    );
 
     let revocations: Value = client
         .get(format!(
@@ -444,16 +459,14 @@ fn trust_service_scim_delete_users_deactivates_identity_revokes_capabilities_and
         .header(AUTHORIZATION, bearer(service_token))
         .send()
         .expect("query receipts")
+        .error_for_status()
+        .expect("successful receipt query")
         .json()
         .expect("decode receipts");
-    assert_eq!(receipts["count"], 1, "{receipts}");
-    assert_eq!(
-        receipts["receipts"][0]["metadata"]["scimLifecycle"]["userId"],
-        user_id
-    );
-    assert_eq!(
-        receipts["receipts"][0]["metadata"]["scimLifecycle"]["revokedCapabilityIds"][0],
-        capability_id
-    );
-    assert_eq!(receipts["receipts"][0]["tenant_id"], "tenant-123");
+    assert_eq!(receipts["configured"], true, "{receipts}");
+    assert_eq!(receipts["kind"], "tool");
+    assert_eq!(receipts["filters"]["toolServer"], "chio.scim");
+    assert_eq!(receipts["filters"]["toolName"], "delete_user");
+    assert_eq!(receipts["count"], 0, "{receipts}");
+    assert_eq!(receipts["receipts"], json!([]), "{receipts}");
 }

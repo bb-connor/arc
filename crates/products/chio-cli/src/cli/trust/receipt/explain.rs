@@ -1,5 +1,13 @@
 use super::*;
 use crate::runtime_cli::receipt_trust::ReportReceiptTrust;
+use chio_core::crypto::{
+    ensure_schema_role, AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver,
+};
+use chio_core::receipt::body::CHIO_RECEIPT_SCHEMA;
+
+#[cfg(test)]
+#[path = "explain/receipt_scope_tests.rs"]
+mod receipt_scope_tests;
 
 pub(crate) struct ReceiptExplainArgs<'a> {
     pub(crate) receipt_id: &'a str,
@@ -17,6 +25,7 @@ pub(crate) struct ReceiptExplainArgs<'a> {
 }
 
 /// What an explanation establishes about the receipt signer.
+// Without an independent key only the receipt ID and action hash can be checked.
 const SCOPE_INTEGRITY_ONLY: &str = "integrity_only";
 const SCOPE_UNTRUSTED_KERNEL_KEY: &str = "untrusted_kernel_key";
 const SCOPE_TRUSTED_KERNEL_AUTHORITY: &str = "trusted_kernel_authority";
@@ -761,6 +770,22 @@ pub(crate) fn json_path_str<'a>(value: &'a serde_json::Value, path: &[&str]) -> 
     current.as_str()
 }
 
+fn verify_receipt_signer(
+    resolver: &dyn RoleKeyResolver,
+    signer: &KeyId,
+    verify: impl FnOnce(&PublicKey) -> Result<bool, chio_core::Error>,
+) -> Result<bool, chio_core::Error> {
+    let role = AuthorityRole::Receipt;
+    ensure_schema_role(CHIO_RECEIPT_SCHEMA, role)?;
+    let pinned = resolver
+        .resolve(role, signer)
+        .ok_or(chio_core::Error::UnresolvedSigner { role })?;
+    if pinned.id() != *signer {
+        return Err(chio_core::Error::SignerKeyMismatch);
+    }
+    verify(&pinned)
+}
+
 pub(crate) fn explain_receipt_value(
     requested_id: &str,
     value: serde_json::Value,
@@ -769,8 +794,22 @@ pub(crate) fn explain_receipt_value(
     trusted_kernel_keys: &[chio_core::PublicKey],
 ) -> Result<serde_json::Value, CliError> {
     let receipt: chio_core::receipt::body::ChioReceipt = crate::input::project(value)?;
-    let signature_ok = receipt.verify_integrity_embedded_key()?;
-    let receipt_id_ok = chio_core::receipt::body::chio_receipt_id(&receipt.body())? == receipt.id;
+    let enrolled = DisjointRoleKeys::from_pins(
+        trusted_kernel_keys
+            .iter()
+            .cloned()
+            .map(|key| (AuthorityRole::Receipt, key)),
+    )
+    .map_err(|_| CliError::policy_error("invalid or duplicate Receipt key enrollment"))?;
+    let signature_ok = match verify_receipt_signer(&enrolled, &receipt.signer, |pin| {
+        receipt.verify_signature(pin)
+    }) {
+        Ok(valid) => valid,
+        Err(chio_core::Error::UnresolvedSigner { .. }) => false,
+        Err(error) => return Err(error.into()),
+    };
+    let receipt_id_ok = chio_core::receipt::body::chio_receipt_id(&receipt.body())? == receipt.id
+        && receipt.id == requested_id;
     let parameter_hash_ok = receipt.action.verify_hash()?;
     let decision = explain_decision_label(receipt.decision.as_ref());
     let semantics = receipt.semantic_fields();
@@ -778,7 +817,7 @@ pub(crate) fn explain_receipt_value(
     let verified = signature_ok && receipt_id_ok && parameter_hash_ok;
     let scope = if trusted_kernel_keys.is_empty() {
         SCOPE_INTEGRITY_ONLY
-    } else if trusted_kernel_keys.contains(&receipt.kernel_key) {
+    } else if verified {
         SCOPE_TRUSTED_KERNEL_AUTHORITY
     } else {
         SCOPE_UNTRUSTED_KERNEL_KEY
@@ -821,7 +860,7 @@ pub(crate) fn explain_receipt_value(
         "receipt_id": receipt.id,
         "identity": receipt.id,
         "requested_id": requested_id,
-        "signer_key": receipt.kernel_key.to_hex(),
+        "signer_key": receipt.signer.to_hex(),
         "scope": scope,
         "signature_ok": signature_ok,
         "receipt_id_ok": receipt_id_ok,
@@ -856,9 +895,10 @@ pub(crate) fn explain_authority_line(report: &serde_json::Value) -> String {
             format!("authority: trusted kernel key {signer}; authorized: {authorized}")
         }
         Some(SCOPE_UNTRUSTED_KERNEL_KEY) => {
-            format!("authority: kernel key {signer} is not a trusted kernel key; authorized: false")
+            format!("Receipt signer unverified ({signer}). Authorized: false")
         }
-        _ => "authority: integrity-only, no --trusted-kernel-pubkey given; signer authority not evaluated".to_string(),
+        _ => "Receipt signature unverified. No --trusted-kernel-pubkey supplied. Authorized: false"
+            .to_string(),
     }
 }
 

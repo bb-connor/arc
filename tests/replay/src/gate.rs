@@ -635,7 +635,7 @@ fn synthesize_candidate(manifest: &FixtureManifest) -> Result<CandidateArtifacts
     }
 
     let nonce_hex = hex::encode(driver.next_nonce());
-    let issuer_hex = hex::encode(driver.verifying_key().to_bytes());
+    let issuer_hex = driver.issuer_key_id().to_hex();
     let receipt = json!({
         "scenario": manifest.scenario_name,
         "verdict": expected_verdict,

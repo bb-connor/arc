@@ -13,8 +13,7 @@
 //! # Determinism guarantees this test exercises
 //!
 //! - `LC_ALL=C` directory-listing order via [`fs_iter::walk_files_sorted`].
-//! - Fixed clock + counter-only nonce + Ed25519 deterministic-by-spec
-//!   signing via [`ScenarioDriver`].
+//! - Fixed clock, counter-only nonce and stable issuer ID via [`ScenarioDriver`].
 //! - Canonical-JSON object-key sort and LF-only NDJSON terminator
 //!   guaranteed by the writer in [`golden_writer::GoldenSet`].
 
@@ -137,7 +136,7 @@ fn all_50_goldens_match_byte_for_byte() {
 /// - `receipt = { scenario, verdict, nonce }` where `nonce` is the
 ///   first call to `ScenarioDriver::next_nonce()` rendered as lowercase hex.
 /// - `checkpoint = { scenario, clock, issuer }` where `issuer` is the
-///   verifying-key bytes of the test seed rendered as lowercase hex.
+///   issuer key ID derived from the public replay fixture as lowercase hex.
 /// - `root = SHA-256(canonical(receipt) || canonical(checkpoint))` via
 ///   [`golden_format::canonical_json_bytes`].
 /// - All manifest fields used by the synthesis (`name`, `expected_verdict`,
@@ -169,7 +168,7 @@ fn write_synthetic_goldens(manifest: &Value, manifest_path: &Path, scenario_dir:
 
     let nonce = driver.next_nonce();
     let nonce_hex = hex::encode(nonce);
-    let issuer_hex = hex::encode(driver.verifying_key().to_bytes());
+    let issuer_hex = driver.issuer_key_id().to_hex();
 
     let receipt = json!({
         "scenario": scenario_name,

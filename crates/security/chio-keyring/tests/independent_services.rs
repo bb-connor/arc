@@ -179,8 +179,16 @@ impl Fixture {
     fn witness_config(&self, index: usize, provision: bool) -> PathBuf {
         let seed_path = self.path(format!("witness-{index}.seed"));
         if !seed_path.exists() {
-            write_private_file(&seed_path, [10_u8 + u8::try_from(index).test_unwrap(); 32])
-                .test_unwrap();
+            let byte = 10_u8 + u8::try_from(index).test_unwrap();
+            let digits = format!("{byte:02x}").repeat(chio_core_types::crypto::SEED_LEN);
+            write_private_file(
+                &seed_path,
+                format!(
+                    "chio-seed.v1 {} {digits}\n",
+                    AuthorityRole::KeyLogWitness.as_str()
+                ),
+            )
+            .test_unwrap();
             std::fs::set_permissions(&seed_path, Permissions::from_mode(0o600)).test_unwrap();
         }
         let config_path = self.path(format!("witness-{index}.json"));
@@ -227,8 +235,16 @@ impl Fixture {
     fn audit_seed_path(&self, index: usize) -> PathBuf {
         let seed_path = self.path(format!("audit-{index}.seed"));
         if !seed_path.exists() {
-            write_private_file(&seed_path, [30_u8 + u8::try_from(index).test_unwrap(); 32])
-                .test_unwrap();
+            let byte = 30_u8 + u8::try_from(index).test_unwrap();
+            let digits = format!("{byte:02x}").repeat(chio_core_types::crypto::SEED_LEN);
+            write_private_file(
+                &seed_path,
+                format!(
+                    "chio-seed.v1 {} {digits}\n",
+                    AuthorityRole::KeyLogAuditor.as_str()
+                ),
+            )
+            .test_unwrap();
             std::fs::set_permissions(&seed_path, Permissions::from_mode(0o600)).test_unwrap();
         }
         seed_path

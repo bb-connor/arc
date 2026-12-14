@@ -146,7 +146,7 @@ pub(crate) fn resolve_public_authority_signing_key_for_status(
     status: &TrustAuthorityStatus,
 ) -> Result<Keypair, CliError> {
     let key = resolve_public_authority_signing_key(config, clock)?;
-    let public = key.public_key().to_hex();
+    let public = key.public_key().to_text();
     if status.public_key.as_deref() != Some(public.as_str())
         || !status.trusted_public_keys.contains(&public)
     {

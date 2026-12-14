@@ -4,10 +4,15 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use chio_core::crypto::{Keypair, PublicKey};
-use chio_kernel::admission_operation::{DurableAdmissionMode, StoreMutationFence};
+use chio_kernel::admission_operation::{
+    DurableAdmissionMode, OriginalAdmissionAuthorities, StoreMutationFence,
+};
 use chio_kernel::stop::StopControl;
 use chio_kernel::tool_outcome::QualifiedToolOutcomeStore;
-use chio_kernel::{BudgetStore, ChioKernel, QualifiedAdmissionProjectionStore, RevocationStore};
+use chio_kernel::{
+    BudgetStore, ChioKernel, OriginalToolRecoveries, QualifiedAdmissionProjectionStore,
+    RevocationStore,
+};
 use chio_store_sqlite::{
     RelocationImport, RelocationImportPhase, RelocationSeal, SqliteAuthorityStore,
     SqliteBudgetStore, SqliteRevocationStore,
@@ -104,7 +109,14 @@ impl DurableAdmissionRuntime {
 
     /// Retire the authority at `path` and seal it for import at another
     /// location. Requires a stopped store; see `SqliteAuthorityStore::export_for_relocation`.
-    pub fn export_relocation(path: &Path) -> Result<RelocationSeal, CliError> {
+    pub fn export_relocation<T>(
+        path: &Path,
+        kernel: &ChioKernel,
+        custody: DurableAdmissionCustody<T>,
+    ) -> Result<RelocationSeal, CliError>
+    where
+        T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
+    {
         if path
             .to_str()
             .is_some_and(chio_store_sqlite::is_in_memory_sqlite_path)
@@ -114,60 +126,94 @@ impl DurableAdmissionRuntime {
             ));
         }
         SqliteAuthorityStore::ensure_serving_supported()?;
+        let enrolled = EnrolledAdmission::load_for_relocation(path, kernel, custody)?;
         let lock_root = durable_admission_lock_root(path)?;
-        Ok(SqliteAuthorityStore::export_for_relocation(
-            path, &lock_root,
-        )?)
+        let seal = SqliteAuthorityStore::export_for_relocation_with_clock(
+            path,
+            &lock_root,
+            kernel.authority_clock(),
+            enrolled.authorities.as_ref(),
+        )?;
+        enrolled.require_relocation_result(kernel)?;
+        Ok(seal)
     }
 
     /// Import a manifest-verified export, or finish a committed import at the
     /// same location. Application files must be checked on every retry; the
     /// callback checks the original exported authority files before mutation.
-    pub fn import_relocation_checked(
+    pub fn import_relocation_checked<T>(
         path: &Path,
         expected: &RelocationSeal,
         verify_exported: impl FnOnce() -> Result<(), CliError>,
-    ) -> Result<RelocationImport, CliError> {
-        Self::import_relocation_checked_with_phase(path, expected, |phase| {
-            if phase == RelocationImportPhase::Exported {
-                verify_exported()?;
-            }
-            Ok(())
-        })
+        kernel: &ChioKernel,
+        custody: DurableAdmissionCustody<T>,
+    ) -> Result<RelocationImport, CliError>
+    where
+        T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
+    {
+        Self::import_relocation_checked_with_phase(
+            path,
+            expected,
+            |phase| {
+                if phase == RelocationImportPhase::Exported {
+                    verify_exported()?;
+                }
+                Ok(())
+            },
+            kernel,
+            custody,
+        )
     }
 
     /// Check relocated files against the owning store's verified import phase.
     /// A committed retry may retain its authority commit in WAL; only the store
     /// qualifies that state, before the callback or any recovery mutation.
-    pub fn import_relocation_checked_with_phase(
+    pub fn import_relocation_checked_with_phase<T>(
         path: &Path,
         expected: &RelocationSeal,
         verify_files: impl FnOnce(RelocationImportPhase) -> Result<(), CliError>,
-    ) -> Result<RelocationImport, CliError> {
+        kernel: &ChioKernel,
+        custody: DurableAdmissionCustody<T>,
+    ) -> Result<RelocationImport, CliError>
+    where
+        T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
+    {
         SqliteAuthorityStore::ensure_serving_supported()?;
+        let enrolled = EnrolledAdmission::load_for_relocation(path, kernel, custody)?;
         let lock_root = durable_admission_lock_root(path)?;
         create_private_directory(&lock_root)?;
-        if !durable_admission_kernel_seed_path(path)?.is_file() {
-            return Err(CliError::cli_other_error(
-                "the durable admission kernel seed did not move with its database".to_string(),
-            ));
-        }
-        Ok(SqliteAuthorityStore::import_relocated_checked_with_phase(
+        enrolled.require_kernel(kernel)?;
+        let imported = SqliteAuthorityStore::import_relocated_checked_with_phase_and_clock(
             path,
             &lock_root,
             expected,
             |phase| {
-                verify_files(phase).map_err(|failure| {
-                    chio_store_sqlite::SqliteServingOwnerError::Invalid(failure.to_string())
-                })
+                enrolled
+                    .require_kernel(kernel)
+                    .and_then(|()| verify_files(phase))
+                    .and_then(|()| enrolled.require_kernel(kernel))
+                    .map_err(|failure| {
+                        chio_store_sqlite::SqliteServingOwnerError::Invalid(failure.to_string())
+                    })
             },
-        )?)
+            kernel.authority_clock(),
+            enrolled.authorities.as_ref(),
+        )?;
+        enrolled.require_relocation_result(kernel)?;
+        Ok(imported)
     }
 
     /// Re-anchor an exported copy at `path` after validating local seed custody.
     /// This unchecked API does not authenticate an external relocation seal;
     /// callers requiring that guarantee must use `import_relocation_checked`.
-    pub fn import_relocation(path: &Path) -> Result<RelocationImport, CliError> {
+    pub fn import_relocation<T>(
+        path: &Path,
+        kernel: &ChioKernel,
+        custody: DurableAdmissionCustody<T>,
+    ) -> Result<RelocationImport, CliError>
+    where
+        T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
+    {
         if path
             .to_str()
             .is_some_and(chio_store_sqlite::is_in_memory_sqlite_path)
@@ -177,16 +223,23 @@ impl DurableAdmissionRuntime {
             ));
         }
         SqliteAuthorityStore::ensure_serving_supported()?;
+        let enrolled = EnrolledAdmission::load_for_relocation(path, kernel, custody)?;
         let metadata = fs::symlink_metadata(path)?;
         if !metadata.is_file() {
             return Err(CliError::cli_other_error(
                 "relocated authority must be a regular file",
             ));
         }
-        crate::load_existing_authority_keypair(&durable_admission_kernel_seed_path(path)?)?;
         let lock_root = durable_admission_lock_root(path)?;
         create_private_directory(&lock_root)?;
-        let imported = SqliteAuthorityStore::import_relocated(path, &lock_root)?;
+        enrolled.require_kernel(kernel)?;
+        let imported = SqliteAuthorityStore::import_relocated_with_clock(
+            path,
+            &lock_root,
+            kernel.authority_clock(),
+            enrolled.authorities.as_ref(),
+        )?;
+        enrolled.require_relocation_result(kernel)?;
         Ok(imported)
     }
 

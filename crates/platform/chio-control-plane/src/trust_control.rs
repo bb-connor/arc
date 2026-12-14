@@ -255,7 +255,6 @@ use url::form_urlencoded::Serializer as UrlFormSerializer;
 use url::{Host, Url};
 
 use crate::{
-    authority_public_key_from_seed_file,
     certify::{
         CertificationConsumptionRequest, CertificationConsumptionResponse,
         CertificationDiscoveryResponse, CertificationDisputeRequest,
@@ -287,7 +286,7 @@ use crate::{
         PassportStatusRevocationRequest, PassportVerifierChallengeStore,
         PublishPassportStatusRequest, VerifierPolicyRegistry,
     },
-    reputation, rotate_authority_keypair,
+    reputation,
     scim_lifecycle::{
         build_scim_error, build_scim_user_record, ensure_scim_provider, required_chio_extension,
         ScimLifecycleRegistry, ScimUserResource,

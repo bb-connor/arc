@@ -1,6 +1,60 @@
 //! A remote store cannot supply its own original caller authority.
 use super::*;
+use chio_core_types::crypto::{AuthorityRole, KeyId, PUBLIC_KEY_TEXT_LEN};
+use chio_keyring::seed_file::SeedBinding;
 use chio_store_sqlite::tool_outcome_store::SqliteToolOutcomeStore;
+
+#[cfg(test)]
+#[path = "identity_tests.rs"]
+mod identity_tests;
+
+fn invalid_identity() -> CliError {
+    CliError::cli_other_error("durable admission requires the enrolled Receipt identity")
+}
+
+fn verify_file_receipt_identity(
+    receipt: &PublicKey,
+    installed: &PublicKey,
+    installed_id: Option<KeyId>,
+    binding: &[u8],
+) -> Result<(), CliError> {
+    if installed_id != Some(receipt.id())
+        || installed.id() != receipt.id()
+        || installed.as_bytes() != receipt.as_bytes()
+        || binding != receipt.to_text().as_bytes()
+    {
+        return Err(invalid_identity());
+    }
+    Ok(())
+}
+
+/// The two files corroborate a separately authenticated slot. Neither file
+/// selects a signer, provisions the installation or authorizes a replacement.
+pub(super) fn require_file_receipt_identity(
+    path: &Path,
+    slots: &chio_kernel::KernelAuthorities,
+) -> Result<(), CliError> {
+    let receipt = crate::signing_custody::load_role_seed(
+        &durable_admission_kernel_seed_path(path)?,
+        SeedBinding::Role(AuthorityRole::Receipt),
+    )?
+    .public_key();
+    let binding = crate::read_private_signing_custody(
+        &durable_admission_kernel_identity_path(path)?,
+        PUBLIC_KEY_TEXT_LEN,
+    )?;
+    let installed = slots
+        .receipt()
+        .map_err(|_| invalid_identity())?
+        .public_key()
+        .map_err(|_| invalid_identity())?;
+    verify_file_receipt_identity(
+        &receipt,
+        &installed,
+        slots.key_id(AuthorityRole::Receipt),
+        binding.as_slice(),
+    )
+}
 
 // A historical reader must never bootstrap an identity from a remote row
 // or provision one on a missing path. Both files must already be bound.

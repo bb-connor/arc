@@ -204,9 +204,9 @@ pub(super) fn signing_admission(
         None
     };
     let status = load_authority_status_for_state(state)?;
-    let expected_hex = expected.to_hex();
-    if status.public_key.as_deref() != Some(expected_hex.as_str())
-        || !status.trusted_public_keys.contains(&expected_hex)
+    let expected_text = expected.to_text();
+    if status.public_key.as_deref() != Some(expected_text.as_str())
+        || !status.trusted_public_keys.contains(&expected_text)
     {
         return Err(unavailable());
     }

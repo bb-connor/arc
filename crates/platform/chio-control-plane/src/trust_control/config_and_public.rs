@@ -565,10 +565,16 @@ pub(crate) fn load_federation_policy_registry_for_admin(
 
 pub(crate) fn load_scim_lifecycle_registry_for_admin(
     config: &TrustServiceConfig,
-) -> Result<(PathBuf, ScimLifecycleRegistry), CliError> {
-    let path = configured_scim_lifecycle_registry_path(config)?.to_path_buf();
-    let registry = ScimLifecycleRegistry::load(&path)?;
-    Ok((path, registry))
+) -> Result<(crate::signed_input::RegistryLock, ScimLifecycleRegistry), Response> {
+    let path = configured_scim_lifecycle_registry_path(config)
+        .map_err(|error| scim_error_response(StatusCode::CONFLICT, &error.to_string()))?;
+    ScimLifecycleRegistry::load_for_update(path).map_err(|error| {
+        let status = match error {
+            crate::passport_verifier::RegistryUpdateError::Busy => StatusCode::SERVICE_UNAVAILABLE,
+            _ => StatusCode::CONFLICT,
+        };
+        scim_error_response(status, &error.to_string())
+    })
 }
 
 pub(crate) fn load_verifier_policy_registry_for_admin(
@@ -887,21 +893,7 @@ pub(crate) fn authority_status_for_config(
                 .to_string(),
         ));
     };
-    match authority_public_key_from_seed_file(path)? {
-        Some(public_key) => Ok(TrustAuthorityStatus {
-            configured: true,
-            backend: Some("seed_file".to_string()),
-            public_key: Some(public_key.to_hex()),
-            generation: None,
-            rotated_at: None,
-            issuer_state: None,
-            applies_to_future_sessions_only: true,
-            trusted_public_keys: vec![public_key.to_hex()],
-        }),
-        None => Err(CliError::cli_other_error(
-            "OID4VP verifier trust material requires a configured authority public key".to_string(),
-        )),
-    }
+    super::report_validation::seed_authority_status(path)
 }
 
 pub(crate) fn trusted_public_keys_from_status(
@@ -915,13 +907,13 @@ pub(crate) fn trusted_public_keys_from_status(
     let mut trusted = status
         .trusted_public_keys
         .iter()
-        .map(|value| PublicKey::from_hex(value))
+        .map(|value| PublicKey::from_text(value))
         .collect::<Result<Vec<_>, _>>()?;
     // A lifecycle projection's live list is authoritative. Its head may be a
     // future successor that has not acquired verification authority yet.
     if status.issuer_state.is_none() {
         if let Some(current) = status.public_key.as_deref() {
-            let current = PublicKey::from_hex(current)?;
+            let current = PublicKey::from_text(current)?;
             if !trusted.iter().any(|public_key| public_key == &current) {
                 trusted.push(current);
             }
@@ -1502,14 +1494,14 @@ pub(crate) fn bind_scim_capability_to_identity(
     let Some(path) = config.scim_lifecycle_file.as_deref() else {
         return Ok(());
     };
-    let mut registry = ScimLifecycleRegistry::load(path)?;
+    let (lock, mut registry) = ScimLifecycleRegistry::load_for_update(path)?;
     let bound = registry.bind_capability(provider_id, subject_key, capability_id, now)?;
     if !bound {
         return Err(CliError::cli_other_error(format!(
             "scim lifecycle registry has no Chio identity for provider `{provider_id}` and subject `{subject_key}`"
         )));
     }
-    registry.save(path)
+    registry.save_locked(&lock)
 }
 
 #[cfg(test)]

@@ -11,9 +11,9 @@ use chio_kernel::{KernelAuthorities, OriginalToolRecoveries};
 
 /// Operator-owned, read-only binding between a durable identity and installed
 /// authority slots. The implementation verifies the enrolled identity, signed
-/// head, atomic generation and active role IDs before returning the already
-/// installed allocation. It must not generate keys, repair state or reuse a
-/// generation after replacement. A generation alone conveys no authority.
+/// head, positive durable generation and active role IDs atomically. It
+/// returns the installed allocation and must never generate keys, repair
+/// state or reuse a generation after replacement.
 pub trait DurableAuthorityBindings: Send + Sync {
     /// # Errors
     /// Refuse missing, stale, ambiguous, swapped or unverified installations.
@@ -29,16 +29,36 @@ pub trait DurableAuthorityBindings: Send + Sync {
 pub struct DurableAdmissionCustody<T> {
     bindings: Arc<dyn DurableAuthorityBindings>,
     originals: Arc<T>,
+    identity: ReceiptIdentity,
+}
+
+enum ReceiptIdentity {
+    External,
+    FileBacked,
 }
 
 impl<T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static>
     DurableAdmissionCustody<T>
 {
+    /// The external provider verifies an independently enrolled non-file identity.
     #[must_use]
     pub fn new(bindings: Arc<dyn DurableAuthorityBindings>, originals: Arc<T>) -> Self {
         Self {
             bindings,
             originals,
+            identity: ReceiptIdentity::External,
+        }
+    }
+
+    /// In addition to the verified installation, require the operator's existing
+    /// Receipt seed and exact public binding. A missing file cannot establish
+    /// that the installation is fresh, even if the database does not exist.
+    #[must_use]
+    pub fn file_backed(bindings: Arc<dyn DurableAuthorityBindings>, originals: Arc<T>) -> Self {
+        Self {
+            bindings,
+            originals,
+            identity: ReceiptIdentity::FileBacked,
         }
     }
 }
@@ -48,6 +68,7 @@ pub(crate) struct EnrolledAdmission {
     location: PathBuf,
     bindings: Arc<dyn DurableAuthorityBindings>,
     installation: Installation,
+    identity: ReceiptIdentity,
     pub(crate) authorities: Arc<dyn OriginalAdmissionAuthorities>,
     pub(super) recoveries: Arc<dyn OriginalToolRecoveries>,
 }
@@ -62,11 +83,38 @@ fn unavailable(_: AdmissionOperationStoreError) -> CliError {
 }
 
 impl EnrolledAdmission {
+    /// Export retires the store, so it must meet the same file custody
+    /// requirements as the import that will re-anchor it.
+    pub(super) fn load_for_relocation<T>(
+        path: &Path,
+        kernel: &ChioKernel,
+        custody: DurableAdmissionCustody<T>,
+    ) -> Result<Arc<Self>, CliError>
+    where
+        T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
+    {
+        if !matches!(custody.identity, ReceiptIdentity::FileBacked) {
+            return Err(CliError::cli_other_error(
+                "durable admission relocation requires file-backed Receipt custody",
+            ));
+        }
+        Self::load(path, kernel, custody)
+    }
+
+    pub(super) fn require_relocation_result(&self, kernel: &ChioKernel) -> Result<(), CliError> {
+        self.require_kernel(kernel).map_err(|source| {
+            CliError::with_public_source(
+                &chio_errors::_generated::error_codes::CLI_OTHER,
+                "relocation may have committed before authority revalidation failed. Preserve the files for recovery",
+                source,
+            )
+        })
+    }
+
     fn load<T>(
         location: &Path,
         kernel: &ChioKernel,
-        bindings: Arc<dyn DurableAuthorityBindings>,
-        originals: Arc<T>,
+        custody: DurableAdmissionCustody<T>,
     ) -> Result<Arc<Self>, CliError>
     where
         T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
@@ -79,13 +127,22 @@ impl EnrolledAdmission {
                 "an in-memory path cannot identify durable custody",
             ));
         }
+        let DurableAdmissionCustody {
+            bindings,
+            originals,
+            identity,
+        } = custody;
         let (generation, slots) = bindings
             .load_bound_authorities(location)
             .map_err(unavailable)?;
+        if generation == 0 {
+            return Err(unavailable(AdmissionOperationStoreError::Fenced));
+        }
         let enrolled = Arc::new(Self {
             location: location.to_owned(),
             bindings,
             installation: Installation { generation, slots },
+            identity,
             authorities: originals.clone(),
             recoveries: originals,
         });
@@ -101,6 +158,10 @@ impl EnrolledAdmission {
 
     pub(super) fn require_kernel(&self, kernel: &ChioKernel) -> Result<(), CliError> {
         let active = self.current().map_err(unavailable)?;
+        if let ReceiptIdentity::FileBacked = self.identity {
+            originals::require_file_receipt_identity(&self.location, &active)?;
+        }
+        kernel.authority_clock_reading()?;
         if !kernel.has_installed_authorities(&active) {
             return Err(CliError::cli_other_error(
                 "kernel does not own the enrolled durable authority slots",
@@ -131,18 +192,19 @@ impl DurableAdmissionRuntime {
     /// Refuse unbound identities, failed custody checks or store errors.
     pub fn open_enrolled<T>(
         path: &Path,
-        clock: Arc<dyn chio_security_types::clock::Clock>,
         kernel: &ChioKernel,
         custody: DurableAdmissionCustody<T>,
     ) -> Result<DurableAdmissionRuntime<()>, CliError>
     where
         T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
     {
-        clock.read().map_err(std::io::Error::other)?;
-        let enrolled = EnrolledAdmission::load(path, kernel, custody.bindings, custody.originals)?;
+        let clock = kernel.authority_clock();
+        clock.read()?;
+        let enrolled = EnrolledAdmission::load(path, kernel, custody)?;
         SqliteAuthorityStore::ensure_serving_supported()?;
         let lock_root = durable_admission_lock_root(path)?;
         create_private_directory(&lock_root)?;
+        enrolled.require_kernel(kernel)?;
         SqliteAuthorityStore::provision_with_original_authorities(
             path,
             &lock_root,
@@ -182,8 +244,8 @@ impl DurableAdmissionRuntime {
     where
         T: OriginalAdmissionAuthorities + OriginalToolRecoveries + 'static,
     {
-        let enrolled =
-            EnrolledAdmission::load(identity_path, kernel, custody.bindings, custody.originals)?;
+        kernel.authority_clock_reading()?;
+        let enrolled = EnrolledAdmission::load(identity_path, kernel, custody)?;
         let runtime = DurableAdmissionRuntime::from_remote(
             control_url,
             control_internal_url,

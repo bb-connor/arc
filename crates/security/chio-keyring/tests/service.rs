@@ -141,9 +141,7 @@ fn witness_seed_loader_rejects_links_and_permissive_modes() {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     let directory = private_tempdir().test_unwrap();
-    let seed_path = trusted_temp_path(&directory, "witness.seed");
-    write_private_file(&seed_path, [9_u8; 32]).test_unwrap();
-    std::fs::set_permissions(&seed_path, std::fs::Permissions::from_mode(0o600)).test_unwrap();
+    let seed_path = seed_file(&directory, "witness.seed", AuthorityRole::KeyLogWitness, 9);
     let loaded = load_witness_seed_signer(&seed_path).test_unwrap();
     assert_eq!(loaded.public_key().test_unwrap(), backend(9).public_key());
 
@@ -160,13 +158,20 @@ fn witness_seed_loader_rejects_links_and_permissive_modes() {
     assert_refused_with(load_witness_seed_signer(&seed_path), "one hard link");
 }
 
-/// Writes an owner-only 32-byte seed of `seed` bytes and returns its path.
+/// Writes an owner-only, role-bound seed for the deterministic test key.
 #[cfg(unix)]
-fn seed_file(directory: &tempfile::TempDir, seed: u8) -> std::path::PathBuf {
+fn seed_file(
+    directory: &tempfile::TempDir,
+    name: &str,
+    role: AuthorityRole,
+    seed: u8,
+) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
 
-    let seed_path = trusted_temp_path(directory, "service.seed");
-    write_private_file(&seed_path, [seed; 32]).test_unwrap();
+    let seed_path = trusted_temp_path(directory, name);
+    let digits = format!("{seed:02x}").repeat(chio_core_types::crypto::SEED_LEN);
+    let line = format!("chio-seed.v1 {} {digits}\n", role.as_str());
+    write_private_file(&seed_path, line).test_unwrap();
     std::fs::set_permissions(&seed_path, std::fs::Permissions::from_mode(0o600)).test_unwrap();
     seed_path
 }
@@ -175,7 +180,8 @@ fn seed_file(directory: &tempfile::TempDir, seed: u8) -> std::path::PathBuf {
 #[test]
 fn witness_seed_signer_refuses_the_audit_readiness_schema() {
     let directory = private_tempdir().test_unwrap();
-    let witness = load_witness_seed_signer(seed_file(&directory, 9)).test_unwrap();
+    let seed_path = seed_file(&directory, "service.seed", AuthorityRole::KeyLogWitness, 9);
+    let witness = load_witness_seed_signer(&seed_path).test_unwrap();
     assert_eq!(witness.role(), AuthorityRole::KeyLogWitness);
     assert_eq!(witness.public_key().test_unwrap(), backend(9).public_key());
     let body = serde_json::json!({ "probe": "witness" });
@@ -192,10 +198,10 @@ fn auditor_seed_signer_refuses_the_witness_readiness_schema() {
     use std::os::unix::fs::symlink;
 
     let directory = private_tempdir().test_unwrap();
-    let seed_path = seed_file(&directory, 9);
+    let seed_path = seed_file(&directory, "service.seed", AuthorityRole::KeyLogAuditor, 7);
     let auditor = load_auditor_seed_signer(&seed_path).test_unwrap();
     assert_eq!(auditor.role(), AuthorityRole::KeyLogAuditor);
-    assert_eq!(auditor.public_key().test_unwrap(), backend(9).public_key());
+    assert_eq!(auditor.public_key().test_unwrap(), backend(7).public_key());
     let body = serde_json::json!({ "probe": "auditor" });
     assert!(sign_wrapped(&auditor, KEY_LOG_AUDIT_READINESS_SCHEMA, &body).is_ok());
     assert!(matches!(
