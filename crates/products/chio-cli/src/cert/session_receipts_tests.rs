@@ -42,13 +42,15 @@ fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
     let roles = Arc::new(DisjointRoleKeys::from_pins([
         (AuthorityRole::Receipt, key.public_key()),
         (AuthorityRole::Checkpoint, checkpoint_key.public_key()),
+        (AuthorityRole::Capability, capability_issuer().public_key()),
     ])?);
     let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new([key.public_key()], &roles)?;
     let store = chio_store_sqlite::SqliteReceiptStore::open(
         &path,
         chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
     )?
-    .with_checkpoint_signer_keys(roles);
+    .with_checkpoint_signer_keys(roles.clone())
+    .with_export_signer_keys(roles);
     Ok(Fixture {
         _directory: directory,
         path,
@@ -105,6 +107,36 @@ fn checkpoint(f: &Fixture, max_batch: u64) -> Result<(), Box<dyn std::error::Err
     let signer = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(f.checkpoint_key.clone()));
     f.store
         .create_next_receipt_checkpoint(max_batch, CheckpointSigner::new(&signer)?)?;
+    Ok(())
+}
+
+/// The Capability issuer the fixture store and `session_keys` pin.
+fn capability_issuer() -> chio_core::Keypair {
+    chio_core::Keypair::from_seed(&[44; 32])
+}
+
+/// Record lineage for the fixture receipts' capability, so a session read
+/// resolves their unattributed subject through the pinned issuer.
+fn record_lineage(f: &Fixture) -> Result<(), Box<dyn std::error::Error>> {
+    use chio_core::capability::{
+        scope::ChioScope,
+        token::{CapabilityToken, CapabilityTokenBody},
+    };
+    let issuer = capability_issuer();
+    let token = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: "enforced-capability".into(),
+            issuer: issuer.public_key().id(),
+            subject: chio_core::Keypair::from_seed(&[45; 32]).public_key().id(),
+            scope: ChioScope::default(),
+            issued_at: 1,
+            expires_at: u64::MAX,
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        },
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
+    )?;
+    f.store.record_capability_snapshot(&token, None)?;
     Ok(())
 }
 
@@ -208,6 +240,30 @@ fn certificate_collection_cannot_hide_membership_behind_duplicate_or_conflicting
         [r#"{"metadata":{"acp":{"sessionId":"other","sessionId":"target_%"}}}"#],
     )?;
     assert!(load_session_receipts(&f.path, "target_%", &trust(&f)?, None).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_lineage_read_without_a_capability_key_fails_naming_the_flag() -> TestResult {
+    let f = fixture()?;
+    record_lineage(&f)?;
+    append(&f, 1)?;
+    assert!(load_session_receipts(&f.path, "target_%", &trust(&f)?, None).is_ok());
+    let without_capability = CertificateTrust::new(
+        &[f.key.public_key()],
+        &CertificateSessionKeys {
+            checkpoint: session_keys().checkpoint,
+            capability: Vec::new(),
+        },
+    )?;
+    let Err(error) = load_session_receipts(&f.path, "target_%", &without_capability, None) else {
+        return Err("a lineage read without a capability key was accepted".into());
+    };
+    let message = error.report().message;
+    assert!(
+        message.contains("--trusted-capability-key"),
+        "unexpected error: {message}"
+    );
     Ok(())
 }
 

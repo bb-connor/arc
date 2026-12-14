@@ -59,6 +59,7 @@ pub(crate) struct CertificateSessionKeys {
 pub(crate) struct CertificateTrust {
     receipt: Vec<PublicKey>,
     has_checkpoint_keys: bool,
+    has_capability_keys: bool,
     roles: DisjointRoleKeys,
 }
 
@@ -94,6 +95,7 @@ impl CertificateTrust {
         Ok(Self {
             receipt: receipt.to_vec(),
             has_checkpoint_keys: !session.checkpoint.is_empty(),
+            has_capability_keys: !session.capability.is_empty(),
             roles,
         })
     }
@@ -106,6 +108,12 @@ impl CertificateTrust {
     /// The pinned roles, resolved by role for Checkpoint and Capability.
     pub(super) fn roles(&self) -> &DisjointRoleKeys {
         &self.roles
+    }
+
+    /// Whether any Capability issuer key is pinned. Without one, a session
+    /// read that consults capability lineage fails closed.
+    pub(super) fn has_capability_keys(&self) -> bool {
+        self.has_capability_keys
     }
 
     /// The Receipt selection for one store read. Refuses unless

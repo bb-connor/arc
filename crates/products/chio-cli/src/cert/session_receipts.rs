@@ -27,9 +27,14 @@ pub(super) fn load_session_receipts(
         trust.roles(),
     )
     .map_err(|source| {
+        let message = if trust.has_capability_keys() {
+            "authenticated certificate session collection failed"
+        } else {
+            "authenticated certificate session collection failed; no --trusted-capability-key was supplied, and a receipt that relies on capability lineage needs one"
+        };
         CliError::with_public_source(
             &chio_errors::_generated::error_codes::ATTEST_RECEIPT_VERIFICATION_FAILED,
-            "authenticated certificate session collection failed",
+            message,
             source,
         )
     })
