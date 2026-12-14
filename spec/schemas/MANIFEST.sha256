@@ -1,4 +1,4 @@
-dd930197eaf654f6fe7f586111769dc861b66be62627a791f35136cf55c02501  spec/schemas/MANIFEST.sha256
+98b331915508b4ce03c1e0952993a03b931eb7d7fe5bfe6c7defea981bc6a269  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -174,7 +174,7 @@ f4d85ccd7147adbff4d13f7be7a9318e9fbd2520c0e86dcd0424500dffb60bde  spec/schemas/c
 ecc83762362fae36c3c222edfce22b0bac2584b73a7345f69ee76ebc000ec021  spec/schemas/chio-http/v1/finding-hosted-mutation-response.schema.json
 0e5cab9cb7ee3c086931f9c83011922ad2af1387fb8a85767fd07f62e1f4a18c  spec/schemas/chio-http/v1/finding-hosted-request-context.schema.json
 d25b57b54b32eb2bc27ed9498e3972ca7ad42db6195760b5845f722b499928b3  spec/schemas/chio-http/v1/finding-hosted-tenant-binding.schema.json
-16158eec071e166f0d85f0156749251f3e6335c22009ef651b62cf9069146d07  spec/schemas/chio-http/v1/http-receipt.schema.json
+21ff3c14fd7f92875aa390d264b6ac9391b6c8028aef0e30229975bc226ea46e  spec/schemas/chio-http/v1/http-receipt.schema.json
 8fa4d1c198c749647486b54a7cd7a660626d8024c6358979dbe27b95e401845b  spec/schemas/chio-http/v1/session-init.schema.json
 0b53889bbdefa9e48bb0bedaa5cb8ad9b9e97a352a1e41536ea51891b4aaedb8  spec/schemas/chio-http/v1/session-resume.schema.json
 3997109ca90f36ea2c48eda17507d82ba09be65f510c4c4405aab5d4609c2309  spec/schemas/chio-http/v1/stream-frame.schema.json
@@ -496,7 +496,7 @@ c2294ed17e1346c080939aae047b0d57f0d1ca5b59412832fe4d76c082f3fdfb  spec/schemas/c
 c9f0cbe7eb59041f05396d952b00ba422113902a37a5088f7eb63a77b9a609ea  spec/schemas/chio-wire/v1/error/internal_error.schema.json
 e142b9bf8a04a984b287e4ff9dab0570125eecd09f00727a2864a9618cf8ffea  spec/schemas/chio-wire/v1/error/policy_denied.schema.json
 d9f8a43f8a1dfc375364b92a5f983e7d7debe72a903db89f6155df318c866ae1  spec/schemas/chio-wire/v1/error/tool_server_error.schema.json
-f13d2fa4d89ca1f96f31b0daab628e1e39ecf59f940b627162c70c270a46fbd1  spec/schemas/chio-wire/v1/export/bundle-verify-report.schema.json
+b24076e1b1afeba1e90362758c9e9b1cf2ccd2bdde879854b051c162687fc4b5  spec/schemas/chio-wire/v1/export/bundle-verify-report.schema.json
 19c4a994ed24096c4f58814b890643f5276af48e8b6db4223c701d02be3af02b  spec/schemas/chio-wire/v1/federation/bilateral-signature-slice-envelope.schema.json
 afde6b639badaa8df8e57e31d17c41afdf2210d68f4fdba22f3c9721ff626388  spec/schemas/chio-wire/v1/federation/bilateral-signature-slice.schema.json
 b742eabcd3ae986b0065e30291fb30653c8e392a9980056d5bace32c7d47b7b8  spec/schemas/chio-wire/v1/federation/capability-lease-body.schema.json
@@ -691,7 +691,7 @@ e16d43cbb9fbf8bc0f8ee66d7f71a7804efc7f5769f033b1bf827606eb7975e3  spec/schemas/c
 0388a8e4caad62acc08953f95d2e267d9c8c5ab079e492136f16cc30114de80c  spec/schemas/chio-wire/v1/receipt/lineage_statement.schema.json
 29deb6195b8b82d8e17086e00ce06bd1f55e4b23201b5334a58bb55be2798632  spec/schemas/chio-wire/v1/receipt/receipt-body.schema.json
 b964f1d081365d341809896e6d05be672098b10d8690ccd6191daaf666bfa12d  spec/schemas/chio-wire/v1/receipt/receipt-lineage-statement-body.schema.json
-0bd7fb12b9663a116782413b118304fc18823983f7014aa21b60a8b7788a4ebc  spec/schemas/chio-wire/v1/receipt/record.schema.json
+179d271f260de3f7cbaf9c39458c672f8fa69a5dd5f510f7a12215c03e887e00  spec/schemas/chio-wire/v1/receipt/record.schema.json
 cef293da12d1082e1943226133787100e722ccbba96a8c17d43751067eb922af  spec/schemas/chio-wire/v1/receipt/session-anchor-metadata.schema.json
 469f8098c10ee2cb530c4fbb942b5db957d5fe69f2a9ba404585428928cb94b8  spec/schemas/chio-wire/v1/receipt/settlement-closure-body.schema.json
 11cc7a16b44f448e01d6b67cd0737973630f99ed8a2fd4d6ce9a03ae2e97c35e  spec/schemas/chio-wire/v1/receipt/settlement-closure.schema.json
@@ -806,7 +806,7 @@ f4bbb4fbb082f9398e0b308191daf5f73b3ab4855938fc88d3e3d8e5b0655eae  spec/schemas/c
 19ed8b0a3c43784fad523dfe6ddb767e0ec8b0e727cf19f2d3b38b74d54e1a14  spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot.schema.json
 2729ad781708aad043fcfc091ae4944ec042de1aefb95a90c8faec843e2196ac  spec/schemas/chio-wire/v1/root_authority/revocation-request-body.schema.json
 1678a708da7508e88a9b18fb3ad84b15dc462bf70c6f24fe7e1c4b8b74713ee1  spec/schemas/chio-wire/v1/root_authority/revocation-request.schema.json
-6299d6c92bf0943b947e214dc0cfc1a6f58840b0231a6d3beffeea4969d1ef59  spec/schemas/chio-wire/v1/root_authority/root-anchor.schema.json
+b24be796cd0575d4021ebdec3b9352221fd5454ceffe443b2f4a60107baee3d4  spec/schemas/chio-wire/v1/root_authority/root-anchor.schema.json
 ed7e0d193e6d1b02e15ea54b0d189d829dd44f3fae60d74157f668e99299aa9f  spec/schemas/chio-wire/v1/root_authority/root-policy-body.schema.json
 c488f7d71977ed716bf085b259b7a0b3160a82afc768ee08b78bc15b5d9a2b61  spec/schemas/chio-wire/v1/root_authority/root-policy.schema.json
 4ccf9d12689c9e37604b4686f2abfe4648dc6ab53225906f47298b322c55da9a  spec/schemas/chio-wire/v1/root_authority/verifier-trust.schema.json

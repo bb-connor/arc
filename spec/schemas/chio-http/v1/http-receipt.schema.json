@@ -156,14 +156,14 @@
       "minLength": 3460,
       "maxLength": 3460,
       "pattern": "^pk1\\.[A-Za-z0-9_-]*$",
-      "description": "Kernel's Ed25519 public key (32 bytes, hex-encoded)."
+      "description": "Kernel's ML-DSA-87 public key in pk1. text."
     },
     "signature": {
       "type": "string",
       "minLength": 6175,
       "maxLength": 6175,
       "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$",
-      "description": "Ed25519 signature over canonical JSON of the body fields (64 bytes, hex-encoded)."
+      "description": "ML-DSA-87 signature over canonical JSON of the body fields, in sig1. text."
     }
   }
 }

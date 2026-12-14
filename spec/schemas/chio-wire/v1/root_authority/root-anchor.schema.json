@@ -96,14 +96,14 @@
       "minLength": 3460,
       "maxLength": 3460,
       "pattern": "^pk1\\.[A-Za-z0-9_-]*$",
-      "description": "Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`."
+      "description": "ML-DSA-87 public key in pk1. text."
     },
     "SignatureHex": {
       "type": "string",
       "minLength": 6175,
       "maxLength": 6175,
       "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$",
-      "description": "Self-describing signature encoding: bare Ed25519 hex, `p256:` or `p384:` DER hex, or the hybrid form."
+      "description": "ML-DSA-87 signature in sig1. text."
     },
     "Commitment": {
       "type": "object",

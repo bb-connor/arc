@@ -23,7 +23,7 @@
       "minLength": 3460,
       "maxLength": 3460,
       "pattern": "^pk1\\.[A-Za-z0-9_-]*$",
-      "description": "The kernel key that signed the export envelope, in `PublicKey::to_hex` form."
+      "description": "The kernel key that signed the export envelope, in pk1. text."
     },
     "manifest_sha256": {
       "type": "string",

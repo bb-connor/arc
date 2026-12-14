@@ -12,14 +12,14 @@
       "minLength": 3460,
       "maxLength": 3460,
       "pattern": "^pk1\\.[A-Za-z0-9_-]*$",
-      "description": "PublicKey::to_hex output. Hybrid keys use hybrid:<classical-public-key>:<mldsa65-public-key-hex>:<alg_set>."
+      "description": "ML-DSA-87 public key in pk1. text."
     },
     "signature": {
       "type": "string",
       "minLength": 6175,
       "maxLength": 6175,
       "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$",
-      "description": "Signature::to_hex output. Hybrid signatures use hybrid:<classical-signature>:<mldsa65-signature-hex>:<alg_set>."
+      "description": "ML-DSA-87 signature in sig1. text."
     }
   }
 }
