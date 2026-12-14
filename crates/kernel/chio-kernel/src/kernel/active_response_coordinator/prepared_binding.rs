@@ -153,11 +153,6 @@ impl ChioKernel {
             request.authorization(),
             binding.authorized_at_unix_ms,
         )?;
-        self.verify_active_response_artifact_authority_attestation(
-            request,
-            &bindings,
-            binding.authorized_at_unix_ms,
-        )?;
         let requirement =
             self.resolve_active_response_requirement_in(original.snapshot, &bindings)?;
         if bindings.plan_body_hash() != digest_hex(&binding.plan_hash)
@@ -183,12 +178,6 @@ impl ChioKernel {
                 request
                     .authorization()
                     .submission_proof()
-                    .body
-                    .expires_at_unix_ms,
-            )
-            .min(
-                request
-                    .artifact_authority_attestation()
                     .body
                     .expires_at_unix_ms,
             );
