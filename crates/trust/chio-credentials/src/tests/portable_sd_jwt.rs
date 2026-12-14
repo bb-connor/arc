@@ -4,7 +4,6 @@ use super::*;
 fn portable_sd_jwt_passport_projection_roundtrip_verifies() {
     let issuer = Keypair::from_seed(&[6u8; 32]);
     let subject = Keypair::from_seed(&[9u8; 32]);
-    let keys = pins(&[&issuer], &[&subject]);
     let issuer_jws = Keypair::from_seed(&[106u8; 32]);
     let holder_jws = Keypair::from_seed(&[156u8; 32]);
     let credential = issue_reputation_credential(

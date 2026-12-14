@@ -84,10 +84,7 @@ fn portable_holder(
 ) {
     let binding = sign_holder_key_binding(
         &subject_signer(subject),
-        PortableHolder {
-            key: &holder_key,
-            binding: &binding,
-        },
+        &holder_jws.public_key(),
         &passport_artifact_id(passport).expect("passport id"),
         "https://trust.example.com",
         1_710_000_000,
@@ -1561,7 +1558,6 @@ fn oid4vci_metadata_with_signing_key_advertises_portable_projection() {
 fn portable_jwt_vc_json_passport_projection_roundtrip_verifies() {
     let issuer = Keypair::from_seed(&[31u8; 32]);
     let subject = Keypair::from_seed(&[32u8; 32]);
-    let keys = pins(&[&issuer], &[&subject]);
     let issuer_jws = Keypair::from_seed(&[131u8; 32]);
     let holder_jws = Keypair::from_seed(&[181u8; 32]);
     let credential = issue_reputation_credential(
@@ -1629,7 +1625,6 @@ fn portable_jwt_vc_json_passport_projection_roundtrip_verifies() {
 fn portable_response_rejects_mismatched_compact_profile_format() {
     let issuer = Keypair::from_seed(&[41u8; 32]);
     let subject = Keypair::from_seed(&[42u8; 32]);
-    let keys = pins(&[&issuer], &[&subject]);
     let issuer_jws = Keypair::from_seed(&[141u8; 32]);
     let holder_jws = Keypair::from_seed(&[191u8; 32]);
     let credential = issue_reputation_credential(
@@ -1688,7 +1683,6 @@ fn portable_response_rejects_mismatched_compact_profile_format() {
 fn portable_sd_jwt_rejects_missing_holder_binding() {
     let issuer = Keypair::from_seed(&[11u8; 32]);
     let subject = Keypair::from_seed(&[12u8; 32]);
-    let keys = pins(&[&issuer], &[&subject]);
     let issuer_jws = Keypair::from_seed(&[111u8; 32]);
     let holder_jws = Keypair::from_seed(&[161u8; 32]);
     let credential = issue_reputation_credential(
@@ -1740,7 +1734,6 @@ fn portable_sd_jwt_rejects_missing_holder_binding() {
 fn portable_sd_jwt_rejects_unknown_disclosure_claims() {
     let issuer = Keypair::from_seed(&[13u8; 32]);
     let subject = Keypair::from_seed(&[14u8; 32]);
-    let keys = pins(&[&issuer], &[&subject]);
     let issuer_jws = Keypair::from_seed(&[113u8; 32]);
     let holder_jws = Keypair::from_seed(&[163u8; 32]);
     let credential = issue_reputation_credential(
@@ -1806,7 +1799,6 @@ fn portable_sd_jwt_rejects_unknown_disclosure_claims() {
 fn portable_sd_jwt_allows_subset_disclosure_for_presentation() {
     let issuer = Keypair::from_seed(&[19u8; 32]);
     let subject = Keypair::from_seed(&[20u8; 32]);
-    let keys = pins(&[&issuer], &[&subject]);
     let issuer_jws = Keypair::from_seed(&[119u8; 32]);
     let holder_jws = Keypair::from_seed(&[169u8; 32]);
     let credential = issue_reputation_credential(
@@ -1852,7 +1844,6 @@ fn oid4vp_request_and_direct_post_roundtrip_verifies() {
     let authority = Keypair::from_seed(&[21u8; 32]);
     let issuer = Keypair::from_seed(&[22u8; 32]);
     let subject = Keypair::from_seed(&[23u8; 32]);
-    let keys = pins(&[&issuer], &[&subject]);
     let issuer_jws = Keypair::from_seed(&[122u8; 32]);
     let holder_jws = Keypair::from_seed(&[172u8; 32]);
     let credential = issue_reputation_credential(
