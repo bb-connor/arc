@@ -1,9 +1,9 @@
 use std::{collections::BTreeSet, path::Path};
 
-use chio_core_types::crypto::{verify_wrapped, PublicKey, Signature};
+use chio_core_types::crypto::PublicKey;
 use chio_core_types::receipt::body::ChioReceipt;
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use chio_risk_comptroller::{
     try_validate_risk_evidence_refs,
@@ -69,7 +69,6 @@ pub(super) struct ApprovalCase {
     passport_id: String,
     risk_comptroller_report_ref: String,
     evidence_export_bundle_digest: String,
-    signature: String,
     decision: String,
     decision_subject: String,
     approvers: Vec<String>,
@@ -424,14 +423,15 @@ pub(super) fn validate_telemetry_projection(
             })?;
             let receipt: ChioReceipt =
                 chio_transaction_passport::decode_evidence_json(receipt_bytes)?;
+            let pinned = trusted_receipt_kernel_keys
+                .iter()
+                .find(|key| key.id() == receipt.signer)
+                .ok_or_else(|| claim_failed("telemetry receipt signer untrusted"))?;
             let signature_valid = receipt
-                .verify_integrity_embedded_key()
+                .verify_signature(pinned)
                 .map_err(|_| signature_invalid("telemetry receipt signature invalid"))?;
             if !signature_valid {
                 return Err(signature_invalid("telemetry receipt signature invalid"));
-            }
-            if !trusted_receipt_kernel_keys.contains(&receipt.kernel_key) {
-                return Err(claim_failed("telemetry receipt signer untrusted"));
             }
             validate_telemetry_receipt_binding(event, &receipt)?;
         } else if event.event_kind == "siem_export" {
@@ -489,7 +489,6 @@ pub(super) fn validate_approval_case(
     risk_report: &RiskComptrollerReport,
     export_bundle: &EvidenceExportBundleArtifact,
     approval: &ApprovalCase,
-    trusted_approval_signer_keys: &[PublicKey],
 ) -> Result<(), TransactionPassportError> {
     for (field, value) in [
         ("schema", &approval.schema),
@@ -504,7 +503,6 @@ pub(super) fn validate_approval_case(
             "evidence_export_bundle_digest",
             &approval.evidence_export_bundle_digest,
         ),
-        ("signature", &approval.signature),
         ("decision", &approval.decision),
         ("decision_subject", &approval.decision_subject),
         ("expires_at", &approval.expires_at),
@@ -547,72 +545,17 @@ pub(super) fn validate_approval_case(
     if expires_at <= issued_at {
         return Err(claim_failed("approval case expired before issuance"));
     }
-    verify_approval_signature(approval, trusted_approval_signer_keys)?;
-    Ok(())
+    refuse_retired_approval_case()
 }
 
-fn verify_approval_signature(
-    approval: &ApprovalCase,
-    trusted_approval_signer_keys: &[PublicKey],
-) -> Result<(), TransactionPassportError> {
-    let Some(signature_ref) = approval.signature.strip_prefix("sig-ed25519:") else {
-        return Err(unsupported("approval signature unsupported"));
-    };
-    let Some((public_key_hex, signature_hex)) = signature_ref.split_once(':') else {
-        return Err(claim_failed("approval signature malformed"));
-    };
-    require_non_empty(public_key_hex, "approval signature public key")?;
-    require_non_empty(signature_hex, "approval signature")?;
-    let public_key = PublicKey::from_hex(public_key_hex)
-        .map_err(|_| claim_failed("approval signature public key invalid"))?;
-    if !trusted_approval_signer_keys.contains(&public_key) {
-        return Err(claim_failed("approval signer untrusted"));
-    }
-    let signature = Signature::from_hex(signature_hex)
-        .map_err(|_| signature_invalid("approval signature invalid"))?;
-    if verify_wrapped(
-        &public_key,
-        ENTERPRISE_APPROVAL_CASE_SCHEMA,
-        &approval_signature_body(approval),
-        &signature,
-    )
-    .is_ok()
-    {
-        Ok(())
-    } else {
-        Err(signature_invalid("approval signature invalid"))
-    }
-}
-
-#[derive(Serialize)]
-struct ApprovalCaseSignatureBody<'a> {
-    schema: &'a str,
-    id: &'a str,
-    issued_at: &'a str,
-    passport_id: &'a str,
-    risk_comptroller_report_ref: &'a str,
-    evidence_export_bundle_digest: &'a str,
-    decision: &'a str,
-    decision_subject: &'a str,
-    approvers: &'a [String],
-    required_quorum: u64,
-    expires_at: &'a str,
-}
-
-fn approval_signature_body(approval: &ApprovalCase) -> ApprovalCaseSignatureBody<'_> {
-    ApprovalCaseSignatureBody {
-        schema: &approval.schema,
-        id: &approval.id,
-        issued_at: &approval.issued_at,
-        passport_id: &approval.passport_id,
-        risk_comptroller_report_ref: &approval.risk_comptroller_report_ref,
-        evidence_export_bundle_digest: &approval.evidence_export_bundle_digest,
-        decision: &approval.decision,
-        decision_subject: &approval.decision_subject,
-        approvers: &approval.approvers,
-        required_quorum: approval.required_quorum,
-        expires_at: &approval.expires_at,
-    }
+/// `chio.enterprise.approval-case.v1` lost its signed path under D2 (it is
+/// on the core deleted-pending-removal list, f2-proof-bundles P1). No key
+/// can authenticate an approval, so export approval cannot be bound.
+/// Profile teardown is held for lead gate B4.
+fn refuse_retired_approval_case() -> Result<(), TransactionPassportError> {
+    Err(signature_invalid(format!(
+        "{ENTERPRISE_APPROVAL_CASE_SCHEMA} is retired signed evidence (D2)"
+    )))
 }
 
 pub(super) fn validate_control_map(

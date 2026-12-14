@@ -1032,7 +1032,7 @@ fn writer_routed_fallback_append_catches_uncheckpointed_drift(
 }
 
 /// `verify_head_against_latest_checkpoint` compares the RFC 8785 body digest for
-/// a same-seq checkpoint (keeping the Ed25519 verify off the per-append hot
+/// a same-seq checkpoint (keeping the ML-DSA verify off the per-append hot
 /// path). A persisted `signature` COLUMN corrupted out of band while
 /// statement_json is untouched would pass a digest-only check. Comparing the
 /// signature/kernel_key COLUMNS against the signature-verified cached head (O(1)
@@ -1060,7 +1060,7 @@ fn tampered_checkpoint_signature_column_denies_append() -> Result<(), Box<dyn st
     store.flush_receipt_writes()?;
 
     // Corrupt ONLY the persisted signature column (statement_json/body intact),
-    // bypassing the immutability trigger. A DIFFERENT but valid-hex Ed25519
+    // bypassing the immutability trigger. A DIFFERENT but well-formed ML-DSA
     // signature (over unrelated bytes) keeps the row parseable.
     let tampered_signature_hex = keypair
         .sign_exempt(

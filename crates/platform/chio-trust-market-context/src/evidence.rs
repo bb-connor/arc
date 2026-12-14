@@ -1,6 +1,5 @@
 use serde::Deserialize;
 
-use chio_core_types::{PublicKey, Signature};
 use chio_risk_comptroller::RiskEvidenceRefKind;
 use chio_transaction_passport::{TransactionPassportError, TRANSACTION_EVIDENCE_GRAPH_SCHEMA_ID};
 
@@ -109,7 +108,6 @@ pub(super) fn bundle_contains_verified_receipt_node_id(
     bundle: &TrustMarketBundle,
     graph: &TrustMarketEvidenceGraph,
     receipt_ref: &str,
-    trusted_authority_keys: &[PublicKey],
 ) -> Result<bool, TransactionPassportError> {
     let Some(node) = graph.nodes.iter().find(|node| {
         risk_evidence_ref_matches_node(node, receipt_ref)
@@ -148,10 +146,7 @@ pub(super) fn bundle_contains_verified_receipt_node_id(
     {
         return Ok(false);
     }
-    Ok(
-        validate_artifact_signature(node, &value, CHIO_RECEIPT_SCHEMA, trusted_authority_keys)
-            .is_ok(),
-    )
+    Ok(refuse_retired_signed_artifact(node, CHIO_RECEIPT_SCHEMA).is_ok())
 }
 
 pub(super) fn bundle_contains_risk_evidence_kind(
@@ -159,7 +154,6 @@ pub(super) fn bundle_contains_risk_evidence_kind(
     graph: &TrustMarketEvidenceGraph,
     evidence_ref: &str,
     kind: RiskEvidenceRefKind,
-    trusted_authority_keys: &[PublicKey],
 ) -> Result<bool, TransactionPassportError> {
     let Some(node) = graph.nodes.iter().find(|node| {
         risk_evidence_ref_matches_node(node, evidence_ref)
@@ -177,7 +171,7 @@ pub(super) fn bundle_contains_risk_evidence_kind(
     if value.get("schema").and_then(serde_json::Value::as_str) != Some(node.schema.as_str()) {
         return Ok(false);
     }
-    Ok(validate_artifact_signature(node, &value, &node.schema, trusted_authority_keys).is_ok())
+    Ok(refuse_retired_signed_artifact(node, &node.schema).is_ok())
 }
 
 fn risk_evidence_ref_matches_node(node: &TrustMarketEvidenceNode, evidence_ref: &str) -> bool {
@@ -215,14 +209,19 @@ fn risk_evidence_schema_matches_kind(schema: &str, kind: RiskEvidenceRefKind) ->
     }
 }
 
-pub(super) fn parse_signed_artifact<T: for<'de> Deserialize<'de>>(
+/// Every trust-market artifact was signed with the retired `sig-ed25519`
+/// sidecar encoding. Its ids are D2 (f2-commerce-finding 5.2 for discovery,
+/// selection and SLA; f2-proof-bundles P1 for the risk family; the core
+/// deleted-pending-removal list for scorecard and reputation import), so no
+/// key can authenticate them. The artifact is digest-checked, then refused.
+/// Profile teardown is held for lead gate B4.
+pub(super) fn parse_retired_signed_artifact<T: for<'de> Deserialize<'de>>(
     bundle: &TrustMarketBundle,
     node: &TrustMarketEvidenceNode,
     expected_schema: &str,
-    trusted_authority_keys: &[PublicKey],
 ) -> Result<T, TransactionPassportError> {
     let value = parse_artifact_value(bundle, node, expected_schema)?;
-    validate_artifact_signature(node, &value, expected_schema, trusted_authority_keys)?;
+    refuse_retired_signed_artifact(node, expected_schema)?;
     parse_artifact_from_value(node, value)
 }
 
@@ -274,48 +273,14 @@ fn parse_artifact_from_value<T: for<'de> Deserialize<'de>>(
     })
 }
 
-fn validate_artifact_signature(
+fn refuse_retired_signed_artifact(
     node: &TrustMarketEvidenceNode,
-    value: &serde_json::Value,
     schema_id: &str,
-    trusted_authority_keys: &[PublicKey],
 ) -> Result<(), TransactionPassportError> {
-    let signature = value
-        .get("signature")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| invalid_signature(node, "signature field missing"))?;
-    let Some(rest) = signature.strip_prefix("sig-ed25519:") else {
-        return Err(invalid_signature(node, "unsupported signature format"));
-    };
-    let mut parts = rest.splitn(2, ':');
-    let Some(key_hex) = parts.next().filter(|value| !value.is_empty()) else {
-        return Err(invalid_signature(node, "signing key missing"));
-    };
-    let Some(signature_hex) = parts.next().filter(|value| !value.is_empty()) else {
-        return Err(invalid_signature(node, "signature bytes missing"));
-    };
-    let trusted_key = trusted_authority_keys
-        .iter()
-        .find(|key| key.to_hex() == key_hex)
-        .ok_or_else(|| invalid_signature(node, "signing key is not trusted"))?;
-    let signature = Signature::from_hex(signature_hex)
-        .map_err(|error| invalid_signature(node, format!("signature decode failed: {error}")))?;
-    let mut signed_value = value.clone();
-    let Some(object) = signed_value.as_object_mut() else {
-        return Err(invalid_signature(node, "artifact must be an object"));
-    };
-    object.remove("signature");
-    match chio_core_types::crypto::verify_wrapped(trusted_key, schema_id, &signed_value, &signature)
-    {
-        Ok(()) => Ok(()),
-        Err(chio_core_types::Error::SignatureRejected) => {
-            Err(invalid_signature(node, "signature check failed"))
-        }
-        Err(error) => Err(invalid_signature(
-            node,
-            format!("signature check failed: {error}"),
-        )),
-    }
+    Err(invalid_signature(
+        node,
+        format!("{schema_id} is retired signed evidence (D2)"),
+    ))
 }
 
 fn invalid_signature(

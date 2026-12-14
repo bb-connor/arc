@@ -31,17 +31,11 @@ impl SqliteReceiptStore {
         &self,
         claim: &SignedLiabilityClaimPackage,
     ) -> Result<(), ReceiptStoreError> {
-        if !claim
-            .verify_signature(&claim.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability claim package signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(claim, export_keys.as_ref())?;
         claim
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let claim_owned = claim.clone();
@@ -80,7 +74,7 @@ impl SqliteReceiptStore {
                 ))
             })?;
         let stored_bound: SignedLiabilityBoundCoverage =
-            decode_verified_signed_export(&stored_bound_raw_json)?;
+            decode_verified_signed_export(&stored_bound_raw_json, export_keys.as_ref())?;
         if stored_bound.body != artifact.bound_coverage.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability claim package bound_coverage does not match the persisted bound coverage"
@@ -103,7 +97,7 @@ impl SqliteReceiptStore {
                     artifact.bond.body.bond_id
                 ))
             })?;
-        let stored_bond: SignedCreditBond = decode_verified_signed_export(&stored_bond_raw_json)?;
+        let stored_bond: SignedCreditBond = decode_verified_signed_export(&stored_bond_raw_json, export_keys.as_ref())?;
         if stored_bond.body != artifact.bond.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability claim package bond does not match the persisted credit bond".to_string(),
@@ -125,7 +119,7 @@ impl SqliteReceiptStore {
                     artifact.loss_event.body.event_id
                 ))
             })?;
-        let stored_loss: SignedCreditLossLifecycle = decode_verified_signed_export(&stored_loss_raw_json)?;
+        let stored_loss: SignedCreditLossLifecycle = decode_verified_signed_export(&stored_loss_raw_json, export_keys.as_ref())?;
         if stored_loss.body != artifact.loss_event.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability claim package loss_event does not match the persisted credit loss lifecycle event"
@@ -151,7 +145,7 @@ impl SqliteReceiptStore {
         tx.execute(
             "INSERT INTO liability_claim_packages (
                 claim_id, issued_at, provider_id, policy_number, jurisdiction, subject_key,
-                claim_event_at, raw_json, signer_key, signature
+                claim_event_at, raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 artifact.claim_id,
@@ -193,8 +187,8 @@ impl SqliteReceiptStore {
                     .subject_key,
                 crate::integer::checked::<_, i64>(artifact.claim_event_at)?,
                 serde_json::to_string(claim)?,
-                claim.signer_key.to_hex(),
-                claim.signature.to_hex(),
+                claim.signer.to_hex(),
+                claim.signature.to_text(),
             ],
         )?;
 
@@ -208,17 +202,11 @@ impl SqliteReceiptStore {
         &self,
         response: &SignedLiabilityClaimResponse,
     ) -> Result<(), ReceiptStoreError> {
-        if !response
-            .verify_signature(&response.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability claim response signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(response, export_keys.as_ref())?;
         response
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let response_owned = response.clone();
@@ -259,7 +247,7 @@ impl SqliteReceiptStore {
                         ))
                     })?;
                 let stored_claim: SignedLiabilityClaimPackage =
-                    decode_verified_signed_export(&stored_claim_raw_json)?;
+                    decode_verified_signed_export(&stored_claim_raw_json, export_keys.as_ref())?;
                 if stored_claim.body != artifact.claim.body {
                     return Err(ReceiptStoreError::Conflict(
                         "liability claim response claim does not match the persisted claim package"
@@ -270,7 +258,7 @@ impl SqliteReceiptStore {
                 tx.execute(
                     "INSERT INTO liability_claim_responses (
                 claim_response_id, issued_at, claim_id, provider_id, disposition,
-                raw_json, signer_key, signature
+                raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         artifact.claim_response_id,
@@ -291,8 +279,8 @@ impl SqliteReceiptStore {
                             .provider_id,
                         serde_json::to_string(&artifact.disposition)?,
                         serde_json::to_string(response)?,
-                        response.signer_key.to_hex(),
-                        response.signature.to_hex(),
+                        response.signer.to_hex(),
+                        response.signature.to_text(),
                     ],
                 )?;
 
@@ -306,17 +294,11 @@ impl SqliteReceiptStore {
         &self,
         dispute: &SignedLiabilityClaimDispute,
     ) -> Result<(), ReceiptStoreError> {
-        if !dispute
-            .verify_signature(&dispute.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability claim dispute signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(dispute, export_keys.as_ref())?;
         dispute
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let dispute_owned = dispute.clone();
@@ -355,7 +337,7 @@ impl SqliteReceiptStore {
                 ))
             })?;
         let stored_response: SignedLiabilityClaimResponse =
-            decode_verified_signed_export(&stored_response_raw_json)?;
+            decode_verified_signed_export(&stored_response_raw_json, export_keys.as_ref())?;
         if stored_response.body != artifact.provider_response.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability claim dispute provider_response does not match the persisted claim response"
@@ -366,7 +348,7 @@ impl SqliteReceiptStore {
         tx.execute(
             "INSERT INTO liability_claim_disputes (
                 dispute_id, issued_at, claim_id, claim_response_id, provider_id,
-                raw_json, signer_key, signature
+                raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 artifact.dispute_id,
@@ -389,8 +371,8 @@ impl SqliteReceiptStore {
                     .provider_policy
                     .provider_id,
                 serde_json::to_string(dispute)?,
-                dispute.signer_key.to_hex(),
-                dispute.signature.to_hex(),
+                dispute.signer.to_hex(),
+                dispute.signature.to_text(),
             ],
         )?;
 
@@ -404,17 +386,11 @@ impl SqliteReceiptStore {
         &self,
         adjudication: &SignedLiabilityClaimAdjudication,
     ) -> Result<(), ReceiptStoreError> {
-        if !adjudication
-            .verify_signature(&adjudication.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability claim adjudication signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(adjudication, export_keys.as_ref())?;
         adjudication
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let adjudication_owned = adjudication.clone();
@@ -455,7 +431,7 @@ impl SqliteReceiptStore {
                         ))
                     })?;
                 let stored_dispute: SignedLiabilityClaimDispute =
-                    decode_verified_signed_export(&stored_dispute_raw_json)?;
+                    decode_verified_signed_export(&stored_dispute_raw_json, export_keys.as_ref())?;
                 if stored_dispute.body != artifact.dispute.body {
                     return Err(ReceiptStoreError::Conflict(
                 "liability claim adjudication dispute does not match the persisted claim dispute"
@@ -466,7 +442,7 @@ impl SqliteReceiptStore {
                 tx.execute(
                     "INSERT INTO liability_claim_adjudications (
                 adjudication_id, issued_at, claim_id, dispute_id, outcome,
-                raw_json, signer_key, signature
+                raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         artifact.adjudication_id,
@@ -482,8 +458,8 @@ impl SqliteReceiptStore {
                         artifact.dispute.body.dispute_id,
                         serde_json::to_string(&artifact.outcome)?,
                         serde_json::to_string(adjudication)?,
-                        adjudication.signer_key.to_hex(),
-                        adjudication.signature.to_hex(),
+                        adjudication.signer.to_hex(),
+                        adjudication.signature.to_text(),
                     ],
                 )?;
 
@@ -497,17 +473,11 @@ impl SqliteReceiptStore {
         &self,
         payout_instruction: &SignedLiabilityClaimPayoutInstruction,
     ) -> Result<(), ReceiptStoreError> {
-        if !payout_instruction
-            .verify_signature(&payout_instruction.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability claim payout instruction signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(payout_instruction, export_keys.as_ref())?;
         payout_instruction
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let payout_instruction_owned = payout_instruction.clone();
@@ -548,7 +518,7 @@ impl SqliteReceiptStore {
                 ))
             })?;
         let stored_adjudication: SignedLiabilityClaimAdjudication =
-            decode_verified_signed_export(&stored_adjudication_raw_json)?;
+            decode_verified_signed_export(&stored_adjudication_raw_json, export_keys.as_ref())?;
         if stored_adjudication.body != artifact.adjudication.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability claim payout instruction adjudication does not match the persisted adjudication"
@@ -572,7 +542,7 @@ impl SqliteReceiptStore {
             "INSERT INTO liability_claim_payout_instructions (
                 payout_instruction_id, issued_at, claim_id, adjudication_id,
                 payout_amount_units, payout_amount_currency,
-                raw_json, signer_key, signature
+                raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 artifact.payout_instruction_id,
@@ -582,8 +552,8 @@ impl SqliteReceiptStore {
                 crate::integer::checked::<_, i64>(artifact.payout_amount.units)?,
                 artifact.payout_amount.currency,
                 serde_json::to_string(payout_instruction)?,
-                payout_instruction.signer_key.to_hex(),
-                payout_instruction.signature.to_hex(),
+                payout_instruction.signer.to_hex(),
+                payout_instruction.signature.to_text(),
             ],
         )?;
 
@@ -597,17 +567,11 @@ impl SqliteReceiptStore {
         &self,
         payout_receipt: &SignedLiabilityClaimPayoutReceipt,
     ) -> Result<(), ReceiptStoreError> {
-        if !payout_receipt
-            .verify_signature(&payout_receipt.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability claim payout receipt signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(payout_receipt, export_keys.as_ref())?;
         payout_receipt
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let payout_receipt_owned = payout_receipt.clone();
@@ -648,7 +612,7 @@ impl SqliteReceiptStore {
                 ))
             })?;
         let stored_instruction: SignedLiabilityClaimPayoutInstruction =
-            decode_verified_signed_export(&stored_instruction_raw_json)?;
+            decode_verified_signed_export(&stored_instruction_raw_json, export_keys.as_ref())?;
         if stored_instruction.body != artifact.payout_instruction.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability claim payout receipt payout_instruction does not match the persisted payout instruction"
@@ -673,7 +637,7 @@ impl SqliteReceiptStore {
         tx.execute(
             "INSERT INTO liability_claim_payout_receipts (
                 payout_receipt_id, issued_at, claim_id, payout_instruction_id,
-                reconciliation_state, raw_json, signer_key, signature
+                reconciliation_state, raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 artifact.payout_receipt_id,
@@ -682,8 +646,8 @@ impl SqliteReceiptStore {
                 artifact.payout_instruction.body.payout_instruction_id,
                 serde_json::to_string(&artifact.reconciliation_state)?,
                 serde_json::to_string(payout_receipt)?,
-                payout_receipt.signer_key.to_hex(),
-                payout_receipt.signature.to_hex(),
+                payout_receipt.signer.to_hex(),
+                payout_receipt.signature.to_text(),
             ],
         )?;
 
@@ -697,17 +661,11 @@ impl SqliteReceiptStore {
         &self,
         settlement_instruction: &SignedLiabilityClaimSettlementInstruction,
     ) -> Result<(), ReceiptStoreError> {
-        if !settlement_instruction
-            .verify_signature(&settlement_instruction.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability claim settlement instruction signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(settlement_instruction, export_keys.as_ref())?;
         settlement_instruction
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let settlement_instruction_owned = settlement_instruction.clone();
@@ -748,7 +706,7 @@ impl SqliteReceiptStore {
                 ))
             })?;
         let stored_payout_receipt: SignedLiabilityClaimPayoutReceipt =
-            decode_verified_signed_export(&stored_payout_receipt_raw_json)?;
+            decode_verified_signed_export(&stored_payout_receipt_raw_json, export_keys.as_ref())?;
         if stored_payout_receipt.body != artifact.payout_receipt.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability claim settlement instruction payout_receipt does not match the persisted payout receipt"
@@ -777,7 +735,7 @@ impl SqliteReceiptStore {
                 settlement_instruction_id, issued_at, claim_id, payout_receipt_id,
                 settlement_kind, payer_role, payer_id, payee_role, payee_id,
                 settlement_amount_units, settlement_amount_currency,
-                raw_json, signer_key, signature
+                raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 artifact.settlement_instruction_id,
@@ -792,8 +750,8 @@ impl SqliteReceiptStore {
                 crate::integer::checked::<_, i64>(artifact.settlement_amount.units)?,
                 artifact.settlement_amount.currency,
                 serde_json::to_string(settlement_instruction)?,
-                settlement_instruction.signer_key.to_hex(),
-                settlement_instruction.signature.to_hex(),
+                settlement_instruction.signer.to_hex(),
+                settlement_instruction.signature.to_text(),
             ],
         )?;
 
@@ -807,17 +765,11 @@ impl SqliteReceiptStore {
         &self,
         settlement_receipt: &SignedLiabilityClaimSettlementReceipt,
     ) -> Result<(), ReceiptStoreError> {
-        if !settlement_receipt
-            .verify_signature(&settlement_receipt.signer_key)
-            .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-        {
-            return Err(ReceiptStoreError::Conflict(
-                "liability claim settlement receipt signature verification failed".to_string(),
-            ));
-        }
+        let export_keys = self.export_signer_keys()?;
+        verify_signed_export(settlement_receipt, export_keys.as_ref())?;
         settlement_receipt
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let settlement_receipt_owned = settlement_receipt.clone();
@@ -866,7 +818,7 @@ impl SqliteReceiptStore {
                 ))
             })?;
         let stored_instruction: SignedLiabilityClaimSettlementInstruction =
-            decode_verified_signed_export(&stored_instruction_raw_json)?;
+            decode_verified_signed_export(&stored_instruction_raw_json, export_keys.as_ref())?;
         if stored_instruction.body != artifact.settlement_instruction.body {
             return Err(ReceiptStoreError::Conflict(
                 "liability claim settlement receipt settlement_instruction does not match the persisted settlement instruction"
@@ -895,7 +847,7 @@ impl SqliteReceiptStore {
         tx.execute(
             "INSERT INTO liability_claim_settlement_receipts (
                 settlement_receipt_id, issued_at, claim_id, settlement_instruction_id,
-                reconciliation_state, raw_json, signer_key, signature
+                reconciliation_state, raw_json, signer_key_id, signature
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 artifact.settlement_receipt_id,
@@ -907,8 +859,8 @@ impl SqliteReceiptStore {
                     .settlement_instruction_id,
                 serde_json::to_string(&artifact.reconciliation_state)?,
                 serde_json::to_string(settlement_receipt)?,
-                settlement_receipt.signer_key.to_hex(),
-                settlement_receipt.signature.to_hex(),
+                settlement_receipt.signer.to_hex(),
+                settlement_receipt.signature.to_text(),
             ],
         )?;
 
@@ -922,6 +874,7 @@ impl SqliteReceiptStore {
         &self,
         query: &LiabilityClaimWorkflowQuery,
     ) -> Result<LiabilityClaimWorkflowReport, ReceiptStoreError> {
+        let export_keys = self.export_signer_keys()?;
         let normalized = query.normalized();
         let connection = self.connection()?;
         let mut statement = connection.prepare(
@@ -950,7 +903,7 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let raw_json = row?;
-            let claim: SignedLiabilityClaimPackage = decode_verified_signed_export(&raw_json)?;
+            let claim: SignedLiabilityClaimPackage = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             if !liability_claim_workflow_matches_query(&claim, &normalized) {
                 continue;
             }
@@ -970,7 +923,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityClaimResponse, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;
@@ -997,7 +950,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityClaimDispute, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;
@@ -1019,7 +972,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityClaimAdjudication, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;
@@ -1041,7 +994,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityClaimPayoutInstruction, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;
@@ -1063,7 +1016,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityClaimPayoutReceipt, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;
@@ -1095,7 +1048,7 @@ impl SqliteReceiptStore {
                         |raw_json| -> Result<
                             SignedLiabilityClaimSettlementInstruction,
                             ReceiptStoreError,
-                        > { decode_verified_signed_export(&raw_json) },
+                        > { decode_verified_signed_export(&raw_json, export_keys.as_ref()) },
                     )
                     .transpose()?;
             if settlement_instruction.is_some() {
@@ -1116,7 +1069,7 @@ impl SqliteReceiptStore {
                 .optional()?
                 .map(
                     |raw_json| -> Result<SignedLiabilityClaimSettlementReceipt, ReceiptStoreError> {
-                        decode_verified_signed_export(&raw_json)
+                        decode_verified_signed_export(&raw_json, export_keys.as_ref())
                     },
                 )
                 .transpose()?;

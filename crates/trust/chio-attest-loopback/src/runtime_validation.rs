@@ -1,39 +1,9 @@
 use super::*;
 
-pub(super) fn empty_disclosure_proof() -> SelectiveDisclosureProof {
-    SelectiveDisclosureProof {
-        schema: String::new(),
-        projection_version: String::new(),
-        subject_sha256_hex: String::new(),
-        ciphersuite: String::new(),
-        issuer_fingerprint: String::new(),
-        issuer_public_key_hex: String::new(),
-        message_count: 0,
-        disclosed_indices: Vec::new(),
-        disclosed: Vec::new(),
-        proof_nonce_hex: String::new(),
-        proof_bytes_hex: String::new(),
-    }
-}
-
-pub(super) fn ensure_disclosure_subject_matches_workflow(
-    package: &ChioProofPackage,
-) -> Result<(), ChioPackageError> {
-    let projection = project_workflow_receipt_body(&package.workflow_receipt.body())
-        .map_err(|error| ChioPackageError::SelectiveDisclosure(error.to_string()))?;
-    if package.selective_disclosure_proof.subject_sha256_hex != projection.subject_sha256_hex {
-        return Err(ChioPackageError::SelectiveDisclosure(format!(
-            "proof subject {} does not match workflow body {}",
-            package.selective_disclosure_proof.subject_sha256_hex, projection.subject_sha256_hex
-        )));
-    }
-    Ok(())
-}
-
 pub(super) fn validate_runtime_receipt_for_vendor(
     receipt: &ChioReceipt,
     vendor: &VendorFixture,
-    vendor_key: &Keypair,
+    receipt_key: &PublicKey,
 ) -> Result<(), ChioPackageError> {
     if receipt.tool_server.as_str() != vendor.server_id {
         return Err(ChioPackageError::Inconsistent(format!(
@@ -61,15 +31,14 @@ pub(super) fn validate_runtime_receipt_for_vendor(
     }
     validate_runtime_receipt_action_payload(receipt, vendor)?;
     validate_runtime_receipt_metadata(receipt, vendor)?;
-    let expected_public_key = vendor_key.public_key();
-    if receipt.kernel_key != expected_public_key {
+    if receipt.signer != receipt_key.id() {
         return Err(ChioPackageError::Inconsistent(format!(
-            "runtime receipt {} key does not match {}",
+            "runtime receipt {} signer does not match {}",
             receipt.id, vendor.kernel_id
         )));
     }
     let verified = receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(receipt_key)
         .map_err(|error| ChioPackageError::Inconsistent(error.to_string()))?;
     if !verified {
         return Err(ChioPackageError::Inconsistent(format!(

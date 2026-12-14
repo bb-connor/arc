@@ -51,7 +51,7 @@ fn qualified_receipt_sink_rejects_atomic_database_replacement(
     let database = directory.path().join("qualified-replacement.sqlite3");
     let replacement = directory.path().join("qualified-replacement-copy.sqlite3");
     let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path())?;
-    let iou_store = crate::SqliteIouEnvelopeStore::open_alongside(&store)?;
+    let iou_store = crate::SqliteIouEnvelopeStore::open_alongside(&store, no_subject_keys())?;
     let receipt = super::support::sample_receipt_with_id("qualified-before-replacement");
     chio_kernel::ReceiptStore::append_chio_receipt_returning_seq(&store, &receipt)?;
     store.flush_receipt_writes()?;
@@ -927,4 +927,12 @@ fn qualified_receipt_sink_anchors_retention_rotation() -> Result<(), Box<dyn std
         "unexpected retention rollback error: {error}"
     );
     Ok(())
+}
+
+/// No Subject key is enrolled: these stores only open and refuse.
+fn no_subject_keys() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
+    match chio_core::crypto::DisjointRoleKeys::from_pins([]) {
+        Ok(keys) => std::sync::Arc::new(keys),
+        Err(error) => panic!("empty Subject key set: {error}"),
+    }
 }

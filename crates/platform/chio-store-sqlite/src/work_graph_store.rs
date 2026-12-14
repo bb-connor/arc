@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::RoleKeyResolver;
 use chio_core::{sha256_hex, StoreMutationFence};
 use chio_swarm_authority::{
     verify_swarm_authority_extension, verify_swarm_authority_for_admission, SwarmAuthorityBundle,
@@ -82,7 +82,7 @@ impl SqliteWorkGraphStore {
     pub fn provision_root(
         &self,
         bundle: SwarmAuthorityBundle,
-        trusted_keys: &[PublicKey],
+        trusted_keys: &dyn RoleKeyResolver,
         fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
     ) -> Result<WorkGraphIssuance> {
@@ -124,7 +124,7 @@ impl SqliteWorkGraphStore {
         &self,
         expected_bundle_sha256: &str,
         candidate: SwarmAuthorityBundle,
-        trusted_keys: &[PublicKey],
+        trusted_keys: &dyn RoleKeyResolver,
         fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
     ) -> Result<WorkGraphIssuance> {

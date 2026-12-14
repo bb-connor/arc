@@ -122,8 +122,7 @@ pub(crate) fn add_core_projection_manifests(builder: &mut AgentWebBundleBuilder)
         "risk_refs": webhook_risk_refs,
         "limitations": [
             "Webhook signature evidence is not Chio capability authority."
-        ],
-        "signature": "sig-agent-web-webhook-envelope"
+        ]
     }));
     push_artifact(
         &mut builder.artifacts,

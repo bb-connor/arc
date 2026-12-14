@@ -5,7 +5,7 @@ mod evidence_graph;
 mod ids;
 mod input;
 mod minimal;
-mod runtime_security;
+mod trust_roots;
 mod types;
 mod validation;
 mod verifier_policy;
@@ -19,10 +19,8 @@ pub use cognition_market::{
 pub use error::TransactionPassportError;
 pub use evidence_graph::{validate_transaction_evidence_graph, SIGNED_EVIDENCE_ROLE_SCHEMAS};
 pub use ids::{
-    RUNTIME_EXECUTION_LEASE_SCHEMA_ID, RUNTIME_REVOCATION_FRESHNESS_PROOF_SCHEMA_ID,
-    RUNTIME_SANDBOX_ATTESTATION_SCHEMA_ID, RUNTIME_TOOL_SERVER_ACK_SCHEMA_ID,
-    TRANSACTION_EVIDENCE_GRAPH_SCHEMA_ID, TRANSACTION_PASSPORT_SCHEMA_ID,
-    TRANSACTION_RUNTIME_SECURITY_REPORT_SCHEMA_ID, TRANSACTION_VERIFIER_POLICY_SCHEMA_ID,
+    FIRST_RUN_TRUST_ROOTS_SCHEMA_ID, TRANSACTION_EVIDENCE_GRAPH_SCHEMA_ID,
+    TRANSACTION_PASSPORT_SCHEMA_ID, TRANSACTION_VERIFIER_POLICY_SCHEMA_ID,
     TRANSACTION_VERIFIER_REPORT_SCHEMA_ID,
 };
 pub use input::{
@@ -34,19 +32,16 @@ pub use minimal::{
     transaction_evidence_graph_transparency_state_with_anchors, verify_minimal_passport_artifacts,
     verify_minimal_passport_schema, verify_minimal_passport_schema_at,
     verify_passport_root_and_claim_set_artifacts,
-    verify_passport_root_and_claim_set_artifacts_unchecked_signature_with_external_claims,
     verify_passport_root_and_claim_set_artifacts_with_external_claims,
     verify_passport_root_and_claim_set_artifacts_with_transparency_anchors,
     verify_standalone_minimal_passport_artifacts,
-    verify_standalone_minimal_passport_artifacts_unchecked_signature,
     verify_standalone_minimal_passport_artifacts_with_transparency_anchors,
     verify_transaction_passport_signature,
     verify_transaction_passport_signature_with_evidence_graph, TransactionTrustAnchors,
 };
-pub use runtime_security::{
-    sign_runtime_security_artifact, verify_runtime_security_claims,
-    verify_runtime_security_claims_with_trust, RuntimeSecurityBundle, RuntimeSecurityReport,
-    RuntimeSecurityTrust,
+pub use trust_roots::{
+    sign_first_run_trust_roots, verify_first_run_trust_roots, FirstRunTrustRootEntry,
+    FirstRunTrustRoots,
 };
 pub use types::{TransactionOmissionPolicyEntry, TransactionPassport, TransactionVerifierReport};
 pub use verifier_policy::validate_verifier_policy_artifact;

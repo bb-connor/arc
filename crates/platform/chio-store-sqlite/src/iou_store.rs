@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use chio_core::canonical::canonical_json_bytes;
+use chio_core::crypto::RoleKeyResolver;
 use chio_credit::{IouEnvelope, IouEnvelopeStore, IouEnvelopeStoreError};
 use r2d2::Pool;
 use r2d2_sqlite::SqliteConnectionManager;
@@ -28,7 +29,13 @@ CREATE TABLE IF NOT EXISTS iou_envelope (
     tenant_id TEXT,
     amount_units INTEGER NOT NULL,
     currency TEXT NOT NULL,
-    issuer_key TEXT NOT NULL,
+    issuer_key_id TEXT NOT NULL CHECK (
+        typeof(issuer_key_id) = 'text'
+        AND length(issuer_key_id) = 64
+        AND instr(issuer_key_id, char(0)) = 0
+        AND octet_length(issuer_key_id) = 64
+        AND issuer_key_id NOT GLOB '*[^0-9a-f]*'
+    ),
     canonical_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_iou_envelope_receipt_timestamp
@@ -48,6 +55,9 @@ pub struct SqliteIouEnvelopeStore {
     writer: Option<crate::receipt_store::WriterHandle>,
     rollback_anchor: Option<Arc<chio_rollback_anchor::RollbackGenerationAnchor>>,
     receipt_sink_qualification: Option<Arc<ReceiptSinkQualification>>,
+    /// Enrolled Subject keys. An envelope is verified under these on every
+    /// write and read, never under a key it carries.
+    subject_keys: Arc<dyn RoleKeyResolver + Send + Sync>,
 }
 
 impl SqliteIouEnvelopeStore {
@@ -55,6 +65,7 @@ impl SqliteIouEnvelopeStore {
     /// store. Validates the complete receipt schema.
     pub fn open_with_pool(
         pool: Pool<SqliteConnectionManager>,
+        subject_keys: Arc<dyn RoleKeyResolver + Send + Sync>,
     ) -> Result<Self, IouEnvelopeStoreError> {
         let mut connection = pool
             .get()
@@ -66,6 +77,7 @@ impl SqliteIouEnvelopeStore {
             writer: None,
             rollback_anchor: None,
             receipt_sink_qualification: None,
+            subject_keys,
         })
     }
 
@@ -78,6 +90,7 @@ impl SqliteIouEnvelopeStore {
     /// connection; reads keep using the reader pool.
     pub fn open_alongside(
         store: &crate::SqliteReceiptStore,
+        subject_keys: Arc<dyn RoleKeyResolver + Send + Sync>,
     ) -> Result<Self, IouEnvelopeStoreError> {
         let writer = store.writer_handle();
         let mut connection = store.connection().map_err(receipt_error_to_iou)?;
@@ -88,6 +101,7 @@ impl SqliteIouEnvelopeStore {
             writer: Some(writer),
             rollback_anchor: store.rollback_anchor.clone(),
             receipt_sink_qualification: store.receipt_sink_qualification.clone(),
+            subject_keys,
         })
     }
 
@@ -103,8 +117,11 @@ impl SqliteIouEnvelopeStore {
     }
 }
 
-fn encode_envelope(envelope: &IouEnvelope) -> Result<Arc<[u8]>, IouEnvelopeStoreError> {
-    verify_envelope(envelope)?;
+fn encode_envelope(
+    envelope: &IouEnvelope,
+    subject_keys: &dyn RoleKeyResolver,
+) -> Result<Arc<[u8]>, IouEnvelopeStoreError> {
+    verify_envelope(envelope, subject_keys)?;
     let canonical = canonical_json_bytes(envelope)
         .map_err(|err| IouEnvelopeStoreError::Backend(err.to_string()))?;
     if canonical.len() > MAX_IOU_ENVELOPE_BYTES {
@@ -113,25 +130,29 @@ fn encode_envelope(envelope: &IouEnvelope) -> Result<Arc<[u8]>, IouEnvelopeStore
     Ok(Arc::from(canonical.into_boxed_slice()))
 }
 
-fn decode_envelope(canonical: &str) -> Result<IouEnvelope, IouEnvelopeStoreError> {
+fn decode_envelope(
+    canonical: &str,
+    subject_keys: &dyn RoleKeyResolver,
+) -> Result<IouEnvelope, IouEnvelopeStoreError> {
     let envelope = chio_core::canonical::UntrustedJsonText::from_wire(
         canonical.as_bytes(),
         MAX_IOU_ENVELOPE_BYTES,
     )
     .and_then(|input| input.decode_canonical())
     .map_err(|_| IouEnvelopeStoreError::Integrity("canonical input"))?;
-    verify_envelope(&envelope)?;
+    verify_envelope(&envelope, subject_keys)?;
     Ok(envelope)
 }
 
-fn verify_envelope(envelope: &IouEnvelope) -> Result<(), IouEnvelopeStoreError> {
-    if !envelope
-        .verify_integrity_embedded_key()
-        .map_err(|_| IouEnvelopeStoreError::Integrity("signature"))?
-    {
-        return Err(IouEnvelopeStoreError::Integrity("signature"));
-    }
-    Ok(())
+fn verify_envelope(
+    envelope: &IouEnvelope,
+    subject_keys: &dyn RoleKeyResolver,
+) -> Result<(), IouEnvelopeStoreError> {
+    envelope
+        .clone()
+        .verify(subject_keys)
+        .map(|_| ())
+        .map_err(|_| IouEnvelopeStoreError::Integrity("signature"))
 }
 
 #[allow(
@@ -146,7 +167,7 @@ fn insert_envelope_on_connection(
     tenant_id: Option<&str>,
     amount: i64,
     currency: &str,
-    issuer_key_str: &str,
+    issuer_key_id: &str,
     canonical_str: &str,
 ) -> Result<bool, IouEnvelopeStoreError> {
     let inserted = connection
@@ -159,7 +180,7 @@ fn insert_envelope_on_connection(
                 tenant_id,
                 amount_units,
                 currency,
-                issuer_key,
+                issuer_key_id,
                 canonical_json
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(receipt_id) DO NOTHING
@@ -171,7 +192,7 @@ fn insert_envelope_on_connection(
                 tenant_id,
                 amount,
                 currency,
-                issuer_key_str,
+                issuer_key_id,
                 canonical_str,
             ],
         )
@@ -201,11 +222,10 @@ fn insert_envelope_on_connection(
 
 impl IouEnvelopeStore for SqliteIouEnvelopeStore {
     fn insert(&self, envelope: &IouEnvelope) -> Result<bool, IouEnvelopeStoreError> {
-        let canonical_bytes = encode_envelope(envelope)?;
+        let canonical_bytes = encode_envelope(envelope, self.subject_keys.as_ref())?;
         let canonical_str = std::str::from_utf8(&canonical_bytes)
             .map_err(|err| IouEnvelopeStoreError::Backend(err.to_string()))?;
-        let issuer_key_str = serde_json::to_string(&envelope.body.issuer_key)
-            .map_err(|err| IouEnvelopeStoreError::Backend(err.to_string()))?;
+        let issuer_key_id = envelope.signer.to_hex();
         let amount: i64 =
             envelope
                 .body
@@ -224,7 +244,7 @@ impl IouEnvelopeStore for SqliteIouEnvelopeStore {
                 let iou_id = envelope.body.iou_id.clone();
                 let tenant_id = envelope.body.tenant_id.clone();
                 let currency = envelope.body.currency.clone();
-                let issuer_key = issuer_key_str.clone();
+                let issuer_key_id = issuer_key_id.clone();
                 let canonical = canonical_str.to_string();
                 writer
                     .run_write_anchored_metadata(move |connection| {
@@ -250,7 +270,7 @@ impl IouEnvelopeStore for SqliteIouEnvelopeStore {
                             tenant_id.as_deref(),
                             amount,
                             &currency,
-                            &issuer_key,
+                            &issuer_key_id,
                             &canonical,
                         )
                         .map_err(|err| match err {
@@ -291,7 +311,7 @@ impl IouEnvelopeStore for SqliteIouEnvelopeStore {
                     envelope.body.tenant_id.as_deref(),
                     amount,
                     envelope.body.currency.as_str(),
-                    issuer_key_str.as_str(),
+                    issuer_key_id.as_str(),
                     canonical_str,
                 )
             }
@@ -305,7 +325,7 @@ impl IouEnvelopeStore for SqliteIouEnvelopeStore {
         let connection = self.connection()?;
         let row = connection
             .query_row(
-                "SELECT canonical_json, tenant_id, iou_id, amount_units, currency, receipt_timestamp, issuer_key FROM iou_envelope WHERE receipt_id = ?1",
+                "SELECT canonical_json, tenant_id, iou_id, amount_units, currency, receipt_timestamp, issuer_key_id FROM iou_envelope WHERE receipt_id = ?1",
                 params![receipt_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?,
                     row.get::<_, String>(2)?, row.get::<_, i64>(3)?, row.get::<_, String>(4)?,
@@ -315,16 +335,14 @@ impl IouEnvelopeStore for SqliteIouEnvelopeStore {
             .map_err(|err| IouEnvelopeStoreError::Backend(err.to_string()))?;
         match row {
             Some((canonical, tenant, iou_id, amount, currency, timestamp, issuer)) => {
-                let envelope = decode_envelope(&canonical)?;
+                let envelope = decode_envelope(&canonical, self.subject_keys.as_ref())?;
                 if envelope.body.receipt_id != receipt_id
                     || envelope.body.tenant_id != tenant
                     || envelope.body.iou_id != iou_id
                     || i64::try_from(envelope.body.amount_units).ok() != Some(amount)
                     || envelope.body.currency != currency
                     || i64::try_from(envelope.body.receipt_timestamp).ok() != Some(timestamp)
-                    || serde_json::to_string(&envelope.body.issuer_key)
-                        .map_err(|error| IouEnvelopeStoreError::Backend(error.to_string()))?
-                        != issuer
+                    || envelope.signer.to_hex() != issuer
                 {
                     return Err(IouEnvelopeStoreError::Integrity("row binding"));
                 }
@@ -350,7 +368,9 @@ fn receipt_error_to_iou(error: chio_kernel::ReceiptStoreError) -> IouEnvelopeSto
 )]
 mod tests {
     use super::*;
-    use chio_core::crypto::{sha256_hex, Ed25519Backend, Keypair};
+    use std::sync::Arc;
+
+    use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         economics::FinancialReceiptMetadata, economics::SettlementStatus, kinds::TrustLevel,
@@ -398,10 +418,42 @@ mod tests {
             metadata: Some(serde_json::json!({"financial": financial})),
             trust_level: TrustLevel::default(),
             tenant_id: Some("tenant-a".to_string()),
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer: kp.public_key().id(),
+            subject: None,
         };
-        ChioReceipt::sign(body, kp).unwrap()
+        ChioReceipt::sign(
+            body,
+            &RoleSigner::new(AuthorityRole::Receipt, Arc::new(kp.clone())),
+        )
+        .unwrap()
+    }
+
+    const ISSUER_A: [u8; 32] = [71; 32];
+    const ISSUER_B: [u8; 32] = [72; 32];
+
+    /// The Subject keys every test store enrolls.
+    fn subject_keys() -> Arc<DisjointRoleKeys> {
+        Arc::new(
+            DisjointRoleKeys::from_pins([
+                (AuthorityRole::Subject, Keypair::from_seed(&ISSUER_A).public_key()),
+                (AuthorityRole::Subject, Keypair::from_seed(&ISSUER_B).public_key()),
+            ])
+            .unwrap(),
+        )
+    }
+
+    /// An IOU account with its own Subject issuer that trusts `kernel`
+    /// receipts. The issuer and the kernel are always distinct keys.
+    fn account(issuer: Keypair, kernel: &Keypair) -> LocalCreditAccount {
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Receipt, kernel.public_key()),
+            (AuthorityRole::Subject, issuer.public_key()),
+        ])
+        .unwrap();
+        LocalCreditAccount::new(
+            Arc::new(RoleSigner::new(AuthorityRole::Subject, Arc::new(issuer))),
+            Arc::new(keys),
+        )
     }
 
     fn open_store() -> (tempfile::TempDir, SqliteIouEnvelopeStore) {
@@ -413,16 +465,13 @@ mod tests {
             .max_size(2)
             .build(manager)
             .unwrap();
-        (dir, SqliteIouEnvelopeStore::open_with_pool(pool).unwrap())
+        (dir, SqliteIouEnvelopeStore::open_with_pool(pool, subject_keys()).unwrap())
     }
 
     #[test]
     fn insert_then_get_round_trip() {
         let kp = Keypair::generate();
-        let account = LocalCreditAccount::new_with_trusted_kernel_keys(
-            Ed25519Backend::new(kp.clone()),
-            [kp.public_key()],
-        );
+        let account = account(Keypair::from_seed(&ISSUER_A), &kp);
         let receipt = make_priced_receipt(&kp, "rcpt-store-1", 250);
         let envelope = account.evaluate(&receipt).unwrap().unwrap();
         let (_dir, store) = open_store();
@@ -437,10 +486,7 @@ mod tests {
     #[test]
     fn signed_iou_readback_rejects_signature_and_tenant_projection_tampering() {
         let kp = Keypair::from_seed(&[61; 32]);
-        let account = LocalCreditAccount::new_with_trusted_kernel_keys(
-            Ed25519Backend::new(kp.clone()),
-            [kp.public_key()],
-        );
+        let account = account(Keypair::from_seed(&ISSUER_A), &kp);
         let receipt = make_priced_receipt(&kp, "exact-iou", 250);
         let envelope = account.evaluate(&receipt).unwrap().unwrap();
         let directory = tempdir().unwrap();
@@ -451,7 +497,7 @@ mod tests {
                 .max_size(2)
                 .build(SqliteConnectionManager::file(&path))
                 .unwrap();
-            SqliteIouEnvelopeStore::open_with_pool(pool).unwrap()
+            SqliteIouEnvelopeStore::open_with_pool(pool, subject_keys()).unwrap()
         };
         let store = open();
         store.insert(&envelope).unwrap();
@@ -504,10 +550,7 @@ mod tests {
     #[test]
     fn duplicate_insert_is_idempotent() {
         let kp = Keypair::generate();
-        let account = LocalCreditAccount::new_with_trusted_kernel_keys(
-            Ed25519Backend::new(kp.clone()),
-            [kp.public_key()],
-        );
+        let account = account(Keypair::from_seed(&ISSUER_A), &kp);
         let receipt = make_priced_receipt(&kp, "rcpt-store-2", 100);
         let envelope = account.evaluate(&receipt).unwrap().unwrap();
         let (_dir, store) = open_store();
@@ -518,24 +561,18 @@ mod tests {
     #[test]
     fn conflicting_envelope_for_same_receipt_id_errors() {
         let kp_a = Keypair::generate();
-        let kp_b = Keypair::generate();
+        let kp_b = Keypair::from_seed(&ISSUER_B);
         let receipt_a = make_priced_receipt(&kp_a, "rcpt-store-3", 100);
-        let env_a = LocalCreditAccount::new_with_trusted_kernel_keys(
-            Ed25519Backend::new(kp_a.clone()),
-            [kp_a.public_key()],
-        )
+        let env_a = account(Keypair::from_seed(&ISSUER_A), &kp_a)
         .evaluate(&receipt_a)
         .unwrap()
         .unwrap();
-        let env_b = LocalCreditAccount::new_with_trusted_kernel_keys(
-            Ed25519Backend::new(kp_b),
-            [kp_a.public_key()],
-        )
+        let env_b = account(kp_b, &kp_a)
         .evaluate(&receipt_a)
         .unwrap()
         .unwrap();
         assert_eq!(env_a.body.receipt_id, env_b.body.receipt_id);
-        assert_ne!(env_a.body.issuer_key, env_b.body.issuer_key);
+        assert_ne!(env_a.signer, env_b.signer);
         let (_dir, store) = open_store();
         assert!(store.insert(&env_a).unwrap());
         match store.insert(&env_b) {
@@ -555,17 +592,14 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("iou-alongside.sqlite3");
         let receipt_store = crate::SqliteReceiptStore::open(&path).unwrap();
-        let store = SqliteIouEnvelopeStore::open_alongside(&receipt_store).unwrap();
+        let store = SqliteIouEnvelopeStore::open_alongside(&receipt_store, subject_keys()).unwrap();
         assert!(
             store.writer.is_some(),
             "open_alongside must carry the receipt writer handle"
         );
 
         let kp = Keypair::generate();
-        let account = LocalCreditAccount::new_with_trusted_kernel_keys(
-            Ed25519Backend::new(kp.clone()),
-            [kp.public_key()],
-        );
+        let account = account(Keypair::from_seed(&ISSUER_A), &kp);
         let receipt = make_priced_receipt(&kp, "rcpt-alongside-1", 42);
         let envelope = account.evaluate(&receipt).unwrap().unwrap();
         assert!(store.insert(&envelope).unwrap());
@@ -593,7 +627,7 @@ mod tests {
         let snapshot = dir.path().join("before-iou.sqlite3");
         let receipt_store =
             crate::SqliteReceiptStore::open_for_finding_pool(&path, anchor_dir.path()).unwrap();
-        let store = SqliteIouEnvelopeStore::open_alongside(&receipt_store).unwrap();
+        let store = SqliteIouEnvelopeStore::open_alongside(&receipt_store, subject_keys()).unwrap();
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -602,10 +636,7 @@ mod tests {
         std::fs::copy(&path, &snapshot).unwrap();
 
         let kp = Keypair::generate();
-        let account = LocalCreditAccount::new_with_trusted_kernel_keys(
-            Ed25519Backend::new(kp.clone()),
-            [kp.public_key()],
-        );
+        let account = account(Keypair::from_seed(&ISSUER_A), &kp);
         let receipt = make_priced_receipt(&kp, "qualified-iou", 42);
         let envelope = account.evaluate(&receipt).unwrap().unwrap();
         assert!(store.insert(&envelope).unwrap());
@@ -635,30 +666,24 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("iou-writer-failure.sqlite3");
         let receipt_store = crate::SqliteReceiptStore::open(&path).unwrap();
-        let store = SqliteIouEnvelopeStore::open_alongside(&receipt_store).unwrap();
+        let store = SqliteIouEnvelopeStore::open_alongside(&receipt_store, subject_keys()).unwrap();
         assert!(store.writer.is_some());
 
         // Two envelopes share a receipt_id but carry different bytes (different
         // kernel signer), so the second insert conflicts.
         let kp_a = Keypair::generate();
-        let kp_b = Keypair::generate();
+        let kp_b = Keypair::from_seed(&ISSUER_B);
         let receipt = make_priced_receipt(&kp_a, "rcpt-writer-fail-1", 100);
-        let env_a = LocalCreditAccount::new_with_trusted_kernel_keys(
-            Ed25519Backend::new(kp_a.clone()),
-            [kp_a.public_key()],
-        )
+        let env_a = account(Keypair::from_seed(&ISSUER_A), &kp_a)
         .evaluate(&receipt)
         .unwrap()
         .unwrap();
-        let env_b = LocalCreditAccount::new_with_trusted_kernel_keys(
-            Ed25519Backend::new(kp_b),
-            [kp_a.public_key()],
-        )
+        let env_b = account(kp_b, &kp_a)
         .evaluate(&receipt)
         .unwrap()
         .unwrap();
         assert_eq!(env_a.body.receipt_id, env_b.body.receipt_id);
-        assert_ne!(env_a.body.issuer_key, env_b.body.issuer_key);
+        assert_ne!(env_a.signer, env_b.signer);
 
         assert!(store.insert(&env_a).unwrap());
 
