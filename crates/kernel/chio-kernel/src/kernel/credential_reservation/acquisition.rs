@@ -24,6 +24,7 @@ impl<'kernel> PreparedDispatchCredentials<'kernel, '_> {
             execution_nonce,
             durable_nonce_presented,
             approval_intent_hash,
+            ..
         } = self;
         let request = input.request;
         let mut reservation = DispatchCredentialReservation {

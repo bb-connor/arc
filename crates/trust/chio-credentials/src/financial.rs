@@ -1,28 +1,9 @@
-pub const FINANCIAL_AGENT_PASSPORT_SCHEMA_V1: &str = "chio.financial-agent-passport.v1";
-pub const FINANCIAL_AGENT_PASSPORT_SOURCE_MANIFEST_SCHEMA_V1: &str =
-    "chio.financial-agent-passport.source-manifest.v1";
-pub const PRESENTED_FINANCIAL_AGENT_PASSPORT_SCHEMA_V1: &str =
-    "chio.financial-agent-passport.presentation.v1";
-pub const FINANCIAL_PASSPORT_PRESENTATION_CHALLENGE_SCHEMA_V1: &str =
-    "chio.financial-agent-passport-presentation-challenge.v1";
-pub const FINANCIAL_PASSPORT_PRESENTATION_RESPONSE_SCHEMA_V1: &str =
-    "chio.financial-agent-passport-presentation-response.v1";
-
 const FINANCIAL_CREDENTIAL_ID_DOMAIN: &[u8] = b"chio.fincred.credential-id.v1\0";
-const PASSPORT_CREDENTIAL_REF_DOMAIN: &[u8] = b"chio.financial-agent-passport.credential-ref.v1\0";
-const PASSPORT_SOURCE_MANIFEST_ID_DOMAIN: &[u8] =
-    b"chio.financial-agent-passport.source-manifest-id.v1\0";
-const PASSPORT_PRESENTATION_DIGEST_DOMAIN: &[u8] =
-    b"chio.financial-agent-passport.presentation-digest.v1\0";
-const PASSPORT_PRESENTATION_CHALLENGE_DIGEST_DOMAIN: &[u8] =
-    b"chio.financial-agent-passport.presentation-challenge-digest.v1\0";
 
 const MAX_FINANCIAL_SOURCE_ARTIFACTS: usize = 256;
 const MAX_FINANCIAL_BOUNDARY_PROOFS: usize = 32;
 const MAX_FINANCIAL_POSITIONS: usize = 64;
 const MAX_FINANCIAL_IDENTIFIER_BYTES: usize = 512;
-const MAX_FINANCIAL_SOURCE_ARTIFACT_BYTES: usize = 512 * 1024;
-const MAX_FINANCIAL_SOURCE_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_FINANCIAL_PRESENTATION_BYTES: usize = 16 * 1024 * 1024;
 const I_JSON_MAX_SAFE_INTEGER: u64 = MAX_I_JSON_SAFE_INTEGER;
 
@@ -210,11 +191,6 @@ impl FinancialCredentialEnvelope {
         Ok(sha256_hex(&preimage))
     }
 
-    fn validate_contract(&self) -> Result<(), CredentialError> {
-        let (issued_at, expires_at) = self.validate_contract_shape()?;
-        validate_financial_evidence(self, issued_at, expires_at)
-    }
-
     fn validate_contract_shape(&self) -> Result<(u64, u64), CredentialError> {
         let expected_family =
             FinancialCredentialFamilyV1::from_schema(&self.schema).ok_or_else(|| {
@@ -276,8 +252,11 @@ impl FinancialCredentialEnvelope {
     }
 }
 
+/// Issue a financial credential from issuance input `chio-credit` has
+/// already verified under the source's trust pins. `issuer` signs under the
+/// `Subject` role; the credential names it by `did:chio` key id only.
 pub fn issue_financial_credential(
-    issuer_keypair: &Keypair,
+    issuer_signer: &RoleSigner,
     issuer_key_epoch: u64,
     input: chio_credit::financial_credentials::VerifiedFinancialCredentialIssuanceV1,
     issued_at: u64,
@@ -295,7 +274,8 @@ pub fn issue_financial_credential(
         return Err(CredentialError::InvalidCredentialValidityWindow);
     }
     let family = credential_subject.family();
-    let issuer = DidChio::from_public_key(issuer_keypair.public_key())?;
+    let issuer_key = issuer_signer.public_key()?;
+    let issuer = DidChio::for_public_key(&issuer_key);
     let mut envelope = FinancialCredentialEnvelope {
         schema: family.schema().to_string(),
         family,
@@ -319,27 +299,37 @@ pub fn issue_financial_credential(
             created: rfc3339_from_unix(issued_at)?,
             proof_purpose: PROOF_PURPOSE.to_string(),
             verification_method: issuer.verification_method_id(),
-            proof_value: String::new(),
+            // Replaced by the issuer signature below, before the envelope
+            // leaves this function. The signing body excludes the proof.
+            proof_value: Signature::from_bytes(&[0; chio_core::crypto::SIGNATURE_LEN])?,
         },
     };
     envelope.credential_id = envelope.recompute_credential_id()?;
-    envelope.validate_contract()?;
-    envelope.proof.proof_value = issuer_keypair
-        .sign_wrapped(
-            envelope.family().schema(),
-            &chio_core::canonical::CanonicalBytes::from_serializable(&envelope.signing_body())?,
-        )?
-        .to_hex();
+    envelope.validate_contract_shape()?;
+    let (outcome, _) = chio_core::crypto::sign_wrapped(
+        issuer_signer,
+        envelope.family().schema(),
+        &envelope.signing_body(),
+    )?;
+    if outcome.public_key != issuer_key {
+        return Err(chio_core::Error::SignerKeyMismatch.into());
+    }
+    envelope.proof.proof_value = outcome.signature;
     Ok(envelope)
 }
 
+/// Verify a financial credential: its shape, its validity at `now`, the
+/// issuer signature under the key `keys` enrolls for the `Subject` role with
+/// the issuer DID's key id, and its source evidence against the source keys
+/// the verifier pins (`source`, and `member` for credit report sources).
 pub fn inspect_financial_credential_signature(
     credential: &FinancialCredentialEnvelope,
+    keys: &dyn RoleKeyResolver,
+    source: &PublicKey,
+    member: Option<&PublicKey>,
     now: u64,
 ) -> Result<(), CredentialError> {
-    credential.validate_contract()?;
-    let issued_at = unix_from_rfc3339(&credential.issuance_date)?;
-    let expires_at = unix_from_rfc3339(&credential.expiration_date)?;
+    let (issued_at, expires_at) = credential.validate_contract_shape()?;
     if now < issued_at {
         return Err(CredentialError::CredentialNotYetValid);
     }
@@ -347,25 +337,16 @@ pub fn inspect_financial_credential_signature(
         return Err(CredentialError::CredentialExpired);
     }
     let issuer = DidChio::from_str(&credential.issuer)?;
-    let signature = Signature::from_hex(&credential.proof.proof_value)?;
-    if chio_core::crypto::verify_wrapped(
-        issuer.public_key(),
+    verify_for_role(
+        keys,
+        AuthorityRole::Subject,
         credential.family().schema(),
+        issuer.key_id(),
         &credential.signing_body(),
-        &signature,
+        &credential.proof.proof_value,
     )
-    .is_err()
-    {
-        return Err(CredentialError::InvalidCredentialSignature);
-    }
-    for source_proof in &credential.evidence.source_completeness_attestations {
-        if source_proof.body.checkpoint_authority_key != source_proof.signer_key
-            || !source_proof.verify_signature(&source_proof.signer_key)?
-        {
-            return Err(CredentialError::InvalidCredentialSignature);
-        }
-    }
-    Ok(())
+    .map_err(|error| signature_error(error, CredentialError::InvalidCredentialSignature))?;
+    validate_financial_evidence(credential, issued_at, expires_at, keys, source, member)
 }
 
 pub fn decode_financial_credential(
@@ -377,10 +358,9 @@ pub fn decode_financial_credential(
     )?
     .decode_signed()?;
     preflight_financial_credential_value(&value)?;
-    let credential: FinancialCredentialEnvelope = serde_json::from_value(value)
-        .map_err(|error| invalid_financial_error(error.to_string()))?;
-    credential.validate_contract()?;
-    Ok(credential)
+    // Deserialization checks the shape. Source evidence binds only under the
+    // verifier's pins, in `inspect_financial_credential_signature`.
+    serde_json::from_value(value).map_err(|error| invalid_financial_error(error.to_string()))
 }
 
 fn preflight_financial_credential_value(
@@ -411,57 +391,6 @@ fn preflight_financial_credential_value(
     Ok(expected_family)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-pub enum FinancialPassportCredentialFamily {
-    Reputation,
-    CreditScorecard,
-    ExposureHistory,
-    SettlementReliability,
-    PremiumHistory,
-    LossHistory,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinancialPassportManifestLeaf {
-    pub credential_id: String,
-    pub family: FinancialPassportCredentialFamily,
-    pub credential_ref_digest: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinancialPassportSourceManifest {
-    pub schema: String,
-    pub source_passport_id: String,
-    pub issuer: String,
-    pub subject: String,
-    pub issued_at: u64,
-    pub expires_at: u64,
-    pub credential_count: u64,
-    pub credential_root: String,
-    pub merkle_roots: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub enterprise_identity_provenance: Vec<EnterpriseIdentityProvenance>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trust_tier: Option<TrustTier>,
-}
-
-pub type SignedFinancialPassportSourceManifest =
-    chio_core::receipt::lineage::SignedExportEnvelope<FinancialPassportSourceManifest>;
-
-impl chio_core::receipt::lineage::SignedExportPayload for FinancialPassportSourceManifest {
-    const SCHEMA_ID: &'static str = FINANCIAL_AGENT_PASSPORT_SOURCE_MANIFEST_SCHEMA_V1;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinancialPassportMembershipProof {
-    pub leaf: FinancialPassportManifestLeaf,
-    pub proof: chio_core::MerkleProof,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(
     tag = "kind",
@@ -472,151 +401,6 @@ pub struct FinancialPassportMembershipProof {
 pub enum FinancialPassportCredential {
     Reputation(Box<ReputationCredential>),
     Financial(Box<FinancialCredentialEnvelope>),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FinancialPassportValidityWindow {
-    pub issued_at: u64,
-    pub expires_at: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinancialAgentPassport {
-    pub schema: String,
-    pub subject: String,
-    pub credentials: Vec<FinancialPassportCredential>,
-    pub merkle_roots: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub enterprise_identity_provenance: Vec<EnterpriseIdentityProvenance>,
-    pub issued_at: String,
-    pub valid_until: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trust_tier: Option<TrustTier>,
-    pub source_manifest: SignedFinancialPassportSourceManifest,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PresentedFinancialAgentPassport {
-    pub schema: String,
-    pub source_manifest: SignedFinancialPassportSourceManifest,
-    pub credentials: Vec<FinancialPassportCredential>,
-    pub membership_proofs: Vec<FinancialPassportMembershipProof>,
-    pub challenge_digest: String,
-    pub presentation_digest: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinancialPassportCredentialSelector {
-    pub family: FinancialPassportCredentialFamily,
-    pub credential_ref_digest: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinancialPassportPresentationChallenge {
-    pub schema: String,
-    pub verifier: String,
-    pub verifier_key_epoch: u64,
-    pub challenge_id: String,
-    pub nonce: String,
-    pub issued_at: String,
-    pub expires_at: String,
-    pub source_passport_id: String,
-    pub selectors: Vec<FinancialPassportCredentialSelector>,
-    pub challenge_digest: String,
-}
-
-pub type SignedFinancialPassportPresentationChallenge =
-    chio_core::receipt::lineage::SignedExportEnvelope<FinancialPassportPresentationChallenge>;
-
-impl chio_core::receipt::lineage::SignedExportPayload for FinancialPassportPresentationChallenge {
-    const SCHEMA_ID: &'static str = FINANCIAL_PASSPORT_PRESENTATION_CHALLENGE_SCHEMA_V1;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinancialPassportPresentationResponse {
-    pub schema: String,
-    pub challenge: SignedFinancialPassportPresentationChallenge,
-    pub presentation: PresentedFinancialAgentPassport,
-    pub proof: PresentationProof,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UnsignedFinancialPassportPresentationResponse<'a> {
-    schema: &'a str,
-    challenge: &'a SignedFinancialPassportPresentationChallenge,
-    presentation: &'a PresentedFinancialAgentPassport,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct FinancialPassportChallengeIdentity {
-    pub verifier: String,
-    pub challenge_id: String,
-    pub nonce: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PassportPresentationChallengeUseError {
-    AlreadyUsed,
-    Unavailable,
-}
-
-pub trait PassportPresentationChallengeUseStore {
-    fn consume_once(
-        &mut self,
-        identity: &FinancialPassportChallengeIdentity,
-    ) -> Result<(), PassportPresentationChallengeUseError>;
-}
-
-#[derive(Debug, Default)]
-pub struct OfflinePassportPresentationChallengeUseStore {
-    used_challenges: BTreeSet<FinancialPassportChallengeIdentity>,
-}
-
-impl PassportPresentationChallengeUseStore for OfflinePassportPresentationChallengeUseStore {
-    fn consume_once(
-        &mut self,
-        identity: &FinancialPassportChallengeIdentity,
-    ) -> Result<(), PassportPresentationChallengeUseError> {
-        if self.used_challenges.insert(identity.clone()) {
-            Ok(())
-        } else {
-            Err(PassportPresentationChallengeUseError::AlreadyUsed)
-        }
-    }
-}
-
-#[path = "financial/agent_passport.rs"]
-mod financial_agent_passport;
-
-use financial_agent_passport::validate_financial_agent_passport_contract;
-pub use financial_agent_passport::{
-    build_financial_agent_passport, build_presented_financial_agent_passport,
-    create_financial_passport_presentation_challenge, inspect_financial_agent_passport,
-    inspect_financial_passport_presentation_challenge, inspect_financial_passport_presentation_response,
-    inspect_financial_passport_source_manifest_signature, inspect_presented_financial_agent_passport,
-    issue_financial_passport_source_manifest, respond_to_financial_passport_presentation_challenge,
-};
-
-#[path = "financial/authority.rs"]
-mod financial_authority;
-pub use financial_authority::*;
-
-pub fn decode_financial_agent_passport(bytes: &[u8]) -> Result<FinancialAgentPassport, CredentialError> {
-    let value: serde_json::Value = chio_core::canonical::UntrustedJsonText::from_wire(
-        bytes,
-        MAX_FINANCIAL_PRESENTATION_BYTES,
-    )?
-    .decode_signed()?;
-    let passport: FinancialAgentPassport = serde_json::from_value(value)
-        .map_err(|error| invalid_financial_error(error.to_string()))?;
-    validate_financial_agent_passport_contract(&passport)?;
-    Ok(passport)
 }
 
 #[path = "financial/validation.rs"]

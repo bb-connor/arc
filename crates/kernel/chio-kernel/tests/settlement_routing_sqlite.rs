@@ -1,3 +1,7 @@
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
+use role_authorities::role_authorities;
+
 use std::error::Error;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -238,10 +242,13 @@ impl SettlementHook for AcceptingHook {
     }
 }
 
-fn kernel_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: Vec::new(),
+fn kernel_config() -> Result<KernelConfig, KernelError> {
+    Ok(KernelConfig {
+        authorities: role_authorities(Keypair::generate())
+            .map_err(|error| KernelError::Internal(error.to_string()))?,
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: sha256_hex(b"settlement-routing-sqlite-test-policy"),
         allow_sampling: false,
@@ -256,7 +263,7 @@ fn kernel_config() -> KernelConfig {
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+    })
 }
 
 fn scope() -> ChioScope {
@@ -322,7 +329,9 @@ fn unsettled_kernel(
     receipts: &Arc<SqliteReceiptStore>,
     authority: &SqliteAuthorityStore,
 ) -> Result<(ChioKernel, CapabilityToken), KernelError> {
-    let mut kernel = ChioKernel::new_with_clock(kernel_config(), chio_test_support::clock::clock());
+    let mut kernel =
+        ChioKernel::new_with_clock(kernel_config()?, chio_test_support::clock::clock())
+            .map_err(|error| KernelError::Internal(error.to_string()))?;
     kernel
         .configure_durable_admission(DurableAdmissionMode::Monetary, false)
         .map_err(KernelError::from)?;

@@ -182,6 +182,8 @@ impl HttpResponse {
 pub enum HttpTransportError {
     #[error("urn:chio:error:transport:http-failed")]
     Build(#[source] reqwest::Error),
+    #[error("TLS configuration was refused")]
+    Tls(#[source] chio_tls::TlsError),
     #[error("urn:chio:error:transport:invalid-request-shape")]
     InvalidHeader {
         name: String,
@@ -284,7 +286,21 @@ pub trait ProviderHttpTransport: Send + Sync {
     async fn post_ndjson(&self, path: &str, body: &[u8]) -> Result<Vec<u8>, HttpTransportError>;
 }
 
+/// The TLS configuration of every provider transport: the `External` profile
+/// of `chio-tls` (hybrid key exchange only, the Mozilla roots plus the
+/// operator roots named by `CHIO_TLS_EXTRA_ROOTS`) with HTTP/1.1. This is the
+/// one place the profile of provider clients is chosen.
+fn external_tls() -> Result<chio_tls::rustls::ClientConfig, chio_tls::TlsError> {
+    chio_tls::external_client(
+        &chio_tls::ExternalTrust::from_environment()?,
+        None,
+        &[b"http/1.1"],
+    )
+}
+
 /// A [`reqwest`]-backed implementation of [`ProviderHttpTransport`].
+///
+/// Its client speaks TLS 1.3 with the `External` profile and HTTP/1.1 only.
 pub struct HttpTransport {
     client: reqwest::Client,
     config: HttpTransportConfig,
@@ -308,9 +324,11 @@ impl HttpTransport {
         }
         let default_headers = default_headers_for_config(&config)?;
 
+        let tls = external_tls().map_err(HttpTransportError::Tls)?;
         // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: shared provider-adapter
         // transport client; egress is bounded by the validated base URL.
         let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(config.timeout)
             .build()
@@ -1415,6 +1433,29 @@ mod tests {
             error,
             HttpTransportError::Connect { .. } | HttpTransportError::Request { .. }
         ));
+    }
+
+    #[test]
+    fn transport_builds_with_the_external_profile() {
+        let config = external_tls().test_unwrap();
+        chio_tls::ensure_client_profile(&config, chio_tls::Profile::External).test_unwrap();
+        assert_eq!(config.alpn_protocols, vec![b"http/1.1".to_vec()]);
+        let transport =
+            HttpTransport::new(HttpTransportConfig::new("https://api.example.test")).test_unwrap();
+        assert_eq!(transport.base_url(), "https://api.example.test");
+    }
+
+    #[test]
+    fn tls_refusal_is_a_distinct_transport_error() {
+        let error = HttpTransportError::Tls(chio_tls::TlsError::ExtraRoots {
+            reason: "the file cannot be opened",
+        });
+        assert_eq!(error.to_string(), "TLS configuration was refused");
+        let source = std::error::Error::source(&error).map(ToString::to_string);
+        assert_eq!(
+            source.as_deref(),
+            Some("CHIO_TLS_EXTRA_ROOTS could not be loaded: the file cannot be opened")
+        );
     }
 }
 

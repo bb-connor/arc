@@ -22,6 +22,7 @@ dotnet add package Backbay.Chio.Middleware
 
 Targets `net8.0`. Requires a running Chio sidecar (defaults to
 `http://127.0.0.1:9090`).
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
 
 ## Quickstart
 

@@ -22,6 +22,7 @@ npm install @chio-protocol/ai-sdk
 Requires the Chio sidecar running locally (default
 `http://127.0.0.1:9090`). Peer dependencies: `ai@>=7 <8`,
 `zod@^3.25.76 || ^4.1.8`.
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
 
 ## Quickstart
 

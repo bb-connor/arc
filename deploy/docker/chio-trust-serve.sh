@@ -10,7 +10,10 @@
 # demo tokens are public strings, so they are accepted only when CHIO_DEMO=1
 # names a local demonstration. The listener serves TLS from CHIO_TLS_CERT and
 # CHIO_TLS_KEY, or plaintext only under CHIO_DEMO=1 or CHIO_ALLOW_PLAINTEXT=1
-# behind a protecting proxy.
+# behind a protecting proxy. CHIO_TLS_PROFILE selects the TLS profile: `chio`
+# (the default: other Chio processes, ML-KEM-1024 and ML-DSA-87) or `public`
+# (browsers and third parties, hybrid key exchange). Any other value, or a
+# profile without TLS, is refused.
 set -eu
 
 demo_kernel_host_token=demo-control-token
@@ -46,6 +49,14 @@ if [ -n "${CHIO_TLS_CERT:-}" ] || [ -n "${CHIO_TLS_KEY:-}" ]; then
   [ -n "${CHIO_TLS_CERT:-}" ] && [ -n "${CHIO_TLS_KEY:-}" ] \
     || refuse "set both CHIO_TLS_CERT and CHIO_TLS_KEY"
   set -- --tls-cert "$CHIO_TLS_CERT" --tls-key "$CHIO_TLS_KEY"
+  if [ -n "${CHIO_TLS_PROFILE+set}" ]; then
+    case "$CHIO_TLS_PROFILE" in
+      chio | public) set -- "$@" --tls-profile "$CHIO_TLS_PROFILE" ;;
+      *) refuse "CHIO_TLS_PROFILE must be chio or public" ;;
+    esac
+  fi
+elif [ -n "${CHIO_TLS_PROFILE+set}" ]; then
+  refuse "CHIO_TLS_PROFILE needs CHIO_TLS_CERT and CHIO_TLS_KEY"
 elif [ "${CHIO_DEMO:-}" = 1 ] || [ "${CHIO_ALLOW_PLAINTEXT:-}" = 1 ]; then
   set -- --allow-plaintext
 else

@@ -10,7 +10,9 @@ use chio_core_types::receipt::evidence::{
 };
 
 use super::*;
-use crate::evidence_verify::tests::{build_checkpoint, build_checkpoint_with_previous, trusting};
+use crate::evidence_verify::tests::{
+    build_checkpoint, build_checkpoint_with_previous, signer_key, trusting,
+};
 use crate::evidence_verify::{
     build_checkpoint_transparency, build_trust_anchored_checkpoint_publication,
     checkpoint_chain_leaf_hash, validate_checkpoint,
@@ -28,7 +30,7 @@ fn evidence_export_marks_unanchored_publication_as_transparency_preview() {
         &[b"three".to_vec(), b"four".to_vec()],
         &keypair,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &[checkpoint_chain_leaf_hash(&first.body).expect("first chain leaf")],
@@ -48,11 +50,9 @@ fn evidence_export_marks_unanchored_publication_as_transparency_preview() {
             oldest_live_receipt_timestamp: None,
         },
     };
-    let transparency = build_checkpoint_transparency(
-        &[first.clone(), second],
-        &trusting([&first.body.kernel_key]),
-    )
-    .expect("transparency summary");
+    let transparency =
+        build_checkpoint_transparency(&[first.clone(), second], &trusting([&signer_key(&first)]))
+            .expect("transparency summary");
 
     let claims = build_evidence_transparency_claims(&bundle, &transparency, None);
     assert_eq!(
@@ -91,7 +91,7 @@ fn evidence_export_marks_bound_publication_as_trust_anchored() {
         &[b"three".to_vec(), b"four".to_vec()],
         &keypair,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &[checkpoint_chain_leaf_hash(&first.body).expect("first chain leaf")],
@@ -113,7 +113,7 @@ fn evidence_export_marks_bound_publication_as_trust_anchored() {
     };
     let mut transparency = build_checkpoint_transparency(
         &[first.clone(), second.clone()],
-        &trusting([&first.body.kernel_key]),
+        &trusting([&signer_key(&first)]),
     )
     .expect("summary");
     let binding = chio_core_types::receipt::checkpoint::CheckpointPublicationTrustAnchorBinding {
@@ -133,13 +133,13 @@ fn evidence_export_marks_bound_publication_as_trust_anchored() {
         build_trust_anchored_checkpoint_publication(
             &first,
             binding.clone(),
-            &trusting([&first.body.kernel_key]),
+            &trusting([&signer_key(&first)]),
         )
         .expect("first anchored publication"),
         build_trust_anchored_checkpoint_publication(
             &second,
             binding,
-            &trusting([&second.body.kernel_key]),
+            &trusting([&signer_key(&second)]),
         )
         .expect("second anchored publication"),
     ];
