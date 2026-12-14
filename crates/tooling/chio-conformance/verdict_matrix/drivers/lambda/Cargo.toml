@@ -17,6 +17,7 @@ name = "chio-verdict-matrix-driver-lambda"
 path = "src/main.rs"
 
 [dependencies]
+chio-tls = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 reqwest = { workspace = true, features = ["blocking", "json", "rustls"] }

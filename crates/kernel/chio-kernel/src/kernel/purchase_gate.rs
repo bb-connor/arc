@@ -5,7 +5,7 @@ use base64::Engine as _;
 use chio_core::capability::scope::{
     Constraint, FindingPurchaseMarkerV1, FindingSettlementSelector, MonetaryAmount, ToolGrant,
 };
-use chio_core::crypto::{KeyId, PublicKey};
+use chio_core::crypto::{AuthorityRole, KeyId, PublicKey};
 
 use super::delivery_contract::{
     finding_status_delivery_denial, preserve_terminal_delivery_denial, DeliveryEvaluation,
@@ -161,21 +161,6 @@ pub(crate) fn purchase_marked_grant(
 }
 
 impl ChioKernel {
-    /// Pin the long-lived signer for cognition-market pool mutation receipts.
-    /// Reinstall this key unchanged when the ordinary kernel key rotates.
-    pub fn set_finding_pool_receipt_authority(
-        &mut self,
-        authority: chio_core::crypto::Keypair,
-    ) -> Result<(), crate::finding_pool::FindingPoolLedgerError> {
-        if self.finding_pool_receipt_authority.is_some() {
-            return Err(
-                crate::finding_pool::FindingPoolLedgerError::ReceiptAuthorityAlreadyConfigured,
-            );
-        }
-        self.finding_pool_receipt_authority = Some(authority);
-        Ok(())
-    }
-
     /// Pin the single qualified pool ledger for this deployment kernel.
     /// Once installed it cannot be replaced, preventing callers from routing
     /// successive debits for one signed allocation through disjoint ledgers.
@@ -187,10 +172,12 @@ impl ChioKernel {
             return Err(crate::finding_pool::FindingPoolLedgerError::AlreadyConfigured);
         }
         let receipt_authority = self
-            .finding_pool_receipt_authority
-            .as_ref()
-            .ok_or(crate::finding_pool::FindingPoolLedgerError::ReceiptAuthorityMissing)?
-            .public_key();
+            .authority_snapshot()
+            .authorities()
+            .slot_keys()
+            .find(|(role, _)| *role == AuthorityRole::FindingPool)
+            .map(|(_, key)| key.clone())
+            .ok_or(crate::finding_pool::FindingPoolLedgerError::ReceiptAuthorityMissing)?;
         if self.receipt_store.is_none() {
             return Err(crate::finding_pool::FindingPoolLedgerError::DurableReceiptStoreMissing);
         }

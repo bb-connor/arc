@@ -702,8 +702,8 @@ pub struct KeyLogState {
     signing_epoch: u64,
     artifact_time_policy_binding: Hash,
     tree_size: LogPosition,
-    /// The highest position a verified seal covers. `None` until seal
-    /// delegations exist (w2a B1), because every seal is refused.
+    /// The highest position a verified seal covers. `None` until replay
+    /// reads seals: retained state imports none yet.
     sealed_through: Option<LogPosition>,
     /// Position of a `Recover` that waits for a seal. Until a sealed head
     /// covers it the event has no effect, and the log takes no further
@@ -886,8 +886,8 @@ impl KeyLogState {
                     event.verify_recovery(&policy.recovery_keys, policy.recovery_threshold)?;
                     introduce_key(&mut introduced_key_ids, event.body.key_id)?;
                     // A `Recover` takes effect only under a sealed head that
-                    // covers it. No seal is accepted until seal delegations
-                    // exist (w2a B1), so it is retained without effect: the
+                    // covers it. Replay reads no seals yet, so it is
+                    // retained without effect: the
                     // current key stays as it is, and no activation may name
                     // the event.
                     if witnessed_activations.get(&event.body.event_id).is_some() {
@@ -1056,8 +1056,8 @@ impl KeyLogState {
         self.tree_size
     }
 
-    /// The highest position a verified seal covers. `None` until seal
-    /// delegations exist (w2a B1).
+    /// The highest position a verified seal covers. `None` until replay
+    /// reads seals: retained state imports none yet.
     #[must_use]
     pub fn sealed_through(&self) -> Option<LogPosition> {
         self.sealed_through
@@ -1132,7 +1132,7 @@ impl KeyLogState {
     /// The result is [`KeyStatusVerification::SignatureVerified`], with every
     /// status change after [`Self::sealed_through`] provisional. The
     /// archive result needs the sealed head's pin, which only a verified
-    /// seal supplies (w2a B1); until then a covered position still yields
+    /// seal in replay supplies; until then a covered position still yields
     /// the weaker result.
     pub fn verification_key_for_artifact(
         &self,

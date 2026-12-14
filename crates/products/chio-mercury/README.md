@@ -18,7 +18,7 @@ cargo run -p chio-mercury -- pilot export \
   --output "$mercury_example_dir/pilot"
 kernel_public_key="$(jq -r .primary.kernelPublicKey "$mercury_example_dir/pilot/pilot-summary.json")"
 jq -n --arg key "$kernel_public_key" \
-  '{schema: "chio.verifier-trust.v1", kernel_keys: [$key], exchange_keys: [], root_policy_keys: []}' \
+  '{schema: "chio.verifier-trust.v1", kernels: [{receipt: $key}], exchange_keys: [], root_policy_keys: []}' \
   > "$mercury_example_dir/verifier-trust.json"
 cargo run -p chio-mercury -- --json verify \
   --input "$mercury_example_dir/pilot/primary/proof-package.json" \
@@ -53,8 +53,8 @@ These records describe the fixture exercise.
   and the pipeline exports against the kernel key their own run generated and
   signed with (`kernelPublicKey` in the run paths). The core `verify` method is a
   library-only integrity check that selects no trusted kernel-key set.
-- Mercury enforces the trust file's `kernel_keys`. A trust file that sets
-  `checkpoint_keys`, `checkpoint_trust_anchor` or `required_columns` is refused
+- Mercury enforces the trust file's `kernels[].receipt` keys. A trust file that sets
+  `kernels[].checkpoint`, `checkpoint_trust_anchor` or `required_columns` is refused
   with `bundle-feature-unsupported`, so a Mercury verdict never accepts a trust
   file `chio-verify` would refuse. An unpinned signer is refused with
   `bundle-trust-missing`, as in `chio-verify`.

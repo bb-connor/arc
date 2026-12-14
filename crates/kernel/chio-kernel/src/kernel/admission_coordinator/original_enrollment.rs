@@ -81,6 +81,10 @@ impl PendingEnrollment {
 impl ChioKernel {
     /// The caller owns this operation and the mutation gate. The first
     /// replay probe happened before ownership, so check absence again here.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     pub(super) fn retain_before_first_write(
         &self,
         _gate: &AdmissionMutationGuard<'_>,

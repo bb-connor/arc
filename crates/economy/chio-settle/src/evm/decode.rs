@@ -49,7 +49,7 @@ pub(super) fn extract_escrow_created_id(
     extract_event_topic(
         receipt,
         escrow_contract,
-        "EscrowCreated(bytes32,bytes32,address,address,address,uint256,uint256,address)",
+        IChioEscrow::EscrowCreated::SIGNATURE,
         1,
         "escrow_id",
     )
@@ -62,7 +62,7 @@ pub(super) fn extract_bond_locked_identity(
     let log = find_single_contract_event(
         receipt,
         bond_vault_contract,
-        "BondLocked(bytes32,bytes32,bytes32,address,address,uint256,uint256)",
+        IChioBondVault::BondLocked::SIGNATURE,
     )?;
     Ok((
         extract_topic_hex(log, 1, "vault_id")?,
@@ -209,14 +209,6 @@ pub(super) fn request_value(call: &PreparedEvmCall) -> Value {
     value
 }
 
-pub(super) fn parse_eip155_chain_id(chain_id: &str) -> Result<u64, SettlementError> {
-    let raw = chain_id
-        .strip_prefix("eip155:")
-        .ok_or_else(|| SettlementError::Unsupported(format!("unsupported chain id {chain_id}")))?;
-    raw.parse::<u64>()
-        .map_err(|error| SettlementError::InvalidInput(error.to_string()))
-}
-
 pub(super) fn encode_call<C: SolCall>(call: C) -> String {
     format!("0x{}", hex::encode(call.abi_encode()))
 }
@@ -262,4 +254,9 @@ pub(super) fn u256_to_u128(value: U256, field: &str) -> Result<u128, SettlementE
         )));
     }
     Ok((u128::from(limbs[1]) << 64) | u128::from(limbs[0]))
+}
+
+pub(super) fn u256_to_u64(value: U256, field: &str) -> Result<u64, SettlementError> {
+    u64::try_from(value)
+        .map_err(|_| SettlementError::InvalidInput(format!("{field} does not fit u64")))
 }

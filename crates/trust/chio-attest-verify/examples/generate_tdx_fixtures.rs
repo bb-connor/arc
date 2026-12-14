@@ -154,13 +154,15 @@ mod inner {
     }
 
     pub(super) fn run() {
-        let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+        let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
         let bound = expect_report_data(&kernel, &RECEIPT_ROOT);
 
         let mut tampered_upper_half = bound;
         tampered_upper_half[40] = 0x01;
-        let unrelated_pair =
-            expect_report_data(&Keypair::from_seed(&[0xCC; 32]).public_key(), &[0xDD; 32]);
+        let unrelated_pair = expect_report_data(
+            &Keypair::from_seed(&[0xCC; 32]).public_key().id(),
+            &[0xDD; 32],
+        );
 
         let positives: Vec<FixtureSpec> = vec![
             FixtureSpec {

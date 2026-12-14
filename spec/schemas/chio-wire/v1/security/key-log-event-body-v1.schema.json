@@ -25,7 +25,7 @@
     "keyLogIdentifier": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:/-]+$" },
     "hash": { "type": "string", "pattern": "^0x[0-9a-f]{64}$" },
     "algorithm": { "enum": ["ed25519", "p256", "p384", "hybrid"] },
-    "publicKey": { "type": "string", "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}):[0-9a-f]{3904}:(ed25519|p256|p384)\\+mldsa65)$" },
+    "publicKey": { "type": "string", "minLength": 3460, "maxLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$" },
     "operation": {
       "oneOf": [
         { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "genesis" } } },

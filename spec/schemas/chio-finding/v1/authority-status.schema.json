@@ -58,7 +58,9 @@
     },
     "signature": {
       "type": "string",
-      "pattern": "^[0-9a-f]{128}$"
+      "minLength": 6175,
+      "maxLength": 6175,
+      "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$"
     }
   },
   "$defs": {

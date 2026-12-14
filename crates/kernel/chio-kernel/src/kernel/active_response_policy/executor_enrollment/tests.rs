@@ -103,13 +103,11 @@ fn approving_subject_added_after_install_blocks_live_use() -> TestResult {
 fn live_policy_authority_conflicts_are_checked_at_install() -> TestResult {
     let mut kernel =
         ChioKernel::new_with_clock(settlement_test_config(), chio_test_support::clock::clock())?;
-    let submission = Keypair::generate().public_key();
     let policy = Keypair::generate().public_key();
     let approver = Keypair::generate().public_key();
-    kernel.active_response_submission_authority = Some(submission.clone());
     kernel.threshold_approval_policy_authorities = vec![policy.clone()];
     kernel.set_governed_approval_policy("tenant".into(), vec![approver.clone()])?;
-    for key in [submission, policy, approver] {
+    for key in [policy, approver] {
         assert!(kernel
             .set_active_response_executor_authority(executor(&key)?)
             .is_err());

@@ -70,7 +70,7 @@ pub struct PreparedHttpEgressContract {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum HttpEgressError {
     #[cfg(any(feature = "reqwest-egress", feature = "ureq-egress"))]
-    #[error("urn:chio:error:transport:http-failed")]
+    #[error("{0}")]
     Transport(#[from] RequestFailure),
     #[error("outbound HTTP egress requires a declared HttpEgressContract")]
     MissingContract,
@@ -833,9 +833,9 @@ pub mod ureq_helper;
 
 #[cfg(feature = "ureq-egress")]
 pub use ureq_helper::{
-    system_lookup, BlockingContractAgent, BlockingContractRequest, BlockingContractResponse,
-    BlockingContractStream, BlockingContractTls, CappedBody, ClientIdentityPem, ContractLookup,
-    InvalidTlsMaterial,
+    system_lookup, ureq_tls_config, BlockingContractAgent, BlockingContractRequest,
+    BlockingContractResponse, BlockingContractStream, BlockingContractTls, CappedBody,
+    ClientIdentityPem, ContractLookup, InvalidTlsMaterial,
 };
 
 #[cfg(feature = "reqwest-egress")]

@@ -1,5 +1,5 @@
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleSigner};
 use chio_core::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_batch_commit,
     verify_economic_state_view, EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1,
@@ -25,6 +25,7 @@ use chio_core::receipt::kinds::{
 use chio_credit::obligation::{
     ObligationAtomInputV1, ObligationAtomV1, ObligationCreditElectionV1,
 };
+use std::sync::Arc;
 
 use super::super::*;
 use crate::SettlementError;
@@ -37,14 +38,36 @@ fn evm_hash(label: &str) -> String {
     format!("0x{}", digest(label))
 }
 
+fn channel_anchor_keypair() -> Keypair {
+    Keypair::from_seed(&[61; 32])
+}
+
+fn channel_anchor_key_id() -> KeyId {
+    channel_anchor_keypair().public_key().id()
+}
+
+fn channel_anchor_signer() -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::EconomicAnchor,
+        Arc::new(channel_anchor_keypair()),
+    )
+}
+
+// Local policy enrolls the anchor key under EconomicAnchor before any view exists.
 fn channel_anchor_pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "channel-anchor".to_owned(),
-        namespace: "channel-namespace".to_owned(),
-        signer_key_id: "channel-anchor-key".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: Keypair::from_seed(&[61; 32]).public_key(),
-    }
+    let keys = DisjointRoleKeys::from_pins([(
+        AuthorityRole::EconomicAnchor,
+        channel_anchor_keypair().public_key(),
+    )])
+    .unwrap_or_else(|error| panic!("anchor role enrollment: {error}"));
+    EconomicStateAnchorPins::new(
+        "channel-anchor".to_owned(),
+        "channel-namespace".to_owned(),
+        channel_anchor_key_id(),
+        1,
+        &keys,
+    )
+    .unwrap_or_else(|error| panic!("channel anchor pins: {error}"))
 }
 
 struct DirectTransitionVerifier;
@@ -128,7 +151,6 @@ fn anchored_channel_view_with_heads(
         escrow_high_water,
         observed_at,
     } = clocks;
-    let anchor_key = Keypair::from_seed(&[61; 32]);
     let operation_id = lifecycle.operation_id.clone();
     let effect_idempotency_key = operation_id.as_ref().map(|value| digest(value));
     let channel_state = EconomicContentV1::Inline {
@@ -189,7 +211,7 @@ fn anchored_channel_view_with_heads(
             state: channel_state,
             operation_id: operation_id.clone(),
             effect_idempotency_key: effect_idempotency_key.clone(),
-            frost: None,
+            quorum: None,
             terminal_result: None,
             trusted_clock_high_water: channel_high_water,
             predecessor_digest: channel_predecessor_digest,
@@ -220,7 +242,7 @@ fn anchored_channel_view_with_heads(
             state: escrow_state,
             operation_id,
             effect_idempotency_key,
-            frost: None,
+            quorum: None,
             terminal_result: None,
             trusted_clock_high_water: escrow_high_water,
             predecessor_digest: escrow_predecessor_digest,
@@ -241,23 +263,14 @@ fn anchored_channel_view_with_heads(
         request_replays: Vec::new(),
         absent_request_keys: Vec::new(),
         observed_at,
-        signer_key_id: "channel-anchor-key".to_owned(),
+        signer_key_id: channel_anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&anchor_key)
+    view.seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
-    verify_economic_state_view(
-        view,
-        &EconomicStateAnchorPins {
-            anchor_id: "channel-anchor".to_owned(),
-            namespace: "channel-namespace".to_owned(),
-            signer_key_id: "channel-anchor-key".to_owned(),
-            signer_key_epoch: 1,
-            signer_public_key: anchor_key.public_key(),
-        },
-    )
-    .map_err(|_| ChannelError::AuthorityVerification)
+    verify_economic_state_view(view, &channel_anchor_pins())
+        .map_err(|_| ChannelError::AuthorityVerification)
 }
 
 fn anchored_channel_successor_view(
@@ -323,7 +336,7 @@ fn effect_head(
         state,
         operation_id: Some(effect.operation_id.clone()),
         effect_idempotency_key: Some(effect.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result,
         trusted_clock_high_water: observed_at_unix_ms,
         predecessor_digest,
@@ -383,7 +396,7 @@ fn ready_channel_effect(
         action_digest: service.action_digest,
         parameters_digest: proposal.artifact().digest()?,
         resource_head_digest: channel_head_digest.to_owned(),
-        frost: None,
+        quorum: None,
         idempotency_key: derive_channel_service_dispatch_idempotency_key(
             &body.operation_id,
             &body.reservation_id,
@@ -413,7 +426,7 @@ fn retain_ready_request(
         operation_id: effect.operation_id.clone(),
         effect_slot_ids: vec![effect.slot_id.clone()],
     }];
-    view.seal(&Keypair::from_seed(&[61; 32]))
+    view.seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     verify_economic_state_view(view, &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)
@@ -449,7 +462,7 @@ fn state_head_successor<T: serde::Serialize>(
         state: content,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: observed_at_unix_ms,
         predecessor_digest: Some(
@@ -466,7 +479,6 @@ fn verified_terminal_batch(
     transitions: Vec<EconomicStateTransitionV1>,
     issued_at: u64,
 ) -> Result<VerifiedEconomicStateBatchAdvance, ChannelError> {
-    let key = Keypair::from_seed(&[61; 32]);
     let mut batch = EconomicStateBatchV1 {
         schema: CHIO_ECONOMIC_STATE_BATCH_SCHEMA.to_owned(),
         batch_id: String::new(),
@@ -486,12 +498,12 @@ fn verified_terminal_batch(
         request_replays: Vec::new(),
         operation_id: Some(operation_id.to_owned()),
         issued_at,
-        signer_key_id: "channel-anchor-key".to_owned(),
+        signer_key_id: channel_anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
     batch
-        .seal(&key)
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     verify_economic_state_batch_advance(
         current,
@@ -918,21 +930,19 @@ fn terminal_advance_fixture_with_charge(
         channel_state_expected_version: 1,
         lifecycle_fence: 2,
     };
-    let signed_reservation = SignedChannelReservationV1 {
-        payer_signature: ChannelSignatureV1::sign(
-            &reservation_body,
-            fixture.trust.payer_id.clone(),
+    let signed_reservation = sign_reservation(
+        reservation_body,
+        (
+            &fixture.trust.payer_id,
             fixture.trust.payer_key_epoch,
             &fixture.payer_key,
-        )?,
-        authority_signature: ChannelSignatureV1::sign(
-            &reservation_body,
-            authority.authority_id.clone(),
+        ),
+        (
+            &authority.authority_id,
             authority.authority_key_epoch,
             &authority_key,
-        )?,
-        body: reservation_body,
-    };
+        ),
+    )?;
     let available = ChannelLifecycleViewV1 {
         schema: CHANNEL_LIFECYCLE_SCHEMA.to_owned(),
         channel_id: fixture.open.artifact().body.channel_id.clone(),
@@ -1035,7 +1045,7 @@ fn terminal_advance_fixture_with_charge(
         resource_head_digest: reserved_channel_head
             .digest()
             .map_err(|_| ChannelError::AuthorityVerification)?,
-        frost: None,
+        quorum: None,
         idempotency_key: derive_channel_service_dispatch_idempotency_key(
             &proposal.artifact().body.operation_id,
             &proposal.artifact().body.reservation_id,
@@ -1066,7 +1076,7 @@ fn terminal_advance_fixture_with_charge(
     reservation_view.checkpoint_sequence = 3;
     reservation_view.request_replays = vec![request_replay];
     reservation_view
-        .seal(&Keypair::from_seed(&[61; 32]))
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     let reservation_view = verify_economic_state_view(reservation_view, &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
@@ -1106,7 +1116,7 @@ fn terminal_advance_fixture_with_charge(
         .ok_or(ChannelError::AuthorityVerification)?;
     dispatched_view.heads[dispatch_index] = dispatch_head;
     dispatched_view
-        .seal(&Keypair::from_seed(&[61; 32]))
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     let dispatched_view = verify_economic_state_view(dispatched_view, &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
@@ -1168,10 +1178,10 @@ fn terminal_advance_fixture_with_charge(
             })),
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: kernel_key.public_key(),
-            bbs_projection_version: None,
+            signer: kernel_key.public_key().id(),
+            subject: None,
         },
-        &kernel_key,
+        &RoleSigner::new(AuthorityRole::Receipt, Arc::new(kernel_key.clone())),
     )
     .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
     let signed_receipt = receipt.clone();
@@ -1428,7 +1438,7 @@ fn prepared_reservation_fixture() -> Result<PreparedReservationFixture, ChannelE
     current.absent_resource_keys = vec![terminal.reservation.ready_effect().resource_head_key()];
     current.absent_request_keys = vec![terminal.reservation.ready_effect().request.key()];
     current
-        .seal(&Keypair::from_seed(&[61; 32]))
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     let current = verify_economic_state_view(current, &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
@@ -1596,12 +1606,12 @@ fn signed_channel_projection_batch(
         request_replays: projection.request_replays().to_vec(),
         operation_id: projection.operation_id().map(str::to_owned),
         issued_at,
-        signer_key_id: current.view().signer_key_id.clone(),
+        signer_key_id: current.view().signer_key_id,
         signer_key_epoch: current.view().signer_key_epoch,
         anchor_signature: String::new(),
     };
     batch
-        .seal(&Keypair::from_seed(&[61; 32]))
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     Ok(batch)
 }
@@ -1640,7 +1650,7 @@ fn committed_channel_projection_view(
         .request_replays
         .sort_by_key(|replay| replay.request.key());
     committed
-        .seal(&Keypair::from_seed(&[61; 32]))
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     verify_economic_state_view(committed, &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)
@@ -1677,7 +1687,7 @@ fn reseal_terminal_batch(
     mut batch: EconomicStateBatchV1,
 ) -> Result<VerifiedEconomicStateBatchAdvance, ChannelError> {
     batch
-        .seal(&Keypair::from_seed(&[61; 32]))
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     verify_economic_state_batch_advance(
         fixture.advance.current(),
@@ -1742,7 +1752,7 @@ fn verify_substituted_batch(
 fn verified_modified_view(
     mut view: EconomicStateAnchorViewV1,
 ) -> Result<VerifiedEconomicStateView, ChannelError> {
-    view.seal(&Keypair::from_seed(&[61; 32]))
+    view.seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     verify_economic_state_view(view, &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)
@@ -1770,7 +1780,7 @@ fn terminal_advance_from_current(
         transition.next_head.predecessor_digest = Some(current_digest);
     }
     batch
-        .seal(&Keypair::from_seed(&[61; 32]))
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     verify_economic_state_batch_advance(
         current,
@@ -1962,24 +1972,25 @@ fn verified_effective_close_with_charge(
     verify_effective_channel_close(&close)
 }
 
-fn release_frost_facts(
+fn release_quorum_facts(
     close: &VerifiedEffectiveChannelCloseV1,
     publisher_fence: u64,
     issued_at_unix_ms: u64,
-) -> Result<ChannelReleaseFrostFacts, ChannelError> {
-    let action = channel_close_frost_action(close, publisher_fence)?;
-    Ok(ChannelReleaseFrostFacts {
-        authorization_slot_id: digest("channel-release-frost-slot"),
-        authorization_id: digest("channel-release-frost-authorization"),
+) -> Result<ChannelReleaseQuorumFacts, ChannelError> {
+    let action = channel_close_quorum_action(close, publisher_fence)?;
+    Ok(ChannelReleaseQuorumFacts {
+        authorization_slot_id: digest("channel-release-quorum-slot"),
+        authorization_id: digest("channel-release-quorum-authorization"),
         action_digest: action
             .action_digest()
-            .map_err(|_| ChannelError::AuthorityVerification)?,
-        signed_envelope_digest: digest("channel-release-frost-envelope"),
+            .map_err(|_| ChannelError::AuthorityVerification)?
+            .to_hex(),
+        signer_set_digest: digest("channel-release-quorum-signer-set"),
         scope_id: close.snapshot().settlement_authority_scope_id().to_owned(),
         resource_id: close.close().artifact().body.channel_id.clone(),
         resource_version: close.snapshot().lifecycle().state_version,
         resource_fence: close.snapshot().lifecycle().lifecycle_fence,
-        roster_digest: digest("channel-release-frost-roster"),
+        roster_digest: digest("channel-release-quorum-roster"),
         key_epoch: 7,
         issued_at_unix_ms,
         current: true,
@@ -2028,3 +2039,27 @@ mod state_and_dispute;
 mod terminal_projection;
 #[path = "terminal_rejection.rs"]
 mod terminal_rejection;
+
+pub(super) fn sign_reservation(
+    body: ChannelReservationBodyV1,
+    payer: (&str, u64, &Keypair),
+    authority: (&str, u64, &Keypair),
+) -> Result<SignedChannelReservationV1, ChannelError> {
+    let parties = ChannelReservationPartiesV1 {
+        payer: ChannelReservationSignerV1 {
+            signer_id: payer.0.to_owned(),
+            key_epoch: payer.1,
+            signer_key: payer.2.public_key(),
+        },
+        authority: ChannelReservationSignerV1 {
+            signer_id: authority.0.to_owned(),
+            key_epoch: authority.1,
+            signer_key: authority.2.public_key(),
+        },
+    };
+    Ok(SignedChannelReservationV1 {
+        payer_signature: sign_channel_reservation_payer(&body, &parties, payer.2)?,
+        authority_signature: sign_channel_reservation_authority(&body, &parties, authority.2)?,
+        body,
+    })
+}

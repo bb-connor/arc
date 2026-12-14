@@ -14,6 +14,7 @@
   "$defs": {
     "text": { "type": "string", "minLength": 1, "maxLength": 2048 },
     "digest": { "type": "string", "pattern": "^(0x)?[0-9a-fA-F]{64}$" },
+    "bodyRef": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "address": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
     "amount": {
       "type": "object",
@@ -41,12 +42,11 @@
         "intent_id",
         "enforcement_id",
         "liability_key",
-        "bond_snapshot_envelope_sha256",
+        "bond_snapshot_body_ref",
         "chain_id",
         "target_contract",
         "vault_id",
         "evidence_hash",
-        "merkle_root",
         "amount",
         "slash_amount_minor_units",
         "destinations"
@@ -55,12 +55,11 @@
         "intent_id": { "$ref": "#/$defs/text" },
         "enforcement_id": { "$ref": "#/$defs/text" },
         "liability_key": { "$ref": "#/$defs/text" },
-        "bond_snapshot_envelope_sha256": { "$ref": "#/$defs/digest" },
+        "bond_snapshot_body_ref": { "$ref": "#/$defs/bodyRef" },
         "chain_id": { "$ref": "#/$defs/text" },
         "target_contract": { "$ref": "#/$defs/address" },
         "vault_id": { "$ref": "#/$defs/digest" },
         "evidence_hash": { "$ref": "#/$defs/digest" },
-        "merkle_root": { "$ref": "#/$defs/digest" },
         "amount": { "$ref": "#/$defs/amount" },
         "slash_amount_minor_units": { "type": "integer", "minimum": 0 },
         "destinations": {

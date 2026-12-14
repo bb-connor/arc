@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": [
     "schema",
-    "kernel_keys",
+    "kernels",
     "exchange_keys",
     "root_policy_keys"
   ],
@@ -16,14 +16,14 @@
       "type": "string",
       "const": "chio.verifier-trust.v1"
     },
-    "kernel_keys": {
+    "kernels": {
       "type": "array",
-      "uniqueItems": true,
-      "items": {
-        "$ref": "root-anchor.schema.json#/$defs/PublicKeyHex"
-      },
       "minItems": 1,
-      "maxItems": 64
+      "maxItems": 64,
+      "description": "Pinned kernels. Each pairs the Receipt key that signs a kernel's receipts and export envelopes with the Checkpoint key, if any, that signs its checkpoints. An inclusion proof binds a receipt only to a checkpoint of the same kernel. Receipt keys are unique.",
+      "items": {
+        "$ref": "#/$defs/PinnedKernel"
+      }
     },
     "exchange_keys": {
       "type": "array",
@@ -73,14 +73,6 @@
         "pattern": "^[^\\u0000]+$"
       }
     },
-    "checkpoint_keys": {
-      "type": "array",
-      "uniqueItems": true,
-      "items": {
-        "$ref": "root-anchor.schema.json#/$defs/PublicKeyHex"
-      },
-      "maxItems": 64
-    },
     "checkpoint_trust_anchor": {
       "$ref": "#/$defs/CheckpointTrustAnchorBinding",
       "description": "The checkpoint publication binding the verifier accepts as a trust anchor. Absent: publication claims stay transparency previews."
@@ -102,6 +94,21 @@
     }
   },
   "$defs": {
+    "PinnedKernel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receipt"
+      ],
+      "properties": {
+        "receipt": {
+          "$ref": "root-anchor.schema.json#/$defs/PublicKeyHex"
+        },
+        "checkpoint": {
+          "$ref": "root-anchor.schema.json#/$defs/PublicKeyHex"
+        }
+      }
+    },
     "CheckpointTrustAnchorBinding": {
       "type": "object",
       "additionalProperties": false,

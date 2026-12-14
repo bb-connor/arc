@@ -4,10 +4,9 @@
 use chio_security_types::FreshLiveAdmission;
 
 use super::{
-    active_response_denied, ActiveResponseArtifactAuthorityAttestation,
-    ActiveResponseAuthorizationRequest, AdmissionArtifactRef, AdmissionOperation,
-    ApprovalSetReservationInput, Digest32, GovernedApprovalToken, KernelError, RecordId,
-    ResponsePlan, ThresholdApprovalProposal,
+    active_response_denied, ActiveResponseAuthorizationRequest, AdmissionArtifactRef,
+    AdmissionOperation, ApprovalSetReservationInput, Digest32, GovernedApprovalToken, KernelError,
+    RecordId, ResponsePlan, ThresholdApprovalProposal,
 };
 
 /// Complete immutable envelope presented to the active-response admission seam.
@@ -16,7 +15,6 @@ pub struct ActiveResponseAdmissionRequest {
     response_plan: FreshLiveAdmission,
     authorization: ActiveResponseAuthorizationRequest,
     admission_artifact_ref: AdmissionArtifactRef,
-    artifact_authority_attestation: ActiveResponseArtifactAuthorityAttestation,
     threshold_proposal: Option<ThresholdApprovalProposal>,
     approval_tokens: Vec<GovernedApprovalToken>,
 }
@@ -26,7 +24,6 @@ impl ActiveResponseAdmissionRequest {
         response_plan: FreshLiveAdmission,
         authorization: ActiveResponseAuthorizationRequest,
         admission_artifact_ref: AdmissionArtifactRef,
-        artifact_authority_attestation: ActiveResponseArtifactAuthorityAttestation,
         threshold_proposal: Option<ThresholdApprovalProposal>,
         approval_tokens: Vec<GovernedApprovalToken>,
     ) -> Result<Self, KernelError> {
@@ -39,7 +36,6 @@ impl ActiveResponseAdmissionRequest {
             response_plan,
             authorization,
             admission_artifact_ref,
-            artifact_authority_attestation,
             threshold_proposal,
             approval_tokens,
         })
@@ -62,13 +58,6 @@ impl ActiveResponseAdmissionRequest {
     #[must_use]
     pub const fn admission_artifact_ref(&self) -> &AdmissionArtifactRef {
         &self.admission_artifact_ref
-    }
-
-    #[must_use]
-    pub const fn artifact_authority_attestation(
-        &self,
-    ) -> &ActiveResponseArtifactAuthorityAttestation {
-        &self.artifact_authority_attestation
     }
 
     #[must_use]

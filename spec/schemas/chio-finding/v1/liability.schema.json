@@ -37,7 +37,7 @@
       ]
     },
     "signerKey": { "$ref": "#/$defs/sha256" },
-    "signature": { "type": "string", "pattern": "^[0-9a-f]{128}$" }
+    "signature": { "type": "string", "minLength": 6175, "maxLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$" }
   },
   "$defs": {
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },

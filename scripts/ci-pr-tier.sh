@@ -41,6 +41,8 @@ bash scripts/tests/check-security-dependencies.test.sh
 ./scripts/check-log-redaction.sh
 ./scripts/check-http-egress-contract.sh
 bash scripts/tests/check-http-egress-contract.test.sh
+python3 scripts/check-tls-constructors.py
+python3 scripts/tests/check-tls-constructors.test.py
 
 ./scripts/check-anchor-batch-async-witness.sh
 
