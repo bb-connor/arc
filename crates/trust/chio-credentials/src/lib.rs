@@ -30,7 +30,7 @@ use chio_core::{
 use chio_did::{DidChio, DidError};
 use chio_reputation::{
     BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
-    IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue,
+    IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue, Ppm,
     ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
 };
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
