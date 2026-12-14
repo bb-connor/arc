@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use super::error::TransactionPassportError;
 use super::ids::FIRST_RUN_TRUST_ROOTS_SCHEMA_ID;
 
+/// Domain of the trust roots body digest (f2-proof-bundles 3.3 (d)).
+const BODY_DIGEST_DOMAIN: &[u8] = b"chio.proof.first-run-trust-roots.body-digest.v1\0";
 const MAX_ROOTS: usize = 16;
 const MAX_DSSE_SIGNER_IDS: usize = 16;
 const MAX_LABEL_BYTES: usize = 256;
@@ -145,6 +147,23 @@ pub fn sign_first_run_trust_roots(
     .map_err(|error| signature_error(error.to_string()))?;
     trust_roots.signature = outcome.signature;
     Ok(())
+}
+
+/// The semantic identity of `trust_roots`: SHA-256 of the body digest
+/// domain, a zero byte and the canonical body without `signature`, in
+/// lowercase hex. Re-signing an unchanged body keeps this digest, while the
+/// SHA-256 of the delivered file, signature included, changes. Callers must
+/// use this digest, never the file hash, to identify the trust roots.
+pub fn first_run_trust_roots_body_digest(
+    trust_roots: &FirstRunTrustRoots,
+) -> Result<String, TransactionPassportError> {
+    trust_roots.validate()?;
+    let canonical = chio_core_types::CanonicalBytes::from_serializable(&trust_roots.body())
+        .map_err(|error| invalid(format!("trust roots body is not canonical: {error}")))?;
+    let mut preimage = Vec::with_capacity(BODY_DIGEST_DOMAIN.len() + canonical.as_bytes().len());
+    preimage.extend_from_slice(BODY_DIGEST_DOMAIN);
+    preimage.extend_from_slice(canonical.as_bytes());
+    Ok(super::sha256_hex(&preimage))
 }
 
 /// Parse `bytes` once into the closed type and verify it under the

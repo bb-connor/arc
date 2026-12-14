@@ -208,6 +208,31 @@ pub fn verify_transaction_passport_signature(
     }
 }
 
+/// Domain of the passport body digest (f2-proof-bundles 3.2 (d)).
+const PASSPORT_BODY_DIGEST_DOMAIN: &[u8] = b"chio.transaction.passport.body-digest.v1\0";
+
+/// The semantic identity of `passport`: SHA-256 of the body digest domain,
+/// a zero byte and the canonical body without `signature`, in lowercase hex.
+/// The `id` member is a caller label, not an identity, and the SHA-256 of
+/// the delivered file, signature included, authenticates bytes only.
+/// Re-signing an unchanged body keeps this digest.
+pub fn transaction_passport_body_digest(
+    passport: &TransactionPassport,
+) -> Result<String, TransactionPassportError> {
+    verify_minimal_passport_schema(passport)?;
+    let body = transaction_passport_signature_body(passport)?;
+    let canonical = chio_core_types::CanonicalBytes::from_serializable(&body).map_err(|error| {
+        TransactionPassportError::InvalidPassportSignature(format!(
+            "passport body is not canonical: {error}"
+        ))
+    })?;
+    let mut preimage =
+        Vec::with_capacity(PASSPORT_BODY_DIGEST_DOMAIN.len() + canonical.as_bytes().len());
+    preimage.extend_from_slice(PASSPORT_BODY_DIGEST_DOMAIN);
+    preimage.extend_from_slice(canonical.as_bytes());
+    Ok(super::sha256_hex(&preimage))
+}
+
 pub fn verify_transaction_passport_signature_with_evidence_graph(
     passport: &TransactionPassport,
     signed_evidence_graph_bytes: &[u8],
