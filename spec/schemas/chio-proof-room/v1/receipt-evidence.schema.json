@@ -34,11 +34,15 @@
     },
     "ed25519_public_key": {
       "type": "string",
-      "pattern": "^[0-9a-f]{64}$"
+      "minLength": 3460,
+      "maxLength": 3460,
+      "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
     },
     "ed25519_signature": {
       "type": "string",
-      "pattern": "^[0-9a-f]{128}$"
+      "minLength": 6175,
+      "maxLength": 6175,
+      "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$"
     }
   }
 }
