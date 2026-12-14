@@ -30,13 +30,6 @@
       "title": "Chio active response submission signed body"
     },
     {
-      "schema": "chio.ag-ui-receipt.v1",
-      "artifactKind": "ag_ui_receipt",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/receipt/ag-ui-receipt.schema.json",
-      "title": "Chio ag ui receipt signed body"
-    },
-    {
       "schema": "chio.agent-passport-presentation-response.v1",
       "artifactKind": "agent_passport_presentation_response",
       "introducedBy": "signing-wrapper-v1",
@@ -3191,13 +3184,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/proof-room/proof-first-run-trust-roots-body.schema.json",
       "title": "chio.proof.first-run.trust-roots.v1 signed body",
       "envelopeSchemaFile": "spec/schemas/chio-proof-room/v1/first-run-trust-roots.schema.json"
-    },
-    {
-      "schema": "chio.provenance-stamp.v1",
-      "artifactKind": "provenance_stamp",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/provenance/provenance-stamp.schema.json",
-      "title": "Chio provenance stamp signed body"
     },
     {
       "schema": "chio.public-discovery-transparency.v1",

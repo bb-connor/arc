@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 31] = [
+const RETIRED: [&str; 33] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -47,6 +47,9 @@ const RETIRED: [&str; 31] = [
     "chio.financial.cross-issuer.lifecycle-checkpoint.v1",
     "chio.financial.cross-issuer.lifecycle-generation-pin.v1",
     "chio.financial.cross-issuer.lifecycle-result.v1",
+    // T4 retires the AG-UI receipt and the fabric provenance stamp.
+    "chio.ag-ui-receipt.v1",
+    "chio.provenance-stamp.v1",
 ];
 
 // Authenticate the entire original catalog before projecting the permitted
