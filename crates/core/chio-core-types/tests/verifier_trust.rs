@@ -154,6 +154,33 @@ fn kernel_keys_pin_one_role_each() {
 }
 
 #[test]
+fn kernels_hold_at_most_sixty_four() {
+    let mut value = example("valid/verifier-trust.json");
+    let kernels = |count: u8| {
+        (0..count)
+            .map(|index| {
+                let key = Keypair::from_seed(&[100 + index; 32]).public_key();
+                serde_json::json!({"receipt": key.to_text()})
+            })
+            .collect::<Vec<_>>()
+    };
+    value["kernels"] = serde_json::json!(kernels(64));
+    assert_eq!(load(&value).test_unwrap().kernels.len(), 64);
+    value["kernels"] = serde_json::json!(kernels(65));
+    assert!(matches!(
+        load(&value),
+        Err(VerifierTrustError::Shape(
+            chio_core_types::root_authority::RootAuthorityShapeError::Items {
+                field: "kernels",
+                max: 64,
+                actual: 65,
+                ..
+            }
+        ))
+    ));
+}
+
+#[test]
 fn duplicate_key_and_column_refuse() {
     let mut keys = example("valid/verifier-trust.json");
     let kernel = keys["kernels"][0].clone();
