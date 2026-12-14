@@ -678,7 +678,7 @@ pub use kernel::{
     HotPathStage, KernelBuildError, KernelConfig, KernelError, MemoryBudgetConfig,
     NativeSecurityAdmissionContext, NativeSecurityFlowJoinAuthority,
     NativeSecurityNoncePreflightJoinAuthority, NestedToolCallProofs,
-    OriginalActiveResponseAuthority, OriginalCallerReconciliation, OriginalToolRecoveries,
+    OriginalActiveResponseAuthority, OriginalToolRecoveries,
     OriginalToolRecovery, OverloadResource, PreDispatchActiveResponseReconstruction,
     PreInvocationGuardOutput, PreparedActiveResponseAdmission, PreparedNativeSecurityEgress,
     PromptProvider, ProtocolRefusalReason, ProtocolRefusalSummary, ProtocolRequestDigest,
@@ -719,7 +719,7 @@ pub use kernel::VerifiedNativeDispatchCredentials;
 pub use kernel::{CallerExecutionCheckpoint, CallerExecutionCheckpointHook};
 #[cfg(not(loom))]
 pub use kernel::{
-    CallerExecutionReport, CallerStartCredentials, CallerStartResponse, OriginalEvaluationAuthority,
+    CallerExecutionReport, CallerStartCredentials, CallerStartResponse,
 };
 
 #[cfg(not(loom))]

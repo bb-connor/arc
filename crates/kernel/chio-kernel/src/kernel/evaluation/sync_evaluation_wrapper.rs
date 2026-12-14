@@ -3,21 +3,21 @@ use super::*;
 impl ChioKernel {
     pub fn evaluate_tool_call_blocking(
         &self,
-        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
     ) -> Result<ToolCallResponse, KernelError> {
-        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
+        let snapshot = self.authority_snapshot();
+        let authority = super::EvaluationAuthority::local(&snapshot);
         self.evaluate_tool_call_sync_inner(authority, request, None, None)
     }
 
     /// Evaluate with identity and isolation state supplied by a trusted host.
     pub fn evaluate_tool_call_blocking_with_security_context(
         &self,
-        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
-        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
+        let snapshot = self.authority_snapshot();
+        let authority = super::EvaluationAuthority::local(&snapshot);
         self.evaluate_tool_call_sync_with_session_and_security_context(
             authority,
             request,
@@ -30,11 +30,11 @@ impl ChioKernel {
 
     pub fn evaluate_tool_call_blocking_with_metadata(
         &self,
-        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
-        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
+        let snapshot = self.authority_snapshot();
+        let authority = super::EvaluationAuthority::local(&snapshot);
         validate_caller_receipt_metadata(extra_metadata.as_ref())?;
         self.evaluate_tool_call_sync_inner(authority, request, None, extra_metadata)
     }
@@ -42,13 +42,13 @@ impl ChioKernel {
     /// Blocking bridge evaluation with an exact live-registry sidecar.
     pub fn evaluate_tool_call_blocking_with_manifest_security(
         &self,
-        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security: &chio_manifest::BridgeSecurityMetadata,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
-        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
+        let snapshot = self.authority_snapshot();
+        let authority = super::EvaluationAuthority::local(&snapshot);
         self.require_manifest_flow_runtime(registry)?;
         let metadata = registry_validated_manifest_security_metadata(
             request,
@@ -63,14 +63,14 @@ impl ChioKernel {
     /// authoritative identity and isolation state from a trusted runtime.
     pub fn evaluate_tool_call_blocking_with_manifest_security_and_security_context(
         &self,
-        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security: &chio_manifest::BridgeSecurityMetadata,
         extra_metadata: Option<serde_json::Value>,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
-        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
+        let snapshot = self.authority_snapshot();
+        let authority = super::EvaluationAuthority::local(&snapshot);
         self.require_manifest_flow_runtime(registry)?;
         let metadata = registry_validated_manifest_security_metadata(
             request,
@@ -96,7 +96,6 @@ impl ChioKernel {
     )]
     pub fn evaluate_tool_call_blocking_with_manifest_security_and_authenticated_session_context(
         &self,
-        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security: &chio_manifest::BridgeSecurityMetadata,
@@ -104,6 +103,7 @@ impl ChioKernel {
         authenticated_session_id: &SessionId,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
+        let snapshot = self.authority_snapshot();
         self.require_manifest_flow_runtime(registry)?;
         let metadata = registry_validated_manifest_security_metadata(
             request,
@@ -111,12 +111,9 @@ impl ChioKernel {
             security,
             extra_metadata,
         )?;
-        let authority = self.sync_session_authority(
-            original,
-            request,
-            authenticated_session_id,
-            Some(security_context),
-        )?;
+        let tenant =
+            self.sync_session_tenant(request, authenticated_session_id, Some(security_context))?;
+        let authority = super::EvaluationAuthority::authenticated(&snapshot, &tenant)?;
         let session_filesystem_roots =
             self.session_enforceable_filesystem_root_paths_owned(authenticated_session_id)?;
         self.evaluate_tool_call_sync_with_session_and_security_context(
@@ -147,15 +144,14 @@ impl ChioKernel {
         )
     }
 
-    // A tracked request can corroborate the host selection. It cannot supply
-    // a replacement snapshot or create a private session guard attempt.
-    fn sync_session_authority<'a>(
+    // Only the authenticated session supplies the tenant. A tracked request and
+    // a security context can corroborate it, never select it.
+    pub(in crate::kernel) fn sync_session_tenant(
         &self,
-        original: super::OriginalEvaluationAuthority<'a>,
         request: &ToolCallRequest,
         session_id: &SessionId,
         security_context: Option<&SecurityInvocationContext>,
-    ) -> Result<super::EvaluationAuthority<'a>, KernelError> {
+    ) -> Result<String, KernelError> {
         self.with_session(session_id, |session| {
             session.ensure_operation_allowed(OperationKind::ToolCall)?;
             let anchor = session.session_anchor_snapshot();
@@ -188,20 +184,9 @@ impl ChioKernel {
                     "tool request differs from its authenticated session anchor".into(),
                 ));
             }
-            let authority = original.for_session_request(
-                self,
-                request,
-                session_id,
-                anchor.session_anchor.id(),
-                anchor.session_anchor.auth_epoch(),
+            let tenant = extract_tenant_id_from_auth_context(&anchor.auth_context).ok_or_else(
+                || KernelError::GuardDenied("session evaluation requires an authenticated tenant".into()),
             )?;
-            let tenant = authority
-                .check_tenant(extract_tenant_id_from_auth_context(&anchor.auth_context))?
-                .ok_or_else(|| {
-                    KernelError::GuardDenied(
-                        "session evaluation requires an authenticated tenant".into(),
-                    )
-                })?;
             if let Some(context) = security_context {
                 let context = context.as_v1();
                 if context.session_id().as_str() != session_id.as_str()
@@ -212,7 +197,7 @@ impl ChioKernel {
                     ));
                 }
             }
-            Ok(authority)
+            Ok(tenant)
         })
     }
 
@@ -220,7 +205,6 @@ impl ChioKernel {
     #[cfg(test)]
     pub(crate) fn evaluate_tool_call_sync_with_session_context(
         &self,
-        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         session_filesystem_roots: Option<&[String]>,
         extra_metadata: Option<serde_json::Value>,
@@ -229,7 +213,9 @@ impl ChioKernel {
         let session_id = session_id.ok_or_else(|| {
             KernelError::GuardDenied("session evaluation requires an authenticated session".into())
         })?;
-        let authority = self.sync_session_authority(original, request, session_id, None)?;
+        let snapshot = self.authority_snapshot();
+        let tenant = self.sync_session_tenant(request, session_id, None)?;
+        let authority = super::EvaluationAuthority::authenticated(&snapshot, &tenant)?;
         self.evaluate_tool_call_sync_with_session_and_security_context(
             authority,
             request,
@@ -314,15 +300,11 @@ impl ChioKernel {
     /// dispatch, which is the opposite of the documented reserve behavior.
     pub fn authorize_tool_call_reserving_blocking_with_metadata(
         &self,
-        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
-        let authority = original.for_request(
-            self,
-            request,
-            super::EvaluationPurpose::PreflightReservation,
-        )?;
+        let snapshot = self.authority_snapshot();
+        let authority = super::EvaluationAuthority::local(&snapshot);
         validate_caller_receipt_metadata(extra_metadata.as_ref())?;
         if request.execution_nonce.is_some() {
             return Err(KernelError::ReservingAuthorizationRejectsPresentedNonce);
