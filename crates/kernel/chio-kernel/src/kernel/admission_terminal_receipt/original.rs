@@ -16,9 +16,24 @@ use crate::kernel::authorities::{
 use crate::security_admission_operation::ReplayReservationState;
 use chio_core_types::crypto::{AuthorityRole, PublicKey};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicU64, Ordering},
     Arc, Weak,
 };
+
+#[path = "reconcile.rs"]
+mod reconcile;
+pub(super) use reconcile::DeliveredTerminal;
+
+fn decode_payload(
+    action: &AdmissionCleanupAction,
+) -> Result<TerminalReceiptOutboxPayload, KernelError> {
+    chio_core::canonical::UntrustedJsonText::from_wire(
+        action.payload_json().as_bytes(),
+        crate::security_admission_operation::MAX_ADMISSION_CLEANUP_PAYLOAD_BYTES,
+    )
+    .and_then(|input| input.decode_signed())
+    .map_err(KernelError::from)
+}
 
 pub(in crate::kernel) struct OriginalTerminal {
     original: Arc<KernelAuthoritySnapshot>,
@@ -30,7 +45,9 @@ pub(in crate::kernel) struct OriginalTerminal {
     pending: Option<AdmissionOperation>,
     terminal: AdmissionOperation,
     action: AdmissionCleanupAction,
-    delivered: AtomicBool,
+    // Zero until this instance delivered the signed payload. Each subsequent
+    // claim advances the version; a late callback cannot regress it.
+    delivery_ack_version: AtomicU64,
 }
 
 fn changed() -> KernelError {
@@ -51,6 +68,19 @@ fn same_store<T: ?Sized>(enrolled: &Weak<T>, supplied: &T) -> bool {
     enrolled
         .upgrade()
         .is_some_and(|store| std::ptr::addr_eq(store.as_ref(), supplied))
+}
+
+pub(super) fn require_same_executor(
+    payload: &TerminalReceiptOutboxPayload,
+    receipt: &super::ChioReceipt,
+) -> Result<(), KernelError> {
+    let retained = payload.executor_receipt.as_ref().ok_or_else(changed)?;
+    if chio_core_types::crypto::canonical_json_bytes(retained).map_err(|_| changed())?
+        != chio_core_types::crypto::canonical_json_bytes(receipt).map_err(|_| changed())?
+    {
+        return Err(changed());
+    }
+    Ok(())
 }
 
 impl OriginalTerminal {
@@ -99,7 +129,7 @@ impl OriginalTerminal {
             pending,
             terminal,
             action,
-            delivered: AtomicBool::new(false),
+            delivery_ack_version: AtomicU64::new(0),
         });
         held.check_approval(operations.as_ref(), approvals.as_ref(), start)?;
         held.verify_payload(kernel, operations.as_ref())?;
@@ -134,12 +164,7 @@ impl OriginalTerminal {
     }
 
     fn payload(&self) -> Result<TerminalReceiptOutboxPayload, KernelError> {
-        chio_core::canonical::UntrustedJsonText::from_wire(
-            self.action.payload_json().as_bytes(),
-            crate::security_admission_operation::MAX_ADMISSION_CLEANUP_PAYLOAD_BYTES,
-        )
-        .and_then(|input| input.decode_signed())
-        .map_err(KernelError::from)
+        decode_payload(&self.action)
     }
 
     fn check_approval(
@@ -314,6 +339,17 @@ impl OriginalTerminal {
         Ok(terminal)
     }
 
+    fn confirmed_ack(&self, action: &AdmissionCleanupAction) -> bool {
+        let version = self.delivery_ack_version.load(Ordering::Acquire);
+        version >= 2
+            && action.version() == version
+            && action.state() == AdmissionCleanupActionState::Completed
+            && action.last_error().is_none()
+            && action.claim_token().is_none()
+            && action.claim_deadline_unix_ms().is_none()
+            && exact_cleanup_action(action, &self.action)
+    }
+
     pub(super) fn publish(
         self: &Arc<Self>,
         kernel: &ChioKernel,
@@ -327,30 +363,93 @@ impl OriginalTerminal {
         }
         kernel.ensure_receipt_persistence_ready()?;
         self.before_transition(kernel, store, approvals, terminal)?;
-        let done =
-            kernel.claim_and_publish_terminal_receipt(store, terminal, &self.action, || {
+        let payload = self.payload()?;
+        let done = kernel.claim_and_publish_terminal_receipt(
+            store,
+            terminal,
+            &self.action,
+            || self.before_transition(kernel, store, approvals, terminal),
+            |expected_ack, check_claim| {
+                kernel.record_terminal_outbox_receipt(
+                    &self.original,
+                    &payload.receipt,
+                    check_claim,
+                )?;
                 self.before_transition(kernel, store, approvals, terminal)?;
-                let payload = self.payload()?;
-                kernel.record_terminal_outbox_receipt(&self.original, &payload.receipt)?;
-                self.before_transition(kernel, store, approvals, terminal)?;
-                self.delivered.store(true, Ordering::Release);
+                check_claim()?;
+                self.delivery_ack_version
+                    .fetch_max(expected_ack.version(), Ordering::AcqRel);
                 Ok(())
-            })?;
+            },
+        )?;
         if !done {
             return Ok(false);
         }
         // A forged Completed action is not evidence of publication. Require
         // the positive return from this instance's append and delivery.
         self.before_transition(kernel, store, approvals, terminal)?;
-        if !self.delivered.load(Ordering::Acquire)
-            || self.exact_row(store, terminal)?.state() != AdmissionCleanupActionState::Completed
-        {
+        if !self.confirmed_ack(&self.exact_row(store, terminal)?) {
             return Err(changed());
         }
-        kernel
-            .pending_terminal_receipts
-            .acknowledge(terminal.operation_id(), self)?;
+        kernel.pending_terminal_receipts.confirm(
+            terminal.operation_id(),
+            self,
+            DeliveredTerminal::capture(self)?,
+        )?;
         Ok(true)
+    }
+
+    /// A journal may commit an ACK even when its response or readback is
+    /// lost. Completed actions are absent from its pending-only inventory.
+    /// Reconcile those using local ownership, with no append or new signature.
+    pub(super) fn reconcile_acknowledgement(
+        self: &Arc<Self>,
+        kernel: &ChioKernel,
+        store: &dyn AdmissionOperationStore,
+        approvals: Option<&dyn ApprovalStore>,
+        expected_coordinator: Option<&str>,
+    ) -> Result<bool, KernelError> {
+        if self.delivery_ack_version.load(Ordering::Acquire) == 0
+            || !same_store(&self.operations, store)
+        {
+            return Ok(false);
+        }
+        let terminal = &self.terminal;
+        let id = terminal.operation_id();
+        let slots = &kernel.pending_terminal_receipts;
+        if !slots.still_retained(id, self)? {
+            return Ok(false);
+        }
+        if expected_coordinator.is_some_and(|name| terminal.coordinator_authority_id() != name) {
+            return Err(changed());
+        }
+        let _permit = self.pin(kernel)?;
+        if self.exact_row(store, terminal)?.state() != AdmissionCleanupActionState::Completed {
+            return Ok(false);
+        }
+        self.before_transition(kernel, store, approvals, terminal)?;
+        if !self.confirmed_ack(&self.exact_row(store, terminal)?) {
+            return Err(changed());
+        }
+        if !slots.still_retained(id, self)? {
+            return Ok(false);
+        }
+        slots.confirm(id, self, DeliveredTerminal::capture(self)?)?;
+        Ok(true)
+    }
+
+    pub(super) fn read_terminal(
+        kernel: &ChioKernel,
+        store: &dyn AdmissionOperationStore,
+        operation: &AdmissionOperation,
+    ) -> Result<TerminalReceiptOutboxPayload, KernelError> {
+        if let Some(proof) = kernel
+            .pending_terminal_receipts
+            .confirmed(operation.operation_id())?
+        {
+            return proof.verify(kernel, store, operation);
+        }
+        Self::lookup(kernel, store, operation)?.verify_staged(kernel, store, operation)
     }
 
     pub(super) fn verify_staged(
@@ -366,7 +465,7 @@ impl OriginalTerminal {
         let action = self.exact_row(store, operation)?;
         if operation == &self.terminal {
             if action.state() == AdmissionCleanupActionState::Completed
-                && !self.delivered.load(Ordering::Acquire)
+                && !self.confirmed_ack(&action)
             {
                 return Err(changed());
             }
@@ -399,14 +498,10 @@ impl OriginalTerminal {
     ) -> Result<AdmissionOperation, KernelError> {
         let _permit = self.pin(kernel)?;
         let payload = self.verify_payload(kernel, store)?;
-        let executor = payload.executor_receipt.as_ref().ok_or_else(changed)?;
-        // Do not accept a different, even independently valid, signed instance.
+        require_same_executor(&payload, executor_receipt)?;
         if self.pending.is_some()
             || current != &self.start
             || self.terminal.state() != AdmissionOperationState::Completed
-            || chio_core_types::crypto::canonical_json_bytes(executor).map_err(|_| changed())?
-                != chio_core_types::crypto::canonical_json_bytes(executor_receipt)
-                    .map_err(|_| changed())?
         {
             return Err(changed());
         }
@@ -427,11 +522,15 @@ impl ChioKernel {
         operation: &AdmissionOperation,
         approval_action_id: &str,
     ) -> Result<(), KernelError> {
-        let held = OriginalTerminal::lookup(self, store, operation)?;
-        if held.pending.is_none() || approval_action_id != held.approval_action.action_id() {
+        let payload = OriginalTerminal::read_terminal(self, store, operation)?;
+        if payload.terminal_state != AdmissionOperationState::CompensatedBeforeDispatch
+            || receipt_metadata_string(
+                &payload.receipt,
+                "/protocol_admission/admission_operation/approval_action_id",
+            ) != Some(approval_action_id)
+        {
             return Err(changed());
         }
-        held.verify_staged(self, store, operation)?;
         Ok(())
     }
 }

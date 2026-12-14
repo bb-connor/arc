@@ -22,7 +22,9 @@ use chio_core::receipt::checkpoint::KernelCheckpoint;
 use chio_core::receipt::evidence::CapabilitySnapshot;
 
 mod receipt_trust;
+mod trust_source;
 pub use receipt_trust::{ReceiptTrustError, TrustedKernelKeys};
+pub use trust_source::{ReceiptTrustController, ReceiptTrustSource};
 
 /// Durable logical active-defense evidence index backed by signed receipts.
 ///
@@ -351,6 +353,8 @@ pub enum ReceiptStoreError {
     Schema(#[from] chio_security_types::schema::SchemaRefusal),
     #[error(transparent)]
     Clock(#[from] chio_security_types::clock::ClockError),
+    #[error(transparent)]
+    ReceiptTrust(#[from] ReceiptTrustError),
     #[error(transparent)]
     UntrustedInput(std::sync::Arc<chio_core::canonical::UntrustedJsonError>),
     #[error("sqlite error: {0}")]

@@ -11,6 +11,7 @@ use crate::security_admission_operation::{
 mod compensation;
 mod executor;
 mod original;
+use original::DeliveredTerminal;
 pub(in crate::kernel) mod pending;
 pub(in crate::kernel) use original::OriginalTerminal;
 mod governed;
@@ -101,7 +102,7 @@ impl ChioKernel {
                     .to_string(),
             ));
         }
-        OriginalTerminal::lookup(self, store, terminal)?.verify_staged(self, store, terminal)
+        OriginalTerminal::read_terminal(self, store, terminal)
     }
 
     pub(super) fn validate_terminal_receipt_binding_with_store(
@@ -109,7 +110,7 @@ impl ChioKernel {
         store: &dyn AdmissionOperationStore,
         terminal: &AdmissionOperation,
     ) -> Result<(), KernelError> {
-        OriginalTerminal::lookup(self, store, terminal)?.verify_staged(self, store, terminal)?;
+        OriginalTerminal::read_terminal(self, store, terminal)?;
         Ok(())
     }
 
@@ -125,6 +126,41 @@ impl ChioKernel {
             approval_store,
             compensation_pending,
         )
+    }
+
+    /// Returning a recovered proof is safe only for the exact executor
+    /// envelope that the original wrapper signed and successfully delivered.
+    pub(super) fn verify_completed_governed_readback(
+        &self,
+        store: &dyn AdmissionOperationStore,
+        current: &AdmissionOperation,
+        executor_receipt: &ChioReceipt,
+    ) -> Result<(), KernelError> {
+        if current.kind() != AdmissionOperationKind::GovernedActiveResponse
+            || current.state() != AdmissionOperationState::Completed
+            || current.dispatch_state() != AdmissionDispatchState::EffectCompleted
+        {
+            return Err(KernelError::Internal(
+                "governed proof requires a completed operation".into(),
+            ));
+        }
+        let payload = OriginalTerminal::read_terminal(self, store, current)?;
+        original::require_same_executor(&payload, executor_receipt)?;
+        let id = current.operation_id();
+        let proofs = &self.pending_terminal_receipts;
+        if proofs.confirmed(id)?.is_none() {
+            let held = OriginalTerminal::lookup(self, store, current)?;
+            if !held.publish(self, store, self.approval_store.as_deref(), current)? {
+                return Err(KernelError::Internal(
+                    "governed receipt publication still pending".into(),
+                ));
+            }
+        }
+        let delivered = proofs.confirmed(id)?.ok_or_else(|| {
+            KernelError::Internal("governed receipt acknowledgement is unavailable".into())
+        })?;
+        let confirmed = delivered.verify(self, store, current)?;
+        original::require_same_executor(&confirmed, executor_receipt)
     }
 
     pub(super) fn finalize_active_response_completion_terminal_receipt(
@@ -282,6 +318,19 @@ impl ChioKernel {
     ) -> Result<super::admission_cleanup::ActiveResponseRecoveryProgress, KernelError> {
         self.ensure_receipt_persistence_ready()?;
         let mut progress = super::admission_cleanup::ActiveResponseRecoveryProgress::default();
+        if kind == AdmissionOperationKind::GovernedActiveResponse {
+            // Enumerate a bounded snapshot. The table lock never covers I/O.
+            for (_, held) in self.pending_terminal_receipts.retained()? {
+                if held.reconcile_acknowledgement(
+                    self,
+                    store,
+                    approval_store,
+                    expected_coordinator_authority_id,
+                )? {
+                    progress.record_completed()?;
+                }
+            }
+        }
         let mut failed = 0usize;
         let mut first_failure: Option<(String, KernelError)> = None;
         let mut cursor: Option<String> = None;

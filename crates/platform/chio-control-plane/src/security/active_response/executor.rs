@@ -24,13 +24,21 @@ use super::{
     ScheduledWork, SchedulerWorkKey, SecurityAlertPort, SecurityReceiptSink,
 };
 use chio_core_types::crypto::KeyId;
-use chio_security_types::ports::ResponseDispatchCommitRequest;
+use chio_core_types::receipt::security::active_defense_response_receipt_for_mutation;
+use chio_quarantine::ActiveResponseRecordEvidence;
+use chio_security_types::ports::{
+    AutomaticResponsePreparationClaimOutcome, AutomaticResponsePreparationClaimRequest,
+    OpaqueReceiptRef, PortResult, ResponseDispatchCommitRequest, ResponseReceiptCursor,
+};
+use chio_security_types::ResponseSnapshot;
 use fresh::DispatchMode;
 
 mod fresh;
 
 #[cfg(test)]
 mod fresh_tests;
+#[cfg(test)]
+mod retained_tests;
 
 const DISPATCH_ID_PREFIX: &str = "active_response_dispatch_";
 
@@ -203,8 +211,8 @@ impl<
         mode: DispatchMode,
     ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
         let request = self.validate_execution_request(source.raw_request())?;
-        if mode == DispatchMode::FreshGoverned {
-            fresh::require_request(request.raw.origin, &request.approval)?;
+        let strict = mode.requires_new_dispatch(request.raw.origin, &request.approval)?;
+        if strict {
             readiness("receipt sink", self.receipts.ensure_receipts_ready())?;
         }
         // Both direct execution and recovery can enter without a preceding
@@ -217,13 +225,13 @@ impl<
         };
 
         let lookup = self.store.load_dispatch(&key);
-        if mode == DispatchMode::FreshGoverned {
+        if strict {
             return fresh::dispatch(
                 lookup,
                 &request.approval,
                 || self.prepare_fresh_dispatch(&request, source),
                 |prepared| self.store.commit_dispatch(prepared),
-                |record| self.drive_fresh_governed(&request, record),
+                |record| self.drive_fresh_dispatch(&request, record),
             );
         }
         match lookup {
@@ -537,7 +545,7 @@ impl<
         })
     }
 
-    fn drive_fresh_governed(
+    fn drive_fresh_dispatch(
         &self,
         request: &ValidatedExecutionRequest,
         dispatch: &ResponseDispatchRecord,
@@ -577,7 +585,7 @@ impl<
             ));
         }
         if has_durable_execution_proof(&snapshot) {
-            return self.map_active_evidence(request, dispatch, &current, recovered);
+            return self.persist_active_evidence(request, dispatch, &current, recovered);
         }
         if snapshot.state != ResponseState::Applying {
             return Err(ActiveResponseExecutorError::OutcomeUnknown(format!(
@@ -623,7 +631,7 @@ impl<
                 completed_snapshot.state
             )));
         }
-        self.map_active_evidence(request, dispatch, &completed, recovered)
+        self.persist_active_evidence(request, dispatch, &completed, recovered)
     }
 
     fn recover_work(
@@ -755,7 +763,8 @@ impl<
             })
     }
 
-    fn map_active_evidence(
+    // Reconciliation and receipt publication belong only to the execution path.
+    fn persist_active_evidence(
         &self,
         request: &ValidatedExecutionRequest,
         dispatch: &ResponseDispatchRecord,
@@ -783,6 +792,44 @@ impl<
                 "dispatch-bound completion proof returned a different evidence ID".to_string(),
             ));
         }
+        self.map_active_evidence(request, dispatch, evidence, recovered)
+    }
+
+    // A retained completion can be older than the latest response mutation.
+    // Check the current tip separately from the signed completion below.
+    fn require_retained_receipt_cursor(
+        &self,
+        snapshot: &ResponseSnapshot,
+    ) -> Result<(), ActiveResponseExecutorError> {
+        use ActiveResponseExecutorError::OutcomeUnknown;
+
+        let key = ResponsePlanKey {
+            tenant_id: snapshot.plan.tenant_id.clone(),
+            action_id: snapshot.plan.action_id.clone(),
+        };
+        let count = snapshot.mutations.len();
+        let tip = count
+            .checked_sub(1)
+            .ok_or_else(|| OutcomeUnknown("response has no retained mutations".to_owned()))?;
+        let expected = active_defense_response_receipt_for_mutation(snapshot, tip)
+            .and_then(|body| body.evidence_id())
+            .map_err(|error| OutcomeUnknown(format!("response receipt tip is invalid: {error}")))?;
+        validate_retained_cursor(
+            self.store.load_receipt_cursor(&key),
+            &key,
+            &snapshot.plan.plan_hash,
+            count,
+            &expected,
+        )
+    }
+
+    fn map_active_evidence(
+        &self,
+        request: &ValidatedExecutionRequest,
+        dispatch: &ResponseDispatchRecord,
+        evidence: ActiveResponseRecordEvidence,
+        recovered: bool,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
         let completion_receipt = self
             .receipts
             .load_signed_active_response_receipt(&evidence.completion_evidence_id)?
@@ -986,17 +1033,15 @@ impl<
         &self,
         response_plan: &ResponsePlan,
         candidate: &PreparedActiveResponseDispatchBinding,
-    ) -> Result<PreparedActiveResponseDispatchBinding, ActiveResponseExecutorError> {
+    ) -> Result<AutomaticResponsePreparationClaimOutcome, ActiveResponseExecutorError> {
         self.ensure_ready()?;
         self.validate_automatic_dispatch_fence_request(response_plan, candidate)?;
         let outcome = self
             .store
-            .claim_automatic_preparation(
-                &chio_security_types::ports::AutomaticResponsePreparationClaimRequest {
-                    response_plan: response_plan.clone(),
-                    prepared_dispatch_binding: candidate.clone(),
-                },
-            )
+            .claim_automatic_preparation(&AutomaticResponsePreparationClaimRequest {
+                response_plan: response_plan.clone(),
+                prepared_dispatch_binding: candidate.clone(),
+            })
             .map_err(|error| match error.kind() {
                 PortErrorKind::Unavailable => ActiveResponseExecutorError::NotReady(format!(
                     "canonical automatic preparation is unavailable: {error}"
@@ -1008,14 +1053,7 @@ impl<
                     "canonical automatic preparation conflicts with its action: {error}"
                 )),
             })?;
-        match outcome {
-            chio_security_types::ports::AutomaticResponsePreparationClaimOutcome::Created(
-                binding,
-            )
-            | chio_security_types::ports::AutomaticResponsePreparationClaimOutcome::Existing(
-                binding,
-            ) => Ok(*binding),
-        }
+        fresh::checked_automatic_claim(candidate, outcome)
     }
 
     fn load_committed_active_response_dispatch(
@@ -1075,12 +1113,120 @@ impl<
         self.execute_checked(request, DispatchMode::FreshGoverned)
     }
 
+    fn execute_fresh_automatic_active_response(
+        &self,
+        request: &ActiveResponseExecutionRequest,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        self.execute_checked(request, DispatchMode::FreshAutomatic)
+    }
+
+    fn read_completed_governed_active_response(
+        &self,
+        request: &ActiveResponseExecutionRequest,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        use ActiveResponseExecutorError::OutcomeUnknown;
+
+        let validated = self
+            .validate_execution_request(request.raw_request())
+            .map_err(|error| {
+                OutcomeUnknown(format!("committed response request is invalid: {error}"))
+            })?;
+        require_retained_governed(validated.raw.origin, &validated.approval)?;
+        self.receipts
+            .ensure_active_response_receipt_proofs_ready(self.identity.subject())?;
+        let key = ResponseDispatchKey {
+            tenant_id: validated.raw.response_plan.tenant_id.clone(),
+            dispatch_id: validated.raw.dispatch_id.clone(),
+        };
+        let dispatch = retained_dispatch(self.store.load_dispatch(&key))?;
+        self.validate_existing_dispatch(&validated, &dispatch)
+            .map_err(|error| {
+                OutcomeUnknown(format!("committed governed dispatch is invalid: {error}"))
+            })?;
+        let current = self.load_current_plan(&validated)?;
+        let snapshot = decode_response_record(&current).map_err(|error| {
+            OutcomeUnknown(format!("committed response plan is invalid: {error}"))
+        })?;
+        if snapshot.plan != validated.raw.response_plan || !has_durable_execution_proof(&snapshot) {
+            return Err(OutcomeUnknown(
+                "committed response has no exact durable completion".to_owned(),
+            ));
+        }
+        self.require_retained_receipt_cursor(&snapshot)?;
+        let evidence =
+            ActiveResponseRecordEvidence::from_retained_dispatch(&current, &dispatch.authorization)
+                .map_err(|error| {
+                    OutcomeUnknown(format!("retained completion proof is invalid: {error}"))
+                })?;
+        let mapped = self.map_active_evidence(&validated, &dispatch, evidence, true)?;
+        mapped.verify_completion_receipt(request)?;
+        Ok(mapped)
+    }
+
     fn execute_active_response(
         &self,
         request: &ActiveResponseExecutionRequest,
     ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
         self.execute_source(request)
     }
+}
+
+fn require_retained_governed(
+    origin: ActiveResponseExecutionOrigin,
+    approval: &ResponseDispatchApproval,
+) -> Result<(), ActiveResponseExecutorError> {
+    if !matches!(
+        origin,
+        ActiveResponseExecutionOrigin::CommittedDispatch
+            | ActiveResponseExecutionOrigin::CommittedAdmission
+    ) || !matches!(approval, ResponseDispatchApproval::Governed { .. })
+    {
+        return Err(ActiveResponseExecutorError::OutcomeUnknown(
+            "completion readback requires a committed governed request".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn retained_dispatch(
+    lookup: PortResult<ResponseDispatchLoadOutcome>,
+) -> Result<Box<ResponseDispatchRecord>, ActiveResponseExecutorError> {
+    use ActiveResponseExecutorError::OutcomeUnknown;
+
+    match lookup {
+        Ok(ResponseDispatchLoadOutcome::Found(record)) => Ok(record),
+        Ok(ResponseDispatchLoadOutcome::Missing) => Err(OutcomeUnknown(
+            "committed governed dispatch is missing".to_owned(),
+        )),
+        Err(error) => Err(OutcomeUnknown(format!(
+            "committed governed dispatch lookup failed: {error}"
+        ))),
+    }
+}
+
+fn validate_retained_cursor(
+    lookup: PortResult<Option<ResponseReceiptCursor>>,
+    key: &ResponsePlanKey,
+    plan_hash: &Digest32,
+    count: usize,
+    expected: &OpaqueReceiptRef,
+) -> Result<(), ActiveResponseExecutorError> {
+    use ActiveResponseExecutorError::OutcomeUnknown;
+
+    let cursor = lookup
+        .map_err(|error| OutcomeUnknown(format!("response receipt cursor lookup failed: {error}")))?
+        .ok_or_else(|| OutcomeUnknown("response receipt cursor is missing".to_owned()))?;
+    if cursor.tenant_id != key.tenant_id
+        || cursor.action_id != key.action_id
+        || &cursor.plan_hash != plan_hash
+        || usize::try_from(cursor.generation).ok() != Some(count)
+        || &cursor.current_evidence_id != expected
+    {
+        return Err(OutcomeUnknown(
+            "response receipt cursor does not cover the current plan".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn prepared_binding_from_dispatch_record(

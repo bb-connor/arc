@@ -61,11 +61,14 @@ use super::{
 use super::{ChioKernel, KernelError};
 
 mod admission_request;
+mod automatic;
 mod cancellation;
 mod executor_error;
 #[cfg(test)]
 mod fresh_tests;
 mod prepared_binding;
+mod verification;
+pub use automatic::FreshAutomaticResponsePreparation;
 pub use prepared_binding::{
     FreshActiveResponseCommit, FreshActiveResponsePreparation, OriginalActiveResponseAuthority,
 };
@@ -241,44 +244,7 @@ impl ChioKernel {
         self.require_governed_active_response_plans_enabled()?;
         match verified_admission {
             VerifiedActiveResponseAdmission::Automatic(permit) => {
-                let candidate = PreparedActiveResponseAdmission::Automatic(permit)
-                    .durable_dispatch_binding(request.response_plan())?;
-                let installed = self.active_response_executor.as_ref().ok_or_else(|| {
-                    active_response_internal("active-response executor authority is not installed")
-                })?;
-                let claimed = installed
-                    .authority
-                    .claim_automatic_preparation(request.response_plan(), &candidate)
-                    .map_err(
-                        super::active_response_policy::map_active_response_executor_readiness_error,
-                    )?;
-                if installed.authority.identity() != installed.identity {
-                    return Err(active_response_internal(
-                        "executor identity changed during automatic preparation claim",
-                    ));
-                }
-                let now = self.read_authority_time()?.get();
-                let expected = match self.verify_active_response_admission_with_authorized_at(
-                    live,
-                    request,
-                    now,
-                    claimed.authorized_at_unix_ms,
-                    LiveThresholdCheck::Automatic,
-                )? {
-                    VerifiedActiveResponseAdmission::Automatic(expected) => expected,
-                    VerifiedActiveResponseAdmission::Governed(_) => {
-                        return Err(active_response_denied(
-                            "canonical automatic preparation now requires governed approval",
-                        ))
-                    }
-                };
-                let prepared = PreparedActiveResponseAdmission::Automatic(expected);
-                if prepared.durable_dispatch_binding(request.response_plan())? != claimed {
-                    return Err(active_response_internal(
-                        "canonical automatic preparation changed immutable identity",
-                    ));
-                }
-                Ok(prepared)
+                self.project_automatic_preparation(live, request, permit)
             }
             VerifiedActiveResponseAdmission::Governed(mut verified) => {
                 self.validate_active_response_coordinator_profiles()?;
@@ -666,103 +632,31 @@ impl ChioKernel {
         let _dispatch_gate = installed.dispatch_gate.lock().map_err(|_| {
             active_response_internal("active-response executor dispatch gate is poisoned")
         })?;
-        match prepared {
-            PreparedActiveResponseAdmission::Automatic(expected) => {
-                // Unclassified automatic claims cannot establish original
-                // ownership. Never substitute an installed live selection.
-                let historical = original.require_prepared(self, request, prepared)?;
-                self.verify_active_response_prepared_request_binding_at(
-                    historical,
-                    request,
-                    &prepared.durable_dispatch_binding(request.response_plan())?,
-                    self.read_authority_time()?.get(),
-                )?;
-                let live = self.authority_snapshot();
-                let validation_now_unix_ms = self.read_authority_time()?.get();
-                let fresh = match self.verify_active_response_admission_with_authorized_at(
-                    &live,
-                    request,
-                    validation_now_unix_ms,
-                    expected.authorized_at_unix_ms,
-                    LiveThresholdCheck::Recheck(historical),
-                )? {
-                    VerifiedActiveResponseAdmission::Automatic(fresh) => fresh,
-                    VerifiedActiveResponseAdmission::Governed(_) => {
-                        return Err(active_response_denied(
-                            "automatic active response now requires governed approval",
-                        ));
-                    }
-                };
-                let executor_authority = self.active_response_executor_identity_in(&live)?;
-                if &fresh != expected {
-                    return Err(active_response_denied(
-                        "automatic active-response permit is stale",
-                    ));
-                }
-                if executor_authority.authority_id() != expected.executor_authority_id()
-                    || executor_authority.generation() != expected.executor_authority_generation()
-                {
-                    return Err(active_response_denied(
-                        "automatic active-response executor authority changed",
-                    ));
-                }
-                let execution = build_active_response_execution_request(
-                    request,
-                    executor_authority,
-                    expected.policy_decision_hash(),
-                    expected.authorized_at_unix_ms,
-                    ActiveResponseExecutionApproval::Automatic,
-                )?;
-                if execution.dispatch_id() != expected.dispatch_id() {
-                    return Err(active_response_internal(
-                        "automatic active-response dispatch identifier changed",
-                    ));
-                }
-                self.execute_active_response_with_authority(&execution)
-            }
-            PreparedActiveResponseAdmission::Governed(reservation) => {
-                let historical = original.require_prepared(self, request, prepared)?;
-                let permit =
-                    self.commit_active_response_dispatch(original, request, reservation)?;
-                let executor_authority =
-                    self.active_response_executor_identity_in(historical.snapshot)?;
-                if permit.operation.coordinator_authority_id() != executor_authority.authority_id()
-                {
-                    return Err(active_response_denied(
-                        "governed active-response executor authority changed after commitment",
-                    ));
-                }
-                let execution = if permit.recovery {
-                    self.execution_request_for_committed_preparation(
-                        request.response_plan(),
-                        reservation,
-                        executor_authority,
-                    )?
-                } else {
-                    build_active_response_execution_request(
-                        request,
-                        executor_authority,
-                        &reservation.policy_decision_hash,
-                        reservation.authorized_at_unix_ms,
-                        ActiveResponseExecutionApproval::Governed {
-                            admission_operation_id: permit.operation.operation_id().to_string(),
-                            admission_operation_version: reservation.dispatch_operation_version,
-                            approval_set_hash: reservation.approval_set_hash().to_string(),
-                        },
-                    )?
-                };
-                if execution.dispatch_id() != reservation.dispatch_id() {
-                    return Err(active_response_internal(
-                        "governed active-response dispatch identifier changed",
-                    ));
-                }
-                let evidence = self.execute_active_response_after_readiness(&execution, || {
-                    original.check_before_execution(&permit)
-                })?;
-                self.complete_active_response_dispatch(&permit, &execution, &evidence)?;
-                Ok(evidence)
-            }
-        }
+        // This adapter carries a borrowed historical witness. Fresh effects
+        // are exclusively owned by the corresponding consuming phase.
+        let historical = original.require_prepared(self, request, prepared)?;
+        let PreparedActiveResponseAdmission::Governed(reservation) = prepared else {
+            return Err(active_response_denied(
+                "automatic execution requires its original automatic preparation",
+            ));
+        };
+        let executor = self.active_response_executor_identity_in(historical.snapshot)?;
+        let execution = self.execution_request_for_committed_preparation(
+            request.response_plan(),
+            reservation,
+            executor,
+        )?;
+        let operation =
+            self.load_active_response_operation(reservation.operation.operation_id())?;
+        let permit = ActiveResponseDispatchPermit {
+            operation,
+            recovery: true,
+        };
+        let evidence = self.execute_active_response_after_readiness(&execution, || {
+            original.check_before_execution(&permit)
+        })?;
+        self.complete_active_response_dispatch(&permit, &execution, &evidence)?;
+        Ok(evidence)
     }
 
     pub fn cancel_active_response_admission(
@@ -785,14 +679,30 @@ impl ChioKernel {
         execution: &ActiveResponseExecutionRequest,
         evidence: &ActiveResponseExecutionEvidence,
     ) -> Result<(), KernelError> {
+        if !permit.recovery
+            || !evidence.recovered()
+            || execution.origin() == crate::ActiveResponseExecutionOrigin::Fresh
+        {
+            return Err(active_response_internal(
+                "governed recovery requires independent read-only execution evidence",
+            ));
+        }
         validate_active_response_execution_evidence(execution, evidence)?;
         let current = self.load_active_response_operation(permit.operation.operation_id())?;
+        if !current.has_same_prepared_binding(&permit.operation)
+            || current.coordinator_lease_epoch() != permit.operation.coordinator_lease_epoch()
+        {
+            return Err(active_response_internal("governed recovery owner changed"));
+        }
         if current.state() == AdmissionOperationState::Completed {
             let store = self.admission_operation_store.as_ref().ok_or_else(|| {
                 active_response_internal("active-response admission operation store is unavailable")
             })?;
-            self.validate_terminal_receipt_binding_with_store(store.as_ref(), &current)?;
-            return Ok(());
+            return self.verify_completed_governed_readback(
+                store.as_ref(),
+                &current,
+                evidence.completion_receipt(),
+            );
         }
         if current.state() != AdmissionOperationState::DispatchCommitted {
             return Err(active_response_internal(
@@ -857,10 +767,28 @@ impl ChioKernel {
         // Readiness may have queued. The final check verifies the original
         // claim, live executor identity and clock before handing off.
         final_check()?;
-        let evidence = installed
-            .authority
-            .execute_active_response(execution)
-            .map_err(executor_error::map_executor_dispatch_error)?;
+        let governed = matches!(
+            execution.approval(),
+            ActiveResponseExecutionApproval::Governed { .. }
+        );
+        let evidence = if governed {
+            if execution.origin() == crate::ActiveResponseExecutionOrigin::Fresh {
+                return Err(active_response_denied(
+                    "fresh governed execution requires its original phase",
+                ));
+            }
+            installed
+                .authority
+                .read_completed_governed_active_response(execution)
+        } else {
+            installed.authority.execute_active_response(execution)
+        }
+        .map_err(executor_error::map_executor_dispatch_error)?;
+        if governed && !evidence.recovered() {
+            return Err(active_response_internal(
+                "executor returned fresh evidence during recovery",
+            ));
+        }
         if installed.authority.identity() != installed.identity {
             return Err(active_response_internal(
                 "active-response executor authority identity changed during execution",
@@ -868,131 +796,6 @@ impl ChioKernel {
         }
         validate_active_response_execution_evidence(execution, &evidence)?;
         Ok(evidence)
-    }
-
-    fn verify_active_response_admission_at(
-        &self,
-        live: &KernelAuthoritySnapshot,
-        request: &ActiveResponseAdmissionRequest,
-        now_unix_ms: u64,
-    ) -> Result<VerifiedActiveResponseAdmission, KernelError> {
-        self.verify_active_response_admission_with_authorized_at(
-            live,
-            request,
-            now_unix_ms,
-            now_unix_ms,
-            LiveThresholdCheck::Initial,
-        )
-    }
-
-    pub(super) fn verify_active_response_admission_with_authorized_at(
-        &self,
-        live: &KernelAuthoritySnapshot,
-        request: &ActiveResponseAdmissionRequest,
-        validation_now_unix_ms: u64,
-        stable_authorized_at_unix_ms: u64,
-        check: LiveThresholdCheck<'_>,
-    ) -> Result<VerifiedActiveResponseAdmission, KernelError> {
-        if stable_authorized_at_unix_ms > validation_now_unix_ms {
-            return Err(active_response_denied(
-                "stable active-response authorization time is in the future",
-            ));
-        }
-        validate_executable_response_plan(request)?;
-        if let LiveThresholdCheck::Recheck(original) = &check {
-            original.require_request(self, request)?;
-            original.require_live_installation(live)?;
-        }
-        let (bindings, operator) = self.verify_live_active_response_operator_at(
-            live,
-            request.authorization(),
-            validation_now_unix_ms,
-        )?;
-        if let LiveThresholdCheck::Recheck(original) = &check {
-            if !original.verified.operator.same_verified_body(&operator) {
-                return Err(active_response_denied("active-response operator changed"));
-            }
-        }
-        self.verify_active_response_artifact_authority_attestation(
-            request,
-            &bindings,
-            validation_now_unix_ms,
-        )?;
-        let admission_artifact_fingerprint =
-            super::active_response_artifact::active_response_admission_artifact_fingerprint(
-                request,
-            )?;
-        let requirement = self.resolve_active_response_requirement_in(live, &bindings)?;
-        self.validate_live_active_response_executor_roles(requirement.executor_authority())?;
-        match requirement.approval_requirement() {
-            ResponseApprovalRequirement::Automatic => {
-                if request.threshold_proposal().is_some() || !request.approval_tokens().is_empty() {
-                    return Err(active_response_denied(
-                        "automatic active response cannot carry threshold artifacts",
-                    ));
-                }
-                let policy_decision_hash = requirement.policy_decision_hash().to_string();
-                let execution = build_active_response_execution_request(
-                    request,
-                    requirement.executor_authority().clone(),
-                    &policy_decision_hash,
-                    stable_authorized_at_unix_ms,
-                    ActiveResponseExecutionApproval::Automatic,
-                )?;
-                Ok(VerifiedActiveResponseAdmission::Automatic(
-                    AutomaticActiveResponsePermit {
-                        dispatch_id: execution.dispatch_id().clone(),
-                        request_id: bindings.request_id().to_string(),
-                        plan_body_hash: bindings.plan_body_hash().to_string(),
-                        authorization_capability_hash: bindings
-                            .authorization_capability_hash()
-                            .to_string(),
-                        governed_intent_hash: bindings.governed_intent_hash().to_string(),
-                        policy_decision_hash,
-                        admission_artifact_fingerprint,
-                        executor_authority_id: requirement
-                            .executor_authority()
-                            .authority_id()
-                            .to_string(),
-                        executor_authority_generation: requirement
-                            .executor_authority()
-                            .generation(),
-                        authorized_at_unix_ms: stable_authorized_at_unix_ms,
-                        expires_at_unix_ms: request.response_plan().expires_at_unix_ms,
-                    },
-                ))
-            }
-            ResponseApprovalRequirement::Governed { .. } => {
-                let (verified_approvals, threshold_requirement) = self
-                    .verify_active_response_threshold(
-                        ActiveThresholdSource::Live {
-                            snapshot: live,
-                            check,
-                        },
-                        request,
-                        &bindings,
-                        &requirement,
-                        validation_now_unix_ms / 1_000,
-                    )?;
-                let (operation, approval_set) = build_governed_active_response_operation(
-                    &bindings,
-                    &requirement,
-                    &verified_approvals,
-                    admission_artifact_fingerprint,
-                )?;
-                Ok(VerifiedActiveResponseAdmission::Governed(
-                    VerifiedGovernedActiveResponse {
-                        operator: Box::new(operator),
-                        threshold_requirement: Box::new(threshold_requirement),
-                        operation: Box::new(operation),
-                        approval_set: Box::new(approval_set),
-                        policy_decision_hash: requirement.policy_decision_hash().to_string(),
-                        admission_artifact_fingerprint,
-                        authorized_at_unix_ms: stable_authorized_at_unix_ms,
-                    },
-                ))
-            }
-        }
     }
 
     pub(super) fn verify_active_response_threshold(

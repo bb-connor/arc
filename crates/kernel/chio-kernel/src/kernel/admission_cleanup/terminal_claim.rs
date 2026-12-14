@@ -7,21 +7,27 @@ use super::{
 };
 
 impl ChioKernel {
-    /// Claim before invoking publication. A live competing lease leaves work
-    /// pending. An uncertain append stays leased until expiry for recovery.
+    /// Run store and authority checks in `prepare` while holding the claim.
+    /// `publish` receives the exact expected ACK and a lease check to call
+    /// immediately before writing, after any store or observer callbacks.
+    /// A live competing lease leaves both callbacks uncalled.
     pub(in crate::kernel) fn claim_and_publish_terminal_receipt(
         &self,
         store: &dyn AdmissionOperationStore,
         operation: &AdmissionOperation,
         expected: &AdmissionCleanupAction,
-        publish: impl FnOnce() -> Result<(), KernelError>,
+        prepare: impl FnOnce() -> Result<(), KernelError>,
+        publish: impl FnOnce(
+            &AdmissionCleanupAction,
+            &mut dyn FnMut() -> Result<(), KernelError>,
+        ) -> Result<(), KernelError>,
     ) -> Result<bool, KernelError> {
         TerminalOutbox {
             store,
             operation,
             expected,
         }
-        .run(|| Ok(self.read_authority_time()?.get()), publish)
+        .run(|| Ok(self.read_authority_time()?.get()), prepare, publish)
     }
 }
 
@@ -77,7 +83,11 @@ impl TerminalOutbox<'_> {
     fn run(
         &self,
         mut now: impl FnMut() -> Result<u64, KernelError>,
-        publish: impl FnOnce() -> Result<(), KernelError>,
+        prepare: impl FnOnce() -> Result<(), KernelError>,
+        publish: impl FnOnce(
+            &AdmissionCleanupAction,
+            &mut dyn FnMut() -> Result<(), KernelError>,
+        ) -> Result<(), KernelError>,
     ) -> Result<bool, KernelError> {
         if !self.operation.state().is_terminal()
             || self.expected.kind() != AdmissionCleanupActionKind::TerminalReceipt
@@ -132,7 +142,11 @@ impl TerminalOutbox<'_> {
             _ => return Err(changed()),
         }
 
-        let mut check_live = |earliest| {
+        let mut last_sample = Some(start);
+        let mut check_live = || {
+            // Only a successful observation restores the lower bound. A
+            // failed check inside publication must also bar a later ACK.
+            let earliest = last_sample.take().ok_or_else(changed)?;
             self.require_retained(&claim)?;
             let sampled = now()?;
             if !(earliest..deadline).contains(&sampled) {
@@ -140,13 +154,18 @@ impl TerminalOutbox<'_> {
                     "terminal receipt claim expired or clock regressed".into(),
                 ));
             }
-            Ok(sampled)
+            last_sample = Some(sampled);
+            Ok(())
         };
-        let before_publish = check_live(start)?;
-        // No abandon or immediate retry: the durable append may have won
-        // even when its result or a later observer callback was lost.
-        publish()?;
-        check_live(before_publish)?;
+        check_live()?;
+        prepare()?;
+        // Preparation may have consumed the lease or let another worker
+        // acquire it. Check again before entering publication.
+        check_live()?;
+        // The durable append may succeed even when its result or a later
+        // observer callback is lost. Leave uncertain work leased for recovery.
+        publish(&completed, &mut check_live)?;
+        check_live()?;
         match self
             .store
             .acknowledge_cleanup_action(claim.action_id(), claim.version(), &token)

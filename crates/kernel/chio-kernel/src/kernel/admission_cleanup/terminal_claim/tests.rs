@@ -98,18 +98,33 @@ impl Fixture {
 }
 
 fn never() -> Result<(), KernelError> {
-    panic!("refused or completed action must not publish")
+    panic!("unexpected receipt preparation")
+}
+
+fn never_publish(
+    _: &AdmissionCleanupAction,
+    _: &mut dyn FnMut() -> Result<(), KernelError>,
+) -> Result<(), KernelError> {
+    panic!("unexpected receipt publication")
 }
 
 #[test]
 fn owns_the_original_lease_before_publication_and_completes_once() -> TestResult {
     let case = Fixture::new()?;
     let work = case.work();
+    let prepared = Cell::new(false);
     let published = Cell::new(false);
+    let clock = Cell::new(START);
     assert!(work.run(
-        || Ok(START),
+        || Ok(clock.get()),
         || {
-            assert!(!published.replace(true));
+            assert!(!prepared.replace(true));
+            assert_eq!(work.read()?.state(), State::Claimed);
+            clock.set(DEADLINE - 1);
+            Ok(())
+        },
+        |expected_ack, check_live| {
+            assert!(prepared.get());
             let retained = work.read()?;
             let token = retained.claim_token().ok_or_else(changed)?;
             assert_eq!(
@@ -117,7 +132,10 @@ fn owns_the_original_lease_before_publication_and_completes_once() -> TestResult
                 case.expected
                     .claim_checked(token.to_owned(), START, DEADLINE)?
             );
-            assert!(!work.run(|| Ok(START + 1), never)?);
+            assert_eq!(expected_ack, &retained.acknowledge_checked()?);
+            assert!(!work.run(|| Ok(clock.get()), never, never_publish)?);
+            check_live()?;
+            assert!(!published.replace(true));
             Ok(())
         }
     )?);
@@ -125,7 +143,7 @@ fn owns_the_original_lease_before_publication_and_completes_once() -> TestResult
     let completed = work.read()?;
     assert_eq!(completed.state(), State::Completed);
     assert_eq!(completed.version(), 2);
-    assert!(work.run(|| Err(changed()), never)?);
+    assert!(work.run(|| Err(changed()), never, never_publish)?);
     assert_eq!(work.read()?, completed);
     Ok(())
 }
@@ -134,15 +152,20 @@ fn owns_the_original_lease_before_publication_and_completes_once() -> TestResult
 fn failed_publication_stays_claimed_until_exact_expiry() -> TestResult {
     let case = Fixture::new()?;
     let work = case.work();
-    assert!(work.run(|| Ok(START), || Err(changed())).is_err());
+    assert!(work
+        .run(|| Ok(START), || Ok(()), |_, _| Err(changed()))
+        .is_err());
     let held = work.read()?;
     assert_eq!(held.state(), State::Claimed);
-    assert!(!work.run(|| Ok(DEADLINE - 1), never)?);
+    assert!(!work.run(|| Ok(DEADLINE - 1), never, never_publish)?);
     assert_eq!(work.read()?, held);
     assert!(work.run(
         || Ok(DEADLINE),
-        || {
+        || Ok(()),
+        |expected_ack, check_live| {
+            check_live()?;
             let next = work.read()?;
+            assert_eq!(expected_ack, &next.acknowledge_checked()?);
             assert_ne!(next.claim_token(), held.claim_token());
             assert_eq!(next.version(), held.version() + 1);
             Ok(())
@@ -153,18 +176,134 @@ fn failed_publication_stays_claimed_until_exact_expiry() -> TestResult {
 }
 
 #[test]
+fn failed_preparation_leaves_the_original_lease_without_publishing() -> TestResult {
+    let case = Fixture::new()?;
+    let work = case.work();
+    let result = work.run(
+        || Ok(START),
+        || Err(KernelError::Internal("preparation failed".into())),
+        never_publish,
+    );
+    assert!(matches!(result, Err(KernelError::Internal(reason)) if reason == "preparation failed"));
+    let held = work.read()?;
+    assert_eq!(held.state(), State::Claimed);
+    assert_eq!(held.claim_deadline_unix_ms(), Some(DEADLINE));
+    assert!(!work.run(|| Ok(DEADLINE - 1), never, never_publish)?);
+    assert_eq!(work.read()?, held);
+    Ok(())
+}
+
+#[test]
+fn preparation_cannot_publish_after_expiry_regression_or_clock_failure() -> TestResult {
+    for after_prepare in [Some(DEADLINE), Some(DEADLINE + 1), Some(START + 1), None] {
+        let case = Fixture::new()?;
+        let work = case.work();
+        let clock = Cell::new(Some(START));
+        let prepared = Cell::new(false);
+        let result = work.run(
+            // The regression stays above the start time. It must be
+            // compared with the last observation just before preparation.
+            || clock.replace(Some(START + 2)).ok_or_else(changed),
+            || {
+                prepared.set(true);
+                clock.set(after_prepare);
+                Ok(())
+            },
+            never_publish,
+        );
+        assert!(prepared.get());
+        assert!(result.is_err(), "{after_prepare:?}");
+        let held = work.read()?;
+        assert_eq!(held.state(), State::Claimed);
+        assert_eq!(held.version(), 1);
+        assert_eq!(held.claim_deadline_unix_ms(), Some(DEADLINE));
+    }
+    Ok(())
+}
+
+#[test]
+fn writes_require_a_live_lease_after_store_callbacks() -> TestResult {
+    for after_store in [Some(DEADLINE), Some(DEADLINE + 1), Some(START + 3), None] {
+        let case = Fixture::new()?;
+        let work = case.work();
+        let clock = Cell::new(Some(START));
+        let mut entered = false;
+        let result = work.run(
+            || clock.get().ok_or_else(changed),
+            || Ok(()),
+            |_, check_live| {
+                clock.set(Some(START + 4));
+                check_live()?;
+                entered = true;
+                clock.set(after_store);
+                check_live()?;
+                panic!("stored receipt after invalid lease sample {after_store:?}")
+            },
+        );
+        assert!(entered);
+        assert!(result.is_err());
+        assert_eq!(work.read()?.state(), State::Claimed);
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_publication_check_cannot_be_recovered_by_a_later_clock_sample() -> TestResult {
+    let case = Fixture::new()?;
+    let work = case.work();
+    let clock = Cell::new(START);
+    let result = work.run(
+        || Ok(clock.get()),
+        || Ok(()),
+        |_, check_live| {
+            clock.set(DEADLINE);
+            assert!(check_live().is_err());
+            // A caller swallowing the first failure must not get a fresh
+            // lease or an ACK when the clock moves back into the window.
+            clock.set(START + 1);
+            assert!(check_live().is_err());
+            Ok(())
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(work.read()?.state(), State::Claimed);
+    Ok(())
+}
+
+#[test]
+fn acknowledgement_time_must_follow_the_last_publication_check() -> TestResult {
+    let case = Fixture::new()?;
+    let work = case.work();
+    let clock = Cell::new(START);
+    let result = work.run(
+        || Ok(clock.get()),
+        || Ok(()),
+        |_, check_live| {
+            clock.set(START + 10);
+            check_live()?;
+            clock.set(START + 9);
+            Ok(())
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(work.read()?.state(), State::Claimed);
+    Ok(())
+}
+
+#[test]
 fn stale_or_unavailable_time_cannot_publish_or_acknowledge() -> TestResult {
     for samples in [
-        [START, DEADLINE, DEADLINE],
-        [START, START - 1, START],
-        [START, 0, START],
-        [START, START + 2, START + 1],
-        [START, START + 2, DEADLINE],
-        [START, START + 2, 0],
+        [START, DEADLINE, DEADLINE, DEADLINE],
+        [START, START - 1, START, START],
+        [START, 0, START, START],
+        [START, START + 1, START + 2, START + 1],
+        [START, START + 1, START + 2, DEADLINE],
+        [START, START + 1, START + 2, 0],
     ] {
         let case = Fixture::new()?;
+        let prepared = Cell::new(false);
         let published = Cell::new(false);
-        let [_, before, _] = samples;
+        let [_, before, _, _] = samples;
         let mut readings = samples.into_iter();
         let result = case.work().run(
             || {
@@ -174,16 +313,24 @@ fn stale_or_unavailable_time_cannot_publish_or_acknowledge() -> TestResult {
                     .ok_or_else(changed)
             },
             || {
+                prepared.set(true);
+                Ok(())
+            },
+            |_, _| {
                 published.set(true);
                 Ok(())
             },
         );
         assert!(result.is_err());
-        assert_eq!(published.get(), (START..DEADLINE).contains(&before));
+        assert_eq!(prepared.get(), (START..DEADLINE).contains(&before));
+        assert_eq!(published.get(), prepared.get());
         assert_eq!(case.work().read()?.state(), State::Claimed);
     }
     let case = Fixture::new()?;
-    assert!(case.work().run(|| Ok(u64::MAX), never).is_err());
+    assert!(case
+        .work()
+        .run(|| Ok(u64::MAX), never, never_publish)
+        .is_err());
     assert_eq!(case.work().read()?, case.expected);
     Ok(())
 }
@@ -199,7 +346,7 @@ fn changed_operation_and_payload_never_obtain_a_lease() -> TestResult {
             operation,
             ..case.work()
         };
-        assert!(work.run(|| Ok(START), never).is_err());
+        assert!(work.run(|| Ok(START), never, never_publish).is_err());
     }
     let substituted = AdmissionCleanupAction::pending(
         &case.committed,
@@ -210,7 +357,7 @@ fn changed_operation_and_payload_never_obtain_a_lease() -> TestResult {
         expected: &substituted,
         ..case.work()
     };
-    assert!(work.run(|| Ok(START), never).is_err());
+    assert!(work.run(|| Ok(START), never, never_publish).is_err());
     assert_eq!(case.work().read()?, case.expected);
     Ok(())
 }
@@ -343,7 +490,7 @@ fn refuses_substitution_and_confirms_the_winning_claim() -> TestResult {
             store: &store,
             ..case.work()
         };
-        let result = work.run(|| Ok(START), never);
+        let result = work.run(|| Ok(START), never, never_publish);
         match race {
             Race::Busy => assert!(!result?),
             Race::Completed => assert!(result?),
@@ -354,27 +501,66 @@ fn refuses_substitution_and_confirms_the_winning_claim() -> TestResult {
 }
 
 #[test]
-fn publication_cannot_acknowledge_a_replacement_lease() -> TestResult {
+fn preparation_cannot_publish_under_a_replacement_lease() -> TestResult {
     let case = Fixture::new()?;
     let store = RacingStore(&case, Race::LeaseTaken);
     let work = TerminalOutbox {
         store: &store,
         ..case.work()
     };
+    // Keep the local clock live to isolate the journal ownership check.
     let result = work.run(
         || Ok(START),
         || {
-            case.store.claim_cleanup_action(
-                case.expected.action_id(),
-                "successor",
-                DEADLINE,
-                DEADLINE + 1,
-            )?;
+            assert!(matches!(
+                case.store.claim_cleanup_action(
+                    case.expected.action_id(),
+                    "successor",
+                    DEADLINE,
+                    DEADLINE + 1,
+                )?,
+                Claim::Claimed(_)
+            ));
             Ok(())
         },
+        never_publish,
     );
     assert!(result.is_err());
     assert_eq!(work.read()?.claim_token(), Some("successor"));
+    Ok(())
+}
+
+#[test]
+fn publication_cannot_acknowledge_a_replacement_lease() -> TestResult {
+    // Exercise both a store callback before append and a delivery callback
+    // after append. Neither can transfer ownership to a new worker.
+    for before_append in [true, false] {
+        let case = Fixture::new()?;
+        let store = RacingStore(&case, Race::LeaseTaken);
+        let work = TerminalOutbox {
+            store: &store,
+            ..case.work()
+        };
+        let result = work.run(
+            || Ok(START),
+            || Ok(()),
+            |_, check_live| {
+                case.store.claim_cleanup_action(
+                    case.expected.action_id(),
+                    "successor",
+                    DEADLINE,
+                    DEADLINE + 1,
+                )?;
+                if before_append {
+                    check_live()?;
+                    panic!("appended under a successor's claim");
+                }
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(work.read()?.claim_token(), Some("successor"));
+    }
     Ok(())
 }
 
@@ -395,7 +581,10 @@ fn exact_ack_and_readback_are_required_even_after_a_successful_publish() -> Test
         let published = Cell::new(false);
         let result = work.run(
             || Ok(START),
-            || {
+            || Ok(()),
+            |expected_ack, check_live| {
+                assert_eq!(&work.read()?.acknowledge_checked()?, expected_ack);
+                check_live()?;
                 published.set(true);
                 Ok(())
             },
@@ -407,7 +596,7 @@ fn exact_ack_and_readback_are_required_even_after_a_successful_publish() -> Test
             assert!(result.is_err(), "{race:?}");
         }
         let stored = matches!(race, Race::AckReplyLost | Race::WrongAck);
-        assert_eq!(work.run(|| Ok(START + 1), never)?, stored);
+        assert_eq!(work.run(|| Ok(START + 1), never, never_publish)?, stored);
     }
     Ok(())
 }

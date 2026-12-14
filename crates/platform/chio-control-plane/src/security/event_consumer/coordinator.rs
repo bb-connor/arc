@@ -13,6 +13,7 @@ use super::{
 #[cfg(test)]
 use super::{ResponseDispatchApproval, PREPARED_ACTIVE_RESPONSE_DISPATCH_BINDING_SCHEMA_VERSION};
 
+mod automatic;
 mod fresh;
 
 pub(crate) enum PreparedAttestedFindingResponse {
@@ -29,7 +30,7 @@ pub(crate) enum PreparedAttestedFindingResponse {
 
 enum PreparationOrigin {
     Fresh(Box<fresh::FreshPreparation>),
-    Automatic,
+    Automatic(Box<automatic::AutomaticPreparation>),
     Reconstructed,
 }
 
@@ -89,7 +90,11 @@ impl PreparedAttestedFindingResponse {
                 &response_plan.approval_requirement,
                 &response.governed_approval,
             ) {
-                (ResponseApprovalRequirement::Automatic, None) => {}
+                (ResponseApprovalRequirement::Automatic, None) => {
+                    if let PreparationOrigin::Automatic(owner) = &response.origin {
+                        owner.check_projection(&response.request, response_plan, &binding)?;
+                    }
+                }
                 (ResponseApprovalRequirement::Governed { .. }, Some(reservation))
                     if reservation.prepared_dispatch_binding == binding => {}
                 _ => return Err(PortError::integrity_failure()),
@@ -800,15 +805,7 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
         );
         let response = match &request.response_plan().approval_requirement {
             ResponseApprovalRequirement::Automatic => {
-                let prepared = kernel
-                    .prepare_active_response_admission(&request)
-                    .map_err(map_active_response_kernel_error)?;
-                KernelPreparedAttestedFindingResponse {
-                    request,
-                    prepared,
-                    governed_approval: None,
-                    origin: PreparationOrigin::Automatic,
-                }
+                automatic::prepare(&kernel, plan, request, &self.executor_authority)?
             }
             ResponseApprovalRequirement::Governed { .. } => {
                 let governed_request = governed_approval_request_from_native(&request)?;
@@ -831,6 +828,9 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
         let prepared = prepared.kernel_prepared()?;
         if matches!(&prepared.origin, PreparationOrigin::Fresh(_)) {
             return fresh::cancel(&kernel, plan.response_plan(), prepared);
+        }
+        if matches!(&prepared.origin, PreparationOrigin::Automatic(_)) {
+            return automatic::cancel(&kernel, plan, prepared);
         }
         match (
             &plan.response_plan().approval_requirement,
@@ -885,6 +885,15 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
                         self.clock.as_ref(),
                     )
                     .and_then(|evidence| {
+                        validated_active_response_completion_proof(
+                            plan.response_plan(),
+                            &expected_dispatch_id,
+                            evidence,
+                        )
+                    });
+                }
+                if matches!(&response.origin, PreparationOrigin::Automatic(_)) {
+                    return automatic::execute(&kernel, plan, *response).and_then(|evidence| {
                         validated_active_response_completion_proof(
                             plan.response_plan(),
                             &expected_dispatch_id,

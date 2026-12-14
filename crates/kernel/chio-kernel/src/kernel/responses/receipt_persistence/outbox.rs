@@ -70,6 +70,7 @@ impl ChioKernel {
         &self,
         original: &KernelAuthoritySnapshot,
         receipt: &ChioReceipt,
+        check_claim: &mut dyn FnMut() -> Result<(), KernelError>,
     ) -> Result<(), KernelError> {
         if !std::ptr::eq(self.authority_snapshot().as_ref(), original) {
             return Err(KernelError::DurableAdmission(
@@ -77,7 +78,13 @@ impl ChioKernel {
             ));
         }
         let key = verify_original(original, receipt)?;
+        let mut check = PublicationCheck::Outbox(check_claim);
+        check.recheck()?;
+        // Rank 1 (revocation) then rank 2 (exclusive receipt barrier).
+        // Keep absence and append serialized. Recursive publication on this
+        // kernel is refused by rank. A check must not publish on another kernel.
         let transition = self.lock_receipt_publication(true)?;
+        check.recheck()?;
         let present = match self.receipt_store.as_deref() {
             Some(store) => read_history(|| {
                 // A previous timeout can still own a queued write. Flush the
@@ -100,6 +107,8 @@ impl ChioKernel {
             }
         };
         if present {
+            drop(transition);
+            check.recheck()?;
             // Neither the signed row nor its log commitment proves a previous
             // trace delivery or settlement seed. Keep the claim pending.
             if self.runtime_trace_observer.is_some() || self.settlement_observer.is_some() {
@@ -112,11 +121,12 @@ impl ChioKernel {
 
         // Keep an entered append failure as ReceiptAppendOutcomeUnknown.
         // Only a positive acknowledgement can reach projection and delivery.
-        let committed = self.append_terminal_receipt_during_trace_transition(
+        let committed = self.append_checked_receipt_during_trace_transition(
             receipt,
             &transition,
             true,
             false,
+            &mut check,
         )?;
         // The acknowledged commit is independent of this retained-row
         // readback. Its checkpoint may only become available later.
@@ -132,19 +142,56 @@ impl ChioKernel {
         if !exact {
             return Err(conflict());
         }
-        let committed = self.project_acknowledged_receipt_during_trace_transition(
+        // The append and independent readback can both outlive the claim.
+        // Never enter the projection mutex with an unchecked owner.
+        check.recheck()?;
+        let committed = self.project_checked_receipt_during_trace_transition(
             receipt,
             committed,
             &transition,
+            &check,
         );
         drop(transition);
-        self.finish_record_chio_receipt(original, receipt, committed)
+        self.finish_checked_receipt_delivery(original, receipt, committed, &mut check)
     }
 
     fn local_outbox_receipt_present(&self, receipt: &ChioReceipt) -> Result<bool, KernelError> {
         let log = self.receipt_log.lock().map_err(|_| conflict())?;
+        self.inspect_local_outbox_receipt(&log, receipt)
+    }
+
+    // No callbacks under this lock. A writer or reader that wins the lock
+    // after our claim check leaves the attempt pending for a later retry.
+    pub(super) fn append_unseen_local_outbox_receipt(
+        &self,
+        receipt: &ChioReceipt,
+    ) -> Result<(), KernelError> {
+        let mut log = self.receipt_log.try_lock().map_err(|_| conflict())?;
+        if self.inspect_local_outbox_receipt(&log, receipt)? {
+            return Err(conflict());
+        }
+        log.append(receipt.clone());
+        Ok(())
+    }
+
+    fn inspect_local_outbox_receipt(
+        &self,
+        log: &crate::kernel::ReceiptLog,
+        receipt: &ChioReceipt,
+    ) -> Result<bool, KernelError> {
+        let capacity = log.ring.capacity();
+        if capacity != self.config.memory_budget.receipt_mirror_capacity {
+            return Err(conflict());
+        }
         let mut matching = log.iter().filter(|row| row.id == receipt.id);
         let Some(row) = matching.next() else {
+            // Append-only rings never shrink. Once full, a miss cannot
+            // distinguish a fresh receipt from an evicted prior append.
+            if log.len() >= capacity {
+                return Err(KernelError::DurableAdmission(
+                    "terminal outbox cannot prove absence in a full local receipt log".into(),
+                ));
+            }
             return Ok(false);
         };
         if matching.next().is_some() || !receipts_match(row, receipt)? {

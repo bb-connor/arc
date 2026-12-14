@@ -9,7 +9,9 @@ use chio_core_types::crypto::{AuthorityRole, KeyId};
 use chio_kernel_core::VerifiedCapability;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+mod checked_delivery;
 mod outbox;
+use checked_delivery::PublicationCheck;
 #[cfg(test)]
 mod subject_tests;
 
@@ -442,9 +444,26 @@ impl ChioKernel {
     pub(in crate::kernel) fn append_terminal_receipt_during_trace_transition(
         &self,
         receipt: &ChioReceipt,
+        trace_transition: &crate::kernel::publication_sync::PublicationGuard<'_>,
+        settlement_eligible: bool,
+        suppress_exact_durable_replay: bool,
+    ) -> Result<ReceiptCommit, ReceiptAppendFailure> {
+        self.append_checked_receipt_during_trace_transition(
+            receipt,
+            trace_transition,
+            settlement_eligible,
+            suppress_exact_durable_replay,
+            &mut PublicationCheck::Direct,
+        )
+    }
+
+    fn append_checked_receipt_during_trace_transition(
+        &self,
+        receipt: &ChioReceipt,
         _trace_transition: &crate::kernel::publication_sync::PublicationGuard<'_>,
         settlement_eligible: bool,
         suppress_exact_durable_replay: bool,
+        check: &mut PublicationCheck<'_>,
     ) -> Result<ReceiptCommit, ReceiptAppendFailure> {
         let settlement_visible_at_ms = if settlement_eligible {
             self.settlement_observer
@@ -475,6 +494,9 @@ impl ChioKernel {
                 }
             }
             if projected {
+                // Neither a wait for retained history nor the trusted settlement
+                // clock can carry an expired claim into the irreversible append.
+                check.recheck()?;
                 // Catch inside the publication fence and receipt barrier. Once the append is
                 // entered, a panic cannot establish that nothing committed.
                 let appended = catch_unwind(AssertUnwindSafe(|| match settlement_visible_at_ms {
@@ -503,7 +525,13 @@ impl ChioKernel {
         }
         // An ephemeral kernel's local append is the authoritative commit.
         if projected && self.receipt_store.is_none() {
-            self.append_chio_receipt_to_local_log(receipt.clone());
+            match check {
+                PublicationCheck::Direct => self.append_chio_receipt_to_local_log(receipt.clone()),
+                PublicationCheck::Outbox(_) => {
+                    check.recheck()?;
+                    self.append_unseen_local_outbox_receipt(receipt)?;
+                }
+            }
         }
         Ok(ReceiptCommit {
             receipt_id: receipt.id.clone(),
@@ -516,8 +544,23 @@ impl ChioKernel {
     pub(in crate::kernel) fn project_acknowledged_receipt_during_trace_transition(
         &self,
         receipt: &ChioReceipt,
+        committed: ReceiptCommit,
+        trace_transition: &crate::kernel::publication_sync::PublicationGuard<'_>,
+    ) -> ReceiptCommit {
+        self.project_checked_receipt_during_trace_transition(
+            receipt,
+            committed,
+            trace_transition,
+            &PublicationCheck::Direct,
+        )
+    }
+
+    fn project_checked_receipt_during_trace_transition(
+        &self,
+        receipt: &ChioReceipt,
         mut committed: ReceiptCommit,
         _trace_transition: &crate::kernel::publication_sync::PublicationGuard<'_>,
+        check: &PublicationCheck<'_>,
     ) -> ReceiptCommit {
         let _projection = match self.publication_sync.projection() {
             Ok(guard) => guard,
@@ -527,7 +570,21 @@ impl ChioKernel {
             }
         };
         if committed.projected && self.receipt_store.is_some() {
-            self.append_chio_receipt_to_local_log(receipt.clone());
+            match check {
+                PublicationCheck::Direct => self.append_chio_receipt_to_local_log(receipt.clone()),
+                PublicationCheck::Outbox(_) => {
+                    // Exclusive replay already serializes every projection.
+                    // A concurrent local reader must not extend the claim past
+                    // the final check or force a callback under either mutex.
+                    let Ok(mut log) = self.receipt_log.try_lock() else {
+                        committed.trace_source_sequence = Err(KernelError::Internal(
+                            "terminal outbox receipt mirror unavailable".into(),
+                        ));
+                        return committed;
+                    };
+                    log.append(receipt.clone());
+                }
+            }
         }
         // Allocate under the projection guard inside the publication fence.
         // Failure here is carried by an acknowledged commit.
@@ -538,115 +595,6 @@ impl ChioKernel {
                 Ok(None)
             };
         committed
-    }
-
-    pub(in crate::kernel) fn finish_record_chio_receipt(
-        &self,
-        original: &KernelAuthoritySnapshot,
-        receipt: &ChioReceipt,
-        committed: ReceiptCommit,
-    ) -> Result<(), KernelError> {
-        let Some((receipt_id, visible_at_ms)) = self.finish_receipt_trace(receipt, committed)?
-        else {
-            return Ok(());
-        };
-        crate::kernel::security_dispatch::receipt_delivery(
-            &receipt_id,
-            ReceiptDeliveryStep::Settlement,
-            || self.finish_receipt_settlement(original, receipt, visible_at_ms),
-        )
-    }
-
-    /// Audit publication has no authority to claim a settlement attempt.
-    pub(in crate::kernel) fn finish_record_chio_receipt_without_settlement(
-        &self,
-        receipt: &ChioReceipt,
-        committed: ReceiptCommit,
-    ) -> Result<(), KernelError> {
-        if let Some((receipt_id, _)) = self.finish_receipt_trace(receipt, committed)? {
-            return Err(KernelError::DeliveryFailedAfterReceipt {
-                receipt_id,
-                step: ReceiptDeliveryStep::Settlement,
-                source: Box::new(KernelError::Internal(
-                    "audit receipt unexpectedly scheduled settlement".into(),
-                )),
-            });
-        }
-        Ok(())
-    }
-
-    /// Deliver the trace before returning any settlement work seeded by append.
-    fn finish_receipt_trace(
-        &self,
-        receipt: &ChioReceipt,
-        committed: ReceiptCommit,
-    ) -> Result<Option<(String, u64)>, KernelError> {
-        let ReceiptCommit {
-            receipt_id,
-            projected,
-            trace_source_sequence,
-            settlement_visible_at_ms,
-        } = committed;
-        if !projected {
-            return Ok(None);
-        }
-        if let Some(source_sequence) =
-            trace_source_sequence.map_err(|source| KernelError::DeliveryFailedAfterReceipt {
-                receipt_id: receipt_id.clone(),
-                step: ReceiptDeliveryStep::Trace,
-                source: Box::new(source),
-            })?
-        {
-            crate::kernel::security_dispatch::receipt_delivery(
-                &receipt_id,
-                ReceiptDeliveryStep::Trace,
-                || {
-                    self.observe_runtime_trace(RuntimeTraceEvent::ReceiptAppended {
-                        source_sequence,
-                        receipt: Box::new(receipt.clone()),
-                    });
-                    Ok(())
-                },
-            )?;
-        }
-        Ok(settlement_visible_at_ms.map(|visible_at_ms| (receipt_id, visible_at_ms)))
-    }
-
-    fn finish_receipt_settlement(
-        &self,
-        original: &KernelAuthoritySnapshot,
-        receipt: &ChioReceipt,
-        next_visible_at_ms: u64,
-    ) -> Result<(), KernelError> {
-        let Some(runtime) = self.settlement_observer.as_ref() else {
-            return Ok(());
-        };
-        let claim_now_ms = self.read_authority_time()?.get().max(next_visible_at_ms);
-        let claim = match runtime.claim_receipt(&receipt.id, receipt.timestamp, claim_now_ms) {
-            Ok(Some(claim)) => claim,
-            Ok(None) => {
-                // The attempt row this transaction seeded is already leased or in
-                // an unexpected state. It stays due for a later claim, so surface
-                // the miss rather than dropping it silently.
-                crate::settlement_routing::record_unresolved_claim_missed(&receipt.id);
-                return Ok(());
-            }
-            Err(error) => {
-                crate::settlement_routing::record_unresolved_claim_failure(&receipt.id, &error);
-                return Ok(());
-            }
-        };
-        let idempotency_key = chio_settle::SettlementIdempotencyKey {
-            receipt_id: claim.receipt_id.clone(),
-            row_version: claim.row_version,
-        };
-        let status = self.run_settlement_observer(original, receipt, &idempotency_key);
-        runtime.record_claimed_status(
-            &claim,
-            &status,
-            self.read_authority_time()?.get().max(claim_now_ms),
-        );
-        Ok(())
     }
 
     pub(crate) fn materialize_durable_admission_receipts(

@@ -151,7 +151,10 @@ impl ActiveResponseExecutorAuthority for RealAdapterRecordingExecutor {
         &self,
         response_plan: &chio_security_types::ResponsePlan,
         binding: &PreparedActiveResponseDispatchBinding,
-    ) -> Result<PreparedActiveResponseDispatchBinding, ActiveResponseExecutorError> {
+    ) -> Result<
+        chio_security_types::ports::AutomaticResponsePreparationClaimOutcome,
+        ActiveResponseExecutorError,
+    > {
         self.inner
             .claim_automatic_preparation(response_plan, binding)
     }

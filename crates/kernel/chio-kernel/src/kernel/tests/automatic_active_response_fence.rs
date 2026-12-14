@@ -12,8 +12,9 @@ use chio_security_types::{
     ResponseApprovalRequirement, ResponseEffectKind, ResponseEffectSpec, ResponsePlan,
     ResponseTarget,
 };
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use crate::kernel::{
     ActiveResponseExecutionApproval, ActiveResponseExecutionEvidence,
@@ -22,17 +23,46 @@ use crate::kernel::{
     ActiveResponseExecutorError, AutomaticActiveResponseDispatchFenceOutcome,
 };
 
+// Each phase must see both participants exactly once. A missed rendezvous
+// must fail the test even when an executor refusal is an expected result.
+#[derive(Default)]
+struct RaceBarrier {
+    arrivals: Mutex<u8>,
+    ready: Condvar,
+}
+
+impl RaceBarrier {
+    #[track_caller]
+    fn wait(&self) {
+        let mut arrivals = self
+            .arrivals
+            .lock()
+            .unwrap_or_else(|_| panic!("race barrier poisoned"));
+        assert!(*arrivals < 2, "race barrier reused");
+        *arrivals += 1;
+        self.ready.notify_one();
+        let (arrivals, timeout) = self
+            .ready
+            .wait_timeout_while(arrivals, Duration::from_secs(10), |count| *count < 2)
+            .unwrap_or_else(|_| panic!("race barrier poisoned while waiting"));
+        assert!(
+            !timeout.timed_out() && *arrivals == 2,
+            "race barrier timed out"
+        );
+    }
+}
+
 #[derive(Clone)]
 struct Pause {
-    entered: Arc<Barrier>,
-    release: Arc<Barrier>,
+    entered: Arc<RaceBarrier>,
+    release: Arc<RaceBarrier>,
 }
 
 impl Pause {
     fn new() -> Self {
         Self {
-            entered: Arc::new(Barrier::new(2)),
-            release: Arc::new(Barrier::new(2)),
+            entered: Arc::default(),
+            release: Arc::default(),
         }
     }
 
@@ -80,7 +110,12 @@ impl ActiveResponseExecutorAuthority for RacingAutomaticExecutorAuthority {
         &self,
         response_plan: &ResponsePlan,
         binding: &PreparedActiveResponseDispatchBinding,
-    ) -> Result<PreparedActiveResponseDispatchBinding, ActiveResponseExecutorError> {
+    ) -> Result<
+        chio_security_types::ports::AutomaticResponsePreparationClaimOutcome,
+        ActiveResponseExecutorError,
+    > {
+        use chio_security_types::ports::AutomaticResponsePreparationClaimOutcome;
+
         binding.validate_for_plan(response_plan).map_err(|_| {
             ActiveResponseExecutorError::RejectedBeforeCommit("invalid preparation".to_owned())
         })?;
@@ -112,10 +147,14 @@ impl ActiveResponseExecutorAuthority for RacingAutomaticExecutorAuthority {
                     "automatic action has a different original preparation".to_owned(),
                 ));
             }
-            return Ok(original.clone());
+            return Ok(AutomaticResponsePreparationClaimOutcome::Existing(
+                Box::new(original.clone()),
+            ));
         }
         state.1 = Some(binding.clone());
-        Ok(binding.clone())
+        Ok(AutomaticResponsePreparationClaimOutcome::Created(Box::new(
+            binding.clone(),
+        )))
     }
 
     fn fence_uncommitted_automatic_dispatch(
@@ -278,7 +317,9 @@ fn two_kernel_fixture(
         authority
             .claim_automatic_preparation(&response_plan, &binding)
             .expect("canonical pin"),
-        binding,
+        chio_security_types::ports::AutomaticResponsePreparationClaimOutcome::Created(Box::new(
+            binding.clone()
+        )),
     );
     let mut termination_kernel = make_kernel(make_config());
     termination_kernel
@@ -363,22 +404,19 @@ impl ActiveResponseExecutorAuthority for PreparingExecutorAuthority {
         &self,
         response_plan: &ResponsePlan,
         binding: &PreparedActiveResponseDispatchBinding,
-    ) -> Result<PreparedActiveResponseDispatchBinding, ActiveResponseExecutorError> {
+    ) -> Result<
+        chio_security_types::ports::AutomaticResponsePreparationClaimOutcome,
+        ActiveResponseExecutorError,
+    > {
         use chio_security_types::ports::{
-            AutomaticResponsePreparationClaimOutcome, AutomaticResponsePreparationClaimRequest,
-            ResponseDispatchStore,
+            AutomaticResponsePreparationClaimRequest, ResponseDispatchStore,
         };
-        match self
-            .store
+        self.store
             .claim_automatic_preparation(&AutomaticResponsePreparationClaimRequest {
                 response_plan: response_plan.clone(),
                 prepared_dispatch_binding: binding.clone(),
             })
-            .map_err(|error| ActiveResponseExecutorError::NotReady(error.to_string()))?
-        {
-            AutomaticResponsePreparationClaimOutcome::Created(binding)
-            | AutomaticResponsePreparationClaimOutcome::Existing(binding) => Ok(*binding),
-        }
+            .map_err(|error| ActiveResponseExecutorError::NotReady(error.to_string()))
     }
 
     fn load_committed_active_response_dispatch(

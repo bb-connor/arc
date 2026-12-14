@@ -5,14 +5,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("== bilateral cosigned invocation demo ==");
     println!(
-        "  origin kernel:   {} (passport pubkey hex prefix={}…)",
+        "  origin kernel:   {} (DSSE key ID prefix={}…)",
         summary.origin_kernel_id,
-        display_prefix(&summary.origin_public_key_hex, 16)
+        display_prefix(&summary.origin_key_id_hex, 16)
     );
     println!(
-        "  tool-host kernel: {} (passport pubkey hex prefix={}…)",
+        "  tool-host kernel: {} (DSSE key ID prefix={}…)",
         summary.tool_host_kernel_id,
-        display_prefix(&summary.tool_host_public_key_hex, 16)
+        display_prefix(&summary.tool_host_key_id_hex, 16)
     );
     println!(
         "  receipt id={}, tool_name={}, decision=Allow",

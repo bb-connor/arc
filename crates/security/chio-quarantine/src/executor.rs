@@ -78,6 +78,102 @@ pub struct ActiveResponseRecordEvidence {
     pub failure: Option<ResponseTerminalFailureEvidence>,
 }
 
+impl ActiveResponseRecordEvidence {
+    /// Reconstruct the expected proof without reconciling, issuing or persisting receipts.
+    /// The caller must verify the stored signed receipt against this exact evidence.
+    pub fn from_retained_dispatch(
+        current: &ResponsePlanRecord,
+        authorization: &ResponseDispatchAuthorization,
+    ) -> Result<Self, ExecutorError> {
+        Self::from_snapshot(&decode_response_record(current)?, Some(authorization))
+    }
+
+    fn from_snapshot(
+        current: &ResponseSnapshot,
+        authorization: Option<&ResponseDispatchAuthorization>,
+    ) -> Result<Self, ExecutorError> {
+        use chio_core_types::receipt::security::ActiveDefenseReceiptBody::{
+            LiftRollbackCompletion, ResponseCompletion,
+        };
+        let (snapshot, response_record, outcome) = durable_execution_proof_snapshot(current)?;
+        if let Some(authorization) = authorization {
+            validate_dispatch_authorization_proof(current, authorization)?;
+        }
+        let completion = latest_response_receipt(&snapshot).map_err(CanonicalFailure::Receipt)?;
+        if !matches!(
+            &completion,
+            ResponseCompletion(_) | LiftRollbackCompletion(_)
+        ) {
+            return Err(ExecutorError::InvalidActiveEvidence);
+        }
+        let completion_receipt_request =
+            receipt_append_request(&completion).map_err(CanonicalFailure::Receipt)?;
+        let failure = match outcome {
+            DurableActiveResponseOutcome::FailedBeforeAnyEffect => Some(
+                snapshot
+                    .terminal_failure_evidence()
+                    .ok_or(ExecutorError::InvalidActiveEvidence)?,
+            ),
+            DurableActiveResponseOutcome::Activated
+            | DurableActiveResponseOutcome::RolledBackAfterPartial => None,
+        };
+        let mutations = snapshot.mutations.as_slice();
+        let response_transition_id = mutations
+            .last()
+            .map(|mutation| mutation.transition_id().clone())
+            .ok_or(ExecutorError::InvalidActiveEvidence)?;
+
+        let mut effects = Vec::with_capacity(snapshot.plan.effects.len());
+        for effect in snapshot.plan.effects.as_slice() {
+            let mut applied = mutations.iter().filter_map(|mutation| match mutation {
+                ResponseMutationRecord::EffectApplied(record)
+                    if record.effect_id == effect.effect_id =>
+                {
+                    Some(record)
+                }
+                _ => None,
+            });
+            let Some(applied_record) = applied.next() else {
+                continue;
+            };
+            if applied.next().is_some() {
+                return Err(ExecutorError::InvalidActiveEvidence);
+            }
+            let generation = applied_record
+                .effect_generation
+                .checked_sub(1)
+                .filter(|generation| *generation != 0)
+                .ok_or(ExecutorError::InvalidActiveEvidence)?;
+            let transition_id = applied_record
+                .effect_transition_id
+                .clone()
+                .ok_or(ExecutorError::InvalidActiveEvidence)?;
+            effects.push(AppliedResponseEffectEvidence {
+                effect_id: effect.effect_id.clone(),
+                transition_id,
+                generation,
+                resulting_version_hash: applied_record.resulting_version_hash,
+            });
+        }
+
+        Ok(Self {
+            outcome,
+            tenant_id: snapshot.plan.tenant_id,
+            action_id: snapshot.plan.action_id,
+            plan_hash: snapshot.plan.plan_hash,
+            response_generation: response_record.generation,
+            response_transition_id,
+            response_body_hash: response_record.body_hash,
+            response_record,
+            completion_evidence_id: completion_receipt_request.evidence_id.clone(),
+            completion_body_hash: completion_receipt_request.body_hash,
+            completion_receipt_request,
+            effects,
+            failure,
+        })
+    }
+}
+
 /// Validate the exact durable response record and dispatch authorization pair.
 pub fn validate_response_dispatch_authorization(
     current: &ResponsePlanRecord,
@@ -313,12 +409,7 @@ impl<
         }
     }
 
-    /// Reconstruct exact evidence from the durable active response record.
-    ///
-    /// This is intentionally a read-after-write validation. It does not trust
-    /// an effect-port return value or an in-process transition. Every effect is
-    /// loaded again, validated against the approved plan, and bound to the CAS
-    /// transition that persisted its successful result.
+    /// Reconcile receipts and reconstruct the durable transition evidence for each effect.
     pub fn active_execution_evidence(
         &self,
         current: &ResponsePlanRecord,
@@ -326,8 +417,7 @@ impl<
         self.execution_evidence(current, None)
     }
 
-    /// Reconstruct a terminal proof bound to the exact durable dispatch
-    /// authorization.
+    /// Reconcile receipts and reconstruct a terminal proof for the exact dispatch.
     pub fn dispatch_bound_execution_evidence(
         &self,
         current: &ResponsePlanRecord,
@@ -353,98 +443,7 @@ impl<
     ) -> Result<ActiveResponseRecordEvidence, ExecutorError> {
         let current_snapshot = decode_response_record(current)?;
         self.reconcile_receipts(current)?;
-        let (snapshot, response_record, outcome) =
-            durable_execution_proof_snapshot(&current_snapshot)?;
-        dispatch_authorization
-            .map(|authorization| {
-                validate_dispatch_authorization_proof(&current_snapshot, authorization)
-            })
-            .transpose()?;
-        let completion = latest_response_receipt(&snapshot).map_err(CanonicalFailure::Receipt)?;
-        match &completion {
-            chio_core_types::receipt::security::ActiveDefenseReceiptBody::ResponseCompletion(
-                _,
-            ) => {}
-            chio_core_types::receipt::security::ActiveDefenseReceiptBody::LiftRollbackCompletion(
-                _,
-            ) => {}
-            _ => return Err(ExecutorError::InvalidActiveEvidence),
-        }
-        let completion_receipt_request =
-            receipt_append_request(&completion).map_err(CanonicalFailure::Receipt)?;
-        let completion_evidence_id = completion_receipt_request.evidence_id.clone();
-        let completion_body_hash = completion_receipt_request.body_hash;
-        let failure = match outcome {
-            DurableActiveResponseOutcome::FailedBeforeAnyEffect => Some(
-                snapshot
-                    .terminal_failure_evidence()
-                    .ok_or(ExecutorError::InvalidActiveEvidence)?,
-            ),
-            DurableActiveResponseOutcome::Activated
-            | DurableActiveResponseOutcome::RolledBackAfterPartial => None,
-        };
-        let response_transition_id = snapshot
-            .mutations
-            .as_slice()
-            .last()
-            .map(|mutation| mutation.transition_id().clone())
-            .ok_or(ExecutorError::InvalidActiveEvidence)?;
-
-        let mut effects = Vec::with_capacity(snapshot.plan.effects.len());
-        for effect in snapshot.plan.effects.as_slice() {
-            let mut applied =
-                snapshot
-                    .mutations
-                    .as_slice()
-                    .iter()
-                    .filter_map(|mutation| match mutation {
-                        ResponseMutationRecord::EffectApplied(record)
-                            if record.effect_id == effect.effect_id =>
-                        {
-                            Some(record)
-                        }
-                        _ => None,
-                    });
-            let Some(applied_record) = applied.next() else {
-                continue;
-            };
-            if applied.next().is_some() {
-                return Err(ExecutorError::InvalidActiveEvidence);
-            }
-            let generation = applied_record
-                .effect_generation
-                .checked_sub(1)
-                .ok_or(ExecutorError::InvalidActiveEvidence)?;
-            if generation == 0 {
-                return Err(ExecutorError::InvalidActiveEvidence);
-            }
-            let transition_id = applied_record
-                .effect_transition_id
-                .clone()
-                .ok_or(ExecutorError::InvalidActiveEvidence)?;
-            effects.push(AppliedResponseEffectEvidence {
-                effect_id: effect.effect_id.clone(),
-                transition_id,
-                generation,
-                resulting_version_hash: applied_record.resulting_version_hash,
-            });
-        }
-
-        Ok(ActiveResponseRecordEvidence {
-            outcome,
-            tenant_id: snapshot.plan.tenant_id,
-            action_id: snapshot.plan.action_id,
-            plan_hash: snapshot.plan.plan_hash,
-            response_generation: response_record.generation,
-            response_transition_id,
-            response_body_hash: response_record.body_hash,
-            response_record,
-            completion_evidence_id,
-            completion_body_hash,
-            completion_receipt_request,
-            effects,
-            failure,
-        })
+        ActiveResponseRecordEvidence::from_snapshot(&current_snapshot, dispatch_authorization)
     }
 
     fn reconcile_durable_effect_result(

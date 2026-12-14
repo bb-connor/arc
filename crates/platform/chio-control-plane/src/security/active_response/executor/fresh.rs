@@ -1,16 +1,62 @@
-//! A fresh governed execution cannot reuse the ordinary driver's recovery paths.
+//! A fresh execution cannot reuse the ordinary driver's recovery paths.
 
 use super::{
     ActiveResponseExecutionOrigin, ActiveResponseExecutorError, ResponseDispatchApproval,
     ResponseDispatchCommitOutcome, ResponseDispatchCommitRequest, ResponseDispatchLoadOutcome,
     ResponseDispatchRecord, ResponsePlanRecord,
 };
-use chio_security_types::ports::{PortResult, ResponseDispatchCommitMode};
+use chio_security_types::ports::{
+    AutomaticResponsePreparationClaimOutcome, PortResult, PreparedActiveResponseDispatchBinding,
+    ResponseDispatchCommitMode,
+};
+
+#[cfg(test)]
+mod automatic_tests;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum DispatchMode {
     Ordinary,
     FreshGoverned,
+    FreshAutomatic,
+}
+
+impl DispatchMode {
+    pub(super) fn requires_new_dispatch(
+        self,
+        origin: ActiveResponseExecutionOrigin,
+        approval: &ResponseDispatchApproval,
+    ) -> Result<bool, ActiveResponseExecutorError> {
+        match self {
+            Self::Ordinary => return Ok(false),
+            Self::FreshGoverned => require_request(origin, approval)?,
+            Self::FreshAutomatic => {
+                if origin != ActiveResponseExecutionOrigin::Fresh
+                    || !matches!(approval, ResponseDispatchApproval::Automatic)
+                {
+                    return Err(ActiveResponseExecutorError::RejectedBeforeCommit(
+                        "fresh automatic execution requires a fresh automatic admission".to_owned(),
+                    ));
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
+// An older claim may carry its original timestamp and dispatch ID. The
+// kernel independently revalidates that binding on the historical path.
+pub(super) fn checked_automatic_claim(
+    candidate: &PreparedActiveResponseDispatchBinding,
+    outcome: AutomaticResponsePreparationClaimOutcome,
+) -> Result<AutomaticResponsePreparationClaimOutcome, ActiveResponseExecutorError> {
+    if let AutomaticResponsePreparationClaimOutcome::Created(binding) = &outcome {
+        if binding.as_ref() != candidate {
+            return Err(ActiveResponseExecutorError::OutcomeUnknown(
+                "new automatic preparation differs from its candidate".to_owned(),
+            ));
+        }
+    }
+    Ok(outcome)
 }
 
 pub(super) fn require_request(
@@ -41,13 +87,11 @@ pub(super) fn dispatch<T>(
     match lookup {
         Ok(ResponseDispatchLoadOutcome::Missing) => {}
         Ok(ResponseDispatchLoadOutcome::Found(_)) => {
-            return Err(OutcomeUnknown(
-                "governed dispatch already exists".to_owned(),
-            ));
+            return Err(OutcomeUnknown("fresh dispatch already exists".to_owned()));
         }
         Err(error) => {
             return Err(OutcomeUnknown(format!(
-                "fresh governed dispatch lookup failed: {error}"
+                "fresh dispatch lookup failed: {error}"
             )))
         }
     }
@@ -56,19 +100,19 @@ pub(super) fn dispatch<T>(
         || &prepared.authorization.body.approval != approval
     {
         return Err(RejectedBeforeCommit(
-            "fresh governed dispatch preparation changed mode or approval".to_owned(),
+            "fresh dispatch preparation changed mode or approval".to_owned(),
         ));
     }
     let record = match commit(&prepared) {
         Ok(ResponseDispatchCommitOutcome::Committed(record)) => record,
         Ok(ResponseDispatchCommitOutcome::Existing(_)) => {
             return Err(OutcomeUnknown(
-                "governed dispatch was committed by another attempt".to_owned(),
+                "fresh dispatch was committed by another attempt".to_owned(),
             ));
         }
         Err(error) => {
             return Err(OutcomeUnknown(format!(
-                "fresh governed dispatch commitment is uncertain: {error}"
+                "fresh dispatch commitment is uncertain: {error}"
             )))
         }
     };
@@ -82,14 +126,12 @@ pub(super) fn dispatch<T>(
         || work.fencing_token == 0
     {
         return Err(OutcomeUnknown(
-            "fresh governed dispatch acknowledgement differs from its preparation".to_owned(),
+            "fresh dispatch acknowledgement differs from its preparation".to_owned(),
         ));
     }
     drive(&record).map_err(|error| match error {
         OutcomeUnknown(_) => error,
-        _ => OutcomeUnknown(format!(
-            "fresh governed dispatch failed after commitment: {error}"
-        )),
+        _ => OutcomeUnknown(format!("fresh dispatch failed after commitment: {error}")),
     })
 }
 
@@ -103,7 +145,7 @@ pub(super) fn require_current(
         || now_unix_ms >= dispatch.initial_work.lease_expires_at_unix_ms
     {
         return Err(ActiveResponseExecutorError::OutcomeUnknown(
-            "fresh governed dispatch no longer has its initial live response and lease".to_owned(),
+            "fresh dispatch no longer has its initial live response and lease".to_owned(),
         ));
     }
     Ok(())

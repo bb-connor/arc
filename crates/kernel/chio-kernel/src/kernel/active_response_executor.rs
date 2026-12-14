@@ -740,6 +740,22 @@ impl ActiveResponseExecutionEvidence {
         &self.completion_receipt
     }
 
+    /// Verify the retained receipt against the kernel request and this proof's
+    /// exact evidence ID and body hash. The kernel separately checks the full
+    /// dispatch and response record before completing an operation.
+    pub fn verify_completion_receipt(
+        &self,
+        request: &ActiveResponseExecutionRequest,
+    ) -> Result<(), ActiveResponseExecutorError> {
+        super::active_response_coordinator::verify_active_response_completion_receipt(request, self)
+            .map(|_| ())
+            .map_err(|error| {
+                ActiveResponseExecutorError::OutcomeUnknown(format!(
+                    "retained active-response completion receipt is invalid: {error}"
+                ))
+            })
+    }
+
     #[must_use]
     pub fn effects(&self) -> &[ActiveResponseEffectEvidence] {
         &self.effects
@@ -836,13 +852,15 @@ pub trait ActiveResponseExecutorAuthority: Send + Sync {
     fn ensure_ready(&self) -> Result<(), ActiveResponseExecutorError>;
 
     /// Atomically pin the first verified automatic preparation for the action.
+    /// Return the store's actual creation outcome. Even an identical prior
+    /// binding cannot prove that this attempt created the preparation.
     /// Unsupported authorities fail closed before a fresh permit is returned.
     fn claim_automatic_preparation(
         &self,
         _response_plan: &ResponsePlan,
         _candidate: &chio_security_types::ports::PreparedActiveResponseDispatchBinding,
     ) -> Result<
-        chio_security_types::ports::PreparedActiveResponseDispatchBinding,
+        chio_security_types::ports::AutomaticResponsePreparationClaimOutcome,
         ActiveResponseExecutorError,
     > {
         Err(ActiveResponseExecutorError::NotReady(
@@ -890,6 +908,29 @@ pub trait ActiveResponseExecutorAuthority: Send + Sync {
     ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
         Err(ActiveResponseExecutorError::NotReady(
             "fresh governed active-response execution is unsupported".to_string(),
+        ))
+    }
+
+    /// Execute a fresh automatic request only after this attempt receives
+    /// an exact new dispatch commitment. The kernel must first retain a
+    /// newly created automatic preparation for the same request.
+    fn execute_fresh_automatic_active_response(
+        &self,
+        _request: &ActiveResponseExecutionRequest,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        Err(ActiveResponseExecutorError::NotReady(
+            "fresh automatic active-response execution is unsupported".to_string(),
+        ))
+    }
+
+    /// Read a signed completion for an already committed governed dispatch.
+    /// Never create or resume work, repair a cursor, or issue a receipt here.
+    fn read_completed_governed_active_response(
+        &self,
+        _request: &ActiveResponseExecutionRequest,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        Err(ActiveResponseExecutorError::NotReady(
+            "governed active-response completion readback is unsupported".to_owned(),
         ))
     }
 
