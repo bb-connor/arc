@@ -23,7 +23,7 @@
     "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "positiveU64": { "type": "integer", "minimum": 1, "maximum": 18446744073709551615 },
     "u64": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
-    "publicKey": { "type": "string", "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}):[0-9a-f]{3904}:(ed25519|p256|p384)\\+mldsa65)$" },
+    "publicKey": { "type": "string", "minLength": 3460, "maxLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$" },
     "capabilities": {
       "type": "object",
       "additionalProperties": false,
