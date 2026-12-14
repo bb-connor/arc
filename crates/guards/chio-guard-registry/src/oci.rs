@@ -465,6 +465,7 @@ impl GuardRegistryClient {
     /// Build a registry client with fail-closed defaults.
     pub fn try_new(config: GuardRegistryConfig) -> Result<Self> {
         let allow_http_registries = config.allow_http_registries.clone();
+        ensure_tls_crypto_provider()?;
         let client = Client::try_from(config.into_oci_config()?)?;
         Ok(Self {
             client,
@@ -684,6 +685,26 @@ pub(crate) struct RegistryRead<'a> {
 pub(crate) enum RegistryNotFoundBehavior {
     ReturnNone,
     Error,
+}
+
+/// Make sure a process rustls `CryptoProvider` exists before the OCI client
+/// builds its reqwest 0.12 client, which carries no provider of its own.
+///
+/// A provider the embedding binary already installed is kept. Otherwise the
+/// aws-lc-rs provider is installed. If neither leaves a provider in place the
+/// client is refused rather than built without TLS crypto.
+fn ensure_tls_crypto_provider() -> Result<()> {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // An `Err` means another thread installed a provider first; the
+        // check below accepts that provider.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    }
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        return Err(GuardRegistryError::InvalidClientConfig(
+            "no rustls crypto provider is available for registry TLS",
+        ));
+    }
+    Ok(())
 }
 
 fn registry_response_body(

@@ -26,8 +26,16 @@ chio-reputation = { workspace = true, optional = true }
 # The one guard module verifier: the registry admits cached modules only
 # through `chio_wasm_guards::verify_signed_module`.
 chio-wasm-guards = { workspace = true }
-oci-distribution = { version = "0.11", default-features = false, features = ["rustls-tls"] }
+# No TLS feature here: oci-distribution's `rustls-tls` maps to reqwest 0.12
+# `rustls-tls`, which turns on rustls `ring`. TLS for its reqwest 0.12 client
+# comes from `reqwest012` below, without a bundled provider; the registry
+# installs the aws-lc-rs provider before building the client.
+oci-distribution = { version = "0.11", default-features = false }
+# Feature carrier only: unifies with oci-distribution's reqwest 0.12 to give it
+# rustls with webpki roots and no provider (so no `ring`). Not used in code.
+reqwest012 = { package = "reqwest", version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider"] }
 reqwest = { workspace = true, features = ["json", "query", "rustls"] }
+rustls = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 libc = { workspace = true }
