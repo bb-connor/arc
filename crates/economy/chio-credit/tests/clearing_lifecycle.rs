@@ -1,7 +1,7 @@
 //! Clearing lifecycle projection tests that need no authority: pure
 //! composition of the round and obligation heads. Projections that a verifier
 //! must authorize live in `clearing.rs` (through `Finalizing` and abort) and in
-//! `clearing_post_finalize.rs` (pending L8's sealed quorum fixture).
+//! `clearing_post_finalize.rs`.
 
 #[path = "support/clearing_projection.rs"]
 mod projection_support;

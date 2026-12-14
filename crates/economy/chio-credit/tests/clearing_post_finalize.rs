@@ -1,33 +1,10 @@
-//! PENDING L8 (pq/l8-seal-quorum): clearing steps after `Finalizing`.
-//!
-//! Live finalization consumes a `VerifiedQuorumAuthorization` over a sealed
-//! key log, and replay of a completed finalization needs the sealed quorum
-//! history. Both come from L8's test-support `QuorumFixture`, built only on
-//! production seal and quorum verification. This target compiles only with
-//! `--cfg chio_pending_l8` until L8 lands; then the cfg and this header go,
-//! and chio-credit's dev-dependency on chio-federation enables its
-//! `test-support` feature.
-//!
-//! L8 API this file uses. One fixture per quorum action: the first issue for
-//! an (action, scope) seals the log and any other pair is refused. Accessors
-//! return `Result<_, QuorumFixtureError>`. Quorum times are whole seconds from
-//! the `QUORUM_FIXTURE_*` consts; the round finalizes at or before issuance
-//! and is written at `QUORUM_FIXTURE_NOW`.
-//! - `QuorumFixture::new(domain: QuorumAuthorizationDomain) -> Result<QuorumFixture, _>`
-//! - `QuorumFixture::verified_authorization(&self, action: &QuorumActionPreimageV1,
-//!   scope_id: &str) -> Result<VerifiedQuorumAuthorization, _>`
-//! - `QuorumFixture::completed_evidence(&self, action: &QuorumActionPreimageV1,
-//!   scope_id: &str) -> Result<CompletedQuorumEvidence, _>`, with public fields
-//!   `authorization: QuorumAuthorizationV1`, `bound_slot` and `completed_slot:
-//!   QuorumSlotCheckpointV1`, `completed_slot_inclusion: MerkleProof`
-//! - `QuorumFixture::history(&self) -> QuorumHistoryContext<'_>`
-//! - `QuorumFixture::roster_resolver(&self) -> Arc<dyn QuorumRosterLinkResolver + Send + Sync>`,
-//!   `sealed_log(&self) -> Arc<dyn SealedLogRoots + Send + Sync>` and
-//!   `trust_store(&self) -> Arc<QuorumTrustStore>`, the parts of `ClearingQuorumHistory`
-//! - `QuorumFixture::expected(&self, action: &QuorumActionPreimageV1, scope_id: &str)
-//!   -> ExpectedQuorumAuthorization<'_>`
-//! - `QuorumFixture::execution(&self, signing_time: u64) -> QuorumExecutionContext<'_>`
-#![cfg(chio_pending_l8)]
+//! Clearing steps after `Finalizing`: live finalization over a sealed quorum,
+//! replay of the completed finalization, dispatch, reconciliation and
+//! satisfaction. The quorum comes from chio-federation's test-support
+//! `QuorumFixture`, which issues one authorization per fixture over a sealed
+//! key log and verifies it only through the production paths. Quorum times
+//! are whole seconds from the `QUORUM_FIXTURE_*` consts; the round finalizes
+//! before issuance and is written at `QUORUM_FIXTURE_NOW`.
 
 #[path = "support/clearing_flow.rs"]
 mod flow_support;

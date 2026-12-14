@@ -1,7 +1,7 @@
 //! Clearing round integration tests through `Finalizing` and abort. Every
 //! artifact is signed with real ML-DSA-87 keys and verified through the
 //! public replay verifiers. The quorum-authorized steps after `Finalizing`
-//! live in `clearing_post_finalize.rs`, pending L8's sealed quorum fixture.
+//! live in `clearing_post_finalize.rs`.
 
 #[path = "support/clearing_flow.rs"]
 mod flow_support;
