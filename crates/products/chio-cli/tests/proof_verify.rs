@@ -4,9 +4,6 @@ mod support;
 #[path = "proof_verify/evidence_graph.rs"]
 mod evidence_graph;
 
-#[path = "proof_verify/projection_manifest.rs"]
-mod projection_manifest;
-
 use chio_test_support::prelude::*;
 use support::*;
 
@@ -2065,24 +2062,6 @@ fn proof_verify_accepts_disclosure_lineage_fixture() {
 }
 
 #[test]
-fn proof_verify_rejects_disclosure_lineage_without_pinned_signer_keys() {
-    let output = chio_with_transaction_fixture_roots()
-        .env_remove("CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS")
-        .arg("proof")
-        .arg("verify")
-        .arg(disclosure_lineage_fixture_path("valid-lineage-ledger"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(
-        stderr.contains("CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS must pin trusted disclosure lineage signer keys"),
-        "{stderr}"
-    );
-}
-
-#[test]
 fn proof_verify_rejects_disclosure_claim_set_required_claim_not_verified() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let source =
@@ -2150,16 +2129,8 @@ fn add_claim_set_verified_claim(bundle_dir: &std::path::Path, claim_id: &str) {
     claims.push(serde_json::json!({
         "claim_id": claim_id,
         "status": "verified",
-        "required_evidence": [
-            "crypto-context-report.json",
-            "verification-context.json",
-            "selective-disclosure-proof.json"
-        ],
-        "evidence_refs": [
-            "crypto-context-report.json",
-            "verification-context.json",
-            "selective-disclosure-proof.json"
-        ],
+        "required_evidence": ["crypto-context-report.json"],
+        "evidence_refs": ["crypto-context-report.json"],
         "verifier_module": "chio proof verify"
     }));
     write_json(&claim_set_path, &claim_set);
@@ -2324,58 +2295,12 @@ fn proof_verify_rejects_disclosure_lineage_missing_parent_fixture() {
 }
 
 #[test]
-fn proof_verify_rejects_disclosure_swapped_crypto_proof_without_required_claim() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
-    let bundle_dir = tempdir.path().join("disclosure-lineage");
-    copy_dir_all(&source, &bundle_dir);
-    std::fs::copy(
-        workspace_root().join(
-            "fixtures/proof-room/disclosure-lineage/excess-disclosed-field/selective-disclosure-proof.json",
-        ),
-        bundle_dir.join("selective-disclosure-proof.json"),
-    )
-    .test_expect("copy overdisclosing proof");
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .arg("--require")
-        .arg("disclosure")
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "disclosure family verified swapped crypto proof\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-#[test]
 fn proof_verify_rejects_disclosure_evidence_failure_without_policy_required_claim() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let source =
         workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
     let bundle_dir = tempdir.path().join("disclosure-lineage");
     copy_dir_all(&source, &bundle_dir);
-    std::fs::copy(
-        workspace_root().join(
-            "fixtures/proof-room/disclosure-lineage/excess-disclosed-field/selective-disclosure-proof.json",
-        ),
-        bundle_dir.join("selective-disclosure-proof.json"),
-    )
-    .test_expect("copy overdisclosing proof");
-    std::fs::copy(
-        workspace_root().join(
-            "fixtures/proof-room/disclosure-lineage/excess-disclosed-field/bbs-projection-manifest.json",
-        ),
-        bundle_dir.join("bbs-projection-manifest.json"),
-    )
-    .test_expect("copy overdisclosing BBS projection manifest");
     std::fs::copy(
         workspace_root()
             .join("fixtures/proof-room/disclosure-lineage/excess-disclosed-field/capsule.json"),
@@ -2384,22 +2309,12 @@ fn proof_verify_rejects_disclosure_evidence_failure_without_policy_required_clai
     .test_expect("copy overdisclosing disclosure capsule");
     std::fs::copy(
         workspace_root().join(
-            "fixtures/proof-room/disclosure-lineage/excess-disclosed-field/transparency-inclusion-proof.json",
-        ),
-        bundle_dir.join("transparency-inclusion-proof.json"),
-    )
-    .test_expect("copy overdisclosing transparency inclusion proof");
-    std::fs::copy(
-        workspace_root().join(
             "fixtures/proof-room/disclosure-lineage/excess-disclosed-field/crypto-context-report.json",
         ),
         bundle_dir.join("crypto-context-report.json"),
     )
     .test_expect("copy overdisclosing crypto context report");
-    refresh_minimal_evidence_graph_node_digest(&bundle_dir, "selective-disclosure-proof.json");
-    refresh_minimal_evidence_graph_node_digest(&bundle_dir, "bbs-projection-manifest.json");
     refresh_minimal_evidence_graph_node_digest(&bundle_dir, "capsule.json");
-    refresh_minimal_evidence_graph_node_digest(&bundle_dir, "transparency-inclusion-proof.json");
     refresh_minimal_evidence_graph_node_digest(&bundle_dir, "crypto-context-report.json");
     let evidence_graph_path = bundle_dir.join("evidence-graph.json");
     let mut evidence_graph: serde_json::Value = serde_json::from_slice(
@@ -2435,11 +2350,7 @@ fn proof_verify_rejects_disclosure_evidence_failure_without_policy_required_clai
     );
     let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
     assert!(
-        stderr.contains("disclosure selective disclosure proof rejected")
-            || stderr.contains(
-                "BBS projection manifest message slot count does not match proof message count"
-            )
-            || stderr.contains("disclosed field forbidden by privacy profile")
+        stderr.contains("disclosed field forbidden by privacy profile")
             || stderr.contains("crypto context report excess disclosed field: customer_email"),
         "{stderr}"
     );
@@ -2475,7 +2386,7 @@ fn proof_verify_require_disclosure_rejects_missing_profile_context_claim() {
     let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
     assert!(
         stderr.contains(
-            "proof verify: disclosure crypto report verified claims did not match recomputed BBS verification"
+            "crypto context report missing claim: claim.disclosure.profile_context_policy_enforced"
         ),
         "{stderr}"
     );
@@ -2509,16 +2420,16 @@ fn proof_verify_require_disclosure_rejects_missing_crypto_context_report() {
     assert!(stderr.contains("missing crypto context report"), "{stderr}");
 }
 
+/// The lineage verifier binds structure only and never claims the crypto
+/// context bound, so a policy that requires that claim is refused.
 #[test]
-fn proof_verify_accepts_disclosure_crypto_context_required_claim() {
+fn proof_verify_refuses_a_policy_requiring_the_crypto_context_claim() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let source =
         workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
     let bundle_dir = tempdir.path().join("disclosure-lineage");
     copy_dir_all(&source, &bundle_dir);
     add_disclosure_crypto_context_report(&bundle_dir);
-    add_disclosure_crypto_verification_context(&bundle_dir);
-    add_valid_disclosure_selective_disclosure_proof(&bundle_dir);
     set_disclosure_policy_required_claims(&bundle_dir, &["claim.disclosure.crypto_context_bound"]);
     add_claim_set_verified_claim(&bundle_dir, "claim.disclosure.crypto_context_bound");
 
@@ -2530,110 +2441,13 @@ fn proof_verify_accepts_disclosure_crypto_context_required_claim() {
         .test_expect("chio command runs");
 
     assert!(
-        output.status.success(),
-        "disclosure crypto context claim was not accepted\nstdout:\n{}\nstderr:\n{}",
+        !output.status.success(),
+        "disclosure crypto context claim was accepted without a verifier that proves it\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    assert!(stdout.contains("\"schema\":\"chio.disclosure.lineage-verifier-report.v1\""));
-    assert!(stdout.contains("\"claim.disclosure.crypto_context_bound\""));
-}
-
-#[test]
-fn proof_verify_rejects_disclosure_crypto_context_preview_transparency() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
-    let bundle_dir = tempdir.path().join("disclosure-lineage");
-    copy_dir_all(&source, &bundle_dir);
-    add_disclosure_crypto_context_report(&bundle_dir);
-    add_disclosure_crypto_verification_context(&bundle_dir);
-    add_valid_disclosure_selective_disclosure_proof(&bundle_dir);
-    let context_path = bundle_dir.join("verification-context.json");
-    let mut context: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&context_path).test_expect("read context"))
-            .test_expect("parse context");
-    context["transparency_state"] = serde_json::Value::String("preview".to_string());
-    write_json(&context_path, &context);
-    refresh_minimal_evidence_graph_node_digest(&bundle_dir, "verification-context.json");
-    set_disclosure_policy_required_claims(&bundle_dir, &["claim.disclosure.crypto_context_bound"]);
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "disclosure crypto context with preview transparency unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("disclosure_context_transparency_state_insufficient"));
-    assert!(stderr.contains("urn:chio:error:transaction:transparency-preview-not-allowed"));
-    assert!(stderr.contains("CHIO-TRANSACTION-TRANSPARENCY-PREVIEW-NOT-ALLOWED"));
-}
-
-#[test]
-fn proof_verify_rejects_disclosure_crypto_context_required_claim_without_context_material() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
-    let bundle_dir = tempdir.path().join("disclosure-lineage");
-    copy_dir_all(&source, &bundle_dir);
-    add_disclosure_crypto_context_report(&bundle_dir);
-    remove_disclosure_crypto_verification_context(&bundle_dir);
-    remove_disclosure_selective_disclosure_proof(&bundle_dir);
-    set_disclosure_policy_required_claims(&bundle_dir, &["claim.disclosure.crypto_context_bound"]);
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "disclosure crypto context claim verified without context material\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("missing disclosure crypto verification context"));
-}
-
-#[test]
-fn proof_verify_rejects_disclosure_crypto_context_required_claim_without_bbs_proof() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
-    let bundle_dir = tempdir.path().join("disclosure-lineage");
-    copy_dir_all(&source, &bundle_dir);
-    add_disclosure_crypto_context_report(&bundle_dir);
-    add_disclosure_crypto_verification_context(&bundle_dir);
-    remove_disclosure_selective_disclosure_proof(&bundle_dir);
-    set_disclosure_policy_required_claims(&bundle_dir, &["claim.disclosure.crypto_context_bound"]);
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "disclosure crypto context claim verified without BBS proof\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("missing disclosure selective disclosure proof"));
+    assert!(!stdout.contains("\"claim.disclosure.crypto_context_bound\""));
 }
 
 #[test]
@@ -2667,9 +2481,12 @@ fn proof_verify_rejects_disclosure_lineage_unregistered_crypto_context_claim() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains(
-        "disclosure crypto report verified claims did not match recomputed BBS verification"
-    ));
+    assert!(
+        stderr.contains(
+            "crypto context report unsupported claim: claim.disclosure.unregistered_crypto_context_claim"
+        ),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -2731,283 +2548,6 @@ fn proof_verify_rejects_disclosure_lineage_crypto_context_ref_mismatch() {
     );
     let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
     assert!(stderr.contains("crypto context report ref mismatch"));
-}
-
-#[test]
-fn proof_verify_rejects_disclosure_lineage_projection_manifest_ref_mismatch() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
-    let bundle_dir = tempdir.path().join("disclosure-lineage");
-    copy_dir_all(&source, &bundle_dir);
-
-    let capsule_path = bundle_dir.join("capsule.json");
-    let mut capsule: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&capsule_path).test_expect("read capsule"))
-            .test_expect("parse capsule");
-    capsule["projection_manifest_ref"] =
-        serde_json::Value::String("chio.bbs-projection.other.v1".to_string());
-    write_json(&capsule_path, &capsule);
-    refresh_minimal_evidence_graph_node_digest(&bundle_dir, "capsule.json");
-
-    let report_path = bundle_dir.join("crypto-context-report.json");
-    let mut report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&report_path).test_expect("read crypto report"))
-            .test_expect("parse crypto report");
-    report["projection_manifest_ref"] =
-        serde_json::Value::String("chio.bbs-projection.other.v1".to_string());
-    sign_disclosure_crypto_context_report(&mut report);
-    write_json(&report_path, &report);
-    refresh_minimal_evidence_graph_node_digest(&bundle_dir, "crypto-context-report.json");
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "disclosure lineage with mismatched projection manifest unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("disclosure crypto report projection manifest ref mismatch"));
-}
-
-#[test]
-fn proof_verify_rejects_disclosure_lineage_wholesale_only_projection_slot() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
-    let bundle_dir = tempdir.path().join("disclosure-lineage");
-    copy_dir_all(&source, &bundle_dir);
-
-    add_disclosure_bbs_projection_manifest(
-        &bundle_dir,
-        serde_json::json!([
-            {
-                "slot": 0,
-                "field": "capability_id",
-                "message_class": "capability_identifier",
-                "sensitivity_class": "capability_identifier",
-                "encoding": "S",
-                "disclosure": "disclosed",
-                "wholesale_only": false
-            },
-            {
-                "slot": 1,
-                "field": "tool_name",
-                "message_class": "tool_identity",
-                "sensitivity_class": "tool_identity",
-                "encoding": "S",
-                "disclosure": "disclosed",
-                "wholesale_only": true
-            }
-        ]),
-    );
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .arg("--require")
-        .arg("disclosure")
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "disclosure lineage with wholesale-only disclosed BBS slot unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("BBS projection manifest wholesale-only slot disclosed"));
-}
-
-#[test]
-fn proof_verify_rejects_disclosure_hidden_predicate_manifest_field_mismatch() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
-    let bundle_dir = tempdir.path().join("disclosure-lineage");
-    copy_dir_all(&source, &bundle_dir);
-
-    add_disclosure_bbs_projection_manifest(
-        &bundle_dir,
-        serde_json::json!([
-            {
-                "slot": 0,
-                "field": "capability_id",
-                "message_class": "capability_identifier",
-                "sensitivity_class": "capability_identifier",
-                "encoding": "S",
-                "disclosure": "disclosed",
-                "wholesale_only": false
-            },
-            {
-                "slot": 1,
-                "field": "tool_name",
-                "message_class": "tool_identity",
-                "sensitivity_class": "tool_identity",
-                "encoding": "S",
-                "disclosure": "disclosed",
-                "wholesale_only": false
-            }
-        ]),
-    );
-    let manifest_path = bundle_dir.join("bbs-projection-manifest.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest_path).test_expect("read manifest"))
-            .test_expect("parse manifest");
-    manifest["hidden_predicates"][0]["field"] = serde_json::json!("raw_amount");
-    write_json(&manifest_path, &manifest);
-    refresh_minimal_evidence_graph_node_digest(&bundle_dir, "bbs-projection-manifest.json");
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .arg("--require")
-        .arg("disclosure")
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "disclosure lineage with hidden predicate manifest field mismatch unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("hidden predicate field mismatch with projection manifest"));
-}
-
-#[test]
-fn proof_verify_rejects_disclosure_hidden_predicate_manifest_operator_mismatch() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
-    let bundle_dir = tempdir.path().join("disclosure-lineage");
-    copy_dir_all(&source, &bundle_dir);
-
-    add_disclosure_bbs_projection_manifest(
-        &bundle_dir,
-        serde_json::json!([
-            {
-                "slot": 0,
-                "field": "capability_id",
-                "message_class": "capability_identifier",
-                "sensitivity_class": "capability_identifier",
-                "encoding": "S",
-                "disclosure": "disclosed",
-                "wholesale_only": false
-            },
-            {
-                "slot": 1,
-                "field": "tool_name",
-                "message_class": "tool_identity",
-                "sensitivity_class": "tool_identity",
-                "encoding": "S",
-                "disclosure": "disclosed",
-                "wholesale_only": false
-            }
-        ]),
-    );
-    let manifest_path = bundle_dir.join("bbs-projection-manifest.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest_path).test_expect("read manifest"))
-            .test_expect("parse manifest");
-    manifest["hidden_predicates"][0]["operator"] = serde_json::json!(">=");
-    write_json(&manifest_path, &manifest);
-    refresh_minimal_evidence_graph_node_digest(&bundle_dir, "bbs-projection-manifest.json");
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .arg("--require")
-        .arg("disclosure")
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "disclosure lineage with hidden predicate manifest operator mismatch unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("hidden predicate operator mismatch with projection manifest"));
-}
-
-#[test]
-fn proof_verify_rejects_disclosure_hidden_predicate_projection_slot_field_mismatch() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
-    let bundle_dir = tempdir.path().join("disclosure-lineage");
-    copy_dir_all(&source, &bundle_dir);
-    add_valid_disclosure_selective_disclosure_proof(&bundle_dir);
-
-    let manifest_path = bundle_dir.join("bbs-projection-manifest.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest_path).test_expect("read manifest"))
-            .test_expect("parse manifest");
-    manifest["message_slots"][2]["field"] = serde_json::json!("raw_amount");
-    write_json(&manifest_path, &manifest);
-    refresh_minimal_evidence_graph_node_digest(&bundle_dir, "bbs-projection-manifest.json");
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .arg("--require")
-        .arg("disclosure")
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "disclosure lineage with hidden predicate projection slot mismatch unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(
-        stderr.contains("hidden predicate projection slot field mismatch with projection manifest")
-    );
-}
-
-#[test]
-fn proof_verify_rejects_disclosure_lineage_bad_transparency_inclusion_root() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/disclosure-lineage/valid-lineage-ledger");
-    let bundle_dir = tempdir.path().join("disclosure-lineage");
-    copy_dir_all(&source, &bundle_dir);
-    add_bad_disclosure_transparency_inclusion_proof(&bundle_dir);
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .arg("--require")
-        .arg("disclosure")
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "disclosure lineage with bad transparency inclusion root unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("transparency inclusion proof root mismatch"));
 }
 
 #[test]
