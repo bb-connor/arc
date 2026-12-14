@@ -20,7 +20,7 @@ const POPULATED_RECEIPTS: u64 = 20_000;
 use chio_test_support::temp_sqlite_path;
 
 fn receipt_for_index(index: u64) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = bench_receipt_key();
     let action = match ToolCallAction::from_parameters(serde_json::json!({
         "index": index
     })) {
@@ -48,8 +48,8 @@ fn receipt_for_index(index: u64) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         &keypair,
     ) {
@@ -69,7 +69,7 @@ fn bench_store_receipt_write_throughput(c: &mut Criterion) {
 
 fn measure_append_throughput(c: &mut Criterion, name: &str, populate: u64) {
     let (_path_dir, path) = temp_sqlite_path("chio-store-receipt-write-bench");
-    let store = match SqliteReceiptStore::open(&path) {
+    let store = match SqliteReceiptStore::open(&path, bench_receipt_trust()) {
         Ok(store) => store,
         Err(error) => fail_bench(&format!("open sqlite receipt store: {error}")),
     };
@@ -135,6 +135,31 @@ fn append_receipts_concurrently(store: &SqliteReceiptStore, receipts: &[ChioRece
             })
             .collect()
     })
+}
+
+/// Seed of the one Receipt key the bench store pins.
+const BENCH_RECEIPT_SEED: [u8; 32] = [0x42; 32];
+
+fn bench_receipt_key() -> Keypair {
+    Keypair::from_seed(&BENCH_RECEIPT_SEED)
+}
+
+/// Pin the bench Receipt key under an independent enrollment.
+fn bench_receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSource {
+    let enrolled = match chio_core::crypto::DisjointRoleKeys::from_pins([(
+        chio_core::crypto::AuthorityRole::Receipt,
+        bench_receipt_key().public_key(),
+    )]) {
+        Ok(enrolled) => enrolled,
+        Err(error) => fail_bench(&format!("enroll bench receipt key: {error}")),
+    };
+    match chio_kernel::receipt_store::TrustedKernelKeys::new(
+        [bench_receipt_key().public_key()],
+        &enrolled,
+    ) {
+        Ok(trusted) => chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
+        Err(error) => fail_bench(&format!("trust bench receipt key: {error}")),
+    }
 }
 
 fn fail_bench(message: &str) -> ! {
