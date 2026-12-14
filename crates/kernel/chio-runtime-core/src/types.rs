@@ -497,12 +497,6 @@ pub struct RuntimeAdmissionReport {
     pub receipt_metadata: serde_json::Value,
 }
 
-impl SignedExportPayload for RuntimeAdmissionReport {
-    const SCHEMA_ID: &'static str = CHIO_RUNTIME_ADMISSION_REPORT_SCHEMA;
-}
-
-pub type SignedRuntimeAdmissionReport = SignedExportEnvelope<RuntimeAdmissionReport>;
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimePheromoneAdvisory {

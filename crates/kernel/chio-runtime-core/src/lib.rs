@@ -158,11 +158,9 @@ pub use serde_io::{
     runtime_recovery_drill_report_json, runtime_request_binding_from_json,
     runtime_run_contract_from_json, runtime_scheduler_tick_report_json,
     runtime_supervisor_profile_from_json, runtime_trusted_verifier_keys_from_json,
-    runtime_workflow_run_report_json, sign_runtime_admission_report,
-    signed_runtime_admission_report_from_json, signed_runtime_admission_report_json,
-    signed_runtime_peer_weights_from_json, signed_runtime_pheromone_policy_from_json,
-    signed_runtime_pheromone_query_report_from_json, signed_runtime_pheromone_query_report_json,
-    signed_runtime_verifier_trust_bundle_from_json, verify_signed_runtime_admission_report,
+    runtime_workflow_run_report_json, signed_runtime_peer_weights_from_json,
+    signed_runtime_pheromone_policy_from_json, signed_runtime_pheromone_query_report_from_json,
+    signed_runtime_pheromone_query_report_json, signed_runtime_verifier_trust_bundle_from_json,
 };
 pub use store::{
     InMemoryRuntimeAdmissionStore, JsonRuntimeAdmissionStore, JsonRuntimeTrustFloorStateStore,
@@ -211,9 +209,9 @@ pub use types::{
     RuntimeRunContract, RuntimeRunLease, RuntimeSchedulerTickReport, RuntimeStepEvidence,
     RuntimeSupervisorProfile, RuntimeTrustFloorEntry, RuntimeTrustFloorState,
     RuntimeTrustedVerifierKey, RuntimeTrustedVerifierKeysDocument, RuntimeVerifierTrustBundle,
-    RuntimeWorkflowRunReport, SignedRuntimeAdmissionReport, SignedRuntimePeerWeights,
-    SignedRuntimePheromonePolicy, SignedRuntimePheromoneQueryReport,
-    SignedRuntimeVerifierTrustBundle, TreatyRuntimeArtifactRecord, TreatyScope, WeightsBindingMode,
+    RuntimeWorkflowRunReport, SignedRuntimePeerWeights, SignedRuntimePheromonePolicy,
+    SignedRuntimePheromoneQueryReport, SignedRuntimeVerifierTrustBundle,
+    TreatyRuntimeArtifactRecord, TreatyScope, WeightsBindingMode,
 };
 pub(crate) use validation::{ensure_sha256_hash, is_sha256_hex, rejected};
 pub use validation::{
