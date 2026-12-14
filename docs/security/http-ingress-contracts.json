@@ -1665,10 +1665,6 @@
       "semantics": "Tooling, diagnostics or conformance input used by load_statemachines; this is retained source inventory and does not itself grant runtime authority.",
       "remaining_risk": "Tooling parser/transport bounds and alternate-format semantics remain local owner responsibilities; these entries are not promoted into production authority qualification."
     },
-    "crates/trust/chio-attest-verify/src/policy.rs": {
-      "semantics": "Local YAML/TOML configuration controls policy, identity, attestation or keyring composition and is subject to the existing typed validation in from_toml_slice.",
-      "remaining_risk": "Format-specific duplicate keys, aliases and numeric conversion are not enforced by the JSON reader. Configuration provenance and parser semantics require separate qualification."
-    },
     "crates/trust/chio-tee/src/config.rs": {
       "semantics": "Local YAML/TOML configuration controls policy, identity, attestation or keyring composition and is subject to the existing typed validation in load_tenant_manifest_mode_from_str, parse_toml_mode_from_str.",
       "remaining_risk": "Format-specific duplicate keys, aliases and numeric conversion are not enforced by the JSON reader. Configuration provenance and parser semantics require separate qualification."

@@ -207,11 +207,9 @@
     "crates/platform/chio-finding-market-port/src/backend.rs",
     "crates/platform/chio-finding-market-port/src/lib.rs",
     "crates/platform/chio-finding-market-store-postgres/src/catalog.rs",
-    "crates/platform/chio-finding-market-store-postgres/src/checkpoints.rs",
     "crates/platform/chio-finding-market-store-postgres/src/domain.rs",
     "crates/platform/chio-finding-market-store-postgres/src/http.rs",
     "crates/platform/chio-finding-market-store-postgres/src/ports.rs",
-    "crates/platform/chio-finding-market-store-postgres/src/replication.rs",
     "crates/platform/chio-finding-market-store-postgres/src/validation.rs",
     "crates/platform/chio-finding-worker/src/executor.rs",
     "crates/platform/chio-finding-worker/src/protocol.rs",
@@ -558,8 +556,6 @@
     "crates/trust/chio-attest-buyer/src/api.rs",
     "crates/trust/chio-attest-buyer/src/input.rs",
     "crates/trust/chio-attest-buyer/src/runtime_manifest.rs",
-    "crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs",
-    "crates/trust/chio-attest-verify/src/sigstore/core.rs",
     "crates/trust/chio-credentials/src/artifact.rs",
     "crates/trust/chio-credentials/src/financial.rs",
     "crates/trust/chio-credentials/src/financial/validation.rs",
@@ -1640,9 +1636,6 @@
     "crates/tooling/chio-trace-validate/src/decode.rs::decode_observations::from_wire",
     "crates/trust/chio-attest-buyer-core/src/input.rs::decode::from_wire",
     "crates/trust/chio-attest-buyer/src/input.rs::decode::from_wire",
-    "crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::tuf_root_version::from_wire",
-    "crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::validate_sigstore_trusted_root::from_wire",
-    "crates/trust/chio-attest-verify/src/sigstore/core.rs::verify_bundle::from_wire",
     "crates/trust/chio-credentials/src/financial.rs::decode_financial_agent_passport::from_wire",
     "crates/trust/chio-credentials/src/financial.rs::decode_financial_credential::from_wire",
     "crates/trust/chio-credentials/src/financial/validation.rs::validate_bundled_source_signers::from_wire",
@@ -16246,10 +16239,6 @@
       "contract": "Catalog projection readback keeps row tenant/digest/domain validation before bounded canonical typed artifact decoding. Retraction and enforcement subject identity checks remain.",
       "review": "docs/reviews/2026-10-01-platform-authority-readers-execution.md"
     },
-    "crates/platform/chio-finding-market-store-postgres/src/checkpoints.rs": {
-      "contract": "Checkpoint bytes are bounded and canonical before hashing/typed use. Stored digest, exact typed canonical equality, requested aggregate identity, tenant and expected signer checks remain. Native signed full-width integers accepted by the writer survive readback; the external I-JSON restriction does not apply to this owner.",
-      "review": "docs/reviews/2026-10-01-platform-authority-readers-execution.md"
-    },
     "crates/platform/chio-finding-market-store-postgres/src/domain.rs": {
       "contract": "Domain ingress retains exact typed canonical equality, original external numeric limits and native parser causes. Durable subject readback is bounded/canonical. Delivery metadata projection follows authenticated original receipt validation; tenant/seller/status bindings remain.",
       "review": "docs/reviews/2026-10-01-platform-authority-readers-execution.md"
@@ -16260,10 +16249,6 @@
     },
     "crates/platform/chio-finding-market-store-postgres/src/ports.rs": {
       "contract": "Store port adapters forward shared native input causes while retaining existing error classification vocabulary.",
-      "review": "docs/reviews/2026-10-01-platform-authority-readers-execution.md"
-    },
-    "crates/platform/chio-finding-market-store-postgres/src/replication.rs": {
-      "contract": "Principal lifecycle outbox bytes are bounded and canonical before projection. Exact typed bytes, event digest, signer, tenant/principal/operation/role and signed envelope checks remain. Native signed full-width integers retain the writer contract independently from external I-JSON ingress.",
       "review": "docs/reviews/2026-10-01-platform-authority-readers-execution.md"
     },
     "crates/platform/chio-finding-market-store-postgres/src/validation.rs": {
@@ -17034,14 +17019,6 @@
       "kind": "parser-internal-or-typed",
       "contract": "Buyer and runtime-manifest imports validate bounded original native JSON before shape projection and retain package/runtime validation. Buyer errors expose stable codes/context, with native parser causes available only through source. Decoding is not proof replay."
     },
-    "crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Root metadata and trusted-root targets are bounded to 4 MiB before file/stream retention; both original JSON documents pass strict I-JSON before version/root projection. Tough signature/expiry verification remains the trust gate, including verified target streaming. Upstream Tough internal fetch custody is not replaced."
-    },
-    "crates/trust/chio-attest-verify/src/sigstore/core.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Sigstore bundle JSON has a 16 MiB cap and original strict I-JSON gate before upstream Bundle projection. Artifact/signature bytes remain unchanged; existing Fulcio identity, issuer, validity and Rekor verification still determine acceptance."
-    },
     "crates/trust/chio-credentials/src/artifact.rs": {
       "kind": "parser-internal-or-typed",
       "contract": "Reviewed existing ReputationCredential custom Deserialize: deny-unknown-fields wire reconstruction creates an unverified credential, not proof of authority. Native JSON/JWT ingress is already bounded and duplicate-aware in financial.rs and jwt_decode.rs; verify_reputation_credential validates issuer proof separately. No redundant decoder introduced."
@@ -17692,9 +17669,6 @@
     "crates/tooling/chio-trace-validate/src/decode.rs::decode_observations::from_wire#1::decode_signed",
     "crates/trust/chio-attest-buyer-core/src/input.rs::decode::from_wire#1::decode_signed",
     "crates/trust/chio-attest-buyer/src/input.rs::decode::from_wire#1::decode_signed",
-    "crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::tuf_root_version::from_wire#1::decode_external",
-    "crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::validate_sigstore_trusted_root::from_wire#1::decode_external",
-    "crates/trust/chio-attest-verify/src/sigstore/core.rs::verify_bundle::from_wire#1::decode_external",
     "crates/trust/chio-credentials/src/financial.rs::decode_financial_agent_passport::from_wire#1::decode_signed",
     "crates/trust/chio-credentials/src/financial.rs::decode_financial_credential::from_wire#1::decode_signed",
     "crates/trust/chio-credentials/src/financial/validation.rs::validate_bundled_source_signers::from_wire#1::decode_canonical",
@@ -19336,9 +19310,6 @@
       "list_domain_projections::shared-reader::crates/platform/chio-finding-market-store-postgres/src/catalog.rs::projection_from_catalog_row",
       "projection_from_catalog_row::shared-reader::crates/platform/chio-finding-market-store-postgres/src/domain.rs::validate_persisted_domain_payload"
     ],
-    "crates/platform/chio-finding-market-store-postgres/src/checkpoints.rs": [
-      "latest_aggregate_checkpoint::shared-reader::crates/platform/chio-finding-market-store-postgres/src/validation.rs::decode_native_durable"
-    ],
     "crates/platform/chio-finding-market-store-postgres/src/domain.rs": [
       "append_domain_event_in_transaction::shared-reader::crates/platform/chio-finding-market-store-postgres/src/domain.rs::validate_domain_tenant_binding",
       "append_domain_event_in_transaction::shared-reader::crates/platform/chio-finding-market-store-postgres/src/domain.rs::validate_fresh_domain_event",
@@ -19384,10 +19355,6 @@
     ],
     "crates/platform/chio-finding-market-store-postgres/src/http.rs": [
       "http_projection::shared-reader::crates/platform/chio-finding-market-store-postgres/src/validation.rs::decode_durable"
-    ],
-    "crates/platform/chio-finding-market-store-postgres/src/replication.rs": [
-      "pending_rollback_batch::shared-reader::crates/platform/chio-finding-market-store-postgres/src/replication.rs::principal_rollback_record",
-      "principal_rollback_record::shared-reader::crates/platform/chio-finding-market-store-postgres/src/validation.rs::decode_native_durable"
     ],
     "crates/platform/chio-finding-market-store-postgres/src/validation.rs": [
       "canonical_input::original-json-reader::UntrustedJsonText",
@@ -23068,26 +23035,6 @@
     "crates/trust/chio-attest-loopback/src/lib.rs": [
       "fixture_proof_package::shared-reader::crates/trust/chio-attest-buyer-core/src/proof_package.rs::proof_package_from_json",
       "fixture_verifier_report::shared-reader::crates/trust/chio-attest-buyer-core/src/report.rs::verifier_report_from_json"
-    ],
-    "crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs": [
-      "main::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::main_result",
-      "main_result::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::run",
-      "rebake::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::tuf_root_version",
-      "rebake::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::validate_rebaked_outputs",
-      "run::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::rebake",
-      "run::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::validate_existing_inputs",
-      "tuf_root_version::original-json-reader::UntrustedJsonText",
-      "validate_existing_inputs::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::tuf_root_version",
-      "validate_existing_inputs::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::validate_sigstore_trusted_root",
-      "validate_rebaked_outputs::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::tuf_root_version",
-      "validate_rebaked_outputs::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::validate_sigstore_trusted_root",
-      "validate_sigstore_trusted_root::original-json-reader::UntrustedJsonText"
-    ],
-    "crates/trust/chio-attest-verify/src/policy.rs": [
-      "from_toml_slice::format-toml::from_str"
-    ],
-    "crates/trust/chio-attest-verify/src/sigstore/core.rs": [
-      "verify_bundle::original-json-reader::UntrustedJsonText"
     ],
     "crates/trust/chio-credentials/src/financial.rs": [
       "decode_financial_agent_passport::original-json-reader::UntrustedJsonText",
