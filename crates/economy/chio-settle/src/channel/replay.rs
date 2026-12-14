@@ -1072,7 +1072,6 @@ mod tests {
                 trusted_time_unix_ms: 1500,
                 chain_id: "eip155:1".into(),
                 escrow_contract: format!("0x{}", "1".repeat(40)),
-                identity_registry_contract: format!("0x{}", "2".repeat(40)),
                 token_address: format!("0x{}", "3".repeat(40)),
                 token_symbol: "USDC".into(),
                 currency: "USD".into(),
