@@ -8,7 +8,10 @@ use chio_core_types::crypto::{
     Signer,
 };
 use chio_core_types::receipt::{
-    body::{prepare_receipt_body_for_signing, ChioReceipt, ChioReceiptBody},
+    body::{
+        chio_receipt_id, prepare_receipt_body_for_signing, ChioReceipt, ChioReceiptBody,
+        CHIO_RECEIPT_SCHEMA,
+    },
     kinds::BoundaryClass,
     kinds::ObservationOutcome,
     kinds::ReceiptKind,
@@ -17,8 +20,12 @@ use chio_core_types::receipt::{
     kinds::TrustLevel,
     metadata::ActorRef,
     metadata::GuardEvidence,
+    receipt_body_ref,
 };
-use chio_core_types::{canonical_json_bytes, sha256_hex, Error};
+use chio_core_types::{
+    canonical_json_bytes, ensure_schema_role, sha256_hex, Error, Hash, KeyId, RoleKeyResolver,
+    Sha256State,
+};
 
 use crate::method::HttpMethod;
 use crate::verdict::Verdict;
@@ -399,6 +406,188 @@ fn ensure_receipt_role(signer: &RoleSigner) -> chio_core_types::Result<()> {
         AuthorityRole::Receipt => Ok(()),
         role => Err(Error::RoleRefusedSchema { role }),
     }
+}
+
+/// Domain prefix of [`http_receipt_body_ref`].
+pub const HTTP_RECEIPT_BODY_REF_DOMAIN: &[u8] = b"chio.http-receipt-body-ref.v1\0";
+
+/// SHA-256 reference to the canonical HTTP receipt body, independent of its
+/// signature: SHA-256(`"chio.http-receipt-body-ref.v1\0"` || canonical body).
+///
+/// Before relying on the reference, verify the receipt with
+/// [`verify_http_receipt`].
+pub fn http_receipt_body_ref(receipt: &HttpReceipt) -> chio_core_types::Result<Hash> {
+    // Same construction as `chio_core_types::receipt::receipt_body_ref`, whose
+    // domain-taking helper is private to chio-core-types.
+    let mut hash = Sha256State::new();
+    hash.update(HTTP_RECEIPT_BODY_REF_DOMAIN);
+    hash.update(&canonical_json_bytes(&receipt.body())?);
+    Ok(hash.finalize())
+}
+
+/// Why a receipt did not verify under a key resolved for the Receipt role.
+#[derive(Debug, thiserror::Error)]
+pub enum ReceiptVerifyError {
+    /// The receipt schema is not registered for the Receipt role.
+    #[error("receipt schema is not registered for the Receipt role")]
+    RoleMismatch,
+    /// No key is pinned for the receipt signer under the Receipt role.
+    #[error("receipt signer is not trusted for the Receipt role")]
+    UntrustedSigner,
+    /// The signature did not verify under the resolved key.
+    #[error("receipt signature did not verify")]
+    SignatureInvalid,
+    /// The receipt id does not match the receipt body.
+    #[error("receipt id does not match the receipt body")]
+    ReceiptIdMismatch,
+    /// The receipt parameter or content hash is malformed or does not match.
+    #[error("receipt parameter hash does not match")]
+    ParameterHashMismatch,
+    /// The receipt body could not be canonicalized.
+    #[error("receipt body could not be canonicalized: {0}")]
+    Canonical(#[source] Error),
+}
+
+/// An HTTP receipt whose signature verified under a key resolved for the
+/// Receipt role. Built only by [`verify_http_receipt`].
+#[derive(Debug, Clone, Copy)]
+pub struct SignatureVerifiedHttpReceipt<'a> {
+    receipt: &'a HttpReceipt,
+    signer: KeyId,
+    body_ref: Hash,
+}
+
+impl<'a> SignatureVerifiedHttpReceipt<'a> {
+    /// The verified receipt.
+    #[must_use]
+    pub fn receipt(&self) -> &'a HttpReceipt {
+        self.receipt
+    }
+
+    /// Id of the resolved key that verified the signature.
+    #[must_use]
+    pub fn signer(&self) -> KeyId {
+        self.signer
+    }
+
+    /// [`http_receipt_body_ref`] of the verified receipt.
+    #[must_use]
+    pub fn body_ref(&self) -> Hash {
+        self.body_ref
+    }
+}
+
+/// A core receipt whose signature verified under a key resolved for the
+/// Receipt role. Built only by [`verify_chio_receipt`].
+#[derive(Debug, Clone, Copy)]
+pub struct SignatureVerifiedChioReceipt<'a> {
+    receipt: &'a ChioReceipt,
+    signer: KeyId,
+    body_ref: Hash,
+}
+
+impl<'a> SignatureVerifiedChioReceipt<'a> {
+    /// The verified receipt.
+    #[must_use]
+    pub fn receipt(&self) -> &'a ChioReceipt {
+        self.receipt
+    }
+
+    /// Id of the resolved key that verified the signature.
+    #[must_use]
+    pub fn signer(&self) -> KeyId {
+        self.signer
+    }
+
+    /// `receipt_body_ref` of the verified receipt.
+    #[must_use]
+    pub fn body_ref(&self) -> Hash {
+        self.body_ref
+    }
+}
+
+/// Verify an HTTP receipt under the key that `keys` pins for its signer in the
+/// Receipt role. The embedded `kernel_key` only names the signer; it is never
+/// used to verify.
+pub fn verify_http_receipt<'a>(
+    receipt: &'a HttpReceipt,
+    keys: &dyn RoleKeyResolver,
+) -> Result<SignatureVerifiedHttpReceipt<'a>, ReceiptVerifyError> {
+    ensure_schema_role(CHIO_HTTP_RECEIPT_SCHEMA, AuthorityRole::Receipt)
+        .map_err(|_| ReceiptVerifyError::RoleMismatch)?;
+    let signer = receipt.kernel_key.id();
+    let pinned = keys
+        .resolve(AuthorityRole::Receipt, &signer)
+        .ok_or(ReceiptVerifyError::UntrustedSigner)?;
+    let body = receipt.body();
+    if body.validate_authority_semantics().is_err() {
+        return Err(ReceiptVerifyError::SignatureInvalid);
+    }
+    match verify_wrapped(&pinned, CHIO_HTTP_RECEIPT_SCHEMA, &body, &receipt.signature) {
+        Ok(()) => {}
+        Err(Error::SignatureRejected) => return Err(ReceiptVerifyError::SignatureInvalid),
+        Err(error) => return Err(ReceiptVerifyError::Canonical(error)),
+    }
+    if compute_http_receipt_id(&body).map_err(ReceiptVerifyError::Canonical)? != receipt.id {
+        return Err(ReceiptVerifyError::ReceiptIdMismatch);
+    }
+    if !is_lower_hex_64(&receipt.content_hash) {
+        return Err(ReceiptVerifyError::ParameterHashMismatch);
+    }
+    let body_ref = http_receipt_body_ref(receipt).map_err(ReceiptVerifyError::Canonical)?;
+    Ok(SignatureVerifiedHttpReceipt {
+        receipt,
+        signer,
+        body_ref,
+    })
+}
+
+/// Verify a core receipt under the key that `keys` pins for its signer in the
+/// Receipt role.
+pub fn verify_chio_receipt<'a>(
+    receipt: &'a ChioReceipt,
+    keys: &dyn RoleKeyResolver,
+) -> Result<SignatureVerifiedChioReceipt<'a>, ReceiptVerifyError> {
+    ensure_schema_role(CHIO_RECEIPT_SCHEMA, AuthorityRole::Receipt)
+        .map_err(|_| ReceiptVerifyError::RoleMismatch)?;
+    let signer = receipt.signer;
+    let pinned = keys
+        .resolve(AuthorityRole::Receipt, &signer)
+        .ok_or(ReceiptVerifyError::UntrustedSigner)?;
+    match receipt.verify_signature(&pinned) {
+        Ok(true) => {}
+        Ok(false) => {
+            let expected_id =
+                chio_receipt_id(&receipt.body()).map_err(ReceiptVerifyError::Canonical)?;
+            return Err(if expected_id == receipt.id {
+                ReceiptVerifyError::SignatureInvalid
+            } else {
+                ReceiptVerifyError::ReceiptIdMismatch
+            });
+        }
+        Err(Error::SignerKeyMismatch) => return Err(ReceiptVerifyError::UntrustedSigner),
+        Err(error) => return Err(ReceiptVerifyError::Canonical(error)),
+    }
+    if !receipt
+        .action
+        .verify_hash()
+        .map_err(ReceiptVerifyError::Canonical)?
+    {
+        return Err(ReceiptVerifyError::ParameterHashMismatch);
+    }
+    let body_ref = receipt_body_ref(receipt).map_err(ReceiptVerifyError::Canonical)?;
+    Ok(SignatureVerifiedChioReceipt {
+        receipt,
+        signer,
+        body_ref,
+    })
+}
+
+fn is_lower_hex_64(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn compute_http_receipt_id(body: &HttpReceiptBody) -> chio_core_types::Result<String> {

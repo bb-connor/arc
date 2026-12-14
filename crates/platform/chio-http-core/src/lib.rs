@@ -58,14 +58,20 @@ pub use emergency::{
     EmergencyHandlerError, EmergencyResumeResponse, EmergencyStatusResponse, EmergencyStopRequest,
     EmergencyStopResponse,
 };
-pub use evaluation::{EvaluateResponse, HealthResponse, SidecarStatus, VerifyReceiptResponse};
+pub use evaluation::{
+    AuthorizationLabel, DecisionLabel, EvaluateResponse, HealthResponse, ReceiptRefusal,
+    ReceiptVerification, RefusalReason, SidecarStatus, VerificationLevel,
+};
 pub use identity::{AuthMethod, CallerIdentity};
 pub use method::HttpMethod;
 pub use plan::{handle_evaluate_plan, PlanHandlerError};
 pub use receipt::{
-    http_status_metadata_decision, http_status_metadata_final, http_status_scope, HttpReceipt,
-    HttpReceiptBody, CHIO_DECISION_RECEIPT_ID_KEY, CHIO_HTTP_STATUS_SCOPE_DECISION,
+    http_receipt_body_ref, http_status_metadata_decision, http_status_metadata_final,
+    http_status_scope, verify_chio_receipt, verify_http_receipt, HttpReceipt, HttpReceiptBody,
+    ReceiptVerifyError, SignatureVerifiedChioReceipt, SignatureVerifiedHttpReceipt,
+    CHIO_DECISION_RECEIPT_ID_KEY, CHIO_HTTP_RECEIPT_SCHEMA, CHIO_HTTP_STATUS_SCOPE_DECISION,
     CHIO_HTTP_STATUS_SCOPE_FINAL, CHIO_HTTP_STATUS_SCOPE_KEY, CHIO_KERNEL_RECEIPT_ID_KEY,
+    HTTP_RECEIPT_BODY_REF_DOMAIN,
 };
 pub use regulatory_api::{
     handle_regulatory_receipts_signed, sign_regulatory_export, verify_regulatory_export,
