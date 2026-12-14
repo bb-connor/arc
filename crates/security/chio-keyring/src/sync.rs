@@ -153,10 +153,11 @@ pub(crate) struct VerifiedKeyLog {
     pub pin: KeyLogPin,
 }
 
-struct RetainedKeyLog<'a> {
-    events: &'a [SignedKeyLogEvent],
-    checkpoints: &'a [SignedKeyLogCheckpoint],
-    activation_commits: &'a [SignedKeyActivationCommit],
+/// The verified history a sync page must extend.
+pub(crate) struct RetainedKeyLog<'a> {
+    pub(crate) events: &'a [SignedKeyLogEvent],
+    pub(crate) checkpoints: &'a [SignedKeyLogCheckpoint],
+    pub(crate) activation_commits: &'a [SignedKeyActivationCommit],
 }
 
 struct SyncVerification<'a> {
@@ -170,9 +171,7 @@ struct SyncVerification<'a> {
 }
 
 pub(crate) fn verify_sync_update(
-    retained_events: &[SignedKeyLogEvent],
-    retained_checkpoints: &[SignedKeyLogCheckpoint],
-    retained_commits: &[SignedKeyActivationCommit],
+    retained: RetainedKeyLog<'_>,
     response: &KeyLogSyncResponse,
     policy: &KeyLogPolicy,
     now: u64,
@@ -180,11 +179,7 @@ pub(crate) fn verify_sync_update(
     sealed_through: Option<SealedHead>,
 ) -> Result<VerifiedKeyLog> {
     verify_sync_update_inner(SyncVerification {
-        retained: RetainedKeyLog {
-            events: retained_events,
-            checkpoints: retained_checkpoints,
-            activation_commits: retained_commits,
-        },
+        retained,
         response,
         policy,
         now,

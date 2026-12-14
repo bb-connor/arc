@@ -9,7 +9,7 @@ use rusqlite::{params, Connection, Transaction};
 
 use crate::gossip::Archive;
 use crate::seal::SealedHead;
-use crate::sync::VerifiedKeyLog;
+use crate::sync::{RetainedKeyLog, VerifiedKeyLog};
 use crate::{
     verify_retained_history, verify_sync_update, KeyLogPin, KeyLogPolicy, KeyLogSyncResponse,
     KeyringError, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
@@ -233,9 +233,11 @@ impl StoredHistory {
         sealed_through: Option<SealedHead>,
     ) -> Result<VerifiedKeyLog> {
         verify_sync_update(
-            &self.events,
-            &self.checkpoints,
-            &self.commits,
+            RetainedKeyLog {
+                events: &self.events,
+                checkpoints: &self.checkpoints,
+                activation_commits: &self.commits,
+            },
             response,
             policy,
             now,
