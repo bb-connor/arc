@@ -69,7 +69,7 @@ fn fixture() -> TestResult<(
             issuer: issuer.public_key(),
             capability_id: "broker-cap".into(),
             parent_capability_id: "parent-cap".into(),
-            subject: caller.public_key(),
+            subject: caller.public_key().id(),
             audience: "broker".into(),
             issued_at_unix_seconds: 90,
             not_before_unix_seconds: 90,
@@ -99,7 +99,6 @@ fn fixture() -> TestResult<(
             revocation_id: "broker-revocation".into(),
             proof: ProofBinding {
                 mode: ProofMode::PublicKey,
-                caller_public_key: caller.public_key(),
                 nonce_ttl_seconds: 30,
             },
         },
@@ -113,6 +112,8 @@ fn fixture() -> TestResult<(
         capability,
         proof,
         request,
+        keys: crate::protocol::SubjectKey::new(caller.public_key().id(), caller.public_key())
+            .test_expect("subject key"),
     };
     let mut features = chio_core_types::capability::features::CapabilityNegotiation::default();
     features

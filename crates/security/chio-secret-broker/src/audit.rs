@@ -29,7 +29,7 @@ pub const BROKER_AUDIT_COMPARISON_SCHEMA: &str = "chio.broker-audit-comparison.v
 pub const BROKER_AUDIT_RUNNER_AUTHORIZATION_SCHEMA: &str =
     "chio.broker-audit-runner-authorization.v1";
 const BROKER_AUDIT_RUNNER_AUTHORIZATION_DIGEST_DOMAIN: &[u8] =
-    b"chio.broker-audit-runner-authorization-digest.v1\0";
+    b"chio.secret-broker.audit-runner-authorization.body-digest.v1\0";
 const BROKER_AUDIT_PROJECTION_DOMAIN: &[u8] = b"chio.broker-audit-wire-projection.v1\0";
 const BROKER_AUDIT_AUTHORITY_CONTEXT_DOMAIN: &str = "chio.broker-audit-authority-context.v1\0";
 const BROKER_AUDIT_TRUSTED_CONFIGURATION_DOMAIN: &[u8] =
@@ -609,15 +609,10 @@ fn runner_authorization_digest(
     authorization: &SignedBrokerAuditRunnerAuthorization,
 ) -> Result<String> {
     authorization.verify_integrity_embedded_key()?;
-    let canonical = canonical_json_bytes(authorization).map_err(|error| {
-        BrokerError::Invariant(format!(
-            "broker audit runner authorization digest encoding failed: {error}"
-        ))
-    })?;
-    let mut hasher = Sha256::new();
-    hasher.update(BROKER_AUDIT_RUNNER_AUTHORIZATION_DIGEST_DOMAIN);
-    hasher.update(canonical);
-    Ok(hex::encode(hasher.finalize()))
+    crate::body_identity(
+        BROKER_AUDIT_RUNNER_AUTHORIZATION_DIGEST_DOMAIN,
+        &authorization.body,
+    )
 }
 
 /// Compute the exact governed intent that threshold operators must approve for
@@ -1028,6 +1023,7 @@ pub fn verify_broker_audit_evidence(
     crate::proof::verify_request_proof(
         &expected.request.proof,
         &expected.request.capability,
+        expected.request.subject_key()?,
         &expected.request.request,
         bundle.comparison.body.issued_at_unix_seconds,
         expected.trust.maximum_clock_skew_seconds,

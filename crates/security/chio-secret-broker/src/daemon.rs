@@ -1240,7 +1240,7 @@ mod tests {
                 request_digest,
                 request_canonical_digest: broker_execute_request_registration_digest(request)?,
                 proof_digest: proof_digest(&request.proof)?,
-                proof_key_id: request.proof.body.authority_key.to_hex(),
+                proof_key_id: request.proof.body.signer,
                 proof_nonce: request.proof.body.nonce.clone(),
                 nonce_expires_at_unix_seconds: 130,
                 quotas: quotas.clone(),
@@ -1757,7 +1757,7 @@ mod tests {
                 issuer: issuer.public_key(),
                 capability_id: "broker-capability-production".to_string(),
                 parent_capability_id: "parent-capability-production".to_string(),
-                subject: caller.public_key(),
+                subject: caller.public_key().id(),
                 audience: "broker-service-production".to_string(),
                 issued_at_unix_seconds: 90,
                 not_before_unix_seconds: 90,
@@ -1783,7 +1783,6 @@ mod tests {
                 revocation_id: "broker-revocation-production".to_string(),
                 proof: ProofBinding {
                     mode: ProofMode::PublicKey,
-                    caller_public_key: caller.public_key(),
                     nonce_ttl_seconds: 30,
                 },
             },
@@ -1805,6 +1804,8 @@ mod tests {
             capability,
             proof,
             request: broker_request,
+            keys: crate::protocol::SubjectKey::new(caller.public_key().id(), caller.public_key())
+                .test_expect("subject key"),
         };
         let request_digest =
             crate::service::broker_request_digest(&execute).test_expect("broker request digest");
@@ -1825,7 +1826,7 @@ mod tests {
             request_canonical_digest: broker_execute_request_registration_digest(&execute)
                 .test_expect("canonical request digest"),
             proof_digest: proof_digest(&execute.proof).test_expect("proof digest"),
-            proof_key_id: execute.proof.body.authority_key.to_hex(),
+            proof_key_id: execute.proof.body.signer,
             proof_nonce: execute.proof.body.nonce.clone(),
             nonce_expires_at_unix_seconds: 130,
             quotas: vec![

@@ -433,6 +433,7 @@ fn verify_execute_request(request: &BrokerExecuteRequest) -> Result<()> {
     verify_request_proof(
         &request.proof,
         &request.capability,
+        request.subject_key()?,
         &request.request,
         VERIFICATION_TIME,
         MAXIMUM_CLOCK_SKEW_SECONDS,

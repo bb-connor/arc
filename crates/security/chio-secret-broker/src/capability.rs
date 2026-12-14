@@ -1,6 +1,5 @@
 use chio_core_types::crypto::verify_wrapped;
-use chio_core_types::{canonical_json_bytes, sign_wrapped_for_identity, Signer};
-use sha2::{Digest, Sha256};
+use chio_core_types::{sign_wrapped_for_identity, Signer};
 
 use crate::protocol::{BrokerCapabilityBody, SignedBrokerCapability, BROKER_CAPABILITY_SCHEMA};
 use crate::{BrokerError, Result};
@@ -62,17 +61,18 @@ pub fn verify_capability(
     Ok(())
 }
 
+const CAPABILITY_BODY_DIGEST_DOMAIN: &[u8] = b"chio.secret-broker.capability.body-digest.v1\0";
+
+/// Body identity of the capability. A re-signed capability keeps it.
 pub fn capability_digest(capability: &SignedBrokerCapability) -> Result<String> {
-    let canonical = canonical_json_bytes(capability).map_err(|error| {
-        BrokerError::Invariant(format!("capability canonicalization failed: {error}"))
-    })?;
-    Ok(hex::encode(Sha256::digest(canonical)))
+    crate::body_identity(CAPABILITY_BODY_DIGEST_DOMAIN, &capability.body)
 }
 
 #[cfg(test)]
 mod tests {
     use chio_core_types::{Keypair, PublicKey, SigningMessage, SigningOutcome};
     use chio_test_support::prelude::*;
+    use sha2::{Digest, Sha256};
 
     use super::*;
     use crate::protocol::{
@@ -86,7 +86,7 @@ mod tests {
             issuer: signer.public_key(),
             capability_id: "broker-capability-1".to_string(),
             parent_capability_id: "parent-capability-1".to_string(),
-            subject: Keypair::from_seed(&[2; 32]).public_key(),
+            subject: Keypair::from_seed(&[2; 32]).public_key().id(),
             audience: "broker-service".to_string(),
             issued_at_unix_seconds: 10,
             not_before_unix_seconds: 10,
@@ -122,44 +122,19 @@ mod tests {
             revocation_id: "broker-revocation-1".to_string(),
             proof: ProofBinding {
                 mode: ProofMode::PublicKey,
-                caller_public_key: Keypair::from_seed(&[2; 32]).public_key(),
                 nonce_ttl_seconds: 30,
             },
         }
     }
 
     #[test]
-    fn broker_capability_rejects_weak_key_issuer_forgery() {
+    fn broker_capability_refuses_an_issuer_other_than_the_pin() {
         let signer = Keypair::from_seed(&[1; 32]);
-        let mut body = body(&signer);
-        let mut identity = [0_u8; 32];
-        identity[0] = 1;
-        let weak = PublicKey::from_bytes(&identity).test_expect("identity point");
-        body.issuer = weak.clone();
-        let mut signature = [0_u8; 64];
-        signature[0] = 1;
-        let capability = SignedBrokerCapability {
-            body,
-            signature: Signature::from_bytes(&signature),
-        };
+        let capability = issue_capability(body(&signer), &signer, true).test_expect("issue");
+        let other = Keypair::from_seed(&[3; 32]).public_key();
         assert!(matches!(
-            verify_capability(&capability, &weak, "broker-service", 20, true),
-            Err(BrokerError::InvalidRequest(_))
-        ));
-    }
-
-    #[test]
-    fn broker_capability_refuses_weak_key_caller_at_issuance() {
-        let signer = Keypair::from_seed(&[1; 32]);
-        let mut body = body(&signer);
-        let mut identity = [0_u8; 32];
-        identity[0] = 1;
-        let weak = PublicKey::from_bytes(&identity).test_expect("identity point");
-        body.subject = weak.clone();
-        body.proof.caller_public_key = weak;
-        assert!(matches!(
-            issue_capability(body, &signer, true),
-            Err(BrokerError::InvalidRequest(_))
+            verify_capability(&capability, &other, "broker-service", 20, true),
+            Err(BrokerError::AuthorizationDenied(_))
         ));
     }
 

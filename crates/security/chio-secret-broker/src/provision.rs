@@ -22,8 +22,8 @@ pub const ADMIN_MUTATION_RECEIPT_SCHEMA: &str = "chio.broker-admin-mutation-rece
 pub const ADMIN_CONTROL_RECEIPT_SCHEMA: &str = "chio.broker-admin-control-receipt.v1";
 const GOVERNED_ADMIN_INTENT_SCHEMA: &str = "chio.broker-admin-intent.v1";
 const GOVERNED_ADMIN_INTENT_DOMAIN: &[u8] = b"chio.broker-admin-intent.v1\0";
-const GOVERNED_ADMIN_AUTHORIZATION_DOMAIN: &[u8] = b"chio.broker-admin-authorization.v1\0";
-const GOVERNED_ADMIN_OPERATION_DOMAIN: &[u8] = b"chio.broker-admin-operation.v1\0";
+const GOVERNED_ADMIN_AUTHORIZATION_DOMAIN: &[u8] = b"chio.broker-admin-authorization.v2\0";
+const GOVERNED_ADMIN_OPERATION_DOMAIN: &[u8] = b"chio.broker-admin-operation.v2\0";
 const MAX_GOVERNED_ADMIN_APPROVALS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,12 +144,14 @@ pub fn verify_admin_mutation_receipt(
     Ok(())
 }
 
-/// Digest of a receipt's canonical bytes; callers verify the receipt first.
+const ADMIN_MUTATION_RECEIPT_BODY_DIGEST_DOMAIN: &[u8] =
+    b"chio.secret-broker.admin-mutation-receipt.body-digest.v1\0";
+const ADMIN_CONTROL_RECEIPT_BODY_DIGEST_DOMAIN: &[u8] =
+    b"chio.secret-broker.admin-control-receipt.body-digest.v1\0";
+
+/// Body identity of the receipt; callers verify the receipt first.
 pub fn admin_mutation_receipt_digest(receipt: &SignedAdminMutationReceipt) -> Result<String> {
-    let canonical = canonical_json_bytes(receipt).map_err(|error| {
-        BrokerError::Invariant(format!("admin mutation receipt digest failed: {error}"))
-    })?;
-    Ok(hex::encode(Sha256::digest(canonical)))
+    crate::body_identity(ADMIN_MUTATION_RECEIPT_BODY_DIGEST_DOMAIN, &receipt.body)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,12 +259,9 @@ pub fn verify_admin_control_receipt(
     Ok(())
 }
 
-/// Digest of a receipt's canonical bytes; callers verify the receipt first.
+/// Body identity of the receipt; callers verify the receipt first.
 fn admin_control_receipt_digest(receipt: &SignedAdminControlReceipt) -> Result<String> {
-    let canonical = canonical_json_bytes(receipt).map_err(|error| {
-        BrokerError::Invariant(format!("admin control receipt digest failed: {error}"))
-    })?;
-    Ok(hex::encode(Sha256::digest(canonical)))
+    crate::body_identity(ADMIN_CONTROL_RECEIPT_BODY_DIGEST_DOMAIN, &receipt.body)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -374,8 +373,7 @@ impl GovernedAdminAuthorizationEnvelope {
         }
         approvals.sort_unstable_by(|left, right| {
             left.approver
-                .to_hex()
-                .cmp(&right.approver.to_hex())
+                .cmp(&right.approver)
                 .then_with(|| left.id.cmp(&right.id))
         });
         Ok(Self {
@@ -1124,10 +1122,7 @@ fn verify_governed_admin_authorization_inner(
             BrokerError::AuthorizationDenied(format!("governed admin token digest failed: {error}"))
         })?);
     }
-    let mut hasher = Sha256::new();
-    hasher.update(GOVERNED_ADMIN_AUTHORIZATION_DOMAIN);
-    hasher.update(authorization.as_bytes());
-    let authorization_digest = hex::encode(hasher.finalize());
+    let authorization_digest = governed_admin_authorization_digest(&token_digests)?;
     Ok(VerifiedGovernedAdminAuthorization {
         request_id: request_id
             .ok_or_else(|| BrokerError::Invariant("missing admin request id".to_string()))?
@@ -1196,10 +1191,27 @@ fn authorization_digest_for_lookup(authorization: &AdminAuthorization) -> Result
         .and_then(|text| text.decode_canonical())
         .map_err(BrokerError::UntrustedInput)?;
     envelope.validate_shape()?;
-    let mut hasher = Sha256::new();
-    hasher.update(GOVERNED_ADMIN_AUTHORIZATION_DOMAIN);
-    hasher.update(authorization.as_bytes());
-    Ok(hex::encode(hasher.finalize()))
+    let token_digests = envelope
+        .approvals
+        .iter()
+        .map(|approval| {
+            approval.artifact_digest().map_err(|error| {
+                BrokerError::AuthorizationDenied(format!(
+                    "governed admin token digest failed: {error}"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    governed_admin_authorization_digest(&token_digests)
+}
+
+/// Identity of an approval set: the ascending token body digests under the
+/// v2 domain. Re-signed approvals keep it. Sorts a copy so the caller's
+/// approval-id and token-digest pairs stay matched.
+fn governed_admin_authorization_digest(token_digests: &[String]) -> Result<String> {
+    let mut ascending = token_digests.to_vec();
+    ascending.sort_unstable();
+    crate::body_identity(GOVERNED_ADMIN_AUTHORIZATION_DOMAIN, &ascending)
 }
 
 fn governed_admin_operation_id(authorization_digest: &str, intent_digest: &str) -> String {

@@ -297,7 +297,6 @@ fn process_host(governed: bool) -> TestResult {
     );
     execute.capability.body.parent_capability_id = parent.id.clone();
     execute.capability.body.subject = parent.subject.clone();
-    execute.capability.body.proof.caller_public_key = parent.subject.clone();
     execute.capability = issue_capability(execute.capability.body, &issuer.clone(), true)?;
     let capability_file = root.join("broker-capability.json");
     let provider_request = root.join("provider-request.json");

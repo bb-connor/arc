@@ -245,7 +245,7 @@ impl Fixture {
                 issuer: self.issuer.public_key(),
                 capability_id: "broker-capability-production".to_string(),
                 parent_capability_id: "parent-capability-production".to_string(),
-                subject: self.caller.public_key(),
+                subject: self.caller.public_key().id(),
                 audience: "broker-service-production".to_string(),
                 issued_at_unix_seconds: 90,
                 not_before_unix_seconds: 90,
@@ -271,7 +271,6 @@ impl Fixture {
                 revocation_id: "broker-revocation-production".to_string(),
                 proof: ProofBinding {
                     mode: ProofMode::PublicKey,
-                    caller_public_key: self.caller.public_key(),
                     nonce_ttl_seconds: 30,
                 },
             },
@@ -293,6 +292,11 @@ impl Fixture {
             capability,
             proof,
             request: broker_request,
+            keys: crate::protocol::SubjectKey::new(
+                self.caller.public_key().id(),
+                self.caller.public_key(),
+            )
+            .test_expect("subject key"),
         };
         let request_digest =
             crate::service::broker_request_digest(&execute).test_expect("broker request digest");
@@ -313,7 +317,7 @@ impl Fixture {
             request_canonical_digest: broker_execute_request_registration_digest(&execute)
                 .test_expect("canonical request digest"),
             proof_digest: proof_digest(&execute.proof).test_expect("proof digest"),
-            proof_key_id: execute.proof.body.authority_key.to_hex(),
+            proof_key_id: execute.proof.body.signer,
             proof_nonce: execute.proof.body.nonce.clone(),
             nonce_expires_at_unix_seconds: 130,
             quotas: vec![

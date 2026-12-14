@@ -928,7 +928,7 @@ pub(super) fn execution(
             issuer: fixture.issuer.public_key(),
             capability_id: "broker-capability".to_string(),
             parent_capability_id: "parent-capability".to_string(),
-            subject: fixture.caller.public_key(),
+            subject: fixture.caller.public_key().id(),
             audience: "broker-service".to_string(),
             issued_at_unix_seconds: 10,
             not_before_unix_seconds: 10,
@@ -958,7 +958,6 @@ pub(super) fn execution(
             revocation_id: "broker-revocation".to_string(),
             proof: ProofBinding {
                 mode: ProofMode::PublicKey,
-                caller_public_key: fixture.caller.public_key(),
                 nonce_ttl_seconds: 30,
             },
         },
@@ -980,6 +979,11 @@ pub(super) fn execution(
         capability,
         proof,
         request,
+        keys: crate::protocol::SubjectKey::new(
+            fixture.caller.public_key().id(),
+            fixture.caller.public_key(),
+        )
+        .test_expect("subject key"),
     };
     let admission_operation_id = format!("kernel-admission-operation-{invocation_index}");
     let quotas = vec![
@@ -1036,7 +1040,7 @@ pub(super) fn test_attempt_registration(
         request_canonical_digest: broker_execute_request_registration_digest(request)
             .test_expect("canonical request digest"),
         proof_digest: proof_digest(&request.proof).test_expect("proof digest"),
-        proof_key_id: request.proof.body.authority_key.to_hex(),
+        proof_key_id: request.proof.body.signer,
         proof_nonce: request.proof.body.nonce.clone(),
         nonce_expires_at_unix_seconds: request
             .proof

@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use chio_core_types::crypto::verify_wrapped;
 use chio_core_types::{
-    canonical_json_bytes, sign_wrapped_bytes, CanonicalBytes, PublicKey, Signature, Signer,
+    canonical_json_bytes, sign_wrapped_bytes, CanonicalBytes, KeyId, PublicKey, Signature, Signer,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -180,7 +180,7 @@ pub struct BrokerReceiptBody {
     pub capture_event_id: String,
     pub parent_capability_id: String,
     pub broker_capability_id: String,
-    pub subject: PublicKey,
+    pub subject: KeyId,
     pub credential_reference_hash: String,
     pub credential_version: u64,
     pub normalized_destination: BrokerDestination,
@@ -407,17 +407,18 @@ pub fn verify_failure_receipt(
     Ok(())
 }
 
+const RECEIPT_BODY_DIGEST_DOMAIN: &[u8] = b"chio.secret-broker.execution-receipt.body-digest.v1\0";
+const FAILURE_RECEIPT_BODY_DIGEST_DOMAIN: &[u8] =
+    b"chio.secret-broker.execution-failure-receipt.body-digest.v1\0";
+
+/// Body identity of the receipt. A receipt re-signed after a crash keeps it.
 pub fn receipt_digest(receipt: &SignedBrokerReceipt) -> Result<String> {
-    let canonical = canonical_json_bytes(receipt)
-        .map_err(|error| BrokerError::Invariant(format!("receipt digest failed: {error}")))?;
-    Ok(hex::encode(Sha256::digest(canonical)))
+    crate::body_identity(RECEIPT_BODY_DIGEST_DOMAIN, &receipt.body)
 }
 
+/// Body identity of the failure receipt.
 pub fn failure_receipt_digest(receipt: &SignedBrokerFailureReceipt) -> Result<String> {
-    let canonical = canonical_json_bytes(receipt).map_err(|error| {
-        BrokerError::Invariant(format!("failure receipt digest failed: {error}"))
-    })?;
-    Ok(hex::encode(Sha256::digest(canonical)))
+    crate::body_identity(FAILURE_RECEIPT_BODY_DIGEST_DOMAIN, &receipt.body)
 }
 
 pub trait BrokerReceiptSink: Send + Sync {
@@ -688,23 +689,22 @@ impl BrokerReceiptSink for SqliteBrokerReceiptSink {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(receipt_storage)?;
-        let existing: Option<(String, String, Vec<u8>)> = transaction
+        // Identity is the body digest. A receipt re-signed after a crash is
+        // the same receipt: keep the stored original evidence.
+        let existing: Option<(String, String)> = transaction
             .query_row(
                 r#"
-                SELECT receipt_digest, receipt_reference, canonical_receipt
+                SELECT receipt_digest, receipt_reference
                 FROM broker_execution_receipts
                 WHERE receipt_id = ?1
                 "#,
                 params![receipt.body.receipt_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(receipt_storage)?;
-        if let Some((stored_digest, stored_reference, stored_canonical)) = existing {
-            if stored_digest != digest
-                || stored_reference != reference
-                || stored_canonical != canonical
-            {
+        if let Some((stored_digest, stored_reference)) = existing {
+            if stored_digest != digest || stored_reference != reference {
                 return Err(BrokerError::Conflict(
                     "broker receipt ID was reused with different canonical content".to_string(),
                 ));
@@ -775,25 +775,22 @@ impl BrokerReceiptSink for SqliteBrokerReceiptSink {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(receipt_storage)?;
-        let existing_receipt: Option<(String, String, String, Vec<u8>)> = transaction
+        let existing_receipt: Option<(String, String, String)> = transaction
             .query_row(
                 r#"
-                SELECT receipt_digest, receipt_reference, attempt_id, canonical_receipt
+                SELECT receipt_digest, receipt_reference, attempt_id
                 FROM broker_execution_receipts
                 WHERE receipt_id = ?1
                 "#,
                 params![receipt.body.receipt_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(receipt_storage)?;
-        if let Some((stored_digest, stored_reference, stored_attempt_id, stored_canonical)) =
-            existing_receipt
-        {
+        if let Some((stored_digest, stored_reference, stored_attempt_id)) = existing_receipt {
             if stored_digest != digest
                 || stored_reference != reference
                 || stored_attempt_id != *attempt_id
-                || stored_canonical != canonical_receipt
             {
                 return Err(BrokerError::Conflict(
                     "broker receipt ID was reused with different canonical content".to_string(),
@@ -928,23 +925,22 @@ impl BrokerReceiptSink for SqliteBrokerReceiptSink {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(receipt_storage)?;
-        let existing: Option<(String, String, Vec<u8>)> = transaction
+        // Identity is the body digest. A receipt re-signed after a crash is
+        // the same receipt: keep the stored original evidence.
+        let existing: Option<(String, String)> = transaction
             .query_row(
                 r#"
-                SELECT receipt_digest, receipt_reference, canonical_receipt
+                SELECT receipt_digest, receipt_reference
                 FROM broker_failure_receipts
                 WHERE receipt_id = ?1
                 "#,
                 params![receipt.body.receipt_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(receipt_storage)?;
-        if let Some((stored_digest, stored_reference, stored_canonical)) = existing {
-            if stored_digest != digest
-                || stored_reference != reference
-                || stored_canonical != canonical
-            {
+        if let Some((stored_digest, stored_reference)) = existing {
+            if stored_digest != digest || stored_reference != reference {
                 return Err(BrokerError::Conflict(
                     "broker failure receipt ID was reused with different canonical content"
                         .to_string(),

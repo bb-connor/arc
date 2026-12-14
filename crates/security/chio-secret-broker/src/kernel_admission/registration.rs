@@ -161,7 +161,7 @@ pub(super) fn registration_for_original_request(
         request_digest,
         request_canonical_digest: broker_execute_request_registration_digest(request)?,
         proof_digest: crate::proof::proof_digest(&request.proof)?,
-        proof_key_id: request.proof.body.authority_key.to_hex(),
+        proof_key_id: request.proof.body.signer,
         proof_nonce: request.proof.body.nonce.clone(),
         nonce_expires_at_unix_seconds: request
             .proof

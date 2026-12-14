@@ -496,6 +496,9 @@ pub struct AuthorityRpcServer {
     authority_signer: Arc<dyn Signer>,
     handler: Arc<dyn BrokerAuthorityHandler>,
     maximum_clock_skew_seconds: u64,
+    replay: crate::authority_replay::AuthorityReplayStore,
+    broker_key_id: chio_core_types::KeyId,
+    authority_key_id: chio_core_types::KeyId,
 }
 
 #[cfg(unix)]
@@ -521,6 +524,11 @@ impl AuthorityRpcServer {
                 "authority RPC socket path already exists".to_string(),
             ));
         }
+        let authority_key_id = authority_signer
+            .public_key()
+            .map_err(|error| BrokerError::AuthorityUnavailable(error.to_string()))?
+            .id();
+        let replay = crate::authority_replay::AuthorityReplayStore::open(replay_store_path(path)?)?;
         let listener = UnixListener::bind(path)
             .map_err(|error| BrokerError::Storage(format!("authority RPC bind failed: {error}")))?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|error| {
@@ -528,10 +536,13 @@ impl AuthorityRpcServer {
         })?;
         Ok(Self {
             listener,
+            broker_key_id: trusted_broker.id(),
             trusted_broker,
             authority_signer,
             handler,
             maximum_clock_skew_seconds,
+            replay,
+            authority_key_id,
         })
     }
 
@@ -582,13 +593,26 @@ impl AuthorityRpcServer {
                 chio_secure_ipc::DEFAULT_MAX_FRAME_BYTES,
             )?
             .decode_canonical()?;
+        let now = now_unix_seconds()?;
         verify_authority_request(
             &request,
             &self.trusted_broker,
-            now_unix_seconds()?,
+            now,
             self.maximum_clock_skew_seconds,
         )?;
         let request_digest = signed_request_digest(&request)?;
+        // Consume the authenticated request id before any effect. A handler
+        // that fails or a response that is lost leaves it consumed.
+        self.replay.reserve(
+            &crate::authority_replay::ReplayNamespace {
+                broker: &self.broker_key_id,
+                authority: &self.authority_key_id,
+            },
+            &request.body.request_id,
+            request.body.issued_at_unix_seconds,
+            now,
+            self.maximum_clock_skew_seconds,
+        )?;
         let result = self
             .handler
             .handle(&request.body.operation)
@@ -607,6 +631,25 @@ impl AuthorityRpcServer {
         })?;
         write_bounded_frame(&mut stream, &encoded)
     }
+}
+
+/// The durable replay set sits beside the socket, in its resolved directory.
+#[cfg(unix)]
+fn replay_store_path(socket: &Path) -> Result<PathBuf> {
+    let parent = socket.parent().ok_or_else(|| {
+        BrokerError::InvalidRequest("authority listener socket has no parent".to_string())
+    })?;
+    let name = socket.file_name().ok_or_else(|| {
+        BrokerError::InvalidRequest("authority listener socket has no file name".to_string())
+    })?;
+    let mut replay_name = name.to_os_string();
+    replay_name.push(".replay.sqlite3");
+    let parent = fs::canonicalize(parent).map_err(|error| {
+        BrokerError::Storage(format!(
+            "authority replay directory resolve failed: {error}"
+        ))
+    })?;
+    Ok(parent.join(replay_name))
 }
 
 fn validate_authority_operation(operation: &AuthorityOperation) -> Result<()> {
