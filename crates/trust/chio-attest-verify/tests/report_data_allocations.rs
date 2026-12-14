@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::hint::black_box;
 
 use chio_attest_verify::{expect_report_data, QuoteVerificationContext};
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::KeyId;
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -125,50 +125,47 @@ fn counter_is_calibrated_with_real_allocation_and_growth() {
 }
 
 struct Fixture {
-    key: PublicKey,
+    key: KeyId,
     root: [u8; 32],
     expected: [u8; 64],
 }
 
-fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
-    let mut bytes = [black_box(7u8); 65];
-    bytes[0] = 4;
-    let key = PublicKey::from_p256_sec1(&bytes)?;
+fn fixture() -> Fixture {
+    let key = KeyId::from_bytes([black_box(7u8); 32]);
     let root = [9; 32];
     let mut hash = Sha256::new();
-    hash.update(key.to_hex().as_bytes());
+    hash.update(b"chio.tee.report-data.v1\0");
+    hash.update(key.as_bytes());
     hash.update(root);
     let mut expected = [0; 64];
     expected[..32].copy_from_slice(&hash.finalize());
-    Ok(Fixture {
+    Fixture {
         key,
         root,
         expected,
-    })
+    }
 }
 
 #[test]
-fn p256_report_data_hashes_wire_bytes_without_allocating() -> Result<(), Box<dyn std::error::Error>>
-{
+fn report_data_hashes_key_id_without_allocating() {
     let Fixture {
         key,
         root,
         expected,
-    } = fixture()?;
+    } = fixture();
     let (actual, counts) =
         measure(|| black_box(expect_report_data(black_box(&key), black_box(&root))));
     assert_eq!(actual, expected);
     assert_eq!(counts.total(), 0, "report-data allocations: {counts:?}");
-    Ok(())
 }
 
 #[test]
-fn p256_context_report_data_does_not_allocate() -> Result<(), Box<dyn std::error::Error>> {
+fn context_report_data_does_not_allocate() {
     let Fixture {
         key,
         root,
         expected,
-    } = fixture()?;
+    } = fixture();
     let context = QuoteVerificationContext::new(&key, &root);
     let (actual, counts) = measure(|| black_box(black_box(&context).expected_report_data()));
     assert_eq!(actual, expected);
@@ -177,5 +174,4 @@ fn p256_context_report_data_does_not_allocate() -> Result<(), Box<dyn std::error
         0,
         "context report-data allocations: {counts:?}"
     );
-    Ok(())
 }
