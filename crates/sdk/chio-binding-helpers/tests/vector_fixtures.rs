@@ -499,7 +499,8 @@ fn capability_cases() -> Vec<Value> {
         CapabilityToken::sign(body, &issuer).test_unwrap("sign capability")
     };
     let delegated = |id: &str, timestamp: u64| {
-        let mut body = base_capability_body(id, &issuer, delegatee, 1710000200, 1710000800);
+        // Issuance cannot precede the final delegation link.
+        let mut body = base_capability_body(id, &issuer, delegatee, timestamp, 1710000800);
         body.delegation_chain = vec![signed_delegation_link(id, &subject, delegatee, timestamp)];
         CapabilityToken::sign_with_keys(
             body,
@@ -1481,8 +1482,13 @@ fn old_manifest_shape_under_the_current_id_is_refused_structurally() {
             Ok(_) => panic!("old-shape manifest must be refused"),
             Err(error) => error,
         };
+        // The message is redacted; the typed error keeps the decoder detail.
         assert_eq!(error.code(), ErrorCode::Json);
-        assert_eq!(error.to_string(), expected);
+        assert_eq!(error.to_string(), "invalid JSON");
+        let chio_binding_helpers::Error::Json(detail) = error else {
+            panic!("old-shape manifest refused outside the decoder");
+        };
+        assert_eq!(detail.to_string(), expected);
     }
 }
 
@@ -1494,12 +1500,17 @@ fn retired_manifest_id_is_refused_as_unsupported_schema() {
     manifest.schema = "chio.manifest.v2".to_string();
     let error = match sign_manifest(&manifest, &server) {
         Ok(_) => panic!("retired manifest id must be refused"),
-        Err(error) => chio_binding_helpers::Error::from(error),
+        Err(error) => error,
     };
+    assert!(
+        matches!(&error, chio_manifest::ManifestError::UnsupportedSchema(id) if id == "chio.manifest.v2"),
+        "{error}"
+    );
+    let error = chio_binding_helpers::Error::from(error);
     assert_eq!(error.code(), ErrorCode::UnsupportedSchema);
     assert_eq!(
         error.to_string(),
-        "manifest schema version is not supported: chio.manifest.v2"
+        "manifest schema version is not supported"
     );
     let refused = verify_signed_manifest(
         &signed_manifest_with_manual_signature(manifest, &server),
