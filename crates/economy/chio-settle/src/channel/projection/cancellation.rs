@@ -164,14 +164,14 @@ pub fn compose_channel_cancellation_transition(
         || channel_head.lifecycle_fence != lifecycle.lifecycle_fence
         || channel_head.lifecycle_state != "open"
         || channel_head.operation_id.as_deref() != Some(body.operation_id.as_str())
-        || channel_head.frost.is_some()
+        || channel_head.quorum.is_some()
         || channel_head.terminal_result.is_some()
         || channel_head.predecessor_digest.is_none()
         || escrow_head.resource_version != escrow.version
         || escrow_head.lifecycle_fence != escrow.lifecycle_fence
         || escrow_head.lifecycle_state != "open"
         || escrow_head.operation_id.as_deref() != Some(body.operation_id.as_str())
-        || escrow_head.frost.is_some()
+        || escrow_head.quorum.is_some()
         || escrow_head.terminal_result.is_some()
         || escrow_head.predecessor_digest.is_none()
         || escrow_head.trusted_clock_high_water != source_clock
@@ -187,14 +187,14 @@ pub fn compose_channel_cancellation_transition(
         || retained_effect.idempotency_key != expected_idempotency_key
         || retained_effect.state != EconomicEffectStateV1::Ready
         || retained_effect.terminal.is_some()
-        || retained_effect.frost.is_some()
+        || retained_effect.quorum.is_some()
         || effect_head.head_version != 1
         || effect_head.resource_version != 1
         || effect_head.lifecycle_fence != 1
         || effect_head.lifecycle_state != "ready"
         || effect_head.operation_id.as_deref() != Some(body.operation_id.as_str())
         || effect_head.effect_idempotency_key.as_deref() != Some(expected_idempotency_key.as_str())
-        || effect_head.frost.is_some()
+        || effect_head.quorum.is_some()
         || effect_head.terminal_result.is_some()
         || effect_head.predecessor_digest.is_some()
         || issued_at < reservation.accepted_at_unix_ms()

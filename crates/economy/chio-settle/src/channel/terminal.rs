@@ -469,7 +469,7 @@ pub fn verify_channel_terminal_advance(
             != EconomicAdmissionHandoffStateV1::DispatchCommitted
         || dispatch_effect.parameters_digest != reservation_digest
         || dispatch_effect.idempotency_key != expected_idempotency_key
-        || dispatch_effect.frost.is_some()
+        || dispatch_effect.quorum.is_some()
         || dispatch_effect.state != EconomicEffectStateV1::DispatchCommitted
         || dispatch_effect.terminal.is_some()
         || dispatch_effect.resource_head_key() != effect_transition.resource_key
@@ -477,7 +477,7 @@ pub fn verify_channel_terminal_advance(
         || current_effect_head.operation_id.as_deref() != Some(body.operation_id.as_str())
         || current_effect_head.effect_idempotency_key.as_deref()
             != Some(expected_idempotency_key.as_str())
-        || current_effect_head.frost.is_some()
+        || current_effect_head.quorum.is_some()
         || current_effect_head.terminal_result.is_some()
         || current_effect_head.head_version != 2
         || current_effect_head.predecessor_digest.as_deref()
@@ -496,7 +496,7 @@ pub fn verify_channel_terminal_advance(
             .effect_idempotency_key
             .as_deref()
             != Some(expected_idempotency_key.as_str())
-        || effect_transition.next_head.frost.is_some()
+        || effect_transition.next_head.quorum.is_some()
         || effect_transition.next_head.terminal_result.as_ref() != Some(&expected_terminal_result)
         || effect_transition.next_head.resource_version != expected_effect_version
         || effect_transition.next_head.lifecycle_fence != expected_effect_fence
@@ -572,7 +572,7 @@ fn released_head_matches(
         && transition.next_head.trusted_clock_high_water == issued_at
         && transition.next_head.operation_id.is_none()
         && transition.next_head.effect_idempotency_key.is_none()
-        && transition.next_head.frost.is_none()
+        && transition.next_head.quorum.is_none()
         && transition.next_head.terminal_result.is_none()
         && transition.next_head.predecessor_digest == transition.expected_head_digest
         && transition.next_head.predecessor_digest.as_deref() == Some(current_digest.as_str()))
