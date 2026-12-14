@@ -55,7 +55,6 @@ use std::path::{Path, PathBuf};
 const AUTHORIZATION_STATEMENT_CACHE_CAPACITY: usize = 64;
 
 pub mod admission_operation_store;
-mod agent_web_replay_store;
 mod approval_replay_store;
 pub mod approval_store;
 pub mod authority;
@@ -404,9 +403,6 @@ pub use admission_operation_store::{
     SecurityParticipantFlowJoinHistory, SecurityParticipantMigrationPhase,
     SecurityParticipantMigrationRecord, SecurityParticipantStateInitialization,
     SqliteAdmissionOperationStore,
-};
-pub use agent_web_replay_store::{
-    SqliteAgentWebReplayReservationState, SqliteAgentWebReplayStore, SqliteAgentWebReplayStoreError,
 };
 pub use approval_replay_store::{SqliteApprovalReplayStore, SqliteApprovalReplayStoreError};
 pub use approval_store::SqliteApprovalStore;
