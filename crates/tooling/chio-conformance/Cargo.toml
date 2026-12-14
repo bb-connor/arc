@@ -65,7 +65,6 @@ fuzz = []
 chio-bbs = [
     "dep:chio-selective-disclosure",
     "dep:chio-workflow",
-    "chio-selective-disclosure/bbs",
 ]
 
 [package.metadata.chio]
