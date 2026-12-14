@@ -23,7 +23,7 @@ pub(crate) async fn handle_underwriting_policy_input(
         Ok(enrollment) => enrollment,
         Err(error) => return error.into_response(),
     };
-    let keypair = match load_behavioral_feed_signing_keypair(
+    let keypair = match load_report_signer::<UnderwritingPolicyInput>(
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
     ) {

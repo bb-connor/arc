@@ -653,38 +653,27 @@ fn underwriting_receipt_call_chain(
         })
 }
 
-/// Load owner-provisioned custody for node-local signed observations.
-/// A follower's local signer does not assert ownership of the replicated head.
-pub(crate) fn load_behavioral_feed_signing_keypair(
+/// Load the owner-provisioned role seed that signs node-local `T` exports.
+/// The role comes from the schema table for `T`, and the seed file must be
+/// bound to it. A follower's local signer does not assert ownership of the
+/// replicated head. The authority database holds no signing seed.
+pub(crate) fn load_report_signer<T: chio_core::receipt::lineage::SignedExportPayload>(
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-) -> Result<Keypair, CliError> {
+) -> Result<chio_core::crypto::RoleSigner, CliError> {
+    let role = chio_core::crypto::registered_wrapper_schema_role(T::SCHEMA_ID).ok_or_else(|| {
+        CliError::cli_other_error(format!("{} has no registered signing role", T::SCHEMA_ID))
+    })?;
     match (authority_seed_path, authority_db_path) {
+        (Some(path), None) => chio_keyring::load_role_seed_signer(path, role)
+            .map_err(|error| CliError::cli_other_error(error.to_string())),
         (Some(_), Some(_)) => Err(CliError::cli_other_error(
-            "behavioral feed export requires either --authority-seed-file or --authority-db, not both"
-                .to_string(),
+            "signed export requires --authority-seed-file alone, not with --authority-db",
         )),
-        (Some(path), None) => crate::load_existing_authority_keypair(path),
-        (None, Some(path)) => {
-            use chio_store_sqlite::authority::{
-                AuthorityInspectionError, SqliteAuthorityInspection,
-            };
-
-            let inspection_error = |error| match error {
-                AuthorityInspectionError::Uninitialized => CliError::cli_other_error(
-                    "behavioral feed export requires an authority database already initialized by its owner",
-                ),
-                AuthorityInspectionError::Store(error) => error.into(),
-            };
-            SqliteAuthorityInspection::open_existing_with_clock(path, Arc::new(report_clock()))
-                .map_err(inspection_error)?
-                .local_keypair()
-                .map_err(inspection_error)
-        }
-        (None, None) => Err(CliError::cli_other_error(
-            "behavioral feed export requires --authority-seed-file or --authority-db so the export can be signed"
-                .to_string(),
-        )),
+        (None, _) => Err(CliError::cli_other_error(format!(
+            "signed export requires --authority-seed-file bound to the {} role",
+            role.as_str()
+        ))),
     }
 }
 

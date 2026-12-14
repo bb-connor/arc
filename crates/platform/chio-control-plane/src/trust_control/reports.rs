@@ -107,7 +107,7 @@ pub fn build_signed_behavioral_feed(
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedBehavioralFeed, CliError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<BehavioralFeedReport>(authority_seed_path, authority_db_path)?;
     let report = build_behavioral_feed_report(receipt_store, budget_db_path, query, receipt_trust)
         .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
     enrollment.checked(|| SignedBehavioralFeed::sign(report, &keypair).map_err(Into::into))
@@ -121,7 +121,7 @@ pub fn build_signed_runtime_attestation_appraisal_report(
 ) -> Result<SignedRuntimeAttestationAppraisalReport, CliError> {
     let report = build_runtime_attestation_appraisal_report(runtime_assurance_policy, evidence)
         .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<RuntimeAttestationAppraisalReport>(authority_seed_path, authority_db_path)?;
     SignedRuntimeAttestationAppraisalReport::sign(report, &keypair).map_err(Into::into)
 }
 
@@ -133,7 +133,7 @@ pub fn build_signed_runtime_attestation_appraisal_result(
 ) -> Result<SignedRuntimeAttestationAppraisalResult, CliError> {
     let result = build_runtime_attestation_appraisal_result(runtime_assurance_policy, request)
         .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<RuntimeAttestationAppraisalResult>(authority_seed_path, authority_db_path)?;
     SignedRuntimeAttestationAppraisalResult::sign(result, &keypair).map_err(Into::into)
 }
 
@@ -282,7 +282,7 @@ pub fn build_signed_exposure_ledger_report(
     query: &ExposureLedgerQuery,
 ) -> Result<SignedExposureLedgerReport, CliError> {
     let report = build_exposure_ledger_report(receipt_store, query).map_err(CliError::from)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<ExposureLedgerReport>(authority_seed_path, authority_db_path)?;
     SignedExposureLedgerReport::sign(report, &keypair).map_err(Into::into)
 }
 
@@ -474,7 +474,7 @@ pub fn build_signed_credit_scorecard_report(
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCreditScorecardReport, CliError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<CreditScorecardReport>(authority_seed_path, authority_db_path)?;
     let report =
         build_credit_scorecard_report(receipt_store, budget_db_path, None, query, receipt_trust)
             .map_err(CliError::from)?;
@@ -489,7 +489,7 @@ pub fn build_signed_capital_book_report(
 ) -> Result<SignedCapitalBookReport, CliError> {
     let report =
         build_capital_book_report_from_store(receipt_store, query).map_err(CliError::from)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<CapitalBookReport>(authority_seed_path, authority_db_path)?;
     SignedCapitalBookReport::sign(report, &keypair).map_err(Into::into)
 }
 
@@ -522,7 +522,7 @@ pub(crate) fn issue_signed_capital_execution_instruction_detailed(
         request,
         capital_authority,
     )?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<CapitalExecutionInstructionArtifact>(authority_seed_path, authority_db_path)?;
     SignedCapitalExecutionInstruction::sign(artifact, &keypair)
         .map_err(|error| TrustHttpError::internal(error.to_string()))
 }
@@ -561,7 +561,7 @@ pub(crate) fn issue_signed_capital_allocation_decision_detailed(
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCapitalAllocationDecision, TrustHttpError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
+    let keypair = load_report_signer::<CapitalAllocationDecisionArtifact>(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
     let artifact = build_capital_allocation_decision_artifact_from_store(
         receipt_store,

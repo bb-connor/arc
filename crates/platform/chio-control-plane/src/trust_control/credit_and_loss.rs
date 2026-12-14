@@ -589,7 +589,7 @@ pub(crate) fn issue_signed_credit_bond_detailed(
         receipt_trust,
     } = args;
     let selection = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
+    let keypair = load_report_signer::<CreditBondArtifact>(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
     let report = build_credit_bond_report_from_store(
         receipt_store,
@@ -1127,7 +1127,7 @@ pub(crate) fn issue_signed_credit_facility_detailed(
         receipt_trust,
     } = args;
     let selection = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
+    let keypair = load_report_signer::<CreditFacilityArtifact>(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
     let report = build_credit_facility_report_from_store(
         receipt_store,

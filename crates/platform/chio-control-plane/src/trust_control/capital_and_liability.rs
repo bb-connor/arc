@@ -1287,7 +1287,7 @@ pub fn build_signed_credit_provider_risk_package(
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCreditProviderRiskPackage, CliError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<CreditProviderRiskPackage>(authority_seed_path, authority_db_path)?;
     let package = build_credit_provider_risk_package_from_store(
         receipt_store,
         budget_db_path,
