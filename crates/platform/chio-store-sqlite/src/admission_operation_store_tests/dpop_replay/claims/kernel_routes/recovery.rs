@@ -121,6 +121,7 @@ fn startup_releases_expired_pre_dispatch_dpop_without_recreating_the_source() ->
         let kernel = kernel(
             &fixture,
             super::super::super::super::retained_request::original_signer()?,
+            &chio_kernel::test_support::RetainedTestOrigins::new(),
         )?;
         // Startup cleans historical custody before any fresh serving profile
         // is selected. It cannot treat that history as a new proof or permit.

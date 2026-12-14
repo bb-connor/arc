@@ -1,4 +1,5 @@
 use super::*;
+use chio_core::crypto::Keypair;
 use crate::receipt_store::tests::support::{
     checkpoint_role_signer, checkpoint_signer, receipt_test_keypair, receipt_trust,
     static_role_keys, with_test_keys,

@@ -1,5 +1,6 @@
 use super::super::super::read_boundary::ReportReadLimits;
 use super::*;
+use chio_core::crypto::Keypair;
 
 fn bounded_fixture() -> Fixture {
     populate(

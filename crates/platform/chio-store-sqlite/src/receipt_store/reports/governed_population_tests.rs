@@ -1,6 +1,7 @@
 //! Signed historical rows exercise read-time validation independently of the
 //! current append guard. Both rows share every filter except timestamp.
 use super::*;
+use chio_core::crypto::Keypair;
 use crate::receipt_store::tests::support::{
     capability_issuer_keypair, receipt_test_keypair, receipt_trust, test_trusted,
     with_test_keys,
