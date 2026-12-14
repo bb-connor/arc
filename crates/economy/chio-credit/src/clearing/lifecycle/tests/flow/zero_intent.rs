@@ -61,20 +61,23 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
         .ok_or("finalization omitted the round head")?;
     let finalizing_obligations =
         advance_anchored_obligations(&request.obligations, &finalizing_heads)?;
-    let finalized = compose_clearing_lifecycle_transition(
+    // Live finalization needs a federation-verified certificate over a
+    // sealed log, which no test can produce. Compose the structural step.
+    let finalized = super::super::super::compose_lifecycle_transition(
         finalizing_head,
         &finalizing_obligations,
         ClearingRoundTransitionV1::Finalize {
             finalization_digest: digest("zero-intent-finalization"),
-            frost: EconomicFrostBindingV1 {
+            quorum: EconomicQuorumBindingV1 {
                 authorization_slot_id: digest("zero-intent-authorization-slot"),
                 authorization_id: digest("zero-intent-authorization"),
                 action_digest: digest("zero-intent-finalization-action"),
-                signed_envelope_digest: digest("zero-intent-frost-envelope"),
+                signer_set_digest: digest("zero-intent-signer-set"),
             },
         },
         503,
     )?;
+
     let finalized_heads = finalized
         .transitions()
         .iter()
@@ -131,24 +134,24 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
         ClearingReplayResultV1::Direct
     );
     let view = signed_anchor_view(finalized_heads.clone(), 504)?;
-    let verified_view = verify_economic_state_view(view.clone(), &state_anchor_pins())?;
+    let verified_view = verify_economic_state_view(view.clone(), &state_anchor_pins()?)?;
     let batch = signed_projection_batch(&projection, &view)?;
     let verifier = ClearingLifecycleReplayBatchVerifier::new(replay, pins, None, None)?;
     verify_economic_state_batch_advance(
         &verified_view,
         batch.clone(),
-        &state_anchor_pins(),
+        &state_anchor_pins()?,
         &verifier,
     )?;
     let mut substituted_clock = batch;
     substituted_clock.transitions[0]
         .next_head
         .trusted_clock_high_water += 1;
-    substituted_clock.seal(&state_anchor_key())?;
+    substituted_clock.seal(&state_anchor_signer(), &state_anchor_pins()?)?;
     assert!(verify_economic_state_batch_advance(
         &verified_view,
         substituted_clock,
-        &state_anchor_pins(),
+        &state_anchor_pins()?,
         &verifier,
     )
     .is_err());

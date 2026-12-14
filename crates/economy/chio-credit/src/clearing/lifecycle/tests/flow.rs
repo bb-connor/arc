@@ -11,7 +11,17 @@ fn assert_clearing_round_proof_rejected<T>(result: Result<T, EconomicStateAnchor
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
 use chio_core_types::crypto::{
-    sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
+    sha256_hex, sign_wrapped, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
+    Signer,
+};
+use chio_core_types::{MerkleProof, MerkleTree};
+use chio_federation::quorum_cert::{
+    quorum_authorization_session_id, quorum_authorization_slot_id, quorum_registration,
+    signing_message_digest, Digest32, MemberId, QuorumAuthorizationBodyV1,
+    QuorumAuthorizationDomain, QuorumAuthorizationV1, QuorumMemberSignatureV1, QuorumSignatures,
+    QuorumSlotCheckpointBodyV1, QuorumSlotCheckpointV1, QuorumSlotState,
+    CHIO_QUORUM_AUTHORIZATION_BODY_SCHEMA, CHIO_QUORUM_AUTHORIZATION_SCHEMA,
+    CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA,
 };
 use chio_core_types::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_view,
@@ -24,7 +34,7 @@ use chio_core_types::economic_continuity::{
     CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA, CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
 };
 use chio_core_types::StoreMutationFence;
-use chio_credit::clearing::{
+use crate::clearing::{
     compose_clearing_dispatch_transition, compose_clearing_lifecycle_transition,
     compose_clearing_reconciliation_transition, compose_clearing_satisfaction_transition,
     compose_clearing_zero_intent_reconciliation_transition, compute_netting_round,
@@ -58,7 +68,7 @@ use chio_credit::clearing::{
     CLEARING_PARTICIPANT_SNAPSHOT_SCHEMA, CLEARING_SETTLEMENT_DISPATCH_EFFECT_KIND,
     CLEARING_SETTLEMENT_RECONCILIATION_SCHEMA,
 };
-use chio_credit::obligation::{
+use crate::obligation::{
     derive_obligation_payee_binding_digest, ObligationAtomInputV1, ObligationAtomV1,
     ObligationCreditElectionV1, ObligationDispositionRecordV1, ObligationDispositionTransitionV1,
     ObligationDispositionV1,
@@ -136,7 +146,7 @@ fn signed_anchor_view(
 }
 
 fn signed_projection_batch(
-    projection: &chio_credit::clearing::ClearingLifecycleProjectionV1,
+    projection: &crate::clearing::ClearingLifecycleProjectionV1,
     current: &EconomicStateAnchorViewV1,
 ) -> Result<EconomicStateBatchV1, Box<dyn std::error::Error>> {
     let mut batch = EconomicStateBatchV1 {
@@ -345,7 +355,7 @@ fn lifecycle_pins(trust: &ClearingAuthorityTrustV1) -> ClearingLifecycleAuthorit
 }
 
 fn signed_acceptances(
-    output: &chio_credit::clearing::ClearingRoundOutputV1,
+    output: &crate::clearing::ClearingRoundOutputV1,
 ) -> Result<Vec<SignedClearingParticipantAcceptanceV1>, Box<dyn std::error::Error>> {
     let output_manifest_digest = output.output_manifest.digest()?;
     output
@@ -370,6 +380,105 @@ fn signed_acceptances(
         .collect()
 }
 
+type QuorumEvidence = (
+    QuorumAuthorizationV1,
+    QuorumSlotCheckpointV1,
+    QuorumSlotCheckpointV1,
+    MerkleProof,
+);
+
+// Real member and slot-anchor signatures over this finalization. Authority
+// also needs the sealed log and roster chain, which replay cannot supply here.
+fn finalization_quorum_evidence(
+    finalization: &ClearingRoundFinalizationBodyV1,
+) -> Result<QuorumEvidence, Box<dyn std::error::Error>> {
+    let registration = quorum_registration(QuorumAuthorizationDomain::ClearingRoundFinalize);
+    let action = finalization.quorum_action_preimage()?;
+    let mut body = QuorumAuthorizationBodyV1 {
+        schema: CHIO_QUORUM_AUTHORIZATION_BODY_SCHEMA.to_owned(),
+        authorization_id: Digest32::new([0; 32]),
+        domain: registration.domain,
+        ladder_action_class: registration.ladder_action_class.to_owned(),
+        ladder_contract_digest: registration.ladder_contract_digest()?,
+        quorum_n: registration.size.threshold(),
+        quorum_m: registration.size.members(),
+        quorum_scope: registration.quorum_scope.to_owned(),
+        scope_id: finalization.governance_scope_id.clone(),
+        resource_id: action.resource_id().to_owned(),
+        resource_version: action.resource_version(),
+        resource_fence: action.resource_fence(),
+        action_digest: action.action_digest()?,
+        roster_digest: Digest32::new([5; 32]),
+        key_epoch: 1,
+        issued_at: 1,
+        expires_at: 60,
+    };
+    body.authorization_id = body.recompute_authorization_id()?;
+    let signatures = (0..registration.size.threshold())
+        .map(|seat| {
+            let member = RoleSigner::new(
+                AuthorityRole::QuorumMember,
+                Arc::new(Keypair::from_seed(&[0x60 + u8::try_from(seat)?; 32])),
+            );
+            Ok(QuorumMemberSignatureV1 {
+                member_id: MemberId::try_from(format!("member-{seat:03}"))?,
+                signature: sign_wrapped(&member, CHIO_QUORUM_AUTHORIZATION_SCHEMA, &body)?
+                    .0
+                    .signature,
+            })
+        })
+        .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+    let authorization = QuorumAuthorizationV1 {
+        schema: CHIO_QUORUM_AUTHORIZATION_SCHEMA.to_owned(),
+        signatures: QuorumSignatures::try_from(signatures)?,
+        body,
+    };
+    let anchor = RoleSigner::new(
+        AuthorityRole::SlotAnchor,
+        Arc::new(Keypair::from_seed(&[0x5f; 32])),
+    );
+    let checkpoint = |body: QuorumSlotCheckpointBodyV1| -> Result<_, Box<dyn std::error::Error>> {
+        let signature = sign_wrapped(&anchor, CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA, &body)?
+            .0
+            .signature;
+        Ok(QuorumSlotCheckpointV1 { body, signature })
+    };
+    let bound = checkpoint(QuorumSlotCheckpointBodyV1 {
+        schema: CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA.to_owned(),
+        anchor_id: "slot".to_owned(),
+        slot_id: quorum_authorization_slot_id(&authorization.body)?,
+        slot_version: 1,
+        predecessor_checkpoint_id: None,
+        domain: authorization.body.domain,
+        scope_id: authorization.body.scope_id.clone(),
+        resource_id: authorization.body.resource_id.clone(),
+        resource_version: authorization.body.resource_version,
+        resource_fence: authorization.body.resource_fence,
+        ladder_action_class: authorization.body.ladder_action_class.clone(),
+        authorization_id: authorization.body.authorization_id,
+        action_digest: authorization.body.action_digest,
+        roster_digest: authorization.body.roster_digest,
+        key_epoch: authorization.body.key_epoch,
+        session_id: quorum_authorization_session_id(&authorization.body)?,
+        signing_message_digest: signing_message_digest(&authorization.body)?,
+        clock_high_water: 1,
+        anchor_key_id: anchor.public_key()?.id(),
+        state: QuorumSlotState::Bound,
+    })?;
+    let completed = checkpoint(QuorumSlotCheckpointBodyV1 {
+        state: QuorumSlotState::Completed {
+            signer_set_digest: authorization.signatures.signer_set_digest()?,
+            availability_receipt: "archive".to_owned(),
+        },
+        slot_version: 2,
+        predecessor_checkpoint_id: Some(bound.checkpoint_id()?),
+        ..bound.body.clone()
+    })?;
+    let inclusion = MerkleTree::from_leaves(&[completed.body.completed_leaf_hash()?.to_hex()])?
+        .inclusion_proof(0)?;
+    Ok((authorization, bound, completed, inclusion))
+}
+
 struct DisputeWindow {
     unresolved_dispute_count: u64,
 }
@@ -381,7 +490,7 @@ impl ClearingDisputeWindowResolver for DisputeWindow {
         round_core_digest: &str,
         output_manifest_digest: &str,
         dispute_window_ends_at_unix_ms: u64,
-    ) -> Result<ClearingDisputeWindowStatusV1, chio_credit::clearing::ClearingError> {
+    ) -> Result<ClearingDisputeWindowStatusV1, crate::clearing::ClearingError> {
         Ok(ClearingDisputeWindowStatusV1 {
             round_id: round_id.to_owned(),
             round_core_digest: round_core_digest.to_owned(),
@@ -528,18 +637,18 @@ impl ClearingSettlementOutcomeVerifier for ReplaySettledOutcome {
         _slot: &EconomicEffectSlotV1,
         settlement_outcome_digest: &str,
         external_references: &[String],
-    ) -> Result<Option<EconomicEffectTerminalV1>, chio_credit::clearing::ClearingError> {
+    ) -> Result<Option<EconomicEffectTerminalV1>, crate::clearing::ClearingError> {
         if settlement_outcome_digest != digest("clearing-settlement-outcome")
             || external_references != ["rail:transaction:clearing-1"]
         {
-            return Err(chio_credit::clearing::ClearingError::AuthorityVerification);
+            return Err(crate::clearing::ClearingError::AuthorityVerification);
         }
         let result = EconomicContentV1::Inline {
             value: serde_json::json!({"settlementReference": "clearing-1"}),
         };
         let result_digest = result
             .digest()
-            .map_err(|_| chio_credit::clearing::ClearingError::AuthorityVerification)?;
+            .map_err(|_| crate::clearing::ClearingError::AuthorityVerification)?;
         Ok(Some(EconomicEffectTerminalV1::Completed {
             result_id: "clearing-1".to_owned(),
             result_digest,
@@ -728,7 +837,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         proposed_head,
         &proposed_obligations,
         verified.begin_finalization_transition(),
-        502,
+        550,
     )?;
     let finalizing_head = finalizing
         .transitions()
@@ -744,25 +853,22 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         &subject(&participant_authority),
     )?;
     validate_schema("clearing-round-finalization.v1.json", &signed_finalization)?;
-    let action = finalization_body.frost_action_preimage()?;
+    let action = finalization_body.quorum_action_preimage()?;
     assert_eq!(action.resource_id(), "round-1");
     assert_eq!(action.resource_version(), finalizing_head.resource_version);
     assert_eq!(action.resource_fence(), finalizing_head.lifecycle_fence);
 
     let replay_pins = ClearingLifecycleAuthorityPinsV1 {
-        clearing_authority_id: finalization_trust.clearing_authority_id.clone(),
-        clearing_authority_key: finalization_trust.clearing_authority_key.clone(),
-        clearing_authority_key_epoch: finalization_trust.clearing_authority_key_epoch,
-        participant_authority_id: finalization_trust.participant_authority_id.clone(),
-        participant_authority_key: finalization_trust.participant_authority_key.clone(),
-        participant_key_epoch: finalization_trust.participant_key_epoch,
-        obligation_authority_id: finalization_trust.obligation_authority_id.clone(),
-        obligation_authority_key: finalization_trust.obligation_authority_key.clone(),
-        obligation_key_epoch: finalization_trust.obligation_key_epoch,
+        acceptance_time_unix_ms: Some(finalization_trust.trusted_time_unix_ms),
         zero_dispatch_authority_id: "admission-authority".to_owned(),
         zero_dispatch_authority_key: Keypair::from_seed(&[23; 32]).public_key(),
         zero_dispatch_authority_key_epoch: 1,
         admission_store_id: "admission-store-primary".to_owned(),
+        ..lifecycle_pins(&finalization_trust)
+    };
+    let pins_at = |trusted_time_unix_ms| ClearingLifecycleAuthorityPinsV1 {
+        trusted_time_unix_ms,
+        ..replay_pins.clone()
     };
     let dispute_status = closed_dispute_window.resolve_closed_window(
         &request.round_id,
@@ -814,7 +920,6 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         Some(ClearingError::AuthorityVerification)
     ));
 
-    let frost = frost_finalization_fixture(&finalization_body)?;
     let finalizing_heads = finalizing
         .transitions()
         .iter()
@@ -822,15 +927,24 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         .collect::<Vec<_>>();
     let finalizing_obligations =
         advance_anchored_obligations(&request.obligations, &finalizing_heads)?;
-    let finalized = compose_clearing_lifecycle_transition(
+    let evidence = finalization_quorum_evidence(&finalization_body)?;
+    // Live finalization consumes a federation-verified certificate over a
+    // sealed log, which no test can produce. Compose the structural step.
+    let finalized = super::super::compose_lifecycle_transition(
         finalizing_head,
         &finalizing_obligations,
         ClearingRoundTransitionV1::Finalize {
             finalization_digest: signed_finalization.body_ref()?.to_hex(),
-            frost: frost.binding.clone(),
+            quorum: EconomicQuorumBindingV1 {
+                authorization_slot_id: quorum_authorization_slot_id(&evidence.0.body)?.to_hex(),
+                authorization_id: evidence.0.body.authorization_id.to_hex(),
+                action_digest: action.action_digest()?.to_hex(),
+                signer_set_digest: evidence.0.signatures.signer_set_digest()?.to_hex(),
+            },
         },
         560,
     )?;
+    let (quorum_authorization, bound_slot, completed_slot, completed_slot_inclusion) = evidence;
     let finalization_replay = ClearingLifecycleReplayV1 {
         format: CLEARING_LIFECYCLE_REPLAY_FORMAT.to_owned(),
         proof: finalized.proof().clone(),
@@ -839,25 +953,26 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
                 begin_finalization_proof: finalizing.proof().clone(),
                 acceptances: acceptances_replay,
                 signed_finalization: signed_finalization.clone(),
-                frost_authorization: frost.authorization,
-                historical_roster: frost.roster,
-                bound_slot: frost.bound_slot,
-                completed_slot: frost.completed_slot,
+                completed_authorization_blob: quorum_authorization.canonical_bytes()?,
+                quorum_authorization,
+                bound_slot,
+                completed_slot,
+                completed_slot_inclusion,
             }),
         },
     };
-    assert_eq!(
+    // Without the sealed quorum history the completion is not evidence.
+    assert!(matches!(
         verify_clearing_lifecycle_replay_authority(
             finalizing_head,
             &finalization_replay,
-            &replay_pins,
-            Some(&frost.trust),
+            &pins_at(560),
+            None,
             Some(&closed_dispute_window),
-        )?,
-        EconomicTransitionAuthorizationV1::NOfM {
-            frost: frost.binding.clone(),
-        }
-    );
+        )
+        .err(),
+        Some(ClearingError::AuthorityVerification)
+    ));
 
     let finalized_heads = finalized
         .transitions()
@@ -913,7 +1028,10 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         &finalized_obligations,
         signed_intent,
         effect_slot.clone(),
-        561,
+        &ClearingAuthorityTrustV1 {
+            trusted_time_unix_ms: 561,
+            ..finalization_trust.clone()
+        },
     )?;
     let dispatch_replay = ClearingLifecycleReplayV1 {
         format: CLEARING_LIFECYCLE_REPLAY_FORMAT.to_owned(),
@@ -931,7 +1049,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         verify_clearing_lifecycle_replay_authority(
             finalized_head,
             &dispatch_replay,
-            &replay_pins,
+            &pins_at(561),
             None,
             None,
         )?,
@@ -952,7 +1070,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         verify_clearing_lifecycle_replay_authority(
             finalized_head,
             &wrong_source,
-            &replay_pins,
+            &pins_at(561),
             None,
             None,
         )
@@ -970,7 +1088,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         verify_clearing_lifecycle_replay_authority(
             finalized_head,
             &wrong_intent,
-            &replay_pins,
+            &pins_at(561),
             None,
             None,
         )
@@ -989,7 +1107,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         verify_clearing_lifecycle_replay_authority(
             finalized_head,
             &wrong_idempotency,
-            &replay_pins,
+            &pins_at(561),
             None,
             None,
         )
@@ -1068,7 +1186,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         verify_clearing_lifecycle_replay_authority_with_outcome(
             dispatching_head,
             &reconciliation_replay,
-            &replay_pins,
+            &pins_at(562),
             None,
             None,
             Some(&ReplaySettledOutcome),
@@ -1088,7 +1206,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         signed_projection_batch(&reconciliation_projection, &reconciliation_view)?;
     let replay_verifier = ClearingLifecycleReplayBatchVerifier::new(
         reconciliation_replay.clone(),
-        replay_pins.clone(),
+        pins_at(562),
         None,
         None,
     )?
@@ -1207,7 +1325,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         verify_clearing_lifecycle_replay_authority(
             reconciled_round_head,
             &satisfaction_replay,
-            &replay_pins,
+            &pins_at(563),
             None,
             None,
         )?,
@@ -1219,7 +1337,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
     let satisfaction_batch = signed_projection_batch(&satisfaction_projection, &satisfaction_view)?;
     let satisfaction_verifier = ClearingLifecycleReplayBatchVerifier::new(
         satisfaction_replay,
-        replay_pins.clone(),
+        pins_at(563),
         None,
         None,
     )?;
@@ -1257,7 +1375,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         verify_clearing_lifecycle_replay_authority_with_outcome(
             dispatching_head,
             &substituted_reconciliation,
-            &replay_pins,
+            &pins_at(562),
             None,
             None,
             Some(&ReplaySettledOutcome),
@@ -1286,8 +1404,8 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         verify_clearing_lifecycle_replay_authority(
             finalizing_head,
             &substituted_lineage,
-            &replay_pins,
-            Some(&frost.trust),
+            &pins_at(560),
+            None,
             Some(&closed_dispute_window),
         )
         .err(),
@@ -1734,8 +1852,5 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
     Ok(())
 }
 
-#[path = "clearing/netting_edge_cases.rs"]
 mod netting_edge_cases;
-
-#[path = "clearing/zero_intent.rs"]
 mod zero_intent;
