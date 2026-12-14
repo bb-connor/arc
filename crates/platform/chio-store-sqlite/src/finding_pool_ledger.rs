@@ -17,7 +17,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use chio_core::crypto::{ensure_schema_role, verify_wrapped, AuthorityRole, Keypair, PublicKey};
-use chio_core::receipt::body::{chio_receipt_id, ChioReceipt};
+use chio_core::receipt::body::{
+    chio_receipt_id, ChioReceipt, CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA,
+};
 use chio_core::receipt::lineage::SignedBodyRef;
 use chio_core::receipt::signing::ChioReceiptSigningBody;
 use chio_kernel::finding_pool::{
@@ -57,7 +59,6 @@ use qualification::{
 use schema::initialize_schema;
 
 const MAX_EXPIRED_RECLAMATIONS_PER_DEBIT: usize = 64;
-const MUTATION_RECEIPT_SCHEMA: &str = "chio.finding.pool-mutation-receipt.v1";
 
 #[derive(Clone)]
 pub struct SqliteFindingPoolLedger {
@@ -269,9 +270,9 @@ impl SqliteFindingPoolLedger {
         }
         // CR-6 must be registered for FindingPool before invoking an attestor
         // or consuming a retained receipt. Ordinary receipt authority is disjoint.
-        ensure_schema_role(MUTATION_RECEIPT_SCHEMA, AuthorityRole::FindingPool)
+        ensure_schema_role(CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA, AuthorityRole::FindingPool)
             .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
-        if !chio_core::registered_wrapper_schema(MUTATION_RECEIPT_SCHEMA) {
+        if !chio_core::registered_wrapper_schema(CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA) {
             return Err(FindingPoolLedgerError::Receipt(
                 "finding pool mutation receipt schema is unavailable".to_owned(),
             ));
@@ -1579,7 +1580,7 @@ fn verify_mutation_receipt(
     }
     verify_wrapped(
         pinned,
-        MUTATION_RECEIPT_SCHEMA,
+        CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA,
         &ChioReceiptSigningBody::from(&body),
         &receipt.signature,
     )

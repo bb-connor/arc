@@ -957,8 +957,10 @@ fn terminal_verdict_requires_the_pinned_evaluator_signature() {
         fixture.store.record_authenticated_verdict(
             &challenge.challenge_id,
             &forged,
-            &pinned_evaluator.public_key().id(),
-            &evaluator_keys,
+            FindingEvaluatorTrust {
+                authority: &pinned_evaluator.public_key().id(),
+                keys: &evaluator_keys,
+            },
             NOW + 1,
         ),
         Err(FindingChallengeStoreError::Conflict(_))
@@ -983,8 +985,10 @@ fn terminal_verdict_requires_the_pinned_evaluator_signature() {
             .record_authenticated_verdict(
                 &challenge.challenge_id,
                 &authenticated,
-                &pinned_evaluator.public_key().id(),
-                &evaluator_keys,
+                FindingEvaluatorTrust {
+                    authority: &pinned_evaluator.public_key().id(),
+                    keys: &evaluator_keys,
+                },
                 NOW + 1,
             )
             .expect("record authenticated verdict"),

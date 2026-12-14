@@ -267,7 +267,7 @@ fn verified_batch(
         request_replays: Vec::new(),
         operation_id: Some(operation_id.to_owned()),
         issued_at,
-        signer_key_id: current.view().signer_key_id.clone(),
+        signer_key_id: current.view().signer_key_id,
         signer_key_epoch: current.view().signer_key_epoch,
         anchor_signature: String::new(),
     };

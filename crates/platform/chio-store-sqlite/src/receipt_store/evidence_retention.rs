@@ -654,8 +654,7 @@ pub(super) fn rotate_on_writer_connection(
     verified_checkpoint_ceiling: Option<u64>,
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
-    trusted: &TrustedKernelKeys,
-    checkpoints: &CheckpointKeys<'_>,
+    keys: ReceiptVerifyKeys<'_>,
 ) -> Result<u64, ReceiptStoreError> {
     if config.tenant_id.is_some() {
         return Err(ReceiptStoreError::RetentionTenantScopeUnsupported);
@@ -671,8 +670,7 @@ pub(super) fn rotate_on_writer_connection(
         verified_checkpoint_ceiling,
         rollback_anchor,
         clock,
-        trusted,
-        checkpoints,
+        keys,
     )
 }
 
@@ -688,9 +686,12 @@ fn archive_range(
     verified_checkpoint_ceiling: Option<u64>,
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
-    trusted: &TrustedKernelKeys,
-    checkpoints: &CheckpointKeys<'_>,
+    keys: ReceiptVerifyKeys<'_>,
 ) -> Result<u64, ReceiptStoreError> {
+    let ReceiptVerifyKeys {
+        trusted,
+        checkpoints,
+    } = keys;
     // Eligibility is not monotone: a later checkpoint may contain both ends of
     // a dependency that an earlier checkpoint splits. Bound the candidates
     // before selecting an eligible prefix, never clamp the result afterward.
@@ -738,8 +739,7 @@ fn archive_range(
             &archive_path,
             rollback_anchor,
             clock,
-            trusted,
-            checkpoints,
+            keys,
         )?;
         Ok(archived)
     })();
@@ -1146,9 +1146,12 @@ pub(super) fn delete_archived_prefix_in_tx(
     archive_path: &str,
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
-    trusted: &TrustedKernelKeys,
-    checkpoints: &CheckpointKeys<'_>,
+    keys: ReceiptVerifyKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
+    let ReceiptVerifyKeys {
+        trusted,
+        checkpoints,
+    } = keys;
     let now = clock.unix_millis()?.as_secs();
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let rollback_generation = rollback_anchor

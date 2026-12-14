@@ -29,6 +29,7 @@ pub use chio_governance as governance;
 pub mod identity_network;
 pub use chio_core_types::manifest;
 pub use chio_core_types::merkle;
+pub use chio_core_types::ppm;
 pub use chio_core_types::message;
 pub use chio_core_types::receipt;
 pub use chio_core_types::rng;
