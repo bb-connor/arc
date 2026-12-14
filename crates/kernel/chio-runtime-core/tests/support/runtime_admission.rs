@@ -348,6 +348,9 @@ pub(super) fn treaty_runtime_fixture_with_signers(
         remote_receipt_sha256: String::new(),
         signer_kernel_ids: vec!["kernel.buyer".to_string(), "kernel.vendor-b".to_string()],
     };
+    // The vendor tool host signs its receipt under a Receipt key independent
+    // of both participants' DSSE keys.
+    let receipt_signer = Keypair::generate();
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: bilateral_invocation.invocation_id.clone(),
@@ -375,10 +378,10 @@ pub(super) fn treaty_runtime_fixture_with_signers(
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            signer: signer_b.public_key().id(),
+            signer: receipt_signer.public_key().id(),
             subject: None,
         },
-        &signer_b,
+        &receipt_signer,
     )?;
     bilateral_invocation.remote_receipt_sha256 = chio_core_types::crypto::sha256_hex(
         &chio_core_types::crypto::canonical_json_bytes(&receipt)?,
@@ -420,10 +423,19 @@ pub(super) fn treaty_runtime_fixture_with_signers(
     let dsse_consistency_model =
         runtime_api::bilateral_dsse_consistency_model(&bilateral_invocation.consistency_model)?
             .to_string();
+    let dsse_signer = |key: &Keypair| {
+        chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::ExemptDsse,
+            std::sync::Arc::new(key.clone()),
+        )
+    };
     let bilateral_dsse = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &signer_a,
-        &signer_b,
+        &dsse_signer(&signer_a),
+        chio_federation::bilateral_dsse::ToolHostSigningKeys {
+            dsse: &dsse_signer(&signer_b),
+            receipt: &receipt_signer.public_key(),
+        },
         &bilateral_invocation.signer_kernel_ids[0],
         &bilateral_invocation.signer_kernel_ids[1],
         "close_account",
@@ -681,7 +693,7 @@ pub(super) fn runtime_swarm_bundle(
         revocation_epoch_ref: "revocation-epoch-runtime".to_string(),
         route_plan_refs: vec!["route-child-a".to_string(), "route-child-b".to_string()],
     };
-    task_graph.signature = sign_swarm_task_graph(&task_graph, &swarm_witness_keypair())?;
+    task_graph.signature = sign_swarm_task_graph(&task_graph, &swarm_witness_signer())?;
     let graph_sha256 = canonical_test_hash(&task_graph)?;
     let mut continuation_a = runtime_swarm_continuation(
         "continuation-child-a",
@@ -703,13 +715,13 @@ pub(super) fn runtime_swarm_bundle(
     )?;
     task_graph.nodes[1].continuation_token_ref = Some(continuation_a.token_id.clone());
     task_graph.nodes[2].continuation_token_ref = Some(continuation_b.token_id.clone());
-    task_graph.signature = sign_swarm_task_graph(&task_graph, &swarm_witness_keypair())?;
+    task_graph.signature = sign_swarm_task_graph(&task_graph, &swarm_witness_signer())?;
     continuation_a.graph_sha256 = canonical_test_hash(&task_graph)?;
     continuation_a.signature =
-        sign_swarm_continuation_token(&continuation_a, &swarm_witness_keypair())?;
+        sign_swarm_continuation_token(&continuation_a, &swarm_witness_signer())?;
     continuation_b.graph_sha256 = canonical_test_hash(&task_graph)?;
     continuation_b.signature =
-        sign_swarm_continuation_token(&continuation_b, &swarm_witness_keypair())?;
+        sign_swarm_continuation_token(&continuation_b, &swarm_witness_signer())?;
 
     let witness_chain_a = runtime_swarm_witness_chain(
         "witness-child-a",
@@ -728,11 +740,11 @@ pub(super) fn runtime_swarm_bundle(
     continuation_a.witness_chain_ref = Some(witness_chain_a.chain_id.clone());
     continuation_a.witness_chain_sha256 = Some(canonical_test_hash(&witness_chain_a)?);
     continuation_a.signature =
-        sign_swarm_continuation_token(&continuation_a, &swarm_witness_keypair())?;
+        sign_swarm_continuation_token(&continuation_a, &swarm_witness_signer())?;
     continuation_b.witness_chain_ref = Some(witness_chain_b.chain_id.clone());
     continuation_b.witness_chain_sha256 = Some(canonical_test_hash(&witness_chain_b)?);
     continuation_b.signature =
-        sign_swarm_continuation_token(&continuation_b, &swarm_witness_keypair())?;
+        sign_swarm_continuation_token(&continuation_b, &swarm_witness_signer())?;
 
     let mut join_receipt = SwarmJoinReceipt {
         schema: CHIO_SWARM_JOIN_RECEIPT_SCHEMA.to_string(),
@@ -769,7 +781,7 @@ pub(super) fn runtime_swarm_bundle(
         issuer: swarm_witness_issuer(),
         signature: String::new(),
     };
-    join_receipt.signature = sign_swarm_join_receipt(&join_receipt, &swarm_witness_keypair())?;
+    join_receipt.signature = sign_swarm_join_receipt(&join_receipt, &swarm_witness_signer())?;
 
     let mut revocation_epoch = SwarmRevocationEpoch {
         schema: CHIO_SWARM_REVOCATION_EPOCH_SCHEMA.to_string(),
@@ -783,7 +795,7 @@ pub(super) fn runtime_swarm_bundle(
         signature: String::new(),
     };
     revocation_epoch.signature =
-        sign_swarm_revocation_epoch(&revocation_epoch, &swarm_witness_keypair())?;
+        sign_swarm_revocation_epoch(&revocation_epoch, &swarm_witness_signer())?;
 
     let bundle = SwarmAuthorityBundle {
         task_graph,
@@ -845,7 +857,7 @@ pub(super) fn runtime_swarm_bundle(
     };
 
     if !stale_continuation {
-        verify_swarm_authority_bundle(&bundle, &trusted_swarm_witness_keys()).map_err(|error| {
+        verify_swarm_authority_bundle(&bundle, &swarm_witness_pins()?).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("runtime swarm fixture invalid: {}", error.runtime_detail()),

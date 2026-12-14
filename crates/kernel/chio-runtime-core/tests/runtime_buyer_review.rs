@@ -206,7 +206,15 @@ type BuyerFixture = (
     BilateralInvocation,
 );
 
-/// Receipt keys are separate from the DSSE Subject keys of the two kernels.
+/// A participant's bilateral envelope key under the ExemptDsse role.
+fn exempt_dsse_signer(key: &Keypair) -> chio_core_types::crypto::RoleSigner {
+    chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::ExemptDsse,
+        std::sync::Arc::new(key.clone()),
+    )
+}
+
+/// Receipt keys are separate from the DSSE keys of the two kernels.
 fn buyer_receipt_key() -> Keypair {
     Keypair::from_seed(&[101; 32])
 }
@@ -593,8 +601,11 @@ fn strict_dsse_fixture_with_keypairs(
         });
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &signer_a,
-        &signer_b,
+        &exempt_dsse_signer(&signer_a),
+        chio_federation::bilateral_dsse::ToolHostSigningKeys {
+            dsse: &exempt_dsse_signer(&signer_b),
+            receipt: &vendor_receipt_key().public_key(),
+        },
         signer_a_kernel_id,
         signer_b_kernel_id,
         &receipt.tool_name,
@@ -1286,10 +1297,15 @@ fn buyer_review_package_hydrates_required_artifacts_by_role(
         .and_then(serde_json::Value::as_u64)
         .ok_or_else(|| io::Error::other("verification context missing issue time"))?
         .saturating_add(10_000);
+    let vendor_receipt_pin =
+        chio_attest_loopback::runtime_vendor_receipt_keypair(proof_step_index)?.public_key();
     let bilateral_dsse = sign_chio_bilateral_dsse_envelope(
         &receipt_typed,
-        &buyer_key,
-        &vendor_key,
+        &exempt_dsse_signer(&buyer_key),
+        chio_federation::bilateral_dsse::ToolHostSigningKeys {
+            dsse: &exempt_dsse_signer(&vendor_key),
+            receipt: &vendor_receipt_pin,
+        },
         buyer_kernel_id,
         vendor_kernel_id,
         &receipt_typed.tool_name,
