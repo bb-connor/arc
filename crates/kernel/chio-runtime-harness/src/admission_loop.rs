@@ -2,8 +2,8 @@ use std::path::Path;
 
 use crate::evidence_io::write_runtime_json_artifact;
 use crate::kernel::execute_runtime_loopback_step;
+use crate::keys::LoopbackStepKeys;
 use crate::scenario::RuntimeLoopbackStep;
-use crate::treaty::RuntimeLoopbackTreatyContext;
 use crate::RuntimeLoopbackError;
 
 #[derive(Clone)]
@@ -13,11 +13,11 @@ pub(crate) struct RuntimeLoopbackAdmissionOutput {
     pub(crate) evidence_paths: Vec<String>,
     pub(crate) evidence_manifest_entries: Vec<chio_runtime_core::RuntimeEvidenceManifestEntry>,
     pub(crate) live_tool_receipts: Vec<chio_core::receipt::body::ChioReceipt>,
-    pub(crate) live_treaty_contexts: Vec<Option<RuntimeLoopbackTreatyContext>>,
 }
 
 pub(crate) fn execute_runtime_admission_loop(
     steps: &[RuntimeLoopbackStep],
+    keys: &[LoopbackStepKeys],
     authority: &chio_store_sqlite::SqliteAuthorityStore,
     receipt_store: &std::sync::Arc<chio_store_sqlite::SqliteReceiptStore>,
     now_unix_ms: u64,
@@ -28,7 +28,6 @@ pub(crate) fn execute_runtime_admission_loop(
     let mut evidence_paths = Vec::new();
     let mut evidence_manifest_entries = Vec::new();
     let mut live_tool_receipts = Vec::new();
-    let mut live_treaty_contexts = Vec::new();
 
     for (index, step) in steps.iter().enumerate() {
         let arguments = step.arguments.clone().ok_or_else(|| {
@@ -37,9 +36,13 @@ pub(crate) fn execute_runtime_admission_loop(
                 step.admission_bundle.step_index
             ))
         })?;
+        let step_keys = keys.get(index).ok_or_else(|| {
+            RuntimeLoopbackError::message(format!("Chio runtime step {index} has no role keys"))
+        })?;
         let execution = execute_runtime_loopback_step(
             index,
             step,
+            step_keys,
             arguments,
             authority,
             receipt_store,
@@ -67,7 +70,6 @@ pub(crate) fn execute_runtime_admission_loop(
             break;
         }
         live_tool_receipts.push(execution.receipt);
-        live_treaty_contexts.push(execution.treaty);
     }
 
     Ok(RuntimeLoopbackAdmissionOutput {
@@ -76,6 +78,5 @@ pub(crate) fn execute_runtime_admission_loop(
         evidence_paths,
         evidence_manifest_entries,
         live_tool_receipts,
-        live_treaty_contexts,
     })
 }
