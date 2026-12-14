@@ -82,11 +82,14 @@ fn advance(
     Ok(())
 }
 
-fn kernel(fixture: &Fixture, key: &Keypair) -> TestResult<ChioKernel> {
+fn kernel(
+    fixture: &Fixture,
+    authorities: &Arc<chio_kernel::KernelAuthorities>,
+) -> TestResult<ChioKernel> {
     let hook = fixture
         .hook()?
         .with_swarm_witness_keys(trusted_swarm_witness_keys());
-    let mut kernel = fixture.kernel_with_key(hook, true, false, key.clone())?;
+    let mut kernel = fixture.kernel_with_authorities(hook, true, false, Arc::clone(authorities))?;
     kernel.require_swarm_admission();
     kernel.configure_durable_admission(
         chio_kernel::admission_operation::DurableAdmissionMode::All,
@@ -110,8 +113,8 @@ fn native_swarm_evolution_runs_added_work_and_preserves_original_replay() -> Tes
         issue_root(authority, &prior)?;
         request(store, &prior, "task-child-a", "original")
     })?;
-    let key = Keypair::generate();
-    let live = kernel(&fixture, &key)?;
+    let authorities = test_kernel_authorities(Keypair::generate())?;
+    let live = kernel(&fixture, &authorities)?;
     let first = live.evaluate_tool_call_blocking_with_metadata(
         &fixture.request,
         Some(route(&prior, "task-child-a")?),
@@ -132,7 +135,7 @@ fn native_swarm_evolution_runs_added_work_and_preserves_original_replay() -> Tes
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 2);
     drop(live);
     let fixture = fixture.reopen()?;
-    let reopened = kernel(&fixture, &key)?;
+    let reopened = kernel(&fixture, &authorities)?;
     let replay = reopened.evaluate_tool_call_blocking_with_metadata(
         &fixture.request,
         Some(route(&prior, "task-child-a")?),
@@ -141,7 +144,7 @@ fn native_swarm_evolution_runs_added_work_and_preserves_original_replay() -> Tes
         canonical_json_bytes(&first.receipt)?,
         canonical_json_bytes(&replay.receipt)?
     );
-    assert!(replay.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::verify_kernel_receipt(&reopened, &replay.receipt)?);
     assert_eq!(history(&fixture, &reference)?, original_history);
     let rebound = request(&fixture.source, &next, "task-child-a", "rebound")?;
     let denied = reopened
@@ -162,7 +165,7 @@ fn native_swarm_evolution_keeps_unstarted_original_work_executable() -> TestResu
     })?;
     advance(&fixture, &prior, next)?;
     let fixture = fixture.reopen()?;
-    let live = kernel(&fixture, &Keypair::generate())?;
+    let live = kernel(&fixture, &test_kernel_authorities(Keypair::generate())?)?;
     let response = live.evaluate_tool_call_blocking_with_metadata(
         &fixture.request,
         Some(route(&prior, "task-child-a")?),

@@ -28,14 +28,15 @@ fn caller_context_retains_exact_runtime_episode_and_released_predecessor_after_r
 ) -> TestResult {
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new(true)?;
-    let signer = Keypair::generate();
+    let authorities = test_kernel_authorities(Keypair::generate())?;
     let executor_key = Keypair::generate();
     let executor = CallerExecutorIdentityV1 {
         executor_id: AdmissionIdentifier::try_new("executor_id", "runtime-custody-executor")?,
         public_key: executor_key.public_key(),
         key_epoch: 1,
     };
-    let mut kernel = fixture.kernel_with_key(fixture.hook()?, true, false, signer.clone())?;
+    let mut kernel =
+        fixture.kernel_with_authorities(fixture.hook()?, true, false, Arc::clone(&authorities))?;
     nonce_config(&mut kernel);
     kernel.set_caller_executor(executor.clone())?;
     let reserved = kernel.reserve_caller_execution_blocking(&fixture.request)?;
@@ -78,7 +79,7 @@ fn caller_context_retains_exact_runtime_episode_and_released_predecessor_after_r
         CallerDeliveryReportBodyV1 {
             schema: CALLER_DELIVERY_REPORT_SCHEMA.into(),
             authorization_digest: authorization.verify_historical(
-                &signer.public_key(),
+                &kernel.authority_snapshot(),
                 &executor,
                 &authorization.authorization.invocation,
             )?,
@@ -89,7 +90,10 @@ fn caller_context_retains_exact_runtime_episode_and_released_predecessor_after_r
             output: serde_json::json!({"closed": true}),
             realized_cost: None,
         },
-        &executor_key,
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Subject,
+            Arc::new(executor_key.clone()),
+        ),
     )?;
     let completed =
         kernel.reconcile_authenticated_caller_execution_blocking(&authorization, &report)?;
@@ -181,7 +185,7 @@ fn caller_context_retains_exact_runtime_episode_and_released_predecessor_after_r
         request,
         invocations,
     };
-    let mut kernel = fixture.kernel_with_key(fixture.hook()?, true, false, signer)?;
+    let mut kernel = fixture.kernel_with_authorities(fixture.hook()?, true, false, authorities)?;
     nonce_config(&mut kernel);
     kernel.set_caller_executor(executor.clone())?;
     let replay =

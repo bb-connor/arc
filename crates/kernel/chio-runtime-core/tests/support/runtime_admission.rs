@@ -80,10 +80,15 @@ pub(super) fn profile() -> RuntimeAdmissionProfile {
     }
 }
 
+/// The external capability issuer the test kernels pin.
+pub(super) fn capability_issuer() -> Keypair {
+    Keypair::from_seed(&[73; 32])
+}
+
 pub(super) fn capability(
     capability_id: &str,
 ) -> Result<CapabilityToken, Box<dyn std::error::Error>> {
-    let issuer = Keypair::generate();
+    let issuer = capability_issuer();
     let subject = Keypair::generate();
     Ok(CapabilityToken::sign(
         CapabilityTokenBody {

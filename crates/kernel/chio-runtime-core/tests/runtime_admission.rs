@@ -5,6 +5,19 @@ use chio_runtime_core::CHIO_RUNTIME_FAILURE_CODES;
 mod fixtures;
 use fixtures::*;
 
+/// Verify a kernel receipt under the kernel's own Receipt key.
+fn verify_kernel_receipt(
+    kernel: &chio_kernel::ChioKernel,
+    receipt: &ChioReceipt,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
+    let key = kernel
+        .authority_snapshot()
+        .resolve(AuthorityRole::Receipt, &receipt.signer)
+        .ok_or_else(|| std::io::Error::other("receipt signer is not the kernel Receipt key"))?;
+    Ok(receipt.verify_signature(&key)?)
+}
+
 #[path = "runtime_admission/operation_owned.rs"]
 #[cfg(unix)]
 mod operation_owned;
