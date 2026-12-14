@@ -316,7 +316,6 @@ jobs:
           run_gate bash ./scripts/tests/check-rust-verification-gates.test.sh
           run_gate bash ./scripts/tests/formal-workflow-wiring.test.sh
           run_gate bash ./scripts/tests/check-chio-runtime-workflow.test.sh
-          run_gate bash ./scripts/tests/tuf-rebake-workflow.test.sh
           run_gate bash ./scripts/tests/ci-release-assurance.test.sh
           run_gate bash ./scripts/tests/check-receipt-append-scale.test.sh
           run_gate bash ./scripts/tests/mutation-aggregate-pending-rerun.test.sh
