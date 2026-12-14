@@ -5,19 +5,21 @@ use std::sync::{Arc, Mutex};
 
 use chio_core_types::canonical_json_bytes;
 use chio_core_types::crypto::{sha256_hex, Keypair};
-use chio_core_types::crypto::RoleSigner;
-use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 use chio_core_types::registered_wrapper_schema_role;
 use chio_finding::{
     build_status_inclusion_proof_input, build_status_non_inclusion_proof_input, compute_finding_id,
     compute_profile_id, compute_report_id, compute_status_epoch_id, sign_finding,
-    signed_envelope_sha256, FindingAuthorityKeyPolicy, FindingAuthorityStatus,
+    FindingAuthorityKeyPolicy, FindingAuthorityStatus,
     FindingChallengeVerifierProfile, FindingFacetKind, FindingFacetOutcome, FindingPurchaseRecord,
     FindingReplayRecipeInput, FindingStatusEpoch, FindingStatusFreshnessPolicy,
     FindingStatusOperatorAuthorization, FindingStatusOperatorRole, FindingStatusProofInput,
     FindingVerifierReport, SignedFindingChallengeVerifierProfile,
     FINDING_AUTHORITY_STATUS_SCHEMA_V1, FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1,
     FINDING_STATUS_EPOCH_SCHEMA_V1, FINDING_STATUS_PROOF_INPUT_SCHEMA_V1,
+    FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, FINDING_PURCHASE_RECORD_SCHEMA_V1,
+    FINDING_VERIFIER_REPORT_SCHEMA_V1,
 };
 use chio_revocation_oracle::{
     finding_status_empty_leaf_hash, FindingStatusSparseMap, FINDING_STATUS_BRANCH_DOMAIN,
@@ -35,6 +37,26 @@ use chio_transaction_passport::{
 use serde_json::{json, Value};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+/// Deployment role enrollments for every finding signer the fixtures use.
+/// Each key is enrolled once, under the role its schema requires.
+fn deployment_role_keys() -> TestResult<DisjointRoleKeys> {
+    let mut pins: Vec<(AuthorityRole, chio_core_types::PublicKey)> = Vec::new();
+    for (schema, keypair) in [
+        (FINDING_VERIFIER_REPORT_SCHEMA_V1, verifier_keypair()),
+        (FINDING_AUTHORITY_STATUS_SCHEMA_V1, Keypair::from_seed(&[10_u8; 32])),
+        (FINDING_STATUS_EPOCH_SCHEMA_V1, status_keypair()),
+        (FINDING_PURCHASE_RECORD_SCHEMA_V1, purchase_authority_keypair()),
+        (FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, Keypair::from_seed(&[8_u8; 32])),
+    ] {
+        let role = registered_wrapper_schema_role(schema).ok_or("unregistered fixture schema")?;
+        let pin = (role, keypair.public_key());
+        if !pins.contains(&pin) {
+            pins.push(pin);
+        }
+    }
+    Ok(DisjointRoleKeys::from_pins(pins)?)
+}
 
 /// Sign an export under the role the registry assigns to its schema.
 fn sign_export<T: SignedExportPayload + Clone>(
@@ -173,7 +195,7 @@ fn verifier_keypair() -> Keypair {
 fn profile_key_policy(seed: u8, authority_id: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: authority_id.to_owned(),
-        key: Keypair::from_seed(&[seed; 32]).public_key(),
+        key: Keypair::from_seed(&[seed; 32]).public_key().id(),
         key_epoch: 1,
         valid_from: GENERATED_AT - 60,
         valid_until: GENERATED_AT + 600,
@@ -204,7 +226,7 @@ fn status_authorization(keypair: &Keypair) -> FindingStatusOperatorAuthorization
         feed_id: STATUS_FEED_ID.to_string(),
         operator: FindingAuthorityKeyPolicy {
             authority_id: "qualified-status-operator".to_string(),
-            key: keypair.public_key(),
+            key: keypair.public_key().id(),
             key_epoch: 1,
             valid_from: GENERATED_AT - 60,
             valid_until: GENERATED_AT + 600,
@@ -240,7 +262,7 @@ fn status_proof_bytes_for_finding(inclusion: bool, finding_id: &str) -> TestResu
         key_domain_nonce: FINDING_STATUS_KEY_DOMAIN_NONCE,
         map_epoch: root.map_epoch,
         operator_id: "qualified-status-operator".to_string(),
-        operator_key: keypair.public_key(),
+        operator_key: keypair.public_key().id(),
         operator_key_epoch: 1,
         root_hash: hex::encode(root.root_hash),
         tree_depth: FINDING_STATUS_SPARSE_DEPTH as u16,
@@ -273,19 +295,19 @@ fn status_proof_bytes_for_finding(inclusion: bool, finding_id: &str) -> TestResu
 
 fn recipe_bytes(payload_suffix: &str) -> TestResult<Vec<u8>> {
     let profile = golden_verifier_profile()?;
-    recipe_bytes_for_profile(payload_suffix, &signed_envelope_sha256(&profile)?)
+    recipe_bytes_for_profile(payload_suffix, &profile.body_ref()?)
 }
 
 /// The golden replay recipe with its payload digest and pinned profile
 /// digest replaced.
 fn recipe_bytes_for_profile(
     payload_suffix: &str,
-    verifier_profile_digest: &str,
+    verifier_profile_ref: &SignedBodyRef,
 ) -> TestResult<Vec<u8>> {
     let mut recipe: FindingReplayRecipeInput =
         serde_json::from_slice(&golden_bytes("attachments/replay-recipe-input.json")?)?;
     recipe.payload_sha256 = payload_suffix.repeat(32);
-    recipe.verifier_profile_envelope_sha256 = verifier_profile_digest.to_owned();
+    recipe.verifier_profile_ref = *verifier_profile_ref;
     recipe.validate()?;
     Ok(canonical_json_bytes(&recipe)?)
 }
@@ -296,7 +318,7 @@ fn report_bytes(recipe: &[u8], status: &[u8]) -> TestResult<Vec<u8>> {
         recipe,
         status,
         &profile.body.profile_id,
-        &signed_envelope_sha256(&profile)?,
+        &profile.body_ref()?,
     )
 }
 
@@ -306,13 +328,13 @@ fn report_bytes_for_profile(
     recipe: &[u8],
     status: &[u8],
     verifier_profile_id: &str,
-    verifier_profile_digest: &str,
+    verifier_profile_ref: &SignedBodyRef,
 ) -> TestResult<Vec<u8>> {
     let golden: SignedExportEnvelope<FindingVerifierReport> =
         serde_json::from_slice(&golden_bytes("report.json")?)?;
     let mut report = golden.body;
     report.verifier_profile_id = verifier_profile_id.to_owned();
-    report.verifier_profile_envelope_sha256 = verifier_profile_digest.to_owned();
+    report.verifier_profile_ref = *verifier_profile_ref;
     report.replay_recipe_input_sha256 = Some(sha256_hex(recipe));
     report.status_proof_input_sha256 = Some(sha256_hex(status));
     report.report_id = compute_report_id(&report)?;
@@ -359,8 +381,7 @@ fn build_bundle() -> TestResult<QualifiedBundle> {
     let root = root_keypair();
     let status_keypair = status_keypair();
     let trusted_verifier_profile = golden_verifier_profile()?;
-    let trusted_verifier_profile_envelope_sha256 =
-        signed_envelope_sha256(&trusted_verifier_profile)?;
+    let trusted_verifier_profile_ref = trusted_verifier_profile.body_ref()?;
     let verifier_status_authority = Keypair::from_seed(&[10_u8; 32]);
     let profile_governance_authority = profile_key_policy(8, "profile-governance");
     let profile_governance_authority_status = sign_export(
@@ -395,8 +416,7 @@ fn build_bundle() -> TestResult<QualifiedBundle> {
         status_operator_authorization.clone(),
         &Keypair::from_seed(&[8_u8; 32]),
     )?;
-    let status_operator_authorization_sha256 =
-        signed_envelope_sha256(&signed_status_operator_authorization)?;
+    let status_operator_authorization_ref = signed_status_operator_authorization.body_ref()?;
     let status_operator_authority_status = sign_export(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
@@ -415,6 +435,7 @@ fn build_bundle() -> TestResult<QualifiedBundle> {
     let trust = CognitionMarketProofTrust {
         trusted_passport_signer_keys: vec![root.public_key()],
         trusted_checkpoint_signer_keys: Vec::new(),
+        keys: Arc::new(deployment_role_keys()?),
         profile_governance_authority,
         profile_governance_authority_status: CognitionMarketVerifierAuthorityStatusTrust {
             signed_status: profile_governance_authority_status,
@@ -422,15 +443,15 @@ fn build_bundle() -> TestResult<QualifiedBundle> {
             checked_at: CHECKED_AT,
             max_age_secs: 60,
         },
-        finding_verifier_authority: verifier_keypair().public_key(),
-        purchase_authority: purchase_authority_keypair().public_key(),
+        finding_verifier_authority: verifier_keypair().public_key().id(),
+        purchase_authority: purchase_authority_keypair().public_key().id(),
         purchase_authority_status: Some(CognitionMarketVerifierAuthorityStatusTrust {
             signed_status: purchase_authority_status,
             status_authority: profile_key_policy(10, "verifier-status-authority"),
             checked_at: CHECKED_AT,
             max_age_secs: 60,
         }),
-        trusted_verifier_profile_envelope_sha256,
+        trusted_verifier_profile_ref,
         trusted_verifier_profile,
         trusted_trust_root_snapshot_sha256: "45".repeat(32),
         trusted_resolver_policy_sha256: "56".repeat(32),
@@ -443,7 +464,7 @@ fn build_bundle() -> TestResult<QualifiedBundle> {
         },
         status: Some(CognitionMarketStatusTrust {
             signed_status_operator_authorization,
-            status_operator_authorization_sha256,
+            status_operator_authorization_ref,
             operator_authority_status: CognitionMarketVerifierAuthorityStatusTrust {
                 signed_status: status_operator_authority_status,
                 status_authority: profile_key_policy(10, "verifier-status-authority"),
@@ -502,7 +523,7 @@ fn replace_trusted_profile(
     mutate(&mut profile);
     profile.profile_id = compute_profile_id(&profile)?;
     let signed = sign_export(profile, &Keypair::from_seed(&[8_u8; 32]))?;
-    bundle.trust.trusted_verifier_profile_envelope_sha256 = signed_envelope_sha256(&signed)?;
+    bundle.trust.trusted_verifier_profile_ref = signed.body_ref()?;
     bundle.trust.trusted_verifier_profile = signed;
     Ok(())
 }
@@ -521,10 +542,7 @@ fn require_profile_facet(
         .get("attachments/replay-recipe-input.json")
         .ok_or("recipe missing")?;
     let mut recipe: FindingReplayRecipeInput = serde_json::from_slice(recipe_bytes)?;
-    recipe.verifier_profile_envelope_sha256 = bundle
-        .trust
-        .trusted_verifier_profile_envelope_sha256
-        .clone();
+    recipe.verifier_profile_ref = bundle.trust.trusted_verifier_profile_ref;
     recipe.validate()?;
     let recipe_bytes = canonical_json_bytes(&recipe)?;
     let status_bytes = bundle
@@ -536,7 +554,7 @@ fn require_profile_facet(
         &recipe_bytes,
         &status_bytes,
         &bundle.trust.trusted_verifier_profile.body.profile_id,
-        &bundle.trust.trusted_verifier_profile_envelope_sha256,
+        &bundle.trust.trusted_verifier_profile_ref,
     )?;
     replace_graph_artifact(bundle, "attachments/replay-recipe-input.json", recipe_bytes)?;
     replace_graph_artifact(bundle, "report.json", report_bytes)?;
@@ -1596,7 +1614,7 @@ fn cognition_market_qualified_profile_rejects_self_signed_verifier_status() -> T
         .clone();
     bundle.trust.verifier_authority_status.signed_status =
         sign_export(status, &verifier)?;
-    bundle.trust.verifier_authority_status.status_authority.key = verifier.public_key();
+    bundle.trust.verifier_authority_status.status_authority.key = verifier.public_key().id();
 
     let error = verify(&bundle)
         .err()
@@ -1613,7 +1631,7 @@ fn cognition_market_qualified_profile_rejects_self_signed_verifier_status() -> T
 fn cognition_market_qualified_profile_rejects_verifier_as_passport_signer() -> TestResult {
     let mut bundle = build_bundle()?;
     bundle.trust.trusted_passport_signer_keys =
-        vec![bundle.trust.finding_verifier_authority.clone()];
+        vec![verifier_keypair().public_key()];
 
     let error = verify(&bundle)
         .err()
