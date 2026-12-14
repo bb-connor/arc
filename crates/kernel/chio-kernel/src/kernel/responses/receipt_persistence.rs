@@ -6,7 +6,6 @@ use crate::kernel::effect_obligation::publication::{ReceiptAppendFailure, Receip
 use crate::kernel::signing_task::sign_one;
 use chio_core::receipt::metadata::{ReceiptSessionAnchorV1, SESSION_ANCHOR_METADATA_KEY};
 use chio_core_types::crypto::{AuthorityRole, KeyId};
-use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_kernel_core::VerifiedCapability;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -125,7 +124,9 @@ impl ChioKernel {
         // ChioReceipt signs under chio.receipt.v1, which this role refuses,
         // so issuance fails closed until core signs this body under
         // chio.finding.pool-mutation-receipt.v1.
-        let handle = ReceiptSigningHandle::from_content_preimage(canonical_content);
+        let handle = chio_core_types::receipt::signing::ReceiptSigningHandle::from_content_preimage(
+            canonical_content,
+        );
         ChioReceipt::sign_with_handle(body, signer, handle)
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))
     }
