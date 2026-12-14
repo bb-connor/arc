@@ -83,8 +83,6 @@ pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BOND_VAULT_RUNTIME_CODEHASH: 
     "0x17f7936469584b38404765ac44bd7e2384337983e4bc6448a3500d0637711f09";
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_INDEPENDENT_CHAIN_HEAD_JSON: &str =
     "{\"chain_id\":\"eip155:8453\",\"observed_block_number\":12345678,\"observed_block_hash\":\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"latest_block_number\":12345701}";
-pub(crate) const DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS: &str =
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa";
 
 pub(crate) fn configure_agent_web_fixture_secret() {
     static NEXT_REPLAY_STORE: AtomicU64 = AtomicU64::new(0);
@@ -172,14 +170,6 @@ pub(crate) fn configure_proof_room_fixture_trust() {
     std::env::set_var(
         "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS",
         COMMERCE_FIXTURE_TRUSTED_PAYMENT_SIGNER_KEYS,
-    );
-    std::env::set_var(
-        "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS",
-        DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
-    );
-    std::env::set_var(
-        "CHIO_DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS",
-        DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
     );
     std::env::set_var(
         "CHIO_SWARM_TRUSTED_WITNESS_KEYS",

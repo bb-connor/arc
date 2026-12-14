@@ -108,7 +108,7 @@ pub(super) fn collect_proof_bundle(
                 && out.join("capsule.json").is_file()
                 && out.join("crypto-context-report.json").is_file()
             {
-                fixture::add_disclosure_bbs_material_to_bundle(out)?;
+                fixture::refresh_disclosure_lineage_bundle(out)?;
             }
             let report = seal_collected_proof_bundle(kind, out)?;
             let passport_path = out.join("transaction-passport.json");
@@ -663,7 +663,7 @@ fn write_catalog_negative_cases(
         if descriptor.id.starts_with("disclosure-lineage-")
             && !fixture::is_generated_disclosure_negative_fixture_id(&descriptor.id)
         {
-            fixture::add_disclosure_bbs_material_to_bundle(&destination)?;
+            fixture::refresh_disclosure_lineage_bundle(&destination)?;
         }
         let passport_path = destination.join("transaction-passport.json");
         let expected_failure = fixture::proof_fixture_negative_expected_failure(&descriptor)?;

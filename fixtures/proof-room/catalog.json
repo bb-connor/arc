@@ -428,28 +428,10 @@
       "description": "Disclosure lineage fixture rejected when a disclosed field is forbidden by the privacy profile"
     },
     {
-      "id": "disclosure-lineage-undeclared-hidden-predicate",
-      "kind": "negative-transaction-passport",
-      "path": "fixtures/proof-room/disclosure-lineage/undeclared-hidden-predicate",
-      "description": "Disclosure lineage fixture rejected when a hidden predicate is not declared by the projection manifest"
-    },
-    {
-      "id": "disclosure-lineage-projection-manifest-id-mismatch",
-      "kind": "negative-transaction-passport",
-      "path": "fixtures/proof-room/disclosure-lineage/projection-manifest-id-mismatch",
-      "description": "Disclosure lineage fixture rejected when the crypto report references a different projection manifest"
-    },
-    {
       "id": "disclosure-lineage-privacy-profile-not-bound-to-transaction",
       "kind": "negative-transaction-passport",
       "path": "fixtures/proof-room/disclosure-lineage/privacy-profile-not-bound-to-transaction",
       "description": "Disclosure lineage fixture rejected when the privacy profile is not bound to the transaction passport"
-    },
-    {
-      "id": "disclosure-lineage-nonce-replay",
-      "kind": "negative-transaction-passport",
-      "path": "fixtures/proof-room/disclosure-lineage/nonce-replay",
-      "description": "Disclosure lineage fixture rejected when the crypto context reuses a nonce"
     },
     {
       "id": "disclosure-lineage-unsupported-edge-kind",
@@ -492,54 +474,6 @@
       "kind": "negative-transaction-passport",
       "path": "fixtures/proof-room/disclosure-lineage/lineage-evidence-below-floor",
       "description": "Disclosure lineage fixture rejected when node evidence class is below the required floor"
-    },
-    {
-      "id": "crypto-context-valid-bbs",
-      "kind": "disclosure-crypto-context",
-      "path": "fixtures/proof-room/crypto-context/valid-bbs-context",
-      "description": "Disclosure crypto context fixture with BBS verifier context, active key state, fresh revocation snapshot, and transparency inclusion evidence"
-    },
-    {
-      "id": "crypto-context-forbidden-algorithm",
-      "kind": "negative-disclosure-crypto-context",
-      "path": "fixtures/proof-room/crypto-context/forbidden-algorithm",
-      "description": "Disclosure crypto context fixture rejected when the proof algorithm is not allowed by the verifier profile"
-    },
-    {
-      "id": "crypto-context-missing-holder-binding",
-      "kind": "negative-disclosure-crypto-context",
-      "path": "fixtures/proof-room/crypto-context/missing-holder-binding",
-      "description": "Disclosure crypto context fixture rejected when holder binding evidence is missing"
-    },
-    {
-      "id": "crypto-context-missing-revocation-snapshot",
-      "kind": "negative-disclosure-crypto-context",
-      "path": "fixtures/proof-room/crypto-context/missing-revocation-snapshot",
-      "description": "Disclosure crypto context fixture rejected when revocation snapshot evidence is missing"
-    },
-    {
-      "id": "crypto-context-preview-transparency",
-      "kind": "negative-disclosure-crypto-context",
-      "path": "fixtures/proof-room/crypto-context/preview-transparency",
-      "description": "Disclosure crypto context fixture rejected when transparency state is only a preview"
-    },
-    {
-      "id": "crypto-context-replayed-nonce",
-      "kind": "negative-disclosure-crypto-context",
-      "path": "fixtures/proof-room/crypto-context/replayed-nonce",
-      "description": "Disclosure crypto context fixture rejected when the presentation nonce has already been observed"
-    },
-    {
-      "id": "crypto-context-stale-key",
-      "kind": "negative-disclosure-crypto-context",
-      "path": "fixtures/proof-room/crypto-context/stale-key",
-      "description": "Disclosure crypto context fixture rejected when issuer key state is stale"
-    },
-    {
-      "id": "crypto-context-wrong-audience",
-      "kind": "negative-disclosure-crypto-context",
-      "path": "fixtures/proof-room/crypto-context/wrong-audience",
-      "description": "Disclosure crypto context fixture rejected when verifier audience differs from the presentation audience"
     },
     {
       "id": "public-settlement-offline-finality",

@@ -50,6 +50,7 @@ pub(crate) fn dispatch_trust(
             policy,
             enterprise_providers_file,
             federation_policies_file,
+            federation_identity_keys,
             scim_lifecycle_file,
             verifier_policies_file,
             verifier_challenge_db,
@@ -79,6 +80,7 @@ pub(crate) fn dispatch_trust(
             policy.as_deref(),
             enterprise_providers_file.as_deref(),
             federation_policies_file.as_deref(),
+            &federation_identity_keys,
             scim_lifecycle_file.as_deref(),
             verifier_policies_file.as_deref(),
             verifier_challenge_db.as_deref(),
@@ -179,39 +181,47 @@ pub(crate) fn dispatch_trust(
         TrustCommands::FederationPolicy { command } => match command {
             TrustFederationPolicyCommands::List {
                 federation_policies_file,
+                federation_identity_keys,
             } => admin::cmd_trust_federation_policy_list(
                 json_output,
                 federation_policies_file.as_deref(),
+                &federation_identity_keys,
                 control_url.as_deref(),
                 control_token.as_deref(),
             ),
             TrustFederationPolicyCommands::Get {
                 policy_id,
                 federation_policies_file,
+                federation_identity_keys,
             } => admin::cmd_trust_federation_policy_get(
                 &policy_id,
                 json_output,
                 federation_policies_file.as_deref(),
+                &federation_identity_keys,
                 control_url.as_deref(),
                 control_token.as_deref(),
             ),
             TrustFederationPolicyCommands::Upsert {
                 input,
                 federation_policies_file,
+                federation_identity_keys,
             } => admin::cmd_trust_federation_policy_upsert(
                 &input,
                 json_output,
                 federation_policies_file.as_deref(),
+                &federation_identity_keys,
                 control_url.as_deref(),
                 control_token.as_deref(),
             ),
             TrustFederationPolicyCommands::Delete {
                 policy_id,
                 federation_policies_file,
+                federation_identity_keys,
             } => admin::cmd_trust_federation_policy_delete(
                 &policy_id,
                 json_output,
                 federation_policies_file.as_deref(),
+                &federation_identity_keys,
                 control_url.as_deref(),
                 control_token.as_deref(),
             ),

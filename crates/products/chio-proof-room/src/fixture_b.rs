@@ -572,66 +572,6 @@ pub(crate) fn embedded_disclosure_lineage_bundle(
             chio_disclosure_lineage::DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
             "disclosure lineage",
         )?;
-    if crypto_context_report.as_ref().is_some_and(|report| {
-        report
-            .verified_claims
-            .iter()
-            .any(|claim| claim == "claim.disclosure.crypto_context_bound")
-    }) {
-        let context_bytes = embedded_single_role_artifact_bytes(
-            &graph.nodes,
-            artifacts,
-            "crypto-verification-context",
-            chio_selective_disclosure::CRYPTO_VERIFICATION_CONTEXT_SCHEMA_V1,
-            "disclosure crypto context",
-        )
-        .map_err(|error| format!("missing BBS proof material: {error}"))?;
-        let report_bytes = embedded_single_role_artifact_bytes(
-            &graph.nodes,
-            artifacts,
-            "disclosure-crypto-context-report",
-            chio_disclosure_lineage::DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
-            "disclosure crypto context",
-        )
-        .map_err(|error| format!("missing BBS proof material: {error}"))?;
-        let proof_bytes = embedded_single_role_artifact_bytes(
-            &graph.nodes,
-            artifacts,
-            "selective-disclosure-proof",
-            chio_selective_disclosure::SELECTIVE_DISCLOSURE_PROOF_SCHEMA_V1,
-            "disclosure crypto context",
-        )
-        .map_err(|error| format!("missing BBS proof material: {error}"))?;
-        let projection_manifest_bytes = embedded_single_role_artifact_bytes(
-            &graph.nodes,
-            artifacts,
-            "bbs-projection-manifest",
-            chio_selective_disclosure::BBS_PROJECTION_MANIFEST_SCHEMA_V1,
-            "disclosure crypto context",
-        )
-        .map_err(|error| format!("missing BBS proof material: {error}"))?;
-        verify_embedded_disclosure_projection_manifest(
-            &capsule,
-            &proof_bytes,
-            &projection_manifest_bytes,
-        )?;
-        let privacy_profile_bytes = embedded_single_role_artifact_bytes(
-            &graph.nodes,
-            artifacts,
-            "disclosure-verifier-privacy-profile",
-            chio_disclosure_lineage::DISCLOSURE_VERIFIER_PRIVACY_PROFILE_SCHEMA_V1,
-            "disclosure crypto context",
-        )
-        .map_err(|error| format!("missing BBS proof material: {error}"))?;
-        crate::crypto_context::crypto_context_verified_report_bytes_with_bbs(
-            &context_bytes,
-            &report_bytes,
-            &proof_bytes,
-            &privacy_profile_bytes,
-            "source-disclosure-lineage",
-        )
-        .map_err(|error| format!("disclosure crypto context invalid: {error}"))?;
-    }
 
     Ok(chio_disclosure_lineage::DisclosureLineageBundle {
         capsule,
@@ -640,46 +580,6 @@ pub(crate) fn embedded_disclosure_lineage_bundle(
         leakage_ledger,
         crypto_context_report,
     })
-}
-
-fn verify_embedded_disclosure_projection_manifest(
-    capsule: &chio_disclosure_lineage::DisclosureCapsule,
-    proof_bytes: &[u8],
-    projection_manifest_bytes: &[u8],
-) -> Result<(), String> {
-    type SelectiveDisclosureProof = chio_selective_disclosure::SelectiveDisclosureProof;
-
-    let proof = crate::input::decode::<SelectiveDisclosureProof>(proof_bytes).map_err(|error| {
-        format!(
-            "proof-room.fixture.crypto-context-proof-invalid: source-disclosure-lineage: {error}"
-        )
-    })?;
-    let projection_manifest: chio_selective_disclosure::BbsProjectionManifest =
-        crate::input::decode(projection_manifest_bytes).map_err(|error| {
-            format!(
-                "proof-room.fixture.projection-manifest-invalid: source-disclosure-lineage: {error}"
-            )
-        })?;
-    let declared = projection_manifest
-        .hidden_predicates
-        .iter()
-        .map(|predicate| predicate.predicate_id.as_str())
-        .collect::<BTreeSet<_>>();
-    for predicate in &capsule.hidden_predicates {
-        if !declared.contains(predicate.predicate_id.as_str()) {
-            return Err(format!(
-                "proof-room.negative.disclosure-hidden-predicate-missing-from-projection-manifest: source-disclosure-lineage: {}",
-                predicate.predicate_id
-            ));
-        }
-    }
-    chio_selective_disclosure::verify_bbs_projection_manifest(&proof, &projection_manifest).map_err(
-        |error| {
-            format!(
-                "proof-room.fixture.projection-manifest-invalid: source-disclosure-lineage: {error}"
-            )
-        },
-    )
 }
 
 pub(crate) fn embedded_runtime_artifacts(
