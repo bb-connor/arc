@@ -686,9 +686,11 @@ fn identity_with_a_malformed_leaf_is_refused() -> TestResult<()> {
     Ok(())
 }
 
-/// The first DER element of `input`: its tag, the whole element, its
-/// contents, and what follows it.
-fn der_split(input: &[u8]) -> Option<(u8, &[u8], &[u8], &[u8])> {
+/// A DER element's tag, the whole element, its contents, and what follows it.
+type DerSplit<'a> = (u8, &'a [u8], &'a [u8], &'a [u8]);
+
+/// The first DER element of `input`.
+fn der_split(input: &[u8]) -> Option<DerSplit<'_>> {
     let (&tag, after_tag) = input.split_first()?;
     let (&first, after_first) = after_tag.split_first()?;
     let (length, after_header) = if first < 0x80 {
