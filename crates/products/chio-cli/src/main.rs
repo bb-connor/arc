@@ -97,7 +97,7 @@ mod types_cli;
 pub(crate) use types_cli::{
     ApiCommands, ArenaCommands, CertCommands, CertifyCommands, CertifyRegistryCommands, CheckMode,
     ChioAttestCommands, ChioBuyerCommands, ChioFederationCommands, ChioRuntimeQuoteCommands, Cli,
-    Commands, CommerceCommands, ConformanceCommands, DidCommands, EvidenceCommands,
+    Commands, ConformanceCommands, DidCommands, EvidenceCommands,
     EvidenceFederationPolicyCommands, GuardBlocklistCommands, GuardCommands, GuardMarketCommands,
     LineageCommands, McpCommands, OutputFormat, PassportChallengeCommands, PassportCommands,
     PassportIssuanceCommands, PassportOid4vpCommands, PassportPolicyCommands,

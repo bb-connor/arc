@@ -24,16 +24,7 @@ struct ProofExplainReport {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     receipt_coverage: Vec<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    agent_web: Option<ProofExplainAgentWeb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     risk: Option<ProofExplainRisk>,
-}
-
-#[derive(serde::Serialize)]
-struct ProofExplainAgentWeb {
-    projections: Vec<serde_json::Value>,
-    unsupported_claims: Vec<String>,
-    limitations: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -69,7 +60,7 @@ pub(super) fn explain_proof_claim(
     let receipt_coverage = load_explain_receipt_coverage(input_path, claim_id)?;
     let manifest_metadata = manifest_claim_metadata(manifest_claim.as_ref());
     let verification = verify_transaction_passport_file(&passport_path);
-    let (status, verifier_report_id, verifier_error, failure_code, evidence_paths, agent_web, risk) =
+    let (status, verifier_report_id, verifier_error, failure_code, evidence_paths, risk) =
         match verification {
             Ok(report) => {
                 ensure_explain_claim_known(manifest_claim.as_ref(), &report, claim_id)?;
@@ -83,7 +74,6 @@ pub(super) fn explain_proof_claim(
                     None,
                     None,
                     proof_claim_evidence_paths(&report, &passport_path, manifest_claim.as_ref()),
-                    agent_web_claim_details(&report, claim_id),
                     risk_claim_details(&report, &passport_path, claim_id)?,
                 )
             }
@@ -95,7 +85,6 @@ pub(super) fn explain_proof_claim(
                     Some(error.to_string()),
                     cli_error_failure_code(&error),
                     proof_claim_failure_evidence_paths(&passport_path, manifest_claim.as_ref()),
-                    None,
                     None,
                 )
             }
@@ -116,7 +105,6 @@ pub(super) fn explain_proof_claim(
         caveat: manifest_metadata.caveat,
         evidence_paths,
         receipt_coverage,
-        agent_web,
         risk,
     };
     write_explain_report(&explain_report, json_output)
@@ -150,17 +138,6 @@ fn write_explain_report(report: &ProofExplainReport, json_output: bool) -> Resul
         }
         for coverage in &report.receipt_coverage {
             write_receipt_coverage_line(&mut stdout, coverage)?;
-        }
-        if let Some(agent_web) = &report.agent_web {
-            for projection in &agent_web.projections {
-                write_agent_web_projection_line(&mut stdout, projection)?;
-            }
-            for claim in &agent_web.unsupported_claims {
-                writeln!(stdout, "agent-web-unsupported-claim: {claim}")?;
-            }
-            for limitation in &agent_web.limitations {
-                writeln!(stdout, "agent-web-limitation: {limitation}")?;
-            }
         }
         if let Some(risk) = &report.risk {
             writeln!(
@@ -223,25 +200,6 @@ fn manifest_claim_metadata(
 
 fn non_empty_manifest_string(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.is_empty())
-}
-
-fn write_agent_web_projection_line(
-    stdout: &mut impl Write,
-    projection: &serde_json::Value,
-) -> Result<(), CliError> {
-    let source_protocol = projection
-        .get("source_protocol")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("unknown");
-    let external_subject_digest = projection
-        .get("external_subject_digest")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("unknown");
-    writeln!(
-        stdout,
-        "agent-web-projection: {source_protocol} {external_subject_digest}"
-    )?;
-    Ok(())
 }
 
 fn write_risk_value_line(
@@ -346,75 +304,9 @@ fn proof_claim_failure_evidence_paths(
     paths
 }
 
-fn agent_web_claim_details(
-    report: &serde_json::Value,
-    claim_id: &str,
-) -> Option<ProofExplainAgentWeb> {
-    if !claim_id.starts_with("claim.agent_web.") {
-        return None;
-    }
-
-    let reports = reports_with_claim(report, claim_id);
-    let projections = reports
-        .iter()
-        .flat_map(|report| {
-            report
-                .get("projections")
-                .and_then(serde_json::Value::as_array)
-                .into_iter()
-                .flatten()
-        })
-        .filter(|projection| projection_supports_claim(projection, claim_id))
-        .cloned()
-        .collect::<Vec<_>>();
-    let unsupported_claims = string_array_field_from_reports(&reports, "unsupported_claims");
-    let limitations = string_array_field_from_reports(&reports, "limitations");
-
-    if projections.is_empty() && unsupported_claims.is_empty() && limitations.is_empty() {
-        None
-    } else {
-        Some(ProofExplainAgentWeb {
-            projections,
-            unsupported_claims,
-            limitations,
-        })
-    }
-}
-
-fn reports_with_claim<'a>(
-    report: &'a serde_json::Value,
-    claim_id: &str,
-) -> Vec<&'a serde_json::Value> {
-    let mut reports = report
-        .get("family_reports")
-        .and_then(serde_json::Value::as_array)
-        .map(|family_reports| {
-            family_reports
-                .iter()
-                .filter(|family_report| report_verifies_claim(family_report, claim_id))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if report_verifies_claim(report, claim_id) {
-        reports.push(report);
-    }
-    reports
-}
-
 fn report_verifies_claim(report: &serde_json::Value, claim_id: &str) -> bool {
     verified_claims_array(report)
         .is_some_and(|claims| claims.iter().any(|claim| claim.as_str() == Some(claim_id)))
-}
-
-fn projection_supports_claim(projection: &serde_json::Value, claim_id: &str) -> bool {
-    projection
-        .get("claim_evidence")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|claim_evidence| {
-            claim_evidence.iter().any(|entry| {
-                entry.get("claim_ref").and_then(serde_json::Value::as_str) == Some(claim_id)
-            })
-        })
 }
 
 fn risk_claim_details(
@@ -478,12 +370,6 @@ fn risk_comptroller_report_ref_from_report(report: &serde_json::Value) -> Option
     report
         .get("risk_comptroller_report_ref")
         .and_then(serde_json::Value::as_str)
-        .or_else(|| {
-            report
-                .get("trust_market_sections")
-                .and_then(|sections| sections.get("risk_comptroller_report_ref"))
-                .and_then(serde_json::Value::as_str)
-        })
 }
 
 fn load_bound_risk_comptroller_report(
@@ -573,18 +459,6 @@ fn string_array_field(report: &serde_json::Value, field: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn string_array_field_from_reports(reports: &[&serde_json::Value], field: &str) -> Vec<String> {
-    let mut values = Vec::new();
-    for report in reports {
-        for value in string_array_field(report, field) {
-            if !values.iter().any(|existing| existing == &value) {
-                values.push(value);
-            }
-        }
-    }
-    values
 }
 
 fn value_array_field(report: &serde_json::Value, field: &str) -> Vec<serde_json::Value> {

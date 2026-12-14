@@ -3,25 +3,12 @@ use super::fixture_finding::{
 };
 use super::*;
 
-const AGENT_WEB_REPLAY_STORE_PATH_ENV: &str = "CHIO_AGENT_WEB_REPLAY_STORE_PATH";
 const MAX_REGENERATION_PASSES: usize = 4;
 
 /// Verifier trust the committed proof-room fixtures are generated under. The
 /// signer keys belong to the fixed fixture seeds, and the clocks are pinned so
 /// regeneration never reads host time.
 const FIXTURE_TRUST_TEXT: &[(&str, &str)] = &[
-    (
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET",
-        "chio-agent-web-standard-webhooks-fixture-secret-v1",
-    ),
-    (
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS",
-        "1770508860",
-    ),
-    (
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS",
-        "360",
-    ),
     (
         "CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX",
         "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
@@ -75,16 +62,10 @@ const FIXTURE_TRUST_TEXT: &[(&str, &str)] = &[
 /// Pinned key sets as the fixture seeds (each seed is 32 copies of one
 /// byte). The pins are their `pk1.` public keys, comma separated.
 const FIXTURE_TRUST_KEY_SEEDS: &[(&str, &[u8])] = &[
-    ("CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS", &[31, 43, 37, 18, 41]),
     ("CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS", &[23, 29, 53]),
     ("CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS", &[7, 11, 13]),
     ("CHIO_TRANSACTION_TRUSTED_ROOT_KEYS", &[7, 54, 11, 13]),
-    ("CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS", &[23, 29, 53]),
     ("CHIO_SWARM_TRUSTED_WITNESS_KEYS", &[31]),
-    (
-        "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS",
-        &[7],
-    ),
     ("CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS", &[9]),
     ("CHIO_PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS", &[7]),
     (
@@ -210,10 +191,6 @@ fn regenerate_pass(
             continue;
         }
         let work = tempfile::tempdir_in(staging)?;
-        let _replay_store = EnvVarOverride::set(
-            AGENT_WEB_REPLAY_STORE_PATH_ENV,
-            work.path().join("agent-web-replay.sqlite"),
-        );
         let out = if source_bound {
             staging.join("qualified-runtime-generation")
         } else {

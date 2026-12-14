@@ -114,28 +114,10 @@ pub(crate) enum ProofCommands {
     },
 }
 
-#[derive(Subcommand)]
-pub(crate) enum CommerceCommands {
-    /// Verify a commerce Transaction Passport proof bundle.
-    Verify {
-        /// Proof bundle directory, exported archive, or transaction-passport.json path.
-        #[arg(value_name = "PATH")]
-        path: PathBuf,
-
-        /// Write the verifier report to this JSON file.
-        #[arg(long, value_name = "FILE")]
-        out: Option<PathBuf>,
-    },
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum ProofCollectKind {
-    AgentWebEnvelope,
     BuyerPackage,
-    DisclosureAgentWebEnvelope,
     Evidence,
-    IoaWeb3,
-    Replay,
     TransactionPassport,
     RuntimeSpine,
 }
@@ -143,12 +125,8 @@ pub(crate) enum ProofCollectKind {
 impl ProofCollectKind {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Self::AgentWebEnvelope => "agent-web-envelope",
             Self::BuyerPackage => "buyer-package",
-            Self::DisclosureAgentWebEnvelope => "disclosure-agent-web-envelope",
             Self::Evidence => "evidence",
-            Self::IoaWeb3 => "ioa-web3",
-            Self::Replay => "replay",
             Self::TransactionPassport => "transaction-passport",
             Self::RuntimeSpine => "runtime-spine",
         }
@@ -172,33 +150,25 @@ impl ProofExportRedactProfile {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum ProofVerifyRequirement {
-    Commerce,
     Delegation,
     Denials,
     Disclosure,
-    Enterprise,
-    ExternalEnvelope,
     Risk,
     Runtime,
     RuntimeParity,
     Settlement,
-    TrustMarket,
 }
 
 impl ProofVerifyRequirement {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Self::Commerce => "commerce",
             Self::Delegation => "delegation",
             Self::Denials => "denials",
             Self::Disclosure => "disclosure",
-            Self::Enterprise => "enterprise",
-            Self::ExternalEnvelope => "external-envelope",
             Self::Risk => "risk",
             Self::Runtime => "runtime",
             Self::RuntimeParity => "runtime-parity",
             Self::Settlement => "settlement",
-            Self::TrustMarket => "trust-market",
         }
     }
 }
@@ -232,33 +202,25 @@ pub(crate) enum ProofFixtureCommands {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum ProofDoctorScenario {
-    AgentWebInterop,
-    CommercePayments,
     DisclosureLineage,
-    EnterpriseExport,
     #[value(name = "proof-package")]
     ProofPackage,
     PublicSettlement,
     RuntimeSecurity,
     SingleCallAuthority,
     SwarmAuthority,
-    TrustMarket,
     WorkflowPreflight,
 }
 
 impl ProofDoctorScenario {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Self::AgentWebInterop => "agent-web-interop",
-            Self::CommercePayments => "commerce-payments",
             Self::DisclosureLineage => "disclosure-lineage",
-            Self::EnterpriseExport => "enterprise-export",
             Self::ProofPackage => "proof-package",
             Self::PublicSettlement => "public-settlement",
             Self::RuntimeSecurity => "runtime-security",
             Self::SingleCallAuthority => "single-call-authority",
             Self::SwarmAuthority => "swarm-authority",
-            Self::TrustMarket => "trust-market",
             Self::WorkflowPreflight => "workflow-preflight",
         }
     }

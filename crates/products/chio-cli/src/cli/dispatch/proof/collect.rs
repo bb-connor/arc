@@ -28,30 +28,12 @@ const TERMINAL_RECEIPT_CATEGORIES: [&str; 3] = [
 ];
 
 #[cfg(test)]
-static FAIL_AFTER_REPLAY_RESERVATION_ONCE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-#[cfg(test)]
 static FAIL_AFTER_FINAL_SIGNATURE_LINK_ONCE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(test)]
-pub(super) fn fail_after_replay_reservation_once() {
-    FAIL_AFTER_REPLAY_RESERVATION_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
-}
-
-#[cfg(test)]
 pub(super) fn fail_after_final_signature_link_once() {
     FAIL_AFTER_FINAL_SIGNATURE_LINK_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
-}
-
-fn enforce_post_reservation_test_hook() -> Result<(), CliError> {
-    #[cfg(test)]
-    if FAIL_AFTER_REPLAY_RESERVATION_ONCE.swap(false, std::sync::atomic::Ordering::SeqCst) {
-        return Err(CliError::cli_other_error(
-            "injected failure after Agent-Web replay reservation",
-        ));
-    }
-    Ok(())
 }
 
 fn enforce_post_signature_link_test_hook() -> Result<(), CliError> {
@@ -96,21 +78,11 @@ pub(super) fn collect_proof_bundle(
     json_output: bool,
 ) -> Result<(), CliError> {
     match kind {
-        ProofCollectKind::AgentWebEnvelope
-        | ProofCollectKind::BuyerPackage
-        | ProofCollectKind::DisclosureAgentWebEnvelope
+        ProofCollectKind::BuyerPackage
         | ProofCollectKind::Evidence
-        | ProofCollectKind::IoaWeb3
-        | ProofCollectKind::Replay
         | ProofCollectKind::TransactionPassport
         | ProofCollectKind::RuntimeSpine => {
             fixture::copy_dir_contents(artifact_dir, out)?;
-            if kind == ProofCollectKind::DisclosureAgentWebEnvelope
-                && out.join("capsule.json").is_file()
-                && out.join("crypto-context-report.json").is_file()
-            {
-                fixture::refresh_disclosure_lineage_bundle(out)?;
-            }
             let report = seal_collected_proof_bundle(kind, out)?;
             let passport_path = out.join("transaction-passport.json");
             let verifier_report_path = out.join("verifier/report.json");
@@ -140,7 +112,7 @@ pub(super) fn seal_collected_proof_bundle(
         kind,
         bundle,
         None,
-        SealVerificationMode::ConsumeReplays,
+        SealVerificationMode::Collect,
     )
 }
 
@@ -171,7 +143,9 @@ pub(super) fn seal_collected_public_fixture_bundle(
 
 #[derive(Clone, Copy)]
 enum SealVerificationMode {
-    ConsumeReplays,
+    /// Seal through a pending signature, linked into place once the bundle
+    /// is fully written.
+    Collect,
     IsolatedFixture,
 }
 
@@ -182,20 +156,15 @@ fn seal_collected_proof_bundle_with_fixture_id(
     verification_mode: SealVerificationMode,
 ) -> Result<serde_json::Value, CliError> {
     let passport_path = bundle.join("transaction-passport.json");
-    let (verification_report, replay_snapshot) = match verification_mode {
-        SealVerificationMode::ConsumeReplays => {
-            let read_only_report = verify_transaction_passport_file(&passport_path)?;
-            enforce_collect_kind_requirements(kind, &read_only_report)?;
-            (read_only_report.clone(), Some(read_only_report))
+    let verification_report = match verification_mode {
+        SealVerificationMode::Collect => verify_transaction_passport_file(&passport_path)?,
+        SealVerificationMode::IsolatedFixture => {
+            fixture::verify_fixture_transaction_passport_file(&passport_path)?
         }
-        SealVerificationMode::IsolatedFixture => (
-            fixture::verify_fixture_transaction_passport_file(&passport_path)?,
-            None,
-        ),
     };
     enforce_collect_kind_requirements(kind, &verification_report)?;
     let signature_path = match verification_mode {
-        SealVerificationMode::ConsumeReplays => {
+        SealVerificationMode::Collect => {
             invalidate_collected_proof_room_bundle(bundle)?;
             bundle.join(PROOF_ROOM_PENDING_BUNDLE_SIGNATURE_PATH)
         }
@@ -209,54 +178,14 @@ fn seal_collected_proof_bundle_with_fixture_id(
     write_json_line_file(&verifier_report_path, &report)?;
     write_collected_proof_room_bundle(bundle, &report, kind, public_fixture_id, &signature_path)?;
     sync_collected_proof_room_bundle(bundle)?;
-    if let Some(read_only_report) = replay_snapshot {
+    if matches!(verification_mode, SealVerificationMode::Collect) {
         let pending_signature_path = bundle.join(PROOF_ROOM_PENDING_BUNDLE_SIGNATURE_PATH);
         let final_signature_path = bundle.join(PROOF_ROOM_BUNDLE_SIGNATURE_PATH);
-        let replay_reservation_id =
-            chio_core::sha256_hex(&crate::input::read(&pending_signature_path)?);
-        let consume_result = super::verify_transaction_passport_file_and_reserve_agent_web_replays(
-            &passport_path,
-            &read_only_report,
-            &replay_reservation_id,
-        )
-        .and_then(|consumed_report| enforce_collect_kind_requirements(kind, &consumed_report));
-        if let Err(error) = consume_result {
-            return match invalidate_collected_proof_room_bundle(bundle) {
-                Ok(()) => Err(error),
-                Err(invalidation_error) => Err(CliError::cli_other_error(format!(
-                    "{error}; failed to invalidate the uncommitted proof bundle: {invalidation_error}"
-                ))),
-            };
-        }
-        enforce_post_reservation_test_hook()?;
-        let replay_store = agent_web_replay_store_from_env_if_configured()?;
-        let reservation_state = replay_store
-            .as_ref()
-            .map(|store| store.replay_reservation_state(&replay_reservation_id))
-            .transpose()
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?
-            .flatten();
         fs::hard_link(&pending_signature_path, &final_signature_path)?;
         enforce_post_signature_link_test_hook()?;
         sync_collected_proof_room_bundle(bundle)?;
-        if reservation_state.is_some() {
-            let store = replay_store.as_ref().ok_or_else(|| {
-                CliError::cli_other_error("Agent-Web replay reservation store disappeared")
-            })?;
-            store
-                .mark_replay_reservation_filesystem_finalized(&replay_reservation_id)
-                .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        }
         fs::remove_file(&pending_signature_path)?;
         sync_collected_proof_room_bundle(bundle)?;
-        if reservation_state.is_some() {
-            let store = replay_store.as_ref().ok_or_else(|| {
-                CliError::cli_other_error("Agent-Web replay reservation store disappeared")
-            })?;
-            store
-                .complete_replay_reservation(&replay_reservation_id)
-                .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        }
     }
     Ok(report)
 }
@@ -286,25 +215,11 @@ fn enforce_collect_kind_requirements(
     report: &serde_json::Value,
 ) -> Result<(), CliError> {
     match kind {
-        ProofCollectKind::AgentWebEnvelope => {
-            ensure_verified_claim_family(report, "external-envelope", "claim.agent_web.")
-        }
         ProofCollectKind::BuyerPackage => {
             ensure_verified_claim_family(report, "delegation", "claim.swarm.")?;
             ensure_runtime_parity_verified(report)
         }
-        ProofCollectKind::DisclosureAgentWebEnvelope => {
-            ensure_verified_claim_family(report, "disclosure", "claim.disclosure.")?;
-            ensure_verified_claim_family(report, "external-envelope", "claim.agent_web.")
-        }
         ProofCollectKind::Evidence => Ok(()),
-        ProofCollectKind::IoaWeb3 => {
-            ensure_verified_claim_family(report, "commerce", "claim.commerce.")?;
-            ensure_verified_claim_family(report, "settlement", "claim.public_settlement.")
-        }
-        ProofCollectKind::Replay => {
-            ensure_verified_claim_family(report, "commerce", "claim.commerce.")
-        }
         ProofCollectKind::TransactionPassport => Ok(()),
         ProofCollectKind::RuntimeSpine => {
             ensure_verified_claim_family(report, "delegation", "claim.swarm.")?;
@@ -593,14 +508,8 @@ fn report_top_level_verified_claims(report: &serde_json::Value) -> Option<Vec<St
 }
 
 fn checker_for_claim(claim_id: &str) -> &'static str {
-    if claim_id.starts_with("claim.agent_web.") {
-        "chio proof verify --require external-envelope"
-    } else if claim_id.starts_with("claim.commerce.") {
-        "chio proof verify --require commerce"
-    } else if claim_id.starts_with("claim.disclosure.") {
+    if claim_id.starts_with("claim.disclosure.") {
         "chio proof verify --require disclosure"
-    } else if claim_id.starts_with("claim.enterprise.") {
-        "chio proof verify --require enterprise"
     } else if claim_id.starts_with("claim.public_settlement.") {
         "chio proof verify --require settlement"
     } else if claim_id.starts_with("claim.risk.") {
@@ -609,8 +518,6 @@ fn checker_for_claim(claim_id: &str) -> &'static str {
         "chio proof verify --require runtime"
     } else if claim_id.starts_with("claim.swarm.") {
         "chio proof verify --require delegation"
-    } else if claim_id.starts_with("claim.trust_market.") {
-        "chio proof verify --require trust-market"
     } else {
         "chio proof verify"
     }
@@ -715,12 +622,6 @@ fn catalog_negative_prefixes(verifier_report: &serde_json::Value) -> Vec<&'stati
     let mut prefixes = BTreeSet::new();
     if claims
         .iter()
-        .any(|claim| claim.starts_with("claim.commerce."))
-    {
-        prefixes.insert("commerce-");
-    }
-    if claims
-        .iter()
         .any(|claim| claim.starts_with("claim.runtime."))
     {
         prefixes.insert("runtime-");
@@ -739,24 +640,6 @@ fn catalog_negative_prefixes(verifier_report: &serde_json::Value) -> Vec<&'stati
         .any(|claim| claim.starts_with("claim.public_settlement."))
     {
         prefixes.insert("public-settlement-");
-    }
-    if claims
-        .iter()
-        .any(|claim| claim.starts_with("claim.agent_web."))
-    {
-        prefixes.insert("agent-web-");
-    }
-    if claims
-        .iter()
-        .any(|claim| claim.starts_with("claim.enterprise."))
-    {
-        prefixes.insert("enterprise-");
-    }
-    if claims
-        .iter()
-        .any(|claim| claim.starts_with("claim.trust_market."))
-    {
-        prefixes.insert("trust-market-");
     }
     prefixes.into_iter().collect()
 }

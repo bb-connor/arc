@@ -39,10 +39,6 @@ const REQUIRED_DOCKER_ENDPOINTS: &[(&str, &str)] = &[
         "/proof-room-fixtures/minimal-passport-valid/transaction-passport.json",
         "passport-minimal-valid",
     ),
-    (
-        "/proof-room-fixtures/commerce-offline-psp/verifier-report.json",
-        "chio.commerce.order-passport.v1",
-    ),
     ("/?view=proof-room", "Chio"),
 ];
 
@@ -146,13 +142,6 @@ impl ProofPackageVerifierContext {
     }
 }
 
-#[derive(serde::Deserialize)]
-struct EnterpriseExportNegativeCase {
-    schema: String,
-    id: String,
-    expected_failure_code: String,
-}
-
 impl ProofDoctorReport {
     fn new(scenario: &'static str, mut checks: Vec<ProofDoctorCheck>) -> Self {
         for check in &mut checks {
@@ -238,59 +227,6 @@ struct WorkflowPreflightCheckSpec {
     fixture: &'static str,
     expectation: WorkflowPreflightExpectation,
 }
-
-const COMMERCE_PAYMENTS_CHECKS: &[TransactionPassportCheckSpec] = &[
-    TransactionPassportCheckSpec {
-        id: "commerce_payment_offline_psp",
-        fixture: "offline-psp-valid",
-        expected_error: None,
-    },
-    TransactionPassportCheckSpec {
-        id: "commerce_payment_wrong_merchant",
-        fixture: "payment-wrong-merchant",
-        expected_error: Some("payment merchant mismatch"),
-    },
-    TransactionPassportCheckSpec {
-        id: "commerce_expired_mandate",
-        fixture: "expired-mandate",
-        expected_error: Some("mandate expired before payment capture"),
-    },
-    TransactionPassportCheckSpec {
-        id: "commerce_payment_before_budget",
-        fixture: "payment-before-budget",
-        expected_error: Some("unknown commerce transition"),
-    },
-    TransactionPassportCheckSpec {
-        id: "commerce_quote_evidence_mismatch",
-        fixture: "quote-evidence-mismatch",
-        expected_error: Some("quote event missing quote evidence"),
-    },
-    TransactionPassportCheckSpec {
-        id: "commerce_open_dispute_completed",
-        fixture: "open-dispute-completed",
-        expected_error: Some("unresolved payment recovery state"),
-    },
-    TransactionPassportCheckSpec {
-        id: "commerce_fraud_declined",
-        fixture: "fraud-declined",
-        expected_error: Some("fraud outcome was not accepted"),
-    },
-    TransactionPassportCheckSpec {
-        id: "commerce_currency_mismatch",
-        fixture: "currency-mismatch",
-        expected_error: Some("payment amount or currency mismatch"),
-    },
-    TransactionPassportCheckSpec {
-        id: "commerce_payment_amount_mismatch",
-        fixture: "payment-amount-mismatch",
-        expected_error: Some("payment amount or currency mismatch"),
-    },
-    TransactionPassportCheckSpec {
-        id: "commerce_mandate_occurrence_limit",
-        fixture: "mandate-occurrence-limit",
-        expected_error: Some("mandate occurrence limit exceeded"),
-    },
-];
 
 const RUNTIME_SECURITY_CHECKS: &[TransactionPassportCheckSpec] = &[
     TransactionPassportCheckSpec {
@@ -411,186 +347,6 @@ const DISCLOSURE_LINEAGE_CHECKS: &[TransactionPassportCheckSpec] = &[
     },
 ];
 
-const AGENT_WEB_INTEROP_CHECKS: &[TransactionPassportCheckSpec] = &[
-    TransactionPassportCheckSpec {
-        id: "agent_web_interop",
-        fixture: "valid-webhook-cloudevents",
-        expected_error: None,
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_external_digest_mismatch",
-        fixture: "external-digest-mismatch",
-        expected_error: Some("external subject digest mismatch"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_missing_required_signature",
-        fixture: "missing-required-signature",
-        expected_error: Some("missing external signature"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_cloudevents_specversion_mismatch",
-        fixture: "cloudevents-specversion-mismatch",
-        expected_error: Some("CloudEvents specversion mismatch"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_graphql_http_draft_version_missing",
-        fixture: "graphql-http-draft-version-missing",
-        expected_error: Some("GraphQL over HTTP version must be draft-labeled"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_graphql_errors_projected_as_success",
-        fixture: "graphql-errors-projected-as-success",
-        expected_error: Some("GraphQL response contains errors"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_mcp_authority_claim_not_limited",
-        fixture: "mcp-authority-claim-not-limited",
-        expected_error: Some(
-            "missing Agent Web unsupported authority limitation: claim.external.mcp_tool_call_is_chio_authority",
-        ),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_sidecar_claim_marked_native",
-        fixture: "sidecar-claim-marked-native",
-        expected_error: Some("sidecar claim presented as native external proof"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_unsupported_claim_not_limited",
-        fixture: "unsupported-claim-not-limited",
-        expected_error: Some("unsupported claim was not limited"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_x402_detached_from_order",
-        fixture: "x402-detached-from-order",
-        expected_error: Some("missing x402 order binding"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_external_subject_schema_mismatch",
-        fixture: "external-subject-schema-mismatch",
-        expected_error: Some("external subject schema mismatch"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_acp_client_unsupported_bridge_allowed",
-        fixture: "acp-client-unsupported-bridge-allowed",
-        expected_error: Some("unsupported ACP-Client bridge allowed"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_email_send_missing_message_digest",
-        fixture: "email-send-missing-message-digest",
-        expected_error: Some("missing email message digest"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_calendar_time_range_mismatch",
-        fixture: "calendar-time-range-mismatch",
-        expected_error: Some("Calendar time range changed after approval"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_slack_failed_provider_response",
-        fixture: "slack-failed-provider-response",
-        expected_error: Some("Slack response was not successful"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_kubernetes_admission_uid_mismatch",
-        fixture: "kubernetes-admission-uid-mismatch",
-        expected_error: Some("Kubernetes admission response UID mismatch"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_oci_tag_only_ref",
-        fixture: "oci-tag-only-ref",
-        expected_error: Some("OCI reference must be digest-pinned"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_slsa_unverified_provenance",
-        fixture: "slsa-unverified-provenance",
-        expected_error: Some("unsupported SLSA verification status"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_a2a_authority_claim_not_limited",
-        fixture: "a2a-authority-claim-not-limited",
-        expected_error: Some(
-            "missing Agent Web unsupported authority limitation: claim.external.a2a_task_is_chio_authority",
-        ),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_ap2_detached_from_order",
-        fixture: "ap2-detached-from-order",
-        expected_error: Some("missing ap2 order binding"),
-    },
-    TransactionPassportCheckSpec {
-        id: "agent_web_vc_unbound_receipt",
-        fixture: "vc-unbound-receipt",
-        expected_error: Some("VC receipt ref is not bound"),
-    },
-];
-
-const TRUST_MARKET_CHECKS: &[TransactionPassportCheckSpec] = &[
-    TransactionPassportCheckSpec {
-        id: "trust_market_context_valid",
-        fixture: "valid-marketplace-context",
-        expected_error: None,
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_guarantee_wrong_beneficiary",
-        fixture: "guarantee-wrong-beneficiary",
-        expected_error: Some("guarantee beneficiary mismatch"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_unsupported_guarantee_type",
-        fixture: "unsupported-guarantee-type",
-        expected_error: Some("guarantee type unsupported"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_unsupported_collateral_source",
-        fixture: "unsupported-collateral-source",
-        expected_error: Some("collateral source type unsupported"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_guarantee_without_backing",
-        fixture: "guarantee-without-backing",
-        expected_error: Some("guarantee backing missing"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_reputation_import_overweight",
-        fixture: "reputation-import-overweight",
-        expected_error: Some("reputation import local weight exceeds policy"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_required_unsupported_market_claim",
-        fixture: "required-unsupported-market-claim",
-        expected_error: Some("unsupported market claim cannot be required"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_score_recompute_mismatch",
-        fixture: "score-recompute-mismatch",
-        expected_error: Some("scorecard recompute mismatch"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_selected_provider_absent",
-        fixture: "selected-provider-absent",
-        expected_error: Some("selected provider absent from discovery snapshot"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_sla_wrong_order",
-        fixture: "sla-wrong-order",
-        expected_error: Some("SLA order mismatch"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_slash_authority_outside_jurisdiction",
-        fixture: "slash-authority-outside-jurisdiction",
-        expected_error: Some("slash authority not bound to jurisdiction"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_stale_discovery",
-        fixture: "stale-discovery",
-        expected_error: Some("discovery snapshot is stale"),
-    },
-    TransactionPassportCheckSpec {
-        id: "trust_market_stale_reputation",
-        fixture: "stale-reputation",
-        expected_error: Some("scorecard component evidence is stale"),
-    },
-];
-
 const PUBLIC_SETTLEMENT_CHECKS: &[TransactionPassportCheckSpec] = &[
     TransactionPassportCheckSpec {
         id: "public_settlement_offline_finality",
@@ -648,16 +404,6 @@ const PUBLIC_SETTLEMENT_CHECKS: &[TransactionPassportCheckSpec] = &[
 
 const TRANSACTION_PASSPORT_SCENARIOS: &[TransactionPassportScenarioSpec] = &[
     TransactionPassportScenarioSpec {
-        scenario: ProofDoctorScenario::AgentWebInterop,
-        family: "agent-web",
-        checks: AGENT_WEB_INTEROP_CHECKS,
-    },
-    TransactionPassportScenarioSpec {
-        scenario: ProofDoctorScenario::CommercePayments,
-        family: "commerce-payments",
-        checks: COMMERCE_PAYMENTS_CHECKS,
-    },
-    TransactionPassportScenarioSpec {
         scenario: ProofDoctorScenario::DisclosureLineage,
         family: "disclosure-lineage",
         checks: DISCLOSURE_LINEAGE_CHECKS,
@@ -676,11 +422,6 @@ const TRANSACTION_PASSPORT_SCENARIOS: &[TransactionPassportScenarioSpec] = &[
         scenario: ProofDoctorScenario::SwarmAuthority,
         family: "swarm-authority",
         checks: SWARM_AUTHORITY_CHECKS,
-    },
-    TransactionPassportScenarioSpec {
-        scenario: ProofDoctorScenario::TrustMarket,
-        family: "trust-market",
-        checks: TRUST_MARKET_CHECKS,
     },
 ];
 
@@ -756,7 +497,6 @@ pub(super) fn run_proof_doctor(
     let report = match transaction_passport_scenario_report(&root, scenario) {
         Some(report) => report,
         None => match scenario {
-            ProofDoctorScenario::EnterpriseExport => enterprise_export_report(&root),
             ProofDoctorScenario::ProofPackage => proof_package_report(&root),
             ProofDoctorScenario::SingleCallAuthority => single_call_authority_report(&root),
             ProofDoctorScenario::WorkflowPreflight => workflow_preflight_report(&root),
@@ -913,126 +653,6 @@ fn package_negative_expected_failure(
     let negative_case: ProofPackageNegativeCase = crate::input::project(value)
         .map_err(|error| format!("invalid negative fixture metadata: {error}"))?;
     Ok(Some(negative_case.expected_failure_code))
-}
-
-fn enterprise_export_report(root: &Path) -> ProofDoctorReport {
-    let enterprise_root = root.join("fixtures/proof-room/enterprise-export");
-    let valid = enterprise_root.join("valid-autonomous-commerce");
-    let mut checks = vec![check_transaction_passport_verifies(
-        "enterprise_export_autonomous_commerce",
-        &valid,
-    )];
-    checks.extend(enterprise_export_negative_checks(&enterprise_root));
-
-    ProofDoctorReport::new("enterprise-export", checks)
-}
-
-fn enterprise_export_negative_checks(enterprise_root: &Path) -> Vec<ProofDoctorCheck> {
-    let negatives_root = enterprise_root.join("negatives");
-    let entries = match fs::read_dir(&negatives_root) {
-        Ok(entries) => entries,
-        Err(error) => {
-            return vec![failed(
-                "enterprise_export_negative_fixtures",
-                &negatives_root,
-                format!("missing or unreadable enterprise negative fixtures: {error}"),
-            )];
-        }
-    };
-
-    let mut negative_paths = Vec::new();
-    for (index, entry) in entries.enumerate() {
-        if index >= crate::input::collection::MAX_ENTRIES {
-            return vec![failed(
-                "enterprise_export_negative_fixtures",
-                &negatives_root,
-                "negative fixture entry limit exceeded".to_owned(),
-            )];
-        }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                return vec![failed(
-                    "enterprise_export_negative_fixtures",
-                    &negatives_root,
-                    format!("unreadable enterprise negative fixture entry: {error}"),
-                )];
-            }
-        };
-        let path = entry.path();
-        if path.extension().and_then(|extension| extension.to_str()) == Some("json") {
-            negative_paths.push(path);
-        }
-    }
-    negative_paths.sort();
-    if negative_paths.is_empty() {
-        return vec![failed(
-            "enterprise_export_negative_fixtures",
-            &negatives_root,
-            "missing enterprise negative fixtures".to_string(),
-        )];
-    }
-
-    negative_paths
-        .into_iter()
-        .map(|path| enterprise_export_negative_check(enterprise_root, &path))
-        .collect()
-}
-
-fn enterprise_export_negative_check(enterprise_root: &Path, path: &Path) -> ProofDoctorCheck {
-    let negative_case = match read_enterprise_export_negative_case(path) {
-        Ok(negative_case) => negative_case,
-        Err(error) => {
-            return failed(
-                "enterprise_export_negative_fixture",
-                path,
-                format!("invalid enterprise negative fixture metadata: {error}"),
-            );
-        }
-    };
-    let check_id = format!("enterprise_export_{}", negative_case.id.replace('-', "_"));
-    if !is_safe_fixture_component(&negative_case.id) {
-        return failed(
-            check_id,
-            path,
-            format!(
-                "unsafe enterprise negative fixture id: {}",
-                negative_case.id
-            ),
-        );
-    }
-    check_transaction_passport_rejects(
-        check_id,
-        &enterprise_root.join(&negative_case.id),
-        &negative_case.expected_failure_code,
-    )
-}
-
-fn read_enterprise_export_negative_case(
-    path: &Path,
-) -> Result<EnterpriseExportNegativeCase, String> {
-    let value = read_json(path)?;
-    let negative_case: EnterpriseExportNegativeCase = crate::input::project(value)
-        .map_err(|error| format!("invalid enterprise negative fixture metadata: {error}"))?;
-    if negative_case.schema != "chio.enterprise-export.negative-fixture.v1" {
-        return Err(format!(
-            "unsupported enterprise negative fixture schema: {}",
-            negative_case.schema
-        ));
-    }
-    if negative_case.expected_failure_code.is_empty() {
-        return Err("enterprise negative fixture missing expected failure code".to_string());
-    }
-    Ok(negative_case)
-}
-
-fn is_safe_fixture_component(component: &str) -> bool {
-    !component.is_empty()
-        && !component.contains('/')
-        && !component.contains('\\')
-        && std::path::Path::new(component)
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
 }
 
 fn single_call_authority_report(root: &Path) -> ProofDoctorReport {

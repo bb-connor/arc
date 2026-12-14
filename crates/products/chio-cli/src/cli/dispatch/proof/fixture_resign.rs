@@ -177,46 +177,6 @@ fn evidence_role_signed(
     Ok(Some(signed))
 }
 
-/// `value` re-signed when it is a trust-market or risk artifact whose inline
-/// `sig-ed25519:<key>:<signature>` covers its other members under its
-/// `schema` and `<key>` is a fixture key. `None` otherwise.
-fn inline_signed(
-    value: &serde_json::Value,
-    signers: &[Keypair],
-) -> Result<Option<serde_json::Value>, String> {
-    let Some(schema) = value.get("schema").and_then(serde_json::Value::as_str) else {
-        return Ok(None);
-    };
-    if !is_trust_market_signed_artifact_schema(schema) {
-        return Ok(None);
-    }
-    let Some(key_hex) = value
-        .get("signature")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|signature| signature.strip_prefix("sig-ed25519:"))
-        .and_then(|reference| reference.split_once(':'))
-        .map(|(key_hex, _)| key_hex)
-    else {
-        return Ok(None);
-    };
-    let Some(key) = signers
-        .iter()
-        .find(|key| key.public_key().to_hex() == key_hex)
-    else {
-        return Ok(None);
-    };
-    let mut payload = value.clone();
-    if let Some(object) = payload.as_object_mut() {
-        object.remove("signature");
-    }
-    let signature =
-        fixture_wrapped_signature(key, schema, &payload).map_err(|error| error.to_string())?;
-    let mut signed = value.clone();
-    signed["signature"] =
-        serde_json::Value::String(format!("sig-ed25519:{key_hex}:{}", signature.to_hex()));
-    Ok(Some(signed))
-}
-
 fn sign_fixture_values(
     value: &mut serde_json::Value,
     signers: &[Keypair],
@@ -250,8 +210,6 @@ fn sign_fixture_values(
     match (runtime_signed, swarm) {
         (false, None) => {
             if let Some(signed) = export_envelope_signed(value, signers).map_err(fail)? {
-                *value = signed;
-            } else if let Some(signed) = inline_signed(value, signers).map_err(fail)? {
                 *value = signed;
             } else if let Some(signed) = evidence_role_signed(value, signers).map_err(fail)? {
                 *value = signed;

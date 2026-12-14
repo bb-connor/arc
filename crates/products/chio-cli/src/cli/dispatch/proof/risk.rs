@@ -19,27 +19,6 @@ const CHIO_RECEIPT_SCHEMA: &str = "chio.receipt.v1";
 const WEB3_SETTLEMENT_EXECUTION_RECEIPT_SCHEMA: &str = "chio.web3-settlement-execution-receipt.v1";
 const WEB3_SETTLEMENT_PROOF_BUNDLE_SCHEMA: &str = "chio.web3-settlement-proof-bundle.v1";
 
-pub(super) struct RiskRoute {
-    pub(super) through_enterprise: bool,
-    pub(super) through_trust_market: bool,
-    pub(super) standalone: bool,
-}
-
-pub(super) fn risk_route(
-    evidence_graph_bytes: &[u8],
-    requires_risk: bool,
-) -> Result<RiskRoute, CliError> {
-    let through_enterprise =
-        requires_risk && evidence_graph_has_enterprise_risk_context(evidence_graph_bytes)?;
-    let through_trust_market =
-        requires_risk && evidence_graph_has_trust_market_risk_context(evidence_graph_bytes)?;
-    Ok(RiskRoute {
-        through_enterprise,
-        through_trust_market,
-        standalone: requires_risk && !through_enterprise && !through_trust_market,
-    })
-}
-
 pub(super) fn verify_standalone_risk_claim(
     passport: &chio_control_plane::transaction_passport::TransactionPassport,
     bundle_dir: &Path,
@@ -287,13 +266,13 @@ fn standalone_risk_evidence_ref_matches_node(node: &GraphArtifactNode, evidence_
             == Some(evidence_ref)
 }
 
-fn evidence_graph_has_enterprise_risk_context(
+pub(super) fn evidence_graph_has_enterprise_risk_context(
     evidence_graph_bytes: &[u8],
 ) -> Result<bool, CliError> {
     evidence_graph_has_any_role(evidence_graph_bytes, is_enterprise_risk_context_role)
 }
 
-fn evidence_graph_has_trust_market_risk_context(
+pub(super) fn evidence_graph_has_trust_market_risk_context(
     evidence_graph_bytes: &[u8],
 ) -> Result<bool, CliError> {
     evidence_graph_has_any_role(evidence_graph_bytes, is_trust_market_risk_context_role)

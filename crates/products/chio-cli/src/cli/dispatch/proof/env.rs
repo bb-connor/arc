@@ -6,13 +6,6 @@ use super::transaction_error::{
 use super::CliError;
 use chio_egress_contract::HttpEgressContract;
 
-const AGENT_WEB_STANDARD_WEBHOOKS_SECRET_ENV: &str = "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET";
-const AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS_ENV: &str =
-    "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS";
-const AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS_ENV: &str =
-    "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS";
-const AGENT_WEB_REPLAY_STORE_PATH_ENV: &str = "CHIO_AGENT_WEB_REPLAY_STORE_PATH";
-const AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV: &str = "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS";
 const TRANSACTION_TRUSTED_ROOT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS";
 const TRANSACTION_TRUSTED_CHECKPOINT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_CHECKPOINT_KEYS";
 const FINDING_VERIFIER_AUTHORITY_KEY_ENV: &str = "CHIO_FINDING_VERIFIER_AUTHORITY_KEY";
@@ -54,10 +47,6 @@ const FINDING_STATUS_AUTHORIZATION_MAX_BYTES: usize = 64 * 1024;
 const FINDING_VERIFIER_AUTHORITY_STATUS_MAX_BYTES: usize = 64 * 1024;
 const FINDING_AUTHORITY_POLICY_MAX_BYTES: usize = 64 * 1024;
 const FINDING_VERIFIER_PROFILE_MAX_BYTES: usize = 256 * 1024;
-const ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS_ENV: &str =
-    "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS";
-const COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS_ENV: &str =
-    "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS";
 const SWARM_TRUSTED_WITNESS_KEYS_ENV: &str = "CHIO_SWARM_TRUSTED_WITNESS_KEYS";
 const PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS";
@@ -90,109 +79,6 @@ const PUBLIC_SETTLEMENT_TRUSTED_ESCROW_RUNTIME_CODEHASH_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ESCROW_RUNTIME_CODEHASH";
 const PUBLIC_SETTLEMENT_TRUSTED_BOND_VAULT_RUNTIME_CODEHASH_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BOND_VAULT_RUNTIME_CODEHASH";
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum AgentWebReplayMode {
-    ReadOnly,
-    Consume,
-}
-
-pub(super) fn agent_web_verifier_trust_from_env(
-    replay_mode: AgentWebReplayMode,
-    replay_reservation_id: Option<&str>,
-) -> Result<chio_control_plane::agent_web::AgentWebVerifierTrust, CliError> {
-    let mut trust = match std::env::var(AGENT_WEB_STANDARD_WEBHOOKS_SECRET_ENV) {
-        Ok(secret) => chio_control_plane::agent_web::AgentWebVerifierTrust::new()
-            .with_standard_webhooks_secret(secret.into_bytes()),
-        Err(std::env::VarError::NotPresent) => {
-            chio_control_plane::agent_web::AgentWebVerifierTrust::new()
-        }
-        Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(verifier_context_invalid(format!(
-                "{AGENT_WEB_STANDARD_WEBHOOKS_SECRET_ENV} must be valid UTF-8"
-            )))
-        }
-    };
-    if let Some((now_unix_seconds, max_age_seconds)) = standard_webhooks_replay_window_from_env()? {
-        trust = trust.with_standard_webhooks_replay_window(now_unix_seconds, max_age_seconds);
-        if replay_mode == AgentWebReplayMode::Consume {
-            let replay_store = agent_web_replay_store_from_env()?;
-            trust = trust.with_standard_webhooks_replay_store(Arc::new(replay_store));
-        }
-    }
-    if let Some(reservation_id) = replay_reservation_id {
-        trust = trust
-            .with_standard_webhooks_replay_reservation_id(reservation_id)
-            .map_err(|error| verifier_context_invalid(error.to_string()))?;
-    }
-    match std::env::var(AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV) {
-        Ok(keys) => {
-            trust = trust.with_trusted_receipt_kernel_keys(parse_public_keys(
-                AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV,
-                &keys,
-            )?);
-        }
-        Err(std::env::VarError::NotPresent) => {}
-        Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(verifier_context_invalid(format!(
-                "{AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV} must be valid UTF-8"
-            )))
-        }
-    }
-    Ok(trust)
-}
-
-pub(super) fn agent_web_replay_store_from_env(
-) -> Result<chio_store_sqlite::SqliteAgentWebReplayStore, CliError> {
-    agent_web_replay_store_from_env_if_configured()?.ok_or_else(|| {
-        verifier_feature_unsupported(format!(
-            "{AGENT_WEB_REPLAY_STORE_PATH_ENV} must be set and non-empty"
-        ))
-    })
-}
-
-pub(super) fn agent_web_replay_store_from_env_if_configured(
-) -> Result<Option<chio_store_sqlite::SqliteAgentWebReplayStore>, CliError> {
-    let replay_store_path = match std::env::var(AGENT_WEB_REPLAY_STORE_PATH_ENV) {
-        Ok(value) if value.trim().is_empty() => {
-            return Err(verifier_context_invalid(format!(
-                "{AGENT_WEB_REPLAY_STORE_PATH_ENV} must be non-empty"
-            )))
-        }
-        Ok(value) => value,
-        Err(std::env::VarError::NotPresent) => return Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(verifier_context_invalid(format!(
-                "{AGENT_WEB_REPLAY_STORE_PATH_ENV} must be valid UTF-8"
-            )))
-        }
-    };
-    chio_store_sqlite::SqliteAgentWebReplayStore::open(replay_store_path)
-        .map(Some)
-        .map_err(|error| {
-            CliError::cli_io_error(format!(
-                "{AGENT_WEB_REPLAY_STORE_PATH_ENV} could not be opened: {error}"
-            ))
-        })
-}
-
-fn standard_webhooks_replay_window_from_env() -> Result<Option<(u64, u64)>, CliError> {
-    match (
-        optional_u64_from_env(AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS_ENV)?,
-        optional_u64_from_env(AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS_ENV)?,
-    ) {
-        (None, None) => Ok(None),
-        (Some(now_unix_seconds), Some(max_age_seconds)) => {
-            Ok(Some((now_unix_seconds, max_age_seconds)))
-        }
-        (None, Some(_)) => Err(verifier_context_invalid(format!(
-            "{AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS_ENV} must be set with {AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS_ENV}"
-        ))),
-        (Some(_), None) => Err(verifier_context_invalid(format!(
-            "{AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS_ENV} must be set with {AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS_ENV}"
-        ))),
-    }
-}
 
 fn optional_u64_from_env(env_name: &str) -> Result<Option<u64>, CliError> {
     match std::env::var(env_name) {
@@ -658,14 +544,6 @@ fn parse_public_keys(
         .collect()
 }
 
-pub(super) fn enterprise_trusted_receipt_kernel_keys_from_env(
-) -> Result<Vec<chio_core_types::PublicKey>, CliError> {
-    required_public_keys_from_env(
-        ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS_ENV,
-        "enterprise receipt kernel",
-    )
-}
-
 fn required_public_keys_from_env(
     env_name: &str,
     label: &str,
@@ -1095,14 +973,6 @@ pub(super) fn public_settlement_verifier_trust_from_env(
         ),
     };
     Ok((trust, keys.role_keys))
-}
-
-pub(super) fn commerce_trusted_event_authority_receipt_kernel_keys_from_env(
-) -> Result<Vec<chio_core_types::PublicKey>, CliError> {
-    required_public_keys_from_env(
-        COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS_ENV,
-        "commerce event authority receipt kernel",
-    )
 }
 
 pub(super) fn transaction_trusted_root_keys_from_env(

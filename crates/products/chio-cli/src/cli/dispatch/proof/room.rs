@@ -188,10 +188,6 @@ mod tests {
                 "loopback egress target denied",
             ),
             (
-                ProofRoomError::Validation(format!("proof-room.commerce-invalid: CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS must pin trusted commerce event authority receipt kernel keys: {marker}")),
-                "proof-room.verification.failed",
-            ),
-            (
                 ProofRoomError::Verification {
                     context: "proof-room.source-verifier.failed",
                     source: Box::new(chio_control_plane::transaction_passport::TransactionPassportError::Input(

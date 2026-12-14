@@ -40,7 +40,7 @@ pub(crate) use output::write_cli_error;
 use key::dispatch_key;
 use pki::dispatch_pki;
 use policy_analysis::dispatch_policy;
-use proof::{dispatch_commerce, dispatch_proof};
+use proof::dispatch_proof;
 use receipt_evidence::{dispatch_evidence, dispatch_receipt};
 use reputation_guard::{dispatch_conformance, dispatch_guard, dispatch_reputation};
 use settle_arena::{dispatch_arena, dispatch_settle};
@@ -329,7 +329,6 @@ pub(crate) fn run() {
             control_token,
         ),
         Commands::Proof { command } => dispatch_proof(command, json_output),
-        Commands::Commerce { command } => dispatch_commerce(command, json_output),
         Commands::Workflow { command } => dispatch_workflow(command, json_output),
         Commands::Cert { command } => dispatch_cert(command, json_output, authority_seed_file),
         Commands::Pki { command } => dispatch_pki(command, json_output),

@@ -2793,7 +2793,6 @@ dependencies = [
  "chio-attest-verify",
  "chio-bundle-verify",
  "chio-cage",
- "chio-commerce-order",
  "chio-conformance",
  "chio-control-plane",
  "chio-core",
