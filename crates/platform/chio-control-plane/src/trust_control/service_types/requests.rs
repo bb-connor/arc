@@ -420,7 +420,7 @@ pub(crate) fn build_federated_delegation_anchor_snapshot(
             sha256_hex(&canonical_json_bytes(&anchor_descriptor)?)
         ),
         subject_key: subject_key.to_string(),
-        issuer_key: policy.body.signer_public_key.to_hex(),
+        issuer_key: policy.body.signer_public_key.id().to_hex(),
         issued_at: now,
         expires_at: parent_capability
             .map(|snapshot| snapshot.expires_at.min(policy.body.expires_at))
@@ -884,7 +884,7 @@ mod capability_snapshot_tests {
             .signed_capability
             .ok_or_else(|| std::io::Error::other("signed token missing"))?;
         assert_eq!(persisted.id, token.id);
-        assert_eq!(persisted.signature.to_hex(), token.signature.to_hex());
+        assert_eq!(persisted.signature.to_text(), token.signature.to_text());
         assert_eq!(
             snapshot.provenance,
             chio_core::receipt::evidence::CapabilitySnapshotProvenance::SignedToken
@@ -928,7 +928,10 @@ mod capability_snapshot_tests {
             policy_ref: None,
             policy: None,
         };
-        let subject = chio_core::crypto::Keypair::generate().public_key().to_hex();
+        let subject = chio_core::crypto::Keypair::generate()
+            .public_key()
+            .id()
+            .to_hex();
 
         let anchor = build_federated_delegation_anchor_snapshot(
             &policy,

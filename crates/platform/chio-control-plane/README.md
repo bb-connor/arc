@@ -65,7 +65,6 @@ authenticated client; `build_public_client` supports public discovery reads.
 | Feature | Default | Effect |
 |---------|---------|--------|
 | `default` | Enabled, empty | Enables no optional crate features. |
-| `fuzz` | Disabled | Exposes the Unix active-response authority protocol fuzz entrypoint. |
 
 The kernel dependency always enables its `finding-market` feature. This crate
 has no finding-market Cargo switch; serving depends on configured authorities
@@ -117,3 +116,10 @@ requires the operator's installed verifiers, transports, and persistence owners.
 - [SQLite persistence](../chio-store-sqlite/README.md)
 - [Kernel](../../kernel/chio-kernel/README.md)
 - [License](../../../LICENSE)
+
+## Control connections
+
+For HTTPS, call `chio_control_plane::trust_control::configure_control_tls(vec![root_pem])`
+once at startup after `chio_tls::install_process_default()` and before the
+first `build_client`, `build_public_client`, `build_cluster_peer_client` or
+`control_agent` call. Earlier clients never trust any HTTPS peer.

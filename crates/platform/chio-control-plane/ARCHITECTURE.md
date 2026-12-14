@@ -136,7 +136,7 @@ current process and term. Reads recheck authority and cluster context.
 Future issue skew defaults to zero and can be configured from 0 to 60 seconds;
 expiry and local clock floors remain strict. Peer synchronization propagates stores through deltas/snapshots.
 
-`FindingMarketConfig::validate` checks canonical non-weak Ed25519 role keys,
+`FindingMarketConfig::validate` checks canonical ML-DSA-87 pk1 role keys,
 disjoint authority roles and pools, validity windows, status service-bond
 bindings, finality requirements, and pinned fee-schedule operators.
 `serve_with_finding_market_runtime` checks challenge configuration and shared
@@ -163,10 +163,10 @@ crates supply the signed-carrier checks used by finding adapters.
 
 Axum and Tokio host handlers and runtime tasks. `chio-http-serve` supplies
 transport policy, listener limits, and drain support. Ureq implements the
-synchronous trust client with a fixed timeout and redirects disabled. The economic,
-fiscal, and FROST anchor transports dispatch through the `BlockingContractAgent` of
+synchronous trust client with a fixed timeout and redirects disabled. The economic
+and fiscal anchor transports dispatch through the `BlockingContractAgent` of
 `chio-egress-contract`. `subtle` supplies secret
-comparison. The `fuzz` feature exposes the Unix response-authority protocol fuzz boundary.
+comparison.
 
 ## Verification
 

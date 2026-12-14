@@ -75,7 +75,7 @@ async fn fault_reply(
         } else if mode == 6 {
             let other = chio_core::Keypair::generate();
             let mut foreign_body = receipt.body();
-            foreign_body.kernel_key = other.public_key();
+            foreign_body.signer = other.public_key().id();
             receipt.signature = ChioReceipt::sign(foreign_body, &other)?.signature;
         } else {
             let mut body = receipt.body();
@@ -87,7 +87,7 @@ async fn fault_reply(
                     serde_json::json!("PRIVATE_PARSER_VALUE_CANARY");
             } else if mode == 4 {
                 let other = chio_core::Keypair::generate();
-                body.kernel_key = other.public_key();
+                body.signer = other.public_key().id();
                 receipt = ChioReceipt::sign(body, &other)?;
                 result.value = serde_json::to_value(receipt)?;
                 return Ok::<_, Box<dyn Error>>(envelope);

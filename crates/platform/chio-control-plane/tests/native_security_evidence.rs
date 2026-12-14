@@ -318,7 +318,10 @@ fn native_sink_signs_appends_idempotently_and_verifies_the_exact_stored_receipt(
         .is_err());
     store
         .enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
-            keypair: Arc::new(Keypair::from_seed(&[77_u8; 32])),
+            signer: std::sync::Arc::new(chio_core::crypto::RoleSigner::new(
+                chio_core::crypto::AuthorityRole::Checkpoint,
+                Arc::new(Keypair::from_seed(&[77_u8; 32])),
+            )),
             max_batch: 1,
         })
         .unwrap_or_else(|error| panic!("enable evidence checkpoints: {error}"));

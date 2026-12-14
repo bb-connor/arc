@@ -290,7 +290,7 @@ async fn run_finding_status_retraction_scenario() -> TestResult {
         capability: read_capability.clone(),
         tool_name: "memory_read".to_owned(),
         server_id: "buyer-memory".to_owned(),
-        agent_id: read_capability.subject.to_hex(),
+        agent_id: read_capability.subject.id().to_hex(),
         arguments: serde_json::json!({
             "collection": "purchased-findings",
             "id": lane.deployment.web.finding_id,
@@ -548,7 +548,7 @@ async fn run_finding_status_retraction_scenario() -> TestResult {
         .any(|candidate| candidate.intent_id == intent_id));
 
     let mut rotated_operator = config.status_feed_operator.clone();
-    rotated_operator.authority.key_hex = keypair(46).public_key().to_hex();
+    rotated_operator.authority.key_hex = keypair(46).public_key().to_text();
     rotated_operator.authority.key_epoch += 1;
     rotated_operator.authorization_sha256 = sha256_hex(b"rotated-status-operator-authorization");
     let rotated_publisher =

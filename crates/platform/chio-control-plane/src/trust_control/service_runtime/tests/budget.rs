@@ -4,7 +4,6 @@ use super::super::client::{build_client, should_retry_status};
 use super::super::errors::{
     into_budget_store_error, into_receipt_store_error, into_revocation_store_error,
 };
-use super::super::issuance::ensure_signed_by_trusted_authority;
 use super::support::{assert_json_post, StaticResponseServer};
 use chio_kernel::budget_store::ReservedHoldEnvelope;
 use chio_test_support::prelude::*;
@@ -1240,8 +1239,8 @@ fn remote_budget_store_preserves_authority_term_and_commit_metadata() {
 
 #[test]
 fn authority_key_cache_from_status_validates_and_deduplicates_current_key() {
-    let current = Keypair::generate().public_key().to_hex();
-    let trusted_only = Keypair::generate().public_key().to_hex();
+    let current = Keypair::generate().public_key().id().to_hex();
+    let trusted_only = Keypair::generate().public_key().id().to_hex();
 
     let cache = AuthorityKeyCache::from_status(&TrustAuthorityStatus {
         configured: true,
@@ -1302,22 +1301,6 @@ fn authority_key_cache_from_status_validates_and_deduplicates_current_key() {
     assert!(unconfigured
         .to_string()
         .contains("does not have an authority configured"));
-}
-
-#[test]
-fn trusted_authority_signer_check_accepts_rotated_keys() {
-    let current = Keypair::generate().public_key();
-    let previous = Keypair::generate().public_key();
-    let outsider = Keypair::generate().public_key();
-    let trusted = vec![previous.clone(), current];
-
-    ensure_signed_by_trusted_authority("trust activation", &previous, &trusted)
-        .test_expect("previous authority key should remain trusted");
-    let error = ensure_signed_by_trusted_authority("trust activation", &outsider, &trusted)
-        .test_expect_err("outsider signer should fail closed");
-    assert!(error
-        .to_string()
-        .contains("does not match a trusted trust-control authority signer"));
 }
 
 #[test]

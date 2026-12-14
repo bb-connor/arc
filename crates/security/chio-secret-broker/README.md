@@ -62,7 +62,7 @@ available without enabling kernel integration.
 
 ## Guarantees
 
-- `verify_capability` pins issuer, algorithm, audience, and validity interval;
+- `verify_capability` pins issuer, audience, and validity interval;
   `verify_request_proof` binds the caller key, request digests, and freshness.
 - `BrokerService` requires authenticated registration and retained preparation,
   verifies the original capture, and durably claims dispatch before transport.

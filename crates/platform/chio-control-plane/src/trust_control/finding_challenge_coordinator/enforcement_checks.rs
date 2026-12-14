@@ -15,7 +15,10 @@ impl FindingChallengeCoordinator {
         identity: &FindingLiabilityIdentity<'_>,
         now: u64,
     ) -> Result<u64, ChallengeCoordinatorError> {
-        verify_signed_market_terms(terms)
+        // The seller is a market party: its key resolves only through the
+        // market resolver (the listing pin or `partyKeys`), so an unenrolled
+        // seller refuses here.
+        verify_signed_market_terms(terms, &terms.body.seller, &self.market_config)
             .map_err(|error| ChallengeCoordinatorError::TermsEnvelope(error.to_string()))?;
         if terms.body.finding_id != identity.finding_id {
             return Err(ChallengeCoordinatorError::TermsBinding("finding_id"));
@@ -530,7 +533,7 @@ impl FindingChallengeCoordinator {
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownPenaltyAuthorityPolicy)?;
         if enforcement.body.penalty_authority_id != historical_pin.authority_id
-            || enforcement.body.penalty_key.to_hex() != historical_pin.key_hex
+            || historical_pin.key().ok().map(|key| key.id()) != Some(enforcement.body.penalty_key)
             || enforcement.body.penalty_key_epoch != historical_pin.key_epoch
             || enforcement.body.penalty_valid_from != historical_pin.valid_from
             || enforcement.body.penalty_valid_until != historical_pin.valid_until
@@ -548,8 +551,13 @@ impl FindingChallengeCoordinator {
             now,
             "historical penalty",
         )?;
-        verify_pinned_envelope(penalty, &historical_key, "market penalty")
-            .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
+        verify_pinned_envelope(
+            penalty,
+            &historical_key.id(),
+            "market penalty",
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
         if digest != enforcement.body.penalty_envelope_sha256 {
             return Err(ChallengeCoordinatorError::Settlement(
                 "enforcement does not bind the presented penalty envelope".to_owned(),
@@ -666,7 +674,7 @@ impl FindingChallengeCoordinator {
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownEvaluatorPolicy)?;
         if historical_pin.authority_id != outcome.body.evaluator_authority_id
-            || historical_pin.key_hex != outcome.body.evaluator_key.to_hex()
+            || historical_pin.key().ok().map(|key| key.id()) != Some(outcome.body.evaluator_key)
             || historical_pin.key_epoch != outcome.body.evaluator_key_epoch
             || historical_pin.valid_from != outcome.body.evaluator_valid_from
             || historical_pin.valid_until != outcome.body.evaluator_valid_until
@@ -687,7 +695,7 @@ impl FindingChallengeCoordinator {
                 }
                 other => other,
             })?;
-        verify_signed_challenge_outcome(outcome, &evaluator)
+        verify_signed_challenge_outcome(outcome, &evaluator.id(), &self.market_config)
             .map_err(|error| ChallengeCoordinatorError::OutcomeEnvelope(error.to_string()))
     }
 }

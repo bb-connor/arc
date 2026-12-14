@@ -69,7 +69,7 @@ fn transaction_passport_keypair() -> Keypair {
 
 fn sign_transaction_passport(passport: &mut TransactionPassport) {
     let keypair = transaction_passport_keypair();
-    passport.issuer = format!("did:chio:{}", keypair.public_key().to_hex());
+    passport.issuer = format!("did:chio:{}", keypair.public_key().id().to_hex());
     passport.signature = String::new();
     passport.signature =
         chio_control_plane::transaction_passport::sign_transaction_passport(passport, &keypair)
@@ -89,7 +89,7 @@ fn receipt_kernel_keypair() -> Keypair {
 }
 
 fn approval_approver() -> String {
-    format!("did:chio:{}", approval_keypair().public_key().to_hex())
+    format!("did:chio:{}", approval_keypair().public_key().id().to_hex())
 }
 
 fn signed_approval_case(value: Value) -> Value {
@@ -116,8 +116,8 @@ fn signed_value_with_key(mut value: Value, keypair: &Keypair) -> Value {
         .test_expect("artifact signs");
     value["signature"] = Value::String(format!(
         "sig-ed25519:{}:{}",
-        keypair.public_key().to_hex(),
-        signature.to_hex()
+        keypair.public_key().id().to_hex(),
+        signature.to_text()
     ));
     value
 }

@@ -108,7 +108,7 @@ impl IssuerFixture {
             status.public_key.as_deref(),
             Some(admitted.to_hex().as_str())
         );
-        assert_eq!(status.trusted_public_keys, vec![admitted.to_hex()]);
+        assert_eq!(status.trusted_public_keys, vec![admitted.to_text()]);
         if recover {
             assert_ne!(actual, admitted);
         }
