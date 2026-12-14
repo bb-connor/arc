@@ -1240,8 +1240,8 @@ fn remote_budget_store_preserves_authority_term_and_commit_metadata() {
 
 #[test]
 fn authority_key_cache_from_status_validates_and_deduplicates_current_key() {
-    let current = Keypair::generate().public_key().to_hex();
-    let trusted_only = Keypair::generate().public_key().to_hex();
+    let current = Keypair::generate().public_key().id().to_hex();
+    let trusted_only = Keypair::generate().public_key().id().to_hex();
 
     let cache = AuthorityKeyCache::from_status(&TrustAuthorityStatus {
         configured: true,

@@ -353,11 +353,12 @@ impl FindingChallengeCoordinator {
                 now,
                 "historical settlement observer",
             )?;
-            let seller = PublicKey::from_hex(&liability.seller_hex).map_err(|_| {
-                ChallengeCoordinatorError::ChallengeStore(
-                    "liability carries an invalid durable seller key".to_owned(),
-                )
-            })?;
+            let seller =
+                chio_core::crypto::KeyId::from_hex(&liability.seller_hex).map_err(|_| {
+                    ChallengeCoordinatorError::ChallengeStore(
+                        "liability carries an invalid durable seller key".to_owned(),
+                    )
+                })?;
             let (finalization_authority, _) = self.require_enforcement_signature(
                 enforcement,
                 &retained.finalization_policy,

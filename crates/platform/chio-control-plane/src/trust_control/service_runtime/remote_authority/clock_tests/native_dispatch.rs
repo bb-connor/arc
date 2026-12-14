@@ -82,7 +82,7 @@ fn dispatch_after_refresh(
         "sqlite".into(),
         source.status()?,
     );
-    assert_eq!(status.trusted_public_keys, vec![capability.issuer.to_hex()]);
+    assert_eq!(status.trusted_public_keys, vec![source.authority_public_key()?.to_text()]);
     let clock = Arc::new(MutableClock::new());
     let mut kernel = ChioKernel::new_with_clock(config(), clock.clone());
     // The first HTTP status lookup belongs to initial admission. Hold the
@@ -98,7 +98,7 @@ fn dispatch_after_refresh(
     kernel.register_tool_server(Box::new(CountingServer(effects.clone())));
     let request = ToolCallRequest {
         request_id: "expiry-during-final-status-refresh".into(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         capability,
         tool_name: "write".into(),
         server_id: "expiry-effect".into(),

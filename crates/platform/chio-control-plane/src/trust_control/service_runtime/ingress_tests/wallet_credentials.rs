@@ -34,7 +34,7 @@ impl WalletFixture {
             .ok_or("test clock before offer age")?;
         let subject = Keypair::from_seed(&[93; 32]);
         let scorecard = chio_reputation::compute_local_scorecard(
-            &subject.public_key().to_hex(),
+            &subject.public_key().id().to_hex(),
             issued_at,
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),

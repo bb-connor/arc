@@ -47,8 +47,6 @@ pub enum RevocationPartnerError {
     MalformedPresentedIssuer { issuer: String, reason: String },
     #[error("partners `{first}` and `{second}` share one issuer")]
     DuplicateIssuer { first: String, second: String },
-    #[error("partner `{0}` lists a key that is not an Ed25519 key")]
-    UnsupportedKey(String),
     #[error(
         "partner `{partner_id}` must list 1 to {MAX_PARTNER_ISSUER_KEYS} issuerPublicKeys, got {count}"
     )]
@@ -93,23 +91,19 @@ impl RevocationPartner {
 
     /// The `did:chio` of every issuer key: the issuer DIDs of the native
     /// passport credentials this partner signs.
-    pub fn issuer_dids(&self) -> Result<Vec<String>, RevocationPartnerError> {
+    pub fn issuer_dids(&self) -> Vec<String> {
         self.issuer_public_keys
             .iter()
-            .map(|key| {
-                DidChio::from_public_key(key.clone())
-                    .map(|did| did.to_string())
-                    .map_err(|_| RevocationPartnerError::UnsupportedKey(self.partner_id.clone()))
-            })
+            .map(|key| DidChio::for_public_key(key).to_string())
             .collect()
     }
 
-    /// Every distinct key the entry names, as hex.
+    /// Every distinct key the entry names, as key ids.
     fn keys(&self) -> Vec<String> {
         let mut keys = self
             .issuer_public_keys
             .iter()
-            .map(PublicKey::to_hex)
+            .map(|key| key.id().to_hex())
             .collect::<Vec<_>>();
         keys.sort();
         keys.dedup();
@@ -119,8 +113,6 @@ impl RevocationPartner {
     fn validate(&self) -> Result<(), RevocationPartnerError> {
         validate_partner_id(&self.partner_id)?;
         validate_issuer(&self.partner_id, &self.issuer)?;
-        DidChio::from_public_key(self.authority_public_key.clone())
-            .map_err(|_| RevocationPartnerError::UnsupportedKey(self.partner_id.clone()))?;
         let count = self.issuer_public_keys.len();
         if count == 0 || count > MAX_PARTNER_ISSUER_KEYS {
             return Err(RevocationPartnerError::IssuerKeyCount {

@@ -61,7 +61,7 @@ impl FindingChallengeCoordinator {
             .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
         let body = &enforcement.body;
         if body.finalization_authority_id != historical_pin.authority_id
-            || body.finalization_key.to_hex() != historical_pin.key_hex
+            || historical_pin.key().ok().map(|key| key.id()) != Some(body.finalization_key)
             || body.finalization_key_epoch != historical_pin.key_epoch
             || body.finalization_valid_from != historical_pin.valid_from
             || body.finalization_valid_until != historical_pin.valid_until
@@ -78,8 +78,13 @@ impl FindingChallengeCoordinator {
             now,
             "historical finalization",
         )?;
-        verify_pinned_envelope(enforcement, &authority, "finding challenge enforcement")
-            .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
+        verify_pinned_envelope(
+            enforcement,
+            &authority.id(),
+            "finding challenge enforcement",
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
         Ok((authority, status))
     }
 

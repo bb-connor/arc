@@ -77,13 +77,14 @@ fn operator_filing_resolver_retains_pre_rotation_authority_policies() -> TestRes
     Ok(())
 }
 
-fn production_operator_bundle(web: &MarketWeb) -> FindingOperatorBundle {
+pub(super) fn production_operator_bundle(web: &MarketWeb) -> FindingOperatorBundle {
     let mut listing = web.listing_entry();
     listing.freshness.generated_at = ISSUED_AT;
     listing.freshness.age_secs = 0;
     FindingOperatorBundle {
         schema: FINDING_OPERATOR_BUNDLE_SCHEMA.to_owned(),
         finding: web.finding.clone(),
+        namespace: web.namespace.clone(),
         listing,
         admission: web.admission.clone(),
         market_terms: web.terms.clone(),
@@ -170,7 +171,7 @@ async fn cognition_market_production_operator_purchase_survives_cache_loss() -> 
     deployment.seed_and_activate(&state).await?;
 
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -286,7 +287,7 @@ async fn cognition_market_production_operator_resumes_after_reserved_restart() -
     deployment.seed_and_activate(&state).await?;
 
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -379,7 +380,7 @@ async fn cognition_market_terminal_capacity_is_reserved_before_payment() -> Test
     deployment.seed_and_activate(&state).await?;
 
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -440,7 +441,7 @@ async fn cognition_market_pre_reservation_crash_releases_terminal_capacity_on_ex
     deployment.seed_and_activate(&state).await?;
 
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -527,7 +528,7 @@ async fn cognition_market_pre_reservation_crash_releases_capacity_on_bundle_expi
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let payer = keypair(31).public_key().to_hex();
+    let payer = keypair(31).public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -597,7 +598,7 @@ async fn cognition_market_reclaims_abandoned_capacity_before_a_new_purchase() ->
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let payer = keypair(31).public_key().to_hex();
+    let payer = keypair(31).public_key().id().to_hex();
     let path = format!("/v1/findings/{}/purchase", deployment.web.finding_id);
     let operator_db = deployment
         .database
@@ -684,7 +685,7 @@ async fn cognition_market_predispatch_release_is_a_stable_rejection() -> TestRes
     deployment.seed_and_activate(&state).await?;
 
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -766,7 +767,7 @@ async fn cognition_market_expired_reserved_restart_is_stably_rejected() -> TestR
     deployment.seed_and_activate(&state).await?;
 
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -849,7 +850,7 @@ async fn cognition_market_expired_captured_restart_refunds_before_rejection() ->
     deployment.seed_and_activate(&state).await?;
 
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -943,7 +944,7 @@ async fn cognition_market_prepared_job_revalidates_before_first_reservation() ->
     deployment.seed_and_activate(&state).await?;
 
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -1012,7 +1013,7 @@ async fn cognition_market_rejects_expired_prepared_ask_before_reservation() -> T
     deployment.seed_and_activate(&state).await?;
 
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,

@@ -2,10 +2,10 @@ use super::{
     active_response_admission_artifact_payload_digest, active_response_submission_proof_digest,
     authorization_capability_hash, canonical_json_bytes, map_approval_coordinator_error,
     opaque_admission_artifact, sha256, ActiveResponseAdmissionRequest,
-    ActiveResponseArtifactAuthorityAttestation, ActiveResponseAuthorizationRequest,
+    ActiveResponseAuthorizationRequest,
     ActiveResponseSubmissionProof, AdmissionArtifactRef, CapabilityToken, Digest32,
     GovernedApprovalRequest, GovernedApprovalToken, GovernedTransactionIntent, Hash,
-    OperatorCapabilityBinding, PortError, PortResult, PublicKey, RecordId,
+    OperatorCapabilityBinding, PortError, PortResult, RecordId,
     ResponseApprovalRequirement, ResponseEffectSpec, ResponsePlan, Serialize,
     ThresholdApprovalProposal,
 };
@@ -41,16 +41,15 @@ pub struct AttestedFindingResponsePolicySelection {
 }
 
 pub(super) const ATTESTED_FINDING_ADMISSION_ARTIFACT_BUNDLE_SCHEMA: &str =
-    "chio.attested-finding-admission-artifacts.v1";
+    "chio.attested-finding-admission-artifacts.v2";
 pub(super) const ATTESTED_FINDING_ADMISSION_ARTIFACT_BUNDLE_DIGEST_DOMAIN: &[u8] =
-    b"chio.attested-finding-admission-artifact-bundle-digest.v1\0";
+    b"chio.attested-finding-admission-artifact-bundle-digest.v2\0";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct CanonicalAttestedFindingAdmissionArtifactBundle<'a> {
     schema: &'static str,
     artifact_ref: &'a AdmissionArtifactRef,
-    authority_attestation: &'a ActiveResponseArtifactAuthorityAttestation,
     payload_digest: &'a Digest32,
 }
 
@@ -81,7 +80,6 @@ pub(super) struct KernelAttestedFindingAdmissionArtifactPayload {
     operator_capability: CapabilityToken,
     governed_intent: GovernedTransactionIntent,
     submission_proof: ActiveResponseSubmissionProof,
-    authority_attestation: ActiveResponseArtifactAuthorityAttestation,
     threshold_proposal: Option<ThresholdApprovalProposal>,
     approval_tokens: Vec<GovernedApprovalToken>,
 }
@@ -93,7 +91,6 @@ impl AttestedFindingAdmissionArtifacts {
         operator_capability: CapabilityToken,
         governed_intent: GovernedTransactionIntent,
         submission_proof: ActiveResponseSubmissionProof,
-        authority_attestation: ActiveResponseArtifactAuthorityAttestation,
         threshold_proposal: Option<ThresholdApprovalProposal>,
         approval_tokens: Vec<GovernedApprovalToken>,
     ) -> Self {
@@ -104,7 +101,6 @@ impl AttestedFindingAdmissionArtifacts {
                     operator_capability,
                     governed_intent,
                     submission_proof,
-                    authority_attestation,
                     threshold_proposal,
                     approval_tokens,
                 },
@@ -125,11 +121,7 @@ impl AttestedFindingAdmissionArtifacts {
                     &payload.approval_tokens,
                 )
                 .map_err(|_| PortError::integrity_failure())?;
-                canonical_admission_artifact_bundle_digest(
-                    &payload.artifact_ref,
-                    &payload.authority_attestation,
-                    &payload_digest,
-                )
+                canonical_admission_artifact_bundle_digest(&payload.artifact_ref, &payload_digest)
             }
             #[cfg(test)]
             AttestedFindingAdmissionArtifactPayload::Synthetic { digest } => {
@@ -142,11 +134,13 @@ impl AttestedFindingAdmissionArtifacts {
         }
     }
 
-    pub fn verify_authority_attestation(
+    /// Binds the artifacts to the reserved plan. The submission proof must
+    /// verify, carry the plan's action and tenant, and be live at admission
+    /// time inside the plan window. The kernel binds its submitter.
+    pub fn verify_admission_artifacts(
         &self,
         expected_ref: &AdmissionArtifactRef,
         response_plan: &ResponsePlan,
-        expected_authority: &PublicKey,
         admission_time_unix_ms: u64,
     ) -> PortResult<Digest32> {
         match &self.payload {
@@ -164,54 +158,25 @@ impl AttestedFindingAdmissionArtifacts {
                 let proof_digest =
                     active_response_submission_proof_digest(&payload.submission_proof)
                         .map_err(|_| PortError::integrity_failure())?;
-                let attestation = &payload.authority_attestation.body;
-                let plan_body_hash = digest_from_canonical_hex(
-                    payload.submission_proof.body.plan_body_hash.as_str(),
-                )?;
-                let governed_intent_hash = digest_from_canonical_hex(
-                    payload.submission_proof.body.governed_intent_hash.as_str(),
-                )?;
-                let signature_valid = payload
-                    .authority_attestation
-                    .verify_integrity_embedded_key()
-                    .map_err(|_| PortError::integrity_failure())?;
+                let proof = &payload.submission_proof.body;
                 if &payload.artifact_ref != expected_ref
-                    || &attestation.artifact_ref != expected_ref
-                    || attestation.action_id != response_plan.action_id
-                    || attestation.tenant_id != response_plan.tenant_id
-                    || attestation.artifact_payload_digest != payload_digest
-                    || attestation.submission_proof_digest != proof_digest
-                    || attestation.plan_body_hash != plan_body_hash
-                    || attestation.governed_intent_hash != governed_intent_hash
-                    || attestation.submitter != payload.submission_proof.body.submitter
-                    || &attestation.authority != expected_authority
-                    || payload.submission_proof.body.action_id.as_str()
-                        != response_plan.action_id.as_str()
-                    || payload.submission_proof.body.tenant_id != response_plan.tenant_id
+                    || proof.action_id.as_str() != response_plan.action_id.as_str()
+                    || proof.tenant_id != response_plan.tenant_id
                     || !payload
                         .submission_proof
                         .verify_integrity_embedded_key()
                         .map_err(|_| PortError::integrity_failure())?
-                    || attestation.issued_at_unix_ms
-                        != payload.submission_proof.body.issued_at_unix_ms
-                    || attestation.expires_at_unix_ms
-                        != payload.submission_proof.body.expires_at_unix_ms
-                    || attestation.issued_at_unix_ms < response_plan.created_at_unix_ms
-                    || attestation.issued_at_unix_ms >= response_plan.expires_at_unix_ms
-                    || attestation.issued_at_unix_ms > admission_time_unix_ms
-                    || admission_time_unix_ms >= attestation.expires_at_unix_ms
-                    || attestation.expires_at_unix_ms > response_plan.expires_at_unix_ms
+                    || proof.issued_at_unix_ms < response_plan.created_at_unix_ms
+                    || proof.issued_at_unix_ms >= response_plan.expires_at_unix_ms
+                    || proof.issued_at_unix_ms > admission_time_unix_ms
+                    || admission_time_unix_ms >= proof.expires_at_unix_ms
+                    || proof.expires_at_unix_ms > response_plan.expires_at_unix_ms
                     || payload_digest.is_zero()
                     || proof_digest.is_zero()
-                    || !signature_valid
                 {
                     return Err(PortError::integrity_failure());
                 }
-                canonical_admission_artifact_bundle_digest(
-                    &payload.artifact_ref,
-                    &payload.authority_attestation,
-                    &payload_digest,
-                )
+                canonical_admission_artifact_bundle_digest(&payload.artifact_ref, &payload_digest)
             }
             #[cfg(test)]
             AttestedFindingAdmissionArtifactPayload::Synthetic { digest } => {
@@ -276,7 +241,6 @@ pub(super) fn governed_approval_request_from_native(
     .map_err(|_| PortError::integrity_failure())?;
     let artifact_digest = canonical_admission_artifact_bundle_digest(
         request.admission_artifact_ref(),
-        request.artifact_authority_attestation(),
         &payload_digest,
     )?;
     let admission_artifact =
@@ -299,7 +263,6 @@ pub(super) fn governed_approval_request_from_native(
 
 pub(super) fn canonical_admission_artifact_bundle_digest(
     artifact_ref: &AdmissionArtifactRef,
-    authority_attestation: &ActiveResponseArtifactAuthorityAttestation,
     payload_digest: &Digest32,
 ) -> PortResult<Digest32> {
     if payload_digest.is_zero() {
@@ -308,7 +271,6 @@ pub(super) fn canonical_admission_artifact_bundle_digest(
     let body = CanonicalAttestedFindingAdmissionArtifactBundle {
         schema: ATTESTED_FINDING_ADMISSION_ARTIFACT_BUNDLE_SCHEMA,
         artifact_ref,
-        authority_attestation,
         payload_digest,
     };
     let canonical = canonical_json_bytes(&body).map_err(|_| PortError::integrity_failure())?;

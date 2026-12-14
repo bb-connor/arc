@@ -1598,7 +1598,7 @@ pub(crate) async fn execute_federated_issue(
         match store.get_federated_share_for_capability(upstream_capability_id) {
             Ok(Some((share, snapshot))) => {
                 if let Some(policy) = payload.delegation_policy.as_ref() {
-                    if share.signer_public_key != policy.body.signer_public_key.to_hex() {
+                    if share.signer_public_key != policy.body.signer_public_key.to_text() {
                         return Err(plain_http_error(
                             StatusCode::FORBIDDEN,
                             "delegation policy signer must match the signer that shared the imported upstream evidence package",

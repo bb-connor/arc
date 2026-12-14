@@ -1,4 +1,4 @@
-use chio_core::crypto::{Ed25519Backend, ExemptFormat, Keypair, SigningAlgorithm, SigningBackend};
+use chio_core::crypto::{ExemptFormat, Keypair, Signer};
 use chio_core::receipt::authoritative_spend::PresentedNonceView;
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::{canonical_json_bytes, message::SignedExecutionNonce};
@@ -22,7 +22,7 @@ fn payload() -> VerifiedFixPayload {
 }
 
 fn sign_evidence(
-    backend: &dyn SigningBackend,
+    backend: &dyn Signer,
 ) -> Result<(Vec<ChioReceipt>, Vec<SignedExecutionNonce>), String> {
     let receipts = build_evidence_receipts(backend, ISSUED_AT, &payload())?;
     let nonces = receipts
@@ -32,21 +32,16 @@ fn sign_evidence(
     Ok((receipts, nonces))
 }
 
-fn assert_signed_by(
-    backend: &dyn SigningBackend,
-    algorithm: SigningAlgorithm,
-) -> Result<(), String> {
+fn assert_signed_by(backend: &dyn Signer) -> Result<(), String> {
     let key = backend.public_key().map_err(|error| error.to_string())?;
     let (receipts, nonces) = sign_evidence(backend)?;
     assert_eq!(receipts.len(), 2);
     assert_eq!(nonces.len(), receipts.len());
     for (receipt, nonce) in receipts.iter().zip(&nonces) {
         assert_eq!(receipt.kernel_key, key);
-        assert_eq!(receipt.signature.algorithm(), algorithm);
         assert!(receipt
             .verify_integrity_embedded_key()
             .map_err(|e| e.to_string())?);
-        assert_eq!(nonce.signature.algorithm(), algorithm);
         assert!(nonce.verify_signed_by(&key));
     }
     Ok(())
@@ -54,13 +49,13 @@ fn assert_signed_by(
 
 #[test]
 fn evidence_receipts_and_nonces_verify_under_the_production_backend_key() -> Result<(), String> {
-    assert_signed_by(&Ed25519Backend::generate(), SigningAlgorithm::Ed25519)
+    assert_signed_by(&Keypair::generate())
 }
 
 #[test]
 fn nonce_signing_refuses_a_backend_that_is_not_the_receipt_kernel() -> Result<(), String> {
-    let (receipts, _) = sign_evidence(&Ed25519Backend::generate())?;
-    let other = Ed25519Backend::generate();
+    let (receipts, _) = sign_evidence(&Keypair::generate())?;
+    let other = Keypair::generate();
     assert_eq!(
         signed_nonce(&receipts[0], &other).err(),
         Some(
@@ -74,7 +69,7 @@ fn nonce_signing_refuses_a_backend_that_is_not_the_receipt_kernel() -> Result<()
 #[test]
 fn nonce_signed_over_bare_canonical_bytes_is_refused() -> Result<(), String> {
     let seed = [7_u8; 32];
-    let (_, nonces) = sign_evidence(&Ed25519Backend::new(Keypair::from_seed(&seed)))?;
+    let (_, nonces) = sign_evidence(&Keypair::from_seed(&seed))?;
     let signer = Keypair::from_seed(&seed);
     let mut bare = nonces[0].clone();
     assert!(bare.verify_signed_by(&signer.public_key()));
