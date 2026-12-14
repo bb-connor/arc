@@ -17,8 +17,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chio_chaos::{
-    ack_line, chaos_iterations, chaos_receipt, check_durable_acks, wait_until_healthy, ChaosError,
+    ack_line, chaos_iterations, chaos_receipt, chaos_receipt_trust, chaos_signer,
+    check_durable_acks, wait_until_healthy, ChaosError,
 };
+use chio_core_types::crypto::{Keypair, PublicKey, RoleSigner};
+use chio_core_types::receipt::body::ChioReceipt;
+use chio_kernel::receipt_store::ReceiptTrustSource;
 use chio_kernel::ReceiptStoreError;
 use chio_store_sqlite::{SqlitePoolConfig, SqliteReceiptStore};
 
@@ -29,6 +33,32 @@ const DEFAULT_STORE_FAULT_ITERATIONS: u64 = 1;
 /// Maximum time a maintenance window may go without a successful concurrent
 /// append before the retention race fails as a no-op.
 const RETENTION_PROGRESS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The dedicated benchmark Receipt identity of one scenario round and its
+/// independently derived pin, which every store of the round trusts.
+struct RunIdentity {
+    signer: RoleSigner,
+    pinned: PublicKey,
+}
+
+impl RunIdentity {
+    fn generate() -> Self {
+        let keypair = Keypair::generate();
+        let pinned = keypair.public_key();
+        Self {
+            signer: chaos_signer(keypair),
+            pinned,
+        }
+    }
+
+    fn trust(&self) -> Result<ReceiptTrustSource, ChaosError> {
+        chaos_receipt_trust(&self.pinned)
+    }
+
+    fn receipt(&self, unique: &str, timestamp: u64) -> Result<ChioReceipt, ChaosError> {
+        chaos_receipt(unique, timestamp, &self.signer)
+    }
+}
 
 /// Map any `Display` error into a boot failure with context.
 fn boot<E: std::fmt::Display>(context: &str) -> impl Fn(E) -> ChaosError + '_ {
@@ -112,12 +142,13 @@ fn is_disk_full_message(text: &str) -> bool {
 /// `ack <seq>` line. Mirrors the crash victim's contract: a recorded ack means
 /// the store promised the receipt was durable.
 fn append_flush_ack(
+    run: &RunIdentity,
     store: &SqliteReceiptStore,
     ack_file: &mut std::fs::File,
     unique: &str,
     timestamp: u64,
 ) -> Result<(), ChaosError> {
-    let receipt = chaos_receipt(unique, timestamp)?;
+    let receipt = run.receipt(unique, timestamp)?;
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
         .map_err(invariant("append pre-fault receipt"))?;
@@ -145,6 +176,7 @@ fn chaos_enospc_denies_typed_and_recovers() -> Result<(), ChaosError> {
 }
 
 fn run_enospc_round(round: u64) -> Result<(), ChaosError> {
+    let run = Arc::new(RunIdentity::generate());
     eprintln!("ENOSPC chaos round {round}");
     let dir = tempfile::tempdir().map_err(boot("tempdir"))?;
     let db = dir.path().join("enospc.db");
@@ -154,7 +186,8 @@ fn run_enospc_round(round: u64) -> Result<(), ChaosError> {
     // of pre-fault receipts, then (after the store closes) measure the page
     // count so the cap can sit just above the schema-and-data floor.
     {
-        let store = SqliteReceiptStore::open(&db).map_err(boot("open baseline store"))?;
+        let store =
+            SqliteReceiptStore::open(&db, run.trust()?).map_err(boot("open baseline store"))?;
         let mut ack_file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -162,6 +195,7 @@ fn run_enospc_round(round: u64) -> Result<(), ChaosError> {
             .map_err(boot("open ack file"))?;
         for i in 0..24u64 {
             append_flush_ack(
+                &run,
                 &store,
                 &mut ack_file,
                 &format!("enospc-{round}-pre-{i}"),
@@ -175,14 +209,14 @@ fn run_enospc_round(round: u64) -> Result<(), ChaosError> {
     // Phase B: reopen capped and append until the bound rejects a write.
     let mut fault: Option<ReceiptStoreError> = None;
     {
-        let store = SqliteReceiptStore::open_with_pool_config(&db, capped(cap))
+        let store = SqliteReceiptStore::open_with_pool_config(&db, capped(cap), run.trust()?)
             .map_err(boot("reopen capped store"))?;
         let mut ack_file = OpenOptions::new()
             .append(true)
             .open(&ack)
             .map_err(boot("reopen ack file"))?;
         for i in 0..50_000u64 {
-            let receipt = chaos_receipt(&format!("enospc-{round}-cap-{i}"), 1_000 + i)?;
+            let receipt = run.receipt(&format!("enospc-{round}-cap-{i}"), 1_000 + i)?;
             let seq = match store.append_chio_receipt_returning_seq(&receipt) {
                 Ok(seq) => seq,
                 Err(error) => {
@@ -219,7 +253,7 @@ fn run_enospc_round(round: u64) -> Result<(), ChaosError> {
         // SQLITE_FULL or (once the store-wide fault poisons the verified head)
         // with a poisoned-head Conflict.
         for i in 0..8u64 {
-            let receipt = chaos_receipt(&format!("enospc-{round}-after-{i}"), 2_000 + i)?;
+            let receipt = run.receipt(&format!("enospc-{round}-after-{i}"), 2_000 + i)?;
             match store.append_chio_receipt_returning_seq(&receipt) {
                 Ok(seq) => {
                     return Err(ChaosError::InvariantViolated(format!(
@@ -234,14 +268,18 @@ fn run_enospc_round(round: u64) -> Result<(), ChaosError> {
     // Phase C: reopen with a larger cap. Recovery must be clean: health OK,
     // appends succeed, and every pre-fault durable ack survives.
     {
-        let store = SqliteReceiptStore::open_with_pool_config(&db, capped(cap.saturating_mul(8)))
-            .map_err(boot("reopen recovered store"))?;
+        let store = SqliteReceiptStore::open_with_pool_config(
+            &db,
+            capped(cap.saturating_mul(8)),
+            run.trust()?,
+        )
+        .map_err(boot("reopen recovered store"))?;
         wait_until_healthy(
             &store,
             "recovery health after reopen with a larger page cap",
         )?;
-        check_durable_acks(&store, &ack)?;
-        let receipt = chaos_receipt(&format!("enospc-{round}-recovered"), 3_000_000)?;
+        check_durable_acks(&store, &ack, &run.pinned)?;
+        let receipt = run.receipt(&format!("enospc-{round}-recovered"), 3_000_000)?;
         store
             .append_chio_receipt_returning_seq(&receipt)
             .map_err(invariant("append after recovery"))?;
@@ -264,13 +302,14 @@ fn chaos_wedged_writer_yields_typed_busy_deny() -> Result<(), ChaosError> {
 }
 
 fn run_wedged_writer_round(round: u64) -> Result<(), ChaosError> {
+    let run = Arc::new(RunIdentity::generate());
     eprintln!("wedged-writer chaos round {round}");
     let dir = tempfile::tempdir().map_err(boot("tempdir"))?;
     let db = dir.path().join("wedged.db");
-    let store = Arc::new(SqliteReceiptStore::open(&db).map_err(boot("open store"))?);
+    let store = Arc::new(SqliteReceiptStore::open(&db, run.trust()?).map_err(boot("open store"))?);
 
     // Seed one receipt so the writer head is verified before the wedge lands.
-    let seed = chaos_receipt(&format!("wedged-{round}-seed"), 1)?;
+    let seed = run.receipt(&format!("wedged-{round}-seed"), 1)?;
     store
         .append_chio_receipt_returning_seq(&seed)
         .map_err(invariant("seed append"))?;
@@ -295,7 +334,7 @@ fn run_wedged_writer_round(round: u64) -> Result<(), ChaosError> {
     // failure rather than wedging CI.
     let watchdog = Duration::from_secs(30);
     let append_store = Arc::clone(&store);
-    let receipt = chaos_receipt(&format!("wedged-{round}-blocked"), 2)?;
+    let receipt = run.receipt(&format!("wedged-{round}-blocked"), 2)?;
     let (sender, receiver) = std::sync::mpsc::channel();
     let start = Instant::now();
     std::thread::spawn(move || {
@@ -347,7 +386,7 @@ fn run_wedged_writer_round(round: u64) -> Result<(), ChaosError> {
     store
         .reseed_verified_head()
         .map_err(invariant("reseed head after wedge released"))?;
-    let recovered = chaos_receipt(&format!("wedged-{round}-recovered"), 3)?;
+    let recovered = run.receipt(&format!("wedged-{round}-recovered"), 3)?;
     store
         .append_chio_receipt_returning_seq(&recovered)
         .map_err(invariant("append after wedge released"))?;
@@ -368,15 +407,16 @@ fn chaos_retention_under_load_keeps_verified_head() -> Result<(), ChaosError> {
 }
 
 fn run_retention_under_load_round(round: u64) -> Result<(), ChaosError> {
+    let run = Arc::new(RunIdentity::generate());
     eprintln!("retention-under-load chaos round {round}");
     let dir = tempfile::tempdir().map_err(boot("tempdir"))?;
     let db = dir.path().join("retention.db");
     let archive = dir.path().join("archive.db");
-    let store = Arc::new(SqliteReceiptStore::open(&db).map_err(boot("open store"))?);
+    let store = Arc::new(SqliteReceiptStore::open(&db, run.trust()?).map_err(boot("open store"))?);
 
     // Seed a committed prefix to snapshot the floor against.
     for i in 0..16u64 {
-        let receipt = chaos_receipt(&format!("retention-{round}-seed-{i}"), i + 1)?;
+        let receipt = run.receipt(&format!("retention-{round}-seed-{i}"), i + 1)?;
         store
             .append_chio_receipt_returning_seq(&receipt)
             .map_err(invariant("seed append"))?;
@@ -394,10 +434,12 @@ fn run_retention_under_load_round(round: u64) -> Result<(), ChaosError> {
     let worker_store = Arc::clone(&store);
     let worker_stop = Arc::clone(&stop);
     let worker_appended = Arc::clone(&appended);
+    let worker_run = Arc::clone(&run);
     let worker = std::thread::spawn(move || -> Result<(), ChaosError> {
         let mut i = 0u64;
         while !worker_stop.load(Ordering::Relaxed) {
-            let receipt = chaos_receipt(&format!("retention-{round}-load-{i}"), 100_000 + i)?;
+            let receipt =
+                worker_run.receipt(&format!("retention-{round}-load-{i}"), 100_000 + i)?;
             worker_store
                 .append_chio_receipt_returning_seq(&receipt)
                 .map_err(invariant("concurrent append during retention load"))?;
@@ -482,7 +524,8 @@ fn run_retention_under_load_round(round: u64) -> Result<(), ChaosError> {
     // Recovery must survive a real process-style handle boundary. Reopen the
     // database, wait for the new writer actor to report healthy, recheck the
     // durable floor, and only then perform the final append probe.
-    let reopened = SqliteReceiptStore::open(&db).map_err(boot("reopen after retention load"))?;
+    let reopened =
+        SqliteReceiptStore::open(&db, run.trust()?).map_err(boot("reopen after retention load"))?;
     wait_until_healthy(
         &reopened,
         "reopened store health after retention under load",
@@ -495,7 +538,7 @@ fn run_retention_under_load_round(round: u64) -> Result<(), ChaosError> {
             "latest_committed_entry_seq regressed across retention reopen: {seq_after} -> {reopened_seq}"
         )));
     }
-    let receipt = chaos_receipt(&format!("retention-{round}-final"), 200_000_000)?;
+    let receipt = run.receipt(&format!("retention-{round}-final"), 200_000_000)?;
     reopened
         .append_chio_receipt_returning_seq(&receipt)
         .map_err(invariant("append after retention recovery reopen"))?;

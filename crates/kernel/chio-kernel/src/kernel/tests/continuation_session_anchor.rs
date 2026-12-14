@@ -2,6 +2,7 @@
 //! field can turn a genuine persisted parent into a new authorization.
 
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use chio_core::receipt::metadata::ReceiptSessionAnchorV1;
 
 const PARENT_TIMESTAMP: u64 = 1_800_000_000;
@@ -439,6 +440,7 @@ fn evaluate_in_session(
     request.agent_id = agent.public_key().id().to_hex();
     kernel
         .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &context,
             &request,
             &mut NoopNestedFlowClient,

@@ -500,7 +500,6 @@ fn kernel_allows_tool_call_without_model_metadata_when_grant_has_no_model_constr
         ..ChioScope::default()
     };
     set_capability_trust_root_for_scope(&kernel, &scope);
-    let snapshot = kernel.authority_snapshot();
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let request = make_request_with_arguments(

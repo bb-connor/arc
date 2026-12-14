@@ -7,9 +7,14 @@ use chio_anchor::{
     prepare_solana_memo_publication, AnchorEmergencyControls, AnchorEmergencyMode,
     AnchorIndexerStatus, AnchorLaneHealthStatus, AnchorLaneKind, AnchorOperationKind,
 };
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::checkpoint::KernelCheckpoint;
-use chio_kernel::checkpoint::build_checkpoint;
+use chio_kernel_core::evidence_verify::{
+    build_checkpoint_with_previous_at, CheckpointSigner, CheckpointSigningContext,
+};
+use chio_security_types::clock::UnixMillis;
 
 fn test_ok<T, E>(result: Result<T, E>, context: &str) -> T
 where
@@ -22,14 +27,23 @@ where
 }
 
 fn checkpoint(seq: u64) -> KernelCheckpoint {
-    let keypair = Keypair::from_seed(&[seq as u8; 32]);
+    let signer = RoleSigner::new(
+        AuthorityRole::Checkpoint,
+        Arc::new(Keypair::from_seed(&[seq as u8; 32])),
+    );
+    let context = CheckpointSigningContext {
+        signer: test_ok(CheckpointSigner::new(&signer), "checkpoint signer"),
+        issued_at: UnixMillis::new(1_700_000_000_000),
+    };
     test_ok(
-        build_checkpoint(
+        build_checkpoint_with_previous_at(
             seq,
             seq.saturating_mul(10),
             seq.saturating_mul(10),
             &[format!("receipt-{seq}").into_bytes()],
-            &keypair,
+            context,
+            None,
+            &[],
         ),
         "build checkpoint",
     )

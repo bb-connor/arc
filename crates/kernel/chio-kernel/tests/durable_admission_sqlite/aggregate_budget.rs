@@ -26,14 +26,17 @@ fn aggregate_invocation_budget_exhausts_across_grants_atomically(
     let operations = std::sync::Arc::new(authority.admission_operation_store());
     let budget = std::sync::Arc::new(authority.budget_store());
     let keypair = Keypair::generate();
+    let origins = RetainedTestOrigins::new();
     let mut kernel = ChioKernel::new_with_clock(
         kernel_config(keypair.clone())?,
         chio_test_support::clock::clock(),
-    );
+    )?;
     kernel.set_durable_admission_store(
         operations.clone(),
         std::sync::Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        origins.clone(),
+        origins.clone(),
     )?;
     kernel.set_budget_store_handle(budget.clone());
     let invocations = std::sync::Arc::new(AtomicU64::new(0));
@@ -51,7 +54,8 @@ fn aggregate_invocation_budget_exhausts_across_grants_atomically(
         max_invocations: 1,
         root_binding: None,
     });
-    first.capability = CapabilityToken::sign(body, &keypair)?;
+    let snapshot = kernel.authority_snapshot();
+    first.capability = CapabilityToken::sign(body, snapshot.authorities().capability())?;
 
     let first_response = kernel.evaluate_tool_call_blocking(&first)?;
     assert_eq!(
@@ -61,7 +65,7 @@ fn aggregate_invocation_budget_exhausts_across_grants_atomically(
         first_response.reason
     );
 
-    assert!(first_response.receipt.verify_integrity_embedded_key()?);
+    assert!(first_response.receipt.verify_signature(&keypair.public_key())?);
     let metadata: AdmissionReceiptMetadataV1 = serde_json::from_value(
         first_response
             .receipt
@@ -87,7 +91,7 @@ fn aggregate_invocation_budget_exhausts_across_grants_atomically(
         &chio_kernel::budget_store::BudgetQuotaKey::grant(first.capability.id.clone(), 1),
     )?;
     assert!(second_grant_usage.is_none());
-    assert!(second_response.receipt.verify_integrity_embedded_key()?);
+    assert!(second_response.receipt.verify_signature(&keypair.public_key())?);
     assert_eq!(
         second_response
             .receipt

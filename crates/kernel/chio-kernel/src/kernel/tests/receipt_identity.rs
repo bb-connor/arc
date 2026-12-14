@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 fn fixture() -> (ChioKernel, ToolCallRequest, Arc<AtomicU64>) {
     let mut kernel = make_kernel(make_config());
@@ -55,7 +56,9 @@ fn expired_refusal(nested: bool) {
     let mut body = request.capability.body();
     body.issued_at = now.saturating_sub(10);
     body.expires_at = now.saturating_sub(1);
-    request.capability = CapabilityToken::sign(body, &kernel.config.keypair).unwrap();
+    request.capability =
+        CapabilityToken::sign(body, kernel.authority_snapshot().authorities().capability())
+            .unwrap();
     let metadata = Some(serde_json::json!({"client_note": "preserved"}));
     let response = if nested {
         let context = make_operation_context(
@@ -64,6 +67,7 @@ fn expired_refusal(nested: bool) {
             &request.agent_id,
         );
         kernel.evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &context,
             &request,
             &mut NoopNestedFlowClient,
@@ -79,7 +83,7 @@ fn expired_refusal(nested: bool) {
         .as_deref()
         .is_some_and(|reason| reason.contains("expired")));
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
-    assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel)).unwrap());
     let metadata = response.receipt.metadata.as_ref().unwrap();
     assert_eq!(metadata["client_note"], "preserved");
     assert_eq!(
@@ -106,7 +110,7 @@ fn healthy_allow_remains_signed_and_executes_once() {
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
-    assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel)).unwrap());
 }
 
 #[test]
@@ -157,7 +161,7 @@ fn reusable_refusals_bind_identical_request_ids_to_distinct_tenants() {
         .unwrap();
         assert_eq!(response.verdict, Verdict::Deny);
         assert_eq!(response.receipt.tenant_id.as_deref(), Some(tenant));
-        assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+        assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel)).unwrap());
         let metadata = response.receipt.metadata.as_ref().unwrap();
         assert_eq!(
             metadata["receipt_context"]["request_id"],

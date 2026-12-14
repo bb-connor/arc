@@ -1,5 +1,6 @@
 //! Adversarial coordinator callbacks, not SQLite source or commit qualification.
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use crate::admission_operation::dpop_claim::*;
 use crate::admission_operation::{AdmissionDigest, AdmissionRecoveryLease};
 use crate::dpop::authority::DpopReplayAuthority;
@@ -456,6 +457,7 @@ fn nested_flow_uses_operation_owned_dpop_acquisition() {
         .expect("parent");
     let response = kernel
         .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent,
             &request,
             &mut NoopNestedFlowClient,

@@ -31,7 +31,7 @@
     "chain_id": { "type": "string", "minLength": 1 },
     "capital_instruction": { "type": "object" },
     "bond": { "type": "object" },
-    "settlement_path": { "enum": ["dual_signature", "merkle_proof"] },
+    "settlement_path": { "enum": ["release_authorization"] },
     "settlement_amount": { "$ref": "#/$defs/money" },
     "escrow_id": { "type": "string", "minLength": 1 },
     "escrow_contract": { "type": "string", "minLength": 1 },

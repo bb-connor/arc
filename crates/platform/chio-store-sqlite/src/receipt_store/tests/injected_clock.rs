@@ -8,11 +8,11 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn sqlite_injected_receipt_clock_reaches_writer_and_checkpoint_builders() -> TestResult {
     let (_temp, path) = temp_db("injected-receipt-clock")?;
     let clock = TestClock::new();
-    let store = SqliteReceiptStore::open_with_clock(&path, clock.clone())?;
+    let store = SqliteReceiptStore::open_with_clock(&path, clock.clone(), receipt_trust()).map(with_test_keys)?;
     let keypair = receipt_test_keypair();
     let first = sample_receipt_with_keypair("injected-first", 1, &keypair);
     store.append_chio_receipt_returning_seq(&first)?;
-    store.create_next_receipt_checkpoint(1, &keypair)?;
+    store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
     assert_eq!(
         store
             .load_checkpoint_by_seq(1)?
@@ -21,7 +21,7 @@ fn sqlite_injected_receipt_clock_reaches_writer_and_checkpoint_builders() -> Tes
             .issued_at,
         42
     );
-    store.enable_background_checkpoints(signer(&keypair, 1))?;
+    store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 1))?;
     store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
         "injected-second",
         2,
@@ -65,7 +65,7 @@ fn sqlite_injected_receipt_clock_fault_preserves_evidence_and_reconciliation() -
     ] {
         let (_temp, path) = temp_db("injected-receipt-fault")?;
         let clock = TestClock::new();
-        let store = SqliteReceiptStore::open_with_clock(&path, clock.clone())?;
+        let store = SqliteReceiptStore::open_with_clock(&path, clock.clone(), receipt_trust()).map(with_test_keys)?;
         let keypair = receipt_test_keypair();
         let receipt = sample_receipt_with_keypair("injected-retained", 1, &keypair);
         store.append_chio_receipt_returning_seq(&receipt)?;
@@ -98,14 +98,14 @@ fn sqlite_injected_receipt_clock_fault_preserves_evidence_and_reconciliation() -
 #[test]
 fn sqlite_injected_retention_clock_stamps_tombstones() -> TestResult {
     let (temp, path) = temp_db("injected-retention-clock")?;
-    let store = SqliteReceiptStore::open_with_clock(&path, Arc::new(FixedClock::new(300_000)))?;
+    let store = SqliteReceiptStore::open_with_clock(&path, Arc::new(FixedClock::new(300_000)), receipt_trust()).map(with_test_keys)?;
     let keypair = receipt_test_keypair();
     store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
         "retention-clock",
         1,
         &keypair,
     ))?;
-    store.create_next_receipt_checkpoint(1, &keypair)?;
+    store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
     let archive = temp.path().join("archive.sqlite3");
     assert_eq!(
         store.archive_receipts_before(150, archive.to_str().ok_or("archive path UTF-8")?)?,

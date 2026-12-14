@@ -3,6 +3,7 @@
 //! cancelled outcome.
 
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use std::sync::mpsc;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -94,6 +95,7 @@ struct Run {
     invocations: Arc<AtomicU64>,
     response: Result<ToolCallResponse, KernelError>,
     receipts: ReceiptLog,
+    receipt_key: PublicKey,
 }
 
 /// Evaluates one paid call that the session owns. The control denies in the
@@ -138,6 +140,7 @@ fn run(
         PaymentJournalState::Authorized
     };
     let kernel = &kernel;
+    let snapshot = kernel.authority_snapshot();
     let evaluate = || match entry {
         Entry::Session => kernel.evaluate_tool_call_sync_with_session_context(
             &request,
@@ -146,6 +149,7 @@ fn run(
             Some(&session_id),
         ),
         Entry::Nested => kernel.evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&snapshot),
             &owner,
             &request,
             &mut NoopNestedFlowClient,
@@ -181,6 +185,7 @@ fn run(
         invocations,
         response,
         receipts: kernel.receipt_log(),
+        receipt_key: kernel_receipt_key(kernel),
     })
 }
 
@@ -293,8 +298,8 @@ fn cleanup_state(run: &Run) -> TestResult<serde_json::Value> {
         ),
         (run.request.capability.id.clone(), "<capability>"),
         (run.request.request_id.clone(), "<request>"),
-        (run.request.capability.issuer.id().to_hex(), "<issuer>"),
-        (run.request.capability.subject.id().to_hex(), "<subject>"),
+        (run.request.capability.issuer.to_hex(), "<issuer>"),
+        (run.request.capability.subject.to_hex(), "<subject>"),
     ];
     Ok(replace_roles(state, &roles))
 }
@@ -324,6 +329,7 @@ fn replace_roles(value: serde_json::Value, roles: &[(String, &str)]) -> serde_js
 
 fn assert_signed(
     response: &ToolCallResponse,
+    receipt_key: &PublicKey,
     decision: Decision,
     terminal_state: OperationTerminalState,
     reason: &str,
@@ -333,7 +339,7 @@ fn assert_signed(
     assert_eq!(response.reason.as_deref(), Some(reason));
     assert_eq!(response.terminal_state, terminal_state);
     assert_eq!(response.receipt.decision, Some(decision));
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(receipt_key)?);
     Ok(())
 }
 
@@ -363,6 +369,7 @@ fn cancel_against_denial(
             .response
             .as_ref()
             .map_err(|error| error.to_string())?,
+        &denied.receipt_key,
         Decision::Deny {
             reason: control.clone(),
             guard: "kernel".into(),
@@ -376,6 +383,7 @@ fn cancel_against_denial(
             .response
             .as_ref()
             .map_err(|error| error.to_string())?,
+        &cancelled.receipt_key,
         Decision::Cancelled {
             reason: cancellation.clone(),
         },

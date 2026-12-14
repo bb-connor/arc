@@ -336,11 +336,8 @@ fn rail_capture_leaves_the_fence_mutation_lock_free() -> TestResult {
     }));
     let _verified = origin.enroll_paid(&kernel, &request)?;
     let finished = run_operation_a(move || {
-        let original = origin
-            .paid_evaluation(&kernel, &request)
-            .map_err(|error| error.to_string())?;
         kernel
-            .evaluate_tool_call_blocking(original, &request)
+            .evaluate_tool_call_blocking(&request)
             .map(|response| response.verdict)
             .map_err(|error| error.to_string())
     });
@@ -418,11 +415,8 @@ fn price_oracle_rate_leaves_the_fence_mutation_lock_free() -> TestResult {
     }));
     let _verified = origin.enroll_paid(&kernel, &request)?;
     let finished = run_operation_a(move || {
-        let original = origin
-            .paid_evaluation(&kernel, &request)
-            .map_err(|error| error.to_string())?;
         kernel
-            .evaluate_tool_call_blocking(original, &request)
+            .evaluate_tool_call_blocking(&request)
             .map(|response| response.verdict)
             .map_err(|error| error.to_string())
     });

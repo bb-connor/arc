@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 #[derive(Clone, Copy)]
 enum PaymentAmbiguityMode {
     AuthorizeUnavailable,
@@ -700,7 +701,13 @@ async fn evaluate_nested_payment_ambiguity_request(
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let mut client = NoopNestedFlowClient;
     kernel
-        .evaluate_tool_call_with_nested_flow_client_async(&context, request, &mut client, None)
+        .evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
+            &context,
+            request,
+            &mut client,
+            None,
+        )
         .await
 }
 
@@ -928,7 +935,9 @@ async fn hosted_governed_commit_false_after_authorization_is_signed_as_retention
             .load(std::sync::atomic::Ordering::SeqCst),
         0
     );
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&fixture.kernel))?);
     let runtime = &response
         .receipt
         .metadata
@@ -971,7 +980,9 @@ async fn nested_governed_commit_error_during_ambiguous_authorization_is_signed_u
     )
     .await?;
     assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&fixture.kernel))?);
     let runtime = &response
         .receipt
         .metadata
@@ -1039,7 +1050,7 @@ async fn hosted_governed_commit_error_after_dispatch_records_terminal_receipt(
         .get(0)
         .ok_or_else(|| std::io::Error::other("terminal receipt missing"))?;
     assert!(receipt.is_cancelled());
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verify_signature(&kernel_receipt_key(&fixture.kernel))?);
     Ok(())
 }
 
@@ -1081,7 +1092,7 @@ async fn nested_governed_commit_error_after_dispatch_records_terminal_receipt(
         .get(0)
         .ok_or_else(|| std::io::Error::other("terminal receipt missing"))?;
     assert!(receipt.is_cancelled());
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verify_signature(&kernel_receipt_key(&fixture.kernel))?);
     Ok(())
 }
 
@@ -1095,7 +1106,9 @@ async fn hosted_clean_decline_with_governed_rollback_error_is_signed_retention_u
     );
     let response = fixture.kernel.evaluate_tool_call(&fixture.request).await?;
     assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&fixture.kernel))?);
     let runtime = &response
         .receipt
         .metadata
@@ -1140,7 +1153,9 @@ fn assert_payment_ambiguity_retained(
             .load(std::sync::atomic::Ordering::SeqCst),
         0
     );
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&fixture.kernel))?);
 
     let usage = fixture
         .kernel
@@ -1710,6 +1725,7 @@ async fn nested_padded_refund_transaction_id_is_not_reported_as_clean_unwind(
 }
 
 fn assert_payment_evidence_signed(
+    kernel: &ChioKernel,
     response: &ToolCallResponse,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let financial = &response
@@ -1726,7 +1742,9 @@ fn assert_payment_evidence_signed(
         financial["payment_authorization_evidence"],
         payment_ambiguity_evidence()
     );
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(kernel))?);
     Ok(())
 }
 
@@ -1745,7 +1763,7 @@ async fn hosted_outcome_unknown_authorization_signs_its_rail_evidence(
         "payment_authorization_outcome_unknown",
         None,
     )?;
-    assert_payment_evidence_signed(&response)
+    assert_payment_evidence_signed(&fixture.kernel, &response)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1774,5 +1792,5 @@ async fn nested_outcome_unknown_authorization_signs_its_rail_evidence(
         "payment_authorization_outcome_unknown",
         None,
     )?;
-    assert_payment_evidence_signed(&response)
+    assert_payment_evidence_signed(&fixture.kernel, &response)
 }

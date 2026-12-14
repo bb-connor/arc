@@ -198,6 +198,7 @@ impl Pending {
         let keypair = Keypair::generate();
         let calls = Arc::new(PaymentCalls::default());
         let paid_invocations = Arc::new(AtomicU64::new(0));
+        let origins = RetainedTestOrigins::new();
         let (original_request, operation_id) = {
             let authority = SqliteAuthorityStore::open_serving_with_clock(
                 &database,
@@ -209,11 +210,13 @@ impl Pending {
             let mut kernel = ChioKernel::new_with_clock(
                 kernel_config(keypair.clone())?,
                 clock.port(PortRole::Kernel),
-            );
+            )?;
             kernel.set_durable_admission_store(
                 operations.clone(),
                 Arc::new(authority.tool_outcome_store()),
                 fence.clone(),
+                origins.clone(),
+                origins.clone(),
             )?;
             kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
             kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
@@ -258,11 +261,13 @@ impl Pending {
         let fence = authority.mutation_fence();
         let operations = Arc::new(authority.admission_operation_store());
         let mut kernel =
-            ChioKernel::new_with_clock(kernel_config(keypair)?, clock.port(PortRole::Kernel));
+            ChioKernel::new_with_clock(kernel_config(keypair)?, clock.port(PortRole::Kernel))?;
         kernel.set_durable_admission_store(
             operations.clone(),
             Arc::new(authority.tool_outcome_store()),
             fence.clone(),
+            origins.clone(),
+            origins,
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         let healthy_invocations = Arc::new(AtomicU64::new(0));

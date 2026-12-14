@@ -55,6 +55,10 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
         "chio.holder-key-binding.v1",
         "CR-1 binds the holder's portable JWS key to its native Subject key pending body freeze",
     ),
+    (
+        "chio.finding.pool-mutation-receipt.v1",
+        "CR-6: the receipt body under its own FindingPool wrapper id, pending body freeze",
+    ),
 ];
 
 /// The ids of [`PENDING_BODY_FREEZE_IDS`].

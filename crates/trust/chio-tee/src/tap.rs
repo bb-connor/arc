@@ -75,7 +75,7 @@ mod tests {
         scope::ChioScope,
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core::crypto::{sha256_hex, Keypair};
+    use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         kinds::TrustLevel,
@@ -158,18 +158,22 @@ mod tests {
         }
     }
 
+    fn role_signer(kp: &Keypair, role: AuthorityRole) -> RoleSigner {
+        RoleSigner::new(role, std::sync::Arc::new(kp.clone()))
+    }
+
     fn fake_capability(kp: &Keypair, id: &str) -> CapabilityToken {
         let body = CapabilityTokenBody {
             id: format!("cap-{id}"),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
+            issuer: kp.public_key().id(),
+            subject: kp.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 0,
             expires_at: u64::MAX,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         };
-        match CapabilityToken::sign(body, kp) {
+        match CapabilityToken::sign(body, &role_signer(kp, AuthorityRole::Capability)) {
             Ok(token) => token,
             Err(err) => panic!("test capability sign must succeed: {err}"),
         }
@@ -223,10 +227,10 @@ mod tests {
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer: kp.public_key().id(),
+            subject: Some(kp.public_key().id()),
         };
-        match ChioReceipt::sign(body, kp) {
+        match ChioReceipt::sign(body, &role_signer(kp, AuthorityRole::Receipt)) {
             Ok(receipt) => receipt,
             Err(err) => panic!("test receipt sign must succeed: {err}"),
         }

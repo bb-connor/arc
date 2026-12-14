@@ -27,6 +27,31 @@ const FIRST_TIMESTAMP: u64 = 1_700_000_000;
 /// the populated corpus.
 const WINDOW_SECS: u64 = POPULATED_RECEIPTS / 10;
 
+/// Seed of the one Receipt key the bench store pins.
+const BENCH_RECEIPT_SEED: [u8; 32] = [0x42; 32];
+
+fn bench_receipt_key() -> Keypair {
+    Keypair::from_seed(&BENCH_RECEIPT_SEED)
+}
+
+/// Pin the bench Receipt key under an independent enrollment.
+fn bench_receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSource {
+    let enrolled = match chio_core::crypto::DisjointRoleKeys::from_pins([(
+        chio_core::crypto::AuthorityRole::Receipt,
+        bench_receipt_key().public_key(),
+    )]) {
+        Ok(enrolled) => enrolled,
+        Err(error) => fail_bench(&format!("enroll bench receipt key: {error}")),
+    };
+    match chio_kernel::receipt_store::TrustedKernelKeys::new(
+        [bench_receipt_key().public_key()],
+        &enrolled,
+    ) {
+        Ok(trusted) => chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
+        Err(error) => fail_bench(&format!("trust bench receipt key: {error}")),
+    }
+}
+
 fn fail_bench(message: &str) -> ! {
     eprintln!("{message}");
     std::process::exit(1);
@@ -111,8 +136,8 @@ fn receipt_for_index(index: u64, keypair: &Keypair) -> ChioReceipt {
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         keypair,
     ) {
@@ -122,11 +147,11 @@ fn receipt_for_index(index: u64, keypair: &Keypair) -> ChioReceipt {
 }
 
 fn populated_store(path: &std::path::Path) -> SqliteReceiptStore {
-    let store = match SqliteReceiptStore::open(path) {
+    let store = match SqliteReceiptStore::open(path, bench_receipt_trust()) {
         Ok(store) => store,
         Err(error) => fail_bench(&format!("open sqlite receipt store: {error}")),
     };
-    let keypair = Keypair::generate();
+    let keypair = bench_receipt_key();
     for index in 0..POPULATED_RECEIPTS {
         if let Err(error) =
             store.append_chio_receipt_returning_seq(&receipt_for_index(index, &keypair))

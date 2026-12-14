@@ -28,6 +28,20 @@ use serde_json::json;
 #[path = "../src/kernel/signing_task.rs"]
 pub(crate) mod signing_task;
 
+// `signing_task.rs` imports the snapshot through `super::authorities`, which
+// resolves against this test binary's crate root.
+mod authorities {
+    pub(crate) use chio_kernel::{
+        AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+    };
+}
+
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
+#[path = "support/receipt_snapshot.rs"]
+mod receipt_snapshot;
+use receipt_snapshot::receipt_snapshot;
+
 const KERNEL_SEED: [u8; 32] = [
     0x91, 0x82, 0x73, 0x64, 0x55, 0x46, 0x37, 0x28, 0x19, 0x0A, 0xB1, 0xC2, 0xD3, 0xE4, 0xF5, 0x06,
     0x17, 0x28, 0x39, 0x4A, 0x5B, 0x6C, 0x7D, 0x8E, 0x9F, 0xA0, 0xB1, 0xC2, 0xD3, 0xE4, 0xF5, 0x06,
@@ -149,7 +163,9 @@ fn rendered_signing_queue_block_total() -> Result<u64, String> {
 #[tokio::test(flavor = "current_thread")]
 async fn full_signing_queue_increments_block_counter_without_dropping() -> Result<(), String> {
     let keypair = make_keypair();
-    let handle = signing_task::SigningTaskHandle::with_capacity(keypair.clone(), 1);
+    let snapshot = receipt_snapshot(&keypair)
+        .map_err(|error| format!("receipt slot install failed: {error}"))?;
+    let handle = signing_task::SigningTaskHandle::with_capacity(1);
 
     let (queued_body, queued_content) = make_body(1, &keypair)?;
     // The signer binds the signing nonce and recomputes the id before
@@ -158,13 +174,17 @@ async fn full_signing_queue_increments_block_counter_without_dropping() -> Resul
     // SHA-256 hash of the fixture.
     let queued_expected_id = expected_signed_id(&queued_body)?;
     let queued = handle
-        .try_sign(queued_body, queued_content)
+        .try_sign(Arc::clone(&snapshot), queued_body, queued_content)
         .map_err(|_| "first request should queue before spawned task runs".to_string())?;
     let before = rendered_signing_queue_block_total()?;
 
     let (blocked_body, blocked_content) = make_body(2, &keypair)?;
     let blocked_expected_id = expected_signed_id(&blocked_body)?;
-    let mut blocked = Box::pin(handle.sign(blocked_body, blocked_content));
+    let mut blocked = Box::pin(handle.sign(
+        Arc::clone(&snapshot),
+        blocked_body,
+        blocked_content,
+    ));
     let waker = noop_waker();
     let mut context = Context::from_waker(&waker);
     // A full queue routes the producer to the INLINE
@@ -186,7 +206,7 @@ async fn full_signing_queue_increments_block_counter_without_dropping() -> Resul
         "inline-served request emits the same authoritative id as the queued path",
     );
     assert!(inline_signed
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .map_err(|error| format!("inline-served signature check failed: {error}"))?);
 
     assert_eq!(

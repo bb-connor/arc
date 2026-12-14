@@ -3,6 +3,7 @@ use chio_core::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     GovernedTransactionIntent, MeteredBillingContext, MeteredBillingQuote, MeteredSettlementMode,
 };
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -138,8 +139,8 @@ pub(super) fn attach_original_quote(
     request.approval_token = Some(GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "sqlite-exact-prepay-approval".into(),
-            approver: approver.public_key(),
-            subject: request.capability.subject.clone(),
+            approver: approver.public_key().id(),
+            subject: request.capability.subject,
             governed_intent_hash: intent.binding_hash()?,
             request_id: request.request_id.clone(),
             threshold_proposal_hash: None,
@@ -147,7 +148,7 @@ pub(super) fn attach_original_quote(
             expires_at: at.checked_add(300).ok_or("approval expiry")?,
             decision: GovernedApprovalDecision::Approved,
         },
-        approver,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver.clone())),
     )?);
     request.governed_intent = Some(intent);
     Ok(())
