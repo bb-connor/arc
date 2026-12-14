@@ -475,12 +475,14 @@ pub(super) fn export_mercury_run(
 
     let trust = chio_core::root_authority::VerifierTrust {
         schema: chio_core::root_authority::CHIO_VERIFIER_TRUST_SCHEMA.to_string(),
-        kernel_keys: vec![kernel.public_key()],
+        kernels: vec![chio_core::root_authority::PinnedKernel {
+            receipt: kernel.public_key(),
+            checkpoint: None,
+        }],
         exchange_keys: Vec::new(),
         root_policy_keys: Vec::new(),
         idp_keys: Default::default(),
         pep_keys: Default::default(),
-        checkpoint_keys: Vec::new(),
         checkpoint_trust_anchor: None,
         required_columns: Vec::new(),
     };

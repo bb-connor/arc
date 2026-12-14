@@ -47,6 +47,9 @@ on `main` for that preview.
 
 ### Changed
 
+- Outbound HTTP clients no longer read the operating system trust store; name
+  private roots in `CHIO_TLS_EXTRA_ROOTS`. Outbound HTTP clients now speak
+  HTTP/1.1 only.
 - Chio-owned versioned formats collapse to a single v1 per family, and older
   versions, legacy paths and compatibility aliases are deleted (#1295, #1302,
   #1309, #1310, #1311, #1314, #1315, #1329). The rule is in

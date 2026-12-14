@@ -179,7 +179,6 @@ fn planning_outbox_rejects_execution_mode_changes_before_artifact_binding() {
             std::slice::from_ref(&fixture.finding),
             Arc::new(super::response_dry_run::DryRunFixturePolicy {
                 artifacts: fixture.artifacts.clone(),
-                authority: fixture.submission_authority.public_key(),
             }),
             coordinator,
             fixture.clock.clone(),

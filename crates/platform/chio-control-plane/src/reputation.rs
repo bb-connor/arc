@@ -1,7 +1,6 @@
 use std::path::Path;
 
 use chio_core::receipt::evidence::CapabilitySnapshot;
-use chio_core::PublicKey;
 use chio_credentials::{
     evaluate_agent_passport, verify_agent_passport, verify_signed_passport_verifier_policy,
     AgentPassport, PassportPolicyEvaluation, PassportVerification, PassportVerifierPolicy,
@@ -380,9 +379,8 @@ pub(crate) fn build_reputation_comparison(
     let passport_evaluation = verifier_policy
         .map(|policy| evaluate_agent_passport(passport, now, policy))
         .transpose()?;
-    let local_did = DidChio::from_public_key(PublicKey::from_hex(&local.subject_key)?)
-        .map_err(|error| CliError::cli_other_error(error.to_string()))?
-        .to_string();
+    let local_did =
+        DidChio::from_key_id(chio_core::crypto::KeyId::from_hex(&local.subject_key)?).to_string();
     let subject_matches = local_did == passport.subject;
     let credential_drifts = passport
         .credentials

@@ -219,7 +219,9 @@ pub struct WalletExchangeReplayAnchors {
     pub request_id: String,
     pub nonce: String,
     pub state: String,
-    pub request_object_hash: String,
+    /// [`wallet_exchange_request_object_ref`] of the request object: a
+    /// digest of its canonical body, independent of the JWS signature bytes.
+    pub request_object_ref: String,
 }
 
 impl WalletExchangeReplayAnchors {
@@ -227,10 +229,10 @@ impl WalletExchangeReplayAnchors {
         if self.request_id.trim().is_empty()
             || self.nonce.trim().is_empty()
             || self.state.trim().is_empty()
-            || self.request_object_hash.trim().is_empty()
+            || self.request_object_ref.trim().is_empty()
         {
             return Err(CredentialError::InvalidOid4vpRequest(
-                "wallet exchange replay anchors require non-empty request_id, nonce, state, and request_object_hash"
+                "wallet exchange replay anchors require non-empty request_id, nonce, state, and request_object_ref"
                     .to_string(),
             ));
         }
@@ -504,11 +506,11 @@ impl Oid4vpVerifierMetadata {
         if !self
             .request_object_signing_alg_values_supported
             .iter()
-            .any(|alg| alg == "EdDSA")
+            .any(|alg| alg == JOSE_ALG_ML_DSA_87)
         {
-            return Err(CredentialError::InvalidOid4vpRequest(
-                "OID4VP verifier metadata must advertise EdDSA request signing".to_string(),
-            ));
+            return Err(CredentialError::InvalidOid4vpRequest(format!(
+                "OID4VP verifier metadata must advertise {JOSE_ALG_ML_DSA_87} request signing"
+            )));
         }
         if self.response_mode != OID4VP_RESPONSE_MODE_DIRECT_POST_JWT {
             return Err(CredentialError::InvalidOid4vpRequest(format!(
@@ -590,21 +592,42 @@ pub struct Oid4vpPresentationVerification {
     pub identity_assertion: Option<ChioIdentityAssertion>,
 }
 
+/// Sign a request object as the verifier. `signer` holds the `ExemptJws`
+/// role.
+/// Domain of [`wallet_exchange_request_object_ref`].
+const WALLET_EXCHANGE_REQUEST_OBJECT_REF_DOMAIN: &[u8] =
+    b"chio.wallet-exchange.request-object-ref.v1\0";
+
+/// Lowercase hex SHA-256 of the domain and the canonical JSON of `request`.
+/// A re-signing of one request object keeps its reference.
+pub fn wallet_exchange_request_object_ref(
+    request: &Oid4vpRequestObject,
+) -> Result<String, CredentialError> {
+    let canonical = canonical_json_bytes(request)?;
+    let mut preimage =
+        Vec::with_capacity(WALLET_EXCHANGE_REQUEST_OBJECT_REF_DOMAIN.len() + canonical.len());
+    preimage.extend_from_slice(WALLET_EXCHANGE_REQUEST_OBJECT_REF_DOMAIN);
+    preimage.extend_from_slice(&canonical);
+    Ok(sha256_hex(&preimage))
+}
+
 pub fn sign_oid4vp_request_object(
     request: &Oid4vpRequestObject,
-    signing_key: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<String, CredentialError> {
     request.validate(request.iat)?;
     sign_jwt_value(
         OID4VP_REQUEST_OBJECT_TYP,
         &serde_json::to_value(request).map_err(|error| CredentialError::Core(error.into()))?,
-        signing_key,
+        signer,
     )
 }
 
+/// Verify a request object under the verifier JWS key `verifier_keys` pins
+/// for its header `kid`.
 pub fn verify_signed_oid4vp_request_object(
     compact: &str,
-    verifier_public_key: &PublicKey,
+    verifier_keys: &KeySet,
     now: u64,
 ) -> Result<Oid4vpRequestObject, CredentialError> {
     let (header, payload, signing_input, signature) = decode_compact_jwt_without_signature(
@@ -621,18 +644,13 @@ pub fn verify_signed_oid4vp_request_object(
             "OID4VP request JWT typ must be `{OID4VP_REQUEST_OBJECT_TYP}`"
         )));
     }
-    if chio_core::crypto::verify_exempt(
-        verifier_public_key,
-        chio_core::crypto::ExemptFormat::JwsSigningInput,
-        signing_input.as_bytes(),
+    verify_jws_signature(
+        &header,
+        &signing_input,
         &signature,
-    )
-    .is_err()
-    {
-        return Err(CredentialError::InvalidOid4vpRequest(
-            "OID4VP request JWT signature verification failed".to_string(),
-        ));
-    }
+        verifier_keys,
+        CredentialError::InvalidOid4vpRequest,
+    )?;
     let request: Oid4vpRequestObject = serde_json::from_value(payload).map_err(|error| {
         CredentialError::InvalidOid4vpRequest(format!(
             "OID4VP request payload is not valid JSON: {error}"
@@ -642,30 +660,11 @@ pub fn verify_signed_oid4vp_request_object(
     Ok(request)
 }
 
-pub fn verify_signed_oid4vp_request_object_with_any_key(
-    compact: &str,
-    verifier_public_keys: &[PublicKey],
-    now: u64,
-) -> Result<Oid4vpRequestObject, CredentialError> {
-    let mut last_error = None;
-    for public_key in verifier_public_keys {
-        match verify_signed_oid4vp_request_object(compact, public_key, now) {
-            Ok(request) => return Ok(request),
-            Err(error) => last_error = Some(error),
-        }
-    }
-    Err(last_error.unwrap_or_else(|| {
-        CredentialError::InvalidOid4vpRequest(
-            "OID4VP request verification requires at least one trusted verifier key".to_string(),
-        )
-    }))
-}
-
 pub fn build_oid4vp_request_transport(
     request: &Oid4vpRequestObject,
-    signing_key: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<Oid4vpRequestTransport, CredentialError> {
-    let request_jwt = sign_oid4vp_request_object(request, signing_key)?;
+    let request_jwt = sign_oid4vp_request_object(request, signer)?;
     let launch_url = format!(
         "{OID4VP_OPENID4VP_SCHEME}?request_uri={}",
         request.request_uri
@@ -685,7 +684,6 @@ pub fn build_oid4vp_request_transport(
 
 pub fn build_wallet_exchange_descriptor_for_oid4vp(
     request: &Oid4vpRequestObject,
-    request_jwt: &str,
     descriptor_url: &str,
     same_device_url: &str,
     cross_device_url: &str,
@@ -713,7 +711,7 @@ pub fn build_wallet_exchange_descriptor_for_oid4vp(
             request_id: request.jti.clone(),
             nonce: request.nonce.clone(),
             state: request.state.clone(),
-            request_object_hash: sha256_hex(request_jwt.as_bytes()),
+            request_object_ref: wallet_exchange_request_object_ref(request)?,
         },
     };
     descriptor.validate()?;
@@ -791,7 +789,7 @@ pub fn inspect_chio_passport_sd_jwt_vc_unverified(
                 "portable credential must include `cnf.jwk`".to_string(),
             )
         })?;
-    let holder_jwk: PortableEd25519Jwk =
+    let holder_jwk: PortableAkpJwk =
         serde_json::from_value(holder_jwk_value.clone()).map_err(|error| {
             CredentialError::InvalidOid4vciCredentialResponse(format!(
                 "portable credential cnf.jwk is invalid: {error}"
@@ -826,8 +824,10 @@ pub fn inspect_chio_passport_sd_jwt_vc_unverified(
     })
 }
 
+/// Answer a request as the holder. `holder` signs under the `ExemptJws` role
+/// with the key the credential binds as `cnf.jwk`.
 pub fn respond_to_oid4vp_request(
-    holder_keypair: &Keypair,
+    holder: &RoleSigner,
     portable_credential: &str,
     request: &Oid4vpRequestObject,
     now: u64,
@@ -835,14 +835,7 @@ pub fn respond_to_oid4vp_request(
     request.validate(now)?;
     let requested = &request.dcql_query.credentials[0];
     let inspected = inspect_chio_passport_sd_jwt_vc_unverified(portable_credential)?;
-    let holder_did = DidChio::from_public_key(holder_keypair.public_key())?;
-    if holder_did.to_string() != inspected.subject_did {
-        return Err(CredentialError::InvalidOid4vpResponse(
-            "holder key does not match the portable credential subject".to_string(),
-        ));
-    }
-    let holder_thumbprint =
-        PortableEd25519Jwk::from_public_key(&holder_keypair.public_key())?.thumbprint()?;
+    let holder_thumbprint = PortableAkpJwk::for_public_key(&holder.public_key()?).thumbprint()?;
     if holder_thumbprint != inspected.subject_thumbprint {
         return Err(CredentialError::InvalidOid4vpResponse(
             "holder key does not match the portable credential cnf.jwk thumbprint".to_string(),
@@ -871,7 +864,7 @@ pub fn respond_to_oid4vp_request(
     sign_jwt_value(
         OID4VP_RESPONSE_OBJECT_TYP,
         &serde_json::to_value(response).map_err(|error| CredentialError::Core(error.into()))?,
-        holder_keypair,
+        holder,
     )
 }
 
@@ -890,10 +883,13 @@ pub fn inspect_oid4vp_direct_post_response(
     })
 }
 
+/// Verify a direct-post response. The presented credential verifies under
+/// the issuer JWS key `issuer_keys` pins for its header `kid`; the response
+/// itself under the holder key that credential binds as `cnf.jwk`.
 pub fn verify_oid4vp_direct_post_response(
     compact: &str,
     expected_request: &Oid4vpRequestObject,
-    issuer_public_key: &PublicKey,
+    issuer_keys: &KeySet,
     now: u64,
 ) -> Result<Oid4vpPresentationVerification, CredentialError> {
     expected_request.validate(now)?;
@@ -961,7 +957,7 @@ pub fn verify_oid4vp_direct_post_response(
     }
 
     let credential_verification =
-        verify_chio_passport_sd_jwt_vc(&response.vp_token, issuer_public_key, now)?;
+        verify_chio_passport_sd_jwt_vc(&response.vp_token, issuer_keys, now)?;
     if !expected_credential.issuer_allowlist.is_empty()
         && !expected_credential
             .issuer_allowlist
@@ -995,19 +991,15 @@ pub fn verify_oid4vp_direct_post_response(
             "OID4VP response iss/sub did not match the presented holder binding".to_string(),
         ));
     }
-    let holder_public_key = credential_verification.holder_jwk.to_public_key()?;
-    if chio_core::crypto::verify_exempt(
-        &holder_public_key,
-        chio_core::crypto::ExemptFormat::JwsSigningInput,
-        signing_input.as_bytes(),
+    let holder_keys =
+        KeySet::from_untrusted_keys([credential_verification.holder_jwk.to_public_key()?])?;
+    verify_jws_signature(
+        &header,
+        &signing_input,
         &signature,
-    )
-    .is_err()
-    {
-        return Err(CredentialError::InvalidOid4vpResponse(
-            "OID4VP response JWT signature verification failed".to_string(),
-        ));
-    }
+        &holder_keys,
+        CredentialError::InvalidOid4vpResponse,
+    )?;
 
     Ok(Oid4vpPresentationVerification {
         request_id: expected_request.jti.clone(),
@@ -1023,27 +1015,6 @@ pub fn verify_oid4vp_direct_post_response(
         exchange_transaction: None,
         identity_assertion: expected_request.identity_assertion.clone(),
     })
-}
-
-pub fn verify_oid4vp_direct_post_response_with_any_issuer_key(
-    compact: &str,
-    expected_request: &Oid4vpRequestObject,
-    issuer_public_keys: &[PublicKey],
-    now: u64,
-) -> Result<Oid4vpPresentationVerification, CredentialError> {
-    let mut last_error = None;
-    for public_key in issuer_public_keys {
-        match verify_oid4vp_direct_post_response(compact, expected_request, public_key, now) {
-            Ok(verification) => return Ok(verification),
-            Err(error) => last_error = Some(error),
-        }
-    }
-    Err(last_error.unwrap_or_else(|| {
-        CredentialError::InvalidOid4vpResponse(
-            "OID4VP response verification requires at least one issuer verification key"
-                .to_string(),
-        )
-    }))
 }
 
 fn is_supported_chio_sd_jwt_claim(claim: &str) -> bool {
@@ -1076,25 +1047,82 @@ fn filter_portable_disclosures(
     }
 }
 
+/// Sign a compact JWS with header `{alg: ML-DSA-87, typ, kid}`, where `kid`
+/// is the signer's key id. `signer` must hold the `ExemptJws` role; the
+/// signature is checked against the signer's own key before it is returned.
 fn sign_jwt_value(
     typ: &str,
     payload: &Value,
-    signing_key: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<String, CredentialError> {
+    let public_key = signer.public_key()?;
     let header = serde_json::json!({
-        "alg": "EdDSA",
+        "alg": JOSE_ALG_ML_DSA_87,
         "typ": typ,
+        "kid": public_key.id(),
     });
     let header_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(serde_json::to_vec(&header).map_err(|error| CredentialError::Core(error.into()))?);
     let payload_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(serde_json::to_vec(payload).map_err(|error| CredentialError::Core(error.into()))?);
     let signing_input = format!("{header_b64}.{payload_b64}");
-    let signature = signing_key.sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, signing_input.as_bytes());
+    let format = chio_core::crypto::ExemptFormat::JwsSigningInput;
+    let outcome = signer.sign(chio_core::crypto::SigningMessage::exempt(
+        format,
+        signing_input.as_bytes(),
+    )?)?;
+    if outcome.public_key != public_key {
+        return Err(chio_core::Error::SignerKeyMismatch.into());
+    }
+    chio_core::crypto::verify_exempt(
+        &public_key,
+        format,
+        signing_input.as_bytes(),
+        &outcome.signature,
+    )?;
     Ok(format!(
         "{signing_input}.{}",
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signature.to_bytes())
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(outcome.signature.as_bytes())
     ))
+}
+
+/// Verify a decoded JWS under the key `keys` pins for its header `kid`.
+/// Refuses any `alg` other than `ML-DSA-87` and a `kid` the set does not
+/// hold before any signature check. Returns the signer's key id.
+fn verify_jws_signature<F>(
+    header: &Value,
+    signing_input: &str,
+    signature: &Signature,
+    keys: &KeySet,
+    error_mapper: F,
+) -> Result<KeyId, CredentialError>
+where
+    F: Fn(String) -> CredentialError,
+{
+    if header.get("alg").and_then(Value::as_str) != Some(JOSE_ALG_ML_DSA_87) {
+        return Err(error_mapper(format!(
+            "JWT header alg must be `{JOSE_ALG_ML_DSA_87}`"
+        )));
+    }
+    let kid = header
+        .get("kid")
+        .and_then(Value::as_str)
+        .ok_or_else(|| error_mapper("JWT header must name its signer `kid`".to_string()))
+        .and_then(|kid| {
+            KeyId::from_hex(kid)
+                .map_err(|error| error_mapper(format!("JWT header kid is not a key id: {error}")))
+        })?;
+    let key = keys
+        .get(&kid)
+        .ok_or_else(|| error_mapper("JWT signer kid is not a pinned key".to_string()))?;
+    chio_core::crypto::verify_exempt(
+        key,
+        chio_core::crypto::ExemptFormat::JwsSigningInput,
+        signing_input.as_bytes(),
+        signature,
+    )
+    .map_err(|_| error_mapper("JWT signature verification failed".to_string()))?;
+    Ok(kid)
 }
 
 fn decode_compact_jwt(

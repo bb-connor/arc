@@ -28,7 +28,13 @@ Linux, Docker and a Chio binary with the process host and signed native MCP
 launch support are required. The caller must already have Docker access. Export the prepared broker and
 adapter paths listed in the [native launch guide](../../docs/security/native-launch-examples.md#prepared-provider-and-repository-consumers).
 
+The harness calls `chio pki pinned-leaf` for a one-day ML-DSA-87 identity.
+The provider stand-in uses the Rust test bridge to terminate Chio TLS.
+It forwards plaintext on loopback and must never be deployed.
+
 ```sh
+cargo build --locked -p chio-secret-broker --example loopback_tls_bridge
+export CHIO_LOOPBACK_TLS_BRIDGE="$PWD/target/debug/examples/loopback_tls_bridge"
 uv sync --project sdks/python/chio-mini-swe --locked --extra dev
 uv run --project sdks/python/chio-mini-swe --locked --extra dev pytest -q sdks/python/chio-mini-swe/tests
 MSWEA_SILENT_STARTUP=1 uv run --project sdks/python/chio-mini-swe --locked python examples/mini-swe-recovery/qualify.py --chio /absolute/path/to/chio --output /tmp/mini-swe-evidence

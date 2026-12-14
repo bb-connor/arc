@@ -88,7 +88,7 @@ impl DpopRoute {
         let operations = Arc::new(authority.admission_operation_store());
         let domain = activate_domain(&operations, &fence)?;
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(Keypair::generate()),
+            kernel_config(Keypair::generate())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(

@@ -8,9 +8,16 @@
 //! identical pool principals, or an inverted validity window rejects the
 //! whole configuration.
 
-use chio_core::crypto::{PublicKey, SigningAlgorithm};
+use chio_core::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeyId, KeySet, PublicKey, RoleKeyResolver,
+};
+use chio_core::receipt::body::ChioReceipt;
 use chio_finding::{
     FindingAuthorityKeyPolicy, FindingStatusOperatorAuthorization, FindingStatusOperatorRole,
+};
+use chio_open_market::listing::{
+    normalize_namespace, verify_listing as chio_listing_verify, GenericNamespaceLifecycleState,
+    SignedGenericListing, SignedGenericNamespace,
 };
 use chio_settle::FindingFinalityRequirement;
 use serde::{Deserialize, Serialize};
@@ -37,7 +44,7 @@ pub const FINDING_STATUS_OPERATOR_ROLE: &str = "finding_status_operator";
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FindingAuthorityPin {
     pub authority_id: String,
-    /// Canonical bare lowercase Ed25519 key hex.
+    /// Canonical `pk1.` text of the ML-DSA-87 key.
     pub key_hex: String,
     pub key_epoch: u64,
     pub valid_from: u64,
@@ -52,15 +59,12 @@ impl FindingAuthorityPin {
                 "finding-market {label} authority id must be non-empty"
             )));
         }
-        let key = PublicKey::from_hex(&self.key_hex).map_err(|_| {
+        let key = PublicKey::from_text(&self.key_hex).map_err(|_| {
             CliError::cli_other_error(format!("finding-market {label} key is not valid"))
         })?;
-        if key.algorithm() != SigningAlgorithm::Ed25519
-            || key.is_weak_ed25519()
-            || key.to_hex() != self.key_hex
-        {
+        if key.to_text() != self.key_hex {
             return Err(CliError::cli_other_error(format!(
-                "finding-market {label} key must be a canonical, non-weak Ed25519 key"
+                "finding-market {label} key must be a canonical ML-DSA-87 key"
             )));
         }
         if self.key_epoch == 0 {
@@ -89,10 +93,35 @@ impl FindingAuthorityPin {
         Ok(key)
     }
 
+    /// The status pin for a signed authority policy. The policy names only a
+    /// key id; the key comes from the market resolver, so a key the
+    /// deployment does not enroll, a rotated-out key included, refuses.
+    pub fn for_policy(
+        policy: &FindingAuthorityKeyPolicy,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<Self, CliError> {
+        let key = keys
+            .resolve(AuthorityRole::Subject, &policy.key)
+            .ok_or_else(|| {
+                CliError::cli_other_error(format!(
+                    "finding-market {} authority key is not enrolled",
+                    policy.authority_id
+                ))
+            })?;
+        Ok(Self {
+            authority_id: policy.authority_id.clone(),
+            key_hex: key.to_text(),
+            key_epoch: policy.key_epoch,
+            valid_from: policy.valid_from,
+            valid_until: policy.valid_until,
+            revocation_status_ref: policy.revocation_status_ref.clone(),
+        })
+    }
+
     /// The parsed pinned key. Only meaningful after `validate` accepted
     /// the enclosing configuration; parse failures afterward still deny.
     pub fn key(&self) -> Result<PublicKey, CliError> {
-        PublicKey::from_hex(&self.key_hex)
+        PublicKey::from_text(&self.key_hex)
             .map_err(|_| CliError::cli_other_error("pinned finding-market key is not valid"))
     }
 
@@ -161,6 +190,16 @@ pub struct FindingStatusOperatorPin {
 }
 
 impl FindingStatusOperatorPin {
+    /// The status feed's resolver: the pinned operator under `Subject` and
+    /// nothing else. Feed publishers and proof verifiers hold only this pin,
+    /// so a status epoch never verifies under any other market key.
+    pub fn role_keys(&self) -> Result<DisjointRoleKeys, CliError> {
+        let key = self.validate()?;
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, key)]).map_err(|_| {
+            CliError::cli_other_error("finding-market status operator key is invalid".to_string())
+        })
+    }
+
     fn validate(&self) -> Result<PublicKey, CliError> {
         if self.feed_id.is_empty()
             || self.feed_id.len() > 512
@@ -218,7 +257,7 @@ impl FindingStatusOperatorPin {
             feed_id: self.feed_id.clone(),
             operator: FindingAuthorityKeyPolicy {
                 authority_id: self.authority.authority_id.clone(),
-                key: key.clone(),
+                key: key.id(),
                 key_epoch: self.authority.key_epoch,
                 valid_from: self.authority.valid_from,
                 valid_until: self.authority.valid_until,
@@ -420,7 +459,14 @@ pub struct FindingMarketConfig {
     /// Namespace owner authorized to sign listings accepted by this
     /// venue. This is independent of the fee-schedule operator roster.
     pub listing: FindingAuthorityPin,
+    /// Signs the market's `chio.finding.*` governance artifacts (verifier
+    /// profiles, audit authorizations), enrolled under `Subject`.
     pub governance_root: FindingAuthorityPin,
+    /// Signs the registry records the venue rests on: namespace records,
+    /// governance charters, governance cases and trust activations, enrolled
+    /// under `GovernanceAuthority`. It is a separate key from
+    /// `governance_root`, so neither role's key can sign the other's records.
+    pub governance_authority: FindingAuthorityPin,
     /// Independently signs revocation-status readings for every market
     /// role, including the governance root. Keeping this key outside the
     /// governed roster prevents a compromised governance root from
@@ -437,7 +483,8 @@ pub struct FindingMarketConfig {
     pub challenge_evaluator: FindingAuthorityPin,
     /// Signs challenge enforcement instructions.
     pub venue_finalization: FindingAuthorityPin,
-    /// Signs open-market penalties for the finding lane.
+    /// Signs open-market penalties for the finding lane, enrolled under
+    /// `GovernanceAuthority`.
     pub market_penalty: FindingAuthorityPin,
     /// Signs finalized bond snapshots. The control plane only verifies
     /// against this pin; it never holds the observer's private key.
@@ -467,11 +514,27 @@ pub struct FindingMarketConfig {
     pub status_feed_service_bond: FindingStatusServiceBond,
     /// Maximum age of a signed epoch and its portable proof at admission.
     pub status_max_epoch_age_secs: u64,
-    /// Trusted open-market fee-schedule signer keys (canonical bare
-    /// lowercase Ed25519 hex). A schedule verifies only against this
+    /// Trusted open-market fee-schedule signer keys (canonical `pk1.`
+    /// ML-DSA-87 text). A schedule verifies only against this
     /// pinned set; the envelope's own embedded signer never
     /// self-authorizes.
     pub fee_schedule_operator_keys: Vec<String>,
+    /// Kernel signer keys for evidence receipts (canonical `pk1.` text),
+    /// enrolled under `Receipt`.
+    pub receipt_signer_keys: Vec<String>,
+    /// Execution-nonce dispatch authority (canonical `pk1.` text), enrolled
+    /// under `Dispatch`. It must differ from every receipt signer.
+    pub dispatch_key: String,
+    /// Evidence checkpoint signer keys (canonical `pk1.` text), enrolled
+    /// under `Checkpoint`.
+    pub checkpoint_signer_keys: Vec<String>,
+    /// Market party keys (canonical `pk1.` text), enrolled under `Subject`
+    /// beside the listing pin: the venue's seller set and the buyer and
+    /// challenger keys. A party-signed artifact verifies only under a key
+    /// enrolled here, never under a key the envelope carries. A listing
+    /// also needs its signer to be the owner the venue's namespace record
+    /// names; see [`FindingMarketConfig::verify_listing`].
+    pub party_keys: Vec<String>,
 }
 
 impl FindingMarketConfig {
@@ -542,21 +605,18 @@ impl FindingMarketConfig {
         }
         let mut fee_schedule_operators = Vec::with_capacity(self.fee_schedule_operator_keys.len());
         for key_hex in &self.fee_schedule_operator_keys {
-            let key = PublicKey::from_hex(key_hex).map_err(|_| {
+            let key = PublicKey::from_text(key_hex).map_err(|_| {
                 CliError::cli_other_error(
                     "finding-market fee schedule operator key is not valid".to_string(),
                 )
             })?;
-            if key.algorithm() != SigningAlgorithm::Ed25519
-                || key.is_weak_ed25519()
-                || key.to_hex() != *key_hex
-            {
+            if key.to_text() != *key_hex {
                 return Err(CliError::cli_other_error(
-                    "finding-market fee schedule operator key must be a canonical, non-weak Ed25519 key"
+                    "finding-market fee schedule operator key must be a canonical ML-DSA-87 key"
                         .to_string(),
                 ));
             }
-            if let Some((role, _)) = roster.iter().find(|(_, role_key)| role_key == &key) {
+            if let Some((role, _, _)) = roster.iter().find(|(_, _, role_key)| role_key == &key) {
                 return Err(CliError::cli_other_error(format!(
                     "finding-market fee schedule operator and {role} authority must be distinct keys"
                 )));
@@ -571,11 +631,18 @@ impl FindingMarketConfig {
             }
             fee_schedule_operators.push(key);
         }
+        if self.receipt_signer_keys.is_empty() || self.checkpoint_signer_keys.is_empty() {
+            return Err(CliError::cli_other_error(
+                "finding-market receipt and checkpoint signer keys must be non-empty".to_string(),
+            ));
+        }
+        self.role_keys()?;
         Ok(())
     }
 
     /// Validate every pinned authority and prove the roles are disjoint,
-    /// returning the parsed roster in role order.
+    /// returning the parsed roster in role order with the role each key is
+    /// enrolled under.
     ///
     /// Disjointness is checked here rather than at each use because one
     /// key holding two roles collapses a separation the whole lane rests
@@ -583,34 +650,48 @@ impl FindingMarketConfig {
     /// sign the enforcement that spends against it, and the observer that
     /// reads the collateral would be able to authorize the impairment it
     /// reported.
-    pub fn roster(&self) -> Result<Vec<(&'static str, PublicKey)>, CliError> {
+    pub fn roster(&self) -> Result<Vec<(&'static str, AuthorityRole, PublicKey)>, CliError> {
+        use AuthorityRole::{GovernanceAuthority, Subject};
         let roster = [
-            ("venue", &self.venue),
-            ("listing", &self.listing),
-            ("governance root", &self.governance_root),
-            ("authority status", &self.authority_status),
-            ("verifier report", &self.verifier_report),
-            ("collateral", &self.collateral),
-            ("purchase", &self.purchase),
-            ("failed delivery", &self.failed_delivery),
-            ("challenge evaluator", &self.challenge_evaluator),
-            ("venue finalization", &self.venue_finalization),
-            ("market penalty", &self.market_penalty),
-            ("settlement observer", &self.settlement_observer),
-            ("anchor publisher", &self.anchor_publisher),
-            ("audit authority", &self.audit_authority),
-            ("audit randomness witness", &self.audit_randomness_witness),
-            ("status operator", &self.status_feed_operator.authority),
+            ("venue", Subject, &self.venue),
+            ("listing", Subject, &self.listing),
+            ("governance root", Subject, &self.governance_root),
+            (
+                "governance authority",
+                GovernanceAuthority,
+                &self.governance_authority,
+            ),
+            ("authority status", Subject, &self.authority_status),
+            ("verifier report", Subject, &self.verifier_report),
+            ("collateral", Subject, &self.collateral),
+            ("purchase", Subject, &self.purchase),
+            ("failed delivery", Subject, &self.failed_delivery),
+            ("challenge evaluator", Subject, &self.challenge_evaluator),
+            ("venue finalization", Subject, &self.venue_finalization),
+            ("market penalty", GovernanceAuthority, &self.market_penalty),
+            ("settlement observer", Subject, &self.settlement_observer),
+            ("anchor publisher", Subject, &self.anchor_publisher),
+            ("audit authority", Subject, &self.audit_authority),
+            (
+                "audit randomness witness",
+                Subject,
+                &self.audit_randomness_witness,
+            ),
+            (
+                "status operator",
+                Subject,
+                &self.status_feed_operator.authority,
+            ),
         ];
         let mut parsed = Vec::with_capacity(roster.len());
-        for (label, pin) in roster {
-            parsed.push((label, pin.validate(label)?));
+        for (label, role, pin) in roster {
+            parsed.push((label, role, pin.validate(label)?));
         }
-        for (index, (label, key)) in parsed.iter().enumerate() {
-            if let Some((other, _)) = parsed
+        for (index, (label, _, key)) in parsed.iter().enumerate() {
+            if let Some((other, _, _)) = parsed
                 .iter()
                 .skip(index.saturating_add(1))
-                .find(|(_, candidate)| candidate == key)
+                .find(|(_, _, candidate)| candidate == key)
             {
                 return Err(CliError::cli_other_error(format!(
                     "finding-market {label} and {other} authorities must be distinct keys"
@@ -620,12 +701,122 @@ impl FindingMarketConfig {
         Ok(parsed)
     }
 
+    /// The one role-key resolver for the finding market. Each pinned
+    /// authority sits under the role its artifacts' schemas carry: the
+    /// governance authority and market penalty keys under
+    /// `GovernanceAuthority`, every other pin under `Subject`. The market
+    /// parties join `Subject`, the fee-schedule operators `OperatorConfig`,
+    /// and the kernel receipt, dispatch and checkpoint keys `Receipt`,
+    /// `Dispatch` and `Checkpoint`. Every finding surface, the challenge
+    /// coordinator and the finding verifier resolve through it. A key the
+    /// configuration does not pin resolves to nothing, so verification of
+    /// its artifacts fails closed.
+    pub fn role_keys(&self) -> Result<DisjointRoleKeys, CliError> {
+        let authorities = self.roster()?.into_iter().map(|(_, role, key)| (role, key));
+        let operators = self
+            .fee_schedule_operators()?
+            .into_iter()
+            .map(|key| (AuthorityRole::OperatorConfig, key));
+        let mut enrolled = Vec::new();
+        for text in &self.party_keys {
+            enrolled.push((AuthorityRole::Subject, pinned_key(text, "party")?));
+        }
+        for text in &self.receipt_signer_keys {
+            enrolled.push((AuthorityRole::Receipt, pinned_key(text, "receipt signer")?));
+        }
+        enrolled.push((
+            AuthorityRole::Dispatch,
+            pinned_key(&self.dispatch_key, "dispatch")?,
+        ));
+        for text in &self.checkpoint_signer_keys {
+            enrolled.push((
+                AuthorityRole::Checkpoint,
+                pinned_key(text, "checkpoint signer")?,
+            ));
+        }
+        DisjointRoleKeys::from_pins(authorities.chain(operators).chain(enrolled)).map_err(|_| {
+            CliError::cli_other_error(
+                "finding-market authority keys must be distinct across roles".to_string(),
+            )
+        })
+    }
+
+    /// The id of an enrolled market party (`partyKeys`): the independent pin
+    /// a party-signed artifact such as a buyer challenge must name. A
+    /// configured authority is never a party.
+    #[must_use]
+    pub fn enrolled_party(&self, id: &KeyId) -> Option<KeyId> {
+        self.party_keys
+            .iter()
+            .filter_map(|text| pinned_key(text, "party").ok())
+            .map(|key| key.id())
+            .find(|party| party == id)
+    }
+
+    /// Verify a venue listing against the venue's authenticated namespace
+    /// record (f2 3.7, 3.9).
+    ///
+    /// The namespace record is signed by the governance authority pin,
+    /// verifies under `GovernanceAuthority`, and names the owner key. The listing signer must be that owner and must resolve
+    /// under `Subject` in this resolver, the seller set. The owner the
+    /// listing itself claims is never the source.
+    pub fn verify_listing(
+        &self,
+        listing: &SignedGenericListing,
+        namespace: &SignedGenericNamespace,
+    ) -> Result<(), CliError> {
+        let refuse = |reason: &str| {
+            CliError::cli_other_error(format!("finding-market listing is refused: {reason}"))
+        };
+        namespace.body.validate().map_err(|error| refuse(&error))?;
+        // The market penalty key shares the role, so the record must name
+        // the governance authority pin itself.
+        let governance = self
+            .governance_authority
+            .key()
+            .map_err(|_| refuse("governance authority pin is invalid"))?;
+        if namespace.signer != governance.id() {
+            return Err(refuse(
+                "namespace record is not signed by the governance authority",
+            ));
+        }
+        let record = namespace
+            .clone()
+            .verify(self)
+            .map_err(|_| refuse("namespace record does not verify under the governance authority"))?
+            .into_body();
+        if record.lifecycle_state != GenericNamespaceLifecycleState::Active {
+            return Err(refuse("namespace record is not active"));
+        }
+        if normalize_namespace(&record.ownership.namespace)
+            != normalize_namespace(&listing.body.namespace)
+        {
+            return Err(refuse("listing is outside the recorded namespace"));
+        }
+        if listing.signer != record.ownership.signer {
+            return Err(refuse("listing signer is not the recorded namespace owner"));
+        }
+        let seller = self
+            .resolve(AuthorityRole::Subject, &listing.signer)
+            .ok_or_else(|| refuse("listing signer is outside the seller set"))?;
+        let keys = KeySet::from_untrusted_keys([seller])
+            .map_err(|_| refuse("listing signer key is invalid"))?;
+        chio_listing_verify(listing, &keys).map_err(|error| refuse(&error))?;
+        Ok(())
+    }
+
+    /// The pinned execution-nonce authority, enrolled under `Dispatch` in
+    /// [`Self::role_keys`].
+    pub fn dispatch_authority(&self) -> Result<KeyId, CliError> {
+        pinned_key(&self.dispatch_key, "dispatch").map(|key| key.id())
+    }
+
     /// The parsed pinned fee-schedule signer set.
     pub fn fee_schedule_operators(&self) -> Result<Vec<PublicKey>, CliError> {
         self.fee_schedule_operator_keys
             .iter()
             .map(|key_hex| {
-                PublicKey::from_hex(key_hex).map_err(|_| {
+                PublicKey::from_text(key_hex).map_err(|_| {
                     CliError::cli_other_error(
                         "pinned finding-market fee schedule operator key is not valid".to_string(),
                     )
@@ -644,6 +835,33 @@ impl FindingMarketConfig {
             now,
             now,
         )
+    }
+}
+
+fn pinned_key(text: &str, label: &str) -> Result<PublicKey, CliError> {
+    match PublicKey::from_text(text) {
+        Ok(key) if key.to_text() == text => Ok(key),
+        _ => Err(CliError::cli_other_error(format!(
+            "finding-market {label} key must be a canonical ML-DSA-87 key"
+        ))),
+    }
+}
+
+/// Whether a kernel receipt verifies under a key `keys` enrolls under
+/// `Receipt`. In the finding market `keys` is the [`FindingMarketConfig`],
+/// whose `receiptSignerKeys` are the only `Receipt` pins. The key comes from
+/// the resolver by the receipt's signer id, never from the receipt.
+#[must_use]
+pub fn kernel_receipt_verifies(keys: &dyn RoleKeyResolver, receipt: &ChioReceipt) -> bool {
+    keys.resolve(AuthorityRole::Receipt, &receipt.signer)
+        .is_some_and(|key| matches!(receipt.verify_signature(&key), Ok(true)))
+}
+
+/// The configuration is the market's resolver: each lookup goes through
+/// [`FindingMarketConfig::role_keys`], and an invalid roster resolves nothing.
+impl RoleKeyResolver for FindingMarketConfig {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        self.role_keys().ok()?.resolve(role, id)
     }
 }
 
@@ -677,7 +895,7 @@ mod status_feed_config_tests {
             role: FINDING_STATUS_OPERATOR_ROLE.to_string(),
             authority: FindingAuthorityPin {
                 authority_id: "status-operator".to_string(),
-                key_hex: Keypair::from_seed(&[91; 32]).public_key().to_hex(),
+                key_hex: Keypair::from_seed(&[91; 32]).public_key().to_text(),
                 key_epoch: 7,
                 valid_from: 100,
                 valid_until: 500,

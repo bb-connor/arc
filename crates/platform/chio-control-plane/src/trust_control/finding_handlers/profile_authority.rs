@@ -12,7 +12,8 @@ pub(super) fn verify_profile_registration_authority(
         .governance_root
         .key()
         .map_err(|error| error.to_string())?;
-    verify_signed_profile(&request.profile, &governance_key).map_err(|error| error.to_string())?;
+    verify_signed_profile(&request.profile, &governance_key.id(), config)
+        .map_err(|error| error.to_string())?;
     if !config
         .governance_root
         .covers(request.profile.body.issued_at)
@@ -52,7 +53,7 @@ pub(super) fn verify_profile_governance_lifecycle(
         .authority_status
         .key()
         .map_err(|error| error.to_string())?;
-    verify_signed_authority_status(authority_status, &status_key)
+    verify_signed_authority_status(authority_status, &status_key.id(), config)
         .map_err(|error| error.to_string())?;
     let status = &authority_status.body;
     if !config.authority_status.covers(status.observed_at) || !config.authority_status.covers(now) {
@@ -60,7 +61,7 @@ pub(super) fn verify_profile_governance_lifecycle(
     }
     if status.status_ref != config.governance_root.revocation_status_ref
         || status.authority_id != config.governance_root.authority_id
-        || status.key != governance_key
+        || status.key != governance_key.id()
         || status.key_epoch != config.governance_root.key_epoch
     {
         return Err("governance authority status does not bind the deployment pin".to_owned());

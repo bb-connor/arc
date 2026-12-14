@@ -316,10 +316,16 @@ pub(super) fn run(
     restart: impl FnOnce() -> Result<(), RunnerError>,
 ) -> Result<Vec<ScenarioResult>, RunnerError> {
     let started = Instant::now();
+    let tls = chio_tls::ExternalTrust::from_environment()
+        .and_then(|trust| chio_tls::external_client(&trust, None, &[b"http/1.1"]))
+        .map_err(|error| RunnerError::InvalidSecurityMaterial(error.to_string()))?;
     let probe = Probe {
         // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: the probe targets the loopback
         // server the conformance runner launched, not substrate tool egress.
-        client: Client::new(),
+        client: Client::builder()
+            .tls_backend_preconfigured(tls)
+            .build()
+            .map_err(|error| RunnerError::InvalidSecurityMaterial(error.to_string()))?,
         endpoint: format!("http://{listen}/mcp"),
         token: options.auth_token.clone(),
         timeout: REQUEST_TIMEOUT,

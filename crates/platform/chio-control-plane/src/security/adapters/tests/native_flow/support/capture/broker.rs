@@ -1,6 +1,5 @@
 // The broker reads the original kernel capture; it cannot acquire another hold.
 use super::*;
-use chio_core::crypto::Ed25519Backend;
 use chio_kernel::admission_operation::AdmissionDigest;
 use chio_kernel::budget_store::BudgetInvocationCaptureDecision;
 use chio_kernel::supplemental_admission::{
@@ -387,7 +386,7 @@ fn install_broker(
             },
             trusted_receipt_signer: Keypair::from_seed(&[35; 32]).public_key(),
         },
-        authority_signer: Arc::new(Ed25519Backend::new(Keypair::from_seed(&[34; 32]))),
+        authority_signer: Arc::new(Keypair::from_seed(&[34; 32])),
         revocation_authority_domain: "native-broker-domain".into(),
     };
     let mut other = route.clone();
@@ -474,7 +473,7 @@ fn install_broker(
                 nonce_ttl_seconds: 300,
             },
         },
-        &Ed25519Backend::new(issuer),
+        &issuer,
         true,
     )?;
     let proof = issue_request_proof(&capability, &request, "1".repeat(32), now, &fixture.agent)?;

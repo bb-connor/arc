@@ -74,22 +74,32 @@ impl Probe for KernelRuntimeProbe {
             .with_context("expected_gauge", KERNEL_DISPATCH_INFLIGHT_GAUGE);
         }
 
+        let client_unavailable = |err: &dyn std::fmt::Display| {
+            ProbeReport::fail(
+                self.name(),
+                ProbeSeverity::Warning,
+                "urn:chio:error:cli:doctor-otel-unresolved",
+                format!("Could not build HTTP client: {err}"),
+            )
+        };
+        // The metrics endpoint is reached with the External TLS profile. A
+        // configuration error takes the same branch as a client build error.
+        let tls = match chio_tls::ExternalTrust::from_environment()
+            .and_then(|trust| chio_tls::external_client(&trust, None, &[b"http/1.1"]))
+        {
+            Ok(tls) => tls,
+            Err(err) => return client_unavailable(&err),
+        };
         // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: diagnostic metrics probes
         // target a user-configured endpoint and are skipped by
         // CHIO_DOCTOR_SKIP_NETWORK, outside substrate tool egress.
         let client = match reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(5))
+            .tls_backend_preconfigured(tls)
             .build()
         {
             Ok(c) => c,
-            Err(err) => {
-                return ProbeReport::fail(
-                    self.name(),
-                    ProbeSeverity::Warning,
-                    "urn:chio:error:cli:doctor-otel-unresolved",
-                    format!("Could not build HTTP client: {err}"),
-                );
-            }
+            Err(err) => return client_unavailable(&err),
         };
 
         // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: diagnostic metrics probe,

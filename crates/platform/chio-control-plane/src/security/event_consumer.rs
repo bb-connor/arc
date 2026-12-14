@@ -17,7 +17,7 @@ use chio_core_types::SignedSecurityEvent;
 use chio_kernel::threshold_approval::{authorization_capability_hash, ThresholdApprovalProposal};
 use chio_kernel::{
     active_response_admission_artifact_payload_digest, active_response_submission_proof_digest,
-    ActiveResponseAdmissionRequest, ActiveResponseArtifactAuthorityAttestation,
+    ActiveResponseAdmissionRequest,
     ActiveResponseAuthorizationRequest, ActiveResponseExecutionEvidence,
     ActiveResponseExecutionOutcome, ActiveResponseExecutorAuthorityIdentity,
     ActiveResponseFindingAuthority, ActiveResponseFindingAuthorityError,

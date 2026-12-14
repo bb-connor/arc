@@ -134,7 +134,7 @@ fn trust_file_with(
 fn unenforced_member_refusal(member: &str) -> String {
     format!(
         "urn:chio:error:attest:bundle-feature-unsupported [attest:error]: Mercury enforces only \
-         `kernel_keys`; the trust file sets `{member}` ({FEATURE_UNSUPPORTED_HELP})"
+         `kernels[].receipt`; the trust file sets `{member}` ({FEATURE_UNSUPPORTED_HELP})"
     )
 }
 
@@ -407,10 +407,15 @@ fn mercury_refuses_trust_members_it_does_not_enforce() {
     let kernel = Keypair::from_seed(&[58; 32]).public_key();
     let members = [
         (
-            "checkpoint_keys",
-            serde_json::json!([Keypair::from_seed(&[60; 32]).public_key().to_hex()]),
+            "kernels[].checkpoint",
+            "kernels",
+            serde_json::json!([{
+                "receipt": kernel.to_hex(),
+                "checkpoint": Keypair::from_seed(&[60; 32]).public_key().to_hex(),
+            }]),
         ),
         (
+            "checkpoint_trust_anchor",
             "checkpoint_trust_anchor",
             serde_json::json!({
                 "publicationIdentity": {"kind": "local_log", "identity": "local-log-1"},
@@ -420,10 +425,14 @@ fn mercury_refuses_trust_members_it_does_not_enforce() {
                 "publicationProfileVersion": "profile-1"
             }),
         ),
-        ("required_columns", serde_json::json!(["decision"])),
+        (
+            "required_columns",
+            "required_columns",
+            serde_json::json!(["decision"]),
+        ),
     ];
-    for (member, value) in members {
-        let trust = trust_file_with(&kernel, member, value);
+    for (member, json_member, value) in members {
+        let trust = trust_file_with(&kernel, json_member, value);
         let output = mercury(&[
             "verify".as_ref(),
             "--input".as_ref(),

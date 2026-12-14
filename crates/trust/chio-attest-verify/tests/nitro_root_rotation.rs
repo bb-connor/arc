@@ -180,7 +180,7 @@ fn manifest_pins_match_on_disk_sha256() {
 fn positive_fixtures_verify_with_kernel_pk_and_receipt_root() {
     let manifest = manifest_text();
     let entries = parse_fixture_entries(&manifest);
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let n = now();
     let verifier = verifier_at(n);
@@ -204,7 +204,7 @@ fn positive_fixtures_verify_with_kernel_pk_and_receipt_root() {
 fn negative_fixtures_reject_with_expected_reason() {
     let manifest = manifest_text();
     let entries = parse_fixture_entries(&manifest);
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let verifier = verifier_at(now());
     let negatives: Vec<&ManifestEntry> = entries.iter().filter(|e| e.role == "negative").collect();
@@ -244,7 +244,7 @@ fn root_rotation_rejects_fixtures_anchored_at_old_root() {
     // rejected by the rotated verifier.
     let manifest = manifest_text();
     let entries = parse_fixture_entries(&manifest);
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let verifier = rotated_verifier_at(now());
 
@@ -276,7 +276,7 @@ fn root_rotation_does_not_accept_old_root_for_new_chain() {
     // Symmetric guard: a verifier configured with the new root
     // MUST NOT accept a chain whose trailer bytes are the OLD root.
     // This pins the chain-trailer byte-match contract.
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let n = now();
     let mut bad = rotated_collateral_at(n);

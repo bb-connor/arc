@@ -215,7 +215,8 @@ fn prepare_ordinary(
             matches!(&error, KernelError::UrlElicitationsRequired { .. }).then_some(error);
         return Ok((prepared, deferred));
     }
-    let authority = ResponseAuthority::authenticated(inputs.snapshot, inputs.verified);
+    let authority =
+        ResponseAuthority::authenticated(inputs.snapshot, inputs.tenant, inputs.verified);
     // Ordinary value finalization keeps the admission-time receipt timestamp.
     let now = inputs.prepared.evaluation_timestamp;
     let metadata = merge_metadata_objects(

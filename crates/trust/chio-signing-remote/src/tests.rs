@@ -532,7 +532,9 @@ fn remote_signer_signs_a_wrapper_in_its_role() {
     assert!(heads[0].starts_with("GET /v1/signing-keys/finding-listing HTTP/1.1"));
     assert!(heads[1].starts_with("POST /v1/signing-keys/finding-listing/sign HTTP/1.1"));
     for head in &heads {
-        assert!(head.contains(&format!("Authorization: Bearer {TOKEN}")));
+        assert!(head
+            .to_ascii_lowercase()
+            .contains(&format!("authorization: bearer {}", TOKEN.to_ascii_lowercase())));
     }
     let request = &service.sign_requests()[0];
     let binding = &request["binding"];
@@ -947,7 +949,7 @@ fn remote_response_accepts_exactly_64_kib_and_refuses_one_more_valid_json_byte()
     let limit = 64 * 1024;
     assert_eq!(MAX_RESPONSE_BYTES, 64 * 1024);
     let read =
-        |body: &str| read_json::<Value>(Ok(ureq::Response::new(200, "OK", body).test_unwrap()));
+        |body: &str| read_json::<Value>(Ok(mock_response(200, body)));
 
     // Both bodies decode to the same object. A reader that silently truncates
     // at the limit would accept the second body as well.
@@ -975,7 +977,7 @@ fn remote_response_rejects_duplicate_and_lossy_original_fields() {
         r#"{"signature":"secret-sentinel","signature":"other"}"#,
         r#"{"extension":9007199254740993}"#,
     ] {
-        let response = ureq::Response::new(200, "OK", body).test_unwrap();
+        let response = mock_response(200, body);
         let error =
             read_json::<serde_json::Value>(Ok(response)).test_expect_err("response must reject");
         assert!(matches!(error, Error::UntrustedInput(_)));
@@ -1067,14 +1069,14 @@ fn signing_rejects_a_redirect_even_with_a_valid_bound_signature() {
 fn only_success_statuses_reach_the_json_decoder() {
     for status in [199, 300, 304, 399, 400, 503] {
         // The body would fail JSON decoding if the status check came too late.
-        let response = ureq::Response::new(status, "Mock", "invalid").test_unwrap();
+        let response = mock_response(status, "invalid");
         assert!(matches!(
             read_json::<Value>(Ok(response)),
             Err(Error::ServiceRefused { status: actual }) if actual == status
         ));
     }
     for status in [200, 201, 299] {
-        let response = ureq::Response::new(status, "Mock", "{}").test_unwrap();
+        let response = mock_response(status, "{}");
         assert_eq!(read_json::<Value>(Ok(response)).test_unwrap(), json!({}));
     }
 }
@@ -1233,4 +1235,12 @@ fn remote_secret_is_zeroizing() {
     let header: Zeroizing<String> = secret.authorization();
     assert_eq!(header.as_str(), format!("Bearer {TOKEN}"));
     assert_eq!(format!("{secret:?}"), "[REDACTED]");
+}
+
+/// A response as the agent hands it to `read_json`.
+fn mock_response(status: u16, body: &str) -> ureq::http::Response<ureq::Body> {
+    ureq::http::Response::builder()
+        .status(status)
+        .body(ureq::Body::builder().data(body.to_owned()))
+        .test_unwrap()
 }

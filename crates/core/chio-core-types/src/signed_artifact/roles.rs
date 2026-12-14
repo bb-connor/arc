@@ -183,6 +183,8 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     // CR-4: the operator signs both release key offers with its identity key.
     ("chio.web3-escrow-release-key-offer.v1", Subject),
     ("chio.web3-bond-release-key-offer.v1", Subject),
+    // CR-1: the holder's native subject key binds its portable JWS key.
+    ("chio.holder-key-binding.v1", Subject),
     ("chio.clearing.participant-snapshot.v1", Subject),
     (
         "chio.clearing.participant-snapshot-acknowledgement.v1",
@@ -341,9 +343,6 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.registry.trust-activation.v1", GovernanceAuthority),
     // OperatorConfig: Operator configuration that checks other roles' keys.
     ("chio.runtime.verifier-trust-bundle.v1", OperatorConfig),
-    ("chio.runtime.pheromone-policy.v1", OperatorConfig),
-    ("chio.runtime.peer-weights.v1", OperatorConfig),
-    ("chio.pheromone.query-report.v1", OperatorConfig),
     ("chio.mcp.cage-launch-policy.v1", OperatorConfig),
     ("chio.root-policy.v1", OperatorConfig),
     ("chio.treaty-epoch.v1", OperatorConfig),

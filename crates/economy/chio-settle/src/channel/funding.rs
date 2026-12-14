@@ -359,7 +359,6 @@ impl SignedChannelFundingEvidenceV1 {
 pub struct ChannelFundingAuthorityV1 {
     pub authority_id: String,
     pub authority_key_epoch: u64,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
     pub authority_key: PublicKey,
     pub trusted_time_unix_ms: u64,
     pub chain_id: String,

@@ -3,7 +3,7 @@ use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuth
 use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 use std::sync::Arc;
 
-pub(in crate::kernel::tests) fn make_config() -> KernelConfig {
+pub(in crate::kernel) fn make_config() -> KernelConfig {
     // The default batch size enables checkpoints. Give them a dedicated
     // signer and keep every key local to this one fixture.
     let fresh = |role| RoleSigner::new(role, Arc::new(make_keypair()));

@@ -27,3 +27,13 @@ pub(crate) fn write_json_string(path: &Path, json: &str) -> Result<(), CliError>
         ))
     })
 }
+
+pub(crate) fn write_pretty_json<T: serde::Serialize>(
+    path: &Path,
+    value: &T,
+    label: &str,
+) -> Result<(), CliError> {
+    let json = serde_json::to_string_pretty(value)
+        .map_err(|error| CliError::cli_other_error(format!("{label}: {error}")))?;
+    write_json_string(path, &format!("{json}\n"))
+}

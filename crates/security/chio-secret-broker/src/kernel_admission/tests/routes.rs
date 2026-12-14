@@ -17,7 +17,7 @@ fn configs() -> TestResult<Vec<BrokerRouteConfig>> {
             },
             trusted_receipt_signer: Keypair::from_seed(&[35; 32]).public_key(),
         },
-        authority_signer: Arc::new(Ed25519Backend::new(Keypair::from_seed(&[34; 32]))),
+        authority_signer: Arc::new(Keypair::from_seed(&[34; 32])),
         revocation_authority_domain: "route-revocations".into(),
     };
     let mut second = first.clone();
@@ -116,11 +116,7 @@ fn route_set_verifies_each_audience_and_rejects_cross_route_authority() -> TestR
     );
     let mut body = request.capability.body.clone();
     body.audience = "model-broker".into();
-    request.capability = issue_capability(
-        body,
-        &Ed25519Backend::new(Keypair::from_seed(&[31; 32])),
-        true,
-    )?;
+    request.capability = issue_capability(body, &Keypair::from_seed(&[31; 32]), true)?;
     request.proof = issue_request_proof(
         &request.capability,
         &request.request,

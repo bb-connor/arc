@@ -13,7 +13,7 @@ use std::time::Duration;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use chio_core::receipt::lineage::SignedExportEnvelope;
-use chio_core::{PublicKey, SigningAlgorithm, SigningBackend};
+use chio_core::{PublicKey, Signer};
 use chio_finding_hosted_edge::{
     HostedAuthMethod, HostedAuthenticatorConfig, HostedTenantAuthPolicy, HostedTlsConfig,
     HostedTlsState, HostedTrustedProxy, HostedTrustedProxyConfig, StaticApiKeyPepper,
@@ -521,10 +521,7 @@ impl FindingHostedProfile {
     }
 
     /// Load and remotely preflight one custody signer from secret references.
-    pub fn load_signer(
-        &self,
-        role: FindingHostedSigningRole,
-    ) -> Result<Arc<dyn SigningBackend>, String> {
+    pub fn load_signer(&self, role: FindingHostedSigningRole) -> Result<Arc<dyn Signer>, String> {
         self.validate()?;
         let signer = self
             .signers
@@ -763,7 +760,7 @@ impl FindingHostedProfile {
         let mut authorities = BTreeSet::new();
         for authority in &self.identity.capability_authorities {
             let key = parse_key(authority, "capability authority")?;
-            if !authorities.insert(key.to_hex()) {
+            if !authorities.insert(key.id()) {
                 return Err("capability authorities must be unique".to_owned());
             }
         }
@@ -786,7 +783,7 @@ impl FindingHostedProfile {
                 return Err("remote signing timeout is outside the hosted bound".to_owned());
             }
             let key = parse_key(&signer.public_key_hex, "remote signer public key")?;
-            if !public_keys.insert(key.to_hex()) {
+            if !public_keys.insert(key.id()) {
                 return Err("hosted signing roles must use distinct public keys".to_owned());
             }
             let expected = self.expected_signer_key(signer.role, &kernel_key)?;
@@ -795,7 +792,7 @@ impl FindingHostedProfile {
                     .market
                     .fee_schedule_operator_keys
                     .iter()
-                    .any(|candidate| candidate == &key.to_hex())
+                    .any(|candidate| candidate == &key.to_text())
                 {
                     return Err("fee schedule remote signer does not match its roster".to_owned());
                 }
@@ -1073,7 +1070,7 @@ impl FindingHostedProfile {
                 any_enabled |= principal.enabled;
                 if let Some(key) = principal.capability_public_key_hex.as_deref() {
                     let key = parse_key(key, "principal custody key")?;
-                    if !capability_keys.insert(key.to_hex()) {
+                    if !capability_keys.insert(key.id()) {
                         return Err("principal custody keys must be globally unique".to_owned());
                     }
                 }
@@ -1209,9 +1206,7 @@ fn evaluate_signed_canary_observation(
     pinned_signer: &PublicKey,
     evaluated_at_unix_secs: u64,
 ) -> FindingHostedCanaryDecision {
-    if pinned_signer.algorithm() != SigningAlgorithm::Ed25519
-        || pinned_signer.is_weak_ed25519()
-        || observation.signer_key != *pinned_signer
+    if observation.signer_key != *pinned_signer
         || !matches!(observation.verify_signature(pinned_signer), Ok(true))
     {
         return FindingHostedCanaryDecision::Rollback(FindingHostedRollbackReason::Binding);
@@ -1264,12 +1259,9 @@ fn signer_transport_secret_env(transport: &FindingHostedSignerTransport) -> &str
 }
 
 fn parse_key(value: &str, label: &str) -> Result<PublicKey, String> {
-    let key = PublicKey::from_hex(value).map_err(|_| format!("{label} is invalid"))?;
-    if key.algorithm() != SigningAlgorithm::Ed25519
-        || key.is_weak_ed25519()
-        || key.to_hex() != value
-    {
-        return Err(format!("{label} must be canonical non-weak Ed25519"));
+    let key = PublicKey::from_text(value).map_err(|_| format!("{label} is invalid"))?;
+    if key.to_text() != value {
+        return Err(format!("{label} must be canonical ML-DSA-87 pk1 text"));
     }
     Ok(key)
 }

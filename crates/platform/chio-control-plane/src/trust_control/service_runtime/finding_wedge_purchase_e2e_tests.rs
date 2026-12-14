@@ -31,7 +31,7 @@ use chio_core::capability::scope::{
     ResourceGrant, ToolGrant,
 };
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, Keypair, PublicKey, RoleSigner};
 use chio_core::merkle::MerkleTree;
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::checkpoint::{KernelCheckpoint, ReceiptInclusionProof};
@@ -104,9 +104,11 @@ use chio_open_market::listing::{
     GenericListingActorKind, GenericListingArtifact, GenericListingBoundary,
     GenericListingCompatibilityReference, GenericListingFreshnessState,
     GenericListingReplicaFreshness, GenericListingStatus, GenericListingSubject,
-    GenericNamespaceOwnership, GenericRegistryPublisher, GenericRegistryPublisherRole, Listing,
-    ListingPricingHint, ListingSla, SignedGenericListing, SignedListingPricingHint,
-    GENERIC_LISTING_ARTIFACT_SCHEMA, LISTING_PRICING_HINT_SCHEMA,
+    GenericNamespaceArtifact, GenericNamespaceLifecycleState, GenericNamespaceOwnership,
+    GenericRegistryPublisher, GenericRegistryPublisherRole, Listing, ListingPricingHint,
+    ListingSla, SignedGenericListing, SignedGenericNamespace, SignedListingPricingHint,
+    GENERIC_LISTING_ARTIFACT_SCHEMA, GENERIC_NAMESPACE_ARTIFACT_SCHEMA,
+    LISTING_PRICING_HINT_SCHEMA,
 };
 use chio_open_market::purchase_verification::{
     derive_payment_operation_id, derive_purchase_intent_id, PurchaseVerificationAuthorities,
@@ -228,7 +230,7 @@ fn missing(context: &'static str) -> AnyError {
 fn authority_pin(seed: u8, label: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: format!("authority-{label}"),
-        key_hex: keypair(seed).public_key().to_hex(),
+        key_hex: keypair(seed).public_key().to_text(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -245,7 +247,7 @@ fn listing_authority_pin() -> FindingAuthorityPin {
 fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: keypair(seed).public_key(),
+        key: keypair(seed).public_key().id(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -495,19 +497,29 @@ fn profile_registration_raw(
     }))
 }
 
+/// The single market resolver every coordinator in these tests shares.
+fn market_role_keys() -> Arc<DisjointRoleKeys> {
+    Arc::new(
+        market_config()
+            .role_keys()
+            .unwrap_or_else(|error| panic!("trusted fixture market roster: {error}")),
+    )
+}
+
 fn market_config() -> FindingMarketConfig {
     FindingMarketConfig {
         venue_id: VENUE_ID.to_string(),
         venue: authority_pin(6, "venue"),
         listing: listing_authority_pin(),
         governance_root: authority_pin(1, "governance"),
+        governance_authority: authority_pin(60, "governance-authority"),
         authority_status: authority_pin(37, "authority-status"),
         verifier_report: authority_pin(15, "verifier-report"),
         collateral: authority_pin(4, "collateral"),
         purchase: authority_pin(16, "purchase"),
         failed_delivery: authority_pin(17, "failed-delivery"),
-        challenge_evaluator: authority_pin(31, "challenge-evaluator"),
-        venue_finalization: authority_pin(32, "venue-finalization"),
+        challenge_evaluator: authority_pin(61, "challenge-evaluator"),
+        venue_finalization: authority_pin(62, "venue-finalization"),
         market_penalty: authority_pin(33, "market-penalty"),
         settlement_observer: authority_pin(34, "settlement-observer"),
         anchor_publisher: authority_pin(7, "anchor-publisher"),
@@ -553,7 +565,17 @@ fn market_config() -> FindingMarketConfig {
             evidence_sha256: sha256_hex(b"status-bond-venue-wedge"),
         },
         status_max_epoch_age_secs: 300,
-        fee_schedule_operator_keys: vec![keypair(39).public_key().to_hex()],
+        fee_schedule_operator_keys: vec![keypair(39).public_key().to_text()],
+        receipt_signer_keys: vec![keypair(21).public_key().to_text()],
+        dispatch_key: keypair(97).public_key().to_text(),
+        checkpoint_signer_keys: vec![keypair(23).public_key().to_text()],
+        // The Finding issuer and the two buyers. The seller that signs the
+        // listing and terms is the listing pin.
+        party_keys: vec![
+            keypair(3).public_key().to_text(),
+            keypair(31).public_key().to_text(),
+            keypair(32).public_key().to_text(),
+        ],
     }
 }
 
@@ -581,6 +603,7 @@ fn market_state(
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: None,
@@ -1075,8 +1098,37 @@ fn metadata_url(finding_id: &str) -> String {
     format!("https://registry.seller.example/finding/{finding_id}")
 }
 
-fn build_listing(operator: &Keypair, finding_id: &str) -> Result<SignedGenericListing, AnyError> {
-    let body = GenericListingArtifact {
+/// The registry governance key, enrolled under `GovernanceAuthority`.
+fn governance_authority_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::GovernanceAuthority, Arc::new(keypair(60)))
+}
+
+/// The venue's namespace record naming `owner` as the listing signer.
+fn build_namespace(owner: KeyId) -> Result<SignedGenericNamespace, AnyError> {
+    let body = GenericNamespaceArtifact {
+        schema: GENERIC_NAMESPACE_ARTIFACT_SCHEMA.to_string(),
+        namespace_id: "ns-registry-seller-example".to_string(),
+        lifecycle_state: GenericNamespaceLifecycleState::Active,
+        ownership: GenericNamespaceOwnership {
+            namespace: "https://registry.seller.example".to_string(),
+            owner_id: PUBLISHER_OPERATOR_ID.to_string(),
+            owner_name: Some("Seller Operator".to_string()),
+            registry_url: "https://registry.seller.example".to_string(),
+            signer: owner,
+            registered_at: 1,
+            transferred_from_owner_id: None,
+        },
+        boundary: GenericListingBoundary::default(),
+    };
+    Ok(SignedGenericNamespace::sign(
+        body,
+        &governance_authority_signer(),
+    )?)
+}
+
+/// The listing body `owner` claims, naming `finding` by its body digest.
+fn listing_body(owner: KeyId, finding: &Finding) -> Result<GenericListingArtifact, AnyError> {
+    Ok(GenericListingArtifact {
         schema: GENERIC_LISTING_ARTIFACT_SCHEMA.to_string(),
         listing_id: LISTING_ID.to_string(),
         namespace: "https://registry.seller.example".to_string(),
@@ -1088,7 +1140,7 @@ fn build_listing(operator: &Keypair, finding_id: &str) -> Result<SignedGenericLi
             owner_id: PUBLISHER_OPERATOR_ID.to_string(),
             owner_name: Some("Seller Operator".to_string()),
             registry_url: "https://registry.seller.example".to_string(),
-            signer_public_key: operator.public_key(),
+            signer: owner,
             registered_at: 1,
             transferred_from_owner_id: None,
         },
@@ -1096,18 +1148,26 @@ fn build_listing(operator: &Keypair, finding_id: &str) -> Result<SignedGenericLi
             actor_kind: GenericListingActorKind::ToolServer,
             actor_id: SERVER_ID.to_string(),
             display_name: Some("Finding server".to_string()),
-            metadata_url: Some(metadata_url(finding_id)),
+            metadata_url: Some(metadata_url(&finding.finding_id)),
             resolution_url: None,
             homepage_url: None,
         },
         compatibility: GenericListingCompatibilityReference {
-            source_schema: "chio.certify.check.v1".to_string(),
-            source_artifact_id: format!("artifact-{LISTING_ID}"),
-            source_artifact_sha256: format!("sha-{LISTING_ID}"),
+            source_schema: FINDING_SCHEMA_V1.to_string(),
+            source_artifact_id: finding.finding_id.clone(),
+            // The Finding's body digest: its content-addressed id.
+            source_artifact_sha256: compute_finding_id(finding)?,
         },
         boundary: GenericListingBoundary::default(),
-    };
-    Ok(SignedGenericListing::sign(body, operator)?)
+    })
+}
+
+/// A listing `operator` signs under `Subject`, claiming itself as owner.
+fn build_listing(operator: &Keypair, finding: &Finding) -> Result<SignedGenericListing, AnyError> {
+    Ok(SignedGenericListing::sign(
+        listing_body(operator.public_key().id(), finding)?,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(operator.clone())),
+    )?)
 }
 
 fn build_pricing_hint(
@@ -1247,6 +1307,7 @@ struct MarketWeb {
     terms: SignedFindingMarketTerms,
     backing: SignedFindingBondBacking,
     allocation_id: String,
+    namespace: SignedGenericNamespace,
     listing: SignedGenericListing,
     pricing_hint: SignedListingPricingHint,
     authorization: SignedFindingSellerAuthorization,
@@ -1355,7 +1416,8 @@ impl MarketWeb {
         )?;
         let backing_sha256 = digest_of(&backing)?;
         let allocation_id = backing.body.allocation_id.clone();
-        let listing = build_listing(&operator, &finding.finding_id)?;
+        let namespace = build_namespace(operator.public_key().id())?;
+        let listing = build_listing(&operator, &finding)?;
         let listing_sha256 = digest_of(&listing)?;
         let scope = format!("finding:{}", finding.finding_id);
         let pricing_hint = build_pricing_hint(&operator, &scope)?;
@@ -1375,6 +1437,8 @@ impl MarketWeb {
                 terms: &terms,
                 fee_schedule: &schedule,
                 collateral: &collateral,
+                fee_schedule_operator: &fee_schedule_operator,
+                checkpoint_signer: &checkpoint_signer,
             },
             unix_timestamp_now()
                 .unwrap_or_else(|error| panic!("trusted fixture clock: {error}"))
@@ -1460,6 +1524,7 @@ impl MarketWeb {
             terms,
             backing,
             allocation_id,
+            namespace,
             listing,
             pricing_hint,
             authorization,
@@ -1504,6 +1569,7 @@ impl MarketWeb {
             "verifierAuthorityStatus": serde_json::to_value(signed_verifier_authority_status(
                 unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
             )?)?,
+            "namespace": serde_json::to_value(&self.namespace)?,
             "listing": serde_json::to_value(&self.listing)?,
             "pricingHint": serde_json::to_value(&self.pricing_hint)?,
         })
@@ -2141,6 +2207,7 @@ fn coordinator_with_status_pin(
         &market_config().listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )?)
 }
 
@@ -2166,6 +2233,7 @@ fn coordinator_with_venue(
         &market_config().listing,
         venue,
         VENUE_ID,
+        market_role_keys(),
     )?)
 }
 
@@ -2236,7 +2304,7 @@ fn handshake_at(
     let bid = SignedBidRequest::sign(
         BidRequest {
             schema: BID_REQUEST_SCHEMA.to_string(),
-            agent_id: buyer.public_key().to_hex(),
+            agent_id: buyer.public_key().id().to_hex(),
             payout_destination: Some(payout_destination.to_string()),
             listing_id: LISTING_ID.to_string(),
             max_price_per_call,
@@ -2269,7 +2337,7 @@ fn handshake_at(
     let buyer_signature_hex =
         crate::trust_control::finding_purchase_coordinator::sign_buyer_ask(buyer, &ask.body)?
             .to_hex();
-    let reservation_id = derive_reservation_id(&ask_digest, &buyer.public_key().to_hex());
+    let reservation_id = derive_reservation_id(&ask_digest, &buyer.public_key().id().to_hex());
     Ok(Handshake {
         bid,
         ask,
@@ -2374,7 +2442,7 @@ fn reveal_request_at(
         capability: inputs.capability.clone(),
         tool_name: READ_FINDING_TOOL.to_string(),
         server_id: SERVER_ID.to_string(),
-        agent_id: inputs.capability.subject.to_hex(),
+        agent_id: inputs.capability.subject.id().to_hex(),
         arguments,
         dpop_proof: Some(proof),
         execution_nonce: None,
@@ -2688,7 +2756,7 @@ async fn cognition_market_live_purchase_route_exit() -> TestResult {
     let accepted_at = allocation_accepted_at(&authority, &deployment.web)?;
     let witness = admission_witness(&deployment.web, accepted_at)?;
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -2916,7 +2984,7 @@ async fn cognition_market_live_purchase_route_exit() -> TestResult {
         .finding_market
         .as_mut()
         .ok_or_else(|| missing("finding market config"))?;
-    rotated_purchase.purchase.key_hex = keypair(18).public_key().to_hex();
+    rotated_purchase.purchase.key_hex = keypair(18).public_key().to_text();
     rotated_purchase.purchase.key_epoch = 2;
     purchase_clock.store(replay_now, Ordering::SeqCst);
     let (status, replay_body) = send(&state, buyer_post(&path, request_body)?).await?;
@@ -3052,7 +3120,7 @@ pub(super) async fn run_cognition_market_wedge_purchase_e2e() -> TestResult {
             FindingPurchaseReservationState::SlotReserved
         );
         assert_eq!(reservation.amount_units, PRICE_UNITS);
-        assert_eq!(reservation.payer_hex, buyer.public_key().to_hex());
+        assert_eq!(reservation.payer_hex, buyer.public_key().id().to_hex());
         let encumbrance = purchase_store
             .get_encumbrance(&purchase.handshake.reservation_id)?
             .ok_or_else(|| missing("exposure encumbrance"))?;
@@ -3270,7 +3338,7 @@ fn buyer_memory_write(
         capability: capability.clone(),
         tool_name: "memory_write".to_string(),
         server_id: "buyer-memory".to_string(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         arguments,
         dpop_proof: None,
         execution_nonce: None,
@@ -3830,7 +3898,7 @@ fn finding_recovery_request(
         capability: capability.clone(),
         tool_name: READ_FINDING_TOOL.to_owned(),
         server_id: SERVER_ID.to_owned(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         arguments,
         dpop_proof: Some(proof),
         execution_nonce: None,
@@ -4448,7 +4516,7 @@ async fn wedge_purchase_reservation_authenticates_the_buyer_and_replays() -> Tes
         .finding_purchase_store()
         .get_reservation(&exchange.reservation_id)?
         .ok_or_else(|| missing("reserved purchase"))?;
-    assert_eq!(stored.agent_id, buyer.public_key().to_hex());
+    assert_eq!(stored.agent_id, buyer.public_key().id().to_hex());
     assert_eq!(stored.payout_destination, BUYER_PAYOUT);
     assert_ne!(stored.agent_id, stored.payout_destination);
     Ok(())
@@ -4663,6 +4731,7 @@ async fn wedge_purchase_reserve_binds_the_declared_settlement_authorities() -> T
         &market_config().listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )?;
     assert!(matches!(
         drifted_purchase.reserve(
@@ -4699,6 +4768,7 @@ async fn wedge_purchase_reserve_binds_the_declared_settlement_authorities() -> T
         &market_config().listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )?;
     assert!(matches!(
         drifted_failed_delivery.reserve(
@@ -4740,6 +4810,7 @@ async fn wedge_purchase_reserve_binds_the_declared_settlement_authorities() -> T
                 &market_config().listing,
                 &market_config().venue,
                 VENUE_ID,
+                market_role_keys(),
             ),
             Err(PurchaseCoordinatorError::AuthorityStatusPin)
         ));
@@ -4767,6 +4838,7 @@ async fn wedge_purchase_reserve_binds_the_declared_settlement_authorities() -> T
                 &market_config().listing,
                 &aliased_venue_pin,
                 VENUE_ID,
+                market_role_keys(),
             ),
             Err(PurchaseCoordinatorError::VenuePin)
         ));
@@ -4790,6 +4862,7 @@ async fn wedge_purchase_reserve_binds_the_declared_settlement_authorities() -> T
             &market_config().listing,
             &market_config().venue,
             VENUE_ID,
+            market_role_keys(),
         ),
         Err(PurchaseCoordinatorError::AuthorityPinMismatch)
     ));
@@ -4876,6 +4949,7 @@ async fn wedge_purchase_reservation_cannot_outlive_authority_status_signer() -> 
         &market_config().listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )?;
 
     coordinator.reserve(
@@ -4973,6 +5047,7 @@ async fn wedge_purchase_reserve_requires_live_terminal_and_status_operator_stand
         &market_config().listing,
         &expired_venue,
         VENUE_ID,
+        market_role_keys(),
     )?;
     assert!(matches!(
         expired_venue_coordinator.reserve(
@@ -5012,6 +5087,7 @@ async fn wedge_purchase_reserve_requires_live_terminal_and_status_operator_stand
         &market_config().listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )?;
     assert!(matches!(
         expired_bond_coordinator.reserve(
@@ -5136,7 +5212,7 @@ async fn wedge_purchase_reserve_refuses_a_self_minted_ask() -> TestResult {
         Err(PurchaseCoordinatorError::AskMinterUnauthorized)
     ));
     let forged_reservation_id =
-        derive_reservation_id(&forged_digest, &interloper.public_key().to_hex());
+        derive_reservation_id(&forged_digest, &interloper.public_key().id().to_hex());
     assert!(purchase_store
         .get_reservation(&forged_reservation_id)?
         .is_none());
@@ -5440,6 +5516,8 @@ async fn wedge_purchase_superseded_admission_stops_transacting() -> TestResult {
             terms: &web.terms,
             fee_schedule: &web.schedule,
             collateral: &keypair(4),
+            fee_schedule_operator: &web.fee_schedule_operator,
+            checkpoint_signer: &keypair(23),
         },
         unix_timestamp_now()
             .unwrap_or_else(|error| panic!("trusted fixture clock: {error}"))
@@ -5483,6 +5561,7 @@ async fn wedge_purchase_superseded_admission_stops_transacting() -> TestResult {
         "verifierAuthorityStatus": serde_json::to_value(signed_verifier_authority_status(
             unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
         )?)?,
+        "namespace": serde_json::to_value(&web.namespace)?,
         "listing": serde_json::to_value(&web.listing)?,
         "pricingHint": serde_json::to_value(&web.pricing_hint)?,
     })

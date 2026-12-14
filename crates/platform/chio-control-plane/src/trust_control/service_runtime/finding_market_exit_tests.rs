@@ -169,7 +169,7 @@ fn missing(context: &'static str) -> AnyError {
 fn authority_pin(seed: u8, label: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: format!("authority-{label}"),
-        key_hex: keypair(seed).public_key().to_hex(),
+        key_hex: keypair(seed).public_key().to_text(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -186,7 +186,7 @@ fn listing_authority_pin() -> FindingAuthorityPin {
 fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: keypair(seed).public_key(),
+        key: keypair(seed).public_key().id(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -588,6 +588,7 @@ fn market_state(
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: None,
@@ -1074,6 +1075,41 @@ fn metadata_url(finding_id: &str) -> String {
     format!("https://registry.seller.example/finding/{finding_id}")
 }
 
+/// The venue namespace record naming `operator`, the listing pin, as the
+/// listing owner, signed by the registry governance key under
+/// `GovernanceAuthority`.
+fn venue_namespace(
+    operator: &Keypair,
+) -> Result<chio_open_market::listing::SignedGenericNamespace, AnyError> {
+    use chio_core::crypto::{AuthorityRole, RoleSigner};
+    use chio_open_market::listing::{
+        GenericNamespaceArtifact, GenericNamespaceLifecycleState, SignedGenericNamespace,
+        GENERIC_NAMESPACE_ARTIFACT_SCHEMA,
+    };
+    let body = GenericNamespaceArtifact {
+        schema: GENERIC_NAMESPACE_ARTIFACT_SCHEMA.to_string(),
+        namespace_id: "ns-registry-seller-example".to_string(),
+        lifecycle_state: GenericNamespaceLifecycleState::Active,
+        ownership: GenericNamespaceOwnership {
+            namespace: "https://registry.seller.example".to_string(),
+            owner_id: PUBLISHER_OPERATOR_ID.to_string(),
+            owner_name: Some("Seller Operator".to_string()),
+            registry_url: "https://registry.seller.example".to_string(),
+            signer: operator.public_key().id(),
+            registered_at: 1,
+            transferred_from_owner_id: None,
+        },
+        boundary: GenericListingBoundary::default(),
+    };
+    Ok(SignedGenericNamespace::sign(
+        body,
+        &RoleSigner::new(
+            AuthorityRole::GovernanceAuthority,
+            std::sync::Arc::new(keypair(60)),
+        ),
+    )?)
+}
+
 fn build_listing(operator: &Keypair, finding_id: &str) -> Result<SignedGenericListing, AnyError> {
     let body = GenericListingArtifact {
         schema: GENERIC_LISTING_ARTIFACT_SCHEMA.to_string(),
@@ -1087,7 +1123,7 @@ fn build_listing(operator: &Keypair, finding_id: &str) -> Result<SignedGenericLi
             owner_id: PUBLISHER_OPERATOR_ID.to_string(),
             owner_name: Some("Seller Operator".to_string()),
             registry_url: "https://registry.seller.example".to_string(),
-            signer_public_key: operator.public_key(),
+            signer: operator.public_key().id(),
             registered_at: 1,
             transferred_from_owner_id: None,
         },
@@ -1421,6 +1457,8 @@ impl MarketWeb {
             terms: &terms,
             fee_schedule: &schedule,
             collateral: &collateral,
+            fee_schedule_operator: &fee_schedule_operator,
+            checkpoint_signer: &checkpoint_signer,
         };
         // Seed a provisional affirmative report that `seed_market` replaces
         // from the venue's durable collateral acceptance time. The stale
@@ -1523,6 +1561,8 @@ impl MarketWeb {
                 terms: &self.terms,
                 fee_schedule: &self.schedule,
                 collateral: &keypair(4),
+                fee_schedule_operator: &self.fee_schedule_operator,
+                checkpoint_signer: &keypair(23),
             },
             evaluation_time,
         )?;
@@ -1620,6 +1660,7 @@ impl MarketWeb {
                 unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
                 None,
             )?)?,
+            "namespace": serde_json::to_value(venue_namespace(&self.operator)?)?,
             "listing": serde_json::to_value(listing)?,
             "pricingHint": serde_json::to_value(pricing_hint)?,
         });
@@ -3015,7 +3056,7 @@ async fn wrong_issuer_signature_rejects() -> TestResult {
         chio_core::signed_artifact::CHIO_FINDING_V1_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&forged)?,
     )?;
-    forged.signature = signature.to_hex();
+    forged.signature = signature.to_text();
     let (status, body) = send(
         &stack.state,
         authed_post("/v1/findings/publish", canonical_string(&forged)?)?,

@@ -51,16 +51,27 @@ fn pinned_resolver_refuses_any_other_host() {
         host: "rail.example".to_string(),
         addresses: vec![SocketAddr::from(([93, 184, 216, 34], 443))],
     };
-    let refusal = ureq::Resolver::resolve(&resolver, "other.example:443").expect_err("other host");
+    let refusal = resolver.answer("other.example").expect_err("other host");
     assert_eq!(
-        contract_refusal(&refusal),
-        Some(HttpEgressError::AuthorityDenied {
-            authority: "other.example:443".to_string()
-        })
+        refusal,
+        HttpEgressError::AuthorityDenied {
+            authority: "other.example".to_string()
+        }
     );
     assert_eq!(
-        ureq::Resolver::resolve(&resolver, "rail.example:443").expect("pinned host"),
+        resolver.answer("rail.example").expect("pinned host"),
         vec![SocketAddr::from(([93, 184, 216, 34], 443))]
+    );
+}
+
+#[test]
+fn a_resolver_refusal_reaches_the_caller_through_ureq() {
+    let refusal = HttpEgressError::AuthorityDenied {
+        authority: "other.example".to_string(),
+    };
+    assert_eq!(
+        transport_failure(resolver_refusal(refusal.clone())),
+        refusal
     );
 }
 

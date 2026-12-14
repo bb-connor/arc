@@ -12,7 +12,7 @@ mod lineage_cmd;
 #[path = "market.rs"]
 mod market_cmd;
 mod output;
-mod pheromone;
+mod pki;
 mod policy_analysis;
 mod proof;
 mod receipt_evidence;
@@ -30,13 +30,13 @@ pub(crate) use self::attest::dispatch_chio_attest_command;
 pub(crate) use self::federation::dispatch_chio_federation_command;
 pub(crate) use self::lineage_cmd::dispatch_lineage;
 pub(crate) use self::market_cmd::{cmd_market_info, cmd_market_install, cmd_market_list};
-pub(crate) use self::pheromone::dispatch_chio_pheromone_command;
 pub(crate) use self::runtime::dispatch_chio_runtime_command;
 use api_mcp::{dispatch_api, dispatch_mcp};
 use certify_cert::{dispatch_cert, dispatch_certify};
 use did_passport::{dispatch_did, dispatch_passport};
 use finding_cmd::dispatch_finding;
 pub(crate) use output::write_cli_error;
+use pki::dispatch_pki;
 use policy_analysis::dispatch_policy;
 use proof::{dispatch_commerce, dispatch_proof};
 use receipt_evidence::{dispatch_evidence, dispatch_receipt};
@@ -329,6 +329,7 @@ pub(crate) fn run() {
         Commands::Commerce { command } => dispatch_commerce(command, json_output),
         Commands::Workflow { command } => dispatch_workflow(command, json_output),
         Commands::Cert { command } => dispatch_cert(command, json_output, authority_seed_file),
+        Commands::Pki { command } => dispatch_pki(command, json_output),
         Commands::Reputation { command } => dispatch_reputation(
             command,
             json_output,
@@ -345,31 +346,6 @@ pub(crate) fn run() {
         Commands::Attest { command } => dispatch_chio_attest_command(command),
         Commands::Runtime { command } => dispatch_chio_runtime_command(command),
         Commands::Security { command } => match command {
-            #[cfg(unix)]
-            SecurityCommands::AuthorityStore { command } => match command {
-                AuthorityStoreCommands::Digest { input } => {
-                    crate::active_response_authority::cmd_authority_store_digest(&input)
-                }
-                AuthorityStoreCommands::Build {
-                    input,
-                    output,
-                    manifest,
-                } => crate::active_response_authority::cmd_authority_store_build(
-                    &input, &output, &manifest,
-                ),
-            },
-            #[cfg(not(unix))]
-            SecurityCommands::AuthorityStore { .. } => Err(CliError::cli_other_error(
-                "authority store commands require a unix platform".to_string(),
-            )),
-            SecurityCommands::AuthorityDeployment { command } => match command {
-                AuthorityDeploymentCommands::Digest { input } => {
-                    crate::active_response_authority::cmd_authority_deployment_digest(&input)
-                }
-                AuthorityDeploymentCommands::Validate { input } => {
-                    crate::active_response_authority::cmd_authority_deployment_validate(&input)
-                }
-            },
             SecurityCommands::ShadowMigrate { input, output } => {
                 crate::active_defense_migration::cmd_shadow_migrate(&input, &output)
             }
@@ -387,7 +363,6 @@ pub(crate) fn run() {
                 crate::mcp_cli::cmd_provision_reference_runtime(&args)
             }
         },
-        Commands::Pheromone { command } => dispatch_chio_pheromone_command(command),
         Commands::Finding { command } => {
             dispatch_finding(command, json_output, control_url, control_token)
         }
@@ -399,16 +374,12 @@ pub(crate) fn run() {
         Commands::Bind {
             provider,
             card,
-            bundle,
-            issuer_san_regex,
-            issuer_oidc,
+            publisher_keys,
             weights_binding_mode,
         } => commands::bind::cmd_bind(
             &provider,
             &card,
-            bundle.as_deref(),
-            issuer_san_regex.as_deref(),
-            issuer_oidc.as_deref(),
+            &publisher_keys,
             &weights_binding_mode,
             json_output,
         ),
@@ -421,7 +392,7 @@ pub(crate) fn run() {
             print_config,
         } => receipt_retention.into_config().and_then(|policy| {
             cmd_start(
-                transport.into(),
+                transport.into_config(ProfileWhenAbsent::Refuse)?,
                 &listen,
                 receipt_store.as_deref().or(receipt_db.as_deref()),
                 policy,
@@ -440,6 +411,12 @@ pub(crate) fn run() {
     if let Err(e) = result {
         let mut stderr = std::io::stderr();
         let _ = write_cli_error(&mut stderr, &e, json_output);
+        if !json_output {
+            if let Some(hint) = chio_tls::unknown_root_hint(&e) {
+                use std::io::Write as _;
+                let _ = writeln!(stderr, "hint: {hint}");
+            }
+        }
         std::process::exit(e.exit_code());
     }
 }

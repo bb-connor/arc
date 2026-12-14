@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use chio_core::capability::{attenuation::ScopeHash, features::CapabilityNegotiation};
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::event::EventClassification;
@@ -43,12 +43,11 @@ pub struct AgUiProxyConfig {
     #[serde(default = "default_proxy_peer_capabilities")]
     pub peer_capabilities: CapabilityNegotiation,
 
-    /// Chain-binding trust roots, keyed by issuer public-key hex. Tokens with
-    /// attenuation, budget sharing, scope attenuation, or delegation require an
-    /// entry for their issuer; absent issuers fail-closed. Operators feed this
-    /// from the kernel's trust-root registry.
+    /// Authorized root scope hashes, keyed by issuer key id. Every capability
+    /// requires an entry for its issuer; absent issuers fail closed. Operators
+    /// feed this from the kernel's trust-root registry.
     #[serde(default)]
-    pub capability_trust_roots: BTreeMap<String, ScopeHash>,
+    pub capability_trust_roots: BTreeMap<KeyId, ScopeHash>,
 
     /// Signed direct-root tokens keyed by capability id for delegated
     /// negotiated family features.

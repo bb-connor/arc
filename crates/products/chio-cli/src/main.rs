@@ -18,7 +18,6 @@
 //   MCP-compatible edge over stdio for stock MCP clients.
 
 mod active_defense_migration;
-mod active_response_authority;
 mod admin;
 mod archive;
 mod cert;
@@ -96,26 +95,26 @@ use crate::policy::load_policy;
 #[path = "cli/types.rs"]
 mod types_cli;
 pub(crate) use types_cli::{
-    ApiCommands, ArenaCommands, AuthorityDeploymentCommands, AuthorityStoreCommands, CertCommands,
-    CertifyCommands, CertifyRegistryCommands, CheckMode, ChioAttestCommands, ChioBuyerCommands,
-    ChioFederationCommands, ChioRuntimeQuoteCommands, ChioSupplyChainCommands, Cli, Commands,
-    CommerceCommands, ConformanceCommands, DidCommands, EvidenceCommands,
+    ApiCommands, ArenaCommands, CertCommands, CertifyCommands, CertifyRegistryCommands, CheckMode,
+    ChioAttestCommands, ChioBuyerCommands, ChioFederationCommands, ChioRuntimeQuoteCommands, Cli,
+    Commands, CommerceCommands, ConformanceCommands, DidCommands, EvidenceCommands,
     EvidenceFederationPolicyCommands, GuardBlocklistCommands, GuardCommands, GuardMarketCommands,
     LineageCommands, McpCommands, OutputFormat, PassportChallengeCommands, PassportCommands,
     PassportIssuanceCommands, PassportOid4vpCommands, PassportPolicyCommands,
-    PassportStatusCommands, PolicyAnalysisFailOn, PolicyCommands, ProofCollectKind, ProofCommands,
-    ProofDoctorScenario, ProofExportRedactProfile, ProofFixtureCommands, ProofVerifyRequirement,
-    ReceiptCheckpointCommands, ReceiptCommands, ReceiptRetentionCommands, ReplayArgs,
-    ReplaySubcommand, ReputationCommands, SecurityCommands, SettleCommands, TrafficArgs,
-    TrustAuthorizationContextCommands, TrustBehavioralFeedCommands, TrustCapitalAllocationCommands,
-    TrustCapitalBookCommands, TrustCapitalInstructionCommands, TrustCommands, TrustConfigCommands,
-    TrustCreditBacktestCommands, TrustCreditBondCommands, TrustCreditFacilityCommands,
-    TrustCreditLossLifecycleCommands, TrustCreditScorecardCommands, TrustEmergencyCommands,
-    TrustEvidenceShareCommands, TrustExposureLedgerCommands, TrustFederationPolicyCommands,
-    TrustLiabilityMarketCommands, TrustLiabilityProviderCommands, TrustProviderCommands,
-    TrustProviderRiskPackageCommands, TrustRuntimeAttestationAppraisalCommands,
-    TrustUnderwritingAppealCommands, TrustUnderwritingDecisionCommands,
-    TrustUnderwritingInputCommands, WorkflowCommands,
+    PassportStatusCommands, PkiCommands, PkiLeafUsage, PolicyAnalysisFailOn, PolicyCommands,
+    ProfileWhenAbsent,
+    ProofCollectKind, ProofCommands, ProofDoctorScenario, ProofExportRedactProfile,
+    ProofFixtureCommands, ProofVerifyRequirement, ReceiptCheckpointCommands, ReceiptCommands,
+    ReceiptRetentionCommands, ReplayArgs, ReplaySubcommand, ReputationCommands, SecurityCommands,
+    SettleCommands, TrafficArgs, TrustAuthorizationContextCommands, TrustBehavioralFeedCommands,
+    TrustCapitalAllocationCommands, TrustCapitalBookCommands, TrustCapitalInstructionCommands,
+    TrustCommands, TrustConfigCommands, TrustCreditBacktestCommands, TrustCreditBondCommands,
+    TrustCreditFacilityCommands, TrustCreditLossLifecycleCommands, TrustCreditScorecardCommands,
+    TrustEmergencyCommands, TrustEvidenceShareCommands, TrustExposureLedgerCommands,
+    TrustFederationPolicyCommands, TrustLiabilityMarketCommands, TrustLiabilityProviderCommands,
+    TrustProviderCommands, TrustProviderRiskPackageCommands,
+    TrustRuntimeAttestationAppraisalCommands, TrustUnderwritingAppealCommands,
+    TrustUnderwritingDecisionCommands, TrustUnderwritingInputCommands, WorkflowCommands,
 };
 pub(crate) use types_cli::{
     FindingChallengeClassArg, FindingCommands, FindingOperatorCommands, FindingPackageCommands,
@@ -123,17 +122,8 @@ pub(crate) use types_cli::{
 #[path = "cli/chio/types.rs"]
 mod chio_types;
 use chio_types::{
-    ChioAuthorityCommands, ChioPheromoneCommands, ChioPheromoneRelayAlertAssuranceArchiveCommands,
-    ChioPheromoneRelayAlertAssuranceArchivePackageCommands,
-    ChioPheromoneRelayAlertAssuranceArchiveRestoreDrillCommands,
-    ChioPheromoneRelayAlertAssuranceCloseoutCommands, ChioPheromoneRelayAlertAssuranceCommands,
-    ChioPheromoneRelayAlertAssurancePhysicalDrillCommands,
-    ChioPheromoneRelayAlertAssuranceRetentionCommands,
-    ChioPheromoneRelayAlertAssuranceRetentionHandoffCommands, ChioPheromoneRelayAlertCommands,
-    ChioPheromoneRelayAlertDeliveryCommands, ChioPheromoneRelayCommands,
-    ChioPheromoneRelayDirectoryCommands, ChioPheromoneRelaySupervisorCommands, ChioRuntimeCommands,
-    ChioRuntimeOpsCommands, ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands,
-    ChioRuntimePeerWeightsCommands, ChioRuntimePheromoneCommands, ChioRuntimePolicyCommands,
+    ChioAuthorityCommands, ChioRuntimeCommands, ChioRuntimeOpsCommands,
+    ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands,
     ChioTreatyCommands, ChioTrustBundleCommands,
 };
 #[path = "cli/doctor.rs"]
@@ -154,6 +144,11 @@ mod chio_dispatch;
 use chio_dispatch::*;
 
 fn main() {
+    if let Err(error) = init_process_tls() {
+        eprintln!("chio: {error}");
+        std::process::exit(2);
+    }
+
     #[cfg(not(windows))]
     dispatch_cli::run();
 
@@ -180,6 +175,39 @@ fn main() {
         }
     }
 }
+/// Install the `External` TLS provider as the process default before any
+/// client is built, so a library that builds its own rustls config from the
+/// default cannot offer a classical-only group, and announce every operator
+/// extra trust anchor on standard error. A failure in either step stops the
+/// process.
+fn init_process_tls() -> Result<(), chio_tls::TlsError> {
+    chio_tls::install_process_default()?;
+    let fingerprints = chio_tls::operator_extra_root_fingerprints()?;
+    if let Some(notice) = chio_tls::extra_roots_notice(&fingerprints) {
+        eprintln!("chio: {notice}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod process_tls_tests {
+    use chio_tls::rustls::crypto::CryptoProvider;
+    use chio_tls::rustls::NamedGroup;
+
+    #[test]
+    fn main_installs_the_external_tls_default() -> Result<(), Box<dyn std::error::Error>> {
+        super::init_process_tls()?;
+        let installed = CryptoProvider::get_default().ok_or("no process default provider")?;
+        let groups: Vec<NamedGroup> = installed
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
+        assert_eq!(groups, chio_tls::Profile::External.key_exchange_groups());
+        Ok(())
+    }
+}
+
 #[path = "cli/process_host.rs"]
 mod process_host;
 #[path = "cli/runtime.rs"]
@@ -187,7 +215,8 @@ mod runtime_cli;
 pub(crate) use runtime_cli::{
     cmd_api_protect, cmd_check, cmd_mcp_serve, cmd_mcp_serve_http, cmd_run, cmd_start,
     cmd_trust_revoke, cmd_trust_serve, cmd_trust_status, load_roster_policy,
-    parse_capital_authority_keys, require_local_capital_authority, require_receipt_db_path,
+    parse_capital_authority_keys, require_federation_identity_keys,
+    require_local_capital_authority, require_receipt_db_path,
 };
 #[path = "cli/runtime/trust_reports.rs"]
 mod runtime_trust_reports;

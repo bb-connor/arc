@@ -29,10 +29,6 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
         "SlotAnchor role row; signed by WS3's slot anchor",
     ),
     (
-        "chio.federation.transport.peer-auth.v1",
-        "deleted with iroh (lead ruling, 2026-12-12); in IDS_DELETED_PENDING_REMOVAL until wave 4 removes it",
-    ),
-    (
         "chio.release-manifest.v1",
         "ReleaseBuilder role row; signed by WS6's release builder",
     ),
@@ -50,6 +46,10 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
     (
         "chio.web3-bond-release-key-offer.v1",
         "CR-4 binds the bond release key to the operator's Subject signature pending body freeze",
+    ),
+    (
+        "chio.holder-key-binding.v1",
+        "CR-1 binds the holder's portable JWS key to its native Subject key pending body freeze",
     ),
 ];
 

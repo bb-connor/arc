@@ -91,7 +91,7 @@ fn exit_codes_are_the_proof_verify_numbers() {
 #[test]
 fn integrity_beats_required_column() {
     let directory = tempfile::tempdir().test_unwrap();
-    write(directory.path(), &sample_bundle(), &package_keypair());
+    write(directory.path(), &sample_bundle(), &package_signer());
     std::fs::write(directory.path().join("receipts.ndjson"), b"\n").test_unwrap();
     let mut trust = package_trust();
     trust.required_columns = vec![ReportColumn::DelegationChain];
@@ -102,7 +102,7 @@ fn integrity_beats_required_column() {
 #[test]
 fn parse_failure_stops_before_columns() {
     let directory = tempfile::tempdir().test_unwrap();
-    write(directory.path(), &sample_bundle(), &package_keypair());
+    write(directory.path(), &sample_bundle(), &package_signer());
     std::fs::write(directory.path().join("manifest.json"), b"{not json").test_unwrap();
     let error = verify_bundle(directory.path(), &package_trust(), None).test_unwrap_err();
     assert_eq!(error.exit_class(), ExitClass::ParseOrSchema);
@@ -111,7 +111,7 @@ fn parse_failure_stops_before_columns() {
 #[test]
 fn unpinned_kernel_key_is_verifier_context() {
     let directory = tempfile::tempdir().test_unwrap();
-    write(directory.path(), &sample_bundle(), &package_keypair());
+    write(directory.path(), &sample_bundle(), &package_signer());
     let trust = trust_for(vec![Keypair::generate().public_key()]);
     let error = verify_bundle(directory.path(), &trust, None).test_unwrap_err();
     assert_eq!(error.kind(), BundleVerifyErrorKind::TrustMissing);

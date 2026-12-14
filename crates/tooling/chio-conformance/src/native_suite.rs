@@ -741,11 +741,15 @@ fn execute_http_scenario(
             format!("/{path}")
         }
     );
+    let tls = chio_tls::ExternalTrust::from_environment()
+        .and_then(|trust| chio_tls::external_client(&trust, None, &[b"http/1.1"]))
+        .map_err(|error| NativeSuiteError::Http(error.to_string()))?;
     // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: the native conformance HTTP
     // driver targets a caller-supplied harness endpoint, not production
     // substrate tool egress.
     let client = Client::builder()
         .timeout(Duration::from_secs(5))
+        .tls_backend_preconfigured(tls)
         .build()
         .map_err(|error| NativeSuiteError::Http(error.to_string()))?;
     let response = client

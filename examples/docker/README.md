@@ -55,7 +55,8 @@ image accepts the demo tokens only with `CHIO_DEMO=1`, which this compose file
 sets; without it the container refuses to start unless all three trust tokens
 are set to other values. Outside the demo the listener needs `CHIO_TLS_CERT` and
 `CHIO_TLS_KEY` (owned by the image's `chio` user, UID 10001, with an owner-only
-key), or `CHIO_ALLOW_PLAINTEXT=1` when a proxy protects it.
+key), or `CHIO_ALLOW_PLAINTEXT=1` when a proxy protects it. `CHIO_TLS_PROFILE`
+selects `chio` (the default) or `public` as the trust listener's TLS profile.
 
 Then open:
 

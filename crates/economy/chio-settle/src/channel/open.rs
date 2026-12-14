@@ -112,12 +112,10 @@ pub struct ChannelOpenIntentBodyV1 {
     pub schema: String,
     pub open_intent_id: String,
     pub payer_id: String,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
     pub payer_key: PublicKey,
     pub payer_key_epoch: u64,
     pub payer_refund_address: String,
     pub payee_id: String,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
     pub payee_key: PublicKey,
     pub payee_key_epoch: u64,
     pub payee_beneficiary_address: String,
@@ -241,11 +239,9 @@ impl SignedChannelOpenIntentV1 {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChannelOpenTrustV1 {
     pub payer_id: String,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
     pub payer_key: PublicKey,
     pub payer_key_epoch: u64,
     pub payee_id: String,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
     pub payee_key: PublicKey,
     pub payee_key_epoch: u64,
     pub settlement_authority_scope_id: String,

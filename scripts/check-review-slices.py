@@ -164,8 +164,6 @@ SLICES: tuple[ReviewSlice, ...] = (
             "crates/observability/chio-siem/**",
             "crates/trust/chio-revocation-oracle/**",
             "crates/trust/chio-pheromone/**",
-            "crates/trust/chio-pheromone-relay/**",
-            "crates/trust/chio-pheromone-runtime/**",
         ),
     ),
     ReviewSlice(

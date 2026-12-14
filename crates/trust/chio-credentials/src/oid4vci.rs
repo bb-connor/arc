@@ -192,8 +192,7 @@ pub struct Oid4vciCredentialIssuerMetadata {
     pub token_endpoint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jwks_uri: Option<String>,
-    pub credential_configurations_supported:
-        BTreeMap<String, Oid4vciCredentialConfiguration>,
+    pub credential_configurations_supported: BTreeMap<String, Oid4vciCredentialConfiguration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chio_profile: Option<Oid4vciChioIssuerProfile>,
 }
@@ -337,7 +336,8 @@ impl Oid4vciCredentialOffer {
         normalize_credential_issuer(&self.credential_issuer)?;
         if self.credential_configuration_ids.is_empty() {
             return Err(CredentialError::InvalidOid4vciCredentialOffer(
-                "credential offer must include at least one credential_configuration_id".to_string(),
+                "credential offer must include at least one credential_configuration_id"
+                    .to_string(),
             ));
         }
         let mut deduped = self.credential_configuration_ids.clone();
@@ -479,8 +479,7 @@ impl Oid4vciCredentialRequest {
         DidChio::from_str(&self.subject)?;
         if self.credential_configuration_id.is_none() && self.format.is_none() {
             return Err(CredentialError::InvalidOid4vciCredentialRequest(
-                "credential request must include credential_configuration_id or format"
-                    .to_string(),
+                "credential request must include credential_configuration_id or format".to_string(),
             ));
         }
         if let Some(credential_configuration_id) = self.credential_configuration_id.as_ref() {
@@ -551,8 +550,6 @@ pub struct Oid4vciChioCredentialContext {
     pub subject: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passport_status: Option<Oid4vciChioPassportStatusReference>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub issuer_jwk: Option<PortableEd25519Jwk>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -571,8 +568,7 @@ impl Oid4vciChioPassportStatusReference {
         }
         if self.distribution.is_empty() {
             return Err(CredentialError::InvalidOid4vciCredentialResponse(
-                "Chio passport status reference must include a non-empty distribution"
-                    .to_string(),
+                "Chio passport status reference must include a non-empty distribution".to_string(),
             ));
         }
         self.distribution
@@ -596,13 +592,15 @@ struct PortableCompactCredentialArgs<'a> {
     passport_id: String,
     subject: String,
     passport_status: Option<Oid4vciChioPassportStatusReference>,
-    issuer_jwk: PortableEd25519Jwk,
     allowed_formats: &'a [&'a str],
     error_message: &'a str,
 }
 
 impl Oid4vciCredentialResponse {
-    pub fn new(format: impl Into<String>, credential: AgentPassport) -> Result<Self, CredentialError> {
+    pub fn new(
+        format: impl Into<String>,
+        credential: AgentPassport,
+    ) -> Result<Self, CredentialError> {
         Self::new_with_status_reference(format, credential, None)
     }
 
@@ -618,7 +616,6 @@ impl Oid4vciCredentialResponse {
                 passport_id,
                 subject: credential.subject.clone(),
                 passport_status,
-                issuer_jwk: None,
             }),
             credential: Oid4vciIssuedCredential::AgentPassport(credential),
         })
@@ -630,7 +627,6 @@ impl Oid4vciCredentialResponse {
         passport_id: impl Into<String>,
         subject: impl Into<String>,
         passport_status: Option<Oid4vciChioPassportStatusReference>,
-        issuer_jwk: PortableEd25519Jwk,
     ) -> Result<Self, CredentialError> {
         Self::new_portable_compact(PortableCompactCredentialArgs {
             format: format.into(),
@@ -638,7 +634,6 @@ impl Oid4vciCredentialResponse {
             passport_id: passport_id.into(),
             subject: subject.into(),
             passport_status,
-            issuer_jwk,
             allowed_formats: &[CHIO_PASSPORT_SD_JWT_VC_FORMAT],
             error_message: "portable Chio passport credentials must use application/dc+sd-jwt",
         })
@@ -650,7 +645,6 @@ impl Oid4vciCredentialResponse {
         passport_id: impl Into<String>,
         subject: impl Into<String>,
         passport_status: Option<Oid4vciChioPassportStatusReference>,
-        issuer_jwk: PortableEd25519Jwk,
     ) -> Result<Self, CredentialError> {
         Self::new_portable_compact(PortableCompactCredentialArgs {
             format: format.into(),
@@ -658,20 +652,20 @@ impl Oid4vciCredentialResponse {
             passport_id: passport_id.into(),
             subject: subject.into(),
             passport_status,
-            issuer_jwk,
             allowed_formats: &[CHIO_PASSPORT_JWT_VC_JSON_FORMAT],
             error_message: "portable Chio passport credentials must use jwt_vc_json",
         })
     }
 
-    fn new_portable_compact(args: PortableCompactCredentialArgs<'_>) -> Result<Self, CredentialError> {
+    fn new_portable_compact(
+        args: PortableCompactCredentialArgs<'_>,
+    ) -> Result<Self, CredentialError> {
         let PortableCompactCredentialArgs {
             format,
             compact,
             passport_id,
             subject,
             passport_status,
-            issuer_jwk,
             allowed_formats,
             error_message,
         } = args;
@@ -692,17 +686,22 @@ impl Oid4vciCredentialResponse {
                 passport_id,
                 subject,
                 passport_status,
-                issuer_jwk: Some(issuer_jwk),
             }),
             credential: Oid4vciIssuedCredential::Compact(compact),
         })
     }
 
+    /// Validate a delivered credential. A native passport verifies under the
+    /// credential issuers `keys` enrolls; a compact credential under the JWS
+    /// key `jws_keys` pins for its header `kid`. No key the response carries
+    /// is used.
     pub fn validate(
         &self,
         now: u64,
         expected_format: Option<&str>,
         expected_subject: Option<&str>,
+        keys: &dyn RoleKeyResolver,
+        jws_keys: &KeySet,
     ) -> Result<(), CredentialError> {
         if self.format.trim().is_empty() {
             return Err(CredentialError::InvalidOid4vciCredentialResponse(
@@ -719,32 +718,21 @@ impl Oid4vciCredentialResponse {
         }
         let (passport_id, subject) = match &self.credential {
             Oid4vciIssuedCredential::AgentPassport(passport) => {
-                let verification = verify_agent_passport(passport, now)?;
+                let verification = verify_agent_passport(passport, keys, now)?;
                 (verification.passport_id, verification.subject)
             }
             Oid4vciIssuedCredential::Compact(compact) => {
-                let context = self.chio_credential_context.as_ref().ok_or_else(|| {
-                    CredentialError::InvalidOid4vciCredentialResponse(
+                if self.chio_credential_context.is_none() {
+                    return Err(CredentialError::InvalidOid4vciCredentialResponse(
                         "portable credential response must include chio_credential_context"
                             .to_string(),
-                    )
-                })?;
-                let issuer_jwk = context.issuer_jwk.as_ref().ok_or_else(|| {
-                    CredentialError::InvalidOid4vciCredentialResponse(
-                        "portable credential response must include issuer_jwk in chio_credential_context"
-                            .to_string(),
-                    )
-                })?;
+                    ));
+                }
                 let verification = if self.format == CHIO_PASSPORT_SD_JWT_VC_FORMAT {
-                    let verification =
-                        verify_chio_passport_sd_jwt_vc(compact, &issuer_jwk.to_public_key()?, now)?;
+                    let verification = verify_chio_passport_sd_jwt_vc(compact, jws_keys, now)?;
                     (verification.passport_id, verification.subject_did)
                 } else if self.format == CHIO_PASSPORT_JWT_VC_JSON_FORMAT {
-                    let verification = verify_chio_passport_jwt_vc_json(
-                        compact,
-                        &issuer_jwk.to_public_key()?,
-                        now,
-                    )?;
+                    let verification = verify_chio_passport_jwt_vc_json(compact, jws_keys, now)?;
                     (verification.passport_id, verification.subject_did)
                 } else {
                     return Err(CredentialError::InvalidOid4vciCredentialResponse(format!(
@@ -838,7 +826,7 @@ pub fn default_oid4vci_passport_issuer_metadata_with_signing_key(
                 artifact_type: "agent_passport".to_string(),
                 subject_did_method: "did:chio".to_string(),
                 issuer_did_method: "did:chio".to_string(),
-                signature_suite: "Ed25519".to_string(),
+                signature_suite: JOSE_ALG_ML_DSA_87.to_string(),
             }),
             portable_profile: None,
         },
@@ -900,7 +888,7 @@ pub fn default_oid4vci_passport_issuer_metadata_with_signing_key(
             credential_kind: "agent_passport".to_string(),
             subject_did_method: "did:chio".to_string(),
             issuer_did_method: "did:chio".to_string(),
-            signature_suite: "Ed25519".to_string(),
+            signature_suite: JOSE_ALG_ML_DSA_87.to_string(),
             operator_offer_endpoint: format!("{credential_issuer}{OID4VCI_PASSPORT_OFFERS_PATH}"),
             passport_status_distribution,
         }),
@@ -914,9 +902,10 @@ pub fn build_oid4vci_passport_offer(
     credential_configuration_id: &str,
     pre_authorized_code: &str,
     passport: &AgentPassport,
+    keys: &dyn RoleKeyResolver,
     expires_at: u64,
 ) -> Result<Oid4vciCredentialOffer, CredentialError> {
-    let verification = verify_agent_passport(passport, expires_at)?;
+    let verification = verify_agent_passport(passport, keys, expires_at)?;
     let offer = Oid4vciCredentialOffer {
         credential_issuer: metadata.credential_issuer.clone(),
         credential_configuration_ids: vec![credential_configuration_id.to_string()],

@@ -47,21 +47,23 @@ fn retained_capability_liveness_revalidates_signed_subject_time_and_current_auth
     assert!(token.verify_signature(&pin)?);
     assert_eq!(token.subject, subject.id());
     assert!(kernel
-        .verify_retained_capability_liveness(&token.id, &subject)
+        .verify_retained_capability_liveness(&token.id, &subject.id())
         .is_err());
     let path = unique_receipt_db_path("chio-retained-liveness");
     let store = Arc::new(SqliteReceiptStore::open(&path)?);
     store.record_capability_snapshot(&token, None)?;
     kernel.set_receipt_store_handle(store.clone())?;
     assert_eq!(
-        canonical_json_bytes(&kernel.verify_retained_capability_liveness(&token.id, &subject)?)?,
+        canonical_json_bytes(
+            &kernel.verify_retained_capability_liveness(&token.id, &subject.id())?
+        )?,
         canonical_json_bytes(&token)?
     );
     assert!(kernel
-        .verify_retained_capability_liveness("absent", &subject)
+        .verify_retained_capability_liveness("absent", &subject.id())
         .is_err());
     assert!(kernel
-        .verify_retained_capability_liveness(&token.id, &other_subject)
+        .verify_retained_capability_liveness(&token.id, &other_subject.id())
         .is_err());
     for mutation in [
         "UPDATE capability_lineage SET signed_capability_json = NULL",
@@ -71,7 +73,7 @@ fn retained_capability_liveness_revalidates_signed_subject_time_and_current_auth
         store.connection()?.execute(mutation, [])?;
         assert!(
             kernel
-                .verify_retained_capability_liveness(&token.id, &subject)
+                .verify_retained_capability_liveness(&token.id, &subject.id())
                 .is_err(),
             "{mutation}"
         );
@@ -84,7 +86,7 @@ fn retained_capability_liveness_revalidates_signed_subject_time_and_current_auth
     assert!(expired.verify_signature(&pin)?);
     store.record_capability_snapshot(&expired, None)?;
     assert!(kernel
-        .verify_retained_capability_liveness(&token.id, &subject)
+        .verify_retained_capability_liveness(&token.id, &subject.id())
         .is_err());
     let foreign = make_keypair();
     let mut untrusted = token.body();
@@ -98,16 +100,18 @@ fn retained_capability_liveness_revalidates_signed_subject_time_and_current_auth
     assert!(untrusted.verify_signature(&foreign_pin)?);
     store.record_capability_snapshot(&untrusted, None)?;
     assert!(kernel
-        .verify_retained_capability_liveness(&token.id, &subject)
+        .verify_retained_capability_liveness(&token.id, &subject.id())
         .is_err());
     store.record_capability_snapshot(&token, None)?;
     assert_eq!(
-        canonical_json_bytes(&kernel.verify_retained_capability_liveness(&token.id, &subject)?)?,
+        canonical_json_bytes(
+            &kernel.verify_retained_capability_liveness(&token.id, &subject.id())?
+        )?,
         canonical_json_bytes(&token)?
     );
     kernel.with_revocation_store(|revocations| Ok(revocations.revoke(&token.id)?))?;
     assert!(kernel
-        .verify_retained_capability_liveness(&token.id, &subject)
+        .verify_retained_capability_liveness(&token.id, &subject.id())
         .is_err());
     Ok(())
 }
@@ -198,17 +202,17 @@ fn retained_capability_liveness_rejects_revoked_delegation_ancestors(
     store.record_capability_snapshot(&child, Some(&root.id))?;
     kernel.set_receipt_store_handle(store)?;
     assert!(kernel
-        .verify_retained_capability_liveness(&child.id, &parent_pin)
+        .verify_retained_capability_liveness(&child.id, &parent_pin.id())
         .is_err());
     assert_eq!(
         canonical_json_bytes(
-            &kernel.verify_retained_capability_liveness(&child.id, &child_subject)?
+            &kernel.verify_retained_capability_liveness(&child.id, &child_subject.id())?
         )?,
         canonical_json_bytes(&child)?
     );
     kernel.with_revocation_store(|revocations| Ok(revocations.revoke(&root.id)?))?;
     assert!(kernel
-        .verify_retained_capability_liveness(&child.id, &child_subject)
+        .verify_retained_capability_liveness(&child.id, &child_subject.id())
         .is_err());
     Ok(())
 }

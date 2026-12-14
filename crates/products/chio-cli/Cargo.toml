@@ -23,7 +23,6 @@ async-trait = { workspace = true }
 chio-appraisal = { workspace = true }
 chio-arena = { workspace = true }
 chio-api-protect = { workspace = true }
-chio-active-response-authority = { workspace = true }
 chio-attest-buyer-core = { workspace = true }
 chio-federation-authority = { workspace = true }
 chio-attest-loopback = { workspace = true }
@@ -42,8 +41,6 @@ chio-errors = { workspace = true }
 chio-did = { workspace = true }
 chio-external-guards = { workspace = true }
 chio-federation = { workspace = true }
-chio-federation-transport-iroh = { workspace = true, optional = true }
-iroh = { version = "1.0", default-features = false, features = ["tls-ring"], optional = true }
 chio-finding = { workspace = true }
 chio-finding-verifier = { workspace = true }
 chio-open-market = { workspace = true }
@@ -63,6 +60,7 @@ chio-listing = { workspace = true }
 chio-log-redact = { workspace = true }
 chio-metrics-spec = { workspace = true }
 chio-manifest = { workspace = true }
+chio-pki = { workspace = true }
 chio-policy = { workspace = true }
 chio-process = { workspace = true, features = ["worker-server", "mailboxes"] }
 chio-proof-room = { workspace = true }
@@ -73,14 +71,11 @@ chio-attest-buyer = { workspace = true }
 chio-attest-verify = { workspace = true }
 chio-weights = { workspace = true }
 chio-conformance = { workspace = true }
-chio-pheromone = { workspace = true }
-chio-pheromone-relay = { workspace = true }
-chio-pheromone-runtime = { workspace = true }
 chio-replay-corpus = { workspace = true }
 chio-reputation = { workspace = true }
 chio-runtime = { workspace = true }
 chio-swarm-authority = { workspace = true }
-chio-selective-disclosure = { workspace = true, features = ["bbs"] }
+chio-selective-disclosure = { workspace = true }
 chio-security-types = { workspace = true }
 chio-security-kernel = { workspace = true }
 chio-flow = { workspace = true }
@@ -89,6 +84,7 @@ chio-secure-ipc = { workspace = true }
 chio-store-sqlite = { workspace = true }
 chio-tee-frame = { workspace = true }
 chio-tool-call-fabric = { workspace = true }
+chio-tls = { workspace = true }
 chio-trace-validate = { workspace = true }
 chio-transaction-passport = { workspace = true }
 chio-workflow = { workspace = true }
@@ -150,13 +146,6 @@ wiremock = "0.6"
 [features]
 real-linux-enforcement = ["chio-cage/real-linux-enforcement"]
 tee-quotes = ["chio-attest-verify/tee-quotes"]
-# Default-OFF. Gating iroh out of the shipped `chio` binary shrinks its size and
-# supply-chain surface (for example the iroh -> netwatch -> netdev -> plist -> quick-xml
-# RUSTSEC-2026-0194 / 0195 chain, deny.toml:62-71). It does NOT remove iroh from
-# `cargo build --workspace` / `cargo test --workspace`: chio-federation-transport-iroh
-# stays a workspace member (root Cargo.toml:85) and a chio-conformance dev-dep
-# (crates/tooling/chio-conformance/Cargo.toml). Containment, not removal.
-iroh = ["dep:chio-federation-transport-iroh", "dep:iroh"]
 [lints]
 workspace = true
 

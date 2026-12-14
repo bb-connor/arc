@@ -358,6 +358,13 @@ fn flow_snapshot(generation: u64) -> FlowStateSnapshot {
     }
 }
 
+fn manifest_signer(key: &Keypair) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Manifest,
+        Arc::new(key.clone()),
+    )
+}
+
 fn flow_registry() -> Arc<VerifiedManifestRegistry> {
     let signer = Keypair::from_seed(&[73; 32]);
     let manifest = ToolManifest {
@@ -383,10 +390,10 @@ fn flow_registry() -> Arc<VerifiedManifestRegistry> {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
-    let signed =
-        sign_manifest(&manifest, &signer).unwrap_or_else(|error| panic!("sign manifest: {error}"));
+    let signed = sign_manifest(&manifest, &manifest_signer(&signer))
+        .unwrap_or_else(|error| panic!("sign manifest: {error}"));
     let mut registry = VerifiedManifestRegistry::default();
     registry
         .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
@@ -419,9 +426,9 @@ fn server_tool_flow_registry() -> Arc<VerifiedManifestRegistry> {
         }],
         server_tools: vec![ServerTool::Bash],
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
-    let signed = sign_manifest(&manifest, &signer)
+    let signed = sign_manifest(&manifest, &manifest_signer(&signer))
         .unwrap_or_else(|error| panic!("sign server-tool manifest: {error}"));
     let server_tool_policy = AuthoritativeToolPolicy::new(
         vec![InformationLabel::bottom()],
@@ -489,10 +496,10 @@ fn declassification_registry(purpose: &DeclassificationPurpose) -> Arc<VerifiedM
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
-    let signed =
-        sign_manifest(&manifest, &signer).unwrap_or_else(|error| panic!("sign manifest: {error}"));
+    let signed = sign_manifest(&manifest, &manifest_signer(&signer))
+        .unwrap_or_else(|error| panic!("sign manifest: {error}"));
     let policy = AuthoritativeToolPolicy::new(
         vec![InformationLabel::bottom()],
         InformationLabel::bottom(),

@@ -49,7 +49,7 @@ pub struct PresentationProof {
     pub created: String,
     pub proof_purpose: String,
     pub verification_method: String,
-    pub proof_value: String,
+    pub proof_value: Signature,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -59,6 +59,9 @@ pub struct PassportPresentationResponse {
     pub challenge: PassportPresentationChallenge,
     pub passport: AgentPassport,
     pub proof: PresentationProof,
+    /// Unsigned side table holding the holder's public key, exactly one
+    /// entry, named by the passport subject's key id.
+    pub keys: KeySet,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -117,14 +120,14 @@ fn unix_from_rfc3339(value: &str) -> Result<u64, CredentialError> {
 }
 
 pub fn issue_reputation_credential(
-    issuer_keypair: &Keypair,
+    issuer: &RoleSigner,
     scorecard: LocalReputationScorecard,
     evidence: ChioCredentialEvidence,
     issued_at: u64,
     valid_until: u64,
 ) -> Result<ReputationCredential, CredentialError> {
     issue_reputation_credential_with_enterprise_identity(
-        issuer_keypair,
+        issuer,
         scorecard,
         evidence,
         None,
@@ -134,7 +137,7 @@ pub fn issue_reputation_credential(
 }
 
 pub fn issue_reputation_credential_with_enterprise_identity(
-    issuer_keypair: &Keypair,
+    issuer_signer: &RoleSigner,
     scorecard: LocalReputationScorecard,
     evidence: ChioCredentialEvidence,
     enterprise_identity_provenance: Option<EnterpriseIdentityProvenance>,
@@ -148,9 +151,8 @@ pub fn issue_reputation_credential_with_enterprise_identity(
         provenance.validate()?;
     }
 
-    let issuer = DidChio::from_public_key(issuer_keypair.public_key())?;
-    let subject_did =
-        DidChio::from_public_key(chio_core::PublicKey::from_hex(&scorecard.subject_key)?)?;
+    let issuer = DidChio::for_public_key(&issuer_signer.public_key()?);
+    let subject_did = DidChio::from_key_id(KeyId::from_hex(&scorecard.subject_key)?);
     let unsigned = UnsignedReputationCredential {
         context: vec![
             VC_CONTEXT_V1.to_string(),
@@ -168,8 +170,11 @@ pub fn issue_reputation_credential_with_enterprise_identity(
         enterprise_identity_provenance,
     };
 
-    let signature =
-        issuer_keypair.sign_wrapped(REPUTATION_CREDENTIAL_SCHEMA, &chio_core::canonical::CanonicalBytes::from_serializable(&unsigned)?)?;
+    let (outcome, _) =
+        chio_core::crypto::sign_wrapped(issuer_signer, REPUTATION_CREDENTIAL_SCHEMA, &unsigned)?;
+    if outcome.public_key.id() != *issuer.key_id() {
+        return Err(chio_core::Error::SignerKeyMismatch.into());
+    }
     Ok(ReputationCredential {
         unsigned,
         proof: CredentialProof {
@@ -177,13 +182,17 @@ pub fn issue_reputation_credential_with_enterprise_identity(
             created: rfc3339_from_unix(issued_at)?,
             proof_purpose: PROOF_PURPOSE.to_string(),
             verification_method: issuer.verification_method_id(),
-            proof_value: signature.to_hex(),
+            proof_value: outcome.signature,
         },
     })
 }
 
+/// Verify a reputation credential under the key `keys` enrolls for the
+/// `Capability` role with the issuer DID's key id. An unresolved issuer is
+/// refused before any signature check.
 pub fn verify_reputation_credential(
     credential: &ReputationCredential,
+    keys: &dyn RoleKeyResolver,
     now: u64,
 ) -> Result<(), CredentialError> {
     if credential.proof.proof_type != PROOF_TYPE {
@@ -197,7 +206,7 @@ pub fn verify_reputation_credential(
         return Err(CredentialError::IssuerVerificationMethodMismatch);
     }
     let subject = DidChio::from_str(&credential.unsigned.credential_subject.id)?;
-    if subject.public_key().to_hex() != credential.unsigned.credential_subject.metrics.subject_key {
+    if subject.key_id().to_string() != credential.unsigned.credential_subject.metrics.subject_key {
         return Err(CredentialError::SubjectDidMismatch);
     }
 
@@ -216,18 +225,15 @@ pub fn verify_reputation_credential(
         provenance.validate()?;
     }
 
-    let signature = Signature::from_hex(&credential.proof.proof_value)?;
-    let signed = chio_core::crypto::verify_wrapped(
-        issuer.public_key(),
+    verify_for_role(
+        keys,
+        AuthorityRole::Capability,
         REPUTATION_CREDENTIAL_SCHEMA,
+        issuer.key_id(),
         &credential.unsigned,
-        &signature,
+        &credential.proof.proof_value,
     )
-    .is_ok();
-    if !signed {
-        return Err(CredentialError::InvalidCredentialSignature);
-    }
-    Ok(())
+    .map_err(|error| signature_error(error, CredentialError::InvalidCredentialSignature))
 }
 
 pub fn build_agent_passport(
@@ -274,19 +280,68 @@ pub fn build_agent_passport(
     })
 }
 
-pub fn passport_artifact_id(passport: &AgentPassport) -> Result<String, CredentialError> {
-    Ok(sha256_hex(&canonical_json_bytes(passport)?))
+/// Domain of [`credential_digest`].
+const CREDENTIAL_BODY_DIGEST_DOMAIN: &str = "chio.reputation-credential.body-digest.v1";
+/// Domain of [`passport_artifact_id`].
+const PASSPORT_BODY_ID_DOMAIN: &str = "chio.agent-passport.body-id.v1";
+
+/// Lowercase hex SHA-256 of `domain`, one zero byte and the canonical JSON of
+/// `body`.
+fn domain_body_digest<T: Serialize>(domain: &str, body: &T) -> Result<String, CredentialError> {
+    let canonical = canonical_json_bytes(body)?;
+    let mut preimage = Vec::with_capacity(domain.len() + 1 + canonical.len());
+    preimage.extend_from_slice(domain.as_bytes());
+    preimage.push(0);
+    preimage.extend_from_slice(&canonical);
+    Ok(sha256_hex(&preimage))
 }
 
-/// The SHA-256 digest, as lowercase hex, of the canonical JSON of the
-/// credential body the issuer signature covers. Proof fields are outside the
-/// signed body, so they never change the digest a revocation binds to.
+/// The passport body a [`passport_artifact_id`] covers. No proof, side key,
+/// issue time or tier enters it.
+#[derive(Serialize)]
+struct PassportIdProjection<'a> {
+    schema: &'a str,
+    subject: &'a str,
+    valid_until: &'a str,
+    merkle_roots: &'a [String],
+    enterprise_identity_provenance: &'a [EnterpriseIdentityProvenance],
+    credential_digests: Vec<String>,
+}
+
+/// The passport id: a domain-separated digest of the passport body and the
+/// ordered body digests of its credentials. Signature bytes play no part, so
+/// re-signing an unchanged credential keeps the id a revocation binds to.
+pub fn passport_artifact_id(passport: &AgentPassport) -> Result<String, CredentialError> {
+    let credential_digests = passport
+        .credentials
+        .iter()
+        .map(credential_digest)
+        .collect::<Result<Vec<_>, _>>()?;
+    domain_body_digest(
+        PASSPORT_BODY_ID_DOMAIN,
+        &PassportIdProjection {
+            schema: &passport.schema,
+            subject: &passport.subject,
+            valid_until: &passport.valid_until,
+            merkle_roots: &passport.merkle_roots,
+            enterprise_identity_provenance: &passport.enterprise_identity_provenance,
+            credential_digests,
+        },
+    )
+}
+
+/// The domain-separated SHA-256 digest, as lowercase hex, of the canonical
+/// JSON of the credential body the issuer signature covers. Proof fields are
+/// outside the signed body, so they never change the digest a revocation
+/// binds to.
 pub fn credential_digest(credential: &ReputationCredential) -> Result<String, CredentialError> {
-    Ok(sha256_hex(&canonical_json_bytes(&credential.unsigned)?))
+    domain_body_digest(CREDENTIAL_BODY_DIGEST_DOMAIN, &credential.unsigned)
 }
 
 /// The distinct credential digests of `passport`, in ascending order.
-pub fn passport_credential_digests(passport: &AgentPassport) -> Result<Vec<String>, CredentialError> {
+pub fn passport_credential_digests(
+    passport: &AgentPassport,
+) -> Result<Vec<String>, CredentialError> {
     let mut digests = BTreeSet::new();
     for credential in &passport.credentials {
         digests.insert(credential_digest(credential)?);
@@ -296,6 +351,7 @@ pub fn passport_credential_digests(passport: &AgentPassport) -> Result<Vec<Strin
 
 pub fn verify_agent_passport(
     passport: &AgentPassport,
+    keys: &dyn RoleKeyResolver,
     now: u64,
 ) -> Result<PassportVerification, CredentialError> {
     if !is_supported_passport_schema(&passport.schema) {
@@ -312,7 +368,7 @@ pub fn verify_agent_passport(
     let mut min_credential_valid_until = u64::MAX;
 
     for credential in &passport.credentials {
-        verify_reputation_credential(credential, now)?;
+        verify_reputation_credential(credential, keys, now)?;
         if credential.unsigned.credential_subject.id != subject {
             return Err(CredentialError::PassportSubjectMismatch(
                 credential.unsigned.credential_subject.id.clone(),
@@ -407,11 +463,12 @@ fn aggregate_enterprise_identity_provenance(
 
 pub fn evaluate_agent_passport(
     passport: &AgentPassport,
+    keys: &dyn RoleKeyResolver,
     now: u64,
     policy: &PassportVerifierPolicy,
 ) -> Result<PassportPolicyEvaluation, CredentialError> {
     policy.validate()?;
-    let verification = verify_agent_passport(passport, now)?;
+    let verification = verify_agent_passport(passport, keys, now)?;
     let mut matched_credential_indexes = Vec::new();
     let mut matched_issuers = BTreeSet::new();
     let credential_results = passport

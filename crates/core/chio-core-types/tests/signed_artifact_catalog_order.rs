@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 13] = [
+const RETIRED: [&str; 20] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -26,6 +26,15 @@ const RETIRED: [&str; 13] = [
     "chio.frost.dkg-round2-sealed.v1",
     "chio.frost.epoch-checkpoint.v1",
     "chio.frost.roster.v1",
+    // W4i deletes the iroh transport with its four ids.
+    "chio.federation.transport.iroh.peer-directory-bundle.v1",
+    "chio.iroh.revocation-signer-endorsement.v1",
+    "chio.iroh.transport-endorsement.v1",
+    "chio.federation.transport.peer-auth.v1",
+    // CR-3: the pheromone cut deletes three OperatorConfig ids.
+    "chio.runtime.pheromone-policy.v1",
+    "chio.runtime.peer-weights.v1",
+    "chio.pheromone.query-report.v1",
 ];
 
 // Authenticate the entire original catalog before projecting the permitted

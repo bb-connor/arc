@@ -707,6 +707,7 @@ struct GeneratedRoles {
     venue: Keypair,
     listing: Keypair,
     governance_root: Keypair,
+    governance_authority: Keypair,
     authority_status: Keypair,
     verifier_report: Keypair,
     collateral: Keypair,
@@ -722,6 +723,8 @@ struct GeneratedRoles {
     status_feed_operator: Keypair,
     fee_schedule_operator: Keypair,
     kernel: Keypair,
+    dispatch: Keypair,
+    checkpoint: Keypair,
 }
 
 impl GeneratedRoles {
@@ -730,6 +733,7 @@ impl GeneratedRoles {
             venue: Keypair::generate(),
             listing: Keypair::generate(),
             governance_root: Keypair::generate(),
+            governance_authority: Keypair::generate(),
             authority_status: Keypair::generate(),
             verifier_report: Keypair::generate(),
             collateral: Keypair::generate(),
@@ -745,6 +749,8 @@ impl GeneratedRoles {
             status_feed_operator: Keypair::generate(),
             fee_schedule_operator: Keypair::generate(),
             kernel: Keypair::generate(),
+            dispatch: Keypair::generate(),
+            checkpoint: Keypair::generate(),
         }
     }
 
@@ -753,6 +759,7 @@ impl GeneratedRoles {
             venue: self.venue.seed_hex(),
             listing: self.listing.seed_hex(),
             governance_root: self.governance_root.seed_hex(),
+            governance_authority: self.governance_authority.seed_hex(),
             authority_status: self.authority_status.seed_hex(),
             verifier_report: self.verifier_report.seed_hex(),
             collateral: self.collateral.seed_hex(),
@@ -768,6 +775,8 @@ impl GeneratedRoles {
             status_feed_operator: self.status_feed_operator.seed_hex(),
             fee_schedule_operator: self.fee_schedule_operator.seed_hex(),
             kernel: self.kernel.seed_hex(),
+            dispatch: self.dispatch.seed_hex(),
+            checkpoint: self.checkpoint.seed_hex(),
         }
     }
 }
@@ -822,9 +831,10 @@ pub(super) fn cmd_finding_operator_init(
             CliError::cli_other_error("operator role window overflowed".to_owned())
         })?;
         let roles = GeneratedRoles::generate();
+        let buyer_key = Keypair::generate();
         let pin = |label: &str, keypair: &Keypair| FindingAuthorityPin {
             authority_id: format!("local-{label}"),
-            key_hex: keypair.public_key().to_hex(),
+            key_hex: keypair.public_key().to_text(),
             key_epoch: 1,
             valid_from,
             valid_until,
@@ -837,6 +847,7 @@ pub(super) fn cmd_finding_operator_init(
             venue: pin("venue", &roles.venue),
             listing: pin("listing", &roles.listing),
             governance_root: pin("governance-root", &roles.governance_root),
+            governance_authority: pin("governance-authority", &roles.governance_authority),
             authority_status: pin("authority-status", &roles.authority_status),
             verifier_report: pin("verifier-report", &roles.verifier_report),
             collateral: pin("collateral", &roles.collateral),
@@ -891,9 +902,12 @@ pub(super) fn cmd_finding_operator_init(
                 evidence_sha256: sha256_hex(b"local-cognition-market-status-bond-v1"),
             },
             status_max_epoch_age_secs: 300,
-            fee_schedule_operator_keys: vec![roles.fee_schedule_operator.public_key().to_hex()],
+            fee_schedule_operator_keys: vec![roles.fee_schedule_operator.public_key().to_text()],
+            receipt_signer_keys: vec![roles.kernel.public_key().to_text()],
+            dispatch_key: roles.dispatch.public_key().to_text(),
+            checkpoint_signer_keys: vec![roles.checkpoint.public_key().to_text()],
+            party_keys: vec![buyer_key.public_key().to_text()],
         };
-        let buyer_key = Keypair::generate();
         let profile = FindingOperatorProfile {
             schema: FINDING_OPERATOR_PROFILE_SCHEMA.to_owned(),
             listen,
@@ -1228,6 +1242,7 @@ fn trust_config(
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: None,

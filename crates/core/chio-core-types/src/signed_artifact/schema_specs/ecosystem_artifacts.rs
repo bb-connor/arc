@@ -269,7 +269,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "credit_provider_risk_package",
     ),
     signing_wrapper("chio.credit.scorecard.v1", "credit_scorecard"),
-    signing_wrapper("chio.cross-issuer-migration.v1", "cross_issuer_migration"),
     signing_wrapper(
         "chio.enterprise-migration-transition.v1",
         "enterprise_migration_transition",
@@ -297,42 +296,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
             "chio_federation_revocation_checkpoint",
             "chio-final-architecture/v1",
         )),
-    ),
-    signing_wrapper(
-        "chio.federation.transport.iroh.peer-directory-bundle.v1",
-        "federation_transport_iroh_peer_directory_bundle",
-    ),
-    signing_wrapper(
-        "chio.financial-agent-passport-presentation-response.v1",
-        "financial_agent_passport_presentation_response",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer-entry-activation-decision.v1",
-        "financial_cross_issuer_entry_activation_decision",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer-migration.v1",
-        "financial_cross_issuer_migration",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer-trust-pack.v1",
-        "financial_cross_issuer_trust_pack",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer.lifecycle-checkpoint-pin.v1",
-        "financial_cross_issuer_lifecycle_checkpoint_pin",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer.lifecycle-checkpoint.v1",
-        "financial_cross_issuer_lifecycle_checkpoint",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer.lifecycle-generation-pin.v1",
-        "financial_cross_issuer_lifecycle_generation_pin",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer.lifecycle-result.v1",
-        "financial_cross_issuer_lifecycle_result",
     ),
     signing_wrapper(
         "chio.finding-pool.store-identity-proof.v1",
@@ -382,14 +345,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         )),
     ),
     signing_wrapper("chio.http-receipt.v1", "http_receipt"),
-    signing_wrapper(
-        "chio.iroh.revocation-signer-endorsement.v1",
-        "iroh_revocation_signer_endorsement",
-    ),
-    signing_wrapper(
-        "chio.iroh.transport-endorsement.v1",
-        "iroh_transport_endorsement",
-    ),
     signing_wrapper("chio.key-binding-certificate.v1", "key_binding_certificate"),
     signing_wrapper("chio.market.auto-bind.v1", "market_auto_bind"),
     signing_wrapper("chio.market.bound-coverage.v1", "market_bound_coverage"),
@@ -682,24 +637,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
             "chio_runtime_verifier_trust_bundle",
             "chio-runtime-policy-schema-cutover/v1",
         )),
-    ),
-    (
-        "chio.runtime.pheromone-policy.v1",
-        Some((
-            "chio_runtime_pheromone_policy",
-            "chio-runtime-policy-schema-cutover/v1",
-        )),
-    ),
-    (
-        "chio.runtime.peer-weights.v1",
-        Some((
-            "chio_runtime_peer_weights",
-            "chio-runtime-policy-schema-cutover/v1",
-        )),
-    ),
-    (
-        "chio.pheromone.query-report.v1",
-        Some(("chio_pheromone_query_report", "chio-pheromone-runtime/v1")),
     ),
     signing_wrapper("chio.behavioral-feed.v1", "behavioral_feed"),
     signing_wrapper(

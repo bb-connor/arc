@@ -68,6 +68,7 @@ jobs:
           PYTHONPATH=sdks/python/chio-process/src python3 -m unittest discover -s examples/postgres-job-swarm -p 'test_*.py'
           cargo clippy --locked -p chio-finding-market-store-postgres --example agent_jobs --test worker_lease_api -- -D warnings
           cargo build --locked -p chio-finding-market-store-postgres --example agent_jobs
+          cargo build --locked -p chio-secret-broker --example loopback_tls_bridge
           cargo build --locked --profile docker-release -p chio-cli --bin chio --features real-linux-enforcement
       - name: Build the existing confined broker and supervised service fixture
         uses: ./.github/actions/prepared-native-broker
@@ -78,6 +79,7 @@ jobs:
           echo "CHIO_JOB_FIXTURE_ROOT=$job_root" >> "$GITHUB_ENV"
           cp target/docker-release/chio "$job_root/chio"
           cp target/debug/examples/agent_jobs "$job_root/agent-jobs"
+          install -m 700 target/debug/examples/loopback_tls_bridge "$job_root/loopback-tls-bridge"
           chmod 700 "$job_root/chio" "$job_root/agent-jobs"
           uv build sdks/python/chio-process --wheel --out-dir "$job_root/wheels"
           uv venv --python /usr/bin/python3 "$job_root/venv"
@@ -89,7 +91,7 @@ jobs:
       - name: Exercise the public worker role and actual native process host
         run: |
           python3 examples/postgres-job-swarm/check_api.py --database-state "$CHIO_JOB_FIXTURE_ROOT/database/state.json"
-          "$CHIO_JOB_FIXTURE_ROOT/venv/bin/python" examples/postgres-job-swarm/qualify_resource.py --database-state "$CHIO_JOB_FIXTURE_ROOT/database/state.json" --output "$CHIO_JOB_FIXTURE_ROOT/resource-component"
+          "$CHIO_JOB_FIXTURE_ROOT/venv/bin/python" examples/postgres-job-swarm/qualify_resource.py --chio "$CHIO_JOB_FIXTURE_ROOT/chio" --tls-bridge "$CHIO_JOB_FIXTURE_ROOT/loopback-tls-bridge" --database-state "$CHIO_JOB_FIXTURE_ROOT/database/state.json" --output "$CHIO_JOB_FIXTURE_ROOT/resource-component"
           "$CHIO_JOB_FIXTURE_ROOT/venv/bin/python" examples/postgres-job-swarm/qualify.py --chio "$CHIO_JOB_FIXTURE_ROOT/chio" --database-state "$CHIO_JOB_FIXTURE_ROOT/database/state.json" --output "$CHIO_JOB_FIXTURE_ROOT/qualification"
       - name: Lose a committed claim response and recover without redispatch
         run: |

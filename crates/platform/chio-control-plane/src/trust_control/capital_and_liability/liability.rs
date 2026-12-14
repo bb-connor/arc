@@ -1976,7 +1976,7 @@ mod roster_enforcement {
     ) -> Result<LiabilityClaimSettlementInstructionArtifact, CliError> {
         let payout_receipt = stub_payout_receipt_wrapping(adjudication);
         let kp = Keypair::generate();
-        let facility_provider_id = kp.public_key().to_hex();
+        let facility_provider_id = kp.public_key().id().to_hex();
         let request = LiabilityClaimSettlementInstructionIssueRequest {
             payout_receipt,
             capital_book: stub_capital_book(),

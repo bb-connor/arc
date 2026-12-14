@@ -17,24 +17,12 @@ fn json_shorthand_flag_enables_json_output() {
 fn public_chio_command_type_boundaries_are_native() {
     let cli_types = include_str!("cli/types.rs");
     assert!(cli_types.contains("command: ChioRuntimeCommands"));
-    assert!(cli_types.contains("command: ChioPheromoneCommands"));
+    assert!(!cli_types.contains("ChioPheromoneCommands"));
     assert!(cli_types.contains("command: ChioFederationCommands"));
     assert!(cli_types.contains("command: ChioAttestCommands"));
-    assert!(
-        include_str!("cli/chio/types/runtime.rs").contains("command: ChioRuntimePolicyCommands")
-    );
-    assert!(include_str!("cli/chio/types/runtime.rs")
-        .contains("command: ChioRuntimePeerWeightsCommands"));
-    assert!(
-        include_str!("cli/chio/types/runtime.rs").contains("command: ChioRuntimePheromoneCommands")
-    );
     assert!(include_str!("cli/chio/types/runtime.rs")
         .contains("command: ChioRuntimeOrchestrateCommands"));
     assert!(include_str!("cli/chio/types/runtime.rs").contains("command: ChioRuntimeOpsCommands"));
-    assert!(include_str!("cli/chio/types/pheromone/root.rs")
-        .contains("command: ChioPheromoneRelayCommands"));
-    assert!(include_str!("cli/chio/types/pheromone/relay.rs")
-        .contains("command: ChioPheromoneRelayAlertCommands"));
     assert!(
         include_str!("cli/chio/types/authority.rs").contains("command: ChioTrustBundleCommands")
     );
@@ -67,7 +55,11 @@ fn api_protect_subcommand_parses() {
                     receipt_retention: _,
                 },
         } => {
-            let transport: chio_http_serve::ServerTransportConfig = transport.into();
+            let transport = transport.into_config(ProfileWhenAbsent::Refuse).unwrap();
+            assert_eq!(
+                transport.tls_profile,
+                chio_http_serve::ListenerProfile::Chio
+            );
             assert!(transport.tls_cert.is_none() && transport.tls_key.is_none());
             assert!(!transport.allow_plaintext);
             assert_eq!(upstream, "http://127.0.0.1:8080");
@@ -370,110 +362,6 @@ fn chio_native_command_surfaces_parse_representative_operations() {
         ],
         vec![
             "chio",
-            "pheromone",
-            "receive",
-            "--batch",
-            "gossip-batch.json",
-            "--transit-policy",
-            "transit-policy.json",
-            "--proof-package",
-            "buyer-auditor-proof-package.json",
-            "--trust-bundle",
-            "verifier-trust-bundle.json",
-            "--context",
-            "verification-context.json",
-            "--store",
-            "pheromone.sqlite3",
-            "--now-unix-ms",
-            "1766000000500",
-            "--report",
-            "receive-report.json",
-        ],
-        vec![
-            "chio",
-            "pheromone",
-            "query",
-            "--store",
-            "pheromone.sqlite3",
-            "--subject-class",
-            "support.prompt_injection",
-            "--namespace",
-            "dev.chio.support",
-            "--reputation-epoch",
-            "42",
-            "--peer-weights",
-            "peer-weights.json",
-            "--now-unix-ms",
-            "1766000000500",
-            "--report",
-            "query-report.json",
-        ],
-        vec![
-            "chio",
-            "pheromone",
-            "relay",
-            "enqueue",
-            "--store",
-            "relay.sqlite3",
-            "--batch",
-            "gossip-batch.json",
-            "--transit-policy",
-            "transit-policy.json",
-            "--trust-bundle",
-            "verifier-trust-bundle.json",
-            "--peer-directory",
-            "peer-directory.json",
-            "--now-unix-ms",
-            "1766000000500",
-            "--report",
-            "enqueue-report.json",
-        ],
-        vec![
-            "chio",
-            "pheromone",
-            "relay",
-            "observe",
-            "--store",
-            "relay.sqlite3",
-            "--peer-directory-state",
-            "peer-directory-state.json",
-            "--profile",
-            "production",
-            "--trusted-issuers",
-            "trusted-issuers.json",
-            "--report-dir",
-            "relay-reports",
-            "--limit",
-            "25",
-            "--report",
-            "relay-observability.json",
-        ],
-        vec![
-            "chio",
-            "pheromone",
-            "relay",
-            "metrics",
-            "--store",
-            "relay.sqlite3",
-            "--format",
-            "prometheus",
-            "--output",
-            "relay-metrics.prom",
-        ],
-        vec![
-            "chio",
-            "runtime",
-            "policy",
-            "sign",
-            "--body",
-            "runtime-policy-body.json",
-            "--signing-seed-file",
-            "verifier.seed",
-            "--out",
-            "runtime-policy.json",
-        ],
-        vec![
-            "chio",
             "runtime",
             "run-loopback",
             "--scenario",
@@ -558,27 +446,6 @@ fn chio_native_command_surfaces_parse_representative_operations() {
 
 #[test]
 fn chio_native_command_surfaces_preserve_required_arguments() {
-    let relay_enqueue = parse_cli([
-        "chio",
-        "pheromone",
-        "relay",
-        "enqueue",
-        "--store",
-        "relay.sqlite3",
-        "--peer-directory",
-        "peer-directory.json",
-        "--report",
-        "enqueue-report.json",
-    ]);
-    let relay_enqueue_error = match relay_enqueue {
-        Ok(_) => panic!("relay enqueue must require --batch"),
-        Err(error) => error,
-    };
-    assert_eq!(
-        relay_enqueue_error.kind(),
-        clap::error::ErrorKind::MissingRequiredArgument
-    );
-
     let buyer_verify = parse_cli([
         "chio",
         "attest",
@@ -691,4 +558,205 @@ fn server_transport_cli_flags_are_paired_and_explicit() {
         "/bin/true",
     ]);
     assert!(parse_cli(args).is_ok());
+}
+
+#[test]
+fn pki_issue_leaf_parses_names_usage_and_default_validity() {
+    let cli = parse_cli([
+        "chio",
+        "pki",
+        "issue-leaf",
+        "--root-cert",
+        "r.pem",
+        "--root-key",
+        "r.key",
+        "--dns",
+        "a.example",
+        "--ip",
+        "127.0.0.1",
+        "--usage",
+        "both",
+        "--out-cert",
+        "c.pem",
+        "--out-key",
+        "k.pem",
+    ])
+    .unwrap();
+    match cli.command {
+        Commands::Pki {
+            command:
+                PkiCommands::IssueLeaf {
+                    dns_names,
+                    ip_addresses,
+                    usage,
+                    validity_days,
+                    ..
+                },
+        } => {
+            assert_eq!(dns_names, ["a.example"]);
+            assert_eq!(ip_addresses, [std::net::IpAddr::from([127, 0, 0, 1])]);
+            assert_eq!(usage, PkiLeafUsage::Both);
+            assert_eq!(validity_days, 7);
+        }
+        _ => panic!("expected chio pki issue-leaf"),
+    }
+}
+
+#[test]
+fn retired_pheromone_commands_are_unknown() {
+    for subcommand in ["receive", "query", "relay"] {
+        let error = match parse_cli(["chio", "pheromone", subcommand]) {
+            Ok(_) => panic!("chio pheromone {subcommand} must be an unknown command"),
+            Err(error) => error,
+        };
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    }
+    parse_cli([
+        "chio",
+        "runtime",
+        "sign-trust-input",
+        "--body",
+        "runtime-trust-input.json",
+        "--signing-seed-file",
+        "verifier.seed",
+        "--out",
+        "runtime-trust-input.signed.json",
+    ])
+    .unwrap_or_else(|error| panic!("retained runtime command must parse: {error}"));
+}
+
+const API_PROTECT: &[&str] = &["chio", "api", "protect", "--upstream", "http://127.0.0.1:1"];
+const MCP_SERVE_HTTP: &[&str] = &[
+    "chio",
+    "mcp",
+    "serve-http",
+    "--policy",
+    "policy.yaml",
+    "--server-id",
+    "test",
+    "--cage-policy",
+    "cage.json",
+    "--cage-policy-signer",
+    "signer",
+];
+const MCP_SERVE_HTTP_TAIL: &[&str] = &["--", "/bin/true"];
+const START: &[&str] = &["chio", "start"];
+const TRUST_SERVE: &[&str] = &["chio", "trust", "serve", "--access-config", "access.toml"];
+const TLS_PAIR: &[&str] = &["--tls-cert", "cert.pem", "--tls-key", "key.pem"];
+
+fn argv(base: &[&str], flags: &[&[&str]], tail: &[&str]) -> Vec<String> {
+    base.iter()
+        .chain(flags.iter().flat_map(|flag| flag.iter()))
+        .chain(tail.iter())
+        .map(|arg| (*arg).to_owned())
+        .collect()
+}
+
+/// Parse `argv` and convert the transport flags of whichever listener
+/// command it names, with the profile rule that command's dispatch uses.
+fn listener_config(
+    argv: Vec<String>,
+) -> Result<chio_http_serve::ServerTransportConfig, Box<dyn std::error::Error>> {
+    let config = match parse_cli(argv)?.command {
+        Commands::Api {
+            command: ApiCommands::Protect { transport, .. },
+        }
+        | Commands::Mcp {
+            command: McpCommands::ServeHttp { transport, .. },
+        }
+        | Commands::Start { transport, .. } => transport.into_config(ProfileWhenAbsent::Refuse)?,
+        Commands::Trust {
+            command: TrustCommands::Serve { transport, .. },
+        } => transport.into_config(ProfileWhenAbsent::Chio)?,
+        _ => return Err("not a listener command".into()),
+    };
+    Ok(config)
+}
+
+fn assert_profile_required(argv: Vec<String>) {
+    let error = listener_config(argv)
+        .err()
+        .expect("TLS without --tls-profile must be refused");
+    let text = error.to_string();
+    assert!(
+        text.contains("--tls-profile is required")
+            && text.contains("chio:")
+            && text.contains("public:"),
+        "wrong refusal: {text}"
+    );
+}
+
+/// The four conversions every command that refuses a silent profile must pass.
+fn assert_refuses_tls_without_a_profile(base: &[&str], tail: &[&str]) {
+    use chio_http_serve::ListenerProfile;
+    assert_profile_required(argv(base, &[TLS_PAIR], tail));
+    for (value, expected) in [
+        ("public", ListenerProfile::Public),
+        ("chio", ListenerProfile::Chio),
+    ] {
+        let config = listener_config(argv(base, &[TLS_PAIR, &["--tls-profile", value]], tail))
+            .expect("an explicit profile converts");
+        assert_eq!(config.tls_profile, expected);
+        assert!(config.tls_cert.is_some() && config.tls_key.is_some());
+    }
+    let config = listener_config(argv(base, &[], tail)).expect("no TLS converts");
+    assert!(config.tls_cert.is_none() && config.tls_key.is_none());
+}
+
+#[test]
+fn server_transport_profile_defaults_to_chio_and_parses_public() {
+    use chio_http_serve::ListenerProfile;
+    let config = listener_config(argv(TRUST_SERVE, &[TLS_PAIR], &[])).unwrap();
+    assert_eq!(config.tls_profile, ListenerProfile::Chio);
+    let config = listener_config(argv(
+        TRUST_SERVE,
+        &[TLS_PAIR, &["--tls-profile", "public"]],
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(config.tls_profile, ListenerProfile::Public);
+    for (base, tail) in [
+        (API_PROTECT, &[][..]),
+        (MCP_SERVE_HTTP, MCP_SERVE_HTTP_TAIL),
+        (START, &[][..]),
+        (TRUST_SERVE, &[][..]),
+    ] {
+        // A profile has no meaning without a certificate.
+        assert!(parse_cli(argv(base, &[&["--tls-profile", "public"]], tail)).is_err());
+        // No value widens a profile or names a third one.
+        assert!(parse_cli(argv(
+            base,
+            &[TLS_PAIR, &["--tls-profile", "classical"]],
+            tail
+        ))
+        .is_err());
+    }
+}
+
+#[test]
+fn api_protect_with_tls_and_no_profile_is_refused() {
+    assert_refuses_tls_without_a_profile(API_PROTECT, &[]);
+}
+
+#[test]
+fn mcp_serve_http_with_tls_and_no_profile_is_refused() {
+    assert_refuses_tls_without_a_profile(MCP_SERVE_HTTP, MCP_SERVE_HTTP_TAIL);
+}
+
+#[test]
+fn start_with_tls_and_no_profile_is_refused() {
+    assert_refuses_tls_without_a_profile(START, &[]);
+}
+
+#[test]
+fn start_without_tls_flags_is_unaffected() {
+    let config = listener_config(argv(START, &[], &[])).unwrap();
+    assert!(config.tls_cert.is_none() && config.tls_key.is_none());
+    assert!(!config.allow_plaintext);
+}
+
+#[test]
+fn other_commands_keep_the_chio_default() {
+    let config = listener_config(argv(TRUST_SERVE, &[TLS_PAIR], &[])).unwrap();
+    assert_eq!(config.tls_profile, chio_http_serve::ListenerProfile::Chio);
 }

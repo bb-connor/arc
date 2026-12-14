@@ -1040,9 +1040,6 @@ fn chio_native_runtime_admission_schema_emits_chio_report() -> Result<(), Box<dy
             action_class_id: None,
             runtime_trust_input: None,
             trusted_verifier_keys: &[],
-            pheromone_query_report: None,
-            runtime_pheromone_policy: None,
-            runtime_peer_weights: None,
             now_unix_ms: 1_800_000_000_001,
         },
         store.bundle("adm-live-1")?,
@@ -1067,8 +1064,7 @@ fn chio_native_runtime_admission_schema_emits_chio_report() -> Result<(), Box<dy
 fn signed_runtime_admission_report_detects_tampering() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryRuntimeAdmissionStore::new();
     store.insert_bundle(bundle())?;
-    let (signed_trust, trusted, advisory, signed_policy, signed_weights) =
-        signed_policy_inputs(0.10)?;
+    let (signed_trust, trusted) = signed_trust_inputs()?;
     let preparation = crate::admission::prepare_runtime_admission_from_bundle(
         RuntimeAdmissionInput {
             profile: &profile(),
@@ -1078,9 +1074,6 @@ fn signed_runtime_admission_report_detects_tampering() -> Result<(), Box<dyn std
             action_class_id: None,
             runtime_trust_input: Some(&signed_trust),
             trusted_verifier_keys: &trusted,
-            pheromone_query_report: Some(&advisory),
-            runtime_pheromone_policy: Some(&signed_policy),
-            runtime_peer_weights: Some(&signed_weights),
             now_unix_ms: 1_800_000_001_000,
         },
         store.bundle("adm-live-1")?,
@@ -1239,83 +1232,6 @@ fn prepared_hook_rejects_treaty_dsse_unanimous_deny() -> Result<(), Box<dyn std:
     Ok(())
 }
 
-#[test]
-fn prepared_hook_uses_configured_runtime_policy_to_deny() -> Result<(), Box<dyn std::error::Error>>
-{
-    let store = InMemoryRuntimeAdmissionStore::new();
-    let args = serde_json::json!({"record": "vendor-ledger-7", "value": "closed"});
-    let fixture = treaty_runtime_fixture()?;
-    let mut bundle = bundle();
-    bundle.binding.tool_args_sha256 = tool_args_sha256(&args)?;
-    let bundle_hash = runtime_admission_bundle_sha256(&bundle)?;
-    store.insert_bundle(bundle)?;
-    store.insert_treaty_runtime_artifact(
-        "treaty_scope",
-        &fixture.treaty_scope.treaty_id,
-        &fixture.treaty_scope,
-    )?;
-    store.insert_treaty_runtime_artifact(
-        "ladder_intersection",
-        &fixture.ladder_intersection.intersection_id,
-        &fixture.ladder_intersection,
-    )?;
-    store.insert_treaty_runtime_artifact(
-        "cross_kernel_continuation",
-        &fixture.continuation.continuation_id,
-        &fixture.continuation,
-    )?;
-    store.insert_treaty_runtime_artifact(
-        "receipt_lineage_bundle",
-        &fixture.lineage_bundle.bundle_id,
-        &fixture.lineage_bundle,
-    )?;
-    store.insert_treaty_runtime_artifact(
-        "bilateral_invocation",
-        &fixture.bilateral_invocation.invocation_id,
-        &fixture.bilateral_invocation,
-    )?;
-    store.insert_treaty_runtime_artifact(
-        "bilateral_dsse_envelope",
-        &fixture.bilateral_dsse_id,
-        &fixture.bilateral_dsse,
-    )?;
-    let request = treaty_runtime_request(args, bundle_hash, treaty_runtime_context(&fixture))?;
-
-    let verifier = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
-    let weights = peer_weights();
-    let mut policy_body = policy(runtime_peer_weights_sha256(&weights)?);
-    policy_body.rules[0].action_class_id = fixture.bilateral_invocation.action_class_id.clone();
-    let signed_policy = SignedExportEnvelope::sign(policy_body, &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
-    let high_risk_query_report = signed_query_report(advisory(0.91), &verifier)?;
-    let hook = ChioRuntimeAdmissionHook::new(profile(), store, uninstalled_binding()?)
-        .with_runtime_trust_input(signed_trust, trusted_keys(&verifier))
-        .with_pheromone_query_report(high_risk_query_report)
-        .with_runtime_pheromone_policy(signed_policy, signed_weights);
-    let decision = prepare_denial(
-        &hook,
-        &RuntimeAdmissionContext {
-            request: &request,
-            extra_metadata: None,
-            now_unix_secs: 1_800_000_001,
-            now_unix_ms: 1_800_000_001_000,
-            matched_grant_index: Some(0),
-            local_kernel_id: "kernel.vendor-b".to_string(),
-        },
-    )?;
-
-    assert!(!decision.allowed);
-    let metadata = decision
-        .metadata
-        .ok_or_else(|| io::Error::other("runtime metadata missing"))?;
-    assert_eq!(
-        metadata["chio_runtime"]["failure_code"],
-        "runtime_pheromone_policy_deny"
-    );
-    Ok(())
-}
-
 #[path = "swarm_evolution.rs"]
 mod swarm_evolution;
 #[path = "swarm_preparation.rs"]
@@ -1327,13 +1243,10 @@ mod swarm_binding;
 fn allowing_policy_hook<S>(
     store: S,
 ) -> Result<ChioRuntimeAdmissionHook<S>, Box<dyn std::error::Error>> {
-    let (signed_trust, trusted, advisory, signed_policy, signed_weights) =
-        signed_policy_inputs(0.10)?;
+    let (signed_trust, trusted) = signed_trust_inputs()?;
     Ok(
         ChioRuntimeAdmissionHook::new(profile(), store, uninstalled_binding()?)
-            .with_runtime_trust_input(signed_trust, trusted)
-            .with_pheromone_query_report(advisory)
-            .with_runtime_pheromone_policy(signed_policy, signed_weights),
+            .with_runtime_trust_input(signed_trust, trusted),
     )
 }
 
@@ -1342,13 +1255,10 @@ fn allowing_chio_policy_hook<S>(
 ) -> Result<ChioRuntimeAdmissionHook<S>, Box<dyn std::error::Error>> {
     let mut profile = profile();
     profile.schema = "chio.runtime.admission-profile.v1".to_string();
-    let (signed_trust, trusted, advisory, signed_policy, signed_weights) =
-        signed_policy_inputs(0.10)?;
+    let (signed_trust, trusted) = signed_trust_inputs()?;
     Ok(
         ChioRuntimeAdmissionHook::new(profile, store, uninstalled_binding()?)
-            .with_runtime_trust_input(signed_trust, trusted)
-            .with_pheromone_query_report(advisory)
-            .with_runtime_pheromone_policy(signed_policy, signed_weights),
+            .with_runtime_trust_input(signed_trust, trusted),
     )
 }
 
