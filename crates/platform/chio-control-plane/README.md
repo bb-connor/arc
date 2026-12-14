@@ -79,8 +79,7 @@ and installed runtime adapters.
   SQLite paths, waits for the local writer, and checks web3 evidence prerequisites.
 - `DurableAdmissionRuntime::open` requires filesystem-backed admission state.
   `attach` rejects a kernel signing key that differs from its bound identity.
-- `configure_capability_authority` rejects conflicting authority options and
-  client-side policy-gated remote issuance. The trust service owns those gates.
+- The kernel's Capability role signer is the only capability issuer.
 - `TrustServiceConfig::validate` checks transport, token separation, database
   aliases, authority custody options, and incompatible joint/cluster stores.
 - `build_kernel_with_active_defense` checks the supplied runtime's readiness,

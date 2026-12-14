@@ -62,9 +62,8 @@ requirements are installed when present.
 
 `configure_receipt_store`, `configure_revocation_store`, and
 `configure_budget_store` select local SQLite or remote HTTP adapters.
-`configure_capability_authority` selects a seed-file, SQLite, remote, or default
-local authority and applies configured issuance gates. Remote policy-gated
-issuance must be configured on the service. `require_control_token` checks that
+Capabilities are issued only by the kernel's own Capability role signer.
+`require_control_token` checks that
 an option exists; client construction additionally rejects blank or padded
 secrets and invalid endpoints.
 
