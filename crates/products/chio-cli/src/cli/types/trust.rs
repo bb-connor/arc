@@ -85,6 +85,12 @@ pub(crate) enum TrustCommands {
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
 
+        /// Enrolled own-organization FederationIdentity key (`pk1.` text).
+        /// Repeat for each key. Without one every federation admission
+        /// policy is refused.
+        #[arg(long = "federation-identity-key", value_name = "PK1")]
+        federation_identity_keys: Vec<String>,
+
         /// Optional file-backed SCIM lifecycle registry for external IdP provisioning and deprovisioning.
         #[arg(long)]
         scim_lifecycle_file: Option<PathBuf>,
@@ -556,6 +562,12 @@ pub(crate) enum TrustFederationPolicyCommands {
         /// Local registry file to inspect when not using --control-url.
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
+
+        /// Enrolled own-organization FederationIdentity key (`pk1.` text)
+        /// every local record must verify under. Repeat for each key.
+        /// Required with --federation-policies-file.
+        #[arg(long = "federation-identity-key", value_name = "PK1")]
+        federation_identity_keys: Vec<String>,
     },
 
     /// Read one published permissionless federation policy.
@@ -567,6 +579,12 @@ pub(crate) enum TrustFederationPolicyCommands {
         /// Local registry file to inspect when not using --control-url.
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
+
+        /// Enrolled own-organization FederationIdentity key (`pk1.` text)
+        /// every local record must verify under. Repeat for each key.
+        /// Required with --federation-policies-file.
+        #[arg(long = "federation-identity-key", value_name = "PK1")]
+        federation_identity_keys: Vec<String>,
     },
 
     /// Create or update one permissionless federation policy record from JSON.
@@ -578,6 +596,12 @@ pub(crate) enum TrustFederationPolicyCommands {
         /// Local registry file to update when not using --control-url.
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
+
+        /// Enrolled own-organization FederationIdentity key (`pk1.` text)
+        /// every local record must verify under. Repeat for each key.
+        /// Required with --federation-policies-file.
+        #[arg(long = "federation-identity-key", value_name = "PK1")]
+        federation_identity_keys: Vec<String>,
     },
 
     /// Delete one permissionless federation policy record.
@@ -589,6 +613,12 @@ pub(crate) enum TrustFederationPolicyCommands {
         /// Local registry file to update when not using --control-url.
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
+
+        /// Enrolled own-organization FederationIdentity key (`pk1.` text)
+        /// every local record must verify under. Repeat for each key.
+        /// Required with --federation-policies-file.
+        #[arg(long = "federation-identity-key", value_name = "PK1")]
+        federation_identity_keys: Vec<String>,
     },
 
     /// Evaluate admission for one peer under a published federation policy.
