@@ -1,7 +1,9 @@
-//! The selected issuer and Receipt installation travel with the response.
-//! This borrow conveys no backend handle or independent admission authority.
+//! The selected issuer, tenant and Receipt installation travel with the
+//! response. This borrow conveys no backend handle or independent admission
+//! authority.
 use super::{KernelError, ToolCallRequest};
 use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::receipt_identity::ReceiptTenant;
 use chio_kernel_core::VerifiedCapability;
 
 #[cfg(test)]
@@ -10,6 +12,7 @@ mod tests;
 #[derive(Clone, Copy)]
 pub(in crate::kernel) struct ResponseAuthority<'a> {
     snapshot: &'a KernelAuthoritySnapshot,
+    tenant: ReceiptTenant<'a>,
     admission: Option<&'a VerifiedCapability>,
 }
 
@@ -21,25 +24,36 @@ fn mismatch() -> KernelError {
 
 impl<'a> ResponseAuthority<'a> {
     /// Only an initial refusal can precede the full capability check.
-    pub(in crate::kernel) fn unverified(snapshot: &'a KernelAuthoritySnapshot) -> Self {
+    pub(in crate::kernel) fn unverified(
+        snapshot: &'a KernelAuthoritySnapshot,
+        tenant: ReceiptTenant<'a>,
+    ) -> Self {
         Self {
             snapshot,
+            tenant,
             admission: None,
         }
     }
 
     pub(in crate::kernel) fn authenticated(
         snapshot: &'a KernelAuthoritySnapshot,
+        tenant: ReceiptTenant<'a>,
         verified: &'a VerifiedCapability,
     ) -> Self {
         Self {
             snapshot,
+            tenant,
             admission: Some(verified),
         }
     }
 
     pub(in crate::kernel) fn snapshot(self) -> &'a KernelAuthoritySnapshot {
         self.snapshot
+    }
+
+    /// The tenant selected at the request boundary, never re-derived.
+    pub(in crate::kernel) fn tenant(self) -> ReceiptTenant<'a> {
+        self.tenant
     }
 
     /// A mismatched authenticated response is an error even for a denial.

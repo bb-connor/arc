@@ -480,7 +480,6 @@ impl Harness {
         let approvals = Arc::new(DurableApprovals::default());
         kernel.admission_operation_store = Some(operations.clone());
         kernel.approval_store = Some(approvals.clone());
-        kernel.set_active_response_submission_authority(Keypair::generate().public_key())?;
         Ok(Self {
             kernel,
             operations,

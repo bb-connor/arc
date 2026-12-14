@@ -796,6 +796,7 @@ impl<'a> Discharged<'a> {
                 }
                 let authority = crate::kernel::responses::ResponseAuthority::authenticated(
                     parts.inputs.snapshot,
+                    parts.inputs.tenant,
                     parts.inputs.verified,
                 );
                 let response = prepared.finish_delivery(self.kernel, authority, request)?;

@@ -380,8 +380,11 @@ fn preparing_a_terminal_response_does_not_append_it() -> Result<(), Box<dyn std:
     let verified =
         kernel.verify_capability_full_pre_admit(&snapshot, &request.capability, None, now)?;
     assert_eq!(verified.subject(), agent_kp.public_key().id());
-    let authority =
-        crate::kernel::responses::ResponseAuthority::authenticated(&snapshot, &verified);
+    let authority = crate::kernel::responses::ResponseAuthority::authenticated(
+        &snapshot,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+        &verified,
+    );
     let prepared = kernel.prepare_allow_response_with_metadata_and_payee_binding(
         authority,
         &request,

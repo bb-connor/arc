@@ -1,3 +1,7 @@
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
+use role_authorities::role_authorities;
+
 use std::error::Error;
 use std::sync::Arc;
 
@@ -13,11 +17,13 @@ use chio_kernel::{
 use chio_security_types::recovery::{AuthorityDomainId, RecoveryScopeV1, RecoveryTenantId};
 use chio_store_sqlite::SqliteAuthorityStore;
 
-fn kernel() -> ChioKernel {
-    ChioKernel::new_with_clock(
+fn kernel() -> Result<ChioKernel, Box<dyn Error>> {
+    Ok(ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: Keypair::from_seed(&[37; 32]),
-            ca_public_keys: Vec::new(),
+            authorities: role_authorities(Keypair::from_seed(&[37; 32]))?,
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash: sha256_hex(b"original-scope-test-policy"),
             allow_sampling: false,
@@ -34,7 +40,7 @@ fn kernel() -> ChioKernel {
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         chio_test_support::clock::clock(),
-    )
+    )?)
 }
 
 fn vector() -> Result<(RecoveryScopeV1, ToolCallRequest), Box<dyn Error>> {
@@ -55,7 +61,7 @@ fn vector() -> Result<(RecoveryScopeV1, ToolCallRequest), Box<dyn Error>> {
 fn public_original_scope_uses_the_installed_sqlite_authority_without_admission(
 ) -> Result<(), Box<dyn Error>> {
     let (mut scope, seed) = vector()?;
-    let mut kernel = kernel();
+    let mut kernel = kernel()?;
     kernel.configure_durable_admission(DurableAdmissionMode::All, false)?;
     assert!(matches!(
         kernel.recovery_process_original_request_scope(&scope, &seed),

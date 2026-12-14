@@ -1228,8 +1228,11 @@ fn redaction_reapplies_stream_chunk_cap() -> Result<(), Box<dyn std::error::Erro
     let verified =
         kernel.verify_capability_full_pre_admit(&snapshot, &request.capability, None, now)?;
     assert_eq!(verified.subject(), agent_kp.public_key().id());
-    let authority =
-        crate::kernel::responses::ResponseAuthority::authenticated(&snapshot, &verified);
+    let authority = crate::kernel::responses::ResponseAuthority::authenticated(
+        &snapshot,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+        &verified,
+    );
 
     // The ORIGINAL output is a small 1-chunk stream that passes the first cap pass.
     let output = ToolServerOutput::Stream(ToolServerStreamResult::Complete(ToolCallStream {

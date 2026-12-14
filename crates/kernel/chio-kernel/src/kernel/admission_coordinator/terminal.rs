@@ -1114,7 +1114,7 @@ impl ChioKernel {
                 .map_err(|_| {
                     KernelError::ReceiptSigningFailed("receipt identity callback panicked".into())
                 })?
-                .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
+                .map_err(crate::kernel::signing_task::signing_error)?;
         if frozen.key_id() != original.receipt_key().id()
             || &selected != original.receipt_key()
             || selected.as_bytes() != original.receipt_key().as_bytes()
