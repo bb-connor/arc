@@ -28,7 +28,7 @@
     "participantPublicKeys": {
       "type": "array",
       "minItems": 2,
-      "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+      "items": { "type": "string", "minLength": 3460, "maxLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$" },
       "uniqueItems": true
     },
     "ladderManifestSha256s": {

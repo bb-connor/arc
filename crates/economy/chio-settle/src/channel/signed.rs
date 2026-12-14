@@ -43,7 +43,13 @@ impl ChannelSignatureV1 {
             signer_key: &signer_key,
             body,
         };
-        Self::sign_detached(T::SIGNATURE_SCHEMA, &payload, signer_id, key_epoch, keypair)
+        Self::sign_detached(
+            T::SIGNATURE_SCHEMA,
+            &payload,
+            signer_id.clone(),
+            key_epoch,
+            keypair,
+        )
     }
 
     /// Sign `payload` under the fixed wrapper `schema`. The payload already
