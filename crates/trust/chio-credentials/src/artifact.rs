@@ -45,9 +45,6 @@ pub enum CredentialError {
     #[error("passport schema must be {PASSPORT_SCHEMA}")]
     InvalidPassportSchema,
 
-    #[error("unsupported financial agent passport schema: {0}")]
-    UnsupportedFinancialPassportSchema(String),
-
     #[error("unsupported financial credential schema: {0}")]
     UnsupportedFinancialCredentialSchema(String),
 
@@ -56,12 +53,6 @@ pub enum CredentialError {
 
     #[error("invalid financial credential: {0}")]
     InvalidFinancialCredential(String),
-
-    #[error("financial credential authority denied: {0}")]
-    FinancialAuthority(String),
-
-    #[error("financial credential evaluation rejects reputation credentials")]
-    FinancialEvaluationRejectsReputationCredential,
 
     #[error("settlement reliability proof substrate is unavailable")]
     FinancialReliabilityProofSubstrateUnavailable,
@@ -131,18 +122,6 @@ pub enum CredentialError {
     #[error("challenge nonce must be non-empty")]
     MissingChallengeNonce,
 
-    #[error("challenge verifier key epoch is invalid")]
-    InvalidChallengeVerifierKeyEpoch,
-
-    #[error("challenge signer key does not match verifier DID")]
-    ChallengeVerifierKeyMismatch,
-
-    #[error("challenge digest does not match its signed body")]
-    InvalidChallengeDigest,
-
-    #[error("challenge signature verification failed")]
-    InvalidChallengeSignature,
-
     #[error("challenge is not yet valid")]
     ChallengeNotYetValid,
 
@@ -172,15 +151,6 @@ pub enum CredentialError {
 
     #[error("presentation signature verification failed")]
     InvalidPresentationSignature,
-
-    #[error("presentation selectors do not exactly match the challenge")]
-    PresentationSelectorMismatch,
-
-    #[error("presentation challenge was already consumed")]
-    PresentationReplay,
-
-    #[error("presentation challenge-use store is unavailable")]
-    PresentationReplayStoreUnavailable,
 
     #[error("expected challenge does not match embedded challenge")]
     ChallengeMismatch,
@@ -217,12 +187,6 @@ pub enum CredentialError {
 
     #[error("invalid passport lifecycle contract: {0}")]
     InvalidPassportLifecycle(String),
-
-    #[error("invalid cross-issuer portfolio contract: {0}")]
-    InvalidCrossIssuerPortfolio(String),
-
-    #[error("invalid cross-issuer migration record: {0}")]
-    InvalidCrossIssuerMigration(String),
 
     #[error("invalid portable reputation contract: {0}")]
     InvalidPortableReputation(String),
@@ -360,7 +324,7 @@ pub struct CredentialProof {
     pub created: String,
     pub proof_purpose: String,
     pub verification_method: String,
-    pub proof_value: String,
+    pub proof_value: Signature,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
