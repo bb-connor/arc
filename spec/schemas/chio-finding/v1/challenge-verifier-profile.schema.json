@@ -20,7 +20,6 @@
         "operator",
         "receipt_signers",
         "checkpoint_logs",
-        "bbs_projection_issuer",
         "allowed_runner_manifests",
         "required_receipt_semantics",
         "resolver_policy_ref",
@@ -104,42 +103,6 @@
           "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/checkpointLogPolicy"
-          }
-        },
-        "bbs_projection_issuer": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "issuer_fingerprint",
-            "key_hex",
-            "registry_ref",
-            "key_epoch",
-            "valid_from",
-            "valid_until",
-            "revocation_status_ref"
-          ],
-          "properties": {
-            "issuer_fingerprint": {
-              "$ref": "#/$defs/nonBlankString"
-            },
-            "key_hex": {
-              "$ref": "#/$defs/nonBlankString"
-            },
-            "registry_ref": {
-              "$ref": "#/$defs/nonBlankString"
-            },
-            "key_epoch": {
-              "$ref": "#/$defs/positiveIJsonU64"
-            },
-            "valid_from": {
-              "$ref": "#/$defs/iJsonU64"
-            },
-            "valid_until": {
-              "$ref": "#/$defs/iJsonU64"
-            },
-            "revocation_status_ref": {
-              "$ref": "#/$defs/nonBlankString"
-            }
           }
         },
         "allowed_runner_manifests": {

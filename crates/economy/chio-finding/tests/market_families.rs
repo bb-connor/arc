@@ -15,7 +15,7 @@ use chio_finding::{
     compute_report_id, compute_terms_id, finding_checkpoint_log_id, verify_signed_admission,
     verify_signed_bond_backing, verify_signed_market_terms, verify_signed_seller_authorization,
     verify_signed_verifier_report, FindingAdmission, FindingAuthorityKeyPolicy,
-    FindingBackingRequirement, FindingBbsIssuerPolicy, FindingBondBacking, FindingBondClass,
+    FindingBackingRequirement, FindingBondBacking, FindingBondClass,
     FindingChallengeBondLimit, FindingChallengeVerifierProfile, FindingCheckpointLogPolicy,
     FindingClaimedVerdict, FindingCollateralVault, FindingError, FindingFacetKind,
     FindingFacetOutcome, FindingFacetResult, FindingFeeEvent, FindingFeeTerminalBinding,
@@ -83,15 +83,6 @@ fn profile_body() -> Result<FindingChallengeVerifierProfile, FindingError> {
             log_id: finding_checkpoint_log_id(&keypair(14).id()),
             signer: key_policy(14, "checkpoint"),
         }],
-        bbs_projection_issuer: FindingBbsIssuerPolicy {
-            issuer_fingerprint: "bbs-issuer-fp".to_string(),
-            key_hex: HEX64.to_string(),
-            registry_ref: "registry/bbs-issuers".to_string(),
-            key_epoch: 1,
-            valid_from: 1_700_000_000,
-            valid_until: 1_900_000_000,
-            revocation_status_ref: "revocations/bbs".to_string(),
-        },
         allowed_runner_manifests: vec![HEX64.to_string()],
         required_receipt_semantics: "chio.mediated_spend.v1".to_string(),
         resolver_policy_ref: "resolver-policy-v1".to_string(),
@@ -907,12 +898,10 @@ fn market_families_reject_oversized_string_fields() -> TestResult {
     );
 
     let mut profile = profile_body()?;
-    profile.bbs_projection_issuer.registry_ref = oversized_id.clone();
+    profile.resolver_policy_ref = oversized_id.clone();
     assert_eq!(
         profile.validate(),
-        Err(FindingError::SizeLimitExceeded(
-            "bbs_projection_issuer.registry_ref"
-        ))
+        Err(FindingError::SizeLimitExceeded("resolver_policy_ref"))
     );
 
     let verifier = keypair(15);

@@ -153,7 +153,7 @@ pub use key_revocation::{
 };
 pub use profile::{
     compute_profile_id, finding_checkpoint_log_id, verify_signed_profile,
-    FindingAuthorityKeyPolicy, FindingBbsIssuerPolicy, FindingChallengeVerifierProfile,
+    FindingAuthorityKeyPolicy, FindingChallengeVerifierProfile,
     FindingCheckpointLogPolicy, FindingPredicate, FindingReceiptRole, FindingReceiptSignerRole,
     FindingResourceCaps, SignedFindingChallengeVerifierProfile,
     FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, FINDING_PREDICATE_ENGINE_CHIO_REPLAY_V1,
