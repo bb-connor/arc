@@ -327,6 +327,53 @@ fn chio_leaf_pin_accepts_the_pinned_leaf_and_refuses_a_sibling() -> TestResult<(
     Ok(())
 }
 
+/// Serves one fixed certified key, with no check that the key matches the
+/// leaf. Stands in for a server that holds a pinned certificate but not its
+/// private key.
+#[derive(Debug)]
+struct FixedCertifiedKey(Arc<rustls::sign::CertifiedKey>);
+
+impl rustls::server::ResolvesServerCert for FixedCertifiedKey {
+    fn resolve(
+        &self,
+        _client_hello: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn chio_leaf_pin_still_verifies_certificate_verify() -> TestResult<()> {
+    // The pinned leaf is presented, but CertificateVerify is signed with
+    // another ML-DSA-87 key. The pin must not stand in for the handshake
+    // signature check.
+    let pinned = ml_dsa_root_and_leaf(&[NAME])?;
+    let impostor = ml_dsa_root_and_leaf(&[NAME])?;
+    let provider = Profile::Chio.provider()?;
+    let wrong_key = provider.key_provider.load_private_key(impostor.key)?;
+    let certified = rustls::sign::CertifiedKey::new(vec![pinned.leaf.clone()], wrong_key);
+    let server = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(FixedCertifiedKey(Arc::new(certified))));
+    let trust =
+        ChioTrust::from_roots(vec![pinned.root.clone()])?.with_leaf_pin(leaf_sha256(&pinned.leaf));
+    let client = chio_client(&trust, None, &[])?;
+    let error = match handshake(client, server, NAME) {
+        Ok(_) => return Err("a pinned client accepted a CertificateVerify from another key".into()),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(
+            error,
+            rustls::Error::InvalidCertificate(CertificateError::BadSignature)
+                | rustls::Error::AlertReceived(_)
+        ),
+        "unexpected error: {error:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn chio_required_client_auth_refuses_anonymous_and_accepts_ml_dsa_87() -> TestResult<()> {
     let ca = TestCa::new(&rcgen::PKCS_ML_DSA_87)?;
