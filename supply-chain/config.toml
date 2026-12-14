@@ -171,9 +171,6 @@ audit-as-crates-io = true
 [policy.chio-federation-authority]
 audit-as-crates-io = true
 
-[policy.chio-federation-transport-iroh]
-audit-as-crates-io = true
-
 [policy.chio-fincred]
 audit-as-crates-io = true
 
@@ -289,12 +286,6 @@ audit-as-crates-io = true
 audit-as-crates-io = true
 
 [policy.chio-pheromone]
-audit-as-crates-io = true
-
-[policy.chio-pheromone-relay]
-audit-as-crates-io = true
-
-[policy.chio-pheromone-runtime]
 audit-as-crates-io = true
 
 [policy.chio-policy]

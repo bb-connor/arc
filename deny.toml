@@ -243,6 +243,19 @@ name = "chrono"
 version = "<0.4.31"
 
 [[bans.deny]]
+# The iroh transport is deleted (MASTER-PLAN register row 11, card w4i).
+name = "iroh"
+
+[[bans.deny]]
+name = "iroh-blobs"
+
+[[bans.deny]]
+name = "iroh-gossip"
+
+[[bans.deny]]
+name = "iroh-relay"
+
+[[bans.deny]]
 # RustCrypto `lms-signature` is the cross-check oracle of chio-lms's tests
 # and a dev-dependency of chio-lms only. No other crate may depend on it.
 # chio-lms's tests/differential.rs fails if it leaves [dev-dependencies].
