@@ -8,8 +8,8 @@
 //!    `event_id` (48-bit millisecond timestamp prefix + 80 bits of entropy).
 //! 2. [`rfc3339_millis`]: an RFC3339 UTC timestamp with millisecond precision
 //!    and a trailing `Z`, matching the frame `ts` pattern.
-//! 3. [`sign_frame`]: fills `tenant_sig` with `ed25519:<base64>` over the
-//!    canonical JSON of every other field, exactly as
+//! 3. [`sign_frame`]: freezes the unsigned body and signs it once with the
+//!    tenant's `CaptureFrame` signer, exactly as
 //!    [`chio_tee_frame::verify_tenant_sig`] re-derives it.
 //! 4. [`CaptureWriter`]: an append-only writer that serializes each signed
 //!    frame as a single canonical-JSON line under
@@ -25,12 +25,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use base64::Engine;
-use chio_core::crypto::Keypair;
+use chio_core::crypto::RoleSigner;
 use rand_core::{OsRng, RngCore};
 
 use crate::frame::{
-    canonicalize, signing_body, Frame, FrameError, FrameInputs, TEE_CAPTURE_FRAME_SCHEMA,
+    canonicalize, sign_frame_body, FrameError, FrameInputs, UnsignedFrame, UnverifiedFrame,
 };
 
 /// Crockford base32 uppercase alphabet (ULID encoding). Excludes I, L, O, U.
@@ -42,10 +41,6 @@ pub enum CaptureError {
     /// Frame construction, signing payload, or canonicalization failed.
     #[error("frame error: {0}")]
     Frame(#[from] FrameError),
-    /// Signing payload derivation failed before the signature could be
-    /// computed.
-    #[error("signing payload error: {0}")]
-    SigningPayload(String),
     /// The operating-system random source failed while drawing event-id
     /// entropy.
     #[error("event id entropy unavailable from the OS random source")]
@@ -146,29 +141,15 @@ pub fn rfc3339_millis(unix_millis: u64) -> String {
     }
 }
 
-/// Build and sign a frame from `inputs` using the tenant `keypair`.
-///
-/// The `tenant_sig` field of `inputs` is ignored; it is overwritten with a
-/// fresh `ed25519:<base64>` signature over the canonical JSON of every other
-/// field. The returned frame validates against the v1 schema and verifies
-/// under the keypair's public key.
-pub fn sign_frame(mut inputs: FrameInputs, keypair: &Keypair) -> Result<Frame, CaptureError> {
-    // A zero-filled signature of the correct shape so `Frame::build`'s schema
-    // validation passes; it is replaced with the real signature below.
-    inputs.tenant_sig = format!(
-        "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode([0u8; 64])
-    );
-    let mut frame = Frame::build(inputs)?;
-    let body = signing_body(&frame).map_err(|e| CaptureError::SigningPayload(e.to_string()))?;
-    let signature = keypair
-        .sign_wrapped(TEE_CAPTURE_FRAME_SCHEMA, &body)
-        .map_err(|e| CaptureError::SigningPayload(e.to_string()))?;
-    frame.tenant_sig = format!(
-        "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
-    );
-    Ok(frame)
+/// Validate `inputs`, freeze their canonical body and sign it once with the
+/// tenant's `CaptureFrame` signer. The signer verifies its own output before
+/// the frame is returned; a signing failure yields no frame.
+pub fn sign_frame(
+    inputs: FrameInputs,
+    signer: &RoleSigner,
+) -> Result<UnverifiedFrame, CaptureError> {
+    let unsigned = UnsignedFrame::build(inputs).map_err(FrameError::from)?;
+    Ok(sign_frame_body(unsigned, signer).map_err(FrameError::from)?)
 }
 
 /// Append-only NDJSON capture writer.
@@ -217,7 +198,7 @@ impl CaptureWriter {
     }
 
     /// Canonicalize, frame-validate, and append `frame` as one NDJSON line.
-    pub fn append(&self, frame: &Frame) -> Result<(), CaptureError> {
+    pub fn append(&self, frame: &UnverifiedFrame) -> Result<(), CaptureError> {
         let mut line = canonicalize(frame)?;
         line.push(b'\n');
         let mut guard = match self.file.lock() {
@@ -265,9 +246,29 @@ impl std::fmt::Debug for CaptureWriter {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
-    use crate::frame::{validate_signed, Otel, Provenance, Upstream, UpstreamSystem, Verdict};
+    use crate::frame::{
+        parse, verify_tenant_sig, Otel, Provenance, Upstream, UpstreamSystem, Verdict,
+    };
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, Signer};
     use chio_test_support::prelude::*;
+
+    fn capture_signer(seed: u8) -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::CaptureFrame,
+            Arc::new(Keypair::from_seed(&[seed; 32])),
+        )
+    }
+
+    fn pins(signer: &RoleSigner) -> DisjointRoleKeys {
+        DisjointRoleKeys::from_pins([(
+            AuthorityRole::CaptureFrame,
+            signer.public_key().test_unwrap(),
+        )])
+        .test_unwrap()
+    }
 
     fn sample_inputs() -> FrameInputs {
         FrameInputs {
@@ -293,7 +294,6 @@ mod tests {
             verdict: Verdict::Allow,
             deny_reason: None,
             would_have_blocked: false,
-            tenant_sig: String::new(),
         }
     }
 
@@ -353,37 +353,50 @@ mod tests {
     }
 
     #[test]
-    fn signed_frame_verifies_under_public_key() {
-        let keypair = Keypair::from_seed(&[3u8; 32]);
-        let frame = sign_frame(sample_inputs(), &keypair).test_unwrap();
-        let pubkey = keypair.public_key_bytes();
-        validate_signed(&frame, &pubkey).test_expect("signed frame must verify");
+    fn signed_frame_verifies_under_the_pinned_tenant() {
+        let signer = capture_signer(3);
+        let frame = sign_frame(sample_inputs(), &signer).test_unwrap();
+        let tenant = signer.public_key().test_unwrap().id();
+        let verified = verify_tenant_sig(frame, tenant, &pins(&signer))
+            .test_expect("signed frame must verify");
+        assert_eq!(verified.tenant(), tenant);
     }
 
     #[test]
-    fn signed_frame_rejects_wrong_key() {
-        let keypair = Keypair::from_seed(&[4u8; 32]);
-        let frame = sign_frame(sample_inputs(), &keypair).test_unwrap();
-        let wrong = Keypair::from_seed(&[5u8; 32]);
-        let wrong_pub = wrong.public_key_bytes();
-        assert!(validate_signed(&frame, &wrong_pub).is_err());
+    fn signed_frame_rejects_another_tenant() {
+        let signer = capture_signer(4);
+        let frame = sign_frame(sample_inputs(), &signer).test_unwrap();
+        let wrong = capture_signer(5);
+        let tenant = wrong.public_key().test_unwrap().id();
+        assert!(verify_tenant_sig(frame, tenant, &pins(&wrong)).is_err());
+    }
+
+    #[test]
+    fn non_capture_frame_signer_is_refused() {
+        let signer = RoleSigner::new(
+            AuthorityRole::Receipt,
+            Arc::new(Keypair::from_seed(&[7u8; 32])),
+        );
+        assert!(sign_frame(sample_inputs(), &signer).is_err());
     }
 
     #[test]
     fn writer_appends_one_frame_per_line() {
         let dir = tempfile::tempdir().test_unwrap();
-        let keypair = Keypair::from_seed(&[6u8; 32]);
+        let signer = capture_signer(6);
         let writer = CaptureWriter::open(dir.path(), "run-test").test_unwrap();
-        let frame = sign_frame(sample_inputs(), &keypair).test_unwrap();
+        let frame = sign_frame(sample_inputs(), &signer).test_unwrap();
         writer.append(&frame).test_unwrap();
         writer.append(&frame).test_unwrap();
 
         let body = std::fs::read_to_string(writer.path()).test_unwrap();
         let lines: Vec<&str> = body.lines().collect();
         assert_eq!(lines.len(), 2);
+        let tenant = signer.public_key().test_unwrap().id();
         for line in lines {
-            let parsed: Frame = serde_json::from_str(line).test_unwrap();
-            assert_eq!(parsed.tee_id, "tee-capture-test");
+            let parsed = parse(line.as_bytes()).test_unwrap();
+            let verified = verify_tenant_sig(parsed, tenant, &pins(&signer)).test_unwrap();
+            assert_eq!(verified.frame().tee_id, "tee-capture-test");
         }
     }
 

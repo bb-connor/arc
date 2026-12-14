@@ -44,7 +44,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, KeyId, RoleSigner, Signer};
 use chio_core::message::AgentMessage;
 use chio_core::receipt::{body::ChioReceipt, decision::Decision};
 use chio_store_sqlite::{SqliteEncryptedBlobStore, TenantId, TenantKey};
@@ -84,6 +84,9 @@ pub enum RunnerError {
     /// Encrypted persistence of a redacted blob failed.
     #[error("encrypted persistence failed: {0}")]
     Persist(String),
+    /// The tenant `CaptureFrame` signer could not report its public key.
+    #[error("tenant capture signer unavailable: {0}")]
+    TenantKey(#[source] chio_core::Error),
     /// Frame construction, signing, or NDJSON append failed.
     #[error("capture frame error: {0}")]
     Capture(#[from] CaptureError),
@@ -184,14 +187,15 @@ pub struct RunSummary {
 /// The shadow-runner orchestrator.
 ///
 /// Owns the resolved mode cell, the redactor pass, the encrypted spool, the
-/// tenant signing key, and the NDJSON capture writer. Cloneable handles share
+/// tenant `CaptureFrame` signer, and the NDJSON capture writer. Cloneable handles share
 /// the same mode cell and writer so a fan-out of taps observes one run.
 pub struct ShadowRunner {
     config: RunnerConfig,
     mode: MoteState,
     redactor: Arc<RedactPass>,
     spool: Arc<TeeBlobSpool>,
-    keypair: Arc<Keypair>,
+    signer: Arc<RoleSigner>,
+    tenant: KeyId,
     writer: Arc<CaptureWriter>,
 }
 
@@ -203,24 +207,25 @@ impl ShadowRunner {
     pub fn with_in_memory_store(
         config: RunnerConfig,
         mode: Mode,
-        keypair: Keypair,
+        signer: RoleSigner,
         runtime_dir: &Path,
         run_id: &str,
     ) -> Result<Self, RunnerError> {
         let store = SqliteEncryptedBlobStore::open_in_memory()
             .map_err(|error| RunnerError::Persist(error.to_string()))?;
-        Self::from_store(config, mode, keypair, store, runtime_dir, run_id)
+        Self::from_store(config, mode, signer, store, runtime_dir, run_id)
     }
 
     /// Build a runner over a caller-provided encrypted blob store.
     pub fn from_store(
         config: RunnerConfig,
         mode: Mode,
-        keypair: Keypair,
+        signer: RoleSigner,
         store: SqliteEncryptedBlobStore,
         runtime_dir: &Path,
         run_id: &str,
     ) -> Result<Self, RunnerError> {
+        let tenant = signer.public_key().map_err(RunnerError::TenantKey)?.id();
         let spool = TeeBlobSpool::new(TeeBlobPersistence::new(store));
         let writer = CaptureWriter::open(runtime_dir, run_id)?;
         Ok(Self {
@@ -228,7 +233,8 @@ impl ShadowRunner {
             mode: MoteState::new(mode),
             redactor: Arc::new(RedactPass::with_default()),
             spool: Arc::new(spool),
-            keypair: Arc::new(keypair),
+            signer: Arc::new(signer),
+            tenant,
             writer: Arc::new(writer),
         })
     }
@@ -251,10 +257,10 @@ impl ShadowRunner {
         self.writer.path()
     }
 
-    /// Tenant public key bytes, for downstream `tenant_sig` verification.
+    /// Tenant `CaptureFrame` key id, for downstream `tenant_sig` verification.
     #[must_use]
-    pub fn tenant_public_key(&self) -> [u8; 32] {
-        self.keypair.public_key_bytes()
+    pub fn tenant(&self) -> KeyId {
+        self.tenant
     }
 
     /// Drain an NDJSON stream of [`Observation`] envelopes, driving each one
@@ -380,9 +386,8 @@ impl ShadowRunner {
             verdict,
             deny_reason: deny_reason.clone(),
             would_have_blocked,
-            tenant_sig: String::new(),
         };
-        let frame = sign_frame(inputs, &self.keypair)?;
+        let frame = sign_frame(inputs, &self.signer)?;
         self.writer.append(&frame)?;
 
         Ok(CaptureOutcome {
@@ -540,24 +545,53 @@ mod tests {
         scope::ChioScope,
         token::{CapabilityToken, CapabilityTokenBody},
     };
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
     use chio_core::receipt::{body::ChioReceiptBody, decision::ToolCallAction, kinds::TrustLevel};
 
     fn keypair() -> Keypair {
         Keypair::from_seed(&[42u8; 32])
     }
 
+    fn capture_signer() -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::CaptureFrame,
+            std::sync::Arc::new(Keypair::from_seed(&[43u8; 32])),
+        )
+    }
+
+    fn first_frame(runner: &ShadowRunner) -> crate::frame::VerifiedFrame {
+        let body = std::fs::read_to_string(runner.capture_path()).test_unwrap();
+        let line = body.lines().next().test_unwrap();
+        let keys = DisjointRoleKeys::from_pins([(
+            AuthorityRole::CaptureFrame,
+            capture_signer().public_key().test_unwrap(),
+        )])
+        .test_unwrap();
+        crate::frame::verify_tenant_sig(
+            crate::frame::parse(line.as_bytes()).test_unwrap(),
+            runner.tenant(),
+            &keys,
+        )
+        .test_unwrap()
+    }
+
+    fn role_signer(kp: &Keypair, role: AuthorityRole) -> RoleSigner {
+        RoleSigner::new(role, std::sync::Arc::new(kp.clone()))
+    }
+
     fn capability(kp: &Keypair, id: &str) -> CapabilityToken {
         let body = CapabilityTokenBody {
             id: format!("cap-{id}"),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
+            issuer: kp.public_key().id(),
+            subject: kp.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 0,
             expires_at: u64::MAX,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         };
-        CapabilityToken::sign(body, kp).test_expect("sign capability")
+        CapabilityToken::sign(body, &role_signer(kp, AuthorityRole::Capability))
+            .test_expect("sign capability")
     }
 
     fn request(kp: &Keypair, id: &str, params: serde_json::Value) -> AgentMessage {
@@ -609,10 +643,11 @@ mod tests {
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer: kp.public_key().id(),
+            subject: Some(kp.public_key().id()),
         };
-        ChioReceipt::sign(body, kp).test_expect("sign receipt")
+        ChioReceipt::sign(body, &role_signer(kp, AuthorityRole::Receipt))
+            .test_expect("sign receipt")
     }
 
     fn config() -> RunnerConfig {
@@ -629,7 +664,7 @@ mod tests {
         let runner = ShadowRunner::with_in_memory_store(
             config(),
             Mode::VerdictOnly,
-            keypair(),
+            capture_signer(),
             dir.path(),
             "run-vo",
         )
@@ -643,8 +678,8 @@ mod tests {
         runner.after_kernel(&req, &rcpt).test_expect("after ok");
 
         let body = std::fs::read_to_string(runner.capture_path()).test_unwrap();
-        let frame: crate::frame::Frame =
-            serde_json::from_str(body.lines().next().test_unwrap()).test_unwrap();
+        let verified = first_frame(&runner);
+        let frame = verified.frame();
         assert!(matches!(frame.verdict, Verdict::Allow));
         assert!(!frame.would_have_blocked);
         // The redactor stripped the email out of the persisted invocation
@@ -658,7 +693,7 @@ mod tests {
         let runner = ShadowRunner::with_in_memory_store(
             config(),
             Mode::Shadow,
-            keypair(),
+            capture_signer(),
             dir.path(),
             "run-shadow",
         )
@@ -681,9 +716,8 @@ mod tests {
             .after_kernel(&req, &rcpt)
             .test_expect("shadow never blocks");
 
-        let body = std::fs::read_to_string(runner.capture_path()).test_unwrap();
-        let frame: crate::frame::Frame =
-            serde_json::from_str(body.lines().next().test_unwrap()).test_unwrap();
+        let verified = first_frame(&runner);
+        let frame = verified.frame();
         assert!(matches!(frame.verdict, Verdict::Deny));
         assert!(frame.would_have_blocked);
         assert_eq!(frame.deny_reason.as_deref(), Some("guard:fs.write"));
@@ -695,7 +729,7 @@ mod tests {
         let runner = ShadowRunner::with_in_memory_store(
             config(),
             Mode::Enforce,
-            keypair(),
+            capture_signer(),
             dir.path(),
             "run-enforce",
         )
@@ -726,7 +760,7 @@ mod tests {
         let runner = ShadowRunner::with_in_memory_store(
             config(),
             Mode::Enforce,
-            keypair(),
+            capture_signer(),
             dir.path(),
             "run-enforce-ok",
         )
@@ -741,12 +775,12 @@ mod tests {
     }
 
     #[test]
-    fn frames_verify_under_tenant_public_key() {
+    fn frames_verify_under_the_pinned_tenant() {
         let dir = tempfile::tempdir().test_unwrap();
         let runner = ShadowRunner::with_in_memory_store(
             config(),
             Mode::Shadow,
-            keypair(),
+            capture_signer(),
             dir.path(),
             "run-verify",
         )
@@ -757,11 +791,16 @@ mod tests {
         let rcpt = receipt(&kp, "r5", params, Decision::Allow);
         runner.after_kernel(&req, &rcpt).test_expect("capture ok");
 
-        let pubkey = runner.tenant_public_key();
+        let keys = DisjointRoleKeys::from_pins([(
+            AuthorityRole::CaptureFrame,
+            capture_signer().public_key().test_unwrap(),
+        )])
+        .test_unwrap();
         let body = std::fs::read_to_string(runner.capture_path()).test_unwrap();
         for line in body.lines().filter(|l| !l.trim().is_empty()) {
-            let frame: crate::frame::Frame = serde_json::from_str(line).test_unwrap();
-            crate::frame::validate_signed(&frame, &pubkey).test_expect("frame verifies");
+            let frame = crate::frame::parse(line.as_bytes()).test_unwrap();
+            crate::frame::verify_tenant_sig(frame, runner.tenant(), &keys)
+                .test_expect("frame verifies");
         }
     }
 
@@ -779,7 +818,7 @@ mod tests {
         let runner = ShadowRunner::with_in_memory_store(
             config(),
             Mode::VerdictOnly,
-            keypair(),
+            capture_signer(),
             dir.path(),
             "rejected",
         )

@@ -18,15 +18,17 @@
 #![cfg(all(unix, feature = "chaos-victim"))]
 #![forbid(unsafe_code)]
 
+use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use chio_chaos::{
-    chaos_iterations, chaos_receipt, chaos_seed, check_durable_acks, require_verified_acks,
-    wait_until_healthy, ChaosError, ChaosRng,
+    chaos_iterations, chaos_receipt, chaos_receipt_trust, chaos_seed, chaos_signer,
+    check_durable_acks, require_verified_acks, wait_until_healthy, ChaosError, ChaosRng,
 };
+use chio_core_types::crypto::{Keypair, PublicKey, RoleSigner};
 use chio_store_sqlite::SqliteReceiptStore;
 use chio_test_support::prelude::*;
 
@@ -85,6 +87,12 @@ fn chaos_sigterm_drain_loses_no_durable_acks() {
     let ack_path = dir.path().join("acks.log");
 
     let victim_bin = env!("CARGO_BIN_EXE_chaos_victim");
+    // One dedicated benchmark Receipt identity for this run. The victim gets
+    // the seed over stdin; the checker trusts only this independent pin.
+    let run_key = Keypair::generate();
+    let run_seed_line = format!("{}\n", run_key.seed_hex());
+    let pinned = run_key.public_key();
+    let signer = chaos_signer(run_key);
 
     let mut terminated_by_signal: u64 = 0;
     let mut raced_exit: u64 = 0;
@@ -98,10 +106,12 @@ fn chaos_sigterm_drain_loses_no_durable_acks() {
             // Round index as the id nonce: rounds reuse one store, and a
             // recycled OS pid would otherwise collide on the UNIQUE receipt_id.
             .arg(round.to_string())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
             .test_expect("spawn chaos victim");
+        hand_seed_to_victim(&mut child, &run_seed_line);
 
         let delay_ms = rng.range(5, 400);
         std::thread::sleep(Duration::from_millis(delay_ms));
@@ -125,7 +135,8 @@ fn chaos_sigterm_drain_loses_no_durable_acks() {
                     ))
                 );
             }
-            verified_acks_total += assert_round_invariants(&db_path, &ack_path, round);
+            verified_acks_total +=
+                assert_round_invariants(&db_path, &ack_path, round, &signer, &pinned);
             continue;
         }
 
@@ -186,7 +197,8 @@ fn chaos_sigterm_drain_loses_no_durable_acks() {
             }
         }
 
-        verified_acks_total += assert_round_invariants(&db_path, &ack_path, round);
+        verified_acks_total +=
+            assert_round_invariants(&db_path, &ack_path, round, &signer, &pinned);
     }
 
     // If SIGTERM never actually terminated the victim in any round, the green
@@ -220,8 +232,17 @@ fn chaos_sigterm_drain_loses_no_durable_acks() {
 /// writes. Returns the number of durable acks that verified this round (0 is
 /// legal for a single round that terminated the victim before any ack). Each
 /// failure is a typed [`ChaosError`] carrying the round.
-fn assert_round_invariants(db_path: &Path, ack_path: &Path, round: u64) -> usize {
-    let store = match SqliteReceiptStore::open(db_path) {
+fn assert_round_invariants(
+    db_path: &Path,
+    ack_path: &Path,
+    round: u64,
+    signer: &RoleSigner,
+    pinned: &PublicKey,
+) -> usize {
+    let store = match SqliteReceiptStore::open(
+        db_path,
+        chaos_receipt_trust(pinned).test_expect("pin the run receipt key"),
+    ) {
         Ok(store) => store,
         Err(error) => panic!(
             "{}",
@@ -240,7 +261,7 @@ fn assert_round_invariants(db_path: &Path, ack_path: &Path, round: u64) -> usize
         Err(error) => panic!("round {round}: {error}"),
     };
 
-    let probe = chaos_receipt(&format!("sigterm-recovery-probe-{round}"), 1)
+    let probe = chaos_receipt(&format!("sigterm-recovery-probe-{round}"), 1, signer)
         .test_expect("build recovery probe receipt");
     store
         .append_chio_receipt_returning_seq(&probe)
@@ -250,4 +271,12 @@ fn assert_round_invariants(db_path: &Path, ack_path: &Path, round: u64) -> usize
         .test_expect("flush recovery probe receipt");
 
     verified
+}
+
+/// Write the run's benchmark Receipt seed to the victim's stdin and close it.
+fn hand_seed_to_victim(child: &mut std::process::Child, seed_line: &str) {
+    let mut stdin = child.stdin.take().test_expect("victim stdin is piped");
+    stdin
+        .write_all(seed_line.as_bytes())
+        .test_expect("hand the run receipt seed to the victim");
 }

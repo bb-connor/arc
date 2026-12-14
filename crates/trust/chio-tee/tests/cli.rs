@@ -8,34 +8,109 @@ use chio_core::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleSigner};
 use chio_core::message::AgentMessage;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
 };
-use chio_tee::{validate_signed, Frame, Observation, Verdict};
+use chio_tee::{parse_frame, verify_tenant_sig, Observation, Verdict};
 
 /// Deterministic tenant seed so the test can re-derive the public key and
 /// verify the emitted `tenant_sig`.
-const TENANT_SEED_HEX: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const TENANT_SEED: [u8; 32] = [0x11; 32];
 
-fn tenant_keypair() -> Keypair {
-    Keypair::from_seed_hex(TENANT_SEED_HEX).expect("seed decodes")
+/// Deterministic key for the capability and receipt fixtures, distinct from
+/// the tenant's capture key.
+fn fixture_keypair() -> Keypair {
+    Keypair::from_seed(&[0x22; 32])
+}
+
+fn role_signer(kp: &Keypair, role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, std::sync::Arc::new(kp.clone()))
+}
+
+fn tenant_key_id() -> KeyId {
+    Keypair::from_seed(&TENANT_SEED).public_key().id()
+}
+
+/// Write the tenant's owner-only `chio-seed.v1 capture_frame` file.
+fn write_tenant_seed_file(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = dir.join("tenant-capture.seed");
+    let mut line = String::from("chio-seed.v1 capture_frame ");
+    for byte in TENANT_SEED {
+        line.push_str(&format!("{byte:02x}"));
+    }
+    line.push('\n');
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .expect("create tenant seed file");
+    file.write_all(line.as_bytes())
+        .expect("write tenant seed file");
+    path
+}
+
+/// Parse and verify every capture line under the independently pinned tenant.
+fn verified_frames(body: &str) -> Vec<chio_tee::VerifiedFrame> {
+    let pinned = Keypair::from_seed(&TENANT_SEED).public_key();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::CaptureFrame, pinned)])
+        .expect("pin tenant capture key");
+    body.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let frame = parse_frame(line.as_bytes()).expect("well-formed frame line");
+            verify_tenant_sig(frame, tenant_key_id(), &keys).expect("frame verifies")
+        })
+        .collect()
+}
+
+/// Run `chio-tee run` with a configured tenant and the given stdin.
+fn run_with_tenant(
+    runtime_dir: &std::path::Path,
+    seed_file: &std::path::Path,
+    key_id: &str,
+    envs: &[(&str, &str)],
+    stdin_body: &str,
+) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_chio-tee"));
+    command
+        .arg("run")
+        .env("CHIO_TEE_RUNTIME_DIR", runtime_dir)
+        .env("CHIO_TEE_TENANT_KEY_FILE", seed_file)
+        .env("CHIO_TEE_TENANT_KEY_ID", key_id)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let mut child = command.spawn().expect("spawn chio-tee run");
+    child
+        .stdin
+        .take()
+        .expect("stdin piped")
+        .write_all(stdin_body.as_bytes())
+        .expect("write observations");
+    child.wait_with_output().expect("wait for chio-tee run")
 }
 
 fn capability(kp: &Keypair, id: &str) -> CapabilityToken {
     let body = CapabilityTokenBody {
         id: format!("cap-{id}"),
-        issuer: kp.public_key(),
-        subject: kp.public_key(),
+        issuer: kp.public_key().id(),
+        subject: kp.public_key().id(),
         scope: ChioScope::default(),
         issued_at: 0,
         expires_at: u64::MAX,
         delegation_chain: Vec::new(),
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, kp).expect("sign capability")
+    CapabilityToken::sign(body, &role_signer(kp, AuthorityRole::Capability))
+        .expect("sign capability")
 }
 
 fn observation(
@@ -84,10 +159,11 @@ fn observation(
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: kp.public_key(),
-        bbs_projection_version: None,
+        signer: kp.public_key().id(),
+        subject: Some(kp.public_key().id()),
     };
-    let receipt = ChioReceipt::sign(body, kp).expect("sign receipt");
+    let receipt =
+        ChioReceipt::sign(body, &role_signer(kp, AuthorityRole::Receipt)).expect("sign receipt");
     Observation { request, receipt }
 }
 
@@ -127,7 +203,6 @@ fn run_without_runtime_dir_fails_closed() {
     let output = Command::new(binary)
         .arg("run")
         .env_remove("CHIO_TEE_RUNTIME_DIR")
-        .env("CHIO_TEE_TENANT_KEY", "generate")
         .stdin(Stdio::null())
         .output()
         .expect("run chio-tee binary");
@@ -144,9 +219,9 @@ fn run_without_runtime_dir_fails_closed() {
 
 #[test]
 fn run_captures_signed_redacted_frames_end_to_end() {
-    let binary = env!("CARGO_BIN_EXE_chio-tee");
-    let dir = tempfile::tempdir().expect("tempdir");
-    let kp = tenant_keypair();
+    let dir = chio_test_support::private_tempdir().expect("tempdir");
+    let seed_file = write_tenant_seed_file(dir.path());
+    let kp = fixture_keypair();
 
     // Two observations: one allow carrying an email (must be redacted), one
     // deny carrying a secret-shaped token. Shadow mode records divergence
@@ -173,28 +248,18 @@ fn run_captures_signed_redacted_frames_end_to_end() {
     stdin_body.push_str(&serde_json::to_string(&deny).unwrap());
     stdin_body.push('\n');
 
-    let mut child = Command::new(binary)
-        .arg("run")
-        .env("CHIO_TEE_RUNTIME_DIR", dir.path())
-        .env("CHIO_TEE_MODE", "shadow")
-        .env("CHIO_TEE_TENANT_KEY", TENANT_SEED_HEX)
-        .env("CHIO_TEE_TENANT_ID", "tenant-cli-test")
-        .env("CHIO_TEE_ID", "tee-cli-test")
-        .env("CHIO_TEE_RUN_ID", "run-cli")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn chio-tee run");
-
-    child
-        .stdin
-        .take()
-        .expect("stdin piped")
-        .write_all(stdin_body.as_bytes())
-        .expect("write observations");
-
-    let output = child.wait_with_output().expect("wait for chio-tee run");
+    let output = run_with_tenant(
+        dir.path(),
+        &seed_file,
+        &tenant_key_id().to_hex(),
+        &[
+            ("CHIO_TEE_MODE", "shadow"),
+            ("CHIO_TEE_TENANT_ID", "tenant-cli-test"),
+            ("CHIO_TEE_ID", "tee-cli-test"),
+            ("CHIO_TEE_RUN_ID", "run-cli"),
+        ],
+        &stdin_body,
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
@@ -221,12 +286,10 @@ fn run_captures_signed_redacted_frames_end_to_end() {
         "secret token must be redacted out of the capture stream"
     );
 
-    let pubkey = kp.public_key_bytes();
     let mut verdicts = Vec::new();
-    for line in &lines {
-        let frame: Frame = serde_json::from_str(line).expect("well-formed frame line");
+    for verified in verified_frames(&body) {
         // Each frame is structurally valid and verifies under the tenant key.
-        validate_signed(&frame, &pubkey).expect("frame verifies under tenant pubkey");
+        let frame = verified.frame();
         assert_eq!(frame.tee_id, "tee-cli-test");
         assert_eq!(frame.redaction_pass_id, chio_tee::DEFAULT_REDACTION_PASS_ID);
         verdicts.push((frame.verdict, frame.would_have_blocked));
@@ -243,9 +306,9 @@ fn run_capture_feeds_the_replay_bless_consumer_shape() {
     // NDJSON frame iterator `chio replay --bless` uses: one serde-decodable
     // Frame per non-blank line, validating + verifying under the tenant key.
     // We assert that contract here without depending on the CLI crate.
-    let binary = env!("CARGO_BIN_EXE_chio-tee");
-    let dir = tempfile::tempdir().expect("tempdir");
-    let kp = tenant_keypair();
+    let dir = chio_test_support::private_tempdir().expect("tempdir");
+    let seed_file = write_tenant_seed_file(dir.path());
+    let kp = fixture_keypair();
     let obs = observation(
         &kp,
         "evt-bless",
@@ -253,39 +316,88 @@ fn run_capture_feeds_the_replay_bless_consumer_shape() {
         Decision::Allow,
     );
 
-    let mut child = Command::new(binary)
-        .arg("run")
-        .env("CHIO_TEE_RUNTIME_DIR", dir.path())
-        .env("CHIO_TEE_MODE", "verdict-only")
-        .env("CHIO_TEE_TENANT_KEY", TENANT_SEED_HEX)
-        .env("CHIO_TEE_RUN_ID", "run-bless")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn run");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(format!("{}\n", serde_json::to_string(&obs).unwrap()).as_bytes())
-        .expect("write");
-    let output = child.wait_with_output().expect("wait");
+    let output = run_with_tenant(
+        dir.path(),
+        &seed_file,
+        &tenant_key_id().to_hex(),
+        &[
+            ("CHIO_TEE_MODE", "verdict-only"),
+            ("CHIO_TEE_RUN_ID", "run-bless"),
+        ],
+        &format!("{}\n", serde_json::to_string(&obs).unwrap()),
+    );
     assert!(output.status.success());
 
     let capture = dir.path().join("captures").join("run-bless.ndjson");
     let body = std::fs::read_to_string(&capture).expect("capture exists");
-    let pubkey = kp.public_key_bytes();
     let mut count = 0u32;
-    for line in body.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let frame: Frame = serde_json::from_str(line).expect("frame decodes");
-        validate_signed(&frame, &pubkey).expect("frame validates + verifies");
+    for verified in verified_frames(&body) {
         // verdict-only never sets would_have_blocked.
-        assert!(!frame.would_have_blocked);
+        assert!(!verified.frame().would_have_blocked);
         count += 1;
     }
     assert_eq!(count, 1);
+}
+
+#[test]
+fn tenant_generate_and_inline_seed_are_refused() {
+    let dir = chio_test_support::private_tempdir().expect("tempdir");
+    let key_id = tenant_key_id().to_hex();
+    for value in [
+        "generate",
+        "1111111111111111111111111111111111111111111111111111111111111111",
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_chio-tee"))
+            .arg("run")
+            .env("CHIO_TEE_RUNTIME_DIR", dir.path())
+            .env("CHIO_TEE_TENANT_KEY", value)
+            .env("CHIO_TEE_TENANT_KEY_ID", &key_id)
+            .env_remove("CHIO_TEE_TENANT_KEY_FILE")
+            .stdin(Stdio::null())
+            .output()
+            .expect("run chio-tee binary");
+        assert!(
+            !output.status.success(),
+            "{value:?} must not configure a tenant"
+        );
+        assert!(!dir.path().join("captures").exists());
+    }
+}
+
+#[test]
+fn wrong_tenant_capture_frame_is_refused() {
+    let dir = chio_test_support::private_tempdir().expect("tempdir");
+    let seed_file = write_tenant_seed_file(dir.path());
+    let other = Keypair::from_seed(&[0x33; 32]).public_key().id().to_hex();
+    let output = run_with_tenant(dir.path(), &seed_file, &other, &[], "");
+    assert!(
+        !output.status.success(),
+        "a mismatched tenant key id must fail closed"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("CHIO_TEE_TENANT_KEY_ID"), "{stderr}");
+}
+
+#[test]
+fn seed_file_bound_to_another_role_is_refused() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = chio_test_support::private_tempdir().expect("tempdir");
+    let path = dir.path().join("receipt.seed");
+    let mut line = String::from("chio-seed.v1 receipt ");
+    for byte in TENANT_SEED {
+        line.push_str(&format!("{byte:02x}"));
+    }
+    line.push('\n');
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| file.write_all(line.as_bytes()))
+        .expect("write receipt seed file");
+    let output = run_with_tenant(dir.path(), &path, &tenant_key_id().to_hex(), &[], "");
+    assert!(
+        !output.status.success(),
+        "a non-capture seed must fail closed"
+    );
 }

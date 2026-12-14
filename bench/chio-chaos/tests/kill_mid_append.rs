@@ -11,15 +11,17 @@
 
 #![cfg(all(unix, feature = "chaos-victim"))]
 
+use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use chio_chaos::{
-    ack_line, chaos_iterations, chaos_receipt, chaos_seed, check_durable_acks,
-    require_verified_acks, wait_until_healthy, ChaosError, ChaosRng,
+    ack_line, chaos_iterations, chaos_receipt, chaos_receipt_trust, chaos_seed, chaos_signer,
+    check_durable_acks, require_verified_acks, wait_until_healthy, ChaosError, ChaosRng,
 };
+use chio_core_types::crypto::{Keypair, PublicKey, RoleSigner};
 use chio_store_sqlite::SqliteReceiptStore;
 use chio_test_support::prelude::*;
 
@@ -61,6 +63,12 @@ fn chaos_kill_mid_append_preserves_durable_acks() {
     let ack_path = dir.path().join("acks.log");
 
     let victim_bin = env!("CARGO_BIN_EXE_chaos_victim");
+    // One dedicated benchmark Receipt identity for this run. The victim gets
+    // the seed over stdin; the checker trusts only this independent pin.
+    let run_key = Keypair::generate();
+    let run_seed_line = format!("{}\n", run_key.seed_hex());
+    let pinned = run_key.public_key();
+    let signer = chaos_signer(run_key);
 
     let mut kills_while_alive: u64 = 0;
     let mut verified_acks_total: usize = 0;
@@ -82,10 +90,12 @@ fn chaos_kill_mid_append_preserves_durable_acks() {
             .env("CHIO_CHAOS_APPEND_READY_PATH", &ready_path)
             .env("CHIO_CHAOS_APPEND_RELEASE_PATH", &release_path)
             .env("CHIO_CHAOS_APPEND_PAUSE_BATCH", pause_batch.to_string())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
             .test_expect("spawn chaos victim");
+        hand_seed_to_victim(&mut child, &run_seed_line);
 
         wait_for_inflight_append(&mut child, &ready_path, round)
             .unwrap_or_else(|error| panic!("{error}"));
@@ -112,7 +122,8 @@ fn chaos_kill_mid_append_preserves_durable_acks() {
         }
         kills_while_alive += 1;
 
-        verified_acks_total += assert_round_invariants(&db_path, &ack_path, round);
+        verified_acks_total +=
+            assert_round_invariants(&db_path, &ack_path, round, &signer, &pinned);
     }
 
     // If the fault never took effect in any round, the green result would be a
@@ -182,9 +193,18 @@ fn wait_for_inflight_append(
 /// is legal for a single round that killed the victim before any ack). Each
 /// failure is a typed [`ChaosError::InvariantViolated`] carrying the round and
 /// the observed state.
-fn assert_round_invariants(db_path: &Path, ack_path: &Path, round: u64) -> usize {
+fn assert_round_invariants(
+    db_path: &Path,
+    ack_path: &Path,
+    round: u64,
+    signer: &RoleSigner,
+    pinned: &PublicKey,
+) -> usize {
     // 1. Recovery never bricks the store.
-    let store = match SqliteReceiptStore::open(db_path) {
+    let store = match SqliteReceiptStore::open(
+        db_path,
+        chaos_receipt_trust(pinned).test_expect("pin the run receipt key"),
+    ) {
         Ok(store) => store,
         Err(error) => panic!(
             "{}",
@@ -208,7 +228,7 @@ fn assert_round_invariants(db_path: &Path, ack_path: &Path, round: u64) -> usize
     };
 
     // 4. The recovered store still serves writes.
-    let probe = chaos_receipt(&format!("recovery-probe-{round}"), 1)
+    let probe = chaos_receipt(&format!("recovery-probe-{round}"), 1, signer)
         .test_expect("build recovery probe receipt");
     store
         .append_chio_receipt_returning_seq(&probe)
@@ -229,12 +249,16 @@ fn ack_checker_detects_fabricated_loss() {
     let db_path = dir.path().join("receipts.sqlite");
     let ack_path = dir.path().join("acks.log");
 
-    let store = SqliteReceiptStore::open(&db_path).test_unwrap();
+    let run_key = Keypair::generate();
+    let pinned = run_key.public_key();
+    let signer = chaos_signer(run_key);
+    let store = SqliteReceiptStore::open(&db_path, chaos_receipt_trust(&pinned).test_unwrap())
+        .test_unwrap();
 
     // Commit a few real receipts and record honest acks for them.
     let mut honest = String::new();
     for i in 0..3u64 {
-        let receipt = chaos_receipt(&format!("checker-{i}"), i + 1).test_unwrap();
+        let receipt = chaos_receipt(&format!("checker-{i}"), i + 1, &signer).test_unwrap();
         let seq = store
             .append_chio_receipt_returning_seq(&receipt)
             .test_unwrap();
@@ -292,5 +316,56 @@ fn ack_checker_detects_fabricated_loss() {
             "the violation must name the sabotaged entry_seq {sabotage_seq}, got: {message}"
         ),
         other => panic!("a committed-but-lost ack must be InvariantViolated, got {other:?}"),
+    }
+}
+
+/// Write the run's benchmark Receipt seed to the victim's stdin and close it.
+fn hand_seed_to_victim(child: &mut std::process::Child, seed_line: &str) {
+    let mut stdin = child.stdin.take().test_expect("victim stdin is piped");
+    stdin
+        .write_all(seed_line.as_bytes())
+        .test_expect("hand the run receipt seed to the victim");
+}
+
+/// A receipt from a key other than the run's pinned benchmark identity never
+/// counts: the store refuses to append it, and after a restart under a foreign
+/// pin the honest acks no longer read back as verified receipts.
+#[test]
+fn foreign_receipt_after_restart_is_refused() {
+    let dir = tempfile::tempdir().test_unwrap();
+    let db_path = dir.path().join("receipts.sqlite");
+    let ack_path = dir.path().join("acks.log");
+
+    let run_key = Keypair::generate();
+    let pinned = run_key.public_key();
+    let signer = chaos_signer(run_key);
+    let foreign_key = Keypair::generate();
+    let foreign_pin = foreign_key.public_key();
+    let foreign = chaos_signer(foreign_key);
+
+    {
+        let store = SqliteReceiptStore::open(&db_path, chaos_receipt_trust(&pinned).test_unwrap())
+            .test_unwrap();
+        let receipt = chaos_receipt("honest", 1, &signer).test_unwrap();
+        let seq = store
+            .append_chio_receipt_returning_seq(&receipt)
+            .test_unwrap();
+        store.flush_receipt_writes().test_unwrap();
+        std::fs::write(&ack_path, ack_line(seq)).test_unwrap();
+
+        let stranger = chaos_receipt("foreign", 2, &foreign).test_unwrap();
+        assert!(
+            store.append_chio_receipt_returning_seq(&stranger).is_err(),
+            "a receipt from an unpinned key must not be appended"
+        );
+    }
+
+    let reopened =
+        SqliteReceiptStore::open(&db_path, chaos_receipt_trust(&foreign_pin).test_unwrap());
+    if let Ok(store) = reopened {
+        assert!(
+            check_durable_acks(&store, &ack_path).is_err(),
+            "acks must not verify under a foreign receipt pin after restart"
+        );
     }
 }
