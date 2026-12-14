@@ -32,7 +32,7 @@ fn revalidate(
 fn qualified_kernel_receipt_binds_admission_and_revalidates_original_trust() -> TestResult {
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new(true)?;
-    let inputs = signed_policy_inputs(0.1)?;
+    let inputs = signed_trust_inputs()?;
     let hook = fixture.hook_with_inputs(inputs.clone())?;
     let kernel = fixture.kernel(fixture.hook_with_inputs(inputs)?, true, false)?;
     let response = kernel.evaluate_tool_call_blocking(&fixture.request)?;
@@ -50,7 +50,7 @@ fn qualified_kernel_receipt_binds_admission_and_revalidates_original_trust() -> 
 fn qualified_dispatch_revalidation_refuses_advanced_trust_floor() -> TestResult {
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new(true)?;
-    let inputs = signed_policy_inputs(0.1)?;
+    let inputs = signed_trust_inputs()?;
     let hook = fixture.hook_with_inputs(inputs.clone())?;
     let kernel = fixture.kernel(fixture.hook_with_inputs(inputs)?, true, false)?;
     let response = kernel.evaluate_tool_call_blocking(&fixture.request)?;

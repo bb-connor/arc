@@ -39,9 +39,6 @@ pub use chio_runtime_core::CHIO_RUNTIME_ORCHESTRATION_PROFILE_SCHEMA;
 pub use chio_runtime_core::CHIO_RUNTIME_ORCHESTRATION_RESUME_PLAN_SCHEMA;
 pub use chio_runtime_core::CHIO_RUNTIME_ORCHESTRATION_RUN_REPORT_SCHEMA;
 pub use chio_runtime_core::CHIO_RUNTIME_ORCHESTRATION_STATUS_REPORT_SCHEMA;
-pub use chio_runtime_core::CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA;
-pub use chio_runtime_core::CHIO_RUNTIME_PHEROMONE_POLICY_DECISION_SCHEMA;
-pub use chio_runtime_core::CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA;
 pub use chio_runtime_core::CHIO_RUNTIME_PROOF_DRIFT_REPORT_SCHEMA;
 pub use chio_runtime_core::CHIO_RUNTIME_PROVIDER_BINDINGS_SCHEMA;
 pub use chio_runtime_core::CHIO_RUNTIME_PROVIDER_HEALTH_REPORT_SCHEMA;
@@ -85,12 +82,6 @@ pub type RuntimeOrchestrationResumePlan = chio_runtime_core::RuntimeOrchestratio
 pub type RuntimeOrchestrationRunReport = chio_runtime_core::RuntimeOrchestrationRunReport;
 pub type RuntimeOrchestrationStatusReport = chio_runtime_core::RuntimeOrchestrationStatusReport;
 pub type RuntimeOrchestrationStepState = chio_runtime_core::RuntimeOrchestrationStepState;
-pub type RuntimePeerWeight = chio_runtime_core::RuntimePeerWeight;
-pub type RuntimePeerWeights = chio_runtime_core::RuntimePeerWeights;
-pub type RuntimePheromoneAdvisory = chio_runtime_core::RuntimePheromoneAdvisory;
-pub type RuntimePheromonePolicy = chio_runtime_core::RuntimePheromonePolicy;
-pub type RuntimePheromonePolicyDecision = chio_runtime_core::RuntimePheromonePolicyDecision;
-pub type RuntimePheromonePolicyRule = chio_runtime_core::RuntimePheromonePolicyRule;
 pub type RuntimeProofArtifactDrift = chio_runtime_core::RuntimeProofArtifactDrift;
 pub type RuntimeProofDrift = chio_runtime_core::RuntimeProofDrift;
 pub type RuntimeProofDriftReport = chio_runtime_core::RuntimeProofDriftReport;
@@ -118,11 +109,6 @@ pub type RuntimeTrustedVerifierKey = chio_runtime_core::RuntimeTrustedVerifierKe
 pub type RuntimeTrustedVerifierKeysDocument = chio_runtime_core::RuntimeTrustedVerifierKeysDocument;
 pub type RuntimeVerifierTrustBundle = chio_runtime_core::RuntimeVerifierTrustBundle;
 pub type RuntimeWorkflowRunReport = chio_runtime_core::RuntimeWorkflowRunReport;
-pub type SignedRuntimeAdmissionReport = chio_runtime_core::SignedRuntimeAdmissionReport;
-pub type SignedRuntimePeerWeights = chio_runtime_core::SignedRuntimePeerWeights;
-pub type SignedRuntimePheromonePolicy = chio_runtime_core::SignedRuntimePheromonePolicy;
-pub use chio_runtime_core::RuntimePheromoneQueryReport;
-pub type SignedRuntimePheromoneQueryReport = chio_runtime_core::SignedRuntimePheromoneQueryReport;
 pub type SignedRuntimeVerifierTrustBundle = chio_runtime_core::SignedRuntimeVerifierTrustBundle;
 pub type SwarmAuthorityBundle = chio_swarm_authority::SwarmAuthorityBundle;
 pub type TreatyRuntimeArtifactRecord = chio_runtime_core::TreatyRuntimeArtifactRecord;
@@ -214,75 +200,10 @@ pub fn runtime_trusted_verifier_keys_from_json(
     ))
 }
 
-pub fn signed_runtime_pheromone_policy_from_json(
-    json: &str,
-) -> Result<SignedRuntimePheromonePolicy, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::signed_runtime_pheromone_policy_from_json(json))
-}
-
-pub fn signed_runtime_peer_weights_from_json(
-    json: &str,
-) -> Result<SignedRuntimePeerWeights, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::signed_runtime_peer_weights_from_json(
-        json,
-    ))
-}
-
 pub fn runtime_admission_report_json(
     report: &RuntimeAdmissionReport,
 ) -> Result<String, ChioRuntimeError> {
     wrap_runtime(chio_runtime_core::runtime_admission_report_json(report))
-}
-
-pub fn sign_runtime_admission_report(
-    report: RuntimeAdmissionReport,
-    keypair: &chio_core_types::crypto::Keypair,
-) -> Result<SignedRuntimeAdmissionReport, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::sign_runtime_admission_report(
-        report, keypair,
-    ))
-}
-
-pub fn signed_runtime_admission_report_from_json(
-    json: &str,
-) -> Result<SignedRuntimeAdmissionReport, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::signed_runtime_admission_report_from_json(json))
-}
-
-pub fn signed_runtime_admission_report_json(
-    report: &SignedRuntimeAdmissionReport,
-) -> Result<String, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::signed_runtime_admission_report_json(
-        report,
-    ))
-}
-
-pub fn verify_signed_runtime_admission_report(
-    report: &SignedRuntimeAdmissionReport,
-    expected_signer: &chio_core_types::crypto::PublicKey,
-) -> Result<bool, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::verify_signed_runtime_admission_report(
-        report,
-        expected_signer,
-    ))
-}
-
-pub fn runtime_pheromone_advisory_from_query_report_json(
-    json: &str,
-) -> Result<RuntimePheromoneAdvisory, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::runtime_pheromone_advisory_from_query_report_json(json))
-}
-
-pub fn signed_runtime_pheromone_query_report_from_json(
-    json: &str,
-) -> Result<SignedRuntimePheromoneQueryReport, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::signed_runtime_pheromone_query_report_from_json(json))
-}
-
-pub fn signed_runtime_pheromone_query_report_json(
-    report: &SignedRuntimePheromoneQueryReport,
-) -> Result<String, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::signed_runtime_pheromone_query_report_json(report))
 }
 
 pub fn runtime_workflow_run_report_json(
@@ -455,12 +376,6 @@ pub fn runtime_supervisor_profile_sha256(
     wrap_runtime(chio_runtime_core::runtime_supervisor_profile_sha256(
         profile,
     ))
-}
-
-pub fn runtime_peer_weights_sha256(
-    weights: &RuntimePeerWeights,
-) -> Result<String, ChioRuntimeError> {
-    wrap_runtime(chio_runtime_core::runtime_peer_weights_sha256(weights))
 }
 
 pub fn build_runtime_orchestration_plan(

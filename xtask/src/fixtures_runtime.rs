@@ -4,9 +4,8 @@
 // run_cargo_test, validate_document, the JSON mutators, canonical_sha256) while
 // keeping runtime handlers focused.
 //
-// The runtime scripts are far more imperative than the pheromone gates: each
-// drives a multi-step `chio runtime ...` CLI pipeline, materializes derived
-// fixtures, and asserts on report contents. Those steps live here as typed
+// Each runtime script drives a multi-step `chio runtime ...` CLI pipeline,
+// materializes derived fixtures, and asserts on report contents. Those steps live here as typed
 // Rust; the manifest carries only the static validate pairs and cargo-test
 // tails.
 
@@ -145,8 +144,8 @@ fn handle_spine_fixtures(
 ) -> Result<(), XtaskError> {
     let fixture_dir = root.join(&facet.fixture_dir);
 
-    // Build and validate the three signed bodies (trust / peer-weights / policy)
-    // the script derives from their unsigned fixtures, and assert the scenario
+    // Build and validate the signed trust body the script derives from its
+    // unsigned fixture, and assert the scenario
     // steps carry Chio-native admission profiles and bundles.
     let scratch = ScratchDir::new("spine-fixtures")?;
     spine_build_and_validate_signed_bodies(root, &fixture_dir, &scratch)?;
@@ -158,23 +157,18 @@ fn handle_spine_fixtures(
 
 /// Wrap an unsigned body in a signed envelope with filler signer/signature
 /// bytes (matching the script's `signed_body` python) and validate it against
-/// the named schema. The peer-weights body's `PEER_WEIGHTS_SHA256` token is
-/// substituted with a 64-char filler, exactly as the script does.
+/// the named schema.
 fn spine_build_and_validate_signed_bodies(
     root: &Path,
     fixture_dir: &Path,
     scratch: &ScratchDir,
 ) -> Result<(), XtaskError> {
-    let cases = [
-        ("runtime-trust-body.json", "verifier-trust-bundle.schema.json"),
-        ("runtime-peer-weights-body.json", "peer-weights.schema.json"),
-        ("runtime-policy-body.json", "pheromone-policy.schema.json"),
-    ];
+    let cases = [(
+        "runtime-trust-body.json",
+        "verifier-trust-bundle.schema.json",
+    )];
     for (source, schema) in cases {
-        let mut body = load_json(&fixture_dir.join(source))?;
-        if str_field(&body, "peerWeightsSha256") == Some("PEER_WEIGHTS_SHA256") {
-            set_str(&mut body, "peerWeightsSha256", &"e".repeat(64));
-        }
+        let body = load_json(&fixture_dir.join(source))?;
         let envelope = serde_json::json!({
             "body": body,
             "signerKey": "a".repeat(64),
@@ -215,9 +209,10 @@ fn spine_assert_scenario_native(fixture_dir: &Path) -> Result<(), XtaskError> {
 
 /// `check-chio-runtime-spine.sh`. Schema-only runs the spine-fixtures facet plus
 /// the two attest validations (manifest). `all` adds the runtime-core test
-/// suite, the chio-kernel runtime filter, the positive admission pipeline, and
-/// the negative replay/mismatch assertions. `negative-only` runs the positive
-/// pipeline (its prerequisite) then the negatives.
+/// suite, the chio-kernel runtime filter, the admission pipeline (which must
+/// refuse the destructive step), and the request-binding-mismatch negative.
+/// `negative-only` runs the admission pipeline (its prerequisite) then the
+/// negative.
 fn handle_spine(
     root: &Path,
     manifest: &RuntimeManifest,
@@ -243,33 +238,29 @@ fn handle_spine(
         )?;
     }
 
-    // Both `all` and `negative-only` run the positive pipeline (the negatives
-    // depend on the store/inputs it leaves behind) then the negatives.
+    // Both `all` and `negative-only` run the admission pipeline (the negative
+    // reuses the signed inputs it builds) then the negative.
     let scratch = ScratchDir::new("runtime-spine")?;
-    let inputs = spine_run_positive(root, facet, &scratch)?;
+    let inputs = spine_run_admission(root, facet, &scratch)?;
     spine_run_negative(root, &scratch, &inputs)
 }
 
-/// The signed inputs the spine positive pipeline produces and the negative
-/// pipeline reuses.
+/// The signed inputs the spine admission pipeline produces and the negative
+/// reuses.
 struct SpineInputs {
     request: PathBuf,
     profile: PathBuf,
     bundle: PathBuf,
     trust_input: PathBuf,
     trusted_verifiers: PathBuf,
-    query_report_signed: PathBuf,
-    policy: PathBuf,
-    peer_weights: PathBuf,
     store: PathBuf,
     trust_floor: PathBuf,
 }
 
-/// The positive admission pipeline: sign the trust input, build trusted
-/// verifiers, hash and sign peer weights, sign policy and query report, then run
-/// `runtime admit` and assert the report/store/trust-floor contents, finishing
+/// The admission pipeline: sign the trust input, build trusted verifiers, then
+/// run `runtime admit` and assert the destructive step is refused, finishing
 /// with the treaty buyer hero-loop packet check.
-fn spine_run_positive(
+fn spine_run_admission(
     root: &Path,
     facet: &RuntimeFacet,
     scratch: &ScratchDir,
@@ -287,9 +278,6 @@ fn spine_run_positive(
     let seed = scratch.join("verifier.seed");
     stage_signing_fixture(&fixture_dir.join("verifier.seed"), &seed)?;
     let trust_body = copy("runtime-trust-body.json")?;
-    let query_report = copy("pheromone-query-report.json")?;
-    let peer_weights_body = copy("runtime-peer-weights-body.json")?;
-    let policy_body = copy("runtime-policy-body.json")?;
 
     let trust_input = scratch.join("runtime-trust-input.json");
     require_chio(
@@ -311,69 +299,6 @@ fn spine_run_positive(
     spine_build_trusted_verifiers(&trust_input, &trusted_verifiers)?;
     validate_runtime(root, "trusted-verifiers.schema.json", &trusted_verifiers)?;
 
-    let peer_weights_hash = scratch.join("runtime-peer-weights.sha256");
-    require_chio(
-        root,
-        &[
-            "runtime",
-            "peer-weights",
-            "hash",
-            "--body",
-            &display(&peer_weights_body),
-            "--out",
-            &display(&peer_weights_hash),
-        ],
-    )?;
-    spine_patch_policy_peer_weights(&policy_body, &peer_weights_hash)?;
-
-    let peer_weights = scratch.join("runtime-peer-weights.json");
-    require_chio(
-        root,
-        &[
-            "runtime",
-            "peer-weights",
-            "sign",
-            "--body",
-            &display(&peer_weights_body),
-            "--signing-seed-file",
-            &display(&seed),
-            "--out",
-            &display(&peer_weights),
-        ],
-    )?;
-    let policy = scratch.join("runtime-policy.json");
-    require_chio(
-        root,
-        &[
-            "runtime",
-            "policy",
-            "sign",
-            "--body",
-            &display(&policy_body),
-            "--signing-seed-file",
-            &display(&seed),
-            "--out",
-            &display(&policy),
-        ],
-    )?;
-    let query_report_signed = scratch.join("pheromone-query-report.signed.json");
-    require_chio(
-        root,
-        &[
-            "runtime",
-            "pheromone",
-            "sign-query-report",
-            "--body",
-            &display(&query_report),
-            "--signing-seed-file",
-            &display(&seed),
-            "--out",
-            &display(&query_report_signed),
-        ],
-    )?;
-    validate_runtime(root, "peer-weights.schema.json", &peer_weights)?;
-    validate_runtime(root, "pheromone-policy.schema.json", &policy)?;
-
     let store = scratch.join("admission-store.json");
     let trust_floor = scratch.join("runtime-trust-floor-live.json");
     let report = scratch.join("admission-report.json");
@@ -383,24 +308,30 @@ fn spine_run_positive(
         bundle,
         trust_input,
         trusted_verifiers,
-        query_report_signed,
-        policy,
-        peer_weights,
         store,
         trust_floor,
     };
+    // No destructive-admission gate exists until its replacement lands, so the
+    // destructive spine step must be refused, never admitted.
     let admit_args = spine_admit_args(&inputs, "1800000001000", &report);
-    require_chio(root, &borrow(&admit_args))?;
+    reject_chio(
+        root,
+        &borrow(&admit_args),
+        "expected destructive admission without a gate to be refused",
+    )?;
     validate_runtime(root, "admission-report.schema.json", &report)?;
-    validate_runtime(root, "admission-store.schema.json", &inputs.store)?;
-    validate_runtime(root, "trust-floor-state.schema.json", &inputs.trust_floor)?;
-    spine_assert_admission(&report, &inputs.store, &inputs.trust_floor)?;
+    assert_report_bool(&report, "accepted", false)?;
+    assert_report_str(
+        &report,
+        "failureCode",
+        "destructive_admission_gate_unavailable",
+    )?;
 
     run_bash_with_arg(root, "scripts/check-chio-treaty-buyer-hero-loop.sh", "--packet-only")?;
     Ok(inputs)
 }
 
-/// Build the `runtime admit` argv shared by the positive run and the negatives.
+/// Build the `runtime admit` argv shared by the admission run and the negative.
 fn spine_admit_args<'a>(
     inputs: &'a SpineInputs,
     now_unix_ms: &'a str,
@@ -419,12 +350,6 @@ fn spine_admit_args<'a>(
         display(&inputs.trust_input),
         "--trusted-verifiers".into(),
         display(&inputs.trusted_verifiers),
-        "--pheromone-query-report".into(),
-        display(&inputs.query_report_signed),
-        "--runtime-pheromone-policy".into(),
-        display(&inputs.policy),
-        "--runtime-peer-weights".into(),
-        display(&inputs.peer_weights),
         "--store".into(),
         display(&inputs.store),
         "--trust-floor-state".into(),
@@ -436,24 +361,12 @@ fn spine_admit_args<'a>(
     ]
 }
 
-/// The replay (destructive lease) and request-binding-mismatch negatives.
+/// The request-binding-mismatch negative.
 fn spine_run_negative(
     root: &Path,
     scratch: &ScratchDir,
     inputs: &SpineInputs,
 ) -> Result<(), XtaskError> {
-    // Destructive lease replay: re-admit the same request must fail.
-    let replay_report = scratch.join("replay-report.json");
-    let replay_args = spine_admit_args(inputs, "1800000002000", &replay_report);
-    reject_chio(
-        root,
-        &borrow(&replay_args),
-        "expected destructive lease replay to fail",
-    )?;
-    validate_runtime(root, "admission-report.schema.json", &replay_report)?;
-    assert_report_bool(&replay_report, "accepted", false)?;
-    assert_report_str(&replay_report, "failureCode", "destructive_lease_replay")?;
-
     // Request binding mismatch: a request with a different toolArgsSha256 must
     // fail with request_binding_mismatch.
     let mismatch_request = scratch.join("request-mismatch.json");
@@ -471,9 +384,6 @@ fn spine_run_negative(
         bundle: inputs.bundle.clone(),
         trust_input: inputs.trust_input.clone(),
         trusted_verifiers: inputs.trusted_verifiers.clone(),
-        query_report_signed: inputs.query_report_signed.clone(),
-        policy: inputs.policy.clone(),
-        peer_weights: inputs.peer_weights.clone(),
     };
     let mismatch_args = spine_admit_args(&mismatch_inputs, "1800000001000", &mismatch_report);
     reject_chio(
@@ -512,88 +422,6 @@ fn spine_build_trusted_verifiers(signed: &Path, out: &Path) -> Result<(), XtaskE
         ],
     });
     write_json(out, &trusted)
-}
-
-/// Substitute the `PEER_WEIGHTS_SHA256` token in the policy body with the hash
-/// the CLI emitted.
-fn spine_patch_policy_peer_weights(policy_body: &Path, hash_file: &Path) -> Result<(), XtaskError> {
-    let hash = fs::read_to_string(hash_file)
-        .map_err(|err| XtaskError::Io(display(hash_file), err))?
-        .trim()
-        .to_string();
-    let body = fs::read_to_string(policy_body)
-        .map_err(|err| XtaskError::Io(display(policy_body), err))?
-        .replace("PEER_WEIGHTS_SHA256", &hash);
-    fs::write(policy_body, body).map_err(|err| XtaskError::Io(display(policy_body), err))
-}
-
-/// Assert the positive admission report, store, and trust-floor invariants.
-fn spine_assert_admission(
-    report: &Path,
-    store: &Path,
-    trust_floor: &Path,
-) -> Result<(), XtaskError> {
-    let report_value = load_json(report)?;
-    if str_field(&report_value, "schema") != Some("chio.runtime.admission-report.v1") {
-        return Err(invalid("runtime admission report schema mismatch"));
-    }
-    if report_value.get("accepted") != Some(&Value::Bool(true)) {
-        return Err(invalid("runtime admission report was not accepted"));
-    }
-    let store_value = load_json(store)?;
-    if str_field(&store_value, "schema") != Some("chio.runtime.admission-store.v1") {
-        return Err(invalid("runtime admission store schema mismatch"));
-    }
-    if array_len(&store_value, "bundles") != Some(1) {
-        return Err(invalid("runtime admission store did not retain admission bundle"));
-    }
-    if array_len(&store_value, "consumedLeaseIds") != Some(1) {
-        return Err(invalid("runtime admission store did not retain lease replay fence"));
-    }
-    if store_value
-        .get("trustFloors")
-        .map(|v| !v.is_null())
-        .unwrap_or(false)
-    {
-        return Err(invalid("runtime admission store leaked separate trust-floor state"));
-    }
-    let floor_value = load_json(trust_floor)?;
-    if str_field(&floor_value, "schema") != Some("chio.runtime.trust-floor-state.v1") {
-        return Err(invalid("runtime trust-floor state schema mismatch"));
-    }
-    if array_len(&floor_value, "entries") != Some(1) {
-        return Err(invalid("runtime trust-floor state did not persist verifier floor"));
-    }
-    let metadata = report_value
-        .get("receiptMetadata")
-        .and_then(|m| m.get("chio_runtime"))
-        .unwrap_or(&Value::Null);
-    if str_field(metadata, "admission_id") != Some("adm-live-1") {
-        return Err(invalid("runtime admission metadata did not bind admission id"));
-    }
-    if metadata.get("destructive") != Some(&Value::Bool(true)) {
-        return Err(invalid("runtime admission metadata did not record destructive step"));
-    }
-    let advisory = report_value.get("pheromoneAdvisory").unwrap_or(&Value::Null);
-    if advisory.get("observeOnly") != Some(&Value::Bool(true)) {
-        return Err(invalid(
-            "runtime admission report did not record observe-only pheromone advisory",
-        ));
-    }
-    if metadata
-        .get("pheromone_advisory")
-        .and_then(|a| a.get("observeOnly"))
-        != Some(&Value::Bool(true))
-    {
-        return Err(invalid(
-            "runtime admission metadata did not preserve observe-only pheromone advisory",
-        ));
-    }
-    Ok(())
-}
-
-fn array_len(value: &Value, key: &str) -> Option<usize> {
-    value.get(key).and_then(Value::as_array).map(|a| a.len())
 }
 
 fn borrow(args: &[String]) -> Vec<&str> {
@@ -702,8 +530,8 @@ fn proof_parity_fixture_tests(root: &Path) -> Result<(), XtaskError> {
 
 // -- runtime-policy --------------------------------------------------------
 
-/// `check-chio-runtime-policy.sh`. `schema-only` validates the four inline
-/// policy fixtures; `negative-only` runs the runtime-core/CLI policy tests;
+/// `check-chio-runtime-policy.sh`. `schema-only` validates the inline
+/// trust-floor fixture; `negative-only` runs the runtime-core/CLI policy tests;
 /// `all` does both plus the full spine.
 fn handle_policy(
     root: &Path,
@@ -726,32 +554,14 @@ fn handle_policy(
     Ok(())
 }
 
-/// Materialize and validate the four inline policy fixtures the script wrote
-/// (peer-weights envelope, policy envelope, policy decision, trust-floor state).
+/// Materialize and validate the inline trust-floor state fixture.
 fn policy_schema_checks(root: &Path) -> Result<(), XtaskError> {
     let scratch = ScratchDir::new("runtime-policy")?;
-    let cases: [(&str, &str, Value); 4] = [
-        (
-            "runtime-peer-weights.json",
-            "peer-weights.schema.json",
-            policy_peer_weights_fixture(),
-        ),
-        (
-            "runtime-policy.json",
-            "pheromone-policy.schema.json",
-            policy_envelope_fixture(),
-        ),
-        (
-            "runtime-policy-decision.json",
-            "pheromone-policy-decision.schema.json",
-            policy_decision_fixture(),
-        ),
-        (
-            "runtime-trust-floor-state.json",
-            "trust-floor-state.schema.json",
-            policy_trust_floor_fixture(),
-        ),
-    ];
+    let cases: [(&str, &str, Value); 1] = [(
+        "runtime-trust-floor-state.json",
+        "trust-floor-state.schema.json",
+        policy_trust_floor_fixture(),
+    )];
     for (name, schema, value) in cases {
         let path = scratch.join(name);
         write_json(&path, &value)?;

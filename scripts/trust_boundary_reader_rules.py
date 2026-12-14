@@ -78,10 +78,6 @@ RULES = {
         r"\.take\(MAX_KEYRING_BYTES\s*\+\s*1\)",
         r"\.read_to_end\(&mut\s+encoded\)", r"encoded_len\s*>\s*MAX_KEYRING_BYTES",
     )),
-    ("crates/trust/chio-pheromone-runtime/src/lib.rs", "validate_json_schema"): ("jsonschema::options::build", (
-        r"let\s+schema\s*:\s*serde_json::Value\s*=\s*serde_json::from_str\(schema_json\)",
-        r"jsonschema::options\(\)\s*\.build\(&schema\)", r"\.iter_errors\(value\)",
-    )),
 }
 
 

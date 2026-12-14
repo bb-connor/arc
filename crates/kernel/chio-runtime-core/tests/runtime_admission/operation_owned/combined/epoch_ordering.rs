@@ -1,5 +1,4 @@
 use super::*;
-use chio_core_types::crypto::Ed25519Backend;
 use chio_runtime_core::treaty_epoch::{
     sign_treaty_epoch_record, TreatyEpochStatusV1, VerifiedTreatyEpochUpdate,
 };
@@ -97,7 +96,7 @@ fn prepared_treaty_admission_observes_epoch_commit_order_and_preserves_custody()
             body.status = TreatyEpochStatusV1::Revoked;
             epoch = Some(sign_treaty_epoch_record(
                 body,
-                &Ed25519Backend::new(treaty.epoch_key.clone()),
+                &operator_signer(&treaty.epoch_key),
                 &treaty.epoch_authority,
             )?);
             Ok(())
@@ -117,11 +116,9 @@ fn prepared_treaty_admission_observes_epoch_commit_order_and_preserves_custody()
             before_commit,
             changed: changed.clone(),
         };
-        let (trust, keys, report, policy, weights) = signed_policy_inputs(0.1)?;
+        let (trust, keys) = signed_trust_inputs()?;
         let hook = ChioRuntimeAdmissionHook::new(profile(), store, fixture.inner.binding.clone())
             .with_runtime_trust_input(trust, keys)
-            .with_pheromone_query_report(report)
-            .with_runtime_pheromone_policy(policy, weights)
             .with_swarm_graph_source(Arc::new(IssuedGraphs(
                 fixture.inner.authority.work_graph_store(),
             )))

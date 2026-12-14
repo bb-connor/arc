@@ -57,7 +57,7 @@ fn telemetry_helpers_map_receipts_and_certificates() {
         budget_compliant: true,
         guards_compliant: true,
         anomalies: Vec::new(),
-        kernel_key: signer.public_key(),
+        receipt_signer: signer.public_key().id(),
     };
     let cert_event = compliance_certificate_event(&cert_body);
     assert_eq!(cert_event.name, "chio.compliance.certificate");
