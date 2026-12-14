@@ -1,3 +1,5 @@
+mod support;
+
 use std::collections::BTreeSet;
 use std::fs;
 
@@ -5,7 +7,9 @@ use chio_replay_corpus::{
     validate_scenario_dir, write_fixture, CHECKPOINT_FILENAME, DEFAULT_REDACTION_PASS_ID,
     RECEIPTS_FILENAME, ROOT_FILENAME,
 };
-use chio_tee_frame::{Frame, FrameInputs, Otel, Provenance, Upstream, UpstreamSystem, Verdict};
+use chio_tee_frame::{
+    FrameInputs, Otel, Provenance, Upstream, UpstreamSystem, Verdict, VerifiedFrame,
+};
 use serde_json::{json, Value};
 
 fn frame(
@@ -14,32 +18,34 @@ fn frame(
     verdict: Verdict,
     deny_reason: Option<&str>,
     would_have_blocked: bool,
-) -> Result<Frame, chio_tee_frame::FrameError> {
-    Frame::build(FrameInputs {
-        event_id: event_id.to_string(),
-        ts: "2026-04-25T18:02:11.418Z".to_string(),
-        tee_id: "tee-shadow-1".to_string(),
-        upstream: Upstream {
-            system: UpstreamSystem::Openai,
-            operation: "responses.create".to_string(),
-            api_version: "2025-10-01".to_string(),
-        },
-        invocation,
-        provenance: Provenance {
-            otel: Otel {
-                trace_id: "0".repeat(32),
-                span_id: "1".repeat(16),
+) -> support::TestResult<VerifiedFrame> {
+    support::verified_frame(
+        1,
+        FrameInputs {
+            event_id: event_id.to_string(),
+            ts: "2026-04-25T18:02:11.418Z".to_string(),
+            tee_id: "tee-shadow-1".to_string(),
+            upstream: Upstream {
+                system: UpstreamSystem::Openai,
+                operation: "responses.create".to_string(),
+                api_version: "2025-10-01".to_string(),
             },
-            supply_chain: None,
+            invocation,
+            provenance: Provenance {
+                otel: Otel {
+                    trace_id: "0".repeat(32),
+                    span_id: "1".repeat(16),
+                },
+                supply_chain: None,
+            },
+            request_blob_sha256: "a".repeat(64),
+            response_blob_sha256: "b".repeat(64),
+            redaction_pass_id: DEFAULT_REDACTION_PASS_ID.to_string(),
+            verdict,
+            deny_reason: deny_reason.map(str::to_string),
+            would_have_blocked,
         },
-        request_blob_sha256: "a".repeat(64),
-        response_blob_sha256: "b".repeat(64),
-        redaction_pass_id: DEFAULT_REDACTION_PASS_ID.to_string(),
-        verdict,
-        deny_reason: deny_reason.map(str::to_string),
-        would_have_blocked,
-        tenant_sig: format!("ed25519:{}", "A".repeat(86)),
-    })
+    )
 }
 
 #[test]
