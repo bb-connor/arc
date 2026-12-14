@@ -47,6 +47,7 @@ pub(crate) enum KeyRevocationStanding {
 /// The unestablished case wins over the established ones. A statement the
 /// evaluator cannot authenticate leaves the key's standing open, and an open
 /// question is not settled by another statement that happens to authenticate.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn revocation_standing(
     proofs: &[FindingRevokedKeyProof<'_>],
     policy: Option<&FindingAuthorityKeyPolicy>,
