@@ -1914,6 +1914,48 @@ fn pool_ledger_requires_a_durable_ordinary_receipt_store_at_configuration() {
 }
 
 #[test]
+fn pool_ledger_is_refused_without_a_finding_pool_signer() {
+    use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+    let ledger = Arc::new(RecordingLedger::default());
+    let role = |role, salt: u8| {
+        let mut bytes = [91; 32];
+        bytes[0] = salt;
+        RoleSigner::new(role, Arc::new(Keypair::from_seed(&bytes)))
+    };
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role(AuthorityRole::Receipt, 1),
+            dispatch: role(AuthorityRole::Dispatch, 2),
+            capability: role(AuthorityRole::Capability, 3),
+            checkpoint: Some(role(AuthorityRole::Checkpoint, 4)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .unwrap_or_else(|error| panic!("install test slots without a pool signer: {error}"));
+    let mut config = finding_market_config(91, 92, "finding-pool-terminal-test", None);
+    config.authorities = Arc::new(authorities);
+    let mut kernel = finding_market_kernel(config);
+    assert!(kernel
+        .set_receipt_store_handle(Arc::new(RecordingReceiptStore::new(
+            "receipt-sink:no-pool-signer".to_owned(),
+        )))
+        .is_ok());
+
+    assert_eq!(
+        kernel.set_finding_pool_ledger(ledger.clone()),
+        Err(FindingPoolLedgerError::ReceiptAuthorityMissing)
+    );
+    assert!(ledger
+        .claims
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_empty());
+}
+
+#[test]
 fn configured_pool_ledger_freezes_the_ordinary_receipt_store() {
     let ledger = Arc::new(RecordingLedger::default());
     let mut kernel = kernel_with_ledger(ledger);
