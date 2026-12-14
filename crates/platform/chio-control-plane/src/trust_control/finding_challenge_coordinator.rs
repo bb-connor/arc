@@ -48,11 +48,12 @@ use std::sync::Arc;
 use chio_core::canonical::{canonical_json_bytes, canonical_json_bytes_from_str};
 use chio_core::capability::scope::MonetaryAmount;
 use chio_core::crypto::{sha256_hex, KeyId, Keypair, PublicKey, Signer};
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_core::web3::anchors::AnchorInclusionProof;
 use chio_finding::{
     audit_epoch_precommitment_sha256, compute_enforcement_id, derive_outcome_id,
-    derive_seller_impair_intent_id, ensure_challenge_class_compatibility, signed_envelope_sha256,
-    verify_finding, verify_pinned_envelope, verify_signed_admission, verify_signed_audit_epoch,
+    derive_seller_impair_intent_id, ensure_challenge_class_compatibility, verify_finding,
+    verify_pinned_envelope, verify_signed_admission, verify_signed_audit_epoch,
     verify_signed_audit_round_authorization, verify_signed_challenge,
     verify_signed_challenge_outcome, verify_signed_market_terms, verify_signed_purchase_record,
     Finding, FindingChallenge, FindingChallengeAuthorization, FindingChallengeEnforcement,
@@ -296,16 +297,19 @@ pub fn derive_root_intent_key(
 }
 
 /// Commitment the enforcement-root intent is fenced under: the liability
-/// it settles and the exact penalty envelope it pays for.
+/// it settles and the signed penalty statement it pays for.
 ///
 /// The intent key is liability-scoped, so this is what stops a root
 /// published for one penalty standing in for another on the same
 /// liability.
 #[must_use]
-pub fn root_intent_commitment(liability_key: &str, penalty_envelope_sha256: &str) -> String {
+pub fn root_intent_commitment(liability_key: &str, penalty_ref: &SignedBodyRef) -> String {
     sha256_hex(
-        format!("{EFFECT_ROOT_INTENT_DOMAIN}\0{liability_key}\0{penalty_envelope_sha256}")
-            .as_bytes(),
+        format!(
+            "{EFFECT_ROOT_INTENT_DOMAIN}\0{liability_key}\0{penalty}",
+            penalty = penalty_ref.to_hex()
+        )
+        .as_bytes(),
     )
 }
 
@@ -332,12 +336,12 @@ pub fn derive_anchor_evidence_intent_key(evidence_hash: &str) -> String {
 pub(super) fn anchor_evidence_intent_commitment(
     liability_key: &str,
     seller_impair_intent_id: &str,
-    penalty_envelope_sha256: &str,
-    merkle_root: &str,
+    penalty_ref: &SignedBodyRef,
 ) -> String {
     sha256_hex(
         format!(
-            "{EFFECT_ANCHOR_EVIDENCE_DOMAIN}\0{liability_key}\0{seller_impair_intent_id}\0{penalty_envelope_sha256}\0{merkle_root}"
+            "{EFFECT_ANCHOR_EVIDENCE_DOMAIN}\0{liability_key}\0{seller_impair_intent_id}\0{penalty}",
+            penalty = penalty_ref.to_hex()
         )
         .as_bytes(),
     )
@@ -561,17 +565,16 @@ pub(crate) struct ResolvedFindingAuditSelection {
 /// widen what a resolver returns, and a digest the venue cannot resolve
 /// denies the filing rather than admitting it on the digest alone.
 pub trait FindingFilingResolver: Send + Sync {
-    /// The signed open-market fee schedule published under this envelope
-    /// digest, or `None` when the venue published no such schedule.
+    /// The signed open-market fee schedule published under this
+    /// reference, or `None` when the venue published no such schedule.
     fn fee_schedule(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<SignedOpenMarketFeeSchedule>, String>;
 
     /// The audit round published under this epoch envelope digest, or
     /// `None` when the venue published no such round.
-    fn audit_round(&self, epoch_envelope_sha256: &str)
-        -> Result<Option<FindingAuditRound>, String>;
+    fn audit_round(&self, epoch_ref: &SignedBodyRef) -> Result<Option<FindingAuditRound>, String>;
 
     /// The retained activated admission for one challenged backing. This
     /// includes a superseded admission because a challenge adjudicates the
@@ -580,15 +583,15 @@ pub trait FindingFilingResolver: Send + Sync {
         &self,
         finding_id: &str,
         listing_id: &str,
-        backing_envelope_sha256: &str,
+        backing_ref: &SignedBodyRef,
     ) -> Result<Option<SignedFindingAdmission>, String>;
 
     /// The retained admission envelope named by a historical purchase
     /// record. Purchase-authority rotation is resolved from this exact
     /// venue-signed snapshot rather than from the deployment's current key.
-    fn admission_by_envelope_sha256(
+    fn admission_by_ref(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<SignedFindingAdmission>, String>;
 
     /// The venue authority lifecycle policy that authenticated this exact
@@ -596,7 +599,7 @@ pub trait FindingFilingResolver: Send + Sync {
     /// admission that governed a historical purchase or challenged backing.
     fn venue_policy_for_admission(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String>;
 
     /// The governance policy that authenticated this exact retained
@@ -604,7 +607,7 @@ pub trait FindingFilingResolver: Send + Sync {
     /// rotation only when the venue retained the policy that signed it.
     fn governance_policy_for_profile(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String>;
 
     /// The retained governance policy that authenticated this exact signed
@@ -612,7 +615,7 @@ pub trait FindingFilingResolver: Send + Sync {
     /// rotation only when the venue retained the policy that admitted it.
     fn governance_policy_for_case(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String>;
 
     /// The retained governance policy that authenticated this exact trust
@@ -620,21 +623,21 @@ pub trait FindingFilingResolver: Send + Sync {
     /// governance-key rotation.
     fn governance_policy_for_activation(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String>;
 
     /// The retained penalty-authority policy that authenticated this exact
     /// signed penalty envelope.
     fn penalty_policy_for_penalty(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String>;
 
     /// Retain the trusted policy used to mint an exact penalty so a later
     /// appeal can authenticate it after authority rotation.
     fn retain_penalty_policy(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
         policy: &FindingAuthorityPin,
     ) -> Result<(), String>;
 
@@ -642,14 +645,14 @@ pub trait FindingFilingResolver: Send + Sync {
     /// minted. Outcome-authored role fields never select their own trust.
     fn evaluator_policy_for_outcome(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String>;
 
     /// Retain the configured evaluator policy before the exact signed
     /// outcome becomes reachable from the durable verdict record.
     fn retain_evaluator_policy(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
         policy: &FindingAuthorityPin,
     ) -> Result<(), String>;
 
@@ -658,7 +661,7 @@ pub trait FindingFilingResolver: Send + Sync {
     /// not replace the policy of an in-flight historical round.
     fn audit_policy_for_epoch(
         &self,
-        epoch_envelope_sha256: &str,
+        epoch_ref: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String>;
 
     /// The retained randomness-witness policy that authenticated this exact
@@ -666,7 +669,7 @@ pub trait FindingFilingResolver: Send + Sync {
     /// rotation only when the venue retained the policy bound to the epoch.
     fn randomness_witness_policy_for_epoch(
         &self,
-        epoch_envelope_sha256: &str,
+        epoch_ref: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String>;
 
     /// The retained governance policy that authenticated this exact audit
@@ -674,14 +677,14 @@ pub trait FindingFilingResolver: Send + Sync {
     /// key, selects the historical policy.
     fn governance_policy_for_audit_authorization(
         &self,
-        authorization_envelope_sha256: &str,
+        authorization_ref: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String>;
 
     /// The seller-signed market terms this venue admitted under this
     /// envelope digest, or `None` when the venue admitted no such terms.
     fn market_terms(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<SignedFindingMarketTerms>, String>;
 }
 
@@ -693,6 +696,12 @@ struct ChallengeRolePins {
     authority_status: FindingAuthorityPin,
     settlement_observer: FindingAuthorityPin,
     anchor_publisher: FindingAuthorityPin,
+    /// Operator configured for the retained bond offer and vault terms.
+    /// Settlement checks every bond snapshot against it.
+    bond_operator: KeyId,
+    /// Role assignments of the operator whose anchor proofs this deployment
+    /// accepts. Settlement selects the whole tuple before inspecting a proof.
+    anchor_operator: chio_core::web3::anchors::Web3OperatorPins,
     settlement_finality_requirement: FindingFinalityRequirement,
 }
 
@@ -814,7 +823,7 @@ pub struct FindingPenaltyGovernance<'a> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FindingPenaltyOutcome {
     pub penalty: SignedOpenMarketPenalty,
-    pub penalty_envelope_sha256: String,
+    pub penalty_ref: SignedBodyRef,
     pub evaluation: OpenMarketPenaltyEvaluation,
 }
 
@@ -870,7 +879,7 @@ pub enum AppealDisposition<'a> {
 #[derive(Debug, Clone)]
 pub struct AuthorizedImpairment {
     pub enforcement: SignedFindingChallengeEnforcement,
-    pub enforcement_envelope_sha256: String,
+    pub enforcement_ref: SignedBodyRef,
     pub slash: FindingPenaltyOutcome,
     pub effect_intent_keys: Vec<(FindingEffectIntentKind, String)>,
 }
@@ -952,6 +961,16 @@ fn role_key(authority: &dyn Signer) -> Result<PublicKey, ChallengeCoordinatorErr
     authority
         .public_key()
         .map_err(|_| ChallengeCoordinatorError::Signing)
+}
+
+/// Bind a coordinator authority to the role the schema of `T` is registered
+/// under. A schema with no registered role refuses rather than guessing one.
+fn schema_signer<T: chio_core::receipt::lineage::SignedExportPayload>(
+    authority: &Arc<dyn Signer>,
+) -> Result<chio_core::crypto::RoleSigner, ChallengeCoordinatorError> {
+    let role = chio_core::signed_artifact::registered_wrapper_schema_role(T::SCHEMA_ID)
+        .ok_or(ChallengeCoordinatorError::Signing)?;
+    Ok(chio_core::crypto::RoleSigner::new(role, Arc::clone(authority)))
 }
 
 impl FindingChallengeCoordinator {
@@ -1041,6 +1060,8 @@ impl FindingChallengeCoordinator {
                 authority_status: config.authority_status.clone(),
                 settlement_observer: config.settlement_observer.clone(),
                 anchor_publisher: config.anchor_publisher.clone(),
+                bond_operator: config.bond_operator_key_id,
+                anchor_operator: config.anchor_operator_pins,
                 settlement_finality_requirement: config.settlement_finality_requirement,
             },
             evaluator_authority,
@@ -1148,7 +1169,8 @@ fn settlement_penalty_authority_policy(
         authority_id: pin.authority_id.clone(),
         key: pin
             .key()
-            .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("penalty"))?,
+            .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("penalty"))?
+            .id(),
         key_epoch: pin.key_epoch,
         valid_from: pin.valid_from,
         valid_until: pin.valid_until,

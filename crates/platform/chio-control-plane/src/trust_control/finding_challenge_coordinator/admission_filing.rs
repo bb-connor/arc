@@ -14,19 +14,19 @@ impl FindingChallengeCoordinator {
             .admission_for_backing(
                 &challenge.finding_id,
                 &challenge.listing_id,
-                &challenge.backing_envelope_sha256,
+                &challenge.backing_ref,
             )
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAdmission)?;
-        if self.envelope_digest(&admission)? != challenge.venue_admission_envelope_sha256 {
+        let admission_ref = self.envelope_ref(&admission)?;
+        if admission_ref != challenge.venue_admission_ref {
             return Err(ChallengeCoordinatorError::AdmissionBinding(
-                "venue_admission_envelope_sha256",
+                "venue_admission_ref",
             ));
         }
-        let admission_digest = self.envelope_digest(&admission)?;
         let venue_policy = self
             .filings
-            .venue_policy_for_admission(&admission_digest)
+            .venue_policy_for_admission(&admission_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAdmission)?;
         let venue_authority = self.require_live_role(
@@ -42,39 +42,46 @@ impl FindingChallengeCoordinator {
             &self.market_config,
         )
         .map_err(|error| ChallengeCoordinatorError::AdmissionEnvelope(error.to_string()))?;
-        let bindings: [(&str, &str, &'static str); 6] = [
+        let id_bindings: [(&str, &str, &'static str); 2] = [
             (
                 &admission.body.finding_id,
                 &challenge.finding_id,
                 "finding_id",
             ),
             (
-                &admission.body.finding_artifact_sha256,
-                &challenge.finding_artifact_sha256,
-                "finding_artifact_sha256",
-            ),
-            (
                 &admission.body.listing_id,
                 &challenge.listing_id,
                 "listing_id",
             ),
+        ];
+        for (admitted, challenged, label) in id_bindings {
+            if admitted != challenged {
+                return Err(ChallengeCoordinatorError::AdmissionBinding(label));
+            }
+        }
+        let ref_bindings: [(&SignedBodyRef, &SignedBodyRef, &'static str); 4] = [
             (
-                &admission.body.terms_envelope_sha256,
-                &challenge.terms_envelope_sha256,
-                "terms_envelope_sha256",
+                &admission.body.finding_artifact_ref,
+                &challenge.finding_artifact_ref,
+                "finding_artifact_ref",
             ),
             (
-                &admission.body.profile_envelope_sha256,
-                &challenge.profile_envelope_sha256,
-                "profile_envelope_sha256",
+                &admission.body.terms_ref,
+                &challenge.terms_ref,
+                "terms_ref",
             ),
             (
-                &admission.body.backing_envelope_sha256,
-                &challenge.backing_envelope_sha256,
-                "backing_envelope_sha256",
+                &admission.body.profile_ref,
+                &challenge.profile_ref,
+                "profile_ref",
+            ),
+            (
+                &admission.body.backing_ref,
+                &challenge.backing_ref,
+                "backing_ref",
             ),
         ];
-        for (admitted, challenged, label) in bindings {
+        for (admitted, challenged, label) in ref_bindings {
             if admitted != challenged {
                 return Err(ChallengeCoordinatorError::AdmissionBinding(label));
             }
@@ -110,6 +117,9 @@ impl FindingChallengeCoordinator {
             .ok_or(ChallengeCoordinatorError::AdmissionBinding(
                 "failed_delivery_reservation",
             ))?;
+        // The reservation row keys the bid by its signed body reference and
+        // the admission by the digest of its exact retained envelope bytes.
+        let admission_ref = self.envelope_ref(admission)?;
         let encumbrance = self
             .purchases
             .get_encumbrance(&terminal.reservation_id)
@@ -120,18 +130,18 @@ impl FindingChallengeCoordinator {
         if terminal.finding_id != challenge.finding_id
             || terminal.listing_id != challenge.listing_id
             || retained.reservation_id != terminal.reservation_id
-            || retained.record_sha256 != self.envelope_digest(evidence.failed_delivery)?
-            || terminal.accepted_bid_envelope_sha256 != reservation.bid_envelope_sha256
-            || terminal.venue_admission_envelope_sha256 != reservation.admission_envelope_sha256
-            || terminal.seller_backing_envelope_sha256 != admission.body.backing_envelope_sha256
+            || retained.record_sha256 != self.envelope_bytes_sha256(evidence.failed_delivery)?
+            || terminal.accepted_bid_ref.to_hex() != reservation.bid_envelope_sha256
+            || terminal.venue_admission_ref != admission_ref
+            || terminal.seller_backing_ref != admission.body.backing_ref
             || terminal.purchase_intent_id != reservation.purchase_intent_id
             || terminal.authoritative_payment_operation_id
                 != reservation.authoritative_payment_operation_id
             || terminal.buyer.to_hex() != reservation.payer_hex
             || reservation.finding_id != challenge.finding_id
             || reservation.listing_id != challenge.listing_id
-            || reservation.admission_envelope_sha256 != challenge.venue_admission_envelope_sha256
-            || reservation.admission_envelope_sha256 != self.envelope_digest(admission)?
+            || challenge.venue_admission_ref != admission_ref
+            || reservation.admission_envelope_sha256 != self.envelope_bytes_sha256(admission)?
             || encumbrance.allocation_id != admission.body.backing_allocation_id
         {
             return Err(ChallengeCoordinatorError::AdmissionBinding(
@@ -331,7 +341,7 @@ impl FindingChallengeCoordinator {
                     lock_id: &lock.lock_id,
                     challenge_id: &challenge.challenge_id,
                     owner_hex: &owner_hex,
-                    schedule_envelope_sha256: &lock.fee_schedule_envelope_sha256,
+                    schedule_envelope_sha256: &lock.fee_schedule_ref.to_hex(),
                     amount_units: lock.amount.units,
                     currency: &lock.amount.currency,
                     pool_principal_id: &pool.principal_id,
@@ -413,7 +423,7 @@ impl FindingChallengeCoordinator {
             lock_id: &lock.lock_id,
             challenge_id: &challenge.challenge_id,
             owner_hex: &owner_hex,
-            schedule_envelope_sha256: &lock.fee_schedule_envelope_sha256,
+            schedule_envelope_sha256: &lock.fee_schedule_ref.to_hex(),
             amount_units: lock.amount.units,
             currency: &lock.amount.currency,
             pool_principal_id: &pool.principal_id,
@@ -468,7 +478,7 @@ impl FindingChallengeCoordinator {
             lock_id: &lock.lock_id,
             challenge_id: &challenge.challenge_id,
             owner_hex: &owner_hex,
-            schedule_envelope_sha256: &lock.fee_schedule_envelope_sha256,
+            schedule_envelope_sha256: &lock.fee_schedule_ref.to_hex(),
             amount_units: lock.amount.units,
             currency: &lock.amount.currency,
             pool_principal_id: &pool.principal_id,

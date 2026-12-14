@@ -19,9 +19,9 @@ impl FindingChallengeCoordinator {
         now: u64,
     ) -> Result<AuthorizedImpairment, ChallengeCoordinatorError> {
         let old = &authorized.enforcement;
-        if self.envelope_digest(old)? != authorized.enforcement_envelope_sha256 {
+        if self.envelope_ref(old)? != authorized.enforcement_ref {
             return Err(ChallengeCoordinatorError::Settlement(
-                "authorized impairment digest does not match its enforcement".to_owned(),
+                "authorized impairment reference does not match its enforcement".to_owned(),
             ));
         }
         let liability = self
@@ -40,7 +40,7 @@ impl FindingChallengeCoordinator {
                     "liability carries an invalid durable seller key".to_owned(),
                 )
             })?;
-        if seller != &durable_seller {
+        if seller.id() != durable_seller {
             return Err(ChallengeCoordinatorError::LiabilityIdentity("seller"));
         }
         let (penalty_status, penalty_authority) = self.require_penalty_matches_enforcement(
@@ -124,10 +124,10 @@ impl FindingChallengeCoordinator {
         self.require_enforcement_signature(old, &retained.finalization_policy, now)?;
 
         let mut body = old.body.clone();
-        body.bond_snapshot_envelope_sha256 = self.envelope_digest(bond_snapshot)?;
+        body.bond_snapshot_ref = self.envelope_ref(bond_snapshot)?;
         body.finalized_at = now;
         body.finalization_authority_id = self.finalization_pin.authority_id.clone();
-        body.finalization_key = role_key(self.finalization_authority.as_ref())?;
+        body.finalization_key = role_key(self.finalization_authority.as_ref())?.id();
         body.finalization_key_epoch = self.finalization_pin.key_epoch;
         body.finalization_valid_from = self.finalization_pin.valid_from;
         body.finalization_valid_until = self.finalization_pin.valid_until;
@@ -140,9 +140,11 @@ impl FindingChallengeCoordinator {
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
         let (_, finalization_status) =
             self.resolve_live_role(&self.finalization_pin, now, now, "finalization")?;
-        let refreshed =
-            SignedFindingChallengeEnforcement::sign(body, self.finalization_authority.as_ref())
-                .map_err(|_| ChallengeCoordinatorError::Signing)?;
+        let refreshed = SignedFindingChallengeEnforcement::sign(
+            body,
+            &schema_signer::<FindingChallengeEnforcement>(&self.finalization_authority)?,
+        )
+        .map_err(|_| ChallengeCoordinatorError::Signing)?;
 
         self.require_live_settlement_observer(bond_snapshot, now)?;
         let (settlement_observer, settlement_observer_status) = self.resolve_live_role(
@@ -152,9 +154,10 @@ impl FindingChallengeCoordinator {
             "settlement observer",
         )?;
         let pins = FindingEnforcementPins {
-            finalization_authority: role_key(self.finalization_authority.as_ref())?,
-            settlement_observer,
+            finalization_authority: role_key(self.finalization_authority.as_ref())?.id(),
+            settlement_observer: settlement_observer.id(),
             seller: durable_seller,
+            operator_key_id: self.pins.bond_operator,
             finality_requirement: self.pins.settlement_finality_requirement,
             max_snapshot_age_secs: self.market_config.max_snapshot_age_secs,
         };
@@ -169,7 +172,8 @@ impl FindingChallengeCoordinator {
                 .pins
                 .authority_status
                 .key()
-                .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("authority status"))?,
+                .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("authority status"))?
+                .id(),
             max_authority_status_age_secs: MAX_REVOCATION_STATUS_AGE_SECS,
             expected_sanction_case_id: retained.sanction_case_id.clone(),
             expected_held_penalty_id: retained.held_penalty_id.clone(),
@@ -185,10 +189,11 @@ impl FindingChallengeCoordinator {
             &pins,
             &dispatch_policy,
             now,
+            &self.market_config,
         )
         .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
         let refreshed_authorization = AuthorizedImpairment {
-            enforcement_envelope_sha256: self.envelope_digest(&refreshed)?,
+            enforcement_ref: self.envelope_ref(&refreshed)?,
             enforcement: refreshed,
             slash: authorized.slash.clone(),
             effect_intent_keys: authorized.effect_intent_keys.clone(),
@@ -294,7 +299,7 @@ impl FindingChallengeCoordinator {
                     "liability carries an invalid durable seller key".to_owned(),
                 )
             })?;
-        if seller != &durable_seller {
+        if seller.id() != durable_seller {
             return Err(ChallengeCoordinatorError::LiabilityIdentity("seller"));
         }
         if enforcement.body.liability_key != liability_key {
@@ -389,9 +394,10 @@ impl FindingChallengeCoordinator {
             (key, Some(status))
         };
         let pins = FindingEnforcementPins {
-            finalization_authority,
-            settlement_observer,
+            finalization_authority: finalization_authority.id(),
+            settlement_observer: settlement_observer.id(),
             seller: durable_seller,
+            operator_key_id: self.pins.bond_operator,
             finality_requirement: self.pins.settlement_finality_requirement,
             max_snapshot_age_secs: self.market_config.max_snapshot_age_secs,
         };
@@ -405,6 +411,7 @@ impl FindingChallengeCoordinator {
                 bond_snapshot,
                 &pins,
                 now,
+                &self.market_config,
             )
             .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
             let planned = plan_finding_impairment_for_reconciliation(
@@ -465,9 +472,14 @@ impl FindingChallengeCoordinator {
                         "fresh dispatch lacks an authenticated observer status",
                     ),
                 )?,
-                authority_status_authority: self.pins.authority_status.key().map_err(|_| {
-                    ChallengeCoordinatorError::AuthorityPinMismatch("authority status")
-                })?,
+                authority_status_authority: self
+                    .pins
+                    .authority_status
+                    .key()
+                    .map_err(|_| {
+                        ChallengeCoordinatorError::AuthorityPinMismatch("authority status")
+                    })?
+                    .id(),
                 max_authority_status_age_secs: MAX_REVOCATION_STATUS_AGE_SECS,
                 expected_sanction_case_id: retained.sanction_case_id.clone(),
                 expected_held_penalty_id: retained.held_penalty_id.clone(),
@@ -483,6 +495,7 @@ impl FindingChallengeCoordinator {
             &pins,
             &dispatch_policy,
             now,
+            &self.market_config,
         )
         .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
         // Before dispatch, the snapshot's signature proves who observed the

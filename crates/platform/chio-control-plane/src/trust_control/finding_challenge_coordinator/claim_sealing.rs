@@ -10,10 +10,12 @@ impl FindingChallengeCoordinator {
     fn checked_penalty_calculation(
         &self,
         collateral: &FindingCollateralFacts<'_>,
+        seller: &KeyId,
         listing_required_amount: &MonetaryAmount,
         now: u64,
     ) -> Result<FindingPenaltyCalculation, ChallengeCoordinatorError> {
-        let live_allocated_collateral = self.authenticated_live_collateral(collateral, now)?;
+        let live_allocated_collateral =
+            self.authenticated_live_collateral(collateral, seller, now)?;
         let open = self.outstanding_exposure(&collateral.bond_snapshot.body.allocation_id, now)?;
         let computed = collateral
             .base_finding_stake
@@ -56,6 +58,7 @@ impl FindingChallengeCoordinator {
         cutoff_slot: u64,
         claim_candidates: &[String],
         collateral: &FindingCollateralFacts<'_>,
+        seller: &KeyId,
         expected_penalty: &MonetaryAmount,
         community_fund_destination: &str,
         now: u64,
@@ -75,7 +78,8 @@ impl FindingChallengeCoordinator {
             .ok_or_else(|| {
                 ChallengeCoordinatorError::SlashArithmetic("verified harm overflowed".to_owned())
             })?;
-        let live_allocated_collateral = self.authenticated_live_collateral(collateral, now)?;
+        let live_allocated_collateral =
+            self.authenticated_live_collateral(collateral, seller, now)?;
         if expected_penalty.currency != collateral.base_finding_stake.currency
             || expected_penalty.units > live_allocated_collateral
         {
@@ -301,7 +305,7 @@ impl FindingChallengeCoordinator {
                 "the supplied envelope is not the retained settled record".to_owned(),
             ));
         }
-        if self.envelope_digest(admission)? != record.venue_admission_envelope_sha256 {
+        if self.envelope_ref(admission)? != record.venue_admission_ref {
             return Err(ChallengeCoordinatorError::PurchaseStanding(
                 "the retained record names another venue admission".to_owned(),
             ));
@@ -333,18 +337,17 @@ impl FindingChallengeCoordinator {
         let record = &signed.body;
         let admission = self
             .filings
-            .admission_by_envelope_sha256(&record.venue_admission_envelope_sha256)
+            .admission_by_ref(&record.venue_admission_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAdmission)?;
-        if self.envelope_digest(&admission)? != record.venue_admission_envelope_sha256 {
+        if self.envelope_ref(&admission)? != record.venue_admission_ref {
             return Err(ChallengeCoordinatorError::AdmissionBinding(
-                "venue_admission_envelope_sha256",
+                "venue_admission_ref",
             ));
         }
-        let admission_digest = self.envelope_digest(&admission)?;
         let venue_policy = self
             .filings
-            .venue_policy_for_admission(&admission_digest)
+            .venue_policy_for_admission(&record.venue_admission_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAdmission)?;
         let venue_authority = self.require_live_role(
@@ -363,7 +366,7 @@ impl FindingChallengeCoordinator {
         if admission.body.finding_id != record.finding_id
             || admission.body.listing_id != record.listing_id
             || admission.body.backing_allocation_id != identity.allocation_id
-            || admission.body.backing_envelope_sha256 != record.seller_backing_envelope_sha256
+            || admission.body.backing_ref != record.seller_backing_ref
         {
             return Err(ChallengeCoordinatorError::AdmissionBinding(
                 "purchase_record",

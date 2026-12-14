@@ -36,7 +36,7 @@ impl FindingChallengeCoordinator {
             return Err(ChallengeCoordinatorError::CollateralAllocation);
         }
         let schedule =
-            self.resolve_fee_schedule(&admission, &admission.body.fee_schedule_envelope_sha256)?;
+            self.resolve_fee_schedule(&admission, &admission.body.fee_schedule_ref)?;
         let listing_requirement = Self::listing_bond_requirement(&schedule)?;
         let terms = self.resolve_market_terms(body)?;
         Self::require_signed_base_stake(&terms, request.collateral)?;
@@ -65,15 +65,15 @@ impl FindingChallengeCoordinator {
                 ChallengeCoordinatorError::AuthorityPinMismatch("audit randomness witness")
             })?,
         };
-        let profile_envelope_sha256 = self.envelope_digest(request.profile)?;
-        if profile_envelope_sha256 != admission.body.profile_envelope_sha256 {
+        let profile_ref = self.envelope_ref(request.profile)?;
+        if profile_ref != admission.body.profile_ref {
             return Err(ChallengeCoordinatorError::AdmissionBinding(
-                "profile_envelope_sha256",
+                "profile_ref",
             ));
         }
         let profile_governance_policy = self
             .filings
-            .governance_policy_for_profile(&profile_envelope_sha256)
+            .governance_policy_for_profile(&profile_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownProfileGovernancePolicy)?;
         let (governance_authority, governance_authority_status) = self.resolve_live_role(
@@ -148,13 +148,17 @@ impl FindingChallengeCoordinator {
         };
         let (verdict, facet, reason) = adjudication.into_parts();
         if verdict == chio_finding::FindingChallengeVerdict::Upheld {
-            self.require_impairable_collateral(request.collateral, request.now)?;
+            self.require_impairable_collateral(
+                request.collateral,
+                &terms.body.seller,
+                request.now,
+            )?;
         }
         if self.admit_evaluation(&body.challenge_id, request.now)? != EvaluationAdmission::Admitted
         {
             return Ok(None);
         }
-        let challenge_envelope_sha256 = self.envelope_digest(request.challenge)?;
+        let challenge_ref = self.envelope_ref(request.challenge)?;
         let evidence_bundle_digest = self.evidence_bundle_digest(
             body,
             request.evidence,
@@ -171,6 +175,7 @@ impl FindingChallengeCoordinator {
             chio_finding::FindingChallengeVerdict::Upheld => {
                 Some(self.checked_penalty_calculation(
                     request.collateral,
+                    &terms.body.seller,
                     listing_requirement,
                     request.now,
                 )?)
@@ -186,27 +191,27 @@ impl FindingChallengeCoordinator {
         let mut outcome = FindingChallengeOutcome {
             schema: FINDING_CHALLENGE_OUTCOME_SCHEMA_V1.to_owned(),
             outcome_id: String::new(),
-            challenge_envelope_sha256: challenge_envelope_sha256.clone(),
+            challenge_ref,
             finding_id: body.finding_id.clone(),
             listing_id: body.listing_id.clone(),
             backing_allocation_id: admission.body.backing_allocation_id.clone(),
             authorization: body.authorization.kind(),
-            audit_epoch_envelope_sha256: match &body.authorization {
+            audit_epoch_ref: match &body.authorization {
                 chio_finding::FindingChallengeAuthorization::BuyerSubmission(_) => None,
                 chio_finding::FindingChallengeAuthorization::VenueAudit(audit) => {
-                    Some(audit.audit_epoch_envelope_sha256.clone())
+                    Some(audit.audit_epoch_ref)
                 }
             },
             evidence_kind: body.evidence.kind(),
-            verifier_profile_envelope_sha256: profile_envelope_sha256.clone(),
+            verifier_profile_ref: profile_ref,
             evidence_bundle_digest: evidence_bundle_digest.clone(),
             verdict,
             facet,
             reason: reason.code().to_owned(),
             trigger_digest: sha256_hex(
                 format!(
-                    "{TRIGGER_DOMAIN}\0{challenge_envelope_sha256}\0{profile_envelope_sha256}\0{artifact}\0{evidence_bundle_digest}\0{attempt}\0{retry}",
-                    artifact = body.finding_artifact_sha256,
+                    "{TRIGGER_DOMAIN}\0{challenge_ref}\0{profile_ref}\0{artifact}\0{evidence_bundle_digest}\0{attempt}\0{retry}",
+                    artifact = body.finding_artifact_ref,
                     retry = retry_deadline.map_or_else(|| "none".to_owned(), |value| value.to_string()),
                 )
                 .as_bytes(),
@@ -245,7 +250,10 @@ impl FindingChallengeCoordinator {
             canonical_json_bytes(&signed).map_err(|_| ChallengeCoordinatorError::Canonical)?;
         let outcome_envelope_sha256 = sha256_hex(&outcome_envelope_json);
         self.filings
-            .retain_evaluator_policy(&outcome_envelope_sha256, &self.evaluator_pin)
+            .retain_evaluator_policy(
+                &self.envelope_ref(&signed)?,
+                &self.evaluator_pin,
+            )
             .map_err(ChallengeCoordinatorError::EvaluatorPolicyRetention)?;
 
         let evaluator = role_key(self.evaluator_authority.as_ref())?.id();
@@ -303,8 +311,8 @@ impl FindingChallengeCoordinator {
         ) {
             return Ok(None);
         }
-        let challenge_envelope_sha256 = self.envelope_digest(request.challenge)?;
-        if challenge.challenge_envelope_sha256 != challenge_envelope_sha256 {
+        let challenge_ref = self.envelope_ref(request.challenge)?;
+        if challenge.challenge_envelope_sha256 != self.envelope_bytes_sha256(request.challenge)? {
             return Err(ChallengeCoordinatorError::OutcomeBinding);
         }
         let outcome_envelope_sha256 =
@@ -338,7 +346,7 @@ impl FindingChallengeCoordinator {
         let canonical =
             canonical_json_bytes(&outcome).map_err(|_| ChallengeCoordinatorError::Canonical)?;
         if canonical != retained.outcome_envelope_json
-            || outcome.body.challenge_envelope_sha256 != challenge_envelope_sha256
+            || outcome.body.challenge_ref != challenge_ref
         {
             return Err(ChallengeCoordinatorError::OutcomeBinding);
         }

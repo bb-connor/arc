@@ -32,10 +32,10 @@ impl FindingChallengeCoordinator {
         Ok(())
     }
 
-    /// Resolve the finding from the exact bytes whose digest the
-    /// challenge binds. A typed view handed in beside those bytes would
-    /// be a different artifact with the same name, so only the bytes are
-    /// accepted here.
+    /// Resolve the finding from exact canonical bytes and require its
+    /// verified signed reference to be the one the challenge binds. A typed
+    /// view handed in beside those bytes would be a different artifact with
+    /// the same name, so only the bytes are accepted here.
     fn resolve_finding(
         &self,
         raw_finding: &str,
@@ -44,11 +44,6 @@ impl FindingChallengeCoordinator {
         if raw_finding.len() > MAX_RAW_FINDING_BYTES {
             return Err(ChallengeCoordinatorError::FindingArtifact(
                 "raw finding artifact exceeds the ingress bound".to_owned(),
-            ));
-        }
-        if sha256_hex(raw_finding.as_bytes()) != challenge.finding_artifact_sha256 {
-            return Err(ChallengeCoordinatorError::FindingBinding(
-                "finding_artifact_sha256",
             ));
         }
         let strict = canonical_json_bytes_from_str(raw_finding).map_err(|_| {
@@ -80,8 +75,13 @@ impl FindingChallengeCoordinator {
         // The seller is a market party: its key resolves only through the
         // market resolver (the listing pin or `partyKeys`), so an unenrolled
         // seller refuses here.
-        verify_finding(&finding, &finding.issuer, &self.market_config)
+        let finding_ref = verify_finding(&finding, &finding.issuer, &self.market_config)
             .map_err(|error| ChallengeCoordinatorError::FindingArtifact(error.to_string()))?;
+        if finding_ref != challenge.finding_artifact_ref {
+            return Err(ChallengeCoordinatorError::FindingBinding(
+                "finding_artifact_ref",
+            ));
+        }
         if finding.finding_id != challenge.finding_id {
             return Err(ChallengeCoordinatorError::FindingBinding("finding_id"));
         }

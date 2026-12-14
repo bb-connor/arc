@@ -22,7 +22,7 @@ impl FindingChallengeCoordinator {
         let expected = sha256_hex(
             root_intent_commitment(
                 liability_key,
-                &verified.enforcement().penalty_envelope_sha256,
+                &verified.enforcement().penalty_ref,
             )
             .as_bytes(),
         );
@@ -38,7 +38,6 @@ impl FindingChallengeCoordinator {
             .bind_effect_root(
                 verified.root_intent_id(),
                 liability_key,
-                &planned.merkle_root,
                 &planned.evidence_hash,
                 now,
             )
@@ -134,12 +133,16 @@ impl FindingChallengeCoordinator {
         allow_snapshot_refresh: bool,
     ) -> Result<RetainedAuthorizedImpairment, ChallengeCoordinatorError> {
         let (retained, _) = self.load_retained_finalizing_authorization(liability_key)?;
-        if self.envelope_digest(penalty)? != self.envelope_digest(&retained.slash.penalty)? {
+        if self.envelope_bytes_sha256(penalty)?
+            != self.envelope_bytes_sha256(&retained.slash.penalty)?
+        {
             return Err(ChallengeCoordinatorError::Settlement(
                 "presented penalty is not the retained finalizing authorization".to_owned(),
             ));
         }
-        if self.envelope_digest(enforcement)? == self.envelope_digest(&retained.enforcement)? {
+        if self.envelope_bytes_sha256(enforcement)?
+            == self.envelope_bytes_sha256(&retained.enforcement)?
+        {
             return Ok(retained);
         }
         if !allow_snapshot_refresh {
@@ -150,10 +153,10 @@ impl FindingChallengeCoordinator {
 
         let retained_body = &retained.enforcement.body;
         let body = &enforcement.body;
-        if body.bond_snapshot_envelope_sha256 == retained_body.bond_snapshot_envelope_sha256
+        if body.bond_snapshot_ref == retained_body.bond_snapshot_ref
             || body.finalized_at <= retained_body.finalized_at
             || body.finalization_authority_id != self.finalization_pin.authority_id
-            || body.finalization_key != role_key(self.finalization_authority.as_ref())?
+            || body.finalization_key != role_key(self.finalization_authority.as_ref())?.id()
             || body.finalization_key_epoch != self.finalization_pin.key_epoch
             || body.finalization_valid_from != self.finalization_pin.valid_from
             || body.finalization_valid_until != self.finalization_pin.valid_until
@@ -166,10 +169,9 @@ impl FindingChallengeCoordinator {
         }
         let mut normalized = body.clone();
         normalized.enforcement_id = retained_body.enforcement_id.clone();
-        normalized.bond_snapshot_envelope_sha256 =
-            retained_body.bond_snapshot_envelope_sha256.clone();
+        normalized.bond_snapshot_ref = retained_body.bond_snapshot_ref;
         normalized.finalization_authority_id = retained_body.finalization_authority_id.clone();
-        normalized.finalization_key = retained_body.finalization_key.clone();
+        normalized.finalization_key = retained_body.finalization_key;
         normalized.finalization_key_epoch = retained_body.finalization_key_epoch;
         normalized.finalization_valid_from = retained_body.finalization_valid_from;
         normalized.finalization_valid_until = retained_body.finalization_valid_until;
