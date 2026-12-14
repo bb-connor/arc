@@ -626,7 +626,7 @@ fn funding_authority(
     ChannelFundingAuthorityV1 {
         authority_id: "funding-authority".to_owned(),
         authority_key_epoch: 4,
-        authority_key: key.public_key(),
+        authority_key_id: key.public_key().id(),
         trusted_time_unix_ms,
         chain_id: body.escrow_reference.chain_id.clone(),
         escrow_contract: body.escrow_reference.escrow_contract.clone(),
@@ -687,7 +687,7 @@ fn verified_channel_fixture_with_intent(
     let mut funding_body = funding_body();
     funding_body.asset_binding.settlement_policy_digest = policy.digest()?;
     let funding = SignedChannelFundingEvidenceV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &funding_body,
             "funding-authority".to_owned(),
             4,
@@ -698,10 +698,10 @@ fn verified_channel_fixture_with_intent(
     let funding_authority = funding_authority(&funding_key, 1_500, &funding.body);
     let trust = ChannelOpenTrustV1 {
         payer_id: "payer".to_owned(),
-        payer_key: payer_key.public_key(),
+        payer_key_id: payer_key.public_key().id(),
         payer_key_epoch: 2,
         payee_id: "payee".to_owned(),
-        payee_key: payee_key.public_key(),
+        payee_key_id: payee_key.public_key().id(),
         payee_key_epoch: 3,
         settlement_authority_scope_id: "channel-settlement".to_owned(),
         original_web3_dispatch_digest: digest("transition-web3-dispatch"),
@@ -712,11 +712,11 @@ fn verified_channel_fixture_with_intent(
         schema: CHANNEL_OPEN_INTENT_SCHEMA.to_owned(),
         open_intent_id: digest(open_intent_label),
         payer_id: trust.payer_id.clone(),
-        payer_key: trust.payer_key.clone(),
+        payer_key_id: trust.payer_key_id,
         payer_key_epoch: trust.payer_key_epoch,
         payer_refund_address: funding.body.escrow_terms.depositor.clone(),
         payee_id: trust.payee_id.clone(),
-        payee_key: trust.payee_key.clone(),
+        payee_key_id: trust.payee_key_id,
         payee_key_epoch: trust.payee_key_epoch,
         payee_beneficiary_address: funding.body.escrow_terms.beneficiary.clone(),
         settlement_authority_scope_id: trust.settlement_authority_scope_id.clone(),
@@ -742,13 +742,13 @@ fn verified_channel_fixture_with_intent(
         participant_snapshot_digest: trust.participant_snapshot_digest.clone(),
     };
     let intent = SignedChannelOpenIntentV1 {
-        payer_signature: ChannelSignatureV1::sign(
+        payer_signature: sign_as(
             &intent_body,
             trust.payer_id.clone(),
             trust.payer_key_epoch,
             &payer_key,
         )?,
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &intent_body,
             trust.payee_id.clone(),
             trust.payee_key_epoch,
@@ -757,7 +757,7 @@ fn verified_channel_fixture_with_intent(
         body: intent_body,
     };
     let verified_intent =
-        verify_channel_open_intent(&intent, &funding, &funding_authority, &policy, &trust)?;
+        verify_channel_open_intent(&intent, &funding, &funding_authority, &policy, &trust, &channel_keys())?;
     let acknowledgement_body = ChannelFundingAcknowledgementBodyV1 {
         schema: CHANNEL_FUNDING_ACKNOWLEDGEMENT_SCHEMA.to_owned(),
         open_intent_digest: intent.digest()?,
@@ -772,7 +772,7 @@ fn verified_channel_fixture_with_intent(
         expires_at_unix_ms: 1_700,
     };
     let acknowledgement = SignedChannelFundingAcknowledgementV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &acknowledgement_body,
             funding_authority.authority_id.clone(),
             funding_authority.authority_key_epoch,
@@ -797,13 +797,13 @@ fn verified_channel_fixture_with_intent(
         opened_at_unix_ms: 1_450,
     };
     let open = SignedChannelOpenV1 {
-        payer_signature: ChannelSignatureV1::sign(
+        payer_signature: sign_as(
             &open_body,
             trust.payer_id.clone(),
             trust.payer_key_epoch,
             &payer_key,
         )?,
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &open_body,
             trust.payee_id.clone(),
             trust.payee_key_epoch,
@@ -817,6 +817,7 @@ fn verified_channel_fixture_with_intent(
         &acknowledgement,
         &funding_authority,
         &trust,
+        &channel_keys(),
     )?;
     Ok(VerifiedChannelFixture {
         payer_key,
@@ -869,7 +870,7 @@ fn terminal_advance_fixture_with_charge(
     let authority = ChannelReservationAuthorityV1 {
         authority_id: "channel-authority".to_owned(),
         authority_key_epoch: 7,
-        authority_key: authority_key.public_key(),
+        authority_key_id: authority_key.public_key().id(),
         trusted_time_unix_ms: 1_500,
     };
     let open_digest = fixture.open.artifact().digest()?;
@@ -979,6 +980,7 @@ fn terminal_advance_fixture_with_charge(
         &prior,
         &authority,
         &fixture.trust,
+        &channel_keys(),
     )?;
     let prepared_artifact = prepare_channel_reservation(
         &admitted_open,
@@ -1225,7 +1227,7 @@ fn terminal_advance_fixture_with_charge(
     )?;
     let next_body = build_channel_state_transition(&prior, &reservation, &receipt, &fixture.open)?;
     let signed_next = SignedChannelStateV1 {
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &next_body,
             fixture.trust.payee_id.clone(),
             fixture.trust.payee_key_epoch,
@@ -1240,6 +1242,7 @@ fn terminal_advance_fixture_with_charge(
         &receipt,
         &fixture.open,
         &fixture.trust,
+        &channel_keys(),
     )?;
     let terminal_lifecycle = ChannelLifecycleViewV1 {
         latest_state_digest: next.digest()?,
@@ -1409,7 +1412,14 @@ struct PreparedReservationFixture {
 }
 
 fn prepared_reservation_fixture() -> Result<PreparedReservationFixture, ChannelError> {
-    let terminal = terminal_advance_fixture()?;
+    prepared_reservation_fixture_from(&terminal_advance_fixture()?)
+}
+
+// Signatures are hedged, so a second fixture build signs different bytes and
+// derives a different channel. Tests that need both stages share one build.
+fn prepared_reservation_fixture_from(
+    terminal: &TerminalAdvanceFixture,
+) -> Result<PreparedReservationFixture, ChannelError> {
     let body = &terminal.reservation.artifact().body;
     let reserved = terminal.reservation.snapshot().lifecycle();
     let reserved_escrow = terminal.reservation.snapshot().escrow();
@@ -1445,16 +1455,16 @@ fn prepared_reservation_fixture() -> Result<PreparedReservationFixture, ChannelE
     let open = verify_admitted_channel_open(&terminal.open, &current)?;
     Ok(PreparedReservationFixture {
         open,
-        open_trust: terminal.open_trust,
-        funding: terminal.funding,
-        funding_authority: terminal.funding_authority,
-        funding_acknowledgement: terminal.funding_acknowledgement,
-        dispute_policy: terminal.dispute_policy,
-        reservation_authority: terminal.reservation_authority,
-        trusted_kernel_key: terminal.trusted_kernel_key,
-        prior: terminal.prior,
+        open_trust: terminal.open_trust.clone(),
+        funding: terminal.funding.clone(),
+        funding_authority: terminal.funding_authority.clone(),
+        funding_acknowledgement: terminal.funding_acknowledgement.clone(),
+        dispute_policy: terminal.dispute_policy.clone(),
+        reservation_authority: terminal.reservation_authority.clone(),
+        trusted_kernel_key: terminal.trusted_kernel_key.clone(),
+        prior: terminal.prior.clone(),
         current,
-        ready_view: terminal.ready_view,
+        ready_view: terminal.ready_view.clone(),
         proposal: terminal.reservation.proposal().clone(),
         request: terminal.reservation.ready_effect().request.clone(),
         handoff: terminal
@@ -1846,7 +1856,7 @@ fn verified_zero_effective_close() -> Result<VerifiedEffectiveChannelCloseV1, Ch
         1_500,
     )?;
     let close = SignedChannelCloseV1 {
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &body,
             fixture.trust.payee_id.clone(),
             fixture.trust.payee_key_epoch,
@@ -1880,7 +1890,7 @@ fn verified_zero_effective_close() -> Result<VerifiedEffectiveChannelCloseV1, Ch
         &fixture.trust.settlement_authority_scope_id,
         &pending_lifecycle.channel_id,
     )?;
-    let close = verify_channel_close(&close, &open, final_state, &pending, &fixture.trust)?;
+    let close = verify_channel_close(&close, &open, final_state, &pending, &fixture.trust, &channel_keys())?;
     verify_effective_channel_close(&close)
 }
 
@@ -1934,7 +1944,7 @@ fn verified_effective_close_with_charge(
         1_700,
     )?;
     let close = SignedChannelCloseV1 {
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &body,
             fixture.open_trust.payee_id.clone(),
             fixture.open_trust.payee_key_epoch,
@@ -1968,7 +1978,7 @@ fn verified_effective_close_with_charge(
         &close_trust.settlement_authority_scope_id,
         &pending_lifecycle.channel_id,
     )?;
-    let close = verify_channel_close(&close, &open, &final_state, &pending, &close_trust)?;
+    let close = verify_channel_close(&close, &open, &final_state, &pending, &close_trust, &channel_keys())?;
     verify_effective_channel_close(&close)
 }
 
@@ -2040,6 +2050,37 @@ mod terminal_projection;
 #[path = "terminal_rejection.rs"]
 mod terminal_rejection;
 
+/// Local policy enrolls every channel party and authority key the tests use
+/// under its registered role. Keys a test treats as foreign stay out.
+fn channel_keys() -> DisjointRoleKeys {
+    let enrolled: [(AuthorityRole, &[u8]); 4] = [
+        (AuthorityRole::Subject, &[21, 22, 31, 32, 41]),
+        (AuthorityRole::ChannelFunding, &[11, 23, 35]),
+        (AuthorityRole::ChannelReservation, &[33]),
+        (AuthorityRole::ChannelReleasePublisher, &[19]),
+    ];
+    DisjointRoleKeys::from_pins(enrolled.into_iter().flat_map(|(role, seeds)| {
+        seeds
+            .iter()
+            .map(move |seed| (role, Keypair::from_seed(&[*seed; 32]).public_key()))
+    }))
+    .unwrap_or_else(|error| panic!("channel role enrollment: {error}"))
+}
+
+fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+/// Sign `body` with `key` under the role its schema is registered to.
+fn sign_as<T: ChannelSignedBody>(
+    body: &T,
+    signer_id: String,
+    key_epoch: u64,
+    key: &Keypair,
+) -> Result<ChannelSignatureV1, ChannelError> {
+    ChannelSignatureV1::sign(body, signer_id, key_epoch, &role_signer(T::SIGNER_ROLE, key))
+}
+
 pub(super) fn sign_reservation(
     body: ChannelReservationBodyV1,
     payer: (&str, u64, &Keypair),
@@ -2049,17 +2090,25 @@ pub(super) fn sign_reservation(
         payer: ChannelReservationSignerV1 {
             signer_id: payer.0.to_owned(),
             key_epoch: payer.1,
-            signer_key: payer.2.public_key(),
+            signer: payer.2.public_key().id(),
         },
         authority: ChannelReservationSignerV1 {
             signer_id: authority.0.to_owned(),
             key_epoch: authority.1,
-            signer_key: authority.2.public_key(),
+            signer: authority.2.public_key().id(),
         },
     };
     Ok(SignedChannelReservationV1 {
-        payer_signature: sign_channel_reservation_payer(&body, &parties, payer.2)?,
-        authority_signature: sign_channel_reservation_authority(&body, &parties, authority.2)?,
+        payer_signature: sign_channel_reservation_payer(
+            &body,
+            &parties,
+            &role_signer(AuthorityRole::Subject, payer.2),
+        )?,
+        authority_signature: sign_channel_reservation_authority(
+            &body,
+            &parties,
+            &role_signer(AuthorityRole::ChannelReservation, authority.2),
+        )?,
         body,
     })
 }

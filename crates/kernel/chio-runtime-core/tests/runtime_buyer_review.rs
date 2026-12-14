@@ -206,12 +206,41 @@ type BuyerFixture = (
     BilateralInvocation,
 );
 
+/// Receipt keys are separate from the DSSE Subject keys of the two kernels.
+fn buyer_receipt_key() -> Keypair {
+    Keypair::from_seed(&[101; 32])
+}
+
+fn vendor_receipt_key() -> Keypair {
+    Keypair::from_seed(&[102; 32])
+}
+
+/// The buyer's independently configured Receipt pins.
+fn trusted_receipt_keys() -> io::Result<chio_kernel::receipt_store::TrustedKernelKeys> {
+    let keys = [
+        buyer_receipt_key().public_key(),
+        vendor_receipt_key().public_key(),
+    ];
+    let enrolled = chio_core_types::crypto::DisjointRoleKeys::from_pins(
+        keys.iter()
+            .cloned()
+            .map(|key| (chio_core_types::crypto::AuthorityRole::Receipt, key)),
+    )
+    .map_err(io::Error::other)?;
+    chio_kernel::receipt_store::TrustedKernelKeys::new(keys, &enrolled).map_err(io::Error::other)
+}
+
 fn strict_dsse_fixture_receipt(
     capability_id: &str,
-    signer_b: &Keypair,
+    receipt_signer: &Keypair,
     receipt_action: Option<ToolCallAction>,
 ) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
-    strict_dsse_fixture_receipt_with_id("rcpt-treaty-dsse", capability_id, signer_b, receipt_action)
+    strict_dsse_fixture_receipt_with_id(
+        "rcpt-treaty-dsse",
+        capability_id,
+        receipt_signer,
+        receipt_action,
+    )
 }
 
 fn strict_dsse_fixture_receipt_with_id(
@@ -247,8 +276,8 @@ fn strict_dsse_fixture_receipt_with_id(
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: signer.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key().id(),
+            subject: None,
         },
         signer,
     )
@@ -256,19 +285,17 @@ fn strict_dsse_fixture_receipt_with_id(
 }
 
 fn buyer_fixture() -> Result<BuyerFixture, Box<dyn std::error::Error>> {
-    let default_buyer_key = Keypair::from_seed(&[1; 32]);
-    let default_vendor_key = Keypair::from_seed(&[2; 32]);
     let default_parent_receipt = strict_dsse_fixture_receipt_with_id(
         "rcpt-parent-local",
         "cap-live-1",
-        &default_buyer_key,
+        &buyer_receipt_key(),
         None,
     )?;
     let default_parent_receipt_sha256 = chio_core_types::crypto::sha256_hex(
         &chio_core_types::crypto::canonical_json_bytes(&default_parent_receipt)?,
     );
     let default_child_receipt =
-        strict_dsse_fixture_receipt("cap-live-1", &default_vendor_key, None)?;
+        strict_dsse_fixture_receipt("cap-live-1", &vendor_receipt_key(), None)?;
     let default_child_receipt_sha256 = chio_core_types::crypto::sha256_hex(
         &chio_core_types::crypto::canonical_json_bytes(&default_child_receipt)?,
     );
@@ -543,10 +570,11 @@ fn strict_dsse_fixture_with_keypairs(
     let local_receipt = strict_dsse_fixture_receipt_with_id(
         "rcpt-parent-local",
         &packet.capability_id,
-        &signer_a,
+        &buyer_receipt_key(),
         None,
     )?;
-    let receipt = strict_dsse_fixture_receipt(&packet.capability_id, &signer_b, receipt_action)?;
+    let receipt =
+        strict_dsse_fixture_receipt(&packet.capability_id, &vendor_receipt_key(), receipt_action)?;
     let policy_evaluation_summary =
         policy_evaluation_summary.unwrap_or_else(|| PolicyEvaluationSummary {
             server_a_verdict: PolicyVerdict {
@@ -718,17 +746,17 @@ fn proof_package_with_peer_keys(
         "vendorKeys": [
             {
                 "kernelId": bilateral.signer_kernel_ids[0],
-                "publicKey": dsse.signer_a_public_key.to_hex()
+                "publicKey": dsse.signer_a_public_key.to_text()
             },
             {
                 "kernelId": bilateral.signer_kernel_ids[1],
-                "publicKey": dsse.signer_b_public_key.to_hex()
+                "publicKey": dsse.signer_b_public_key.to_text()
             }
         ],
         "peerLadderBindings": [
             {
                 "kernelId": bilateral.signer_kernel_ids[0],
-                "publicKey": dsse.signer_a_public_key.to_hex(),
+                "publicKey": dsse.signer_a_public_key.to_text(),
                 "ladderManifestRef": {
                     "manifestId": "ladder-buyer-live",
                     "issuedAtUnixMs": 1_800_000_000_000_i64,
@@ -737,7 +765,7 @@ fn proof_package_with_peer_keys(
             },
             {
                 "kernelId": bilateral.signer_kernel_ids[1],
-                "publicKey": dsse.signer_b_public_key.to_hex(),
+                "publicKey": dsse.signer_b_public_key.to_text(),
                 "ladderManifestRef": {
                     "manifestId": "ladder-vendor-live",
                     "issuedAtUnixMs": 1_800_000_000_000_i64,
@@ -1063,12 +1091,14 @@ fn verify_review_for_test_with_context(
     verifier_trust_bundle: &serde_json::Value,
     verification_context: &serde_json::Value,
 ) -> Result<BuyerAttestationReviewReport, ChioRuntimeError> {
+    let trusted_receipt_keys = trusted_receipt_keys()?;
     verify_buyer_attestation_review_package_with_trust(
         package,
         sources,
         &BuyerAttestationReviewTrustContext {
             verifier_trust_bundle,
             verification_context,
+            trusted_receipt_keys: &trusted_receipt_keys,
         },
     )
 }
@@ -1971,7 +2001,7 @@ fn buyer_review_package_rejects_same_key_strict_dsse_trust_material(
             "proof package did not contain peer ladder bindings",
         )));
     };
-    bindings[1]["publicKey"] = serde_json::json!(dsse.signer_a_public_key.to_hex());
+    bindings[1]["publicKey"] = serde_json::json!(dsse.signer_a_public_key.to_text());
     let bilateral_dsse_envelope = serde_json::to_value(&dsse.envelope)?;
     let (package, sources, verifier_trust_bundle) =
         buyer_review_sources_with_strict_dsse(BuyerReviewStrictDsseSources {

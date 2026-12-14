@@ -1,6 +1,8 @@
+use chio_core::crypto::RoleKeyResolver;
 use chio_core::receipt::checkpoint::CheckpointTransparencySummary;
 use chio_core::web3::anchors::{
-    verify_anchor_inclusion_proof, AnchorInclusionProof, CHIO_ANCHOR_INCLUSION_PROOF_SCHEMA,
+    verify_anchor_inclusion_proof, AnchorInclusionProof, Web3OperatorPins,
+    CHIO_ANCHOR_INCLUSION_PROOF_SCHEMA,
 };
 use chio_kernel_core::evidence_verify::describe_checkpoint_equivocation;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -57,19 +59,36 @@ pub struct AnchorProofBundle {
 pub struct AnchorVerificationLane {
     pub lane: AnchorLaneKind,
     pub verified: bool,
+    /// True only when the lane was checked against chain state read by the
+    /// verifier. `verify_proof_bundle` reads no chain, so it sets this false
+    /// on every lane.
+    pub chain_state_checked: bool,
     pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnchorVerificationReport {
+    /// True means the receipt, checkpoint statement and binding are signed by
+    /// the caller's pinned operator role keys and the bundle is internally
+    /// consistent; it says nothing about chain state or finality.
     pub verified: bool,
     pub lanes: Vec<AnchorVerificationLane>,
 }
 
+/// Verify an anchor proof bundle under the caller's pinned operator roles.
+///
+/// `expected_operator` and `keys` come from the verifier's own configuration,
+/// never from the bundle. The receipt signer must be the pinned Receipt key,
+/// the checkpoint statement signer the pinned Checkpoint key, and the binding
+/// and chain record must name the pinned Subject key; those comparisons run
+/// before any signature is verified. No lane is checked against chain state.
 pub fn verify_proof_bundle(
     bundle: &AnchorProofBundle,
+    expected_operator: &Web3OperatorPins,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<AnchorVerificationReport, AnchorError> {
+    expected_operator.check_anchor(&bundle.primary_proof)?;
     if bundle.schema != CHIO_ANCHOR_PROOF_BUNDLE_SCHEMA {
         return Err(AnchorError::Verification(format!(
             "unsupported bundle schema {}",
@@ -104,12 +123,12 @@ pub fn verify_proof_bundle(
     }
 
     let mut lanes = Vec::new();
-    verify_anchor_inclusion_proof(&bundle.primary_proof)
-        .map_err(|error| AnchorError::Verification(error.to_string()))?;
+    verify_anchor_inclusion_proof(&bundle.primary_proof, expected_operator, keys)?;
     lanes.push(AnchorVerificationLane {
         lane: AnchorLaneKind::EvmPrimary,
         verified: true,
-        note: "primary EVM proof verified against Chio receipt and checkpoint truth".to_string(),
+        chain_state_checked: false,
+        note: "receipt, checkpoint statement and binding are signed by the pinned operator keys and agree with the carried chain record; the chain was not read".to_string(),
     });
 
     if bundle.primary_proof.bitcoin_anchor.is_some() {
@@ -143,6 +162,7 @@ pub fn verify_proof_bundle(
         lanes.push(AnchorVerificationLane {
             lane: AnchorLaneKind::BitcoinOts,
             verified: true,
+            chain_state_checked: false,
             note: format!(
                 "secondary Bitcoin OTS linkage commits to the Chio super-root digest and attests block {}",
                 bitcoin_height
@@ -166,6 +186,7 @@ pub fn verify_proof_bundle(
         lanes.push(AnchorVerificationLane {
             lane: AnchorLaneKind::SolanaMemo,
             verified: true,
+            chain_state_checked: false,
             note: "secondary Solana memo anchor matches the canonical checkpoint payload"
                 .to_string(),
         });

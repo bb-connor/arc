@@ -140,7 +140,13 @@ fn swarm_binding_revalidates_exact_capability_at_dispatch() -> TestResult {
     let mut request = fixture.request.clone();
     let mut body = request.capability.body();
     body.expires_at -= 1;
-    request.capability = CapabilityToken::sign(body, &swarm_witness_keypair())?;
+    request.capability = CapabilityToken::sign(
+        body,
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(swarm_witness_keypair()),
+        ),
+    )?;
     let error = fixture
         .revalidate(&request, &metadata)
         .err()

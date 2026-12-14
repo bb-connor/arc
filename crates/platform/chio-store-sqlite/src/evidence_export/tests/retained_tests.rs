@@ -25,7 +25,7 @@ fn retained_fixture() -> (tempfile::TempDir, SqliteReceiptStore, std::path::Path
     let directory = tempfile::tempdir().unwrap();
     let live = directory.path().join("live.db");
     let archive = directory.path().join("archive.db");
-    let store = SqliteReceiptStore::open(&live).unwrap();
+    let store = open_evidence_store(&live);
     for (index, tenant) in [(1, "a"), (2, "b")] {
         store
             .append_chio_receipt_returning_seq(&receipt_with_ts_and_tenant(
@@ -49,7 +49,7 @@ fn retained_fixture() -> (tempfile::TempDir, SqliteReceiptStore, std::path::Path
         1,
         3,
         &canonical.into_iter().map(|(_, b)| b).collect::<Vec<_>>(),
-        &evidence_receipt_keypair(),
+        evidence_checkpoint_signer(),
     )
     .unwrap();
     store.store_checkpoint(&checkpoint).unwrap();
@@ -173,7 +173,7 @@ fn retained_query_and_export_refuse_missing_or_corrupt_archive() {
 fn retained_export_refuses_legacy_rows_without_decoding_or_resigning_them() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("legacy.db");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_evidence_store(&path);
     let connection = Connection::open(&path).unwrap();
     connection.execute_batch("CREATE TABLE http_receipts (raw_json TEXT); INSERT INTO http_receipts VALUES (zeroblob(2000000));").unwrap();
     let error = store
@@ -237,7 +237,7 @@ fn retained_point_reads_recover_archived_receipts_with_exact_tenant_authority() 
 fn retained_native_point_read_rejects_an_uncommitted_archive_only_receipt() {
     let (directory, store, archive) = retained_fixture();
     let extra_path = directory.path().join("extra.db");
-    let extra = SqliteReceiptStore::open(&extra_path).unwrap();
+    let extra = open_evidence_store(&extra_path);
     let mut phantom = receipt_with_ts("extra", "foreign-cap", 104);
     for n in 1..=5 {
         phantom = receipt_with_ts(&format!("extra-{n}"), "foreign-cap", 104);

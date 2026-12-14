@@ -30,6 +30,8 @@ pub(crate) struct RetainedSnapshot<'a> {
     pub(crate) archive: Option<&'a Connection>,
     pub(crate) watermark: u64,
     pub(crate) trusted: &'a TrustedKernelKeys,
+    /// Pinned `Capability` issuer keys for lineage reads.
+    pub(crate) capability_keys: &'a dyn chio_core::crypto::RoleKeyResolver,
 }
 
 impl SqliteReceiptStore {
@@ -51,8 +53,18 @@ impl SqliteReceiptStore {
         E: From<ReceiptStoreError> + From<rusqlite::Error>,
     {
         let trusted = self.trusted_kernel_keys()?;
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
+        let capability_keys = self.capability_issuer_keys()?;
         let mut connection = self.connection()?;
-        with_retained_connection_snapshot(&mut connection, |_, _| Ok(()), read, &trusted)
+        with_retained_connection_snapshot(
+            &mut connection,
+            |_, _| Ok(()),
+            read,
+            &trusted,
+            &checkpoints,
+            &*capability_keys,
+        )
     }
 }
 
@@ -65,6 +77,8 @@ pub(crate) fn with_retained_connection_snapshot<T, E>(
     mut preflight: impl FnMut(&Connection, u64) -> Result<(), ReceiptStoreError>,
     read: impl FnOnce(&RetainedSnapshot<'_>) -> Result<T, E>,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
+    capability_keys: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<T, E>
 where
     E: From<ReceiptStoreError> + From<rusqlite::Error>,
@@ -76,16 +90,23 @@ where
         &transaction,
         &mut preflight,
         trusted,
+        checkpoints,
     )?;
-    verify_latest_checkpoint_integrity_with_trusted_watermark(&transaction, watermark, trusted)?;
+    verify_latest_checkpoint_integrity_with_trusted_watermark(
+        &transaction,
+        watermark,
+        trusted,
+        checkpoints,
+    )?;
     if let Some(archive) = &archive {
-        projection::validate(&transaction, archive, watermark, trusted)?;
+        projection::validate(&transaction, archive, watermark, trusted, capability_keys)?;
     }
     let result = read(&RetainedSnapshot {
         live: &transaction,
         archive: archive.as_ref(),
         watermark,
         trusted,
+        capability_keys,
     })?;
     transaction.commit()?;
     // Dropping the already authenticated archive releases its exact snapshot.
@@ -315,7 +336,11 @@ impl RetainedSnapshot<'_> {
                     #[cfg(test)]
                     UNRECORDED_LINEAGE_READS.with(|reads| reads.set(reads.get() + 1));
                     let lineage =
-                        SqliteReceiptStore::get_lineage_on_connection(self.live, &capability)
+                        SqliteReceiptStore::get_lineage_on_connection(
+                            self.live,
+                            &capability,
+                            self.capability_keys,
+                        )
                             .map_err(
                                 crate::receipt_store::support::capability_lineage_store_error,
                             )?;

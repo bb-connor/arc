@@ -12,7 +12,7 @@ use super::super::service::{
     ReceiptQuerySnapshotConfig, ReceiptQuerySnapshotState, ReceiptQuerySnapshots,
 };
 use super::service::{config, ready};
-use super::support::{keypair, Fixture, Spec};
+use super::support::{capability_signer, issuer_keypair, keypair, Fixture, Spec};
 
 const CAPABILITY: &str = "cap-lineage";
 
@@ -54,11 +54,12 @@ fn by_subject(subject: &str) -> ReceiptQuery {
     }
 }
 
-fn token(subject: &Keypair, issuer: &Keypair) -> CapabilityToken {
+/// A token for `subject`, signed by the pinned `Capability` issuer.
+fn token(subject: &Keypair) -> CapabilityToken {
     let body = CapabilityTokenBody {
         id: CAPABILITY.to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer_keypair().public_key().id(),
+        subject: subject.public_key().id(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "shell".to_string(),
@@ -78,7 +79,7 @@ fn token(subject: &Keypair, issuer: &Keypair) -> CapabilityToken {
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, issuer).unwrap()
+    CapabilityToken::sign(body, &capability_signer()).unwrap()
 }
 
 /// Insert a lineage row directly, as an out-of-band SQL writer could.
@@ -152,8 +153,8 @@ fn refused_row_is_never_used(insert: impl FnOnce(&Fixture) -> String) {
 #[test]
 fn a_signed_token_lineage_row_without_its_token_never_attributes_a_receipt() {
     refused_row_is_never_used(|fixture| {
-        let subject = Keypair::from_seed(&[0x51; 32]).public_key().to_hex();
-        let issuer = keypair().public_key().to_hex();
+        let subject = Keypair::from_seed(&[0x51; 32]).public_key().id().to_hex();
+        let issuer = issuer_keypair().public_key().id().to_hex();
         insert_row(fixture, &subject, &issuer, "{}", "signed_token", None);
         subject
     });
@@ -162,13 +163,13 @@ fn a_signed_token_lineage_row_without_its_token_never_attributes_a_receipt() {
 #[test]
 fn a_signed_token_lineage_row_with_another_subject_never_attributes_a_receipt() {
     refused_row_is_never_used(|fixture| {
-        let issuer = keypair();
-        let signed = token(&Keypair::from_seed(&[0x52; 32]), &issuer);
-        let forged = Keypair::from_seed(&[0x53; 32]).public_key().to_hex();
+        let issuer = issuer_keypair();
+        let signed = token(&Keypair::from_seed(&[0x52; 32]));
+        let forged = Keypair::from_seed(&[0x53; 32]).public_key().id().to_hex();
         insert_row(
             fixture,
             &forged,
-            &issuer.public_key().to_hex(),
+            &issuer.public_key().id().to_hex(),
             &serde_json::to_string(&signed.scope).unwrap(),
             "signed_token",
             Some(&serde_json::to_string(&signed).unwrap()),
@@ -180,8 +181,8 @@ fn a_signed_token_lineage_row_with_another_subject_never_attributes_a_receipt() 
 #[test]
 fn a_malformed_synthetic_anchor_lineage_row_never_attributes_a_receipt() {
     refused_row_is_never_used(|fixture| {
-        let subject = Keypair::from_seed(&[0x54; 32]).public_key().to_hex();
-        let issuer = keypair().public_key().to_hex();
+        let subject = Keypair::from_seed(&[0x54; 32]).public_key().id().to_hex();
+        let issuer = issuer_keypair().public_key().id().to_hex();
         insert_row(fixture, &subject, &issuer, "{}", "synthetic_anchor", None);
         subject
     });
@@ -193,10 +194,10 @@ fn a_signed_lineage_row_still_attributes_a_receipt() {
     let subject = Keypair::from_seed(&[0x55; 32]);
     fixture
         .store
-        .record_capability_snapshot(&token(&subject, &keypair()), None)
+        .record_capability_snapshot(&token(&subject), None)
         .unwrap();
     assert!(fixture.store.get_lineage(CAPABILITY).unwrap().is_some());
-    let (served, state) = await_refresh(&service, &subject.public_key().to_hex(), &id);
+    let (served, state) = await_refresh(&service, &subject.public_key().id().to_hex(), &id);
     assert!(
         served,
         "a valid signed lineage row did not attribute: {state:?}"

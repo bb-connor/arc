@@ -379,10 +379,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "timestamp fallback text is reviewed and deterministic",
         "2026-12-31",
     ),
-    "crates/trust/chio-pheromone-relay/src/metrics.rs": allow(
-        "SQL bind placeholder terminology, not an unfinished stub surface",
-        "2026-12-31",
-    ),
     "crates/guards/chio-policy/src/detection.rs": allow(
         "policy detector name used as domain data and covered by tests",
         "2026-12-31",
@@ -739,10 +735,6 @@ ALLOWLIST_MATCHES: dict[str, tuple[str, ...]] = {
     ),
     "crates/economy/chio-metering/src/export.rs": (
         r"Falls back to a placeholder",
-    ),
-    "crates/trust/chio-pheromone-relay/src/metrics.rs": (
-        r"placeholders = statuses",
-        r"IN \(\{placeholders\}\)",
     ),
     "crates/guards/chio-policy/src/detection.rs": (
         r'"stub"',

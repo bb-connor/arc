@@ -6,6 +6,7 @@ use super::*;
 // reader owns remote share validation. A lookup error cannot prove a local anchor.
 fn cached_share(
     connection: &Connection,
+    capability_keys: &dyn chio_core::crypto::RoleKeyResolver,
     cache: &mut BTreeMap<String, Option<FederatedEvidenceShareSummary>>,
     capability_id: &str,
 ) -> Result<Option<FederatedEvidenceShareSummary>, ReceiptStoreError> {
@@ -15,6 +16,7 @@ fn cached_share(
     let loaded = SqliteReceiptStore::get_federated_share_for_capability_on_connection(
         connection,
         capability_id,
+        capability_keys,
     )?
     .map(|(share, _)| share);
     cache.insert(capability_id.to_owned(), loaded.clone());
@@ -44,6 +46,7 @@ impl SqliteReceiptStore {
         let partner = query.partner.as_deref();
 
         let trusted = self.trusted_kernel_keys()?;
+        let capability_keys = self.capability_issuer_keys()?;
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
         let mut statement = transaction.prepare(&format!(
@@ -81,6 +84,7 @@ impl SqliteReceiptStore {
             let chain = Self::get_combined_delegation_chain_on_connection(
                 &transaction,
                 &receipt.capability_id,
+                &*capability_keys,
             )?;
             if chain.is_empty() {
                 continue;
@@ -89,7 +93,7 @@ impl SqliteReceiptStore {
             let mut matched_this_receipt = false;
             for (index, snapshot) in chain.iter().enumerate() {
                 let Some(share) =
-                    cached_share(&transaction, &mut share_cache, &snapshot.capability_id)?
+                    cached_share(&transaction, &*capability_keys, &mut share_cache, &snapshot.capability_id)?
                 else {
                     continue;
                 };
@@ -102,7 +106,7 @@ impl SqliteReceiptStore {
 
                 let mut local_anchor_capability_id = None;
                 for candidate in chain.iter().skip(index + 1) {
-                    if cached_share(&transaction, &mut share_cache, &candidate.capability_id)?
+                    if cached_share(&transaction, &*capability_keys, &mut share_cache, &candidate.capability_id)?
                         .is_none()
                     {
                         local_anchor_capability_id = Some(candidate.capability_id.clone());

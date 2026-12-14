@@ -40,7 +40,6 @@ mod error;
 mod hash;
 mod ops;
 mod orchestration;
-mod pheromone_policy;
 pub mod program;
 mod schema;
 mod serde_io;
@@ -51,6 +50,23 @@ mod types;
 mod validation;
 #[cfg(feature = "work")]
 pub mod work;
+
+/// Verify an OperatorConfig export under one independently configured key.
+/// The signer is selected by the caller from local configuration before this
+/// call; the envelope never supplies the key.
+pub(crate) fn verify_operator_config_export<T>(
+    envelope: &SignedExportEnvelope<T>,
+    pinned: &PublicKey,
+) -> chio_core_types::Result<chio_core_types::receipt::lineage::VerifiedExport<T>>
+where
+    T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
+{
+    let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        chio_core_types::crypto::AuthorityRole::OperatorConfig,
+        pinned.clone(),
+    )])?;
+    envelope.clone().verify(&keys)
+}
 
 pub use admission::RuntimeAdmissionInput;
 pub(crate) use admission::{
@@ -71,8 +87,8 @@ pub(crate) use hash::canonical_sha256;
 pub use hash::{
     buyer_attestation_packet_sha256, runtime_admission_bundle_sha256,
     runtime_artifact_retention_profile_sha256, runtime_orchestration_profile_sha256,
-    runtime_peer_weights_sha256, runtime_pheromone_policy_sha256, runtime_run_contract_sha256,
-    runtime_supervisor_profile_sha256, runtime_verifier_trust_bundle_sha256, tool_args_sha256,
+    runtime_run_contract_sha256, runtime_supervisor_profile_sha256,
+    runtime_verifier_trust_bundle_sha256, tool_args_sha256,
 };
 pub use ops::{
     build_runtime_orchestration_plan, generate_runtime_artifact_retention_plan,
@@ -102,18 +118,16 @@ pub use schema::{
     CHIO_FEDERATION_RECEIPT_LINEAGE_BUNDLE_SCHEMA,
     CHIO_FEDERATION_RECEIPT_LINEAGE_STATEMENT_SCHEMA, CHIO_FEDERATION_TREATY_SCOPE_SCHEMA,
     CHIO_GOVERNANCE_LADDER_MANIFEST_SCHEMA, CHIO_LADDER_INTERSECTION_SCHEMA,
-    CHIO_PHEROMONE_QUERY_REPORT_SCHEMA, CHIO_RECEIPT_LINEAGE_BUNDLE_SCHEMA,
-    CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA, CHIO_RUNTIME_ADMISSION_BUNDLE_SCHEMA,
-    CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA, CHIO_RUNTIME_ADMISSION_REPORT_SCHEMA,
-    CHIO_RUNTIME_ADMISSION_STORE_SCHEMA, CHIO_RUNTIME_ARTIFACT_RETENTION_PLAN_SCHEMA,
-    CHIO_RUNTIME_ARTIFACT_RETENTION_PROFILE_SCHEMA, CHIO_RUNTIME_EVIDENCE_MANIFEST_SCHEMA,
-    CHIO_RUNTIME_EVIDENCE_SINK_HEALTH_REPORT_SCHEMA, CHIO_RUNTIME_FAILURE_CODES,
-    CHIO_RUNTIME_FAILURE_CODE_REGISTRY_SCHEMA, CHIO_RUNTIME_OPS_NEGATIVE_CORPUS_SCHEMA,
-    CHIO_RUNTIME_OPS_STATUS_REPORT_SCHEMA, CHIO_RUNTIME_ORCHESTRATION_NEGATIVE_CORPUS_SCHEMA,
-    CHIO_RUNTIME_ORCHESTRATION_PLAN_SCHEMA, CHIO_RUNTIME_ORCHESTRATION_PROFILE_SCHEMA,
-    CHIO_RUNTIME_ORCHESTRATION_RESUME_PLAN_SCHEMA, CHIO_RUNTIME_ORCHESTRATION_RUN_REPORT_SCHEMA,
-    CHIO_RUNTIME_ORCHESTRATION_STATUS_REPORT_SCHEMA, CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA,
-    CHIO_RUNTIME_PHEROMONE_POLICY_DECISION_SCHEMA, CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA,
+    CHIO_RECEIPT_LINEAGE_BUNDLE_SCHEMA, CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA,
+    CHIO_RUNTIME_ADMISSION_BUNDLE_SCHEMA, CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA,
+    CHIO_RUNTIME_ADMISSION_REPORT_SCHEMA, CHIO_RUNTIME_ADMISSION_STORE_SCHEMA,
+    CHIO_RUNTIME_ARTIFACT_RETENTION_PLAN_SCHEMA, CHIO_RUNTIME_ARTIFACT_RETENTION_PROFILE_SCHEMA,
+    CHIO_RUNTIME_EVIDENCE_MANIFEST_SCHEMA, CHIO_RUNTIME_EVIDENCE_SINK_HEALTH_REPORT_SCHEMA,
+    CHIO_RUNTIME_FAILURE_CODES, CHIO_RUNTIME_FAILURE_CODE_REGISTRY_SCHEMA,
+    CHIO_RUNTIME_OPS_NEGATIVE_CORPUS_SCHEMA, CHIO_RUNTIME_OPS_STATUS_REPORT_SCHEMA,
+    CHIO_RUNTIME_ORCHESTRATION_NEGATIVE_CORPUS_SCHEMA, CHIO_RUNTIME_ORCHESTRATION_PLAN_SCHEMA,
+    CHIO_RUNTIME_ORCHESTRATION_PROFILE_SCHEMA, CHIO_RUNTIME_ORCHESTRATION_RESUME_PLAN_SCHEMA,
+    CHIO_RUNTIME_ORCHESTRATION_RUN_REPORT_SCHEMA, CHIO_RUNTIME_ORCHESTRATION_STATUS_REPORT_SCHEMA,
     CHIO_RUNTIME_PROOF_DRIFT_REPORT_SCHEMA, CHIO_RUNTIME_PROOF_PARITY_REPORT_SCHEMA,
     CHIO_RUNTIME_PROOF_REGENERATION_INPUT_SCHEMA, CHIO_RUNTIME_PROOF_REGENERATION_REPORT_SCHEMA,
     CHIO_RUNTIME_PROVIDER_BINDINGS_SCHEMA, CHIO_RUNTIME_PROVIDER_HEALTH_REPORT_SCHEMA,
@@ -134,19 +148,15 @@ pub use serde_io::{
     runtime_evidence_sink_health_report_json, runtime_ops_status_report_json,
     runtime_orchestration_plan_json, runtime_orchestration_profile_from_json,
     runtime_orchestration_resume_plan_json, runtime_orchestration_run_report_json,
-    runtime_orchestration_status_report_json, runtime_pheromone_advisory_from_query_report_json,
-    runtime_proof_drift_report_json, runtime_proof_parity_report_json,
-    runtime_proof_regeneration_input_json, runtime_proof_regeneration_report_json,
-    runtime_provider_bindings_from_json, runtime_provider_health_report_json,
-    runtime_recovery_drill_report_json, runtime_request_binding_from_json,
-    runtime_run_contract_from_json, runtime_scheduler_tick_report_json,
-    runtime_supervisor_profile_from_json, runtime_trusted_verifier_keys_from_json,
-    runtime_workflow_run_report_json, sign_runtime_admission_report,
-    signed_runtime_admission_report_from_json, signed_runtime_admission_report_json,
-    signed_runtime_peer_weights_from_json, signed_runtime_pheromone_policy_from_json,
-    signed_runtime_pheromone_query_report_from_json, signed_runtime_pheromone_query_report_json,
-    signed_runtime_verifier_trust_bundle_from_json, verify_signed_runtime_admission_report,
-};
+    runtime_orchestration_status_report_json, runtime_proof_drift_report_json,
+    runtime_proof_parity_report_json, runtime_proof_regeneration_input_json,
+    runtime_proof_regeneration_report_json, runtime_provider_bindings_from_json,
+    runtime_provider_health_report_json, runtime_recovery_drill_report_json,
+    runtime_request_binding_from_json, runtime_run_contract_from_json,
+    runtime_scheduler_tick_report_json, runtime_supervisor_profile_from_json,
+    runtime_trusted_verifier_keys_from_json, runtime_workflow_run_report_json,
+    signed_runtime_verifier_trust_bundle_from_json,
+    };
 pub use store::{
     InMemoryRuntimeAdmissionStore, JsonRuntimeAdmissionStore, JsonRuntimeTrustFloorStateStore,
     LayeredRuntimeAdmissionStore, RuntimeAdmissionStore, RuntimeTrustFloorStore,
@@ -183,20 +193,17 @@ pub use types::{
     RuntimeEvidenceManifest, RuntimeEvidenceManifestEntry, RuntimeEvidenceSinkHealthReport,
     RuntimeOpsStatusReport, RuntimeOrchestrationPlan, RuntimeOrchestrationPlannedStep,
     RuntimeOrchestrationProfile, RuntimeOrchestrationResumePlan, RuntimeOrchestrationRunReport,
-    RuntimeOrchestrationStatusReport, RuntimeOrchestrationStepState, RuntimePeerWeight,
-    RuntimePeerWeights, RuntimePheromoneAdvisory, RuntimePheromonePolicy,
-    RuntimePheromonePolicyDecision, RuntimePheromonePolicyRule, RuntimePheromoneQueryReport,
-    RuntimeProofArtifactDrift, RuntimeProofDrift, RuntimeProofDriftReport,
-    RuntimeProofParityMismatch, RuntimeProofParityReport, RuntimeProofRegenerationInput,
-    RuntimeProofRegenerationReport, RuntimeProofSourceRecord, RuntimeProviderBinding,
-    RuntimeProviderBindingsDocument, RuntimeProviderHealthCheck, RuntimeProviderHealthReport,
-    RuntimeProviderLoadedWeightsEvidence, RuntimeRecoveryDrillReport, RuntimeRequestBinding,
-    RuntimeRunContract, RuntimeRunLease, RuntimeSchedulerTickReport, RuntimeStepEvidence,
-    RuntimeSupervisorProfile, RuntimeTrustFloorEntry, RuntimeTrustFloorState,
-    RuntimeTrustedVerifierKey, RuntimeTrustedVerifierKeysDocument, RuntimeVerifierTrustBundle,
-    RuntimeWorkflowRunReport, SignedRuntimeAdmissionReport, SignedRuntimePeerWeights,
-    SignedRuntimePheromonePolicy, SignedRuntimePheromoneQueryReport,
-    SignedRuntimeVerifierTrustBundle, TreatyRuntimeArtifactRecord, TreatyScope, WeightsBindingMode,
+    RuntimeOrchestrationStatusReport, RuntimeOrchestrationStepState, RuntimeProofArtifactDrift,
+    RuntimeProofDrift, RuntimeProofDriftReport, RuntimeProofParityMismatch,
+    RuntimeProofParityReport, RuntimeProofRegenerationInput, RuntimeProofRegenerationReport,
+    RuntimeProofSourceRecord, RuntimeProviderBinding, RuntimeProviderBindingsDocument,
+    RuntimeProviderHealthCheck, RuntimeProviderHealthReport, RuntimeProviderLoadedWeightsEvidence,
+    RuntimeRecoveryDrillReport, RuntimeRequestBinding, RuntimeRunContract, RuntimeRunLease,
+    RuntimeSchedulerTickReport, RuntimeStepEvidence, RuntimeSupervisorProfile,
+    RuntimeTrustFloorEntry, RuntimeTrustFloorState, RuntimeTrustedVerifierKey,
+    RuntimeTrustedVerifierKeysDocument, RuntimeVerifierTrustBundle, RuntimeWorkflowRunReport,
+    SignedRuntimeVerifierTrustBundle, TreatyRuntimeArtifactRecord,
+    TreatyScope, WeightsBindingMode,
 };
 pub(crate) use validation::{ensure_sha256_hash, is_sha256_hex, rejected};
 pub use validation::{

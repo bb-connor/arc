@@ -1,6 +1,6 @@
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sha256_hex, PublicKey};
+use chio_core::crypto::{sha256_hex, PublicKey, RoleKeyResolver};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::economics::{
     ChannelSettlementModeV1, SettlementStatus, CHIO_CHANNEL_RECEIPT_METADATA_SCHEMA,
@@ -82,6 +82,8 @@ pub struct ChannelStateBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelStateBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_STATE_SCHEMA;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
+        chio_core::crypto::AuthorityRole::Subject;
 }
 
 impl ChannelStateBodyV1 {
@@ -530,6 +532,7 @@ pub fn verify_channel_state_transition(
     receipt: &VerifiedChannelReceiptBindingV1,
     open: &VerifiedChannelOpenConsentV1,
     trust: &ChannelOpenTrustV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedChannelStateV1, ChannelError> {
     let lifecycle = reservation.snapshot().lifecycle();
     lifecycle.validate()?;
@@ -568,7 +571,8 @@ pub fn verify_channel_state_transition(
         &state.body,
         &trust.payee_id,
         trust.payee_key_epoch,
-        &trust.payee_key,
+        &trust.payee_key_id,
+        keys,
     )?;
     if state.body != expected {
         return Err(ChannelError::AuthorityVerification);
@@ -583,6 +587,7 @@ pub(super) fn verify_retained_signed_channel_state(
     state: &SignedChannelStateV1,
     open: &VerifiedChannelOpenConsentV1,
     trust: &ChannelOpenTrustV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedChannelStateV1, ChannelError> {
     state.body.validate()?;
     trust.validate()?;
@@ -590,7 +595,8 @@ pub(super) fn verify_retained_signed_channel_state(
         &state.body,
         &trust.payee_id,
         trust.payee_key_epoch,
-        &trust.payee_key,
+        &trust.payee_key_id,
+        keys,
     )?;
     let intent = &open.intent().body;
     if !trust.matches_intent(intent)

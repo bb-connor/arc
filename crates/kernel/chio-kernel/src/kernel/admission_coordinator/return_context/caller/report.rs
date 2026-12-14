@@ -1,62 +1,21 @@
 //! Authenticate historical delivery without running any admission or dispatch
 //! callback. Only the original finalization pipeline may release the output.
 use super::*;
-use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
+use crate::admission_operation::AdmissionAuthorityUse;
 use crate::caller_delivery::{
     SignedCallerDeliveryReportV1, SignedCallerDispatchAuthorizationV1, VerifiedCallerDelivery,
 };
 use crate::kernel::admission_coordinator::original_tool_recovery::same_key;
-use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::kernel_scopes::RECEIPT_EVALUATION_SCOPE_KEY;
 use crate::kernel::receipt_identity::ReceiptTenant;
-use chio_kernel_core::VerifiedCapability;
-
-/// Historical reconciliation for one kernel and the exact borrowed evidence.
-/// Only a trusted host retaining the original selection could supply this.
-/// The report is a later observation to authenticate, never an authority source.
-#[must_use]
-pub struct OriginalCallerReconciliation<'a> {
-    owner: &'a ChioKernel,
-    snapshot: &'a KernelAuthoritySnapshot,
-    verified: &'a VerifiedCapability,
-    tenant: ReceiptTenant<'a>,
-    authority: &'a OriginalAdmissionAuthority,
-    authorization: &'a SignedCallerDispatchAuthorizationV1,
-    report: &'a SignedCallerDeliveryReportV1,
-}
 
 impl ChioKernel {
     /// Accept the configured executor's original report, including after nonce
     /// or capability expiry. Authentication here confers no execution authority.
     /// Conflicting reports cannot replace a previously recorded observation.
+    /// Independent custody, never the report, selects the original authority.
     pub fn reconcile_authenticated_caller_execution_blocking(
         &self,
-        original: &OriginalCallerReconciliation<'_>,
-        authorization: &SignedCallerDispatchAuthorizationV1,
-        report: &SignedCallerDeliveryReportV1,
-    ) -> Result<ToolCallResponse, KernelError> {
-        if !std::ptr::eq(original.owner, self)
-            || !std::ptr::eq(original.authorization, authorization)
-            || !std::ptr::eq(original.report, report)
-        {
-            return Err(invalid("caller reconciliation belongs to different inputs"));
-        }
-        self.reconcile_original_caller_execution(
-            original.snapshot,
-            original.verified,
-            original.tenant,
-            original.authority,
-            authorization,
-            report,
-        )
-    }
-
-    fn reconcile_original_caller_execution(
-        &self,
-        snapshot: &KernelAuthoritySnapshot,
-        verified: &VerifiedCapability,
-        tenant: ReceiptTenant<'_>,
-        authority: &OriginalAdmissionAuthority,
         authorization: &SignedCallerDispatchAuthorizationV1,
         report: &SignedCallerDeliveryReportV1,
     ) -> Result<ToolCallResponse, KernelError> {
@@ -67,7 +26,6 @@ impl ChioKernel {
             .canonical_bytes()
             .map_err(|error| invalid(error.to_string()))?;
         let digest = chio_core::crypto::sha256_hex(&report_bytes);
-        let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
         let runtime = self.durable_runtime()?;
         let guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(0)?;
@@ -79,29 +37,10 @@ impl ChioKernel {
             )
         })?
         .ok_or_else(|| invalid("caller report original request is absent"))?;
-        authority
-            .require_binding(operation.binding(), AdmissionAuthorityUse::Historical)
-            .map_err(durable_store_error)?;
-        if operation.binding().request_namespace_digest() != namespace.digest()
-            || operation.binding().operation_id()
-                != &authorization.authorization.invocation.operation_id
+        if operation.binding().operation_id() != &authorization.authorization.invocation.operation_id
         {
             return Err(invalid(
                 "caller report does not match original operation or tenant",
-            ));
-        }
-        if !verified.matches_verified_token_body(&original.request_for_revalidation().capability)
-            || !same_key(authority.dispatch_key(), snapshot.dispatch_key())
-            || !original
-                .frozen_receipt_signing_identity()
-                .matches_receipt_key(authority.receipt_key())
-            || authority.receipt_key().id() == authority.dispatch_key().id()
-            || !snapshot.authorities().slot_keys().any(|(role, key)| {
-                role == AuthorityRole::Receipt && same_key(key, authority.receipt_key())
-            })
-        {
-            return Err(invalid(
-                "caller report differs from original Receipt or Dispatch authority",
             ));
         }
         let live_owner = runtime
@@ -116,8 +55,6 @@ impl ChioKernel {
             )
         })?
         .ok_or_else(|| invalid("caller report original nonce is absent"))?;
-        // Check this physical tuple as well as the subsequent nonce-indexed read.
-        require_caller_selection(snapshot, &operation, &original, &nonce)?;
         let frame = custody::custody_call(|| {
             runtime.store.load_caller_dispatch_context(
                 operation.binding().operation_id(),
@@ -126,7 +63,38 @@ impl ChioKernel {
             )
         })?
         .ok_or_else(|| invalid("caller report original context is absent"))?;
+        drop(guard);
+        // The host callbacks run outside the mutation lock. The live owner
+        // still excludes every other evaluation of this operation.
+        let binding = operation.binding();
+        let authority = runtime.original_authority(binding, AdmissionAuthorityUse::Fresh)?;
+        let recovery = runtime.fresh_terminal_enrollment(binding, &authority)?;
         let request = original.request_for_revalidation().clone();
+        let (snapshot, verified) = recovery.require_original_fresh(binding, &request, &authority)?;
+        let persisted = binding.to_persisted();
+        let tenant = ReceiptTenant::from_bound(persisted.authenticated_tenant_id.as_str());
+        let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
+        if binding.request_namespace_digest() != namespace.digest() {
+            return Err(invalid(
+                "caller report does not match original operation or tenant",
+            ));
+        }
+        if !verified.matches_verified_token_body(&request.capability)
+            || !same_key(authority.dispatch_key(), snapshot.dispatch_key())
+            || !original
+                .frozen_receipt_signing_identity()
+                .matches_receipt_key(authority.receipt_key())
+            || authority.receipt_key().id() == authority.dispatch_key().id()
+            || !snapshot.authorities().slot_keys().any(|(role, key)| {
+                role == AuthorityRole::Receipt && same_key(key, authority.receipt_key())
+            })
+        {
+            return Err(invalid(
+                "caller report differs from original Receipt or Dispatch authority",
+            ));
+        }
+        // Check this physical tuple as well as the subsequent nonce-indexed read.
+        require_caller_selection(snapshot, &operation, &original, &nonce)?;
         let mut admission = DurableToolAdmission {
             attempt_launch: crate::admission_operation::AdmissionDispatchLaunchV1::default(),
             operation,
@@ -137,7 +105,6 @@ impl ChioKernel {
             nonce_preflight: None,
             _live_owner: Some(live_owner),
         };
-        drop(guard);
         let delivery = self.verify_original_caller_report(
             snapshot,
             tenant,
@@ -153,7 +120,7 @@ impl ChioKernel {
         }
         // The stored report can authenticate a past observation. Its
         // signatures alone cannot authorize recording or delivering a result.
-        let _reconciliation_authority = runtime.fresh_terminal_authority(&admission, authority)?;
+        let _reconciliation_authority = runtime.fresh_terminal_authority(&admission, &authority)?;
         // No evaluation scope, live operation owner, nonce, hold or dispatch
         // authority is reconstructed from the report's untrusted fields.
         let tenant = match tenant {
@@ -196,7 +163,7 @@ impl ChioKernel {
                 }})),
             );
             let output = ToolServerOutput::Value(report.report.output.clone());
-            let _record_authority = runtime.fresh_terminal_authority(&admission, authority)?;
+            let _record_authority = runtime.fresh_terminal_authority(&admission, &authority)?;
             let returned = self.record_durable_tool_return(
                 &mut admission,
                 DurableToolReturnInput {

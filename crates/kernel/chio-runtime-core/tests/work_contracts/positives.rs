@@ -45,7 +45,7 @@ fn contract() -> WorkContract {
             server: "research".into(),
             tool: "analyze".into(),
         }]),
-        readers: (1..=4).map(|n| key(n).public_key().to_hex()).collect(),
+        readers: (1..=4).map(|n| key(n).public_key().id().to_hex()).collect(),
         max_units: 100,
         currency: "USD".into(),
         expires_at: 2000,

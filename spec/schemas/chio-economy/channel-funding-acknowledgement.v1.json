@@ -45,7 +45,7 @@
     "evmHash": { "type": "string", "pattern": "^0x[0-9a-f]{64}$" },
     "positiveInteger": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
     "text": { "type": "string", "minLength": 1, "maxLength": 2048 },
-    "publicKey": { "type": "string", "minLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$", "maxLength": 3460 },
+    "keyId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "signature": { "type": "string", "minLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$", "maxLength": 6175 },
     "escrowReference": {
       "type": "object",
@@ -60,11 +60,11 @@
     "channelSignature": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["signerId", "keyEpoch", "signerKey", "signature"],
+      "required": ["signerId", "keyEpoch", "signer", "signature"],
       "properties": {
         "signerId": { "$ref": "#/$defs/text" },
         "keyEpoch": { "$ref": "#/$defs/positiveInteger" },
-        "signerKey": { "$ref": "#/$defs/publicKey" },
+        "signer": { "$ref": "#/$defs/keyId" },
         "signature": { "$ref": "#/$defs/signature" }
       }
     }

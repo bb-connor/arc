@@ -15,7 +15,6 @@ mod swarm_request_binding;
 mod treaty_evidence;
 mod treaty_ref;
 
-use crate::pheromone_policy::{evaluate_runtime_pheromone_policy, RuntimePolicyEvaluationInput};
 use metadata::{runtime_context_denial_metadata, runtime_denial_metadata};
 use request::{admission_ref_from_request, request_has_chio_runtime_context};
 use swarm_authority::verify_swarm_authority_reference;
@@ -29,9 +28,6 @@ pub struct ChioRuntimeAdmissionHook<S> {
     store: S,
     runtime_trust_input: Option<SignedRuntimeVerifierTrustBundle>,
     trusted_verifier_keys: Vec<RuntimeTrustedVerifierKey>,
-    pheromone_query_report: Option<SignedRuntimePheromoneQueryReport>,
-    runtime_pheromone_policy: Option<SignedRuntimePheromonePolicy>,
-    runtime_peer_weights: Option<SignedRuntimePeerWeights>,
     swarm_witness_keys: Vec<PublicKey>,
     swarm_graphs: Option<Arc<dyn SwarmGraphSource>>,
     operation_owned_binding:
@@ -50,9 +46,6 @@ impl<S> ChioRuntimeAdmissionHook<S> {
             store,
             runtime_trust_input: None,
             trusted_verifier_keys: Vec::new(),
-            pheromone_query_report: None,
-            runtime_pheromone_policy: None,
-            runtime_peer_weights: None,
             swarm_witness_keys: Vec::new(),
             swarm_graphs: None,
             operation_owned_binding: binding,
@@ -67,26 +60,6 @@ impl<S> ChioRuntimeAdmissionHook<S> {
     ) -> Self {
         self.runtime_trust_input = Some(runtime_trust_input);
         self.trusted_verifier_keys = trusted_verifier_keys;
-        self
-    }
-
-    #[must_use]
-    pub fn with_pheromone_query_report(
-        mut self,
-        report: SignedRuntimePheromoneQueryReport,
-    ) -> Self {
-        self.pheromone_query_report = Some(report);
-        self
-    }
-
-    #[must_use]
-    pub fn with_runtime_pheromone_policy(
-        mut self,
-        policy: SignedRuntimePheromonePolicy,
-        peer_weights: SignedRuntimePeerWeights,
-    ) -> Self {
-        self.runtime_pheromone_policy = Some(policy);
-        self.runtime_peer_weights = Some(peer_weights);
         self
     }
 
@@ -351,25 +324,19 @@ where
             ));
         }
 
-        let mut action_class_id = None;
         let verified_treaty = match treaty_ref_from_request(context.request) {
-            Ok(Some(treaty_ref)) => {
-                action_class_id = Some(treaty_ref.action_class_id.clone());
-                Some(
-                    verify_treaty_reference_from_store(
-                        &self.store,
-                        &bundle,
-                        &treaty_ref,
-                        context.request,
-                        now_unix_ms,
-                    )
-                    .map_err(|error| {
-                        KernelError::Internal(format!(
-                            "runtime treaty revalidation failed: {error}"
-                        ))
-                    })?,
+            Ok(Some(treaty_ref)) => Some(
+                verify_treaty_reference_from_store(
+                    &self.store,
+                    &bundle,
+                    &treaty_ref,
+                    context.request,
+                    now_unix_ms,
                 )
-            }
+                .map_err(|error| {
+                    KernelError::Internal(format!("runtime treaty revalidation failed: {error}"))
+                })?,
+            ),
             Ok(None) if context.request.federated_origin_kernel_id.is_some() => {
                 return Err(KernelError::Internal(
                     "runtime treaty context disappeared before dispatch".to_string(),
@@ -390,29 +357,13 @@ where
             verified_swarm.as_ref(),
         )?;
 
-        let (policy_decision, _) =
-            evaluate_runtime_pheromone_policy(RuntimePolicyEvaluationInput {
-                policy: self.runtime_pheromone_policy.as_ref(),
-                peer_weights: self.runtime_peer_weights.as_ref(),
-                query_report: self.pheromone_query_report.as_ref(),
-                runtime_trust_input: self.runtime_trust_input.as_ref(),
-                trusted_verifier_keys: &self.trusted_verifier_keys,
-                bundle: &bundle,
-                action_class_id: action_class_id.as_deref(),
-                now_unix_ms,
-                checks: &mut checks,
-            })
-            .map_err(|code| {
-                KernelError::Internal(format!(
-                    "runtime pheromone policy revalidation failed: {code}"
-                ))
-            })?;
-        if policy_decision
-            .as_ref()
-            .is_some_and(|decision| matches!(decision.decision.as_str(), "deny" | "escalate"))
-        {
+        // No destructive-admission gate exists until its replacement lands,
+        // so a destructive admission never revalidates for dispatch.
+        if bundle.destructive {
             return Err(KernelError::Internal(
-                "runtime pheromone policy no longer allows dispatch".to_string(),
+                "runtime destructive admission revalidation failed: \
+                 destructive_admission_gate_unavailable"
+                    .to_string(),
             ));
         }
         Ok(())

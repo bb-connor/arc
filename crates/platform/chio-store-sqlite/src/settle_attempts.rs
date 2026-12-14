@@ -1120,7 +1120,10 @@ mod tests {
     #[test]
     fn alongside_store_copies_the_receipt_writer_binding() {
         let directory = tempfile::tempdir().test_expect("temporary directory");
-        let receipts = crate::SqliteReceiptStore::open(directory.path().join("receipts.db"))
+        let receipts = crate::SqliteReceiptStore::open(
+            directory.path().join("receipts.db"),
+            crate::evidence_export::tests::evidence_receipt_trust(),
+        )
             .test_expect("receipt store opens");
         let alongside =
             SqliteSettlementOutcomeStore::open_alongside(&receipts).test_expect("alongside opens");

@@ -57,6 +57,7 @@ pub(super) enum ReportReadExhaustion {
 
 pub(super) struct ReportReadBudget {
     trusted: Arc<TrustedKernelKeys>,
+    capability_keys: Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync>,
     pub limits: ReportReadLimits,
     surface: &'static str,
     rows: u64,
@@ -70,9 +71,11 @@ impl ReportReadBudget {
         surface: &'static str,
         limits: ReportReadLimits,
         trusted: Arc<TrustedKernelKeys>,
+        capability_keys: Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync>,
     ) -> Self {
         Self {
             trusted,
+            capability_keys,
             limits,
             surface,
             rows: 0,
@@ -253,6 +256,7 @@ impl<'connection> ReportSnapshot<'connection> {
         surface: &'static str,
         limits: ReportReadLimits,
         trusted: Arc<TrustedKernelKeys>,
+        capability_keys: Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync>,
     ) -> Result<Self, ReceiptStoreError> {
         let transaction = rusqlite::Transaction::new_unchecked(
             connection,
@@ -270,7 +274,7 @@ impl<'connection> ReportSnapshot<'connection> {
         Ok(Self {
             progress,
             transaction,
-            accounting: ReportReadBudget::new(surface, limits, trusted),
+            accounting: ReportReadBudget::new(surface, limits, trusted, capability_keys),
         })
     }
 

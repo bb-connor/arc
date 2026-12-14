@@ -519,6 +519,7 @@ pub(crate) fn validate_adopted_claim_log_delta(
     floor_entry_seq: u64,
     max_entry_seq: u64,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
     // `trusted_retention_watermark` opens the archive and re-hashes every
     // covered checkpoint, so calling it on every append would make steady-state
@@ -530,7 +531,11 @@ pub(crate) fn validate_adopted_claim_log_delta(
     // cannot move it, and the hot path skips the archive entirely.
     let raw_watermark = retention_watermark(connection)?.unwrap_or(0);
     let effective_floor = if raw_watermark > floor_entry_seq {
-        floor_entry_seq.max(trusted_retention_watermark(connection, trusted)?)
+        floor_entry_seq.max(trusted_retention_watermark(
+            connection,
+            trusted,
+            checkpoints,
+        )?)
     } else {
         floor_entry_seq
     };
@@ -911,6 +916,7 @@ pub(crate) fn drop_transparency_projection_guards(
 
 pub(crate) fn validate_checkpoint_transparency_projections(
     connection: &Connection,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
     let rows = load_all_persisted_checkpoint_rows(connection)?;
     let mut parsed_checkpoints = Vec::with_capacity(rows.len());
@@ -919,19 +925,13 @@ pub(crate) fn validate_checkpoint_transparency_projections(
     let mut expected_publications = Vec::with_capacity(rows.len());
 
     for row in rows {
-        let checkpoint = parse_persisted_checkpoint_row(row.clone())?;
+        let checkpoint = parse_persisted_checkpoint_row(row.clone(), checkpoints)?;
         if let Some(predecessor) = parsed_checkpoints.last() {
-            chio_kernel_core::evidence_verify::verify_integrity_embedded_key_predecessor(
-                predecessor,
-                &checkpoint,
-            )
-            .map_err(checkpoint_error_to_receipt_store)?;
+            verify_trusted_checkpoint_predecessor(predecessor, &checkpoint, checkpoints)?;
         }
-        let publication = chio_kernel_core::evidence_verify::build_checkpoint_publication(
-            &checkpoint,
-            std::slice::from_ref(&checkpoint.body.kernel_key),
-        )
-        .map_err(checkpoint_error_to_receipt_store)?;
+        let publication =
+            chio_kernel_core::evidence_verify::build_checkpoint_publication(&checkpoint, checkpoints)
+                .map_err(checkpoint_error_to_receipt_store)?;
 
         expected_heads.push(CheckpointTreeHeadProjectionRow {
             checkpoint_seq: row.checkpoint_seq,
@@ -950,7 +950,7 @@ pub(crate) fn validate_checkpoint_transparency_projections(
             publication_schema: publication.schema,
             merkle_root: publication.merkle_root.to_hex(),
             published_at: publication.published_at,
-            kernel_key: publication.kernel_key.to_text(),
+            kernel_key: publication.signer.to_hex(),
             log_tree_size: publication.log_tree_size,
             entry_start_seq: publication.entry_start_seq,
             entry_end_seq: publication.entry_end_seq,

@@ -1,12 +1,12 @@
 CREATE TABLE IF NOT EXISTS fiscal_authority_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     state_json BLOB NOT NULL CHECK (typeof(state_json) = 'blob' AND length(state_json) BETWEEN 1 AND 4194304),
-    finalized_checkpoint_digest TEXT NOT NULL CHECK (
-        typeof(finalized_checkpoint_digest) = 'text'
-        AND length(finalized_checkpoint_digest) = 64
-        AND instr(finalized_checkpoint_digest, char(0)) = 0
-        AND octet_length(finalized_checkpoint_digest) <= 256
-        AND finalized_checkpoint_digest NOT GLOB '*[^0-9a-f]*'
+    finalized_checkpoint_ref TEXT NOT NULL CHECK (
+        typeof(finalized_checkpoint_ref) = 'text'
+        AND length(finalized_checkpoint_ref) = 64
+        AND instr(finalized_checkpoint_ref, char(0)) = 0
+        AND octet_length(finalized_checkpoint_ref) <= 256
+        AND finalized_checkpoint_ref NOT GLOB '*[^0-9a-f]*'
     ),
     state_version INTEGER NOT NULL CHECK (state_version > 0)
 );
@@ -26,9 +26,9 @@ CREATE TABLE IF NOT EXISTS fiscal_charters (
     charter_id TEXT PRIMARY KEY CHECK (
         length(charter_id) = 64 AND instr(charter_id, char(0)) = 0 AND octet_length(charter_id) <= 256 AND charter_id NOT GLOB '*[^0-9a-f]*'
     ),
-    charter_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(charter_digest) = 'text'
-        AND length(charter_digest) = 64 AND instr(charter_digest, char(0)) = 0 AND octet_length(charter_digest) <= 256 AND charter_digest NOT GLOB '*[^0-9a-f]*'
+    charter_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(charter_ref) = 'text'
+        AND length(charter_ref) = 64 AND instr(charter_ref, char(0)) = 0 AND octet_length(charter_ref) <= 256 AND charter_ref NOT GLOB '*[^0-9a-f]*'
     ),
     charter_sequence INTEGER NOT NULL CHECK (charter_sequence > 0),
     lifecycle_state TEXT NOT NULL CHECK (lifecycle_state IN ('proposed', 'pinned', 'active', 'superseded')),
@@ -39,9 +39,9 @@ CREATE TABLE IF NOT EXISTS fiscal_schedules (
     schedule_id TEXT PRIMARY KEY CHECK (
         length(schedule_id) = 64 AND instr(schedule_id, char(0)) = 0 AND octet_length(schedule_id) <= 256 AND schedule_id NOT GLOB '*[^0-9a-f]*'
     ),
-    schedule_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(schedule_digest) = 'text'
-        AND length(schedule_digest) = 64 AND instr(schedule_digest, char(0)) = 0 AND octet_length(schedule_digest) <= 256 AND schedule_digest NOT GLOB '*[^0-9a-f]*'
+    schedule_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(schedule_ref) = 'text'
+        AND length(schedule_ref) = 64 AND instr(schedule_ref, char(0)) = 0 AND octet_length(schedule_ref) <= 256 AND schedule_ref NOT GLOB '*[^0-9a-f]*'
     ),
     domain_json TEXT NOT NULL CHECK (domain_json <> ''),
     schedule_sequence INTEGER NOT NULL CHECK (schedule_sequence > 0),
@@ -53,9 +53,9 @@ CREATE TABLE IF NOT EXISTS fiscal_proposals (
     proposal_id TEXT PRIMARY KEY CHECK (
         length(proposal_id) = 64 AND instr(proposal_id, char(0)) = 0 AND octet_length(proposal_id) <= 256 AND proposal_id NOT GLOB '*[^0-9a-f]*'
     ),
-    proposal_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(proposal_digest) = 'text'
-        AND length(proposal_digest) = 64 AND instr(proposal_digest, char(0)) = 0 AND octet_length(proposal_digest) <= 256 AND proposal_digest NOT GLOB '*[^0-9a-f]*'
+    proposal_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(proposal_ref) = 'text'
+        AND length(proposal_ref) = 64 AND instr(proposal_ref, char(0)) = 0 AND octet_length(proposal_ref) <= 256 AND proposal_ref NOT GLOB '*[^0-9a-f]*'
     ),
     signed_json BLOB NOT NULL CHECK (typeof(signed_json) = 'blob' AND length(signed_json) BETWEEN 1 AND 4194304)
 );
@@ -64,9 +64,9 @@ CREATE TABLE IF NOT EXISTS fiscal_proposal_admissions (
     admission_id TEXT PRIMARY KEY CHECK (
         length(admission_id) = 64 AND instr(admission_id, char(0)) = 0 AND octet_length(admission_id) <= 256 AND admission_id NOT GLOB '*[^0-9a-f]*'
     ),
-    admission_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(admission_digest) = 'text'
-        AND length(admission_digest) = 64 AND instr(admission_digest, char(0)) = 0 AND octet_length(admission_digest) <= 256 AND admission_digest NOT GLOB '*[^0-9a-f]*'
+    admission_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(admission_ref) = 'text'
+        AND length(admission_ref) = 64 AND instr(admission_ref, char(0)) = 0 AND octet_length(admission_ref) <= 256 AND admission_ref NOT GLOB '*[^0-9a-f]*'
     ),
     admitted_at INTEGER NOT NULL CHECK (admitted_at > 0),
     status TEXT NOT NULL CHECK (status IN ('admitted', 'activated')),
@@ -87,9 +87,9 @@ CREATE TABLE IF NOT EXISTS fiscal_approvals (
     approval_id TEXT PRIMARY KEY CHECK (
         length(approval_id) = 64 AND instr(approval_id, char(0)) = 0 AND octet_length(approval_id) <= 256 AND approval_id NOT GLOB '*[^0-9a-f]*'
     ),
-    approval_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(approval_digest) = 'text'
-        AND length(approval_digest) = 64 AND instr(approval_digest, char(0)) = 0 AND octet_length(approval_digest) <= 256 AND approval_digest NOT GLOB '*[^0-9a-f]*'
+    approval_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(approval_ref) = 'text'
+        AND length(approval_ref) = 64 AND instr(approval_ref, char(0)) = 0 AND octet_length(approval_ref) <= 256 AND approval_ref NOT GLOB '*[^0-9a-f]*'
     ),
     signed_json BLOB NOT NULL CHECK (typeof(signed_json) = 'blob' AND length(signed_json) BETWEEN 1 AND 4194304)
 );
@@ -98,9 +98,9 @@ CREATE TABLE IF NOT EXISTS fiscal_activations (
     activation_id TEXT PRIMARY KEY CHECK (
         length(activation_id) = 64 AND instr(activation_id, char(0)) = 0 AND octet_length(activation_id) <= 256 AND activation_id NOT GLOB '*[^0-9a-f]*'
     ),
-    activation_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(activation_digest) = 'text'
-        AND length(activation_digest) = 64 AND instr(activation_digest, char(0)) = 0 AND octet_length(activation_digest) <= 256 AND activation_digest NOT GLOB '*[^0-9a-f]*'
+    activation_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(activation_ref) = 'text'
+        AND length(activation_ref) = 64 AND instr(activation_ref, char(0)) = 0 AND octet_length(activation_ref) <= 256 AND activation_ref NOT GLOB '*[^0-9a-f]*'
     ),
     signed_json BLOB NOT NULL CHECK (typeof(signed_json) = 'blob' AND length(signed_json) BETWEEN 1 AND 4194304)
 );
@@ -109,9 +109,9 @@ CREATE TABLE IF NOT EXISTS fiscal_runtime_readiness (
     readiness_id TEXT PRIMARY KEY CHECK (
         length(readiness_id) = 64 AND instr(readiness_id, char(0)) = 0 AND octet_length(readiness_id) <= 256 AND readiness_id NOT GLOB '*[^0-9a-f]*'
     ),
-    readiness_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(readiness_digest) = 'text'
-        AND length(readiness_digest) = 64 AND instr(readiness_digest, char(0)) = 0 AND octet_length(readiness_digest) <= 256 AND readiness_digest NOT GLOB '*[^0-9a-f]*'
+    readiness_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(readiness_ref) = 'text'
+        AND length(readiness_ref) = 64 AND instr(readiness_ref, char(0)) = 0 AND octet_length(readiness_ref) <= 256 AND readiness_ref NOT GLOB '*[^0-9a-f]*'
     ),
     readiness_sequence INTEGER NOT NULL UNIQUE CHECK (readiness_sequence > 0),
     registry_json BLOB NOT NULL CHECK (typeof(registry_json) = 'blob' AND length(registry_json) BETWEEN 1 AND 4194304),
@@ -121,12 +121,12 @@ CREATE TABLE IF NOT EXISTS fiscal_runtime_readiness (
 CREATE TABLE IF NOT EXISTS fiscal_fee_schedule_bindings (
     fee_schedule_id TEXT PRIMARY KEY CHECK (fee_schedule_id <> ''),
     fiscal_schedule_id TEXT NOT NULL UNIQUE,
-    fiscal_schedule_digest TEXT NOT NULL CHECK (
-        typeof(fiscal_schedule_digest) = 'text'
-        AND length(fiscal_schedule_digest) = 64
-        AND instr(fiscal_schedule_digest, char(0)) = 0
-        AND octet_length(fiscal_schedule_digest) <= 256
-        AND fiscal_schedule_digest NOT GLOB '*[^0-9a-f]*'
+    fiscal_schedule_ref TEXT NOT NULL CHECK (
+        typeof(fiscal_schedule_ref) = 'text'
+        AND length(fiscal_schedule_ref) = 64
+        AND instr(fiscal_schedule_ref, char(0)) = 0
+        AND octet_length(fiscal_schedule_ref) <= 256
+        AND fiscal_schedule_ref NOT GLOB '*[^0-9a-f]*'
     ),
     envelope_digest TEXT NOT NULL CHECK (
         typeof(envelope_digest) = 'text'
@@ -139,8 +139,8 @@ CREATE TABLE IF NOT EXISTS fiscal_fee_schedule_bindings (
 );
 
 CREATE TABLE IF NOT EXISTS fiscal_continuity_checkpoints (
-    checkpoint_digest TEXT PRIMARY KEY CHECK (
-        length(checkpoint_digest) = 64 AND instr(checkpoint_digest, char(0)) = 0 AND octet_length(checkpoint_digest) <= 256 AND checkpoint_digest NOT GLOB '*[^0-9a-f]*'
+    checkpoint_ref TEXT PRIMARY KEY CHECK (
+        length(checkpoint_ref) = 64 AND instr(checkpoint_ref, char(0)) = 0 AND octet_length(checkpoint_ref) <= 256 AND checkpoint_ref NOT GLOB '*[^0-9a-f]*'
     ),
     continuity_sequence INTEGER NOT NULL UNIQUE CHECK (continuity_sequence >= 0),
     status TEXT NOT NULL CHECK (status IN ('finalized', 'staged')),
@@ -151,30 +151,30 @@ CREATE TABLE IF NOT EXISTS fiscal_staged_transitions (
     transition_id TEXT PRIMARY KEY CHECK (
         length(transition_id) = 64 AND instr(transition_id, char(0)) = 0 AND octet_length(transition_id) <= 256 AND transition_id NOT GLOB '*[^0-9a-f]*'
     ),
-    current_checkpoint_digest TEXT NOT NULL,
-    next_checkpoint_digest TEXT NOT NULL UNIQUE,
+    current_checkpoint_ref TEXT NOT NULL,
+    next_checkpoint_ref TEXT NOT NULL UNIQUE,
     proof_json BLOB NOT NULL CHECK (typeof(proof_json) = 'blob' AND length(proof_json) BETWEEN 1 AND 4194304),
     status TEXT NOT NULL CHECK (status IN (
         'db_staged', 'fiscal_anchor_advanced', 'db_finalized', 'discarded'
     )),
     stage_version INTEGER NOT NULL CHECK (stage_version > 0),
-    FOREIGN KEY (current_checkpoint_digest)
-        REFERENCES fiscal_continuity_checkpoints(checkpoint_digest),
-    FOREIGN KEY (next_checkpoint_digest)
-        REFERENCES fiscal_continuity_checkpoints(checkpoint_digest)
+    FOREIGN KEY (current_checkpoint_ref)
+        REFERENCES fiscal_continuity_checkpoints(checkpoint_ref),
+    FOREIGN KEY (next_checkpoint_ref)
+        REFERENCES fiscal_continuity_checkpoints(checkpoint_ref)
 );
 
 CREATE TABLE IF NOT EXISTS fiscal_staged_activation_mutations (
     transition_id TEXT PRIMARY KEY,
     activation_id TEXT NOT NULL UNIQUE,
-    activation_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(activation_digest) = 'text'
-        AND length(activation_digest) = 64 AND instr(activation_digest, char(0)) = 0 AND octet_length(activation_digest) <= 256 AND activation_digest NOT GLOB '*[^0-9a-f]*'
+    activation_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(activation_ref) = 'text'
+        AND length(activation_ref) = 64 AND instr(activation_ref, char(0)) = 0 AND octet_length(activation_ref) <= 256 AND activation_ref NOT GLOB '*[^0-9a-f]*'
     ),
     admission_id TEXT NOT NULL UNIQUE,
-    admission_digest TEXT NOT NULL CHECK (
-        typeof(admission_digest) = 'text'
-        AND length(admission_digest) = 64 AND instr(admission_digest, char(0)) = 0 AND octet_length(admission_digest) <= 256 AND admission_digest NOT GLOB '*[^0-9a-f]*'
+    admission_ref TEXT NOT NULL CHECK (
+        typeof(admission_ref) = 'text'
+        AND length(admission_ref) = 64 AND instr(admission_ref, char(0)) = 0 AND octet_length(admission_ref) <= 256 AND admission_ref NOT GLOB '*[^0-9a-f]*'
     ),
     expected_admission_version INTEGER NOT NULL CHECK (expected_admission_version > 0),
     activated_admission_version INTEGER NOT NULL CHECK (
@@ -185,23 +185,23 @@ CREATE TABLE IF NOT EXISTS fiscal_staged_activation_mutations (
         AND length(activated_admission_json) BETWEEN 1 AND 4194304
     ),
     candidate_schedule_id TEXT NOT NULL UNIQUE,
-    candidate_schedule_digest TEXT NOT NULL CHECK (
-        typeof(candidate_schedule_digest) = 'text'
-        AND length(candidate_schedule_digest) = 64
-        AND instr(candidate_schedule_digest, char(0)) = 0
-        AND octet_length(candidate_schedule_digest) <= 256
-        AND candidate_schedule_digest NOT GLOB '*[^0-9a-f]*'
+    candidate_schedule_ref TEXT NOT NULL CHECK (
+        typeof(candidate_schedule_ref) = 'text'
+        AND length(candidate_schedule_ref) = 64
+        AND instr(candidate_schedule_ref, char(0)) = 0
+        AND octet_length(candidate_schedule_ref) <= 256
+        AND candidate_schedule_ref NOT GLOB '*[^0-9a-f]*'
     ),
     predecessor_schedule_id TEXT,
-    predecessor_schedule_digest TEXT CHECK (
-        predecessor_schedule_digest IS NULL OR (
-            length(predecessor_schedule_digest) = 64
-            AND instr(predecessor_schedule_digest, char(0)) = 0
-            AND octet_length(predecessor_schedule_digest) <= 256
-            AND predecessor_schedule_digest NOT GLOB '*[^0-9a-f]*'
+    predecessor_schedule_ref TEXT CHECK (
+        predecessor_schedule_ref IS NULL OR (
+            length(predecessor_schedule_ref) = 64
+            AND instr(predecessor_schedule_ref, char(0)) = 0
+            AND octet_length(predecessor_schedule_ref) <= 256
+            AND predecessor_schedule_ref NOT GLOB '*[^0-9a-f]*'
         )
     ),
-    CHECK ((predecessor_schedule_id IS NULL) = (predecessor_schedule_digest IS NULL)),
+    CHECK ((predecessor_schedule_id IS NULL) = (predecessor_schedule_ref IS NULL)),
     FOREIGN KEY (transition_id) REFERENCES fiscal_staged_transitions(transition_id),
     FOREIGN KEY (activation_id) REFERENCES fiscal_activations(activation_id),
     FOREIGN KEY (admission_id) REFERENCES fiscal_proposal_admissions(admission_id),
@@ -212,14 +212,14 @@ CREATE TABLE IF NOT EXISTS fiscal_staged_activation_mutations (
 CREATE TABLE IF NOT EXISTS fiscal_staged_rotation_mutations (
     transition_id TEXT PRIMARY KEY,
     activation_id TEXT NOT NULL UNIQUE,
-    activation_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(activation_digest) = 'text'
-        AND length(activation_digest) = 64 AND instr(activation_digest, char(0)) = 0 AND octet_length(activation_digest) <= 256 AND activation_digest NOT GLOB '*[^0-9a-f]*'
+    activation_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(activation_ref) = 'text'
+        AND length(activation_ref) = 64 AND instr(activation_ref, char(0)) = 0 AND octet_length(activation_ref) <= 256 AND activation_ref NOT GLOB '*[^0-9a-f]*'
     ),
     admission_id TEXT NOT NULL UNIQUE,
-    admission_digest TEXT NOT NULL CHECK (
-        typeof(admission_digest) = 'text'
-        AND length(admission_digest) = 64 AND instr(admission_digest, char(0)) = 0 AND octet_length(admission_digest) <= 256 AND admission_digest NOT GLOB '*[^0-9a-f]*'
+    admission_ref TEXT NOT NULL CHECK (
+        typeof(admission_ref) = 'text'
+        AND length(admission_ref) = 64 AND instr(admission_ref, char(0)) = 0 AND octet_length(admission_ref) <= 256 AND admission_ref NOT GLOB '*[^0-9a-f]*'
     ),
     expected_admission_version INTEGER NOT NULL CHECK (expected_admission_version > 0),
     activated_admission_version INTEGER NOT NULL CHECK (
@@ -230,20 +230,20 @@ CREATE TABLE IF NOT EXISTS fiscal_staged_rotation_mutations (
         AND length(activated_admission_json) BETWEEN 1 AND 4194304
     ),
     successor_charter_id TEXT NOT NULL UNIQUE,
-    successor_charter_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(successor_charter_digest) = 'text'
-        AND length(successor_charter_digest) = 64
-        AND instr(successor_charter_digest, char(0)) = 0
-        AND octet_length(successor_charter_digest) <= 256
-        AND successor_charter_digest NOT GLOB '*[^0-9a-f]*'
+    successor_charter_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(successor_charter_ref) = 'text'
+        AND length(successor_charter_ref) = 64
+        AND instr(successor_charter_ref, char(0)) = 0
+        AND octet_length(successor_charter_ref) <= 256
+        AND successor_charter_ref NOT GLOB '*[^0-9a-f]*'
     ),
     predecessor_charter_id TEXT NOT NULL UNIQUE,
-    predecessor_charter_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(predecessor_charter_digest) = 'text'
-        AND length(predecessor_charter_digest) = 64
-        AND instr(predecessor_charter_digest, char(0)) = 0
-        AND octet_length(predecessor_charter_digest) <= 256
-        AND predecessor_charter_digest NOT GLOB '*[^0-9a-f]*'
+    predecessor_charter_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(predecessor_charter_ref) = 'text'
+        AND length(predecessor_charter_ref) = 64
+        AND instr(predecessor_charter_ref, char(0)) = 0
+        AND octet_length(predecessor_charter_ref) <= 256
+        AND predecessor_charter_ref NOT GLOB '*[^0-9a-f]*'
     ),
     FOREIGN KEY (transition_id) REFERENCES fiscal_staged_transitions(transition_id),
     FOREIGN KEY (activation_id) REFERENCES fiscal_activations(activation_id),
@@ -256,20 +256,20 @@ CREATE TABLE IF NOT EXISTS fiscal_staged_rotation_schedules (
     transition_id TEXT NOT NULL,
     domain_json TEXT NOT NULL CHECK (domain_json <> ''),
     candidate_schedule_id TEXT NOT NULL UNIQUE,
-    candidate_schedule_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(candidate_schedule_digest) = 'text'
-        AND length(candidate_schedule_digest) = 64
-        AND instr(candidate_schedule_digest, char(0)) = 0
-        AND octet_length(candidate_schedule_digest) <= 256
-        AND candidate_schedule_digest NOT GLOB '*[^0-9a-f]*'
+    candidate_schedule_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(candidate_schedule_ref) = 'text'
+        AND length(candidate_schedule_ref) = 64
+        AND instr(candidate_schedule_ref, char(0)) = 0
+        AND octet_length(candidate_schedule_ref) <= 256
+        AND candidate_schedule_ref NOT GLOB '*[^0-9a-f]*'
     ),
     predecessor_schedule_id TEXT NOT NULL UNIQUE,
-    predecessor_schedule_digest TEXT NOT NULL UNIQUE CHECK (
-        typeof(predecessor_schedule_digest) = 'text'
-        AND length(predecessor_schedule_digest) = 64
-        AND instr(predecessor_schedule_digest, char(0)) = 0
-        AND octet_length(predecessor_schedule_digest) <= 256
-        AND predecessor_schedule_digest NOT GLOB '*[^0-9a-f]*'
+    predecessor_schedule_ref TEXT NOT NULL UNIQUE CHECK (
+        typeof(predecessor_schedule_ref) = 'text'
+        AND length(predecessor_schedule_ref) = 64
+        AND instr(predecessor_schedule_ref, char(0)) = 0
+        AND octet_length(predecessor_schedule_ref) <= 256
+        AND predecessor_schedule_ref NOT GLOB '*[^0-9a-f]*'
     ),
     PRIMARY KEY (transition_id, domain_json),
     FOREIGN KEY (transition_id) REFERENCES fiscal_staged_rotation_mutations(transition_id),
@@ -309,11 +309,11 @@ CREATE TABLE IF NOT EXISTS fiscal_projection_commits (
 );
 
 CREATE TRIGGER IF NOT EXISTS fiscal_signed_artifacts_immutable
-BEFORE UPDATE OF charter_id, charter_digest, charter_sequence, signed_json
+BEFORE UPDATE OF charter_id, charter_ref, charter_sequence, signed_json
 ON fiscal_charters
 BEGIN SELECT RAISE(ABORT, 'signed fiscal charter is immutable'); END;
 CREATE TRIGGER IF NOT EXISTS fiscal_signed_schedules_immutable
-BEFORE UPDATE OF schedule_id, schedule_digest, domain_json, schedule_sequence, signed_json
+BEFORE UPDATE OF schedule_id, schedule_ref, domain_json, schedule_sequence, signed_json
 ON fiscal_schedules
 BEGIN SELECT RAISE(ABORT, 'signed fiscal schedule is immutable'); END;
 CREATE TRIGGER IF NOT EXISTS fiscal_signed_proposals_immutable
@@ -350,7 +350,7 @@ CREATE TRIGGER IF NOT EXISTS fiscal_staged_rotation_schedules_no_delete
 BEFORE DELETE ON fiscal_staged_rotation_schedules
 BEGIN SELECT RAISE(ABORT, 'fiscal staged rotation schedules are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS fiscal_checkpoints_immutable
-BEFORE UPDATE OF checkpoint_digest, continuity_sequence, signed_json
+BEFORE UPDATE OF checkpoint_ref, continuity_sequence, signed_json
 ON fiscal_continuity_checkpoints
 BEGIN SELECT RAISE(ABORT, 'signed fiscal checkpoint is immutable'); END;
 CREATE TRIGGER IF NOT EXISTS fiscal_projection_commits_immutable

@@ -5,8 +5,8 @@ use chio_attest_buyer_core::trust_bundle::{
 };
 
 use crate::{
-    required_window, validate_hex, validate_key_id_matches_public_key, validate_non_empty,
-    validate_sha256, AuthorityProfileDocument, ChioAuthorityError, ChioRevocationAuthority,
+    required_window, validate_key_id_matches_public_key, validate_non_empty,
+    AuthorityProfileDocument, ChioAuthorityError, ChioRevocationAuthority,
     AUTHORITY_PROFILE_SCHEMA,
 };
 
@@ -18,30 +18,13 @@ impl AuthorityProfileDocument {
                 self.schema
             )));
         }
-        if self.trusted_bbs_issuers.is_empty()
-            || self.lease_authorities.is_empty()
+        if self.lease_authorities.is_empty()
             || self.governance_authorities.is_empty()
             || self.runtime_policy_issuer_public_keys.is_empty()
         {
             return Err(ChioAuthorityError::Profile(
-                "authority profile must contain BBS issuers, lease authorities, governance authorities, and runtime policy issuers".to_string(),
+                "authority profile must contain lease authorities, governance authorities, and runtime policy issuers".to_string(),
             ));
-        }
-        let mut issuers = BTreeSet::new();
-        for issuer in &self.trusted_bbs_issuers {
-            validate_sha256(
-                &issuer.issuer_fingerprint,
-                "trustedBbsIssuers.issuerFingerprint",
-            )
-            .map_err(ChioAuthorityError::Profile)?;
-            validate_hex(&issuer.public_key_hex, "trustedBbsIssuers.publicKeyHex")
-                .map_err(ChioAuthorityError::Profile)?;
-            if !issuers.insert(&issuer.issuer_fingerprint) {
-                return Err(ChioAuthorityError::Profile(format!(
-                    "duplicate BBS issuer {}",
-                    issuer.issuer_fingerprint
-                )));
-            }
         }
 
         let mut lease_issuers = BTreeSet::new();

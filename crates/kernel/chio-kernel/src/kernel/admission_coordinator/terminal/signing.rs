@@ -67,12 +67,11 @@ fn mismatch() -> KernelError {
 impl DurableAdmissionRuntime {
     // The operation authority pins both public keys. Only the independently
     // enrolled full verification can provide the signer and original grant.
-    pub(super) fn fresh_terminal_enrollment(
+    pub(in crate::kernel::admission_coordinator) fn fresh_terminal_enrollment(
         &self,
-        admission: &DurableToolAdmission,
+        binding: &AdmissionOperationBindingV1,
         original: &OriginalAdmissionAuthority,
     ) -> Result<OriginalToolRecovery, KernelError> {
-        let binding = admission.operation.binding();
         original
             .require_binding(binding, AdmissionAuthorityUse::Fresh)
             .map_err(durable_store_error)?;

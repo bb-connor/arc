@@ -228,8 +228,8 @@ pub fn receipt(
             })),
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: authority.public_key(),
-            bbs_projection_version: None,
+            signer: authority.public_key().id(),
+            subject: None,
         },
         authority,
     )?)

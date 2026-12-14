@@ -3,8 +3,8 @@ use super::*;
 fn selected_context_package() -> MercuryProofPackage {
     let manifest = sample_mercury_bundle_manifest();
     let bundle_ref = MercuryBundleReference::from_manifest(&manifest).expect("bundle ref");
-    let selected_keypair = Keypair::generate();
-    let checkpoint_keypair = Keypair::generate();
+    let selected_keypair = fixture_key();
+    let checkpoint_keypair = fixture_key();
     let context_receipt = sample_receipt(1);
     let selected_metadata = metadata_with_bundle_refs(vec![bundle_ref]);
     let selected_action =
@@ -28,7 +28,8 @@ fn selected_context_package() -> MercuryProofPackage {
         1,
         1,
         std::slice::from_ref(&context_canonical),
-        &checkpoint_keypair,
+        CheckpointSigner::new(&checkpoint_role_signer(&checkpoint_keypair))
+            .expect("checkpoint signer"),
     )
     .expect("context checkpoint");
     let context_chain_leaf = checkpoint_chain_leaf_hash(&context_checkpoint.body)
@@ -38,11 +39,12 @@ fn selected_context_package() -> MercuryProofPackage {
         2,
         2,
         std::slice::from_ref(&selected_canonical),
-        &checkpoint_keypair,
+        CheckpointSigner::new(&checkpoint_role_signer(&checkpoint_keypair))
+            .expect("checkpoint signer"),
         Some(
             &chio_kernel_core::evidence_verify::validate_checkpoint(
                 &context_checkpoint,
-                std::slice::from_ref(&context_checkpoint.body.kernel_key),
+                &FixtureCheckpointKeys,
             )
             .expect("verified predecessor"),
         ),
@@ -88,6 +90,7 @@ fn selected_context_package() -> MercuryProofPackage {
         MercuryPublicationProfile::pilot_default(),
         None,
         vec![manifest],
+        &FixtureCheckpointKeys,
     )
     .expect("selected proof package")
 }
@@ -108,6 +111,7 @@ fn rebuild_with_query(
         package.publication_profile.clone(),
         package.checkpoint_transparency.clone(),
         package.bundle_manifests.clone(),
+        &FixtureCheckpointKeys,
     )
     .expect("rebuilt proof package")
 }
@@ -132,7 +136,11 @@ fn tenant_time_scoped_context_uses_selected_receipt_coverage() {
     assert!(!structural_report.verifier_equivalent);
     let trusted_keys = trusted_authority_keys(&package.chio_bundle);
     let trusted_report = package
-        .verify_with_trusted_kernel_keys(1_775_137_921, &trusted_keys)
+        .verify_with_trusted_kernel_keys(
+            1_775_137_921,
+            &trusted_keys.receipts,
+            &trusted_keys.checkpoints,
+        )
         .expect("trusted selected receipt verification");
     assert!(!trusted_report.verifier_equivalent);
     assert!(trusted_report.steps.iter().any(|step| {
@@ -185,7 +193,11 @@ fn unsigned_query_mutation_cannot_elevate_selected_coverage() {
 
     let trusted_keys = trusted_authority_keys(&package.chio_bundle);
     let error = package
-        .verify_with_trusted_kernel_keys(1_775_137_923, &trusted_keys)
+        .verify_with_trusted_kernel_keys(
+            1_775_137_923,
+            &trusted_keys.receipts,
+            &trusted_keys.checkpoints,
+        )
         .expect_err("unsigned query mutation cannot gain verifier equivalence");
     assert!(
         error.to_string().contains(
@@ -233,7 +245,11 @@ fn content_addressed_query_rebuild_cannot_elevate_full_batch_selection() {
     );
     let selected_keys = trusted_authority_keys(&selected_package.chio_bundle);
     let selected_report = selected_package
-        .verify_with_trusted_kernel_keys(1_775_137_924, &selected_keys)
+        .verify_with_trusted_kernel_keys(
+            1_775_137_924,
+            &selected_keys.receipts,
+            &selected_keys.checkpoints,
+        )
         .expect("trusted selected full-batch verification");
     assert!(!selected_report.verifier_equivalent);
 
@@ -253,7 +269,11 @@ fn content_addressed_query_rebuild_cannot_elevate_full_batch_selection() {
     );
     let repackaged_keys = trusted_authority_keys(&repackaged.chio_bundle);
     let repackaged_report = repackaged
-        .verify_with_trusted_kernel_keys(1_775_137_925, &repackaged_keys)
+        .verify_with_trusted_kernel_keys(
+            1_775_137_925,
+            &repackaged_keys.receipts,
+            &repackaged_keys.checkpoints,
+        )
         .expect("trusted repackaged full-batch verification");
     assert!(!repackaged_report.verifier_equivalent);
     assert!(repackaged_report.steps.iter().any(|step| {
@@ -280,7 +300,11 @@ fn content_addressed_query_rebuild_cannot_elevate_full_batch_selection() {
         Some(false)
     );
     let inquiry_report = inquiry
-        .verify_with_trusted_kernel_keys(1_775_137_927, &repackaged_keys)
+        .verify_with_trusted_kernel_keys(
+            1_775_137_927,
+            &repackaged_keys.receipts,
+            &repackaged_keys.checkpoints,
+        )
         .expect("trusted repackaged full-batch inquiry verification");
     assert!(!inquiry_report.verifier_equivalent);
 }
@@ -317,4 +341,61 @@ fn selected_coverage_rejects_missing_extra_duplicate_and_misbound_proofs() {
             "{case} proof must not qualify for selected coverage"
         );
     }
+}
+
+#[test]
+fn missing_checkpoint_coverage_refuses_trusted_result() {
+    let package = full_trusted_sample_package();
+    let receipts_only = FixtureTrust::from_ids(
+        bundle_receipt_signer_ids(&package.chio_bundle),
+        Vec::<KeyId>::new(),
+    );
+    let error = package
+        .verify_with_trusted_kernel_keys(
+            1_775_137_930,
+            &receipts_only.receipts,
+            &receipts_only.checkpoints,
+        )
+        .expect_err("checkpoints without pinned Checkpoint keys");
+    assert!(
+        matches!(
+            &error,
+            MercuryContractError::UntrustedKernelKey(subject) if subject.starts_with("checkpoint ")
+        ),
+        "unexpected error: {error}"
+    );
+
+    let mut uncovered = package.clone();
+    uncovered.chio_bundle.checkpoints.clear();
+    let trusted = trusted_authority_keys(&package.chio_bundle);
+    assert!(uncovered
+        .verify_with_trusted_kernel_keys(1_775_137_931, &trusted.receipts, &trusted.checkpoints)
+        .is_err());
+}
+
+#[test]
+fn integrity_only_cannot_grant_authority() {
+    let package = full_trusted_sample_package();
+    let report = package
+        .verify_integrity_only(1_775_137_932)
+        .expect("integrity-only report");
+    assert_eq!(report.scope, MercuryVerificationScope::IntegrityOnly);
+    assert!(!report.verifier_equivalent);
+
+    let foreign = fixture_key();
+    let foreign_receipts = FixtureTrust::from_ids(
+        [foreign.public_key().id()],
+        bundle_checkpoint_signer_ids(&package.chio_bundle),
+    );
+    let error = package
+        .verify_with_trusted_kernel_keys(
+            1_775_137_933,
+            &foreign_receipts.receipts,
+            &foreign_receipts.checkpoints,
+        )
+        .expect_err("integrity-only material cannot authorize an unpinned signer");
+    assert!(
+        matches!(&error, MercuryContractError::UntrustedKernelKey(_)),
+        "unexpected error: {error}"
+    );
 }

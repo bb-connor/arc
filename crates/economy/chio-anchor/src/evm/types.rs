@@ -1,16 +1,20 @@
 use alloy_primitives::Address;
+use chio_core::crypto::KeyId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::AnchorError;
 
+/// One configured anchor registry. `operator_key_id` is the operator's
+/// Subject key id from the caller's configuration; `publisher_address` only
+/// sends and pays for the permissionless `anchor` transaction.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvmAnchorTarget {
     pub chain_id: String,
     pub rpc_url: String,
     pub contract_address: String,
-    pub operator_address: String,
+    pub operator_key_id: KeyId,
     pub publisher_address: String,
 }
 
@@ -22,8 +26,8 @@ impl EvmAnchorTarget {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ValidatedEvmAnchorTarget {
-    pub(crate) operator: Address,
-    pub(crate) publisher: Address,
+    pub(crate) chain_id: u64,
+    pub(crate) contract: Address,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -32,52 +36,45 @@ pub struct PreparedEvmRootPublication {
     pub chain_id: String,
     pub rpc_url: String,
     pub contract_address: String,
-    pub operator_address: String,
     pub publisher_address: String,
     pub checkpoint_seq: u64,
     pub batch_start_seq: u64,
     pub batch_end_seq: u64,
     pub tree_size: u64,
     pub merkle_root: chio_core::hashing::Hash,
-    pub operator_key_hash: String,
-    pub call_data: String,
-    pub requires_delegate_authorization: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PreparedDelegateRegistration {
-    pub chain_id: String,
-    pub rpc_url: String,
-    pub contract_address: String,
-    pub operator_address: String,
-    pub delegate_address: String,
-    pub expires_at: u64,
+    pub operator_key_id: KeyId,
+    pub anchor_id: String,
     pub call_data: String,
 }
 
+/// A confirmed anchor. `anchored_at` is the registry's stored time, read at
+/// a finalized block. `newly_anchored` is true when this transaction stored
+/// it and false when an earlier transaction already had.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvmPublicationReceipt {
     pub tx_hash: String,
     pub block_number: u64,
     pub block_hash: String,
-    pub operator_key_hash: String,
-    pub operator_epoch: u64,
-    pub published_at: u64,
+    pub finalized_block_number: u64,
+    pub operator_key_id: KeyId,
+    pub anchor_id: String,
+    pub anchored_at: u64,
+    pub newly_anchored: bool,
 }
 
+/// Registry state for one checkpoint at the latest finalized block.
+/// `anchored_at` is zero when the checkpoint has not been anchored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvmPublicationGuard {
     pub chain_id: String,
-    pub operator_address: String,
-    pub operator_key_hash: String,
+    pub operator_key_id: KeyId,
     pub publisher_address: String,
-    pub latest_checkpoint_seq: u64,
-    pub next_checkpoint_seq_min: u64,
-    pub publisher_authorized: bool,
-    pub requires_delegate_authorization: bool,
+    pub checkpoint_seq: u64,
+    pub anchor_id: String,
+    pub finalized_block_number: u64,
+    pub anchored_at: u64,
 }
 
 #[derive(Debug, Deserialize)]
