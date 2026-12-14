@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use chio_core::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
-use chio_core::Keypair;
 use serde::{Deserialize, Serialize};
 
 pub const ECONSIM_SCENARIO_RESULT_SCHEMA: &str = "chio.econsim.scenario-result.v1";
-pub const ECONSIM_QUALIFICATION_MATRIX_SCHEMA: &str = "chio.econsim.qualification-matrix.v1";
+/// Marks the econsim report as a local, unsigned diagnostic. It is not a
+/// registered signed artifact and carries no evidence or signer claim.
+pub const ECONSIM_DIAGNOSTIC_REPORT_KIND: &str = "local-unsigned-diagnostic";
 
 pub const ECONSIM_SCENARIO_CLASSES: [&str; 6] = [
     "collusion-bid-ring",
@@ -81,23 +81,16 @@ pub struct EconsimHarnessProvenance {
     pub command: Vec<String>,
     pub scenario_manifest_digest: String,
     pub corpus_manifest_digest: String,
-    pub runner_key_id: String,
     pub qualification_scope: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct EconsimQualificationMatrix {
-    pub schema: String,
+pub struct EconsimDiagnosticReport {
+    pub kind: String,
     pub profile_id: String,
     pub harness_provenance: EconsimHarnessProvenance,
     pub cases: Vec<EconsimScenarioResult>,
-}
-
-pub type SignedEconsimQualificationMatrix = SignedExportEnvelope<EconsimQualificationMatrix>;
-
-impl SignedExportPayload for EconsimQualificationMatrix {
-    const SCHEMA_ID: &'static str = ECONSIM_QUALIFICATION_MATRIX_SCHEMA;
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -114,12 +107,8 @@ pub enum EconsimValidationError {
     DuplicateScenario(String),
     #[error("invalid econsim result: {0}")]
     InvalidResult(&'static str),
-    #[error("econsim matrix is missing scenario class: {0}")]
+    #[error("econsim report is missing scenario class: {0}")]
     MissingClass(String),
-    #[error("econsim matrix cannot be signed: {0}")]
-    SigningBoundary(&'static str),
-    #[error("econsim matrix signing failed: {0}")]
-    Signing(String),
 }
 
 pub fn validate_econsim_scenario_result(
@@ -181,12 +170,12 @@ pub fn validate_econsim_scenario_result(
     Ok(())
 }
 
-pub fn validate_econsim_qualification_matrix(
-    matrix: &EconsimQualificationMatrix,
+pub fn validate_econsim_diagnostic_report(
+    matrix: &EconsimDiagnosticReport,
 ) -> Result<(), EconsimValidationError> {
-    if matrix.schema != ECONSIM_QUALIFICATION_MATRIX_SCHEMA {
+    if matrix.kind != ECONSIM_DIAGNOSTIC_REPORT_KIND {
         return Err(EconsimValidationError::UnsupportedSchema(
-            matrix.schema.clone(),
+            matrix.kind.clone(),
         ));
     }
     if matrix.profile_id.trim().is_empty() {
@@ -213,23 +202,6 @@ pub fn validate_econsim_qualification_matrix(
         }
     }
     Ok(())
-}
-
-pub fn sign_econsim_qualification_matrix(
-    matrix: EconsimQualificationMatrix,
-    signer: &Keypair,
-) -> Result<SignedEconsimQualificationMatrix, EconsimValidationError> {
-    validate_econsim_qualification_matrix(&matrix)?;
-    if matrix.cases.iter().any(|case| {
-        case.outcome == EconsimOutcome::TargetMissing
-            || case.finding_severity >= Some(EconsimFindingSeverity::High)
-    }) {
-        return Err(EconsimValidationError::SigningBoundary(
-            "missing targets and unresolved high or critical findings are not signable",
-        ));
-    }
-    SignedExportEnvelope::sign(matrix, signer)
-        .map_err(|error| EconsimValidationError::Signing(error.to_string()))
 }
 
 fn validate_provenance(
@@ -264,7 +236,6 @@ fn validate_provenance(
             &provenance.corpus_manifest_digest,
             "harnessProvenance.corpusManifestDigest",
         ),
-        (&provenance.runner_key_id, "harnessProvenance.runnerKeyId"),
         (
             &provenance.qualification_scope,
             "harnessProvenance.qualificationScope",
@@ -318,14 +289,13 @@ mod tests {
             command: vec!["chio-econsim-runner".to_owned()],
             scenario_manifest_digest: "e".repeat(64),
             corpus_manifest_digest: "a".repeat(64),
-            runner_key_id: "runner-test".to_owned(),
             qualification_scope: "internal qualification only".to_owned(),
         }
     }
 
-    fn matrix() -> EconsimQualificationMatrix {
-        EconsimQualificationMatrix {
-            schema: ECONSIM_QUALIFICATION_MATRIX_SCHEMA.to_owned(),
+    fn matrix() -> EconsimDiagnosticReport {
+        EconsimDiagnosticReport {
+            kind: ECONSIM_DIAGNOSTIC_REPORT_KIND.to_owned(),
             profile_id: "econsim-v1".to_owned(),
             harness_provenance: provenance(),
             cases: ECONSIM_SCENARIO_CLASSES.into_iter().map(held).collect(),
@@ -333,38 +303,43 @@ mod tests {
     }
 
     #[test]
-    fn complete_held_matrix_signs_and_verifies() {
-        let signed = sign_econsim_qualification_matrix(matrix(), &Keypair::from_seed(&[7; 32]))
-            .unwrap_or_else(|error| panic!("complete econsim matrix signs: {error}"));
-        assert!(signed
-            .verify_signature(&Keypair::from_seed(&[7; 32]).public_key())
-            .unwrap_or_else(|error| panic!("signature verifies: {error}")));
+    fn complete_held_report_validates_as_unsigned_diagnostic() {
+        assert_eq!(validate_econsim_diagnostic_report(&matrix()), Ok(()));
     }
 
     #[test]
-    fn high_finding_and_missing_target_do_not_cross_signing_boundary() {
-        for (outcome, target, observed) in [
-            (
-                EconsimOutcome::Finding,
-                EconsimTargetStatus::Bound,
-                Some(EconsimDisposition::Breach),
-            ),
-            (
-                EconsimOutcome::TargetMissing,
-                EconsimTargetStatus::Missing,
-                None,
-            ),
-        ] {
-            let mut candidate = matrix();
-            candidate.cases[0].outcome = outcome;
-            candidate.cases[0].target_status = target;
-            candidate.cases[0].observed_disposition = observed;
-            candidate.cases[0].finding_severity = Some(EconsimFindingSeverity::High);
-            assert!(matches!(
-                sign_econsim_qualification_matrix(candidate, &Keypair::from_seed(&[7; 32])),
-                Err(EconsimValidationError::SigningBoundary(_))
-            ));
+    fn retired_qualification_matrix_schema_is_refused() {
+        let mut retired = matrix();
+        retired.kind = "chio.econsim.qualification-matrix.v1".to_owned();
+        assert_eq!(
+            validate_econsim_diagnostic_report(&retired),
+            Err(EconsimValidationError::UnsupportedSchema(
+                "chio.econsim.qualification-matrix.v1".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn signed_matrix_envelope_is_not_a_current_report() {
+        // An old signed envelope wraps the matrix under `body` and adds signer
+        // fields. Neither shape decodes as the unsigned diagnostic report.
+        let report = serde_json::to_value(matrix())
+            .unwrap_or_else(|error| panic!("serialize report: {error}"));
+        let envelope = serde_json::json!({
+            "body": report,
+            "signer_key": "00",
+            "signature": "00",
+        });
+        assert!(serde_json::from_value::<EconsimDiagnosticReport>(envelope).is_err());
+        let mut legacy = report.clone();
+        if let Some(object) = legacy.as_object_mut() {
+            object.remove("kind");
+            object.insert(
+                "schema".to_owned(),
+                "chio.econsim.qualification-matrix.v1".into(),
+            );
         }
+        assert!(serde_json::from_value::<EconsimDiagnosticReport>(legacy).is_err());
     }
 
     #[test]
@@ -372,7 +347,7 @@ mod tests {
         let mut short = matrix();
         short.cases.pop();
         assert!(matches!(
-            validate_econsim_qualification_matrix(&short),
+            validate_econsim_diagnostic_report(&short),
             Err(EconsimValidationError::MissingClass(_))
         ));
 
