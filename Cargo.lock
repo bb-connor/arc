@@ -2936,8 +2936,10 @@ dependencies = [
  "arbitrary",
  "chio-core",
  "chio-kernel",
+ "chio-keyring",
  "regex",
  "serde",
+ "tempfile",
  "thiserror 1.0.69",
  "yaml_serde",
 ]
@@ -2981,7 +2983,6 @@ dependencies = [
  "chio-quarantine",
  "chio-security-kernel",
  "chio-security-types",
- "chio-selective-disclosure",
  "chio-siem",
  "chio-store-sqlite",
  "chio-swarm-authority",
@@ -2992,7 +2993,6 @@ dependencies = [
  "chio-wasm-guards",
  "chio-web3",
  "chio-weights",
- "chio-workflow",
  "chrono",
  "coset",
  "hex",
@@ -3317,7 +3317,6 @@ dependencies = [
 name = "chio-decoy"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "chacha20poly1305",
  "chio-core-types",
  "chio-file-custody",
@@ -3587,6 +3586,7 @@ dependencies = [
  "chio-security-types",
  "chio-spec-validate",
  "chio-test-support",
+ "chio-tls",
  "hex",
  "hmac 0.12.1",
  "libc",
@@ -4747,7 +4747,6 @@ dependencies = [
  "chio-tee-frame",
  "chio-test-support",
  "hex",
- "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -5199,9 +5198,9 @@ name = "chio-tee"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
- "base64 0.22.1",
  "chio-core-types",
  "chio-data-guards-redactors-default",
+ "chio-keyring",
  "chio-store-sqlite",
  "chio-tee-frame",
  "chio-test-support",

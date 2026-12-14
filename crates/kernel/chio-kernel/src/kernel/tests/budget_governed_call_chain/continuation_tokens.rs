@@ -1,6 +1,7 @@
 //! Retired proof keys cannot silently become ordinary call-chain assertions.
 
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 #[test]
 fn retired_continuation_cannot_downgrade_to_live_session_lineage() {
@@ -113,6 +114,7 @@ fn retired_continuation_cannot_downgrade_to_live_session_lineage() {
         assert_retired_at_both_boundaries(&kernel, &request, Some(&parent_context));
         let response = kernel
             .evaluate_tool_call_with_nested_flow_client(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
                 &parent_context,
                 &request,
                 &mut NoopNestedFlowClient,

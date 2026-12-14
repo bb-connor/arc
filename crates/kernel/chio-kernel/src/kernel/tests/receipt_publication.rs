@@ -147,6 +147,7 @@ fn signed_receipt() -> (Arc<KernelAuthoritySnapshot>, ChioReceipt) {
         kernel.attestation_trust_policy.as_ref(),
         timestamp,
         refusal.as_ref(),
+        crate::receipt_support::ReceiptApprovalEvidence::UnauthenticatedRefusal,
     )
     .unwrap();
     let content = receipt_content_for_output(None, None).unwrap();

@@ -6,20 +6,30 @@ HTTP receipts, and supplies kernel service layering utilities.
 ## Usage
 
 ```rust
-use chio_core_types::crypto::Keypair;
+use std::sync::Arc;
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+use chio_http_core::HttpAuthoritySigners;
 use chio_tower::ChioLayer;
 use tower::Layer;
 
-let layer = ChioLayer::new_ephemeral(Keypair::generate(), "local-policy".into());
+let signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+let signers = HttpAuthoritySigners {
+    receipt: signer(AuthorityRole::Receipt),
+    dispatch: signer(AuthorityRole::Dispatch),
+    capability: signer(AuthorityRole::Capability),
+};
+let layer = ChioLayer::new_ephemeral(signers, "local-policy".into())?;
 let inner = tower::service_fn(
     |_request: http::Request<http_body_util::Full<bytes::Bytes>>| async {
         Ok::<_, std::convert::Infallible>(http::Response::new(()))
     },
 );
 let _service = layer.layer(inner);
+# Ok::<(), chio_tower::ChioTowerError>(())
 ```
 
-The example constructs an offline layer with explicitly ephemeral stores.
+The example constructs an offline layer with explicitly ephemeral stores and
+three distinct role signers (Receipt, Dispatch, Capability).
 For durable operation, configure receipt and revocation stores through the
 builder. Plain `ChioLayer::new` denies mediated calls until durable state is wired.
 

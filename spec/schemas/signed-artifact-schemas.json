@@ -30,13 +30,6 @@
       "title": "Chio active response submission signed body"
     },
     {
-      "schema": "chio.ag-ui-receipt.v1",
-      "artifactKind": "ag_ui_receipt",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/receipt/ag-ui-receipt.schema.json",
-      "title": "Chio ag ui receipt signed body"
-    },
-    {
       "schema": "chio.agent-passport-presentation-response.v1",
       "artifactKind": "agent_passport_presentation_response",
       "introducedBy": "signing-wrapper-v1",
@@ -3193,13 +3186,6 @@
       "envelopeSchemaFile": "spec/schemas/chio-proof-room/v1/first-run-trust-roots.schema.json"
     },
     {
-      "schema": "chio.provenance-stamp.v1",
-      "artifactKind": "provenance_stamp",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/provenance/provenance-stamp.schema.json",
-      "title": "Chio provenance stamp signed body"
-    },
-    {
       "schema": "chio.public-discovery-transparency.v1",
       "artifactKind": "public_discovery_transparency",
       "introducedBy": "signing-wrapper-v1",
@@ -3605,13 +3591,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/kernel/signed-admission-terminal-projection.schema.json",
       "title": "Chio signed admission terminal projection signed body"
-    },
-    {
-      "schema": "chio.signed-watermark-envelope.v1",
-      "artifactKind": "signed_watermark_envelope",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/security/signed-watermark-envelope.schema.json",
-      "title": "Chio signed watermark envelope signed body"
     },
     {
       "schema": "chio.signer-readiness-probe.v1",

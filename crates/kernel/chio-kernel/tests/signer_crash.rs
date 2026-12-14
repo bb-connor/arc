@@ -24,6 +24,20 @@ use serde_json::json;
 #[path = "../src/kernel/signing_task.rs"]
 mod signing_task;
 
+// `signing_task.rs` imports the snapshot through `super::authorities`, which
+// resolves against this test binary's crate root.
+mod authorities {
+    pub(crate) use chio_kernel::{
+        AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+    };
+}
+
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
+#[path = "support/receipt_snapshot.rs"]
+mod receipt_snapshot;
+use receipt_snapshot::receipt_snapshot;
+
 const KERNEL_SEED: [u8; 32] = [
     0x51, 0x62, 0x73, 0x84, 0x95, 0xA6, 0xB7, 0xC8, 0xD9, 0xEA, 0xFB, 0x0C, 0x1D, 0x2E, 0x3F, 0x40,
     0x14, 0x25, 0x36, 0x47, 0x58, 0x69, 0x7A, 0x8B, 0x9C, 0xAD, 0xBE, 0xCF, 0xD0, 0xE1, 0xF2, 0x03,
@@ -75,22 +89,21 @@ fn make_body(n: usize, kernel_key: &Keypair) -> (ChioReceiptBody, Vec<u8>) {
 #[tokio::test(flavor = "current_thread")]
 async fn aborted_signing_task_fails_closed_without_hanging() {
     let keypair = make_keypair();
-    let handle = Arc::new(signing_task::SigningTaskHandle::with_capacity(
-        keypair.clone(),
-        1,
-    ));
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
+    let handle = Arc::new(signing_task::SigningTaskHandle::with_capacity(1));
 
     let (body1, content1) = make_body(1, &keypair);
     let queued = handle
-        .try_sign(body1, content1)
+        .try_sign(Arc::clone(&snapshot), body1, content1)
         .expect("first request queues before task runs");
     assert!(handle.is_spawned());
 
     let blocked_handle = Arc::clone(&handle);
     let blocked_keypair = keypair.clone();
+    let blocked_snapshot = Arc::clone(&snapshot);
     let blocked_producer = tokio::spawn(async move {
         let (body2, content2) = make_body(2, &blocked_keypair);
-        blocked_handle.sign(body2, content2).await
+        blocked_handle.sign(blocked_snapshot, body2, content2).await
     });
 
     handle.abort_for_crash_recovery_test();
@@ -113,9 +126,12 @@ async fn aborted_signing_task_fails_closed_without_hanging() {
     );
 
     let (body3, content3) = make_body(3, &keypair);
-    let post_abort = tokio::time::timeout(Duration::from_secs(1), handle.sign(body3, content3))
-        .await
-        .expect("post-abort producer resolves without hanging");
+    let post_abort = tokio::time::timeout(
+        Duration::from_secs(1),
+        handle.sign(snapshot, body3, content3),
+    )
+    .await
+    .expect("post-abort producer resolves without hanging");
     assert!(
         post_abort.is_err(),
         "post-abort signing should fail closed, got Ok(_)"

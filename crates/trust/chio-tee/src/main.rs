@@ -4,7 +4,9 @@
 //!
 //! - `--help` / `--version`: read-only introspection, safe for image smoke
 //!   tests.
-//! - `run`: resolve the operating mode, load the tenant signing key, open the
+//! - `run`: resolve the operating mode, load the tenant `CaptureFrame` signer
+//!   from its role-bound seed file and check it against the configured tenant
+//!   key id, open the
 //!   capture file under `${CHIO_TEE_RUNTIME_DIR}/captures/<run_id>.ndjson`,
 //!   install the SIGUSR1 hot-toggle, and drain `Observation` envelopes from
 //!   stdin through the shadow runner.
@@ -16,7 +18,7 @@ use std::io::{BufReader, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, KeyId, RoleSigner, Signer};
 use chio_store_sqlite::{SqliteEncryptedBlobStore, TenantId, TenantKey};
 use chio_tee::{
     load_env_mode, load_tenant_manifest_mode, load_toml_mode, resolve_toml_path, ModeInputs,
@@ -25,11 +27,11 @@ use chio_tee::{
 
 /// Env var naming the runtime directory; captures land under `<dir>/captures/`.
 const ENV_RUNTIME_DIR: &str = "CHIO_TEE_RUNTIME_DIR";
-/// Env var carrying the tenant signing-key seed as 64 hex chars, or
-/// `generate` to mint an ephemeral dev key.
-const ENV_TENANT_KEY: &str = "CHIO_TEE_TENANT_KEY";
-/// Env var pointing at a file whose contents are the 64-hex tenant seed.
+/// Env var naming the absolute path of the tenant's owner-only, role-bound
+/// `chio-seed.v1 capture_frame` seed file.
 const ENV_TENANT_KEY_FILE: &str = "CHIO_TEE_TENANT_KEY_FILE";
+/// Env var pinning the expected tenant `CaptureFrame` key id (64 lowercase hex).
+const ENV_TENANT_KEY_ID: &str = "CHIO_TEE_TENANT_KEY_ID";
 /// Env var naming the tenant the captured blobs are encrypted under.
 const ENV_TENANT_ID: &str = "CHIO_TEE_TENANT_ID";
 /// Env var pinning the deployment tee id.
@@ -79,7 +81,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let resolved = resolve_mode()?;
     let runtime_dir = runtime_dir()?;
     let run_id = std::env::var(ENV_RUN_ID).unwrap_or_else(|_| default_run_id());
-    let keypair = load_tenant_keypair()?;
+    let signer = load_tenant_signer()?;
 
     let tenant_id =
         TenantId::new(std::env::var(ENV_TENANT_ID).unwrap_or_else(|_| "tenant-local".to_string()));
@@ -96,7 +98,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let runner =
-        ShadowRunner::from_store(config, resolved.mode, keypair, store, &runtime_dir, &run_id)?;
+        ShadowRunner::from_store(config, resolved.mode, signer, store, &runtime_dir, &run_id)?;
 
     // tee.mode_resolved: surface the resolved mode and which layer won.
     let mut stderr = std::io::stderr().lock();
@@ -150,27 +152,28 @@ fn runtime_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
     }
 }
 
-/// Load the tenant signing keypair from `CHIO_TEE_TENANT_KEY`
-/// (64-hex seed or `generate`) or `CHIO_TEE_TENANT_KEY_FILE`.
-fn load_tenant_keypair() -> Result<Keypair, Box<dyn std::error::Error>> {
-    if let Ok(value) = std::env::var(ENV_TENANT_KEY) {
-        let trimmed = value.trim();
-        if trimmed == "generate" {
-            return Ok(Keypair::generate());
-        }
-        if !trimmed.is_empty() {
-            return Ok(Keypair::from_seed_hex(trimmed)?);
-        }
+/// Load the tenant `CaptureFrame` signer through the keyring's custody reader
+/// and require it to be the configured tenant key. There is no inline seed,
+/// generated key or fallback.
+fn load_tenant_signer() -> Result<RoleSigner, Box<dyn std::error::Error>> {
+    let expected = match std::env::var(ENV_TENANT_KEY_ID) {
+        Ok(text) => KeyId::from_hex(&text)
+            .map_err(|error| format!("{ENV_TENANT_KEY_ID} is not a key id: {error}"))?,
+        Err(_) => return Err(format!("{ENV_TENANT_KEY_ID} must name the tenant key id").into()),
+    };
+    let path = std::env::var_os(ENV_TENANT_KEY_FILE)
+        .ok_or_else(|| format!("{ENV_TENANT_KEY_FILE} must name the tenant seed file"))?;
+    let signer =
+        chio_keyring::load_role_seed_signer(PathBuf::from(path), AuthorityRole::CaptureFrame)
+            .map_err(|error| format!("failed to load {ENV_TENANT_KEY_FILE}: {error}"))?;
+    let actual = signer.public_key()?.id();
+    if actual != expected {
+        return Err(format!(
+            "tenant capture key {actual} does not match {ENV_TENANT_KEY_ID} {expected}"
+        )
+        .into());
     }
-    if let Ok(path) = std::env::var(ENV_TENANT_KEY_FILE) {
-        let contents = std::fs::read_to_string(&path)
-            .map_err(|error| format!("failed to read {ENV_TENANT_KEY_FILE} ({path}): {error}"))?;
-        return Ok(Keypair::from_seed_hex(contents.trim())?);
-    }
-    Err(format!(
-        "tenant signing key required: set {ENV_TENANT_KEY} (64-hex seed or `generate`) or {ENV_TENANT_KEY_FILE}"
-    )
-    .into())
+    Ok(signer)
 }
 
 /// Load the tenant at-rest encryption key (64 hex chars). Defaults to a
@@ -287,8 +290,8 @@ fn print_help() {
          \x20 CHIO_TEE_MODE             verdict-only | shadow | enforce\n\
          \x20 CHIO_TEE_CONFIG           sidecar TOML path ([tee] mode = ...)\n\
          \x20 CHIO_TEE_RUNTIME_DIR      required; capture + signal files live here\n\
-         \x20 CHIO_TEE_TENANT_KEY       64-hex Ed25519 seed, or `generate`\n\
-         \x20 CHIO_TEE_TENANT_KEY_FILE  file holding the 64-hex seed\n\
+         \x20 CHIO_TEE_TENANT_KEY_FILE  owner-only chio-seed.v1 capture_frame seed file\n\
+         \x20 CHIO_TEE_TENANT_KEY_ID    expected tenant CaptureFrame key id (64 hex)\n\
          \x20 CHIO_TEE_TENANT_AT_REST_KEY 64-hex at-rest blob key (required for persistent store)\n\
          \x20 CHIO_TEE_BLOB_STORE       persistent SQLite path (default: in-memory)\n\
          \x20 CHIO_TEE_TENANT_ID        tenant id for blob encryption\n\

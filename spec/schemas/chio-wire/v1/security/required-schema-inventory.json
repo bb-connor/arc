@@ -342,10 +342,6 @@
       "schema_id": "https://chio.world/schemas/chio-wire/v1/security/signed-tool-manifest-v1.schema.json"
     },
     {
-      "file": "signed-watermark-envelope.schema.json",
-      "schema_id": "https://chio-protocol.dev/schemas/chio-wire/v1/security/signed-watermark-envelope.schema.json"
-    },
-    {
       "file": "tool-flow-declaration.schema.json",
       "schema_id": "https://chio.world/schemas/chio-wire/v1/security/tool-flow-declaration.schema.json"
     },

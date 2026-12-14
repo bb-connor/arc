@@ -92,7 +92,7 @@ VALID_CLASSES = {
     "scope_superset",
     "revocation_rollback",
     "anchor_grafted",
-    "sigstore_bundle_payload_mismatch",
+    "signed_artifact_payload_mismatch",
 }
 
 with open(metadata_path, "rb") as fh:

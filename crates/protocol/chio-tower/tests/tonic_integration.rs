@@ -14,7 +14,7 @@ use chio_core_types::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_http_core::{
     http_authority_tool_grant, http_status_scope, HttpReceipt, CHIO_HTTP_STATUS_SCOPE_FINAL,
 };
@@ -23,6 +23,17 @@ use http::Request;
 use http_body_util::Full;
 use tower::{Layer, Service, ServiceExt};
 
+/// Fresh Receipt and Dispatch signers; `capability` holds the Capability slot.
+fn signers(capability: &Keypair) -> chio_http_core::HttpAuthoritySigners {
+    let signer =
+        |role, keypair: &Keypair| RoleSigner::new(role, std::sync::Arc::new(keypair.clone()));
+    chio_http_core::HttpAuthoritySigners {
+        receipt: signer(AuthorityRole::Receipt, &Keypair::generate()),
+        dispatch: signer(AuthorityRole::Dispatch, &Keypair::generate()),
+        capability: signer(AuthorityRole::Capability, capability),
+    }
+}
+
 type TestBody = Full<Bytes>;
 
 fn valid_capability_token_json(id: &str, issuer: &Keypair) -> String {
@@ -30,8 +41,8 @@ fn valid_capability_token_json(id: &str, issuer: &Keypair) -> String {
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: issuer.public_key().id(),
             scope: ChioScope {
                 grants: vec![http_authority_tool_grant()],
                 ..ChioScope::default()
@@ -41,7 +52,10 @@ fn valid_capability_token_json(id: &str, issuer: &Keypair) -> String {
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &RoleSigner::new(
+            AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     )
     .unwrap_or_else(|e| panic!("token sign failed: {e}"));
     serde_json::to_string(&token).unwrap_or_else(|e| panic!("token serialize failed: {e}"))
@@ -52,7 +66,8 @@ fn valid_capability_token_json(id: &str, issuer: &Keypair) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn grpc_post_denied_without_capability() {
     let keypair = Keypair::generate();
-    let layer = ChioLayer::new_ephemeral(keypair, "test-policy-grpc".to_string());
+    let layer = ChioLayer::new_ephemeral(signers(&keypair), "test-policy-grpc".to_string())
+        .unwrap_or_else(|e| panic!("layer build failed: {e}"));
 
     let inner = tower::service_fn(|_req: Request<TestBody>| async {
         panic!("inner should not be called");
@@ -97,7 +112,8 @@ async fn grpc_post_denied_without_capability() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn grpc_post_allowed_with_capability() {
     let keypair = Keypair::generate();
-    let layer = ChioLayer::new_ephemeral(keypair.clone(), "test-policy-grpc".to_string());
+    let layer = ChioLayer::new_ephemeral(signers(&keypair), "test-policy-grpc".to_string())
+        .unwrap_or_else(|e| panic!("layer build failed: {e}"));
 
     let inner = tower::service_fn(|_req: Request<TestBody>| async {
         let mut resp = http::Response::new(Full::new(Bytes::new()));
@@ -146,7 +162,8 @@ async fn grpc_post_allowed_with_capability() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn grpc_receipt_id_format() {
     let keypair = Keypair::generate();
-    let layer = ChioLayer::new_ephemeral(keypair.clone(), "test-policy-grpc".to_string());
+    let layer = ChioLayer::new_ephemeral(signers(&keypair), "test-policy-grpc".to_string())
+        .unwrap_or_else(|e| panic!("layer build failed: {e}"));
 
     let inner = tower::service_fn(|_req: Request<TestBody>| async {
         Ok::<http::Response<TestBody>, Box<dyn std::error::Error + Send + Sync>>(
@@ -197,7 +214,8 @@ async fn grpc_receipt_id_format() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn grpc_bearer_identity() {
     let keypair = Keypair::generate();
-    let layer = ChioLayer::new_ephemeral(keypair.clone(), "test-policy-grpc".to_string());
+    let layer = ChioLayer::new_ephemeral(signers(&keypair), "test-policy-grpc".to_string())
+        .unwrap_or_else(|e| panic!("layer build failed: {e}"));
 
     let inner = tower::service_fn(|_req: Request<TestBody>| async {
         Ok::<http::Response<TestBody>, Box<dyn std::error::Error + Send + Sync>>(

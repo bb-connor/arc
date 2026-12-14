@@ -27,7 +27,6 @@ pub(super) fn local_file_call(
     owner: &ChioKernel,
     id: &str,
 ) -> Result<ToolCallResponse, KernelError> {
-    let snapshot = owner.authority_snapshot();
     let subject = make_keypair().public_key();
     let capability = owner.issue_capability(&subject, policy("srv-local"), 300)?;
     assert_eq!(capability.subject, subject.id());

@@ -52,25 +52,25 @@ pub fn compute_local_scorecard(
         boundary_pressure
             .deny_ratio
             .as_option()
-            .map(|value| 1.0 - value),
+            .map(|value| 1.0 - value.fraction()),
         config.weights.boundary_pressure,
         &mut weighted_sum,
         &mut effective_weight_sum,
     );
     contribute_metric(
-        resource_stewardship.fit_score.as_option(),
+        resource_stewardship.fit_score.as_option().map(Ppm::fraction),
         config.weights.resource_stewardship,
         &mut weighted_sum,
         &mut effective_weight_sum,
     );
     contribute_metric(
-        least_privilege.score.as_option(),
+        least_privilege.score.as_option().map(Ppm::fraction),
         config.weights.least_privilege,
         &mut weighted_sum,
         &mut effective_weight_sum,
     );
     contribute_metric(
-        history_depth.score.as_option(),
+        history_depth.score.as_option().map(Ppm::fraction),
         config.weights.history_depth,
         &mut weighted_sum,
         &mut effective_weight_sum,
@@ -79,25 +79,25 @@ pub fn compute_local_scorecard(
         specialization
             .score
             .as_option()
-            .map(|value| value.min(clamp01(config.diversity_cap))),
+            .map(|value| value.fraction().min(clamp01(config.diversity_cap))),
         config.weights.tool_diversity,
         &mut weighted_sum,
         &mut effective_weight_sum,
     );
     contribute_metric(
-        delegation_hygiene.score.as_option(),
+        delegation_hygiene.score.as_option().map(Ppm::fraction),
         config.weights.delegation_hygiene,
         &mut weighted_sum,
         &mut effective_weight_sum,
     );
     contribute_metric(
-        reliability.score.as_option(),
+        reliability.score.as_option().map(Ppm::fraction),
         config.weights.reliability,
         &mut weighted_sum,
         &mut effective_weight_sum,
     );
     contribute_metric(
-        incident_correlation.score.as_option(),
+        incident_correlation.score.as_option().map(Ppm::fraction),
         config.weights.incident_correlation,
         &mut weighted_sum,
         &mut effective_weight_sum,
@@ -107,6 +107,20 @@ pub fn compute_local_scorecard(
         MetricValue::known(weighted_sum / effective_weight_sum)
     } else {
         MetricValue::Unknown
+    };
+    let weights = &config.weights;
+    let configured_weight_sum = weights.boundary_pressure
+        + weights.resource_stewardship
+        + weights.least_privilege
+        + weights.history_depth
+        + weights.tool_diversity
+        + weights.delegation_hygiene
+        + weights.reliability
+        + weights.incident_correlation;
+    let effective_weight_sum_ppm = if configured_weight_sum > 0.0 {
+        Ppm::from_fraction(effective_weight_sum / configured_weight_sum).unwrap_or(Ppm::ZERO)
+    } else {
+        Ppm::ZERO
     };
 
     LocalReputationScorecard {
@@ -121,7 +135,7 @@ pub fn compute_local_scorecard(
         reliability,
         incident_correlation,
         composite_score,
-        effective_weight_sum,
+        effective_weight_sum_ppm,
     }
 }
 

@@ -309,7 +309,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         verify_clearing_participant_acceptances(
             request,
             signed_output,
-            &acceptances,
+            acceptances,
             closed_dispute_window,
             &finalization_trust,
         )
@@ -321,7 +321,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         verify_clearing_participant_acceptances(
             request,
             signed_output,
-            &acceptances,
+            acceptances,
             &DisputeWindow {
                 unresolved_dispute_count: 1,
             },

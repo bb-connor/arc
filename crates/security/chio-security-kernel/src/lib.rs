@@ -30,7 +30,7 @@ pub use egress_restriction::EgressRestrictionGuard;
 pub use issuance_freeze::IssuanceFreezeAdmission;
 pub use post_invocation::{
     EngineFlowPostInvocationPort, FlowPostInvocationHook, FlowPostInvocationInput,
-    FlowPostInvocationPort, FlowPostInvocationResolver, RawOutputTripwireHook,
+    FlowPostInvocationPort, FlowPostInvocationResolver,
 };
 pub use pre_dispatch::{
     FlowDispatchOutcomeRecorder, FlowPreDispatchHook, FlowPreDispatchInput, FlowPreDispatchPort,
