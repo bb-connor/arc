@@ -21,7 +21,7 @@ use chio_core_types::receipt::evidence::{
     EvidenceRetentionMetadata, EvidenceToolReceiptRecord, EVIDENCE_EXPORT_MANIFEST_SCHEMA,
 };
 use chio_core_types::receipt::kinds::TrustLevel;
-use chio_core_types::root_authority::{VerifierTrust, CHIO_VERIFIER_TRUST_SCHEMA};
+use chio_core_types::root_authority::{PinnedKernel, VerifierTrust, CHIO_VERIFIER_TRUST_SCHEMA};
 use chio_kernel_core::evidence_verify::{
     build_checkpoint_with_previous_at, build_evidence_transparency_claims, build_inclusion_proof,
     CheckpointError, CheckpointSigner, CheckpointSigningContext, SignatureVerifiedCheckpoint,
@@ -55,24 +55,30 @@ pub fn package_signer() -> RoleSigner {
     receipt_signer(&package_keypair())
 }
 
-/// One pinned kernel per key in `kernel_keys`, the `i`th paired with
-/// [`kernel_checkpoint_keypair`]`(i)` for checkpoints.
-pub fn trust_for(kernel_keys: Vec<PublicKey>) -> VerifierTrust {
-    let checkpoint_keys = (0..kernel_keys.len())
-        .map(|index| kernel_checkpoint_keypair(u8::try_from(index).test_unwrap()).public_key())
+/// One pinned kernel per key in `receipt_keys`, the `i`th with
+/// [`kernel_checkpoint_keypair`]`(i)` as its Checkpoint key.
+pub fn trust_for(receipt_keys: Vec<PublicKey>) -> VerifierTrust {
+    let kernels = receipt_keys
+        .into_iter()
+        .enumerate()
+        .map(|(index, receipt)| PinnedKernel {
+            receipt,
+            checkpoint: Some(
+                kernel_checkpoint_keypair(u8::try_from(index).test_unwrap()).public_key(),
+            ),
+        })
         .collect();
-    trust_with(kernel_keys, checkpoint_keys)
+    trust_with(kernels)
 }
 
-pub fn trust_with(kernel_keys: Vec<PublicKey>, checkpoint_keys: Vec<PublicKey>) -> VerifierTrust {
+pub fn trust_with(kernels: Vec<PinnedKernel>) -> VerifierTrust {
     let trust = VerifierTrust {
         schema: CHIO_VERIFIER_TRUST_SCHEMA.to_string(),
-        kernel_keys,
+        kernels,
         exchange_keys: Vec::new(),
         root_policy_keys: Vec::new(),
         idp_keys: Default::default(),
         pep_keys: Default::default(),
-        checkpoint_keys,
         checkpoint_trust_anchor: None,
         required_columns: Vec::new(),
     };

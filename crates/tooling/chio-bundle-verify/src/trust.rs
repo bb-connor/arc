@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::Path;
 
 use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
-use chio_core_types::root_authority::{VerifierTrust, MAX_VERIFIER_TRUST_BYTES};
+use chio_core_types::root_authority::{PinnedKernel, VerifierTrust, MAX_VERIFIER_TRUST_BYTES};
 
 use crate::error::BundleVerifyError;
 
@@ -36,19 +36,8 @@ pub fn read_trust_file(path: &Path) -> Result<VerifierTrust, BundleVerifyError> 
     VerifierTrust::load(&bytes).map_err(|error| BundleVerifyError::trust_invalid(error.to_string()))
 }
 
-/// One pinned kernel: the Receipt key that signs its receipts and export
-/// envelopes, and the Checkpoint key, if any, that signs checkpoints over
-/// those receipts. The two keys are distinct; the pair is what binds them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PinnedKernel {
-    pub receipt: PublicKey,
-    pub checkpoint: Option<PublicKey>,
-}
-
-/// The trust file's kernels, paired by position: `kernel_keys[i]` and
-/// `checkpoint_keys[i]` are one kernel. `checkpoint_keys` is empty (no
-/// checkpoint is trusted) or pairs one to one with `kernel_keys`. Resolves
-/// Receipt and Checkpoint keys, and no key in both roles.
+/// The trust file's pinned kernels as a resolver: each kernel's Receipt key
+/// and, if any, its Checkpoint key. No key is trusted in two roles.
 pub struct PinnedKernels {
     kernels: Vec<PinnedKernel>,
     keys: DisjointRoleKeys,
@@ -59,21 +48,7 @@ impl PinnedKernels {
         trust
             .validate()
             .map_err(|error| BundleVerifyError::trust_invalid(error.to_string()))?;
-        let checkpoints = &trust.checkpoint_keys;
-        if !checkpoints.is_empty() && checkpoints.len() != trust.kernel_keys.len() {
-            return Err(BundleVerifyError::trust_invalid(
-                "verifier trust file: `checkpoint_keys` must pair one to one with `kernel_keys`, by position",
-            ));
-        }
-        let kernels: Vec<PinnedKernel> = trust
-            .kernel_keys
-            .iter()
-            .enumerate()
-            .map(|(index, receipt)| PinnedKernel {
-                receipt: receipt.clone(),
-                checkpoint: checkpoints.get(index).cloned(),
-            })
-            .collect();
+        let kernels = trust.kernels.clone();
         let pins = kernels.iter().flat_map(|kernel| {
             std::iter::once((AuthorityRole::Receipt, kernel.receipt.clone())).chain(
                 kernel

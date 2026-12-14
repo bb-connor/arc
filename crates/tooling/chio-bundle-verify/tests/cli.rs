@@ -13,8 +13,10 @@ fn trust_file(dir: &Path, kernel_key: String, required: &[&str]) -> std::path::P
     let path = dir.join("verifier-trust.json");
     let trust = serde_json::json!({
         "schema": "chio.verifier-trust.v1",
-        "kernel_keys": [kernel_key],
-        "checkpoint_keys": [checkpoint_keypair().public_key().to_text()],
+        "kernels": [{
+            "receipt": kernel_key,
+            "checkpoint": checkpoint_keypair().public_key().to_text(),
+        }],
         "exchange_keys": [],
         "root_policy_keys": [],
         "required_columns": required,
@@ -109,7 +111,7 @@ fn invalid_trust_file_exits_fifty_and_missing_trust_flag_exits_two() {
     let trust = directory.path().join("empty-trust.json");
     std::fs::write(
         &trust,
-        br#"{"schema":"chio.verifier-trust.v1","kernel_keys":[],"exchange_keys":[],"root_policy_keys":[]}"#,
+        br#"{"schema":"chio.verifier-trust.v1","kernels":[],"exchange_keys":[],"root_policy_keys":[]}"#,
     )
     .test_unwrap();
     assert_eq!(chio_verify(&bundle, &trust, false).status.code(), Some(50));

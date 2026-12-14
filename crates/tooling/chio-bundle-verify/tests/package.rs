@@ -33,6 +33,7 @@ use chio_core_types::receipt::kinds::{
     BoundaryClass, ObservationOutcome, ReceiptKind, ToolOrigin, TrustLevel,
 };
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::root_authority::PinnedKernel;
 use chio_kernel_core::evidence_verify::{
     build_evidence_transparency_claims, build_trust_anchored_checkpoint_publication,
     checkpoint_chain_leaf_hash, checkpoint_log_id, validate_checkpoint,
@@ -779,25 +780,28 @@ fn receipt_from_one_kernel_in_another_kernels_checkpoint_is_refused() {
 }
 
 #[test]
-fn checkpoint_keys_must_pair_with_kernel_keys() {
-    let trust = trust_with(
-        vec![
-            package_keypair().public_key(),
-            Keypair::from_seed(&[91; 32]).public_key(),
-        ],
-        vec![checkpoint_keypair().public_key()],
-    );
-    let error = PinnedKernels::from_trust(&trust).err().test_unwrap();
-    assert!(error.message().contains("pair one to one"), "{error}");
+fn duplicate_kernel_is_refused_before_any_read() {
+    let mut trust = trust_for(vec![package_keypair().public_key()]);
+    let mut duplicate = trust.kernels[0].clone();
+    duplicate.checkpoint = Some(kernel_checkpoint_keypair(1).public_key());
+    trust.kernels.push(duplicate);
+    let directory = tempfile::tempdir().test_unwrap();
+    let error = verify_package(&directory.path().join("missing"), &trust, None).test_unwrap_err();
+    assert!(error.message().contains("kernels"), "{error}");
     assert_eq!(error.kind(), BundleVerifyErrorKind::TrustInvalid);
+    assert_eq!(error.exit_class(), ExitClass::VerifierContext);
+}
 
-    // No checkpoint keys: receipts are trusted, every checkpoint is refused.
-    let kernels = PinnedKernels::from_trust(&trust_with(
-        vec![package_keypair().public_key()],
-        Vec::new(),
-    ))
+#[test]
+fn kernel_without_a_checkpoint_key_trusts_no_checkpoint() {
+    let kernels = PinnedKernels::from_trust(&trust_with(vec![PinnedKernel {
+        receipt: package_keypair().public_key(),
+        checkpoint: None,
+    }]))
     .test_unwrap();
-    let error = verify_checkpoints(&sample_bundle().checkpoints, &kernels).test_unwrap_err();
+    let bundle = sample_bundle();
+    verify_tool_receipts(&bundle.tool_receipts, &kernels, None).test_unwrap();
+    let error = verify_checkpoints(&bundle.checkpoints, &kernels).test_unwrap_err();
     assert_eq!(error.exit_class(), ExitClass::VerifierContext);
 }
 
@@ -833,14 +837,14 @@ fn http_tool_server_receipt_without_embedded_evidence_is_refused() {
 #[test]
 fn cross_role_or_absent_kernel_keys_are_refused_before_any_read() {
     let mut trust = package_trust();
-    trust.kernel_keys = trust.checkpoint_keys.clone();
+    trust.kernels[0].checkpoint = Some(trust.kernels[0].receipt.clone());
     let directory = tempfile::tempdir().test_unwrap();
     let error = verify_package(&directory.path().join("missing"), &trust, None).test_unwrap_err();
     assert!(error.message().contains("two roles"), "{error}");
     assert_eq!(error.kind(), BundleVerifyErrorKind::TrustInvalid);
     assert_eq!(error.exit_class(), ExitClass::VerifierContext);
 
-    trust.kernel_keys = Vec::new();
+    trust.kernels = Vec::new();
     let error = verify_package(&directory.path().join("missing"), &trust, None).test_unwrap_err();
     assert_eq!(error.kind(), BundleVerifyErrorKind::TrustInvalid);
 }
