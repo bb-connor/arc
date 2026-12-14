@@ -33,29 +33,12 @@ pub(crate) fn read_fixture(dir: &Path, name: &str) -> Vec<u8> {
     std::fs::read(path).test_expect("fixture file reads")
 }
 
-pub(crate) fn commerce_payment_signer_key() -> PublicKey {
-    Keypair::from_seed(&[7u8; 32]).public_key()
-}
-
-pub(crate) fn commerce_provider_trust_signer_key() -> PublicKey {
-    Keypair::from_seed(&[8u8; 32]).public_key()
-}
-
-pub(crate) fn commerce_provider_trust_signer() -> Keypair {
-    Keypair::from_seed(&[8u8; 32])
-}
-
 pub(crate) fn commerce_event_authority_receipt_key() -> PublicKey {
     Keypair::from_seed(&[9u8; 32]).public_key()
 }
 
 pub(crate) fn commerce_event_authority_receipt_signer() -> Keypair {
     Keypair::from_seed(&[9u8; 32])
-}
-
-pub(crate) fn risk_comptroller_signer_key() -> PublicKey {
-    PublicKey::from_hex("3f0dda81e6abbcc5f17c359df8517177769d2dfff3d4ce942e7ce9a82dfb0db2")
-        .test_expect("enterprise risk comptroller signer key parses")
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -97,14 +80,6 @@ pub(crate) fn mandate_protocol_payload_bytes(protocol: &str, purpose: &str) -> V
     chio_core_types::canonical_json_bytes(&payload).test_expect("payload canonicalizes")
 }
 
-pub(crate) fn canonical_context_sha256(
-    context: &chio_commerce_order::CommerceOrderContext,
-) -> String {
-    let canonical =
-        chio_core_types::canonical_json_bytes(context).test_expect("order context canonicalizes");
-    sha256_hex(&canonical)
-}
-
 pub(crate) fn load_bundle(case_name: &str) -> chio_commerce_order::CommerceOrderVerificationBundle {
     let dir = fixture_dir(case_name);
     let context_bytes = read_fixture(&dir, "order-context.json");
@@ -112,11 +87,11 @@ pub(crate) fn load_bundle(case_name: &str) -> chio_commerce_order::CommerceOrder
         serde_json::from_slice(&context_bytes).test_expect("order context parses");
     let event_log_bytes = read_fixture(&dir, "event-log.json");
     let provider_passport_bytes =
-        signed_provider_trust_artifact_bytes(read_fixture(&dir, "provider-passport.json"));
+        provider_trust_artifact_bytes(read_fixture(&dir, "provider-passport.json"));
     let reputation_snapshot_bytes =
-        signed_provider_trust_artifact_bytes(read_fixture(&dir, "reputation-snapshot.json"));
+        provider_trust_artifact_bytes(read_fixture(&dir, "reputation-snapshot.json"));
     let federation_trust_bundle_bytes =
-        signed_provider_trust_artifact_bytes(read_fixture(&dir, "federation-trust-bundle.json"));
+        provider_trust_artifact_bytes(read_fixture(&dir, "federation-trust-bundle.json"));
     order_context.provider_passport_sha256 = sha256_hex(&provider_passport_bytes);
     order_context.reputation_snapshot_sha256 = sha256_hex(&reputation_snapshot_bytes);
     order_context.federation_trust_bundle_sha256 = sha256_hex(&federation_trust_bundle_bytes);
@@ -136,9 +111,6 @@ pub(crate) fn load_bundle(case_name: &str) -> chio_commerce_order::CommerceOrder
         escrow_ledger_bytes: None,
         verified_trust_market_context: None,
         trusted_event_authority_receipt_kernel_keys: vec![commerce_event_authority_receipt_key()],
-        trusted_payment_signer_keys: vec![commerce_payment_signer_key()],
-        trusted_provider_trust_signer_keys: vec![commerce_provider_trust_signer_key()],
-        trusted_risk_comptroller_signer_keys: vec![risk_comptroller_signer_key()],
     }
 }
 
@@ -202,8 +174,8 @@ pub(crate) fn event_authority_receipt_artifact(
             metadata: None,
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: commerce_event_authority_receipt_key(),
-            bbs_projection_version: None,
+            signer: commerce_event_authority_receipt_key().id(),
+            subject: None,
         },
         &commerce_event_authority_receipt_signer(),
     )
@@ -215,30 +187,12 @@ pub(crate) fn event_authority_receipt_artifact(
     }
 }
 
-pub(crate) fn signed_provider_trust_artifact_bytes(bytes: Vec<u8>) -> Vec<u8> {
-    let mut value: serde_json::Value =
+/// Provider trust artifacts are D2: their `signature` member is retired
+/// fixture data that no key can authenticate. Keep the bytes as loaded.
+pub(crate) fn provider_trust_artifact_bytes(bytes: Vec<u8>) -> Vec<u8> {
+    let value: serde_json::Value =
         serde_json::from_slice(&bytes).test_expect("provider trust artifact parses");
-    sign_provider_trust_value(&mut value);
     serde_json::to_vec(&value).test_expect("provider trust artifact serializes")
-}
-
-pub(crate) fn sign_provider_trust_value(value: &mut serde_json::Value) {
-    value
-        .as_object_mut()
-        .test_expect("provider trust artifact object")
-        .remove("signature");
-    let schema_id = value["schema"]
-        .as_str()
-        .test_expect("provider trust artifact schema")
-        .to_string();
-    let signature = commerce_provider_trust_signer()
-        .sign_wrapped(
-            &schema_id,
-            &chio_core_types::CanonicalBytes::from_serializable(&*value)
-                .test_expect("provider trust artifact canonicalizes"),
-        )
-        .test_expect("provider trust artifact signs");
-    value["signature"] = serde_json::Value::String(signature.to_hex());
 }
 
 pub(crate) fn mutate_event_log(
