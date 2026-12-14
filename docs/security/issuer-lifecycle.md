@@ -55,24 +55,13 @@ seed in one transaction. Replication copies public state and signatures, never a
 seed. A follower therefore cannot begin issuing merely by receiving a recovery
 transition. Private custody transfer is a separate operator procedure.
 
-Use the local `chio federation authority` commands while the affected service is
-stopped or under its established exclusive maintenance procedure:
-
-```text
-chio federation authority replication-init --database PRIVATE/authority.db --stream-id CLUSTER --out anchor.json --recovery-public-key ROOT_HEX
-chio federation authority issuer-rotate --database PRIVATE/authority.db --verify-until UNIX_SECONDS
-chio federation authority issuer-retire --database PRIVATE/authority.db --public-key OLD_ISSUER_HEX
-chio federation authority issuer-revoke --database PRIVATE/authority.db --public-key OLD_ISSUER_HEX
-chio federation authority issuer-recover --database PRIVATE/authority.db --recovery-key-file PRIVATE/recovery-key.json
-```
-
-Provision the recovery key through the existing private authority-key format and
-custody procedure. `replication-init` publishes only its public key. Retire,
-revoke and recover require a pinned stream. Local unpinned rotation still uses the
-bounded overlap but does not establish peer trust. Distribute the public anchor
-and its digest through independent authenticated operator channels before pinning
-followers. No trust-control caller credential can replace a pin or authorize a
-transition.
+The `chio federation authority` replication and issuer lifecycle commands
+(`replication-init`, `replication-pin`, `issuer-rotate`, `issuer-retire`,
+`issuer-revoke` and `issuer-recover`) are removed. The authority store now opens
+only under an `AuthorityEnrollment`, and every lifecycle change needs a successor
+signing lease from external custody. The CLI has neither input. Recovery has no
+authorized signing path and is refused. No trust-control caller credential can
+replace a pin or authorize a transition.
 
 ## Migration and bounded history
 

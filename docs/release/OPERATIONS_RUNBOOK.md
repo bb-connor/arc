@@ -89,10 +89,10 @@ Clustered deployments additionally require:
 - a `[cluster]` identity in the access configuration whose `node_id` equals
   `--advertise-url`, and one `[[cluster.peers]]` entry per other node
 - an `--authority-db` that already holds the out-of-band pinned authority
-  replication anchor: `chio federation authority replication-init` on the
-  signing custodian and `chio federation authority replication-pin` on every
-  follower (see `docs/security/kernel-signing-authority.md`). Startup refuses a
-  clustered authority database without one.
+  replication anchor. The `chio federation authority replication-init` and
+  `replication-pin` commands are removed; provision the database under an
+  `AuthorityEnrollment` (see `docs/security/kernel-signing-authority.md`).
+  Startup refuses a clustered authority database without one.
 - `--cluster-peer-replay-db <path>`: a SQLite database, private to this node,
   that holds each pinned peer's highest accepted request issue time. Startup
   refuses a node with pinned peers without it, and refuses a database it cannot

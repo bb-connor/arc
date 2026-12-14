@@ -121,33 +121,14 @@ permit plaintext elsewhere, and peer snapshot clients do not follow redirects.
 
 ### Provisioning and unsigned-state migration
 
-Provision offline, before starting peer replication. Initialize the source's
-current public state as an explicit checkpoint:
-
-```bash
-chio federation authority replication-init \
-  --database /private/source-authority.db \
-  --stream-id production-cluster-1:capability-authority \
-  --out authority-anchor.json
-```
-
-The command prints the canonical checkpoint digest. Transfer the public anchor
-file and authenticate that digest through an independent operator channel. On a
-follower, pin the checkpoint before enabling cluster traffic:
-
-```bash
-chio federation authority replication-pin \
-  --database /private/follower-authority.db \
-  --anchor authority-anchor.json \
-  --expected-anchor-digest "$AUTHENTICATED_ANCHOR_DIGEST"
-```
-
-The command rejects a mismatched digest before opening the follower database.
-Pinning replaces the follower's public verification set and preserves its private
-seed. Repeating the same checkpoint is idempotent; changing a stored pin rejects.
-Review every issuer in a legacy checkpoint before distributing it. This operation
-asserts operator trust in the current state; it does not manufacture signatures
-for old rotations. Unconfigured databases continue single-node use but refuse
+Provision offline, before starting peer replication. The former
+`chio federation authority replication-init` and `replication-pin` commands are
+removed. The authority store now opens only under an `AuthorityEnrollment` that
+pins the replication anchor, and a signing head needs external custody
+(`SqliteCapabilityAuthority::provision`). The CLI has neither input. Distribute
+the public anchor and its digest through an independent authenticated operator
+channel, and enroll followers with the same anchor. Pinning never manufactures
+signatures for old rotations. Unconfigured databases continue single-node use but refuse
 authority network import and export, and clustered trust control (`--authority-db`
 with `[[cluster.peers]]` in the access configuration) refuses to start on one. Schema revision 3 makes older store
 binaries refuse the upgraded database rather than reopening unsigned or
