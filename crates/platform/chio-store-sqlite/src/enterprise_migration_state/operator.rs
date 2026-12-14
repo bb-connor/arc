@@ -50,7 +50,7 @@ impl SqliteEnterpriseMigrationOpenPolicy {
             let id = signer.id();
             let pin = enrolled
                 .resolve(ROLE, &id)
-                .filter(|pin| same_key(pin, &signer))
+                .filter(|pin| *pin == signer)
                 .ok_or(StoreError::InvalidOpenPolicy)?;
             if trusted.insert(id, pin).is_some() {
                 return Err(StoreError::InvalidOpenPolicy);
@@ -84,7 +84,7 @@ impl SqliteEnterpriseMigrationOpenPolicy {
         let pin = self
             .trusted_signers
             .get(&declared.id())
-            .filter(|pin| same_key(pin, &declared) && pin.to_text() == body.signer_public_key)
+            .filter(|pin| **pin == declared && pin.to_text() == body.signer_public_key)
             .ok_or(StoreError::Cryptography)?;
         let canonical = CanonicalBytes::from_serializable(&UnsignedBody {
             signature_domain: &body.signature_domain,
@@ -100,10 +100,6 @@ impl SqliteEnterpriseMigrationOpenPolicy {
         .map_err(|_| StoreError::Cryptography)?;
         Ok((pin, canonical))
     }
-}
-
-fn same_key(left: &PublicKey, right: &PublicKey) -> bool {
-    left.id() == right.id() && left.as_bytes() == right.as_bytes()
 }
 
 // The signed schema uses the ledger-selected ID in place of the local key text.
@@ -132,16 +128,13 @@ pub fn sign_enterprise_migration_transition(
 ) -> Result<EnterpriseMigrationTransition, StoreError> {
     let (pin, canonical) = policy.authorized_body(&body)?;
     if signer.role() != ROLE
-        || !same_key(
-            pin,
-            &signer.public_key().map_err(|_| StoreError::Cryptography)?,
-        )
+        || *pin != signer.public_key().map_err(|_| StoreError::Cryptography)?
     {
         return Err(StoreError::Cryptography);
     }
     let outcome = sign_wrapped_bytes(signer, ENTERPRISE_MIGRATION_TRANSITION_SCHEMA, &canonical)
         .map_err(|_| StoreError::Cryptography)?;
-    if !same_key(pin, &outcome.public_key) {
+    if *pin != outcome.public_key {
         return Err(StoreError::Cryptography);
     }
     verify_wrapped_bytes(

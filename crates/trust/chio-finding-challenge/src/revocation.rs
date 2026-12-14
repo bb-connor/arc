@@ -19,7 +19,7 @@
 //! not evidence that the key was sound, and it is not evidence that it was
 //! not.
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
 use chio_finding::{
     verify_signed_authority_status, verify_signed_key_revocation, FindingAuthorityKeyPolicy,
 };
@@ -47,12 +47,14 @@ pub(crate) enum KeyRevocationStanding {
 /// The unestablished case wins over the established ones. A statement the
 /// evaluator cannot authenticate leaves the key's standing open, and an open
 /// question is not settled by another statement that happens to authenticate.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn revocation_standing(
     proofs: &[FindingRevokedKeyProof<'_>],
     policy: Option<&FindingAuthorityKeyPolicy>,
-    key: &PublicKey,
+    key: &KeyId,
     governance_policy: FindingRetainedAuthorityPolicy<'_>,
-    pinned_status_authority: &PublicKey,
+    pinned_status_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
     evaluated_at: u64,
     instant: u64,
 ) -> KeyRevocationStanding {
@@ -70,6 +72,7 @@ pub(crate) fn revocation_standing(
                 policy,
                 governance_policy,
                 pinned_status_authority,
+                keys,
                 evaluated_at,
             )
         }) {
@@ -90,10 +93,11 @@ fn authenticates(
     proof: &FindingRevokedKeyProof<'_>,
     policy: &FindingAuthorityKeyPolicy,
     governance_policy: FindingRetainedAuthorityPolicy<'_>,
-    pinned_status_authority: &PublicKey,
+    pinned_status_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
     evaluated_at: u64,
 ) -> bool {
-    if verify_signed_key_revocation(proof.statement, governance_policy.key).is_err() {
+    if verify_signed_key_revocation(proof.statement, governance_policy.key, keys).is_err() {
         return false;
     }
     let body = &proof.statement.body;
@@ -107,12 +111,18 @@ fn authenticates(
     {
         return false;
     }
-    if verify_signed_authority_status(proof.governance_authority_status, pinned_status_authority)
-        .is_err()
+    if verify_signed_authority_status(
+        proof.governance_authority_status,
+        pinned_status_authority,
+        keys,
+    )
+    .is_err()
     {
         return false;
     }
-    if verify_signed_authority_status(proof.publication_status, pinned_status_authority).is_err() {
+    if verify_signed_authority_status(proof.publication_status, pinned_status_authority, keys)
+        .is_err()
+    {
         return false;
     }
     let publication = &proof.publication_status.body;

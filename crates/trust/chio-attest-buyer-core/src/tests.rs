@@ -1,19 +1,15 @@
 use crate::context::*;
-use crate::disclosure::*;
 use crate::error::*;
-use crate::issuer::*;
 use crate::proof_package::*;
 use crate::report::*;
 use crate::trust_bundle::*;
 use crate::validation::*;
-use chio_core_types::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_governance::authorization::SignedGovernanceReceipt;
 use chio_governance::lease::SignedCapabilityLease;
-use chio_selective_disclosure::{
-    derive_selective_disclosure_proof, generate_bbs_keypair, project_receipt_body, sign_projection,
-    DisclosureSet, BBS_CIPHERSUITE_SHA256, PROJECTION_VERSION_RECEIPT_V1,
-};
 
 #[test]
 fn lower_sha256_hex_helper_accepts_exact_lowercase_digest_only() {
@@ -41,37 +37,37 @@ fn verification_context_from_fixture() -> ChioVerificationContext {
     .expect("verification context fixture parses")
 }
 
-fn receipt_v1_disclosure_policy(message_count: usize) -> ChioDisclosurePolicy {
-    ChioDisclosurePolicy {
-        projection_version: PROJECTION_VERSION_RECEIPT_V1.to_string(),
-        ciphersuite: BBS_CIPHERSUITE_SHA256.to_string(),
-        message_count,
-        required_disclosed_indices: vec![1, 5, 11],
-        required_disclosed_fields: vec![
-            "capability_id".to_string(),
-            "id".to_string(),
-            "tool_name".to_string(),
-        ],
-    }
-}
-
 fn trust_bundle_with_revocations(revoked_key_fingerprints: Vec<String>) -> ChioVerifierTrustBundle {
     let mut document = trust_bundle_document_from_fixture();
     let mut body = document.revocation.body;
     body.revoked_key_fingerprints = revoked_key_fingerprints;
-    document.revocation = SignedExportEnvelope::sign(body, &Keypair::from_seed(&[11; 32]))
+    document.revocation = SignedExportEnvelope::sign(body, &revocation_signer())
         .expect("revocation checkpoint re-signs");
     ChioVerifierTrustBundle::from_document(document).expect("trust bundle parses")
 }
 
+fn role_signer(role: AuthorityRole, seed: u8) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])))
+}
+
+fn revocation_signer() -> RoleSigner {
+    role_signer(AuthorityRole::Revocation, 11)
+}
+
 fn resign_lease(lease: &mut SignedCapabilityLease) {
-    *lease = SignedExportEnvelope::sign(lease.body.clone(), &Keypair::from_seed(&[11; 32]))
-        .expect("lease re-signs");
+    *lease = SignedExportEnvelope::sign(
+        lease.body.clone(),
+        &role_signer(AuthorityRole::Capability, 11),
+    )
+    .expect("lease re-signs");
 }
 
 fn resign_governance_receipt(receipt: &mut SignedGovernanceReceipt) {
-    *receipt = SignedExportEnvelope::sign(receipt.body.clone(), &Keypair::from_seed(&[12; 32]))
-        .expect("governance receipt re-signs");
+    *receipt = SignedExportEnvelope::sign(
+        receipt.body.clone(),
+        &role_signer(AuthorityRole::GovernanceAuthority, 12),
+    )
+    .expect("governance receipt re-signs");
 }
 
 #[test]
@@ -95,66 +91,6 @@ fn committed_fixture_verifies_through_production_crate() {
         report.context_sha256.as_deref(),
         Some(context_sha256.as_str())
     );
-}
-
-#[test]
-fn receipt_v1_disclosure_requires_receipt_embedded_bbs() {
-    let mut package = proof_package_from_json(include_str!(
-        "../../../../examples/chio-3vendor/fixtures/buyer-auditor-proof-package.json"
-    ))
-    .expect("package fixture parses");
-    let context = verification_context_from_fixture();
-    let bbs_keypair =
-        generate_bbs_keypair(b"chio-bbs-receipt-v1-negative-test-key-material", b"chio")
-            .expect("BBS keypair derives");
-    let projection =
-        project_receipt_body(&package.tool_receipts[0].body()).expect("receipt projection derives");
-    let signed = sign_projection(&projection, &bbs_keypair).expect("sidecar projection signs");
-    package.selective_disclosure_proof = derive_selective_disclosure_proof(
-        &signed,
-        &projection,
-        &bbs_keypair,
-        &DisclosureSet(vec![1, 5, 11]),
-        &context
-            .expected_bbs_proof_nonce()
-            .expect("context nonce derives"),
-    )
-    .expect("receipt sidecar proof derives");
-
-    let mut document = trust_bundle_document_from_fixture();
-    document.trusted_bbs_issuers = vec![TrustedBbsIssuer {
-        issuer_fingerprint: bbs_keypair.issuer_fingerprint.clone(),
-        public_key_hex: bbs_keypair.public_key_hex.clone(),
-    }];
-    document.disclosure_policy = receipt_v1_disclosure_policy(projection.messages.len());
-    let trust_bundle =
-        ChioVerifierTrustBundle::from_document(document).expect("receipt v1 policy parses");
-
-    let error = verify_package(&package, &trust_bundle, &context)
-        .expect_err("receipt v1 sidecar proof must not verify without receipt BBS");
-    assert!(error.to_string().contains("receipt BBS binding failed"));
-    assert!(error.to_string().contains("BBS signature material"));
-}
-
-#[test]
-fn verifier_trust_bundle_rejects_unsupported_receipt_projection_policy() {
-    let mut document = trust_bundle_document_from_fixture();
-    document.disclosure_policy = ChioDisclosurePolicy {
-        projection_version: "chio.bbs-projection.receipt.v0".to_string(),
-        ciphersuite: BBS_CIPHERSUITE_SHA256.to_string(),
-        message_count: 14,
-        required_disclosed_indices: vec![1, 5, 11],
-        required_disclosed_fields: vec![
-            "capability_id".to_string(),
-            "id".to_string(),
-            "tool_name".to_string(),
-        ],
-    };
-
-    let error = ChioVerifierTrustBundle::from_document(document)
-        .expect_err("unsupported receipt projection policy must fail closed");
-    assert!(error.to_string().contains("projection version"));
-    assert!(error.to_string().contains("unsupported"));
 }
 
 #[test]
@@ -290,7 +226,7 @@ fn revocation_checkpoint_must_cover_verifier_context() {
     let mut document = trust_bundle_document_from_fixture();
     let mut body = document.revocation.body;
     body.expires_at_unix_ms = context.expires_at_unix_ms - 1;
-    document.revocation = SignedExportEnvelope::sign(body, &Keypair::from_seed(&[11; 32]))
+    document.revocation = SignedExportEnvelope::sign(body, &revocation_signer())
         .expect("revocation checkpoint re-signs");
     let trust_bundle = ChioVerifierTrustBundle::from_document(document)
         .expect("trust bundle remains structurally valid");
@@ -308,21 +244,13 @@ fn revoked_trust_roots_fail_closed() {
     .expect("package fixture parses");
     let context = verification_context_from_fixture();
 
-    let revoked_peer = key_fingerprint(&package.peer_ladder_bindings[1].public_key);
+    let revoked_peer = package.peer_ladder_bindings[1].public_key.id().to_hex();
     let trust_bundle = trust_bundle_with_revocations(vec![revoked_peer]);
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("revoked"));
 
-    let revoked_vendor = key_fingerprint(&package.vendor_keys[0].public_key);
+    let revoked_vendor = package.vendor_keys[0].public_key.id().to_hex();
     let trust_bundle = trust_bundle_with_revocations(vec![revoked_vendor]);
-    let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
-    assert!(error.to_string().contains("revoked"));
-
-    let revoked_issuer = package
-        .selective_disclosure_proof
-        .issuer_fingerprint
-        .clone();
-    let trust_bundle = trust_bundle_with_revocations(vec![revoked_issuer]);
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("revoked"));
 }
@@ -336,13 +264,12 @@ fn revoked_authority_roots_fail_closed() {
     let context = verification_context_from_fixture();
     let document = trust_bundle_document_from_fixture();
 
-    let revoked_lease_authority = key_fingerprint(&document.lease_authorities[0].public_key);
+    let revoked_lease_authority = document.lease_authorities[0].public_key.id().to_hex();
     let trust_bundle = trust_bundle_with_revocations(vec![revoked_lease_authority]);
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("revoked"));
 
-    let revoked_governance_authority =
-        key_fingerprint(&document.governance_authorities[0].public_key);
+    let revoked_governance_authority = document.governance_authorities[0].public_key.id().to_hex();
     let trust_bundle = trust_bundle_with_revocations(vec![revoked_governance_authority]);
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("revoked"));
@@ -388,8 +315,8 @@ fn authority_lifecycle_and_artifact_time_windows_fail_closed() {
 }
 
 #[test]
-fn context_and_disclosure_contract_fail_closed() {
-    let mut package = proof_package_from_json(include_str!(
+fn expired_verification_context_fails_closed() {
+    let package = proof_package_from_json(include_str!(
         "../../../../examples/chio-3vendor/fixtures/buyer-auditor-proof-package.json"
     ))
     .expect("package fixture parses");
@@ -398,70 +325,12 @@ fn context_and_disclosure_contract_fail_closed() {
     context.expires_at_unix_ms = 1_766_000_000_000;
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("expired"));
-
-    let context = verification_context_from_fixture();
-    package.selective_disclosure_proof.projection_version =
-        "chio.bbs-projection.workflow.v0".to_string();
-    let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
-    assert!(error.to_string().contains("projection version"));
-
-    let mut package = proof_package_from_json(include_str!(
-        "../../../../examples/chio-3vendor/fixtures/buyer-auditor-proof-package.json"
-    ))
-    .expect("package fixture parses");
-    package.selective_disclosure_proof.disclosed_indices.push(4);
-    let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
-    assert!(error.to_string().contains("duplicate disclosed index"));
-
-    let mut package = proof_package_from_json(include_str!(
-        "../../../../examples/chio-3vendor/fixtures/buyer-auditor-proof-package.json"
-    ))
-    .expect("package fixture parses");
-    package.selective_disclosure_proof.ciphersuite = "unsupported".to_string();
-    let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
-    assert!(error.to_string().contains("ciphersuite"));
-}
-
-#[test]
-fn trusted_issuer_registry_rejects_invalid_empty_and_duplicate_documents() {
-    let wrong_schema = TrustedIssuerRegistryDocument {
-        schema: "chio.attest.trusted-issuer-registry.v0".to_string(),
-        issuers: vec![TrustedBbsIssuer {
-            issuer_fingerprint: "a".repeat(64),
-            public_key_hex: "aa".repeat(48),
-        }],
-    };
-    let error = TrustedIssuerRegistry::from_document(wrong_schema).unwrap_err();
-    assert!(error.to_string().contains("unsupported"));
-
-    let empty = TrustedIssuerRegistryDocument {
-        schema: TRUSTED_ISSUER_REGISTRY_SCHEMA.to_string(),
-        issuers: Vec::new(),
-    };
-    let error = TrustedIssuerRegistry::from_document(empty).unwrap_err();
-    assert!(error.to_string().contains("empty"));
-
-    let duplicate = TrustedIssuerRegistryDocument {
-        schema: TRUSTED_ISSUER_REGISTRY_SCHEMA.to_string(),
-        issuers: vec![
-            TrustedBbsIssuer {
-                issuer_fingerprint: "a".repeat(64),
-                public_key_hex: "aa".repeat(48),
-            },
-            TrustedBbsIssuer {
-                issuer_fingerprint: "a".repeat(64),
-                public_key_hex: "bb".repeat(48),
-            },
-        ],
-    };
-    let error = TrustedIssuerRegistry::from_document(duplicate).unwrap_err();
-    assert!(error.to_string().contains("duplicate"));
 }
 
 #[test]
 fn verifier_trust_bundle_rejects_empty_and_duplicate_documents() {
     let mut empty = trust_bundle_document_from_fixture();
-    empty.trusted_bbs_issuers.clear();
+    empty.revocation_authorities.clear();
     let error = ChioVerifierTrustBundle::from_document(empty).unwrap_err();
     assert!(error.to_string().contains("must contain"));
 
@@ -536,7 +405,7 @@ fn forged_lease_signer_fails_even_when_embedded_signature_is_valid() {
     ))
     .expect("package fixture parses");
     let trust_bundle = trust_bundle_from_fixture().expect("trust bundle parses");
-    let forged_key = Keypair::from_seed(&[88; 32]);
+    let forged_key = role_signer(AuthorityRole::Capability, 88);
     package.capability_leases[0] =
         SignedExportEnvelope::sign(package.capability_leases[0].body.clone(), &forged_key)
             .expect("lease re-signs");
@@ -553,7 +422,7 @@ fn forged_governance_signer_fails_even_when_embedded_signature_is_valid() {
     ))
     .expect("package fixture parses");
     let trust_bundle = trust_bundle_from_fixture().expect("trust bundle parses");
-    let forged_key = Keypair::from_seed(&[89; 32]);
+    let forged_key = role_signer(AuthorityRole::GovernanceAuthority, 89);
     package.governance_receipts[0] =
         SignedExportEnvelope::sign(package.governance_receipts[0].body.clone(), &forged_key)
             .expect("governance receipt re-signs");
@@ -564,74 +433,10 @@ fn forged_governance_signer_fails_even_when_embedded_signature_is_valid() {
 }
 
 #[test]
-fn package_bbs_issuer_must_be_externally_trusted() {
-    let package = proof_package_from_json(include_str!(
-        "../../../../examples/chio-3vendor/fixtures/buyer-auditor-proof-package.json"
-    ))
-    .expect("package fixture parses");
-    let mut document = trust_bundle_document_from_fixture();
-    document.trusted_bbs_issuers[0].issuer_fingerprint = "f".repeat(64);
-    document.trusted_bbs_issuers[0].public_key_hex = "aa".repeat(48);
-    let trust_bundle =
-        ChioVerifierTrustBundle::from_document(document).expect("trust bundle parses");
-
-    let context = verification_context_from_fixture();
-    let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
-    assert!(error.to_string().contains("issuer"));
-    assert!(error.to_string().contains("trusted"));
-}
-
-#[test]
-fn package_bbs_issuer_key_must_match_trusted_registry() {
-    let package = proof_package_from_json(include_str!(
-        "../../../../examples/chio-3vendor/fixtures/buyer-auditor-proof-package.json"
-    ))
-    .expect("package fixture parses");
-    let mut document = trust_bundle_document_from_fixture();
-    document.trusted_bbs_issuers[0].issuer_fingerprint = package
-        .selective_disclosure_proof
-        .issuer_fingerprint
-        .clone();
-    document.trusted_bbs_issuers[0].public_key_hex = "aa".repeat(96);
-    let trust_bundle =
-        ChioVerifierTrustBundle::from_document(document).expect("trust bundle parses");
-
-    let context = verification_context_from_fixture();
-    let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
-    assert!(error.to_string().contains("issuer public key"));
-}
-
-#[test]
-fn wrong_verifier_context_nonce_fails_and_report_keeps_prior_checks() {
-    let package = proof_package_from_json(include_str!(
-        "../../../../examples/chio-3vendor/fixtures/buyer-auditor-proof-package.json"
-    ))
-    .expect("package fixture parses");
-    let trust_bundle = trust_bundle_from_fixture().expect("trust bundle parses");
-    let mut context = verification_context_from_fixture();
-    context.challenge = "challenge-mismatch".to_string();
-
-    let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
-    assert!(error.to_string().contains("proof nonce"));
-
-    let report = verify_package_report(&package, &trust_bundle, &context);
-    assert!(!report.accepted);
-    assert_eq!(
-        report.failure.as_ref().expect("failure").code,
-        "bbs.context_nonce"
-    );
-    assert!(report
-        .checks
-        .iter()
-        .any(|check| check.code == "trust.bbs_issuer"));
-}
-
-#[test]
 fn trust_readers_reject_duplicates_before_projection_and_keep_sources() {
     let raw = r#"{"schema":"secret-sentinel","schema":"replacement"}"#;
     for result in [
         verification_context_from_json(raw).map(|_| ()),
-        trusted_issuer_registry_from_json(raw).map(|_| ()),
         proof_package_from_json(raw).map(|_| ()),
         verifier_report_from_json(raw).map(|_| ()),
         verifier_trust_bundle_from_json(raw).map(|_| ()),

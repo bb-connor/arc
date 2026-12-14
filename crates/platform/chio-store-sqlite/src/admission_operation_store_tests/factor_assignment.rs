@@ -2,7 +2,7 @@ use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::runtime_attestation::RuntimeAssuranceTier;
 use chio_core::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Ed25519Backend;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::economics::{
@@ -187,12 +187,24 @@ impl AuthoritySpec {
     }
 }
 
-fn claim_receipt_trust(alternate: bool) -> ReceivableIouReceiptTrust {
-    let mut keys = vec![Keypair::from_seed(&[CLAIM_KERNEL_SEED; 32]).public_key()];
+fn claim_receipt_keys(alternate: bool) -> Result<Arc<DisjointRoleKeys>, FactorError> {
+    let mut keys = vec![(
+        AuthorityRole::Receipt,
+        Keypair::from_seed(&[CLAIM_KERNEL_SEED; 32]).public_key(),
+    )];
     if alternate {
-        keys.push(Keypair::from_seed(&[113; 32]).public_key());
+        keys.push((
+            AuthorityRole::Receipt,
+            Keypair::from_seed(&[113; 32]).public_key(),
+        ));
     }
-    ReceivableIouReceiptTrust::new(keys)
+    DisjointRoleKeys::from_pins(keys)
+        .map(Arc::new)
+        .map_err(|error| FactorError::Canonicalization(error.to_string()))
+}
+
+fn claim_receipt_trust(alternate: bool) -> Result<ReceivableIouReceiptTrust, FactorError> {
+    Ok(ReceivableIouReceiptTrust::new(claim_receipt_keys(alternate)?))
 }
 
 fn claim_credit_facility_bind_trust(
@@ -223,7 +235,7 @@ fn claim_trust(alternate: bool) -> Result<ReceivableClaimTrustV1, FactorError> {
     .map_err(|error| FactorError::Canonicalization(error.to_string()))?;
     ReceivableClaimTrustV1::new(
         &status_trust,
-        claim_receipt_trust(alternate),
+        claim_receipt_trust(alternate)?,
         [ReceivableIouIssuerTrust::new(
             CLAIM_IOU_ISSUER_ID.to_owned(),
             CLAIM_IOU_ISSUER_EPOCH,
@@ -1040,9 +1052,12 @@ impl FactorCase {
                 trusted_now_unix_ms: times.effective,
             },
         )?;
-        let account = LocalCreditAccount::new_with_receipt_trust(
-            Ed25519Backend::new(Keypair::from_seed(&[CLAIM_IOU_ISSUER_SEED; 32])),
-            claim_receipt_trust(false),
+        let account = LocalCreditAccount::new(
+            Arc::new(RoleSigner::new(
+                AuthorityRole::Subject,
+                Arc::new(Keypair::from_seed(&[CLAIM_IOU_ISSUER_SEED; 32])),
+            )),
+            claim_receipt_keys(false)?,
         );
         let credit_admission = CreditAdmissionStoreAdapter::new(fixture.store.clone());
         let signed_iou = account.mint_receivable_iou(

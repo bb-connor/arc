@@ -379,6 +379,13 @@ opt-level = 3
 [profile.test.package.sha2]
 opt-level = 3
 
+# SLH-DSA-SHA2-256s signing in test fixtures runs thousands of hashes per seal.
+[profile.dev.package.slh-dsa]
+opt-level = 3
+
+[profile.test.package.slh-dsa]
+opt-level = 3
+
 # Bundled SQLite dominates concurrent store tests at dev/test optimization zero.
 # Optimize this dependency while retaining debug assertions and overflow checks.
 [profile.dev.package.libsqlite3-sys]

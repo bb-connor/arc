@@ -30,9 +30,8 @@ use chio_credit::obligation::{
 use chio_credit::CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA;
 use chio_credit::{
     verify_receivable_iou, CreditEvaluatorHook, LocalCreditAccount, ReceivableIouError,
-    ReceivableIouIssuerTrust, ReceivableIouMintContext, ReceivableIouReceiptTrust,
-    ReceivableIouVerificationContext, SignedReceivableIou, VerifiedReceivableIou,
-    RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
+    ReceivableIouIssuerTrust, ReceivableIouMintContext, ReceivableIouVerificationContext,
+    SignedReceivableIou, VerifiedReceivableIou, RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
 };
 use credit_admission_support::{
     CreditAdmissionInput, PreparedCreditAdmission, TestCreditAdmissionStore,

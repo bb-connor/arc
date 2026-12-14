@@ -349,6 +349,15 @@ pub const UNSIGNED_BODY_SCHEMAS: &[&str] = &[
     "chio.agent-web.interop-verifier-report.v1",
     "chio.anchor-inclusion-proof.v1",
     "chio.anchor-proof-bundle.v1",
+    "chio.autonomous-comparison-report.v1",
+    "chio.autonomous-drift-report.v1",
+    "chio.autonomous-execution-decision.v1",
+    "chio.autonomous-pricing-authority-envelope.v1",
+    "chio.autonomous-pricing-decision.v1",
+    "chio.autonomous-pricing-input.v1",
+    "chio.autonomous-rollback-plan.v1",
+    "chio.capital-pool-optimization.v1",
+    "chio.capital-pool-simulation-report.v1",
     "chio.channel.reservation.v1",
     "chio.commerce.event-log.v1",
     "chio.commerce.mandate-allowance-ledger.v1",
@@ -386,6 +395,11 @@ pub const UNSIGNED_BODY_SCHEMAS: &[&str] = &[
     "chio.workflow.preflight-plan.v1",
     "chio.workflow.preflight-report.v1",
 ];
+
+/// Known schema ids that only the pinned SLH-DSA cold root seals (f1-seal,
+/// MASTER-PLAN 5.1 item 1). No role may sign them: each has no
+/// schema-to-role row, and only a seal verifies one.
+pub const COLD_ROOT_SEAL_SCHEMAS: &[&str] = &[crate::crypto::CHIO_SEAL_KEY_DELEGATION_SCHEMA];
 
 /// Lightweight registry entry for schema-aware verifiers and reports.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

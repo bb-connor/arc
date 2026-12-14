@@ -1,6 +1,5 @@
 use chio_core_types::canonical::{canonical_json_bytes, canonical_json_string};
-use chio_core_types::crypto::{sha256_hex, PublicKey};
-use chio_federation::bilateral_dsse::Keyid;
+use chio_core_types::crypto::sha256_hex;
 use chio_governance::authorization::GovernanceReceiptCaseKind;
 use chio_governance::lease::CapabilityLeaseActionClass;
 use serde::Serialize;
@@ -20,15 +19,6 @@ pub(crate) fn validate_sha256_hex(value: &str, field: &str) -> Result<(), ChioPa
     if !is_lower_sha256_hex(value) {
         return Err(ChioPackageError::TrustBundle(format!(
             "{field} must be a lowercase 64-character SHA-256 hex digest"
-        )));
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_non_empty(value: &str, field: &str) -> Result<(), ChioPackageError> {
-    if value.is_empty() {
-        return Err(ChioPackageError::TrustedIssuer(format!(
-            "{field} must be non-empty"
         )));
     }
     Ok(())
@@ -100,20 +90,6 @@ pub(crate) fn validate_unique_case_kinds(
         }
     }
     Ok(())
-}
-
-pub(crate) fn key_fingerprint(public_key: &PublicKey) -> String {
-    Keyid::from_public_key(public_key).0
-}
-
-pub(crate) fn lowercase_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    out
 }
 
 pub(crate) fn authority_window(

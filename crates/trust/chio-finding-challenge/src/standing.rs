@@ -10,13 +10,14 @@ use chio_core_types::canonical_json_bytes;
 use chio_core_types::crypto::sha256_hex;
 use chio_core_types::receipt::decision::Decision;
 use chio_core_types::receipt::economics::SettlementStatus;
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::{
     DeliveryResult, FindingDelivery, FindingDeliverySettlementMode, FindingMediaTypeCheck,
     FindingTransformProfile, FINDING_DELIVERY_METADATA_KEY,
 };
 use chio_finding::{
-    canonical_evm_payout_destination, signed_envelope_sha256, verify_signed_purchase_record,
-    FindingChallengeAuthorization, FindingChallengeStanding, FindingPurchaseRecord,
+    canonical_evm_payout_destination, verify_signed_purchase_record, FindingChallengeAuthorization,
+    FindingChallengeStanding, FindingPurchaseRecord,
 };
 use chio_finding_verifier::{verify_checkpoint_membership, verify_receipt_strict};
 use chio_kernel_core::evidence_verify::checkpoint_log_id;
@@ -35,18 +36,19 @@ use crate::receipts::{authority_status_establishes_role, policy_covers, role_pol
 pub(crate) fn bind_purchase_record<'a>(
     context: &EvaluationContext<'_>,
     standing: &'a FindingPurchaseStandingEvidence<'a>,
-    purchase_record_envelope_sha256: &str,
+    purchase_record_ref: SignedBodyRef,
 ) -> Result<&'a FindingPurchaseRecord, FindingChallengeInadmissible> {
     let record = standing.purchase_record;
-    let envelope_digest =
-        signed_envelope_sha256(record).map_err(FindingChallengeInadmissible::StandingRejected)?;
-    if envelope_digest != purchase_record_envelope_sha256 {
+    let record_ref = record.body_ref().map_err(|_| {
+        FindingChallengeInadmissible::StandingBindingMismatch("purchase_record_ref")
+    })?;
+    if record_ref != purchase_record_ref {
         return Err(FindingChallengeInadmissible::StandingBindingMismatch(
-            "purchase_record_envelope_sha256",
+            "purchase_record_ref",
         ));
     }
     let purchase_authority = context.purchase_authority;
-    verify_signed_purchase_record(record, &purchase_authority.key)
+    verify_signed_purchase_record(record, &purchase_authority.key, context.keys)
         .map_err(FindingChallengeInadmissible::StandingRejected)?;
     let body = &record.body;
     authenticate_settlement(context, body, standing)?;
@@ -64,6 +66,7 @@ pub(crate) fn bind_purchase_record<'a>(
     if !authority_status_establishes_role(
         status,
         context.pinned_authority_status_key,
+        context.keys,
         purchase_authority,
         body.recorded_at,
         context.evaluated_at,
@@ -80,14 +83,14 @@ pub(crate) fn bind_purchase_record<'a>(
             "listing_id",
         ));
     }
-    if body.seller_backing_envelope_sha256 != context.challenge.backing_envelope_sha256 {
+    if body.seller_backing_ref != context.challenge.backing_ref {
         return Err(FindingChallengeInadmissible::StandingBindingMismatch(
-            "seller_backing_envelope_sha256",
+            "seller_backing_ref",
         ));
     }
-    if body.venue_admission_envelope_sha256 != context.challenge.venue_admission_envelope_sha256 {
+    if body.venue_admission_ref != context.challenge.venue_admission_ref {
         return Err(FindingChallengeInadmissible::StandingBindingMismatch(
-            "venue_admission_envelope_sha256",
+            "venue_admission_ref",
         ));
     }
     if let Some(challenger) = context.challenger {
@@ -122,25 +125,25 @@ fn authenticate_settlement(
     authenticate_bid_and_reservation(context, record, standing)?;
     let resolved = standing.delivery_receipt;
     let receipt = &resolved.receipt;
+    let Some(delivery_policy) =
+        role_policy(context.profile, chio_finding::FindingReceiptRole::Delivery)
+    else {
+        return Err(FindingChallengeInadmissible::StandingSettlementNotEstablished);
+    };
     if canonical_json_bytes(receipt).ok().as_deref()
         != Some(resolved.canonical_receipt_bytes.as_slice())
-        || verify_receipt_strict(receipt).is_err()
+        || verify_receipt_strict(receipt, delivery_policy, context.keys).is_err()
         || receipt.id != record.delivery_receipt_id
         || receipt.timestamp != record.recorded_at
         || !matches!(receipt.decision, Some(Decision::Allow))
     {
         return Err(FindingChallengeInadmissible::StandingSettlementNotEstablished);
     }
-    let Some(delivery_policy) =
-        role_policy(context.profile, chio_finding::FindingReceiptRole::Delivery)
-    else {
-        return Err(FindingChallengeInadmissible::StandingSettlementNotEstablished);
-    };
-    if receipt.kernel_key != delivery_policy.key
-        || !policy_covers(delivery_policy, receipt.timestamp)
+    if !policy_covers(delivery_policy, receipt.timestamp)
         || !authority_status_establishes_role(
             standing.delivery_authority_status,
             context.pinned_authority_status_key,
+            context.keys,
             delivery_policy,
             receipt.timestamp,
             context.evaluated_at,
@@ -159,6 +162,7 @@ fn authenticate_settlement(
         standing.delivery_checkpoint_transparency,
         context.profile,
         &checkpoint_ref,
+        context.keys,
     )
     .is_err()
     {
@@ -176,8 +180,10 @@ fn authenticate_settlement(
     if delivery.validate().is_err()
         || delivery.finding_id != record.finding_id
         || delivery.listing_id != record.listing_id
-        || delivery.accepted_bid_envelope_sha256 != record.accepted_bid_envelope_sha256
-        || delivery.venue_admission_envelope_sha256 != record.venue_admission_envelope_sha256
+        // Boundary: the kernel's delivery overlay still names these
+        // references by their legacy hex field names.
+        || delivery.accepted_bid_envelope_sha256 != record.accepted_bid_ref.to_hex()
+        || delivery.venue_admission_envelope_sha256 != record.venue_admission_ref.to_hex()
         || delivery.purchase_intent_id != record.purchase_intent_id
         || delivery.authoritative_payment_operation_id != record.authoritative_payment_operation_id
         || delivery.transform_profile != FindingTransformProfile::Identity
@@ -207,24 +213,30 @@ fn authenticate_bid_and_reservation(
 ) -> Result<(), FindingChallengeInadmissible> {
     let bid = standing.bid_request;
     let accepted = standing.accepted_bid;
-    if bid.body.schema != BID_REQUEST_SCHEMA
+    // The record names the buyer; both buyer-signed artifacts must carry
+    // that signer and resolve under its enrolled role.
+    if bid.signer != record.buyer
+        || accepted.signer != record.buyer
+        || bid.body.schema != BID_REQUEST_SCHEMA
         || bid.body.validate().is_err()
-        || !matches!(bid.verify_signature(&bid.signer_key), Ok(true))
+        || bid.clone().verify(context.keys).is_err()
         || accepted.body.schema != ACCEPTED_BID_SCHEMA
-        || !matches!(accepted.verify_signature(&accepted.signer_key), Ok(true))
+        || accepted.clone().verify(context.keys).is_err()
     {
         return Err(FindingChallengeInadmissible::StandingSettlementNotEstablished);
     }
     let reservation = VerifiedReservationReceipt::from_signed(
         standing.reservation_receipt,
         &context.purchase_authority.key,
+        context.keys,
     )
     .map_err(|_| FindingChallengeInadmissible::StandingSettlementNotEstablished)?;
-    let bid_body_digest = canonical_json_bytes(&bid.body)
-        .map(|bytes| sha256_hex(&bytes))
+    let bid_ref = bid
+        .body_ref()
         .map_err(|_| FindingChallengeInadmissible::StandingSettlementNotEstablished)?;
-    let accepted_envelope_digest =
-        signed_envelope_sha256(accepted).map_err(FindingChallengeInadmissible::StandingRejected)?;
+    let accepted_ref = accepted
+        .body_ref()
+        .map_err(|_| FindingChallengeInadmissible::StandingSettlementNotEstablished)?;
     let payout_destination = bid
         .body
         .payout_destination
@@ -237,10 +249,9 @@ fn authenticate_bid_and_reservation(
     let reservation_id = reservation.receipt_id();
     let encumbrance_id =
         sha256_hex(format!("chio.finding.encumbrance.v1\0{reservation_id}").as_bytes());
-    if accepted.signer_key != bid.signer_key
-        || accepted.body.token_subject != bid.signer_key
+    if accepted.body.token_subject != bid.signer
         || accepted.body.agent_id != bid.body.agent_id
-        || accepted.body.bid_digest != bid_body_digest
+        || accepted.body.bid_digest != bid_ref
         || accepted.body.listing_id != bid.body.listing_id
         || accepted.body.bid_receipt_id != reservation_id
         || accepted.body.ask_digest != standing.reservation_receipt.body.ask_digest
@@ -249,9 +260,8 @@ fn authenticate_bid_and_reservation(
         || accepted.body.quoted_price != *reservation.reserved_amount()
         || bid.body.max_price_per_call.currency != accepted.body.quoted_price.currency
         || bid.body.max_price_per_call.units < accepted.body.quoted_price.units
-        || accepted_envelope_digest != record.accepted_bid_envelope_sha256
-        || record.buyer != bid.signer_key
-        || record.payer != bid.signer_key
+        || accepted_ref != record.accepted_bid_ref
+        || record.payer != bid.signer
         || record.listing_id != accepted.body.listing_id
         || record.accepted_price != accepted.body.quoted_price
         || record.payout_destination != payout_destination

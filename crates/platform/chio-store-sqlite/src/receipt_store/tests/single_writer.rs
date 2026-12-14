@@ -589,7 +589,7 @@ fn reader_pool_never_begins_a_write_transaction() -> Result<(), Box<dyn std::err
         Some(&receipt.id)
     );
 
-    let iou_store = crate::SqliteIouEnvelopeStore::open_alongside(&store)
+    let iou_store = crate::SqliteIouEnvelopeStore::open_alongside(&store, no_subject_keys())
         .map_err(|error| std::io::Error::other(error.to_string()))?;
     drop(iou_store); // migration DDL ran on the writer; construction succeeding is the assertion
 
@@ -969,4 +969,12 @@ fn a_reaper_store_released_by_an_abandoned_async_task_never_joins_on_the_worker(
     );
     drop(runtime);
     Ok(())
+}
+
+/// No Subject key is enrolled: these stores only open and refuse.
+fn no_subject_keys() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
+    match chio_core::crypto::DisjointRoleKeys::from_pins([]) {
+        Ok(keys) => std::sync::Arc::new(keys),
+        Err(error) => panic!("empty Subject key set: {error}"),
+    }
 }

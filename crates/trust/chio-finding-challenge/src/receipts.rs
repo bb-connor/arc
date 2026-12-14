@@ -9,7 +9,7 @@
 //! pins.
 
 use chio_core_types::canonical_json_bytes;
-use chio_core_types::crypto::{sha256_hex, PublicKey};
+use chio_core_types::crypto::{sha256_hex, KeyId, RoleKeyResolver};
 use chio_core_types::receipt::checkpoint::KernelCheckpoint;
 use chio_finding::{
     verify_signed_authority_status, FindingAuthorityKeyPolicy, FindingChallengeVerifierProfile,
@@ -81,13 +81,14 @@ pub(crate) fn policy_covers(policy: &FindingAuthorityKeyPolicy, instant: u64) ->
 /// key was live when it acted and remains fresh at evaluation time.
 pub(crate) fn authority_status_establishes_role(
     signed: &SignedFindingAuthorityStatus,
-    pinned_status_authority: &PublicKey,
+    pinned_status_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
     policy: &FindingAuthorityKeyPolicy,
     acted_at: u64,
     evaluated_at: u64,
 ) -> bool {
     if acted_at > evaluated_at
-        || verify_signed_authority_status(signed, pinned_status_authority).is_err()
+        || verify_signed_authority_status(signed, pinned_status_authority, keys).is_err()
     {
         return false;
     }
@@ -114,7 +115,7 @@ mod tests {
     fn authority_policy_excludes_its_expiration_boundary() {
         let policy = FindingAuthorityKeyPolicy {
             authority_id: "finding-receipt-authority".to_owned(),
-            key: Keypair::from_seed(&[7_u8; 32]).public_key(),
+            key: Keypair::from_seed(&[7_u8; 32]).public_key().id(),
             key_epoch: 1,
             valid_from: 10,
             valid_until: 20,

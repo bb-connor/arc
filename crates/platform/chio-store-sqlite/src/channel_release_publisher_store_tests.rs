@@ -7,7 +7,7 @@ use chio_core::canonical::canonical_json_bytes;
 use chio_core::economic_continuity::{
     EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1, EconomicContentV1,
     EconomicEffectSlotV1, EconomicEffectStateV1, EconomicEffectTargetV1, EconomicEffectTerminalV1,
-    EconomicFrostBindingV1, EconomicRequestBindingV1, EconomicResourceHeadV1,
+    EconomicQuorumBindingV1, EconomicRequestBindingV1, EconomicResourceHeadV1,
     EconomicResourceKeyV1, EconomicTerminalResultV1, CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA,
     CHIO_ECONOMIC_RESOURCE_HEAD_SCHEMA,
 };
@@ -139,19 +139,19 @@ fn candidate() -> TestResult<ChannelReleasePublisherCandidate> {
         "escrowDeadlineUnixMs": 60000,
         "publisherFence": publisher_fence,
         "authorizedAtUnixMs": 20000,
-        "frost": {
-            "authorizationSlotId": digest("publisher-frost-slot"),
-            "authorizationId": digest("publisher-frost-authorization"),
-            "actionDigest": digest("publisher-frost-action"),
-            "signedEnvelopeDigest": digest("publisher-frost-envelope")
+        "quorum": {
+            "authorizationSlotId": digest("publisher-quorum-slot"),
+            "authorizationId": digest("publisher-quorum-authorization"),
+            "actionDigest": digest("publisher-quorum-action"),
+            "signerSetDigest": digest("publisher-quorum-signer-set")
         },
-        "frostScopeId": "publisher-settlement-scope",
-        "frostResourceId": channel_id,
-        "frostResourceVersion": lifecycle.state_version - 1,
-        "frostResourceFence": publisher_fence - 1,
-        "frostRosterDigest": digest("publisher-roster"),
-        "frostKeyEpoch": 9,
-        "frostIssuedAtUnixMs": 19000
+        "quorumScopeId": "publisher-settlement-scope",
+        "quorumResourceId": channel_id,
+        "quorumResourceVersion": lifecycle.state_version - 1,
+        "quorumResourceFence": publisher_fence - 1,
+        "quorumRosterDigest": digest("publisher-roster"),
+        "quorumKeyEpoch": 9,
+        "quorumIssuedAtUnixMs": 19000
     }))?;
     let authorization_digest = authorization_digest(&authorization_json);
     Ok(ChannelReleasePublisherCandidate {
@@ -192,17 +192,17 @@ fn candidate() -> TestResult<ChannelReleasePublisherCandidate> {
         escrow_deadline_unix_ms: 60_000,
         publisher_fence,
         authorized_at_unix_ms: 20_000,
-        frost_slot_id: digest("publisher-frost-slot"),
-        frost_authorization_id: digest("publisher-frost-authorization"),
-        frost_action_digest: digest("publisher-frost-action"),
-        frost_envelope_digest: digest("publisher-frost-envelope"),
-        frost_scope_id: "publisher-settlement-scope".to_owned(),
-        frost_resource_id: digest("publisher-channel"),
-        frost_resource_version: 3,
-        frost_resource_fence: 7,
-        frost_roster_digest: digest("publisher-roster"),
-        frost_key_epoch: 9,
-        frost_issued_at_unix_ms: 19_000,
+        quorum_slot_id: digest("publisher-quorum-slot"),
+        quorum_authorization_id: digest("publisher-quorum-authorization"),
+        quorum_action_digest: digest("publisher-quorum-action"),
+        quorum_signer_set_digest: digest("publisher-quorum-signer-set"),
+        quorum_scope_id: "publisher-settlement-scope".to_owned(),
+        quorum_resource_id: digest("publisher-channel"),
+        quorum_resource_version: 3,
+        quorum_resource_fence: 7,
+        quorum_roster_digest: digest("publisher-roster"),
+        quorum_key_epoch: 9,
+        quorum_issued_at_unix_ms: 19_000,
         publication_root: digest("publisher-publication-root"),
         root_operation_id: digest("publisher-root-operation"),
         root_effect_slot_id: digest("publisher-root-effect-slot"),
@@ -314,7 +314,7 @@ fn effect_slot(
         namespace: "channel-release-namespace".to_owned(),
         resource_key: EconomicResourceKeyV1 {
             resource_family: "channel_escrow_reservation".to_owned(),
-            scope_id: candidate.frost_scope_id.clone(),
+            scope_id: candidate.quorum_scope_id.clone(),
             resource_id: candidate.channel_id.clone(),
         },
         operation_id: binding.operation_id().as_str().to_owned(),
@@ -335,14 +335,14 @@ fn effect_slot(
             target_key_epoch: 1,
             qualification_digest: digest("channel-release-target-qualification"),
         },
-        action_digest: candidate.frost_action_digest.clone(),
+        action_digest: candidate.quorum_action_digest.clone(),
         parameters_digest: call_digest.to_owned(),
         resource_head_digest: candidate.closing_escrow_head_digest.clone(),
-        frost: Some(EconomicFrostBindingV1 {
-            authorization_slot_id: candidate.frost_slot_id.clone(),
-            authorization_id: candidate.frost_authorization_id.clone(),
-            action_digest: candidate.frost_action_digest.clone(),
-            signed_envelope_digest: candidate.frost_envelope_digest.clone(),
+        quorum: Some(EconomicQuorumBindingV1 {
+            authorization_slot_id: candidate.quorum_slot_id.clone(),
+            authorization_id: candidate.quorum_authorization_id.clone(),
+            action_digest: candidate.quorum_action_digest.clone(),
+            signer_set_digest: candidate.quorum_signer_set_digest.clone(),
         }),
         idempotency_key: idempotency_key.to_owned(),
         state,
@@ -387,7 +387,7 @@ fn effect_head(slot: &EconomicEffectSlotV1) -> TestResult<EconomicResourceHeadV1
         state,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: slot.frost.clone(),
+        quorum: slot.quorum.clone(),
         terminal_result,
         trusted_clock_high_water: 30_000,
         predecessor_digest: Some(digest("effect-head-predecessor")),
@@ -596,18 +596,18 @@ fn release_execution_requires_completed_root_and_distinct_submitted_release_slot
     let release_slot = economic_effect_slot_from_head(&release_head)?;
     candidate.verify_dispatch_slot(&release_slot)?;
 
-    for mutation in ["slot", "call", "head", "frost", "handoff", "state"] {
+    for mutation in ["slot", "call", "head", "quorum", "handoff", "state"] {
         let mut substituted = release_slot.clone();
         match mutation {
             "slot" => substituted.slot_id = digest("substituted-release-slot"),
             "call" => substituted.parameters_digest = digest("substituted-release-call"),
             "head" => substituted.resource_head_digest = digest("substituted-release-head"),
-            "frost" => {
+            "quorum" => {
                 substituted
-                    .frost
+                    .quorum
                     .as_mut()
-                    .ok_or("release slot has no FROST binding")?
-                    .signed_envelope_digest = digest("substituted-release-envelope");
+                    .ok_or("release slot has no quorum binding")?
+                    .signer_set_digest = digest("substituted-release-signer-set");
             }
             "handoff" => {
                 substituted.admission_handoff.state =
@@ -781,7 +781,7 @@ fn claim_rejects_substituted_authority_call_and_stale_store_fence() -> TestResul
         "release",
         "operator",
         "cutoff",
-        "frost_slot",
+        "quorum_slot",
         "publisher_fence",
         "prepared_call",
     ] {
@@ -795,7 +795,7 @@ fn claim_rejects_substituted_authority_call_and_stale_store_fence() -> TestResul
                     "0x4444444444444444444444444444444444444444".to_owned();
             }
             "cutoff" => substituted.close_submission_cutoff_unix_ms += 1,
-            "frost_slot" => substituted.frost_slot_id = digest("substituted-frost-slot"),
+            "quorum_slot" => substituted.quorum_slot_id = digest("substituted-quorum-slot"),
             "publisher_fence" => substituted.publisher_fence += 1,
             "prepared_call" => {
                 let mut prepared_call: PreparedEvmCall =

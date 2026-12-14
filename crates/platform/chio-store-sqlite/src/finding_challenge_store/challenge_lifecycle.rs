@@ -148,11 +148,16 @@ impl SqliteFindingChallengeStore {
         &self,
         challenge_id: &str,
         signed_outcome: &SignedFindingChallengeOutcome,
-        pinned_evaluator_authority: &PublicKey,
+        pinned_evaluator_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
         now: u64,
     ) -> Result<FindingChallengeState, FindingChallengeStoreError> {
-        let (verdict, outcome_envelope_sha256, outcome_envelope_json) =
-            self.authenticate_outcome(challenge_id, signed_outcome, pinned_evaluator_authority)?;
+        let (verdict, outcome_envelope_sha256, outcome_envelope_json) = self.authenticate_outcome(
+            challenge_id,
+            signed_outcome,
+            pinned_evaluator_authority,
+            keys,
+        )?;
         if verdict == FindingChallengeVerdict::Upheld {
             return Err(FindingChallengeStoreError::Conflict(
                 "upheld verdicts require the atomic exposure fence".to_owned(),
@@ -222,13 +227,18 @@ impl SqliteFindingChallengeStore {
         &self,
         challenge_id: &str,
         signed_outcome: &SignedFindingChallengeOutcome,
-        pinned_evaluator_authority: &PublicKey,
+        pinned_evaluator_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
         allocation_id: &str,
         expected_open_exposure_units: u64,
         now: u64,
     ) -> Result<FindingChallengeState, FindingChallengeStoreError> {
-        let (verdict, outcome_envelope_sha256, outcome_envelope_json) =
-            self.authenticate_outcome(challenge_id, signed_outcome, pinned_evaluator_authority)?;
+        let (verdict, outcome_envelope_sha256, outcome_envelope_json) = self.authenticate_outcome(
+            challenge_id,
+            signed_outcome,
+            pinned_evaluator_authority,
+            keys,
+        )?;
         if verdict != FindingChallengeVerdict::Upheld {
             return Err(FindingChallengeStoreError::Conflict(
                 "the upheld exposure fence requires an upheld signed outcome".to_owned(),
@@ -303,10 +313,11 @@ impl SqliteFindingChallengeStore {
         &self,
         challenge_id: &str,
         signed_outcome: &SignedFindingChallengeOutcome,
-        pinned_evaluator_authority: &PublicKey,
+        pinned_evaluator_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<(FindingChallengeVerdict, String, Vec<u8>), FindingChallengeStoreError> {
         require_identifier(challenge_id, "challenge_id")?;
-        verify_signed_challenge_outcome(signed_outcome, pinned_evaluator_authority).map_err(
+        verify_signed_challenge_outcome(signed_outcome, pinned_evaluator_authority, keys).map_err(
             |_| {
                 FindingChallengeStoreError::Conflict(
                     "challenge outcome is not authenticated by the pinned evaluator".to_owned(),
@@ -317,6 +328,7 @@ impl SqliteFindingChallengeStore {
             .get_challenge(challenge_id)?
             .ok_or(FindingChallengeStoreError::NotFound)?;
         let body = &signed_outcome.body;
+        let challenge_ref = self.retained_challenge_ref(challenge_id, &challenge)?;
         let expected_authorization = match challenge.authorization_branch {
             FindingChallengeAuthorizationBranch::BuyerSubmission => {
                 ArtifactAuthorizationKind::BuyerSubmission
@@ -332,7 +344,7 @@ impl SqliteFindingChallengeStore {
                 ArtifactEvidenceKind::ReplayContradiction
             }
         };
-        if body.challenge_envelope_sha256 != challenge.challenge_envelope_sha256
+        if body.challenge_ref != challenge_ref
             || body.finding_id != challenge.finding_id
             || body.listing_id != challenge.listing_id
             || body.authorization != expected_authorization

@@ -2396,42 +2396,49 @@
     },
     {
       "schema": "chio.autonomous-comparison-report.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_comparison_report",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-comparison-report.schema.json"
     },
     {
       "schema": "chio.autonomous-drift-report.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_drift_report",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-drift-report.schema.json"
     },
     {
       "schema": "chio.autonomous-execution-decision.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_execution_decision",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-execution-decision.schema.json"
     },
     {
       "schema": "chio.autonomous-pricing-authority-envelope.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_pricing_authority_envelope",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-pricing-authority-envelope.schema.json"
     },
     {
       "schema": "chio.autonomous-pricing-decision.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_pricing_decision",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-pricing-decision.schema.json"
     },
     {
       "schema": "chio.autonomous-pricing-input.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_pricing_input",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-pricing-input.schema.json"
     },
     {
       "schema": "chio.autonomous-rollback-plan.v1",
+      "kind": "unsigned-body",
       "artifactKind": "autonomous_rollback_plan",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/autonomous-rollback-plan.schema.json"
@@ -2492,12 +2499,14 @@
     },
     {
       "schema": "chio.capital-pool-optimization.v1",
+      "kind": "unsigned-body",
       "artifactKind": "capital_pool_optimization",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/capital-pool-optimization.schema.json"
     },
     {
       "schema": "chio.capital-pool-simulation-report.v1",
+      "kind": "unsigned-body",
       "artifactKind": "capital_pool_simulation_report",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/economy/capital-pool-simulation-report.schema.json"
