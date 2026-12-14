@@ -164,8 +164,8 @@ pub fn advisory_receipt(signer: &Keypair, mediated: &ChioReceipt) -> ChioReceipt
         metadata: None,
         trust_level: TrustLevel::Advisory,
         tenant_id: None,
-        kernel_key: signer.public_key(),
-        bbs_projection_version: None,
+        signer: signer.public_key().id(),
+        subject: None,
     };
     ChioReceipt::sign(body, signer).unwrap()
 }
@@ -241,8 +241,8 @@ pub fn standalone_advisory_receipt(
         metadata: None,
         trust_level: TrustLevel::Advisory,
         tenant_id: None,
-        kernel_key: signer.public_key(),
-        bbs_projection_version: None,
+        signer: signer.public_key().id(),
+        subject: None,
     };
     ChioReceipt::sign(body, signer).unwrap()
 }

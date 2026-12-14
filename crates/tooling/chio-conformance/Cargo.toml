@@ -62,10 +62,6 @@ default = ["in-repo-fixtures"]
 in-repo-fixtures = []
 # Entry points for the fuzz targets under fuzz/; never enabled by the CLI.
 fuzz = []
-chio-bbs = [
-    "dep:chio-selective-disclosure",
-    "dep:chio-workflow",
-]
 
 [package.metadata.chio]
 public_entrypoint = true
@@ -85,8 +81,6 @@ toml = "0.8"
 reqwest = { workspace = true, features = ["blocking", "form", "query", "rustls"] }
 tiny_http = "0.12"
 tempfile = { workspace = true }
-chio-selective-disclosure = { version = "=0.1.0", path = "../../trust/chio-selective-disclosure", default-features = false, optional = true }
-chio-workflow = { workspace = true, optional = true }
 
 [[test]]
 name = "authoritative_spend_enforcement"
