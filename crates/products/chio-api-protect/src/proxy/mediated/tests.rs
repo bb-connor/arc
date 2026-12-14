@@ -33,7 +33,7 @@ fn issuing_kernel(
 ) -> Arc<ChioKernel> {
     Arc::new(
         build_mediation_kernel(
-            signer,
+            &test_custody::signers_with_capability(signer),
             MediationBudget::Configured(budget),
             super::MediationPolicy {
                 dpop_replay_authority: None,
@@ -256,17 +256,15 @@ fn mediated_test_state_with_durable_admission(
 ) -> Arc<ProxyState> {
     let budget_store = budget.store();
     let approval_store: Arc<dyn ApprovalStore> = Arc::new(InMemoryApprovalStore::new());
-    let signer_public_key = signer.public_key();
-    let mut trusted_capability_issuers = trusted_capability_issuers;
-    if !trusted_capability_issuers.contains(&signer_public_key) {
-        trusted_capability_issuers.push(signer_public_key.clone());
-    }
-    let trusted_receipt_signers = vec![signer_public_key];
+    // The kernels trust their own Capability slot (`signer`); the issuer set
+    // holds only the explicitly trusted external issuers.
+    let signers = test_custody::signers_with_capability(&signer);
+    let receipt_signers = signers.receipt_signers().test_unwrap();
     let evaluator = match (&budget, dpop_replay_authority.as_ref()) {
         (MediationBudget::Durable(durable), Some(authority)) => {
             RequestEvaluator::new_with_durable_stores_and_admission(
                 Vec::new(),
-                signer.clone(),
+                signers.http_authority_signers(),
                 chio_core_types::sha256_hex(b"api-protect-dpop-http"),
                 Arc::clone(&approval_store),
                 trusted_capability_issuers.clone(),
@@ -281,10 +279,11 @@ fn mediated_test_state_with_durable_admission(
         }
         _ => RequestEvaluator::new_ephemeral_with_approval_store(
             Vec::new(),
-            signer.clone(),
+            signers.http_authority_signers(),
             "test-policy".to_string(),
             Arc::clone(&approval_store),
-        ),
+        )
+        .test_unwrap(),
     };
     let egress_contract = default_upstream_egress_contract("http://127.0.0.1:1").test_unwrap();
     let http_client = client_builder_with_contract(&egress_contract)
@@ -296,7 +295,7 @@ fn mediated_test_state_with_durable_admission(
     // settled on `/v1/reconcile`.
     let mediation_kernel = Mutex::new(
         build_mediation_kernel(
-            &signer,
+            &signers,
             budget,
             super::MediationPolicy {
                 dpop_replay_authority: dpop_replay_authority.as_ref(),
@@ -316,7 +315,7 @@ fn mediated_test_state_with_durable_admission(
         clock: clock::ProxyClock::default(),
         stop: evaluator.stop_control().clone(),
         evaluator,
-        signer_keypair: signer,
+        signers,
         upstream: "http://127.0.0.1:1".to_string(),
         http_client,
         egress_contract,
@@ -332,7 +331,7 @@ fn mediated_test_state_with_durable_admission(
         revocation_store,
         revoked_capability_ids: Mutex::new(std::collections::HashSet::new()),
         trusted_capability_issuers,
-        trusted_receipt_signers,
+        receipt_signers,
         sidecar_control_token,
         budget_store: Some(budget_store),
         mediation_hold_capable: hold_capable,
@@ -1126,8 +1125,7 @@ fn build_budget_store_local_sqlite_when_no_control_url() {
         sidecar_control_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(crate::proxy::test_custody::shared_custody()),
         trusted_capability_issuers: Vec::new(),
         approval: None,
         control_url: None,
@@ -1164,8 +1162,7 @@ fn build_budget_store_remote_is_not_hold_capable() {
         sidecar_control_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(crate::proxy::test_custody::shared_custody()),
         trusted_capability_issuers: Vec::new(),
         approval: None,
         control_url: Some("http://127.0.0.1:1".to_string()),
@@ -1204,8 +1201,7 @@ fn build_budget_store_prefers_local_hold_capable_when_both_configured() {
         sidecar_control_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(crate::proxy::test_custody::shared_custody()),
         trusted_capability_issuers: Vec::new(),
         approval: None,
         control_url: Some("http://127.0.0.1:1".to_string()),
@@ -1244,8 +1240,7 @@ fn revocation_db_config(revocation_db: Option<String>) -> ProtectConfig {
         sidecar_control_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(crate::proxy::test_custody::shared_custody()),
         trusted_capability_issuers: Vec::new(),
         approval: None,
         control_url: None,
@@ -1303,7 +1298,7 @@ fn mediation_kernel_installs_budget_store_and_strict_nonce_config() {
     let budget: Arc<dyn BudgetStore> =
         Arc::new(chio_kernel::budget_store::InMemoryBudgetStore::new());
     let kernel = build_mediation_kernel(
-        &signer,
+        &crate::proxy::test_custody::signers_with_capability(&signer),
         MediationBudget::Configured(Arc::clone(&budget)),
         super::MediationPolicy {
             dpop_replay_authority: None,

@@ -53,7 +53,8 @@ fn evaluate_case(node: &str, capability: Option<&str>, signed_input_chain: bool)
         }
         return Ok(());
     }
-    let signer = Keypair::generate();
+    let custody = crate::proxy::test_custody::signers();
+    let signer = custody.receipt_key().clone();
     let evaluator = RequestEvaluator::new_ephemeral(
         vec![RouteEntry {
             pattern: "/data".into(),
@@ -61,9 +62,9 @@ fn evaluate_case(node: &str, capability: Option<&str>, signed_input_chain: bool)
             operation_id: Some("getData".into()),
             policy: PolicyDecision::SessionAllow,
         }],
-        signer.clone(),
+        custody.http_authority_signers(),
         "capability-diagnostic-test".into(),
-    )
+    )?
     .with_anonymous_reads(true);
     let mut headers = HashMap::new();
     if let Some(capability) = capability {
@@ -87,9 +88,9 @@ fn evaluate_case(node: &str, capability: Option<&str>, signed_input_chain: bool)
 fn check_result(
     result: &EvaluationResult,
     capability: Option<&str>,
-    signer: &Keypair,
+    signer: &PublicKey,
 ) -> TestResult {
-    assert_eq!(result.receipt.kernel_key, signer.public_key());
+    assert_eq!(&result.receipt.kernel_key, signer);
     assert!(result.receipt.verify_integrity_embedded_key()?);
     let projection = serde_json::to_string(&(result.verdict.clone(), result.receipt.clone()))?;
     if let Some(capability) = capability {

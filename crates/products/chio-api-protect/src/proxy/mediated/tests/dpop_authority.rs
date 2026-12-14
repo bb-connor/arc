@@ -240,7 +240,7 @@ fn mediation_refuses_configured_dpop_without_durable_admission() {
     let signer = Keypair::generate();
     let fixture = DpopFixture::new(signer.clone());
     let error = build_mediation_kernel(
-        &signer,
+        &crate::proxy::test_custody::signers_with_capability(&signer),
         MediationBudget::Configured(Arc::new(InMemoryBudgetStore::new())),
         MediationPolicy {
             dpop_replay_authority: Some(&fixture.domain),
@@ -263,7 +263,7 @@ fn evaluator_refuses_configured_dpop_without_durable_admission() {
     let fixture = DpopFixture::new(signer.clone());
     let error = RequestEvaluator::new_with_durable_stores_and_admission(
         Vec::new(),
-        signer,
+        test_custody::signers().http_authority_signers(),
         chio_core_types::sha256_hex(b"dpop-http-policy"),
         Arc::new(InMemoryApprovalStore::new()),
         Vec::new(),

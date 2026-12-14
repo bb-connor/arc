@@ -71,70 +71,121 @@ async fn protect_transport_serves_over_tls() -> Result<(), Box<dyn std::error::E
 }
 
 #[tokio::test]
-async fn evidence_durable_start_refuses_missing_custody_before_spec_or_store() {
+async fn api_protect_without_seed_refuses() {
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("must-not-exist.db");
+    for durable in [true, false] {
+        let mut config = minimal_config();
+        config.role_custody = None;
+        if durable {
+            config.receipt_db = Some(path.to_string_lossy().into_owned());
+        }
+        config.spec_content = None;
+        config.spec_path = Some("missing-spec.yaml".into());
+        let error = ProtectProxy::new(config)
+            .run_with_observer(|_| panic!("a sidecar without custody served"))
+            .await
+            .test_unwrap_err();
+        assert!(
+            error.to_string().contains("requires role custody"),
+            "{error}"
+        );
+    }
+    assert!(!path.exists());
+}
+
+#[test]
+fn api_protect_refuses_one_seed_for_receipt_and_capability() {
+    use crate::proxy::test_custody;
+    let directory = tempfile::tempdir().test_unwrap();
+    let seeds = directory.path().join("seeds");
+    test_custody::write_seeds(
+        &seeds,
+        &[
+            ("receipt", test_custody::RECEIPT),
+            ("dispatch", test_custody::DISPATCH),
+            ("capability", test_custody::RECEIPT),
+        ],
+    );
     let mut config = minimal_config();
-    config.receipt_db = Some(path.to_string_lossy().into_owned());
-    config.spec_content = None;
-    config.spec_path = Some("missing-spec.yaml".into());
-    let error = ProtectProxy::new(config).run().await.test_unwrap_err();
+    let mut custody = test_custody::custody(&seeds);
+    custody.capability = test_custody::pin(test_custody::RECEIPT);
+    config.role_custody = Some(custody);
+    let error = super::super::evidence::ProtectSigners::load(&config)
+        .err()
+        .test_unwrap();
     assert!(
-        error.to_string().contains("private signing custody"),
+        error.to_string().contains("distinct key for each role"),
         "{error}"
     );
-    assert!(!path.exists());
+}
+
+#[test]
+fn api_protect_refuses_a_seed_that_differs_from_its_enrollment() {
+    use crate::proxy::test_custody;
+    let directory = tempfile::tempdir().test_unwrap();
+    let seeds = directory.path().join("seeds");
+    test_custody::write_seeds(
+        &seeds,
+        &[
+            ("receipt", test_custody::RECEIPT),
+            ("dispatch", test_custody::DISPATCH),
+            ("capability", test_custody::ISSUER),
+        ],
+    );
+    let mut config = minimal_config();
+    config.role_custody = Some(test_custody::custody(&seeds));
+    assert!(matches!(
+        super::super::evidence::ProtectSigners::load(&config),
+        Err(ProtectError::SigningCustody(_))
+    ));
 }
 
 #[cfg(unix)]
 #[test]
 fn evidence_custody_is_existing_private_and_stable() {
+    use crate::proxy::test_custody;
     use std::os::unix::fs::PermissionsExt;
     let directory = tempfile::tempdir().test_unwrap();
-    let path = directory.path().join("signer.seed");
+    let seeds = directory.path().join("seeds");
     let mut config = minimal_config();
-    config.signer_seed_file = Some(path.clone());
-    assert!(super::super::evidence::load_signer(&config, true).is_err());
-    assert!(!path.exists());
-    let key = Keypair::generate();
-    std::fs::write(&path, key.seed_hex()).test_unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).test_unwrap();
-    let first = super::super::evidence::load_signer(&config, true).test_unwrap();
-    let second = super::super::evidence::load_signer(&config, true).test_unwrap();
-    assert_eq!(first.public_key(), key.public_key());
-    assert_eq!(second.public_key(), key.public_key());
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).test_unwrap();
-    assert!(super::super::evidence::load_signer(&config, true).is_err());
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).test_unwrap();
-    let link = directory.path().join("alias.seed");
-    std::os::unix::fs::symlink(&path, &link).test_unwrap();
-    config.signer_seed_file = Some(link);
-    assert!(super::super::evidence::load_signer(&config, true).is_err());
-    config.signer_seed_file = Some(path.clone());
-    std::fs::hard_link(&path, directory.path().join("hard.seed")).test_unwrap();
-    assert!(super::super::evidence::load_signer(&config, true).is_err());
+    config.role_custody = Some(test_custody::custody(&seeds));
+    assert!(super::super::evidence::ProtectSigners::load(&config).is_err());
+    assert!(!seeds.exists(), "loading custody never creates a seed");
+    test_custody::write_custody(&seeds);
+    let first = super::super::evidence::ProtectSigners::load(&config).test_unwrap();
+    let second = super::super::evidence::ProtectSigners::load(&config).test_unwrap();
+    assert_eq!(
+        first.receipt_key(),
+        &test_custody::pin(test_custody::RECEIPT)
+    );
+    assert_eq!(second.receipt_key(), first.receipt_key());
+    assert_eq!(
+        first.capability_key(),
+        &test_custody::pin(test_custody::CAPABILITY)
+    );
+    let receipt_seed = seeds.join("receipt.seed");
+    std::fs::set_permissions(&receipt_seed, std::fs::Permissions::from_mode(0o644)).test_unwrap();
+    assert!(super::super::evidence::ProtectSigners::load(&config).is_err());
 }
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn evidence_startup_refuses_unknown_receipt_tables() -> Result<(), Box<dyn std::error::Error>>
 {
-    use std::os::unix::fs::PermissionsExt;
     let directory = tempfile::tempdir()?;
     let database = directory.path().join("receipts.db");
     chio_store_sqlite::initialize_receipt_approval_database(&database)?;
-    let canonical = chio_store_sqlite::SqliteReceiptStore::open(&database)?;
+    let canonical = chio_store_sqlite::SqliteReceiptStore::open(
+        &database,
+        crate::proxy::test_custody::signers().receipt_trust()?,
+    )?;
     let raw = rusqlite::Connection::open(&database)?;
     raw.execute_batch("CREATE TABLE http_receipts (raw_json TEXT); INSERT INTO http_receipts VALUES (zeroblob(2000000));")?;
     drop(raw);
     drop(canonical);
-    let key = Keypair::generate();
-    let seed = directory.path().join("signer.seed");
-    std::fs::write(&seed, key.seed_hex())?;
-    std::fs::set_permissions(&seed, std::fs::Permissions::from_mode(0o600))?;
     let mut config = minimal_config();
     config.receipt_db = Some(database.to_string_lossy().into_owned());
-    config.signer_seed_file = Some(seed);
     config.sidecar_control_token = Some("evidence-test-control".into());
     config.spec_content =
         Some("openapi: 3.0.3\ninfo:\n  title: Evidence\n  version: 1.0.0\npaths: {}\n".into());
@@ -162,21 +213,18 @@ async fn evidence_startup_refuses_unknown_receipt_tables() -> Result<(), Box<dyn
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn evidence_startup_refuses_a_receipt_database_holding_revocations(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use std::os::unix::fs::PermissionsExt;
     let directory = tempfile::tempdir()?;
     let database = directory.path().join("receipts.db");
     chio_store_sqlite::initialize_receipt_approval_database(&database)?;
-    drop(chio_store_sqlite::SqliteReceiptStore::open(&database)?);
+    drop(chio_store_sqlite::SqliteReceiptStore::open(
+        &database,
+        crate::proxy::test_custody::signers().receipt_trust()?,
+    )?);
     rusqlite::Connection::open(&database)?.execute_batch(
         "CREATE TABLE revoked_capabilities (capability_id TEXT PRIMARY KEY); INSERT INTO revoked_capabilities VALUES ('revoked-in-receipt-db');",
     )?;
-    let key = Keypair::generate();
-    let seed = directory.path().join("signer.seed");
-    std::fs::write(&seed, key.seed_hex())?;
-    std::fs::set_permissions(&seed, std::fs::Permissions::from_mode(0o600))?;
     let mut config = minimal_config();
     config.receipt_db = Some(database.to_string_lossy().into_owned());
-    config.signer_seed_file = Some(seed);
     config.sidecar_control_token = Some("evidence-test-control".into());
     config.spec_content =
         Some("openapi: 3.0.3\ninfo:\n  title: Evidence\n  version: 1.0.0\npaths: {}\n".into());
@@ -199,7 +247,6 @@ async fn evidence_startup_refuses_a_receipt_database_holding_revocations(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn receipt_retention_runs_from_the_actual_proxy_serving_lifetime(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use std::os::unix::fs::PermissionsExt;
     let directory = tempfile::tempdir()?;
     let database = directory.path().join("receipts.db");
     let archive = directory.path().join("archive.db");
@@ -220,25 +267,22 @@ async fn receipt_retention_runs_from_the_actual_proxy_serving_lifetime(
         "test",
     )?;
     chio_store_sqlite::initialize_receipt_approval_database(&database)?;
-    let store = chio_store_sqlite::SqliteReceiptStore::open(&database)?;
-    store.append_chio_receipt_returning_seq(
-        &receipt.to_chio_receipt_with_keypair(&fixture.signer_keypair)?,
-    )?;
+    let store =
+        chio_store_sqlite::SqliteReceiptStore::open(&database, fixture.signers.receipt_trust()?)?;
+    store
+        .append_chio_receipt_returning_seq(&receipt.to_chio_receipt(fixture.signers.receipt())?)?;
     let bytes = store.receipts_canonical_bytes_range(1, 1)?;
+    let checkpoint_signer = crate::proxy::test_custody::checkpoint_signer();
     let checkpoint = chio_kernel::checkpoint::build_checkpoint(
         1,
         1,
         1,
         &bytes.into_iter().map(|(_, b)| b).collect::<Vec<_>>(),
-        &fixture.signer_keypair,
+        chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_signer)?,
     )?;
     store.store_checkpoint(&checkpoint)?;
-    let seed = directory.path().join("signer.seed");
-    std::fs::write(&seed, fixture.signer_keypair.seed_hex())?;
-    std::fs::set_permissions(&seed, std::fs::Permissions::from_mode(0o600))?;
     let mut config = minimal_config();
     config.receipt_db = Some(database.to_string_lossy().into_owned());
-    config.signer_seed_file = Some(seed);
     config.receipt_retention = Some(super::super::ProtectRetentionConfig {
         retention_days: 1,
         archive_path: archive.clone(),
@@ -268,7 +312,10 @@ async fn receipt_retention_runs_from_the_actual_proxy_serving_lifetime(
     task.abort();
     let _ = task.await;
     drop(store);
-    let reopened = chio_store_sqlite::SqliteReceiptStore::open(&database)?;
+    let reopened = chio_store_sqlite::SqliteReceiptStore::open(
+        &database,
+        crate::proxy::test_custody::signers().receipt_trust()?,
+    )?;
     assert_eq!(reopened.query_receipts(&query)?.total_count, 1);
     Ok(())
 }
@@ -441,22 +488,22 @@ struct DurableSidecar {
 fn durable_sidecar(
     directory: &std::path::Path,
 ) -> Result<DurableSidecar, Box<dyn std::error::Error>> {
-    use std::os::unix::fs::PermissionsExt;
-    let signer = Keypair::generate();
-    let seed = directory.join("signer.seed");
-    std::fs::write(&seed, signer.seed_hex())?;
-    std::fs::set_permissions(&seed, std::fs::Permissions::from_mode(0o600))?;
+    // The sidecar's own Capability signer issues the capability; its kernels
+    // trust their own Capability slot.
+    let signer = crate::proxy::test_custody::role_signer(
+        chio_core_types::crypto::AuthorityRole::Capability,
+        crate::proxy::test_custody::CAPABILITY,
+    );
     let mut config = minimal_config();
     config.receipt_db = Some(directory.join("receipts.db").to_string_lossy().into_owned());
-    config.signer_seed_file = Some(seed);
     config.sidecar_control_token = Some("durable-budget-control".into());
     config.spec_content =
         Some("openapi: 3.0.3\ninfo:\n  title: Budget\n  version: 1.0.0\npaths: {}\n".into());
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "durable-budget-capability".into(),
-            issuer: signer.public_key(),
-            subject: Keypair::generate().public_key(),
+            issuer: chio_core_types::crypto::Signer::public_key(&signer)?.id(),
+            subject: crate::proxy::test_custody::pin(0x64).id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "budget-srv".into(),
@@ -496,8 +543,7 @@ fn minimal_config() -> ProtectConfig {
         sidecar_control_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(crate::proxy::test_custody::shared_custody()),
         trusted_capability_issuers: Vec::new(),
         approval: None,
         control_url: None,
@@ -533,17 +579,67 @@ fn with_payment_adapter_threads_adapter_and_defaults_none() {
 #[test]
 fn threshold_approval_context_requires_explicit_trusted_source() {
     let default = ProtectProxy::new(minimal_config());
-    assert!(default.threshold_approval_context_resolver.is_none());
+    assert!(default.threshold_approvals.is_none());
 
     let resolver: Arc<dyn ThresholdApprovalContextResolver> = Arc::new(|_: &str, _: u64| {
         Err(chio_kernel::approval::ApprovalStoreError::Backend(
             "authority unavailable".into(),
         ))
     });
-    let configured = ProtectProxy::new(minimal_config())
-        .with_threshold_approval_context_resolver(resolver.clone());
+    let authority = crate::proxy::test_custody::pin(0x65);
+    let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        chio_core_types::crypto::AuthorityRole::Capability,
+        authority.clone(),
+    )])
+    .test_unwrap();
+    let configured =
+        ProtectProxy::new(minimal_config()).with_threshold_approvals(ProtectThresholdApprovals {
+            policy_authority: authority.id(),
+            keys: Arc::new(keys),
+            context_resolver: resolver.clone(),
+        });
     assert!(configured
-        .threshold_approval_context_resolver
+        .threshold_approvals
         .as_ref()
-        .is_some_and(|configured| Arc::ptr_eq(configured, &resolver)));
+        .is_some_and(|configured| Arc::ptr_eq(&configured.context_resolver, &resolver)));
+}
+
+#[test]
+fn local_signing_key_does_not_enroll_an_approver() {
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver as _};
+    let signers = crate::proxy::test_custody::signers();
+    // Without threshold configuration the sidecar exposes no collector.
+    assert!(ProtectProxy::new(minimal_config())
+        .threshold_approvals
+        .is_none());
+    // With it, the policy authority and approvers are exactly the configured
+    // pins: neither of the sidecar's signing keys is enrolled in any role.
+    let authority = crate::proxy::test_custody::pin(0x65);
+    let approver = crate::proxy::test_custody::pin(0x66);
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, authority.clone()),
+        (AuthorityRole::Subject, approver),
+    ])
+    .test_unwrap();
+    let resolver: Arc<dyn ThresholdApprovalContextResolver> = Arc::new(|_: &str, _: u64| {
+        Err(chio_kernel::approval::ApprovalStoreError::Backend(
+            "authority unavailable".into(),
+        ))
+    });
+    let configured =
+        ProtectProxy::new(minimal_config()).with_threshold_approvals(ProtectThresholdApprovals {
+            policy_authority: authority.id(),
+            keys: Arc::new(keys),
+            context_resolver: resolver,
+        });
+    let approvals = configured.threshold_approvals.as_ref().test_unwrap();
+    assert_eq!(approvals.policy_authority, authority.id());
+    for key in [signers.receipt_key(), signers.capability_key()] {
+        for role in [AuthorityRole::Capability, AuthorityRole::Subject] {
+            assert!(
+                approvals.keys.resolve(role, &key.id()).is_none(),
+                "{role:?}"
+            );
+        }
+    }
 }

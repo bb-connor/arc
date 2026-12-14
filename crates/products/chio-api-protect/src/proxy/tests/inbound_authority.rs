@@ -36,9 +36,10 @@ async fn inbound_authority_defaults_refuse_without_upstream_effects() {
         let inner = Arc::get_mut(&mut state).test_unwrap();
         inner.evaluator = RequestEvaluator::new_ephemeral(
             ProtectProxy::routes_from_spec(spec).test_unwrap(),
-            inner.signer_keypair.clone(),
+            test_custody::signers().http_authority_signers(),
             "test-policy".into(),
-        );
+        )
+        .test_unwrap();
         let response = build_app(state)
             .oneshot(
                 Request::builder()
@@ -61,14 +62,15 @@ async fn inbound_authority_defaults_refuse_without_upstream_effects() {
 
 #[test]
 fn inbound_authority_unknown_routes_refuse_even_a_valid_capability() {
-    let issuer = Keypair::generate();
+    let issuer = test_custody::issuer();
     let capability = signed_capability_token_json(&issuer, "unknown-route");
     let evaluator = RequestEvaluator::new_ephemeral_with_trusted_capability_issuers(
         vec![],
-        Keypair::generate(),
+        test_custody::signers().http_authority_signers(),
         "route-policy".into(),
-        vec![issuer.public_key()],
-    );
+        vec![test_custody::issuer_key()],
+    )
+    .test_unwrap();
     for method in [
         HttpMethod::Get,
         HttpMethod::Post,
@@ -102,9 +104,10 @@ fn inbound_authority_unknown_routes_refuse_even_a_valid_capability() {
 fn inbound_authority_local_anonymous_opt_in_never_opens_unknown_routes() {
     let evaluator = RequestEvaluator::new_ephemeral(
         ProtectProxy::routes_from_spec(PETSTORE_YAML).test_unwrap(),
-        Keypair::generate(),
+        test_custody::signers().http_authority_signers(),
         "local-policy".into(),
     )
+    .test_unwrap()
     .with_anonymous_reads(true);
     let known = evaluator
         .evaluate(
@@ -154,8 +157,7 @@ fn spec_config() -> ProtectConfig {
         sidecar_control_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(crate::proxy::test_custody::shared_custody()),
         trusted_capability_issuers: vec![],
         approval: None,
         control_url: None,
@@ -193,8 +195,13 @@ async fn inbound_authority_only_exact_local_pin_relaxes_side_effects() {
         unpinned.policy_hash(true).test_unwrap()
     );
     let routes = ProtectProxy::build_routes(pinned.content(), pinned.is_pinned()).test_unwrap();
-    let evaluator = RequestEvaluator::new_ephemeral(routes, Keypair::generate(), "pinned".into())
-        .with_anonymous_reads(true);
+    let evaluator = RequestEvaluator::new_ephemeral(
+        routes,
+        test_custody::signers().http_authority_signers(),
+        "pinned".into(),
+    )
+    .test_unwrap()
+    .with_anonymous_reads(true);
     assert_eq!(
         evaluator
             .evaluate(
@@ -242,9 +249,10 @@ fn inbound_authority_specific_route_denial_cannot_be_shadowed_by_read_template()
                 policy: PolicyDecision::DenyByDefault,
             },
         ],
-        Keypair::generate(),
+        test_custody::signers().http_authority_signers(),
         "explicit".into(),
     )
+    .test_unwrap()
     .with_anonymous_reads(true);
     let result = evaluator
         .evaluate(
@@ -320,9 +328,10 @@ async fn inbound_authority_threshold_routes_admit_signed_proposal_and_approvals(
     let mut state = test_state(vec![], "http://127.0.0.1:1".into());
     let now = state.clock.seconds().test_unwrap();
     let legacy_store = Arc::new(InMemoryApprovalStore::new());
-    let authority = Keypair::generate();
-    let alice = Keypair::generate();
-    let bob = Keypair::generate();
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+    let authority = Arc::new(Keypair::generate());
+    let alice = Arc::new(Keypair::generate());
+    let bob = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let policy_hash = sha256_hex(b"http-threshold-policy");
     let requirement = ThresholdApprovalRequirement::new(
@@ -348,16 +357,16 @@ async fn inbound_authority_threshold_routes_admit_signed_proposal_and_approvals(
             proposal_id: "http-proposal".to_string(),
             request_id: "http-request".to_string(),
             governed_intent_hash: sha256_hex(b"http-intent"),
-            subject: subject.public_key(),
+            subject: subject.public_key().id(),
             authorizing_capability_digest: sha256_hex(b"http-capability"),
             policy_hash: policy_hash.clone(),
             threshold: 2,
-            eligible_set_digest: requirement.eligible_set_digest.clone(),
+            eligible_set_digest: requirement.eligible_set_digest().to_string(),
             proposal_created_at: now,
             proposal_deadline: now + 100,
-            policy_authority: authority.public_key(),
+            policy_authority: authority.public_key().id(),
         },
-        &authority,
+        &RoleSigner::new(AuthorityRole::Capability, authority.clone()),
     )
     .test_unwrap();
     let context = chio_kernel::approval::ThresholdApprovalProposalCreationContext::new(
@@ -384,18 +393,22 @@ async fn inbound_authority_threshold_routes_admit_signed_proposal_and_approvals(
     let collector = ThresholdApprovalCollector::new(
         Arc::new(InMemoryThresholdApprovalCollectorStore::new()),
         policy_hash,
-        vec![authority.public_key()],
+        authority.public_key().id(),
+        Arc::new(
+            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, authority.public_key())])
+                .test_unwrap(),
+        ),
         Arc::new(move |_: &str, _: u64| Ok(resolver_context.clone())),
     );
     let admin = ApprovalAdmin::with_threshold_collector(legacy_store, collector);
     Arc::get_mut(&mut state).test_unwrap().approval_admin = admin;
     let app = build_app(state);
-    let make_token = |approver: &Keypair, id: &str| {
+    let make_token = |approver: &Arc<Keypair>, id: &str| {
         GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: id.to_string(),
-                approver: approver.public_key(),
-                subject: proposal.body.subject.clone(),
+                approver: approver.public_key().id(),
+                subject: proposal.body.subject,
                 governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                 request_id: proposal.body.request_id.clone(),
                 threshold_proposal_hash: Some(proposal.artifact_digest().test_unwrap()),
@@ -403,7 +416,7 @@ async fn inbound_authority_threshold_routes_admit_signed_proposal_and_approvals(
                 expires_at: now + 99,
                 decision: GovernedApprovalDecision::Approved,
             },
-            approver,
+            &RoleSigner::new(AuthorityRole::Subject, approver.clone()),
         )
         .test_unwrap()
     };
@@ -513,25 +526,26 @@ async fn security_binding_projection_refuses_without_upstream_effects() {
         ProtectProxy::routes_from_spec(PETSTORE_YAML).test_unwrap(),
         url,
     );
-    let issuer = &state.signer_keypair;
+    let issuer = &test_custody::issuer();
+    let issuer_key = test_custody::issuer_key();
     let now = state.clock.seconds().test_unwrap();
     let binding = CapabilitySecurityBinding {
         schema: CAPABILITY_SECURITY_BINDING_SCHEMA.into(),
         tenant_id: "tenant-a".into(),
         lineage_id: "lineage-a".into(),
         session_id: "session-a".into(),
-        principal_id: issuer.public_key().to_hex(),
+        principal_id: issuer_key.to_hex(),
         isolation_epoch_id: "epoch-a".into(),
         context_generation: 1,
         workload_id: "workload-a".into(),
         server_id: chio_http_core::HTTP_AUTHORITY_SERVER_ID.into(),
-        workload_signer_public_key: issuer.public_key().to_hex(),
+        workload_signer_public_key: issuer_key.to_hex(),
     };
     let token = CapabilityToken::sign_with_security_binding(
         CapabilityTokenBody {
             id: "bound-upstream-capability".into(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer_key.id(),
+            subject: issuer_key.id(),
             scope: ChioScope {
                 grants: vec![chio_http_core::http_authority_tool_grant()],
                 ..ChioScope::default()
@@ -545,7 +559,7 @@ async fn security_binding_projection_refuses_without_upstream_effects() {
         issuer,
     )
     .test_unwrap();
-    assert!(token.verify_integrity_embedded_key().test_unwrap());
+    assert!(token.verify_signature(&issuer_key).test_unwrap());
     assert_eq!(token.security_binding().test_unwrap(), Some(binding));
     token.validate_time(now).test_unwrap();
     let bound = serde_json::to_string(&token).test_unwrap();

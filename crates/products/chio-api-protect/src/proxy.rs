@@ -21,7 +21,7 @@ use chio_core_types::capability::{
     scope::{ChioScope, Operation, PromptGrant, ResourceGrant, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::PublicKey;
 use chio_core_types::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::BoundaryClass, kinds::ObservationOutcome, kinds::ReceiptKind, kinds::RedactionMode,
@@ -34,8 +34,8 @@ use chio_http_core::{
     http_status_metadata_decision, http_status_metadata_final, send_with_contract, ApprovalAdmin,
     ApprovalHandlerError, BatchRespondRequest, CallerIdentity, ChioHttpRequest,
     CreateThresholdProposalRequest, EvaluateResponse, HealthResponse, HttpEgressContract,
-    HttpMethod, HttpReceipt, HttpReceiptBody, PendingQuery, RespondRequest, SidecarStatus,
-    SubmitThresholdApprovalRequest, Verdict, VerifyReceiptResponse,
+    HttpMethod, HttpReceipt, HttpReceiptBody, PendingQuery, ReceiptRefusal, ReceiptVerification,
+    RefusalReason, RespondRequest, SidecarStatus, SubmitThresholdApprovalRequest, Verdict,
 };
 use chio_kernel::{
     ApprovalOutcome, ApprovalRequest, ApprovalStore, InMemoryApprovalStore,
@@ -68,7 +68,7 @@ mod decision;
 #[path = "proxy/evidence.rs"]
 mod evidence;
 mod retention;
-use evidence::SqliteReceiptStore;
+use evidence::{ProtectSigners, SqliteReceiptStore};
 pub use retention::ProtectRetentionConfig;
 
 #[path = "proxy/errors.rs"]
@@ -113,8 +113,12 @@ pub(crate) use self::sidecar::*;
 pub(crate) use self::state::*;
 pub(crate) use self::stop_routes::*;
 
-pub use self::config::{ProtectConfig, DEFAULT_UPSTREAM_REQUEST_TIMEOUT};
-pub use self::state::ProtectProxy;
+pub use self::config::{ProtectConfig, ProtectRoleCustody, DEFAULT_UPSTREAM_REQUEST_TIMEOUT};
+pub use self::state::{ProtectProxy, ProtectThresholdApprovals};
+
+#[cfg(test)]
+#[path = "proxy/test_custody.rs"]
+pub(crate) mod test_custody;
 
 #[cfg(test)]
 #[path = "proxy/nonce_tests.rs"]

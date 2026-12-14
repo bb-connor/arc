@@ -160,8 +160,15 @@ mod tests {
     fn scheduled_retention_rotates_and_keeps_exportable_history() {
         let directory = tempfile::tempdir().test_unwrap();
         let live = directory.path().join("live.db");
-        let store = Arc::new(chio_store_sqlite::SqliteReceiptStore::open(&live).test_unwrap());
         let state = super::super::tests::test_state(Vec::new(), "http://127.0.0.1:1".into());
+        let store = Arc::new(
+            chio_store_sqlite::SqliteReceiptStore::open(
+                &live,
+                state.signers.receipt_trust().test_unwrap(),
+            )
+            .test_unwrap(),
+        );
+        let checkpoint_signer = crate::proxy::test_custody::checkpoint_signer();
         let receipt = build_manual_receipt(
             &state,
             "old".into(),
@@ -179,7 +186,7 @@ mod tests {
         )
         .test_unwrap();
         let receipt = receipt
-            .to_chio_receipt_with_keypair(&state.signer_keypair)
+            .to_chio_receipt(state.signers.receipt())
             .test_unwrap();
         store.append_chio_receipt(&receipt).test_unwrap();
         let canonical = store.receipts_canonical_bytes_range(1, 1).test_unwrap();
@@ -188,7 +195,8 @@ mod tests {
             1,
             1,
             &canonical.into_iter().map(|(_, b)| b).collect::<Vec<_>>(),
-            &state.signer_keypair,
+            chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_signer)
+                .test_unwrap(),
         )
         .test_unwrap();
         store.store_checkpoint(&checkpoint).test_unwrap();
@@ -246,14 +254,14 @@ mod tests {
         )
         .test_unwrap();
         store
-            .append_chio_receipt(
-                &extra
-                    .to_chio_receipt_with_keypair(&state.signer_keypair)
-                    .test_unwrap(),
-            )
+            .append_chio_receipt(&extra.to_chio_receipt(state.signers.receipt()).test_unwrap())
             .test_unwrap();
         store
-            .create_next_receipt_checkpoint(1, &state.signer_keypair)
+            .create_next_receipt_checkpoint(
+                1,
+                chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_signer)
+                    .test_unwrap(),
+            )
             .test_unwrap();
         // Changing the archive after committing a watermark cannot erase the
         // retained prefix. A scheduled failure must remain visible in readiness.

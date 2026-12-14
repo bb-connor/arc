@@ -4,21 +4,18 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chio_arena::{
-    load_scenario, write_arena_bundle, ArenaRuntime, KernelStepRequest, ScenarioVerdict,
-    ARENA_MANIFEST_FILENAME,
+    load_scenario, write_arena_bundle, ArenaCaptureAuthority, ArenaRuntime, KernelStepRequest,
+    ScenarioVerdict, ARENA_MANIFEST_FILENAME,
 };
+use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::crypto::sha256_hex;
-use chio_core::{
-    capability::scope::{ChioScope, Operation, ToolGrant},
-    Keypair,
-};
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    ChioKernel, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
 };
 use chio_replay_corpus::{CHECKPOINT_FILENAME, RECEIPTS_FILENAME, ROOT_FILENAME};
 use serde_json::json;
+
+mod support;
 
 #[tokio::test]
 async fn walking_skeleton_loads_runs_and_writes_fixture_shape(
@@ -27,13 +24,13 @@ async fn walking_skeleton_loads_runs_and_writes_fixture_shape(
         .join("../../..")
         .join("arena/scenarios/walking_skeleton.toml");
     let scenario = load_scenario(scenario_path)?;
-    let subject = Keypair::generate();
-    let mut kernel = ChioKernel::new(kernel_config());
+    let subject = support::subject();
+    let mut kernel = support::kernel()?;
     kernel.register_tool_server(Box::new(EchoServer {
         id: "filesystem".to_string(),
     }));
     let capability = kernel.issue_capability(
-        &subject.public_key(),
+        &subject,
         ChioScope {
             grants: vec![ToolGrant {
                 server_id: "filesystem".to_string(),
@@ -83,7 +80,17 @@ async fn walking_skeleton_loads_runs_and_writes_fixture_shape(
 
     let tmp = tempfile::TempDir::new()?;
     let fixture_dir = tmp.path().join("arena").join(&scenario.id);
-    let summary = write_arena_bundle(&fixture_dir, &scenario, &run)?;
+    let capture_signer = support::capture_signer();
+    let capture_pins = support::capture_pins()?;
+    let summary = write_arena_bundle(
+        &fixture_dir,
+        &scenario,
+        &run,
+        ArenaCaptureAuthority {
+            signer: &capture_signer,
+            pins: &capture_pins,
+        },
+    )?;
 
     assert_eq!(summary.receipt_count, 1);
     let file_names = fs::read_dir(&fixture_dir)?
@@ -140,26 +147,5 @@ impl ToolServerConnection for EchoServer {
             "tool": tool_name,
             "echo": arguments,
         }))
-    }
-}
-
-fn kernel_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "arena-test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
     }
 }

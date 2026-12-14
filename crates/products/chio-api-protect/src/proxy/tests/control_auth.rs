@@ -176,7 +176,7 @@ async fn forwarded_localhost_headers_do_not_authenticate_control_requests() {
 async fn unauthenticated_loopback_cannot_sign_or_resolve_operator_approval() {
     let state = control_state(None);
     let (mut approval, _, _) = pending_approval_request("ap-control");
-    approval.trusted_approvers = vec![state.signer_keypair.public_key()];
+    approval.trusted_approvers = vec![state.signers.capability_key().clone()];
     state
         .approval_admin
         .store()

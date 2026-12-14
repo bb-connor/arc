@@ -64,7 +64,7 @@ jobs:
           cargo nextest run --profile ci --locked \
             -p chio-cage -p chio-security-types -p chio-response-model -p chio-flow -p chio-decoy \
             -p chio-quarantine -p chio-keyring -p chio-security-kernel \
-            -p chio-active-response-authority -p chio-secure-ipc -p chio-secret-broker
+            -p chio-secure-ipc -p chio-secret-broker
 
       - name: Upload the JUnit report
         if: always()

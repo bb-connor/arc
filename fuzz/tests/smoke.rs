@@ -59,8 +59,7 @@ const NO_IN_PROCESS_SMOKE_TARGETS: &[&str] = &[
     "fuzz_tool_action",
     "manifest_roundtrip",
     "revocation_oracle_merkle",
-    // These optional targets run through their scheduled, feature-enabled binaries.
-    "response_authority_protocol",
+    // This optional target runs through its scheduled, feature-enabled binary.
     "response_lifecycle",
 ];
 

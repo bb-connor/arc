@@ -573,7 +573,7 @@ pub(crate) async fn record_receipt(
 ) -> Result<(), ProtectError> {
     if let Some(store) = &state.receipt_store {
         let store = store.lock().await;
-        store.append(receipt, &state.signer_keypair)?;
+        store.append(receipt, state.signers.receipt(), &*state.receipt_signers)?;
     }
 
     #[cfg(test)]

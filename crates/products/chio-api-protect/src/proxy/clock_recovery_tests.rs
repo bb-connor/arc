@@ -87,7 +87,7 @@ fn service_clock_recovery_keeps_kernel_and_nonce_expiry_consistent(
     let signer = chio_core_types::Keypair::from_seed(&[17; 32]);
     let directory = tempfile::tempdir()?;
     let mut kernel = super::super::build_mediation_kernel(
-        &signer,
+        &crate::proxy::test_custody::signers_with_capability(&signer),
         super::super::MediationBudget::Configured(Arc::new(InMemoryBudgetStore::with_clock(
             Arc::new(clock.clone()),
         ))),
@@ -120,7 +120,7 @@ fn service_clock_recovery_keeps_kernel_and_nonce_expiry_consistent(
     );
     assert_eq!(
         kernel
-            .verify_retained_capability_liveness(&capability.id, &subject)?
+            .verify_retained_capability_liveness(&capability.id, &subject.id())?
             .id,
         capability.id
     );
@@ -136,7 +136,7 @@ fn service_clock_recovery_keeps_kernel_and_nonce_expiry_consistent(
         Err(chio_kernel::KernelError::Clock(ClockError::Expired))
     ));
     assert!(
-        matches!(kernel.verify_retained_capability_liveness(&capability.id, &subject), Err(chio_kernel::KernelError::GuardDenied(reason)) if reason == "capability has expired")
+        matches!(kernel.verify_retained_capability_liveness(&capability.id, &subject.id()), Err(chio_kernel::KernelError::GuardDenied(reason)) if reason == "capability has expired")
     );
     Ok(())
 }
@@ -167,8 +167,7 @@ fn service_clock_is_shared_by_durable_admission_and_configured_budget_owners(
         sidecar_control_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(crate::proxy::test_custody::shared_custody()),
         trusted_capability_issuers: Vec::new(),
         approval: None,
         control_url: None,
