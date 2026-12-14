@@ -84,13 +84,13 @@ impl ReceiptFixture {
             .test_expect("receipt artifact exists");
         let mut receipt: ChioReceipt =
             serde_json::from_slice(&artifact.receipt_bytes).test_expect("receipt decodes");
-        assert_eq!(receipt.kernel_key, self.signer.public_key());
+        assert_eq!(receipt.signer, self.signer.public_key().id());
         if invalidate_action_hash {
             let mut body = receipt.body();
             body.action.parameter_hash = "00".repeat(32);
             receipt = ChioReceipt::sign(body, &self.signer).test_expect("receipt signs");
             assert!(receipt
-                .verify_integrity_embedded_key()
+                .verify_signature(&self.signer.public_key())
                 .test_expect("signature verifies"));
             assert!(!receipt
                 .action
@@ -99,7 +99,7 @@ impl ReceiptFixture {
         } else {
             receipt.timestamp += 1;
             assert!(!receipt
-                .verify_integrity_embedded_key()
+                .verify_signature(&self.signer.public_key())
                 .test_expect("signature checks"));
             assert!(receipt
                 .action

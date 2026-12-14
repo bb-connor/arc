@@ -4,12 +4,10 @@ use super::types::{CommerceOrderContext, CommercePaymentLifecycle};
 use super::validation::{
     parse_rfc3339_utc, require_non_empty, validate_money, validate_sha256_hex,
 };
-use chio_core_types::crypto::{verify_wrapped, PublicKey, Signature};
 
 pub(super) fn validate_payment_lifecycle(
     context: &CommerceOrderContext,
     payment: &CommercePaymentLifecycle,
-    trusted_payment_signer_keys: &[PublicKey],
 ) -> Result<(), CommerceOrderError> {
     if payment.schema != COMMERCE_PAYMENT_LIFECYCLE_SCHEMA_ID {
         return Err(CommerceOrderError::UnsupportedSchema {
@@ -42,8 +40,6 @@ pub(super) fn validate_payment_lifecycle(
     ] {
         require_non_empty(value, field).map_err(CommerceOrderError::PaymentFailed)?;
     }
-    let issuer = required_payment_field(payment.issuer.as_deref(), "payment issuer")?;
-    let signature = required_payment_field(payment.signature.as_deref(), "payment signature")?;
     validate_sha256_hex(&payment.quote_sha256).map_err(|_| {
         CommerceOrderError::PaymentFailed(format!("invalid quote_sha256: {}", payment.quote_sha256))
     })?;
@@ -59,7 +55,7 @@ pub(super) fn validate_payment_lifecycle(
         payment.balance_transaction_ref.as_deref(),
         "txn_",
     )?;
-    verify_payment_lifecycle_signature(payment, issuer, signature, trusted_payment_signer_keys)?;
+    refuse_retired_payment_lifecycle_evidence()?;
     validate_money(payment.amount_minor, &payment.currency, "payment amount")
         .map_err(CommerceOrderError::PaymentFailed)?;
     if payment.order_id != context.order_id {
@@ -169,55 +165,14 @@ fn validate_payment_object_ref(
     }
 }
 
-fn verify_payment_lifecycle_signature(
-    payment: &CommercePaymentLifecycle,
-    issuer: &str,
-    signature: &str,
-    trusted_payment_signer_keys: &[PublicKey],
-) -> Result<(), CommerceOrderError> {
-    if trusted_payment_signer_keys.is_empty() {
-        return Err(CommerceOrderError::PaymentFailed(
-            "payment signer trust roots missing".to_string(),
-        ));
-    }
-    let signer_key = payment_issuer_public_key(issuer)?;
-    if !trusted_payment_signer_keys.contains(&signer_key) {
-        return Err(CommerceOrderError::PaymentFailed(
-            "payment signer untrusted".to_string(),
-        ));
-    }
-    let signature = Signature::from_hex(signature).map_err(|_| {
-        CommerceOrderError::PaymentSignatureInvalid("payment signature invalid".to_string())
-    })?;
-    let mut signature_body = serde_json::to_value(payment).map_err(|error| {
-        CommerceOrderError::PaymentFailed(format!("payment signature body invalid: {error}"))
-    })?;
-    let body = signature_body.as_object_mut().ok_or_else(|| {
-        CommerceOrderError::PaymentFailed("payment signature body invalid".to_string())
-    })?;
-    body.remove("signature");
-    if verify_wrapped(
-        &signer_key,
-        COMMERCE_PAYMENT_LIFECYCLE_SCHEMA_ID,
-        &signature_body,
-        &signature,
-    )
-    .is_ok()
-    {
-        Ok(())
-    } else {
-        Err(CommerceOrderError::PaymentSignatureInvalid(
-            "payment signature invalid".to_string(),
-        ))
-    }
-}
-
-fn payment_issuer_public_key(issuer: &str) -> Result<PublicKey, CommerceOrderError> {
-    let public_key_hex = issuer.strip_prefix("did:chio:").ok_or_else(|| {
-        CommerceOrderError::PaymentFailed("payment issuer unsupported".to_string())
-    })?;
-    PublicKey::from_hex(public_key_hex)
-        .map_err(|_| CommerceOrderError::PaymentFailed("payment issuer invalid".to_string()))
+/// `chio.commerce.payment-lifecycle.v1` lost its signed path under D2
+/// (f2-commerce-finding 5.2). No key can authenticate a payment lifecycle,
+/// so an order that requires one cannot verify. Profile teardown is held
+/// for lead gate B4.
+fn refuse_retired_payment_lifecycle_evidence() -> Result<(), CommerceOrderError> {
+    Err(CommerceOrderError::PaymentSignatureInvalid(format!(
+        "{COMMERCE_PAYMENT_LIFECYCLE_SCHEMA_ID} is retired signed evidence (D2)"
+    )))
 }
 
 fn validate_payment_status(

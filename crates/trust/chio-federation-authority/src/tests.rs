@@ -1,8 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use chio_attest_buyer_core::claims::VendorKeyBinding;
-use chio_attest_buyer_core::disclosure::ChioDisclosurePolicy;
-use chio_attest_buyer_core::issuer::TrustedBbsIssuer;
 use chio_attest_buyer_core::trust_bundle::{
     ChioAuthorityStatus, ChioTrustedActionClass, ChioTrustedGovernanceAuthority,
     ChioTrustedLeaseAuthority, ChioVerifierTrustBundle, ChioVerifierTrustBundleDocument,
@@ -52,10 +50,6 @@ fn profile() -> AuthorityProfileDocument {
     let runtime_policy_issuer_key = key(42);
     AuthorityProfileDocument {
         schema: AUTHORITY_PROFILE_SCHEMA.to_string(),
-        trusted_bbs_issuers: vec![TrustedBbsIssuer {
-            issuer_fingerprint: "a".repeat(64),
-            public_key_hex: "b".repeat(96),
-        }],
         lease_authorities: vec![ChioTrustedLeaseAuthority {
             issuer: "did:chio:buyer-kernel".to_string(),
             key_id: Some(key_id(&lease_key.public_key())),
@@ -164,6 +158,7 @@ fn peer_pins() -> PeerPinsDocument {
         peers: vec![chio_attest_buyer_core::claims::PeerLadderBinding {
             kernel_id: "did:chio:vendor-a".to_string(),
             public_key: key(21).public_key(),
+            receipt_public_key: key(22).public_key(),
             ladder_manifest_ref: LadderManifestRef {
                 manifest_id: "ladder:vendor-a".to_string(),
                 sha256: "f".repeat(64),
@@ -395,6 +390,7 @@ fn chio_federation_authority_outputs_chio_native_wrapper_schemas() {
         peers: vec![chio_attest_buyer_core::claims::PeerLadderBinding {
             kernel_id: "did:chio:vendor-a".to_string(),
             public_key: key(21).public_key(),
+            receipt_public_key: key(22).public_key(),
             ladder_manifest_ref: LadderManifestRef {
                 manifest_id: "ladder:vendor-a".to_string(),
                 sha256: "f".repeat(64),
@@ -429,25 +425,9 @@ fn chio_federation_authority_outputs_chio_native_wrapper_schemas() {
         required_vendor_signers: Vec::new(),
         aggregate_workflow_receipt_sha256: "a".repeat(64),
     };
-    let trust_bundle = assemble_verifier_trust_bundle(
-        &profile,
-        &peer_pins,
-        &workflow_intersection,
-        ChioDisclosurePolicy {
-            projection_version: "chio.bbs-projection.workflow.v1".to_string(),
-            ciphersuite: "BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_".to_string(),
-            message_count: 14,
-            required_disclosed_indices: vec![4, 8, 9, 10],
-            required_disclosed_fields: vec![
-                "id".to_string(),
-                "session_id".to_string(),
-                "skill_id".to_string(),
-                "skill_version".to_string(),
-            ],
-        },
-        checkpoint,
-    )
-    .expect("trust bundle assembles");
+    let trust_bundle =
+        assemble_verifier_trust_bundle(&profile, &peer_pins, &workflow_intersection, checkpoint)
+            .expect("trust bundle assembles");
     assert_eq!(
         trust_bundle.schema,
         "chio.federation.verifier-trust-bundle.v1"
@@ -472,6 +452,132 @@ fn inactive_authority_fails_before_signing() {
     profile.lease_authorities[0].status = Some(ChioAuthorityStatus::Inactive);
     let error = issue_authority_bundle(&profile, &request(), &signing_keys()).unwrap_err();
     assert!(error.to_string().contains("not active"));
+}
+
+#[test]
+fn lease_key_cannot_sign_governance() {
+    let lease_signer = crate::bound_role_signer(
+        &hex::encode([11u8; 32]),
+        chio_core_types::crypto::AuthorityRole::Capability,
+        &key(11).public_key(),
+        "lease authority",
+        "did:chio:buyer-kernel",
+    )
+    .expect("lease signer binds to its profile key");
+    let receipt_body = chio_governance::authorization::GovernanceReceiptArtifact {
+        schema: chio_governance::authorization::GOVERNANCE_RECEIPT_SCHEMA_V1.to_string(),
+        receipt_id: "gov-stage-refund".to_string(),
+        authorizing_kernel: "did:chio:buyer-governance".to_string(),
+        case_kind: GovernanceReceiptCaseKind::DestructiveAuthorization,
+        authorized_lease_id: "lease-stage-refund".to_string(),
+        workflow_id: "wf-001".to_string(),
+        step_sha256: "e".repeat(64),
+        issued_at_unix_ms: NOW - 4_000,
+        expires_at_unix_ms: NOW + 10_000,
+    };
+    assert!(matches!(
+        chio_core_types::receipt::lineage::SignedExportEnvelope::sign(receipt_body, &lease_signer),
+        Err(chio_core_types::Error::RoleRefusedSchema { .. })
+    ));
+
+    // A lease seed named as the governance seed is refused before signing.
+    let mut keys = signing_keys();
+    keys.governance_authority_seeds[0].seed_hex = hex::encode([11u8; 32]).into();
+    let error = issue_authority_bundle(&profile(), &request(), &keys).unwrap_err();
+    assert!(matches!(
+        error,
+        crate::ChioAuthorityError::SigningKeys(message)
+            if message.contains("does not match authority public key")
+    ));
+}
+
+#[test]
+fn wrong_issuer_refused_before_signing() {
+    let mut request = request();
+    request.lease_authority_issuer = "did:chio:foreign-kernel".to_string();
+    let mut keys = signing_keys();
+    keys.lease_authority_seeds[0].id = "did:chio:foreign-kernel".to_string();
+    let error = issue_authority_bundle(&profile(), &request, &keys).unwrap_err();
+    assert!(matches!(
+        error,
+        crate::ChioAuthorityError::Issuance(message)
+            if message.contains("is not in the authority profile")
+    ));
+}
+
+#[test]
+fn revocation_key_cannot_be_supplied_by_checkpoint() {
+    let request = RevocationPublicationRequest {
+        schema: REVOCATION_PUBLICATION_REQUEST_SCHEMA.to_string(),
+        checkpoint_id: "checkpoint-001".to_string(),
+        issued_at_unix_ms: NOW,
+        expires_at_unix_ms: NOW + 60_000,
+        epoch_height: 11,
+        previous_epoch_height: Some(10),
+        revoked_key_fingerprints: Vec::new(),
+    };
+    let profile = profile();
+    let checkpoint =
+        publish_revocation_checkpoint(&profile, &request, &signing_keys()).expect("checkpoint");
+    assert_eq!(
+        checkpoint.signer,
+        profile.revocation_authority.public_key.id()
+    );
+
+    let mut keys = signing_keys();
+    keys.revocation_authority_seed_hex = hex::encode([99u8; 32]).into();
+    let error = publish_revocation_checkpoint(&profile, &request, &keys).unwrap_err();
+    assert!(matches!(
+        error,
+        crate::ChioAuthorityError::SigningKeys(message)
+            if message.contains("does not match authority public key")
+    ));
+}
+
+#[test]
+fn package_intersection_cannot_install_its_own_pin() {
+    let checkpoint_request = RevocationPublicationRequest {
+        schema: REVOCATION_PUBLICATION_REQUEST_SCHEMA.to_string(),
+        checkpoint_id: "checkpoint-001".to_string(),
+        issued_at_unix_ms: NOW,
+        expires_at_unix_ms: NOW + 60_000,
+        epoch_height: 11,
+        previous_epoch_height: Some(10),
+        revoked_key_fingerprints: Vec::new(),
+    };
+    let operator_intersection = chio_attest_buyer_core::claims::WorkflowIntersectionArtifact {
+        schema: chio_attest_buyer_core::claims::WORKFLOW_INTERSECTION_SCHEMA.to_string(),
+        intersection_id: "workflow-intersection:001".to_string(),
+        workflow_id: "wf-001".to_string(),
+        workflow_grant_id: "cap-workflow".to_string(),
+        pairwise_intersection_refs: Vec::new(),
+        step_class_bindings: Vec::new(),
+        required_vendor_signers: Vec::new(),
+        aggregate_workflow_receipt_sha256: "a".repeat(64),
+    };
+    let document = assemble_verifier_trust_bundle(
+        &profile(),
+        &peer_pins(),
+        &operator_intersection,
+        publish_revocation_checkpoint(&profile(), &checkpoint_request, &signing_keys())
+            .expect("checkpoint"),
+    )
+    .expect("trust bundle assembles");
+    let pin = &document.workflow_intersections[0];
+    assert_eq!(
+        pin.sha256,
+        crate::canonical_sha256(&operator_intersection).expect("operator hash")
+    );
+
+    // A package that carries its own intersection under the same id cannot
+    // match the operator pin.
+    let mut package_intersection = operator_intersection.clone();
+    package_intersection.aggregate_workflow_receipt_sha256 = "b".repeat(64);
+    assert_eq!(package_intersection.intersection_id, pin.intersection_id);
+    assert_ne!(
+        pin.sha256,
+        crate::canonical_sha256(&package_intersection).expect("package hash")
+    );
 }
 
 #[test]
@@ -554,6 +660,7 @@ fn trust_bundle_assembly_requires_reference_workflow_classes() {
         peers: vec![chio_attest_buyer_core::claims::PeerLadderBinding {
             kernel_id: "did:chio:vendor-a".to_string(),
             public_key: key(21).public_key(),
+            receipt_public_key: key(22).public_key(),
             ladder_manifest_ref: LadderManifestRef {
                 manifest_id: "ladder:vendor-a".to_string(),
                 sha256: "f".repeat(64),
@@ -588,26 +695,9 @@ fn trust_bundle_assembly_requires_reference_workflow_classes() {
         required_vendor_signers: Vec::new(),
         aggregate_workflow_receipt_sha256: "a".repeat(64),
     };
-    let disclosure_policy = ChioDisclosurePolicy {
-        projection_version: "chio.bbs-projection.workflow.v1".to_string(),
-        ciphersuite: "BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_".to_string(),
-        message_count: 14,
-        required_disclosed_indices: vec![4, 8, 9, 10],
-        required_disclosed_fields: vec![
-            "id".to_string(),
-            "session_id".to_string(),
-            "skill_id".to_string(),
-            "skill_version".to_string(),
-        ],
-    };
-    let document: ChioVerifierTrustBundleDocument = assemble_verifier_trust_bundle(
-        &profile(),
-        &peer_pins,
-        &workflow_intersection,
-        disclosure_policy,
-        checkpoint,
-    )
-    .expect("trust bundle assembles");
+    let document: ChioVerifierTrustBundleDocument =
+        assemble_verifier_trust_bundle(&profile(), &peer_pins, &workflow_intersection, checkpoint)
+            .expect("trust bundle assembles");
     ChioVerifierTrustBundle::from_document(document).expect("strict trust bundle parses");
 
     let mut missing_class = peer_pins;
@@ -618,18 +708,6 @@ fn trust_bundle_assembly_requires_reference_workflow_classes() {
         &profile(),
         &missing_class,
         &workflow_intersection,
-        ChioDisclosurePolicy {
-            projection_version: "chio.bbs-projection.workflow.v1".to_string(),
-            ciphersuite: "BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_".to_string(),
-            message_count: 14,
-            required_disclosed_indices: vec![4, 8, 9, 10],
-            required_disclosed_fields: vec![
-                "id".to_string(),
-                "session_id".to_string(),
-                "skill_id".to_string(),
-                "skill_version".to_string(),
-            ],
-        },
         publish_revocation_checkpoint(&profile(), &checkpoint_request, &signing_keys())
             .expect("checkpoint"),
     )

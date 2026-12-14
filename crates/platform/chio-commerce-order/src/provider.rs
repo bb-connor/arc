@@ -8,9 +8,7 @@ use super::types::{
     CommerceReputationSnapshot,
 };
 use super::validation::{parse_rfc3339_utc, require_non_empty};
-use chio_core_types::crypto::{verify_wrapped, PublicKey, Signature};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
 
 const MAX_PROVIDER_TRUST_EVIDENCE_AGE_SECONDS: i64 = 86_400;
 const MIN_ACCEPTED_REPUTATION_SCORE_BPS: u16 = 1;
@@ -20,26 +18,22 @@ pub(super) fn validate_provider_trust_evidence(
     provider_passport: &CommerceProviderPassport,
     reputation_snapshot: &CommerceReputationSnapshot,
     federation_trust_bundle: &CommerceFederationTrustBundle,
-    trusted_provider_trust_signer_keys: &[PublicKey],
 ) -> Result<(), CommerceOrderError> {
     let context_issued_at = parse_rfc3339_utc(&context.issued_at, "order context issued_at")?;
     validate_provider_passport(
         context,
         context_issued_at,
         provider_passport,
-        trusted_provider_trust_signer_keys,
     )?;
     validate_reputation_snapshot(
         context,
         context_issued_at,
         reputation_snapshot,
-        trusted_provider_trust_signer_keys,
     )?;
     validate_federation_trust_bundle(
         context,
         context_issued_at,
         federation_trust_bundle,
-        trusted_provider_trust_signer_keys,
     )?;
     Ok(())
 }
@@ -48,7 +42,6 @@ fn validate_provider_passport(
     context: &CommerceOrderContext,
     context_issued_at: DateTime<Utc>,
     passport: &CommerceProviderPassport,
-    trusted_provider_trust_signer_keys: &[PublicKey],
 ) -> Result<(), CommerceOrderError> {
     if passport.schema != COMMERCE_PROVIDER_PASSPORT_SCHEMA_ID {
         return Err(CommerceOrderError::UnsupportedSchema {
@@ -87,13 +80,7 @@ fn validate_provider_passport(
         ));
     }
     validate_provider_trust_recency("provider passport", context_issued_at, &passport.issued_at)?;
-    verify_provider_trust_signature(
-        "provider passport",
-        COMMERCE_PROVIDER_PASSPORT_SCHEMA_ID,
-        passport,
-        &passport.signature,
-        trusted_provider_trust_signer_keys,
-    )?;
+    refuse_retired_provider_trust_evidence(COMMERCE_PROVIDER_PASSPORT_SCHEMA_ID)?;
     Ok(())
 }
 
@@ -101,7 +88,6 @@ fn validate_reputation_snapshot(
     context: &CommerceOrderContext,
     context_issued_at: DateTime<Utc>,
     reputation: &CommerceReputationSnapshot,
-    trusted_provider_trust_signer_keys: &[PublicKey],
 ) -> Result<(), CommerceOrderError> {
     if reputation.schema != COMMERCE_REPUTATION_SNAPSHOT_SCHEMA_ID {
         return Err(CommerceOrderError::UnsupportedSchema {
@@ -149,13 +135,7 @@ fn validate_reputation_snapshot(
         context_issued_at,
         &reputation.issued_at,
     )?;
-    verify_provider_trust_signature(
-        "reputation snapshot",
-        COMMERCE_REPUTATION_SNAPSHOT_SCHEMA_ID,
-        reputation,
-        &reputation.signature,
-        trusted_provider_trust_signer_keys,
-    )?;
+    refuse_retired_provider_trust_evidence(COMMERCE_REPUTATION_SNAPSHOT_SCHEMA_ID)?;
     Ok(())
 }
 
@@ -163,7 +143,6 @@ fn validate_federation_trust_bundle(
     context: &CommerceOrderContext,
     context_issued_at: DateTime<Utc>,
     trust_bundle: &CommerceFederationTrustBundle,
-    trusted_provider_trust_signer_keys: &[PublicKey],
 ) -> Result<(), CommerceOrderError> {
     if trust_bundle.schema != COMMERCE_FEDERATION_TRUST_BUNDLE_SCHEMA_ID {
         return Err(CommerceOrderError::UnsupportedSchema {
@@ -203,13 +182,7 @@ fn validate_federation_trust_bundle(
         context_issued_at,
         &trust_bundle.issued_at,
     )?;
-    verify_provider_trust_signature(
-        "federation trust bundle",
-        COMMERCE_FEDERATION_TRUST_BUNDLE_SCHEMA_ID,
-        trust_bundle,
-        &trust_bundle.signature,
-        trusted_provider_trust_signer_keys,
-    )?;
+    refuse_retired_provider_trust_evidence(COMMERCE_FEDERATION_TRUST_BUNDLE_SCHEMA_ID)?;
     Ok(())
 }
 
@@ -235,34 +208,12 @@ fn validate_provider_trust_recency(
     Ok(())
 }
 
-fn verify_provider_trust_signature<T: Serialize>(
-    label: &'static str,
-    schema_id: &'static str,
-    artifact: &T,
-    signature: &str,
-    trusted_provider_trust_signer_keys: &[PublicKey],
-) -> Result<(), CommerceOrderError> {
-    if trusted_provider_trust_signer_keys.is_empty() {
-        return Err(CommerceOrderError::ProviderTrustFailed(
-            "provider trust signer roots missing".to_string(),
-        ));
-    }
-    let signature = Signature::from_hex(signature).map_err(|_| {
-        CommerceOrderError::ProviderTrustSignatureInvalid(format!("{label} signature invalid"))
-    })?;
-    let mut signature_body = serde_json::to_value(artifact).map_err(|error| {
-        CommerceOrderError::ProviderTrustFailed(format!("{label} signature body invalid: {error}"))
-    })?;
-    let body = signature_body.as_object_mut().ok_or_else(|| {
-        CommerceOrderError::ProviderTrustFailed(format!("{label} signature body invalid"))
-    })?;
-    body.remove("signature");
-    for trusted_key in trusted_provider_trust_signer_keys {
-        if verify_wrapped(trusted_key, schema_id, &signature_body, &signature).is_ok() {
-            return Ok(());
-        }
-    }
+/// The provider passport, reputation snapshot and federation trust bundle
+/// lost their signed path under D2 (f2-commerce-finding 5.2). No key can
+/// authenticate them, so an order that requires them cannot verify. Profile
+/// teardown is held for lead gate B4.
+fn refuse_retired_provider_trust_evidence(schema_id: &str) -> Result<(), CommerceOrderError> {
     Err(CommerceOrderError::ProviderTrustSignatureInvalid(format!(
-        "{label} signature invalid"
+        "{schema_id} is retired signed evidence (D2)"
     )))
 }
