@@ -1459,7 +1459,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 291);
+    assert_eq!(schema_role_rows().len(), 292);
 }
 
 #[test]
