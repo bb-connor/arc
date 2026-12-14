@@ -2,6 +2,31 @@
 
 use super::*;
 
+/// Check the receipt on the same writer transaction as the reconciliation.
+fn reconciliation_receipt(
+    transaction: &rusqlite::Transaction<'_>,
+    receipt_id: &str,
+    trusted: &TrustedKernelKeys,
+) -> Result<ChioReceipt, ReceiptStoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT seq, raw_json, receipt_id AS stored_receipt_id, kernel_key_id
+         FROM chio_tool_receipts
+         WHERE receipt_id = ?1 AND kernel_key_id IN (SELECT value FROM json_each(?2))",
+    )?;
+    let mut rows = statement.query(params![receipt_id, trusted.id_json_array()])?;
+    let row = rows.next()?.ok_or_else(|| {
+        ReceiptStoreError::NotFound(format!("receipt {receipt_id} does not exist"))
+    })?;
+    let receipt = indexed_receipt(row, trusted)?;
+    if receipt.id != receipt_id {
+        return Err(ReceiptTrustError::StoredReceiptIdMismatch {
+            receipt_id: receipt.id,
+        }
+        .into());
+    }
+    Ok(receipt)
+}
+
 impl SqliteReceiptStore {
     pub fn upsert_settlement_reconciliation(
         &self,
@@ -9,26 +34,16 @@ impl SqliteReceiptStore {
         reconciliation_state: SettlementReconciliationState,
         note: Option<&str>,
     ) -> Result<i64, ReceiptStoreError> {
-        let exists = self
-            .connection()?
-            .query_row(
-                "SELECT 1 FROM chio_tool_receipts WHERE receipt_id = ?1",
-                params![receipt_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?;
-        if exists.is_none() {
-            return Err(ReceiptStoreError::NotFound(format!(
-                "receipt {receipt_id} does not exist"
-            )));
-        }
-
+        let trusted = self.trusted_kernel_keys()?;
         let updated_at = unix_timestamp_now_i64(&self.clock)?;
         let receipt_id_owned = receipt_id.to_string();
         let note_owned = note.map(ToString::to_string);
-        self.writer_handle().run_write(move |connection| {
-            connection.execute(
-                r#"
+        self.writer_handle_with_trust(&trusted)
+            .run_write(move |connection| {
+                let transaction = connection.transaction()?;
+                reconciliation_receipt(&transaction, &receipt_id_owned, &trusted)?;
+                transaction.execute(
+                    r#"
                 INSERT INTO settlement_reconciliations (
                     receipt_id,
                     reconciliation_state,
@@ -40,15 +55,16 @@ impl SqliteReceiptStore {
                     note = excluded.note,
                     updated_at = excluded.updated_at
                 "#,
-                params![
-                    receipt_id_owned,
-                    settlement_reconciliation_state_text(reconciliation_state),
-                    note_owned,
-                    updated_at
-                ],
-            )?;
-            Ok(())
-        })?;
+                    params![
+                        receipt_id_owned,
+                        settlement_reconciliation_state_text(reconciliation_state),
+                        note_owned,
+                        updated_at
+                    ],
+                )?;
+                transaction.commit()?;
+                Ok(())
+            })?;
 
         Ok(updated_at)
     }
@@ -63,23 +79,16 @@ impl SqliteReceiptStore {
         reconciliation_state: SettlementReconciliationState,
         note: Option<&str>,
     ) -> Result<bool, ReceiptStoreError> {
+        let trusted = self.trusted_kernel_keys()?;
         let updated_at = unix_timestamp_now_i64(&self.clock)?;
         let receipt_id_owned = receipt_id.to_string();
         let note_owned = note.map(ToString::to_string);
-        self.writer_handle().run_write(move |connection| {
-            let transaction = connection.transaction()?;
-            let receipt_exists = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM chio_tool_receipts WHERE receipt_id = ?1)",
-                params![receipt_id_owned],
-                |row| row.get::<_, bool>(0),
-            )?;
-            if !receipt_exists {
-                return Err(ReceiptStoreError::NotFound(format!(
-                    "receipt {receipt_id_owned} does not exist"
-                )));
-            }
-            let inserted = transaction.execute(
-                r#"
+        self.writer_handle_with_trust(&trusted)
+            .run_write(move |connection| {
+                let transaction = connection.transaction()?;
+                reconciliation_receipt(&transaction, &receipt_id_owned, &trusted)?;
+                let inserted = transaction.execute(
+                    r#"
                 INSERT INTO settlement_reconciliations (
                     receipt_id,
                     reconciliation_state,
@@ -88,16 +97,16 @@ impl SqliteReceiptStore {
                 ) VALUES (?1, ?2, ?3, ?4)
                 ON CONFLICT(receipt_id) DO NOTHING
                 "#,
-                params![
-                    receipt_id_owned,
-                    settlement_reconciliation_state_text(reconciliation_state),
-                    note_owned,
-                    updated_at
-                ],
-            )?;
-            transaction.commit()?;
-            Ok(inserted == 1)
-        })
+                    params![
+                        receipt_id_owned,
+                        settlement_reconciliation_state_text(reconciliation_state),
+                        note_owned,
+                        updated_at
+                    ],
+                )?;
+                transaction.commit()?;
+                Ok(inserted == 1)
+            })
     }
 
     pub fn upsert_metered_billing_reconciliation(
@@ -107,68 +116,56 @@ impl SqliteReceiptStore {
         reconciliation_state: MeteredBillingReconciliationState,
         note: Option<&str>,
     ) -> Result<i64, ReceiptStoreError> {
-        let (seq, raw_json) = self
-            .connection()?
-            .query_row(
-                "SELECT seq, raw_json FROM chio_tool_receipts WHERE receipt_id = ?1",
-                params![receipt_id],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-            )
-            .optional()?
-            .ok_or_else(|| {
-                ReceiptStoreError::NotFound(format!("receipt {receipt_id} does not exist"))
-            })?;
-        let receipt = decode_verified_chio_receipt(
-            &raw_json,
-            "persisted tool receipt",
-            Some(u64::try_from(seq.max(0)).unwrap_or_default()),
-        )?;
-        let governed = extract_governed_transaction_metadata(receipt.metadata.as_ref())?
-            .ok_or_else(|| {
-                ReceiptStoreError::Conflict(format!(
-                    "receipt {receipt_id} does not carry governed transaction metadata"
-                ))
-            })?;
-        if governed.transaction.metered_billing.is_none() {
-            return Err(ReceiptStoreError::Conflict(format!(
-                "receipt {receipt_id} does not carry metered billing context"
-            )));
-        }
-
-        let existing_receipt = self
-            .connection()?
-            .query_row(
-                r#"
-                SELECT receipt_id
-                FROM metered_billing_reconciliations
-                WHERE adapter_kind = ?1 AND evidence_id = ?2
-                "#,
-                params![
-                    &evidence.usage_evidence.evidence_kind,
-                    &evidence.usage_evidence.evidence_id
-                ],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?;
-        if let Some(existing_receipt) = existing_receipt {
-            if existing_receipt != receipt_id {
-                return Err(ReceiptStoreError::Conflict(format!(
-                    "metered billing evidence {}/{} is already attached to receipt {}",
-                    evidence.usage_evidence.evidence_kind,
-                    evidence.usage_evidence.evidence_id,
-                    existing_receipt
-                )));
-            }
-        }
-
+        let trusted = self.trusted_kernel_keys()?;
         let updated_at = unix_timestamp_now_i64(&self.clock)?;
         let receipt_id_owned = receipt_id.to_string();
         let evidence_owned = evidence.clone();
         let note_owned = note.map(ToString::to_string);
-        self.writer_handle().run_write(move |connection| {
-            let evidence = &evidence_owned;
-            connection.execute(
-                r#"
+        self.writer_handle_with_trust(&trusted)
+            .run_write(move |connection| {
+                let transaction = connection.transaction()?;
+                let evidence = &evidence_owned;
+                let receipt_id = receipt_id_owned.as_str();
+                let receipt = reconciliation_receipt(&transaction, receipt_id, &trusted)?;
+                let governed = extract_governed_transaction_metadata(receipt.metadata.as_ref())?
+                    .ok_or_else(|| {
+                        ReceiptStoreError::Conflict(format!(
+                            "receipt {receipt_id} does not carry governed transaction metadata"
+                        ))
+                    })?;
+                if governed.transaction.metered_billing.is_none() {
+                    return Err(ReceiptStoreError::Conflict(format!(
+                        "receipt {receipt_id} does not carry metered billing context"
+                    )));
+                }
+
+                let existing_receipt = transaction
+                    .query_row(
+                        r#"
+                SELECT receipt_id
+                FROM metered_billing_reconciliations
+                WHERE adapter_kind = ?1 AND evidence_id = ?2
+                "#,
+                        params![
+                            &evidence.usage_evidence.evidence_kind,
+                            &evidence.usage_evidence.evidence_id
+                        ],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?;
+                if let Some(existing_receipt) = existing_receipt {
+                    if existing_receipt != receipt_id {
+                        return Err(ReceiptStoreError::Conflict(format!(
+                            "metered billing evidence {}/{} is already attached to receipt {}",
+                            evidence.usage_evidence.evidence_kind,
+                            evidence.usage_evidence.evidence_id,
+                            existing_receipt
+                        )));
+                    }
+                }
+
+                transaction.execute(
+                    r#"
                 INSERT INTO metered_billing_reconciliations (
                     receipt_id,
                     adapter_kind,
@@ -194,22 +191,23 @@ impl SqliteReceiptStore {
                     note = excluded.note,
                     updated_at = excluded.updated_at
                 "#,
-                params![
-                    receipt_id_owned,
-                    &evidence.usage_evidence.evidence_kind,
-                    &evidence.usage_evidence.evidence_id,
-                    crate::integer::checked::<_, i64>(evidence.usage_evidence.observed_units)?,
-                    crate::integer::checked::<_, i64>(evidence.billed_cost.units)?,
-                    &evidence.billed_cost.currency,
-                    evidence.usage_evidence.evidence_sha256.as_deref(),
-                    crate::integer::checked::<_, i64>(evidence.recorded_at)?,
-                    metered_billing_reconciliation_state_text(reconciliation_state),
-                    note_owned,
-                    updated_at
-                ],
-            )?;
-            Ok(())
-        })?;
+                    params![
+                        receipt_id_owned,
+                        &evidence.usage_evidence.evidence_kind,
+                        &evidence.usage_evidence.evidence_id,
+                        crate::integer::checked::<_, i64>(evidence.usage_evidence.observed_units)?,
+                        crate::integer::checked::<_, i64>(evidence.billed_cost.units)?,
+                        &evidence.billed_cost.currency,
+                        evidence.usage_evidence.evidence_sha256.as_deref(),
+                        crate::integer::checked::<_, i64>(evidence.recorded_at)?,
+                        metered_billing_reconciliation_state_text(reconciliation_state),
+                        note_owned,
+                        updated_at
+                    ],
+                )?;
+                transaction.commit()?;
+                Ok(())
+            })?;
 
         Ok(updated_at)
     }
@@ -225,10 +223,12 @@ impl SqliteReceiptStore {
         // The summary verifies both governed blocks for every filtered row,
         // including rows beyond the page. Keep its snapshot pinned through the
         // limited projection so a later write cannot change the selected set.
+        let trusted = self.trusted_kernel_keys()?;
         let mut connection = self.connection()?;
         let snapshot = connection.transaction()?;
-        let summary = Self::query_metered_billing_summary_on_connection(&snapshot, query)?;
-        let receipts = Self::metered_billing_reconciliation_page(&snapshot, query)?;
+        let summary =
+            Self::query_metered_billing_summary_on_connection(&snapshot, query, &trusted)?;
+        let receipts = Self::metered_billing_reconciliation_page(&snapshot, query, &trusted)?;
         snapshot.commit()?;
 
         Ok(MeteredBillingReconciliationReport {
@@ -252,6 +252,7 @@ impl SqliteReceiptStore {
     fn metered_billing_reconciliation_page(
         connection: &Connection,
         query: &OperatorReportQuery,
+        trusted: &TrustedKernelKeys,
     ) -> Result<Vec<MeteredBillingReconciliationRow>, ReceiptStoreError> {
         let capability_id = query.capability_id.as_deref();
         let tool_server = query.tool_server.as_deref();
@@ -267,7 +268,8 @@ impl SqliteReceiptStore {
         let agent_subject = query.agent_subject.as_deref();
         let row_limit = query.metered_limit_or_default();
 
-        let rows_sql = r#"
+        let rows_sql = format!(
+            r#"
             SELECT
                 r.seq,
                 r.raw_json,
@@ -282,11 +284,12 @@ impl SqliteReceiptStore {
                 COALESCE(mbr.reconciliation_state, 'open'),
                 mbr.note,
                 mbr.updated_at,
-                r.receipt_id AS stored_receipt_id
+                {REPORT_COLUMNS}
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             LEFT JOIN metered_billing_reconciliations mbr ON r.receipt_id = mbr.receipt_id
-            WHERE json_type(r.raw_json, '$.metadata.governed_transaction.metered_billing') = 'object'
+            WHERE r.kernel_key_id IN (SELECT value FROM json_each(?8))
+              AND json_type(r.raw_json, '$.metadata.governed_transaction.metered_billing') = 'object'
               AND (?1 IS NULL OR r.capability_id = ?1)
               AND (?2 IS NULL OR r.tool_server = ?2)
               AND (?3 IS NULL OR r.tool_name = ?3)
@@ -295,9 +298,10 @@ impl SqliteReceiptStore {
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
             ORDER BY r.timestamp DESC, r.seq DESC
             LIMIT ?7
-        "#;
+        "#
+        );
 
-        let mut stmt = connection.prepare(rows_sql)?;
+        let mut stmt = connection.prepare(&rows_sql)?;
         let mut rows = stmt.query(params![
             capability_id,
             tool_server,
@@ -305,12 +309,13 @@ impl SqliteReceiptStore {
             since,
             until,
             agent_subject,
-            crate::integer::checked::<_, i64>(row_limit)?
+            crate::integer::checked::<_, i64>(row_limit)?,
+            trusted.id_json_array(),
         ])?;
 
         let mut receipts = Vec::new();
         while let Some(row) = rows.next()? {
-            let (receipt, projection) = report_receipt(row)?;
+            let (receipt, projection) = report_receipt(row, trusted)?;
             let metered = projection
                 .and_then(|projection| projection.strong.metered_billing)
                 .ok_or_else(|| {

@@ -3,6 +3,8 @@ use super::*;
 mod dpop_authority;
 use dpop_authority::attach_durable_admission_runtime;
 pub(crate) use dpop_authority::{configured_dpop_replay_authority, policy_dpop_replay_authority};
+#[path = "runtime/receipt_trust.rs"]
+pub(crate) mod receipt_trust;
 #[path = "runtime/remote_mcp_auth_egress.rs"]
 mod remote_mcp_auth_egress;
 #[path = "runtime/session_subject.rs"]
@@ -1482,6 +1484,8 @@ pub(crate) fn cmd_trust_serve(
     transport: chio_http_serve::ServerTransportConfig,
     listen: SocketAddr,
     access_config: &Path,
+    trusted_kernel_keys: &[String],
+    trusted_kernel_keys_file: Option<&Path>,
     authority_keyring_config_path: Option<&Path>,
     authority_keyring_receipt_anchor_root: Option<&Path>,
     policy_path: Option<&Path>,
@@ -1520,6 +1524,9 @@ pub(crate) fn cmd_trust_serve(
 ) -> Result<(), CliError> {
     // Validate identity before CLI-side key creation or policy/store work.
     chio_control_plane::server_transport::prepare(&transport, listen)?;
+    // The host retains publication authority for the lifetime of the blocking service.
+    let (_receipt_controller, receipt_trust) =
+        receipt_trust::operator_receipt_trust(trusted_kernel_keys, trusted_kernel_keys_file)?;
     let access = std::sync::Arc::new(trust_control::caller_credentials::TrustAccess::load(
         access_config,
     )?);
@@ -1559,6 +1566,7 @@ pub(crate) fn cmd_trust_serve(
         transport,
         listen,
         access,
+        receipt_trust,
         receipt_db_path: receipt_db_path.map(Path::to_path_buf),
         receipt_query_snapshot_quota_bytes,
         revocation_db_path: revocation_db_path.map(Path::to_path_buf),

@@ -41,7 +41,8 @@ impl SqliteReceiptStore {
         let agent_subject = query.agent_subject.as_deref();
         let row_limit = query.authorization_limit_or_default();
 
-        let rows_sql = r#"
+        let rows_sql = format!(
+            r#"
             SELECT
                 r.seq,
                 r.raw_json,
@@ -53,11 +54,12 @@ impl SqliteReceiptStore {
                 cl.grants_json,
                 rls.statement_id,
                 rls.session_anchor_id,
-                r.receipt_id AS stored_receipt_id
+                {REPORT_COLUMNS}
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             LEFT JOIN receipt_lineage_statements rls ON r.receipt_id = rls.receipt_id
-            WHERE (json_type(r.raw_json, '$.metadata.governed_transaction') IS NOT NULL
+            WHERE r.kernel_key_id IN (SELECT value FROM json_each(?7))
+              AND (json_type(r.raw_json, '$.metadata.governed_transaction') IS NOT NULL
                 OR json_type(r.raw_json, '$.metadata.governed_transaction_diagnostics') IS NOT NULL)
               AND (?1 IS NULL OR r.capability_id = ?1)
               AND (?2 IS NULL OR r.tool_server = ?2)
@@ -66,17 +68,20 @@ impl SqliteReceiptStore {
               AND (?5 IS NULL OR r.timestamp <= ?5)
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
             ORDER BY r.timestamp DESC, r.seq DESC
-        "#;
+        "#
+        );
 
+        let trusted = self.trusted_kernel_keys()?;
         let connection = self.connection()?;
-        let mut stmt = connection.prepare(rows_sql)?;
+        let mut stmt = connection.prepare(&rows_sql)?;
         let mut rows = stmt.query(params![
             capability_id,
             tool_server,
             tool_name,
             since,
             until,
-            agent_subject
+            agent_subject,
+            trusted.id_json_array(),
         ])?;
 
         let mut counts = GovernedCounts::default();
@@ -95,7 +100,7 @@ impl SqliteReceiptStore {
         let mut receipt_lineage_statement_receipts = 0_u64;
         let mut receipts = Vec::new();
         while let Some(row) = rows.next()? {
-            let (receipt, governed) = report_receipt(row)?;
+            let (receipt, governed) = report_receipt(row, &trusted)?;
             let mut projection = governed.ok_or_else(|| {
                 ReceiptStoreError::Canonical(format!(
                     "receipt {} is missing governed transaction metadata",

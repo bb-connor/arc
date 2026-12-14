@@ -5,7 +5,14 @@ use chio_security_types::schema::SchemaRefusal;
 const ARCHIVE_SCHEMA: &str = r#"
         CREATE TABLE IF NOT EXISTS archive.chio_tool_receipts (
             seq INTEGER PRIMARY KEY,
-            receipt_id TEXT NOT NULL UNIQUE, timestamp INTEGER NOT NULL,
+            receipt_id TEXT NOT NULL UNIQUE,
+            kernel_key_id TEXT NOT NULL CHECK (
+                typeof(kernel_key_id) = 'text' AND
+                length(kernel_key_id) = 64 AND octet_length(kernel_key_id) = 64 AND
+                instr(kernel_key_id, char(0)) = 0 AND
+                kernel_key_id NOT GLOB '*[^0-9a-f]*'
+            ),
+            timestamp INTEGER NOT NULL,
             capability_id TEXT NOT NULL, subject_key TEXT, issuer_key TEXT,
             grant_index INTEGER, tool_server TEXT NOT NULL, tool_name TEXT NOT NULL,
             decision_kind TEXT NOT NULL, policy_hash TEXT NOT NULL,
@@ -31,6 +38,8 @@ const ARCHIVE_SCHEMA: &str = r#"
                 )
             )
         );
+        CREATE INDEX IF NOT EXISTS archive.idx_chio_tool_receipts_kernel_key
+            ON chio_tool_receipts(kernel_key_id, timestamp);
         CREATE TABLE IF NOT EXISTS archive.chio_child_receipts (
             seq INTEGER PRIMARY KEY,
             receipt_id TEXT NOT NULL UNIQUE, timestamp INTEGER NOT NULL,
@@ -133,19 +142,46 @@ pub(in crate::receipt_store) fn create_archive_schema(
     )?;
     if application_id == 0 && empty {
         create_fresh_archive(&transaction)?;
-    } else {
-        if application_id != crate::CHIO_SQLITE_APPLICATION_ID {
-            return Err(ReceiptStoreError::Schema(SchemaRefusal::ForeignDatabase {
-                found: application_id,
-                expected: crate::CHIO_SQLITE_APPLICATION_ID,
-            }));
-        }
-        validate_metadata(&transaction)?;
     }
-    validate_catalog(&transaction)?;
-    validate_sink_identity(&transaction)?;
-    support::verify_archive_receipt_cost_projection(&transaction)?;
+    validate_attached_archive(&transaction)?;
     transaction.commit()?;
+    Ok(())
+}
+
+/// Recheck the exact catalog under the destructive lock, including for repair.
+/// Older catalogs must be refused without altering any retained evidence.
+pub(super) fn validate_attached_archive(
+    connection: &rusqlite::Connection,
+) -> Result<(), ReceiptStoreError> {
+    let application_id: i32 =
+        connection.query_row("PRAGMA archive.application_id", [], |row| row.get(0))?;
+    validate_application_id(application_id)?;
+    validate_metadata(connection)?;
+    validate_catalog(connection, crate::schema_catalog::validate_archive_against)?;
+    validate_sink_identity(connection)?;
+    support::verify_archive_receipt_cost_projection(connection)
+}
+
+/// Check the reader's pinned snapshot without reopening a mutable path.
+pub(in crate::receipt_store) fn validate_standalone_archive_catalog(
+    connection: &rusqlite::Connection,
+) -> Result<(), ReceiptStoreError> {
+    let application_id: i32 =
+        connection.query_row("PRAGMA main.application_id", [], |row| row.get(0))?;
+    validate_application_id(application_id)?;
+    validate_catalog(
+        connection,
+        crate::schema_catalog::validate_standalone_archive_against,
+    )
+}
+
+fn validate_application_id(application_id: i32) -> Result<(), ReceiptStoreError> {
+    if application_id != crate::CHIO_SQLITE_APPLICATION_ID {
+        return Err(ReceiptStoreError::Schema(SchemaRefusal::ForeignDatabase {
+            found: application_id,
+            expected: crate::CHIO_SQLITE_APPLICATION_ID,
+        }));
+    }
     Ok(())
 }
 
@@ -218,14 +254,19 @@ fn validate_metadata(connection: &rusqlite::Connection) -> Result<(), ReceiptSto
     Ok(())
 }
 
-fn validate_catalog(connection: &rusqlite::Connection) -> Result<(), ReceiptStoreError> {
+fn validate_catalog(
+    connection: &rusqlite::Connection,
+    compare: fn(
+        &rusqlite::Connection,
+        &rusqlite::Connection,
+    ) -> Result<(), crate::schema_version::SchemaVersionError>,
+) -> Result<(), ReceiptStoreError> {
     let canonical = rusqlite::Connection::open_in_memory()?;
     canonical.execute_batch("ATTACH DATABASE ':memory:' AS archive")?;
     let transaction =
         rusqlite::Transaction::new_unchecked(&canonical, rusqlite::TransactionBehavior::Immediate)?;
     create_fresh_archive(&transaction)?;
-    crate::schema_catalog::validate_archive_against(connection, &transaction)
-        .map_err(ReceiptStoreError::from)
+    compare(connection, &transaction).map_err(ReceiptStoreError::from)
 }
 
 fn validate_sink_identity(connection: &rusqlite::Connection) -> Result<(), ReceiptStoreError> {

@@ -16,6 +16,19 @@ pub(crate) enum TrustCommands {
         #[arg(long, value_name = "PATH")]
         access_config: PathBuf,
 
+        /// Enroll a canonical pk1. Receipt public key. Repeat for each signer.
+        /// Required unless --trusted-kernel-keys-file is supplied.
+        #[arg(
+            long = "trusted-kernel-key",
+            value_name = "PK1_PUBLIC_KEY",
+            conflicts_with = "trusted_kernel_keys_file"
+        )]
+        trusted_kernel_keys: Vec<String>,
+
+        /// Read Receipt pins at startup from a nonempty JSON list of canonical pk1. public keys.
+        #[arg(long, value_name = "PATH")]
+        trusted_kernel_keys_file: Option<PathBuf>,
+
         /// Witnessed authority-key transparency runtime configuration.
         ///
         /// This requires the global `--authority-seed-file`, `--receipt-db`,

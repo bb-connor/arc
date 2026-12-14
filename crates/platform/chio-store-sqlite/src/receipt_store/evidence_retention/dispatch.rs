@@ -33,6 +33,7 @@ impl SqliteReceiptStore {
             }
             None => config,
         };
+        let trusted = self.trusted_kernel_keys()?;
         let (response, result) = std::sync::mpsc::sync_channel(1);
         let (completion, timeout_tracker) =
             writer_command_tracker(&self.receipt_commit_actor.health);
@@ -41,6 +42,7 @@ impl SqliteReceiptStore {
             .sender
             .try_send(ReceiptCommitCommand::Rotate {
                 config,
+                trusted,
                 response,
                 completion,
             })?;

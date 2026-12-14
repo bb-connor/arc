@@ -25,6 +25,7 @@ use chio_credentials::{
 use chio_credentials::{synthesize_trust_tier, TrustTier};
 use chio_did::DidChio;
 use chio_errors::_generated::error_codes::TRANSACTION_RECEIPT_UNCHECKPOINTED;
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{
     behavioral_anomaly_score, compliance_score, ComplianceReport, ComplianceScoreConfig,
     ComplianceScoreInputs, EmaBaselineState,
@@ -693,6 +694,27 @@ fn passport_scoring_config(keys: &[String]) -> Result<ReputationConfig, CliError
         .map_err(|_| CliError::policy_error("duplicate --trusted-kernel-key"))
 }
 
+// A passport is a single local operation. Both verifiers use exactly the
+// operator's explicit Receipt pins for the duration of this command.
+fn passport_receipt_selection(
+    keys: &[String],
+) -> Result<(ReputationConfig, ReceiptTrustSource), CliError> {
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+
+    let scoring = passport_scoring_config(keys)?;
+    let enrolled = DisjointRoleKeys::from_pins(
+        scoring
+            .trusted_kernel_keys
+            .iter()
+            .cloned()
+            .map(|key| (AuthorityRole::Receipt, key)),
+    )
+    .map_err(|_| CliError::policy_error("invalid passport Receipt enrollment"))?;
+    let initial = TrustedKernelKeys::new(scoring.trusted_kernel_keys.iter().cloned(), &enrolled)
+        .map_err(|error| CliError::policy_error(error.to_string()))?;
+    Ok((scoring, ReceiptTrustSource::fixed(initial)))
+}
+
 // Reputation computation filters individual receipts. A signed passport must
 // refuse the entire selection when even one receipt cannot be verified.
 fn verified_passport_receipts(
@@ -766,21 +788,21 @@ pub(crate) fn cmd_passport_create(
     budget_db_path: Option<&Path>,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let scoring_config = passport_scoring_config(trusted_kernel_keys)?;
+    let (scoring_config, receipt_trust) = passport_receipt_selection(trusted_kernel_keys)?;
     let subject_public_key = PublicKey::from_text(subject_public_key)?;
     let subject_id = subject_public_key.id();
     let subject_key = subject_id.to_string();
     let now = unix_now()?;
     let attestation_until = until.unwrap_or(now);
+    let store = SqliteReceiptStore::open(require_receipt_db(receipt_db_path)?, receipt_trust)?;
     let corpus = build_local_reputation_corpus(
         &subject_key,
-        receipt_db_path,
+        &store,
         budget_db_path,
         since,
         Some(attestation_until),
     )?;
     let scorecard = passport_scorecard(&subject_id, attestation_until, &corpus, &scoring_config)?;
-    let store = SqliteReceiptStore::open(require_receipt_db(receipt_db_path)?)?;
     let evidence = build_attestation_evidence(
         &store,
         &subject_key,

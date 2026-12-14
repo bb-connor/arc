@@ -211,20 +211,23 @@ fn inspect_local_reputation_on_store(
     })
 }
 
+/// Build the local operator's corpus using the same enrolled store and clock
+/// that the caller will use to assemble the signed evidence.
 pub fn build_local_reputation_corpus(
     subject_key: &str,
-    receipt_db_path: Option<&Path>,
+    receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
     since: Option<u64>,
     until: Option<u64>,
 ) -> Result<LocalReputationCorpus, KernelError> {
-    build_local_reputation_corpus_with_read_context(
+    build_local_reputation_corpus_on_store(
         subject_key,
-        receipt_db_path,
+        Some(receipt_store),
         budget_db_path,
         since,
         until,
         &ReceiptReadContext::local_operator_admin_all(),
+        receipt_store.authority_clock(),
     )
 }
 

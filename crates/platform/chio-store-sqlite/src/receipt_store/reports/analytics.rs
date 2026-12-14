@@ -177,6 +177,7 @@ fn report_snapshot(
 /// The filters a report was asked for, owned so the bound parameters can borrow
 /// from one place for every dimension.
 pub(super) struct AnalyticsScope {
+    kernel_key_ids: String,
     capability_id: Option<String>,
     tool_server: Option<String>,
     tool_name: Option<String>,
@@ -216,7 +217,10 @@ impl<'bind> AnalyticsScan<'bind> {
 }
 
 impl AnalyticsScope {
-    pub(super) fn from_query(query: &ReceiptAnalyticsQuery) -> Result<Self, ReceiptStoreError> {
+    pub(super) fn from_query(
+        query: &ReceiptAnalyticsQuery,
+        trusted: &TrustedKernelKeys,
+    ) -> Result<Self, ReceiptStoreError> {
         Self::from_filters(
             &query.capability_id,
             &query.tool_server,
@@ -224,10 +228,14 @@ impl AnalyticsScope {
             query.since,
             query.until,
             &query.agent_subject,
+            trusted,
         )
     }
 
-    pub(super) fn from_cost_query(query: &CostAttributionQuery) -> Result<Self, ReceiptStoreError> {
+    pub(super) fn from_cost_query(
+        query: &CostAttributionQuery,
+        trusted: &TrustedKernelKeys,
+    ) -> Result<Self, ReceiptStoreError> {
         Self::from_filters(
             &query.capability_id,
             &query.tool_server,
@@ -235,6 +243,7 @@ impl AnalyticsScope {
             query.since,
             query.until,
             &query.agent_subject,
+            trusted,
         )
     }
 
@@ -245,6 +254,7 @@ impl AnalyticsScope {
         since: Option<u64>,
         until: Option<u64>,
         agent_subject: &Option<String>,
+        trusted: &TrustedKernelKeys,
     ) -> Result<Self, ReceiptStoreError> {
         for value in [capability_id, tool_server, tool_name, agent_subject]
             .into_iter()
@@ -257,6 +267,7 @@ impl AnalyticsScope {
             }
         }
         Ok(Self {
+            kernel_key_ids: trusted.id_json_array(),
             capability_id: capability_id.clone(),
             tool_server: tool_server.clone(),
             tool_name: tool_name.clone(),
@@ -268,13 +279,15 @@ impl AnalyticsScope {
 
     /// Build the scan for one dimension.
     ///
-    /// Only the filters the caller supplied become predicates. Under the
+    /// Every scan starts with the same enrolled signer set. Under the
     /// `(?N IS NULL OR col = ?N)` form the planner has no usable index on any of
     /// the six indexed columns, so a report was a full table scan whatever it
     /// filtered on.
     pub(super) fn scan(&self, subject: SubjectDimension) -> AnalyticsScan<'_> {
-        let mut bound: Vec<&dyn ToSql> = Vec::new();
-        let mut predicates: Vec<String> = Vec::new();
+        let mut bound: Vec<&dyn ToSql> = vec![&self.kernel_key_ids];
+        let mut predicates = vec![String::from(
+            "r.kernel_key_id IN (SELECT value FROM json_each(?1))",
+        )];
 
         if self.capability_id.is_some() {
             bound.push(&self.capability_id);
@@ -323,10 +336,8 @@ impl AnalyticsScope {
                  ON r.subject_key IS NULL AND r.capability_id = cl.capability_id",
             );
         }
-        if !predicates.is_empty() {
-            from_where.push_str("\n            WHERE ");
-            from_where.push_str(&predicates.join("\n              AND "));
-        }
+        from_where.push_str("\n            WHERE ");
+        from_where.push_str(&predicates.join("\n              AND "));
 
         AnalyticsScan { from_where, bound }
     }
@@ -340,14 +351,9 @@ pub(super) fn selected_query<'bind>(
 ) -> (String, AnalyticsScan<'bind>) {
     let mut scan = scope.scan(SubjectDimension::Absent);
     if financial_only {
-        let conjunction = if scan.from_where.contains("WHERE") {
-            "AND"
-        } else {
-            "WHERE"
-        };
         // Financial selection is a stored projection, not authenticated exclusion.
         // Avoid parsing unbounded raw JSON inside the SQL predicate.
-        scan.from_where.push_str(&format!("\n {conjunction} (r.cost_currency IS NOT NULL OR r.cost_charged_be IS NOT NULL OR r.attempted_cost_be IS NOT NULL)"));
+        scan.from_where.push_str("\n AND (r.cost_currency IS NOT NULL OR r.cost_charged_be IS NOT NULL OR r.attempted_cost_be IS NOT NULL)");
     }
     let byte_index = scan.bind(row_bytes);
     let ceiling_index = scan.bind(row_ceiling);
@@ -456,9 +462,8 @@ impl SqliteReceiptStore {
     /// the verified signed receipt and its validated local lineage fallback in
     /// the same read snapshot. A reportable total must fit in `u64`.
     ///
-    /// This proves selected-row consistency with embedded signers. Stored
-    /// selectors can exclude rows before verification; no exclusion completeness
-    /// or independently trusted kernel/history guarantee is supplied.
+    /// All selected rows verify under one host enrollment. Stored selectors
+    /// can exclude rows before verification, so this cannot prove completeness.
     ///
     /// A report matching more receipts than `MAX_ANALYTICS_RECEIPT_SCAN` is
     /// refused. `since` and `until` bound it.
@@ -511,12 +516,14 @@ impl SqliteReceiptStore {
         )?;
         let time_bucket = query.time_bucket.unwrap_or(AnalyticsTimeBucket::Day);
         let bucket_width = crate::integer::checked::<_, i64>(time_bucket.width_secs())?;
-        let scope = AnalyticsScope::from_query(query)?;
+        let trusted = self.trusted_kernel_keys()?;
+        let scope = AnalyticsScope::from_query(query, &trusted)?;
 
         let connection = self.connection()?;
         register_cost_aggregates(&connection)?;
         let receipt_ceiling = sqlite_i64(limits.rows, "analytics receipt ceiling")?;
-        let mut owner = ReportSnapshot::new(&connection, "receipt analytics report", limits)?;
+        let mut owner =
+            ReportSnapshot::new(&connection, "receipt analytics report", limits, trusted)?;
         after_snapshot()?;
         let (snapshot, budget) = owner.split();
         let result = (|| {

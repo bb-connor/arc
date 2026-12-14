@@ -11,9 +11,11 @@ use chio_kernel::receipt_query::{
     ReceiptQuery, ReceiptQueryResult, ReceiptQuerySnapshotError, ReceiptReadContext,
     ReceiptSnapshotWatermark,
 };
+use chio_kernel::receipt_store::TrustedKernelKeys;
 use chio_kernel::ReceiptStoreError;
 use chio_kernel_core::evidence_verify::CheckpointChainFrontier;
 
+use super::boundary::Boundary;
 use super::db::{SnapshotBatch, SnapshotDb, SnapshotDbError};
 use super::extend::extend_cycle;
 use super::fetch::{fetch, FetchError, FetchLimits, FetchedPage};
@@ -217,6 +219,8 @@ pub(super) struct Owned {
 /// generations committed under `owned`.
 pub(super) struct Published {
     lineage: String,
+    /// Counts, negative lookups and leaves all belong to this enrollment.
+    pub(super) trusted: Arc<TrustedKernelKeys>,
     pub(super) owned: Mutex<Owned>,
     health_sample: Mutex<Option<health::HealthSample>>,
     waiting: Arc<AtomicUsize>,
@@ -531,7 +535,7 @@ impl Published {
         if owned.meta.through_entry_seq >= observation.head {
             owned.meta.observed_at_ms = observed_at_ms;
             owned.meta.observed_at = observed_at;
-            owned.watermark = observation.watermark;
+            owned.watermark = observation.boundary.end;
             owned.lineage_rowid = observation.lineage_rowid;
         }
         drop(owned);
@@ -1001,6 +1005,18 @@ impl Inner {
         result
     }
 
+    /// An enrollment change requires a fresh build, even if the replacement
+    /// enrollment names the same keys. Never mark a replacement lineage stale.
+    fn require_lineage_trust(&self, published: &Arc<Published>) -> Result<(), ReceiptStoreError> {
+        if let Err(error) = self.store.require_current_receipt_trust(&published.trusted) {
+            if self.transition(Phase::Unavailable(error.to_string()), Some(published)) {
+                self.wake();
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub(super) fn ready(&self) -> Result<(Arc<Published>, u64), ReceiptStoreError> {
         let epoch = self.epoch.load(Ordering::SeqCst);
         let error = match self.phase() {
@@ -1012,6 +1028,7 @@ impl Inner {
                     )
                     .into());
                 }
+                self.require_lineage_trust(&published)?;
                 return Ok((published, epoch));
             }
             Phase::Waiting => ReceiptQuerySnapshotError::Building {
@@ -1039,8 +1056,14 @@ impl Inner {
         if self.store.writer_head_poisoned() {
             self.invalidate("receipt writer head is poisoned");
         }
-        if self.epoch.load(Ordering::SeqCst) == epoch {
-            return Ok(());
+        let phase = self.phase();
+        if let Phase::Ready(published) = &phase {
+            if self.epoch.load(Ordering::SeqCst) == epoch {
+                self.require_lineage_trust(published)?;
+                if self.epoch.load(Ordering::SeqCst) == epoch {
+                    return Ok(());
+                }
+            }
         }
         let phase = self.phase();
         if self.last_invalid_epoch.load(Ordering::SeqCst) > epoch {
@@ -1110,8 +1133,7 @@ impl Inner {
             "receipt query head",
         )?;
         let observed = (|| -> Result<i64, ReceiptStoreError> {
-            let watermark =
-                crate::receipt_store::support::retention_watermark(&transaction)?.unwrap_or(0);
+            let watermark = Boundary::read(&transaction)?.end;
             #[cfg(test)]
             head_hook::run();
             let max_entry: i64 = transaction.query_row(
@@ -1119,7 +1141,7 @@ impl Inner {
                 [],
                 |row| row.get(0),
             )?;
-            Ok(max_entry.max(i64::try_from(watermark).unwrap_or(i64::MAX)))
+            Ok(max_entry.max(watermark))
         })();
         let exhausted = budget.exhausted();
         drop(budget);
@@ -1175,7 +1197,7 @@ impl Inner {
             max_receipt_bytes: self.config.max_receipt_bytes,
             sql_steps: self.config.fetch_sql_steps,
         };
-        match fetch(&self.store, rows, tenant, limits) {
+        match fetch(&self.store, rows, tenant, limits, published) {
             Ok(page) => Ok(page),
             Err(FetchError::Mismatch(reason)) => self.owned_read(
                 published,
@@ -1192,6 +1214,11 @@ impl Inner {
                 ))
                 .into()),
             ),
+            Err(FetchError::Store(error @ ReceiptStoreError::ReceiptTrust(_))) => {
+                self.require_lineage_trust(published)?;
+                self.invalidate_lineage(published, &error.to_string());
+                Err(error)
+            }
             Err(FetchError::Store(error)) => Err(error),
         }
     }
@@ -1346,15 +1373,21 @@ fn await_writer_seed(inner: &Inner) -> bool {
 }
 
 fn build_and_serve(inner: &Arc<Inner>) -> Result<(), WalkError> {
+    let trusted = inner
+        .store
+        .trusted_kernel_keys()
+        .map_err(|error| WalkError::Unavailable(error.to_string()))?;
     let limits = inner.limits();
     let ctx = WalkContext {
         store: &inner.store,
+        trusted: Arc::clone(&trusted),
         limits,
         cancel: &inner.cancel,
         fresh_reads: true,
     };
     let extension_ctx = WalkContext {
         store: &inner.store,
+        trusted: Arc::clone(&trusted),
         limits,
         cancel: &inner.cancel,
         fresh_reads: false,
@@ -1382,6 +1415,7 @@ fn build_and_serve(inner: &Arc<Inner>) -> Result<(), WalkError> {
         .last_recertification_ms
         .store(duration_ms(started.elapsed()), Ordering::SeqCst);
     let published = Arc::new(Published {
+        trusted,
         lineage: uuid::Uuid::now_v7().simple().to_string(),
         owned: Mutex::new(Owned {
             db,
@@ -1395,7 +1429,7 @@ fn build_and_serve(inner: &Arc<Inner>) -> Result<(), WalkError> {
             },
             head: result.head,
             chain: result.chain,
-            watermark: observation.watermark,
+            watermark: observation.boundary.end,
             lineage_rowid: result.target.lineage_rowid,
         }),
         health_sample: Mutex::new(None),
@@ -1421,6 +1455,7 @@ fn build_and_serve(inner: &Arc<Inner>) -> Result<(), WalkError> {
         published.observe(&owned);
     }
     published.refresh_health_sample()?;
+    ctx.check_cancel()?;
     inner.set_phase(Phase::Ready(Arc::clone(&published)));
     inner.answer_retries_by_publication();
     inner.published_since_failure.store(true, Ordering::SeqCst);
@@ -1490,6 +1525,7 @@ fn serve(
             match pass.step(pass_ctx, &mut sink) {
                 Ok(PassProgress::Continue) | Err(WalkError::Busy(_)) => {}
                 Ok(PassProgress::Done(_)) => {
+                    pass_ctx.check_cancel()?;
                     let finished_ms = inner.now_ms()?;
                     let mut owned = published.owned.lock().map_err(|_| {
                         WalkError::Integrity("receipt query snapshot lock poisoned".into())

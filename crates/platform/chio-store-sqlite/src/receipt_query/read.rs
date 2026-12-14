@@ -1,6 +1,8 @@
 //! Parameterized receipt filters shared by live and retained snapshots.
-use crate::receipt_store::{decode_verified_chio_receipt, SqliteReceiptStore};
+use crate::receipt_store::support::{decode_indexed_chio_receipt, sqlite_positive_u64};
+use crate::receipt_store::SqliteReceiptStore;
 use chio_kernel::receipt_query::{ReceiptQuery, ReceiptQueryResult, MAX_QUERY_LIMIT};
+use chio_kernel::receipt_store::TrustedKernelKeys;
 use chio_kernel::{ReceiptStoreError, StoredToolReceipt};
 use rusqlite::{params, Connection};
 
@@ -9,10 +11,54 @@ const RECORDED_ATTRIBUTION: &str = "(?9 IS NULL OR COALESCE(r.subject_key, cl.su
 
 /// Subject filter over archived rows that recorded no attribution, of the
 /// capabilities whose current lineage carries the subject, bound as a JSON
-/// array in ?14. Disjoint from [`RECORDED_ATTRIBUTION`].
+/// array in ?15. Disjoint from [`RECORDED_ATTRIBUTION`].
 const UNRECORDED_ATTRIBUTION: &str = "(?9 IS NOT NULL AND r.subject_key IS NULL
     AND cl.capability_id IS NULL
-    AND r.capability_id IN (SELECT value FROM json_each(?14)))";
+    AND r.capability_id IN (SELECT value FROM json_each(?15)))";
+
+/// Keep both row bindings with the payload through pagination and attribution
+/// merging. Membership in the SQL filter alone cannot authorize a receipt.
+pub(crate) struct IndexedToolRow {
+    pub(crate) seq: u64,
+    raw_json: String,
+    receipt_id: String,
+    kernel_key_id: String,
+}
+
+impl IndexedToolRow {
+    fn read(row: &rusqlite::Row<'_>) -> Result<Self, ReceiptStoreError> {
+        Ok(Self {
+            seq: sqlite_positive_u64(row.get(0)?, "receipt seq")?,
+            raw_json: row.get(1)?,
+            receipt_id: row.get(2)?,
+            kernel_key_id: row.get(3)?,
+        })
+    }
+
+    pub(crate) fn verify(
+        self,
+        tenant: Option<&str>,
+        trusted: &TrustedKernelKeys,
+    ) -> Result<StoredToolReceipt, ReceiptStoreError> {
+        let receipt = decode_indexed_chio_receipt(
+            &self.raw_json,
+            "persisted tool receipt",
+            Some(self.seq),
+            &self.receipt_id,
+            &self.kernel_key_id,
+            trusted,
+        )?;
+        if tenant.is_some_and(|tenant| receipt.tenant_id.as_deref() != Some(tenant)) {
+            return Err(
+                chio_kernel::receipt_query::ReceiptReadError::TenantProjectionMismatch.into(),
+            );
+        }
+        Ok(StoredToolReceipt {
+            seq: self.seq,
+            receipt,
+        })
+    }
+}
 
 pub(crate) fn receipt_query_sql(
     query: &ReceiptQuery,
@@ -57,6 +103,7 @@ fn receipt_query_sql_for(
           AND (?4 IS NULL OR r.decision_kind = ?4)
           AND (?5 IS NULL OR r.timestamp >= ?5)
           AND (?6 IS NULL OR r.timestamp <= ?6)
+          AND r.kernel_key_id IN (SELECT value FROM json_each(?14))
           {cost_fragment}
           AND {subject_fragment}
           AND {tenant_fragment}
@@ -64,7 +111,7 @@ fn receipt_query_sql_for(
     );
     let data_sql = format!(
         r#"
-        SELECT r.seq, r.raw_json
+        SELECT r.seq, r.raw_json, r.receipt_id, r.kernel_key_id
         {from_where}
           AND (?10 IS NULL OR r.seq > ?10)
         ORDER BY r.seq ASC
@@ -83,9 +130,10 @@ impl SqliteReceiptStore {
         &self,
         query: &ReceiptQuery,
     ) -> Result<ReceiptQueryResult, ReceiptStoreError> {
+        let trusted = self.trusted_kernel_keys()?;
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
-        let result = query_receipts_on_connection(&transaction, query, None)?;
+        let result = query_receipts_on_connection(&transaction, query, None, &trusted)?;
         transaction.commit()?;
         Ok(result)
     }
@@ -95,6 +143,7 @@ pub(crate) fn query_receipts_on_connection(
     connection: &Connection,
     query: &ReceiptQuery,
     archived_through: Option<u64>,
+    trusted: &TrustedKernelKeys,
 ) -> Result<ReceiptQueryResult, ReceiptStoreError> {
     // Validate the `outcome` filter against the known decision_kind values.
     // Silently accepting unknown values would return zero results and could
@@ -146,6 +195,7 @@ pub(crate) fn query_receipts_on_connection(
     let agent_sub = query.agent_subject.as_deref();
     let tenant = read_scope.tenant.as_deref();
     let cost_currency = query.cost_currency.as_deref();
+    let trusted_ids = trusted.id_json_array();
     // Convert cursor to signed i64 for SQLite. SQLite AUTOINCREMENT seq
     // values are bounded by i64::MAX; a cursor above that can never be
     // exceeded. Convert with a checked cast: on overflow return an empty
@@ -160,8 +210,7 @@ pub(crate) fn query_receipts_on_connection(
                 // Run only the count query (no cursor applied) and return empty.
                 // ?10 and ?11 (cursor/limit) are not used in the count query
                 // but must still bind placeholders if we reuse `params!`;
-                // the count SQL uses only ?1..=?9 and ?12, so we need to
-                // bind ?10 and ?11 as NULL / 0 to keep indexes stable.
+                // bind ?10 and ?11 as NULL / 0 to keep ?12 through ?14 stable.
                 let total_count: u64 = connection
                     .query_row(
                         &count_sql,
@@ -181,6 +230,7 @@ pub(crate) fn query_receipts_on_connection(
                             0i64,
                             tenant,
                             cost_currency,
+                            trusted_ids,
                         ],
                         |row| row.get::<_, i64>(0),
                     )
@@ -197,37 +247,26 @@ pub(crate) fn query_receipts_on_connection(
 
     let receipts = {
         let mut statement = connection.prepare(&data_sql)?;
-        let rows = statement.query_map(
-            params![
-                cap_id,
-                tool_srv,
-                tool_nm,
-                outcome,
-                since,
-                until,
-                min_cost,
-                max_cost,
-                agent_sub,
-                cursor_i64,
-                crate::integer::checked::<_, i64>(limit)?,
-                tenant,
-                cost_currency,
-            ],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        )?;
+        let mut rows = statement.query(params![
+            cap_id,
+            tool_srv,
+            tool_nm,
+            outcome,
+            since,
+            until,
+            min_cost,
+            max_cost,
+            agent_sub,
+            cursor_i64,
+            crate::integer::checked::<_, i64>(limit)?,
+            tenant,
+            cost_currency,
+            trusted_ids,
+        ])?;
 
         let mut receipts = Vec::new();
-        for row in rows {
-            let (seq, raw_json) = row?;
-            let seq = u64::try_from(seq.max(0)).unwrap_or_default();
-            let receipt =
-                decode_verified_chio_receipt(&raw_json, "persisted tool receipt", Some(seq))?;
-            if tenant.is_some_and(|tenant| receipt.tenant_id.as_deref() != Some(tenant)) {
-                return Err(
-                    chio_kernel::receipt_query::ReceiptReadError::TenantProjectionMismatch.into(),
-                );
-            }
-            receipts.push(StoredToolReceipt { seq, receipt });
+        while let Some(row) = rows.next()? {
+            receipts.push(IndexedToolRow::read(row)?.verify(tenant, trusted)?);
         }
         receipts
     };
@@ -250,6 +289,7 @@ pub(crate) fn query_receipts_on_connection(
                 0i64,
                 tenant,
                 cost_currency,
+                trusted_ids,
             ],
             |row| row.get::<_, i64>(0),
         )
@@ -273,14 +313,15 @@ pub(crate) fn query_receipts_on_connection(
 /// Archived rows `query` selects through the current lineage of their
 /// capability: rows that recorded no attribution, of the capabilities in
 /// `capabilities`, a JSON array the caller bounds. Returns the rows after the
-/// cursor, at most one page of `(seq, raw_json)` in seq order, and the
+/// cursor, at most one page of indexed rows in seq order, and the
 /// uncursored count. The caller verifies every row it keeps.
 pub(crate) fn unrecorded_attribution_rows(
     archive: &Connection,
     query: &ReceiptQuery,
     archived_through: u64,
     capabilities: &str,
-) -> Result<(Vec<(u64, String)>, u64), ReceiptStoreError> {
+    trusted: &TrustedKernelKeys,
+) -> Result<(Vec<IndexedToolRow>, u64), ReceiptStoreError> {
     let limit = query.limit.clamp(1, MAX_QUERY_LIMIT);
     let read_scope = query
         .effective_read_scope()
@@ -305,6 +346,7 @@ pub(crate) fn unrecorded_attribution_rows(
     let min_cost = query.min_cost.map(|value| value.to_be_bytes().to_vec());
     let max_cost = query.max_cost.map(|value| value.to_be_bytes().to_vec());
     let tenant = read_scope.tenant.as_deref();
+    let trusted_ids = trusted.id_json_array();
     let total_count: u64 = archive
         .query_row(
             &count_sql,
@@ -323,6 +365,7 @@ pub(crate) fn unrecorded_attribution_rows(
                 0i64,
                 tenant,
                 query.cost_currency.as_deref(),
+                trusted_ids,
                 capabilities,
             ],
             |row| row.get::<_, i64>(0),
@@ -337,29 +380,26 @@ pub(crate) fn unrecorded_attribution_rows(
         },
     };
     let mut statement = archive.prepare(&data_sql)?;
-    let rows = statement.query_map(
-        params![
-            query.capability_id.as_deref(),
-            query.tool_server.as_deref(),
-            query.tool_name.as_deref(),
-            query.outcome.as_deref(),
-            since,
-            until,
-            min_cost,
-            max_cost,
-            query.agent_subject.as_deref(),
-            cursor,
-            crate::integer::checked::<_, i64>(limit)?,
-            tenant,
-            query.cost_currency.as_deref(),
-            capabilities,
-        ],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-    )?;
+    let mut rows = statement.query(params![
+        query.capability_id.as_deref(),
+        query.tool_server.as_deref(),
+        query.tool_name.as_deref(),
+        query.outcome.as_deref(),
+        since,
+        until,
+        min_cost,
+        max_cost,
+        query.agent_subject.as_deref(),
+        cursor,
+        crate::integer::checked::<_, i64>(limit)?,
+        tenant,
+        query.cost_currency.as_deref(),
+        trusted_ids,
+        capabilities,
+    ])?;
     let mut selected = Vec::new();
-    for row in rows {
-        let (seq, raw_json) = row?;
-        selected.push((u64::try_from(seq.max(0)).unwrap_or_default(), raw_json));
+    while let Some(row) = rows.next()? {
+        selected.push(IndexedToolRow::read(row)?);
     }
     Ok((selected, total_count))
 }

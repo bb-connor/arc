@@ -9,18 +9,21 @@ impl SqliteReceiptStore {
         receipt: &ChioReceipt,
         budget: std::time::Duration,
     ) -> Result<u64, ReceiptStoreError> {
-        ensure_chio_receipt_verified(receipt)?;
+        let trusted = self.trusted_kernel_keys()?;
+        ensure_chio_receipt_verified(receipt, &trusted)?;
         let receipt = receipt.clone();
         let raw_json = serde_json::to_string(&receipt)?;
-        self.writer_handle().run_write_receipt_with_timeout(
+        let writer = self.writer_handle_with_trust(&trusted);
+        writer.run_write_receipt_with_timeout(
             move |tx| {
                 ensure_checkpoint_transparency_guards(tx)?;
-                let (seq, inserted) =
-                    super::append_chio_receipt_tx_with_insert_status(tx, &receipt, &raw_json)?;
+                let (seq, inserted) = super::append_chio_receipt_tx_with_insert_status(
+                    tx, &receipt, &raw_json, &trusted,
+                )?;
                 if !inserted {
                     return Err(ReceiptStoreError::Conflict("duplicate receipt id".into()));
                 }
-                ensure_receipt_lineage_statement_for_receipt_id_tx(tx, &receipt.id)?;
+                ensure_receipt_lineage_statement_for_receipt_id_tx(tx, &receipt.id, &trusted)?;
                 Ok(seq)
             },
             budget,

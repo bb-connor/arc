@@ -5,6 +5,7 @@ pub(super) fn validate(
     live: &Connection,
     archive: &Connection,
     watermark: u64,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     let drift = || {
         ReceiptStoreError::Conflict(
@@ -34,10 +35,14 @@ pub(super) fn validate(
         live.prepare("SELECT EXISTS(SELECT 1 FROM chio_child_receipts WHERE seq = ?1)")?;
     // Walk the authenticated prefix, including claims whose source row was
     // deleted. Starting at the source tables would silently miss those rows.
-    // Stream one claim at a time; do not retain a second history in memory.
+    // Carry the tool index alongside each claim without filtering the prefix.
+    // A missing projection or unenrolled signer must invalidate the snapshot.
     let mut claims = archive.prepare(
-        "SELECT source_seq, receipt_id, receipt_kind, raw_json, entry_seq
-         FROM claim_receipt_log_entries WHERE entry_seq <= ?1 ORDER BY entry_seq",
+        "SELECT e.source_seq, e.receipt_id, e.receipt_kind, e.raw_json, e.entry_seq,
+                r.receipt_id, r.kernel_key_id
+         FROM claim_receipt_log_entries e
+         LEFT JOIN chio_tool_receipts r ON e.receipt_kind = 'tool_receipt' AND r.seq = e.source_seq
+         WHERE e.entry_seq <= ?1 ORDER BY e.entry_seq",
     )?;
     let mut tools =
         archive.prepare(crate::receipt_query_snapshot::project::TOOL_SOURCE_PROJECTION_SQL)?;
@@ -50,10 +55,12 @@ pub(super) fn validate(
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
             row.get::<_, i64>(4)?,
+            row.get::<_, Option<String>>(5)?,
+            row.get::<_, Option<String>>(6)?,
         ))
     })?;
     for row in rows {
-        let (source_seq, id, kind, raw, entry_seq) = row?;
+        let (source_seq, id, kind, raw, entry_seq, projected_id, indexed_signer) = row?;
         if source_seq <= 0 {
             return Err(drift());
         }
@@ -65,10 +72,13 @@ pub(super) fn validate(
                 {
                     return Err(drift());
                 }
-                let receipt = decode_verified_chio_receipt(
+                let receipt = decode_indexed_chio_receipt(
                     &raw,
                     "retained claim projection",
                     Some(entry_seq),
+                    projected_id.as_deref().ok_or_else(drift)?,
+                    indexed_signer.as_deref().ok_or_else(drift)?,
+                    trusted,
                 )?;
                 if receipt.id != id {
                     return Err(drift());
@@ -92,6 +102,7 @@ pub(super) fn validate(
                     &raw,
                     "retained child projection",
                     Some(entry_seq),
+                    trusted,
                 )?;
                 if receipt.id != id {
                     return Err(drift());

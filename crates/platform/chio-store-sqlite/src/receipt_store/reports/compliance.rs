@@ -21,71 +21,61 @@ impl SqliteReceiptStore {
             .transpose()?;
         let agent_subject = query.agent_subject.as_deref();
 
-        let summary_sql = r#"
-            SELECT
-                COUNT(*) AS matching_receipts,
-                COALESCE(SUM(
-                    CASE
-                        WHEN EXISTS(
-                            SELECT 1
-                            FROM kernel_checkpoints kc
-                            WHERE r.seq BETWEEN kc.batch_start_seq AND kc.batch_end_seq
-                        ) THEN 1
-                        ELSE 0
-                    END
-                ), 0) AS evidence_ready_receipts,
-                COALESCE(SUM(CASE WHEN cl.capability_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS lineage_covered_receipts,
-                COALESCE(SUM(
-                    CASE
-                        WHEN json_extract(r.raw_json, '$.metadata.financial.settlement_status') = 'pending' THEN 1
-                        ELSE 0
-                    END
-                ), 0) AS pending_settlement_receipts,
-                COALESCE(SUM(
-                    CASE
-                        WHEN json_extract(r.raw_json, '$.metadata.financial.settlement_status') = 'failed' THEN 1
-                        ELSE 0
-                    END
-                ), 0) AS failed_settlement_receipts
+        let trusted = self.trusted_kernel_keys()?;
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(&format!(
+            r#"
+            SELECT r.seq, r.raw_json,
+                EXISTS(
+                    SELECT 1 FROM kernel_checkpoints kc
+                    WHERE r.seq BETWEEN kc.batch_start_seq AND kc.batch_end_seq
+                ),
+                cl.capability_id IS NOT NULL,
+                {REPORT_COLUMNS}
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
-            WHERE (?1 IS NULL OR r.capability_id = ?1)
+            WHERE r.kernel_key_id IN (SELECT value FROM json_each(?7))
+              AND (?1 IS NULL OR r.capability_id = ?1)
               AND (?2 IS NULL OR r.tool_server = ?2)
               AND (?3 IS NULL OR r.tool_name = ?3)
               AND (?4 IS NULL OR r.timestamp >= ?4)
               AND (?5 IS NULL OR r.timestamp <= ?5)
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
-        "#;
+            "#,
+        ))?;
+        let mut rows = statement.query(params![
+            capability_id,
+            tool_server,
+            tool_name,
+            since,
+            until,
+            agent_subject,
+            trusted.id_json_array(),
+        ])?;
+        // All counters cover subsets of the same verified SQLite rows.
+        let mut matching_receipts = 0_u64;
+        let mut evidence_ready_receipts = 0_u64;
+        let mut lineage_covered_receipts = 0_u64;
+        let mut pending_settlement_receipts = 0_u64;
+        let mut failed_settlement_receipts = 0_u64;
+        while let Some(row) = rows.next()? {
+            let receipt = verified_report_receipt(row, &trusted)?;
+            matching_receipts += 1;
+            evidence_ready_receipts += u64::from(row.get::<_, bool>(2)?);
+            lineage_covered_receipts += u64::from(row.get::<_, bool>(3)?);
+            match receipt
+                .metadata
+                .as_ref()
+                .and_then(|value| value.get("financial"))
+                .and_then(|value| value.get("settlement_status"))
+                .and_then(serde_json::Value::as_str)
+            {
+                Some("pending") => pending_settlement_receipts += 1,
+                Some("failed") => failed_settlement_receipts += 1,
+                _ => {}
+            }
+        }
 
-        let (
-            matching_receipts,
-            evidence_ready_receipts,
-            lineage_covered_receipts,
-            pending_settlement_receipts,
-            failed_settlement_receipts,
-        ) = self.connection()?.query_row(
-            summary_sql,
-            params![
-                capability_id,
-                tool_server,
-                tool_name,
-                since,
-                until,
-                agent_subject
-            ],
-            |row| {
-                Ok((
-                    u64::try_from(row.get::<_, i64>(0)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(1)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(2)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(3)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(4)?.max(0)).unwrap_or_default(),
-                ))
-            },
-        )?;
-
-        // Both subtrahends count subsets of matching_receipts in the same SQL
-        // aggregate, so neither subtraction can underflow.
         let uncheckpointed_receipts = matching_receipts.saturating_sub(evidence_ready_receipts);
         let lineage_gap_receipts = matching_receipts.saturating_sub(lineage_covered_receipts);
         let export_query = query

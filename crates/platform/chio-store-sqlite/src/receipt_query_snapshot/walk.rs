@@ -7,30 +7,32 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use chio_core::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::checkpoint::KernelCheckpoint;
 use chio_core::receipt::lineage::ChildRequestReceipt;
 use chio_kernel::receipt_query::ReceiptQuerySnapshotError;
+use chio_kernel::receipt_store::TrustedKernelKeys;
 use chio_kernel::ReceiptStoreError;
 use chio_kernel_core::evidence_verify::CheckpointChainFrontier;
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension};
 
+use super::boundary::Boundary;
 use super::db::{
     ChildCursor, OwnedCheckpoint, PendingLeaf, ProjectedToolRow, SnapshotBatch, SnapshotDb,
     SnapshotDbError, KIND_CHILD, KIND_TOOL,
 };
 use super::project::{
-    child_source_matches, SignedToolProjection, CHILD_SOURCE_PROJECTION_SQL,
+    child_source_matches, indexed_tool_signer, SignedToolProjection, CHILD_SOURCE_PROJECTION_SQL,
     TOOL_SOURCE_PROJECTION_SQL,
 };
 use crate::capability_lineage::{snapshot_from_row, LineageReaderRefusal};
 use crate::receipt_store::support::{
-    checkpoint_error_to_receipt_store, latest_watermark_archive_path,
-    parse_persisted_checkpoint_row, retention_watermark, validate_checkpoint_base,
+    checkpoint_error_to_receipt_store, decode_indexed_chio_receipt, decode_verified_child_receipt,
+    latest_watermark_archive_path, parse_persisted_checkpoint_row, validate_checkpoint_base,
     validate_checkpoint_projection_rows, ArchiveCheckpointReader, PersistedCheckpointRow,
 };
 use crate::receipt_store::SqliteReceiptStore;
-use crate::receipt_store::{decode_verified_child_receipt, decode_verified_chio_receipt};
 
 /// Enforced per-step limits. None of them is a timing promise.
 #[derive(Debug, Clone, Copy)]
@@ -92,6 +94,8 @@ impl From<SnapshotDbError> for WalkError {
 /// Shared walker inputs.
 pub(super) struct WalkContext<'a> {
     pub(super) store: &'a SqliteReceiptStore,
+    /// The enrollment selected for this entire snapshot lineage.
+    pub(super) trusted: Arc<TrustedKernelKeys>,
     pub(super) limits: WalkLimits,
     pub(super) cancel: &'a Arc<AtomicBool>,
     /// Full passes read through a fresh connection, whose page cache cannot
@@ -126,6 +130,7 @@ impl std::ops::DerefMut for LiveConnection {
 }
 
 fn live_connection(ctx: &WalkContext<'_>) -> Result<LiveConnection, WalkError> {
+    ctx.check_cancel()?;
     let pooled = ctx
         .store
         .connection()
@@ -154,7 +159,9 @@ impl WalkContext<'_> {
         if self.cancel.load(Ordering::SeqCst) {
             Err(WalkError::Cancelled)
         } else {
-            Ok(())
+            self.store
+                .require_current_receipt_trust(&self.trusted)
+                .map_err(|error| WalkError::Unavailable(error.to_string()))
         }
     }
 }
@@ -301,6 +308,7 @@ pub(super) struct ClaimRow {
     pub(super) source_seq: i64,
     pub(super) receipt_id: String,
     pub(super) raw_json: String,
+    indexed_signer: Option<String>,
 }
 
 /// A claim whose signature verified and whose leaf is computed.
@@ -334,11 +342,6 @@ fn open_archive(
     Ok(archive)
 }
 
-fn watermark_i64(connection: &Connection) -> Result<i64, ReceiptStoreError> {
-    let watermark = retention_watermark(connection)?.unwrap_or(0);
-    Ok(crate::integer::checked::<_, i64>(watermark)?)
-}
-
 /// Copy claim rows from `start` up to at most `end` in one short read
 /// transaction. Returns at least one row. Rows at or below the live watermark
 /// are read from the archive; a range never crosses the watermark.
@@ -347,14 +350,40 @@ pub(super) fn copy_claims(
     start: i64,
     end: i64,
 ) -> Result<Vec<ClaimRow>, WalkError> {
+    copy_range(ctx, start, end, true)
+}
+
+/// A rotation past the fixed checkpoint target requires a fresh observation.
+/// Never publish archived leaves as an uncheckpointed tail.
+pub(super) fn copy_live_tail(
+    ctx: &WalkContext<'_>,
+    start: i64,
+    end: i64,
+) -> Result<Vec<ClaimRow>, WalkError> {
+    copy_range(ctx, start, end, false)
+}
+
+fn copy_range(
+    ctx: &WalkContext<'_>,
+    start: i64,
+    end: i64,
+    checkpointed: bool,
+) -> Result<Vec<ClaimRow>, WalkError> {
     ctx.check_cancel()?;
     let mut live = live_connection(ctx)?;
     let live_tx = live
         .transaction()
         .map_err(|error| classify(sql(error), None))?;
     let guard = StepGuard::install(&live_tx, ctx.limits.sql_steps, ctx.cancel)?;
-    let watermark = watermark_i64(&live_tx).map_err(|error| guard.classify(error))?;
+    let watermark = Boundary::read(&live_tx)
+        .map_err(|error| guard.classify(error))?
+        .end;
     let rows = if start <= watermark {
+        if !checkpointed {
+            return Err(WalkError::Unavailable(
+                "retention advanced past the checkpoint target".into(),
+            ));
+        }
         let archive = open_archive(&live_tx, ctx.limits.busy_timeout)
             .map_err(|error| guard.classify(error))?;
         let archive_guard = StepGuard::install(&archive, ctx.limits.sql_steps, ctx.cancel)?;
@@ -401,7 +430,7 @@ fn read_claim_range(
     let step_rows = i64::try_from(limits.step_rows.max(1)).unwrap_or(i64::MAX);
     let mut sizes = connection.prepare_cached(
         "SELECT entry_seq, octet_length(raw_json) + octet_length(receipt_id)
-                + octet_length(receipt_kind)
+                + octet_length(receipt_kind), receipt_kind = 'tool_receipt' COLLATE BINARY
          FROM claim_receipt_log_entries
          WHERE entry_seq >= ?1 AND entry_seq <= ?2 ORDER BY entry_seq LIMIT ?3",
     )?;
@@ -409,10 +438,14 @@ fn read_claim_range(
     let mut bytes = 0_u64;
     let mut expected = start;
     let rows = sizes.query_map(params![start, end, step_rows], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, bool>(2)?,
+        ))
     })?;
     for row in rows {
-        let (entry_seq, length) = row?;
+        let (entry_seq, length, tool) = row?;
         if entry_seq != expected {
             return Err(CopyError::Walk(WalkError::Integrity(format!(
                 "claim receipt log has a gap at entry_seq {expected}"
@@ -425,6 +458,13 @@ fn read_claim_range(
                 bytes: length,
             }));
         }
+        // The source signer is copied only for tool receipts and is bounded
+        // to the 64-byte hexadecimal key ID before allocation.
+        let length = if tool {
+            length.saturating_add(64)
+        } else {
+            length
+        };
         if last.is_some() && bytes.saturating_add(length) > limits.step_bytes {
             break;
         }
@@ -442,17 +482,30 @@ fn read_claim_range(
          FROM claim_receipt_log_entries WHERE entry_seq >= ?1 AND entry_seq <= ?2
          ORDER BY entry_seq",
     )?;
-    let copied = statement
-        .query_map(params![start, last], |row| {
-            Ok(ClaimRow {
-                entry_seq: row.get(0)?,
-                kind: row.get(1)?,
-                source_seq: row.get(2)?,
-                receipt_id: row.get(3)?,
-                raw_json: row.get(4)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rows = statement.query(params![start, last])?;
+    let mut copied = Vec::new();
+    while let Some(row) = rows.next()? {
+        let mut claim = ClaimRow {
+            entry_seq: row.get(0)?,
+            kind: row.get(1)?,
+            source_seq: row.get(2)?,
+            receipt_id: row.get(3)?,
+            raw_json: row.get(4)?,
+            indexed_signer: None,
+        };
+        if claim.kind == "tool_receipt" {
+            claim.indexed_signer = Some(
+                indexed_tool_signer(
+                    connection,
+                    claim.source_seq,
+                    &claim.receipt_id,
+                    &claim.raw_json,
+                )
+                .map_err(CopyError::Store)?,
+            );
+        }
+        copied.push(claim);
+    }
     let contiguous = copied
         .iter()
         .zip(start..=last)
@@ -481,15 +534,21 @@ pub(super) fn authenticate(
         let entry_seq = u64::try_from(row.entry_seq).unwrap_or(0);
         let (receipt, bytes, signer, id) = match row.kind.as_str() {
             "tool_receipt" => {
-                let receipt = decode_verified_chio_receipt(
+                let indexed_signer = row.indexed_signer.as_deref().ok_or_else(|| {
+                    WalkError::Integrity(format!("missing tool signer at entry_seq {entry_seq}"))
+                })?;
+                let receipt = decode_indexed_chio_receipt(
                     &row.raw_json,
                     "claim-log tool receipt",
                     Some(entry_seq),
+                    &row.receipt_id,
+                    indexed_signer,
+                    &ctx.trusted,
                 )
                 .map_err(|error| WalkError::Integrity(error.to_string()))?;
                 let bytes = chio_core::canonical::canonical_json_bytes(&receipt)
                     .map_err(|error| WalkError::Integrity(error.to_string()))?;
-                let signer = receipt.kernel_key.clone();
+                let signer = receipt.signer;
                 let id = receipt.id.clone();
                 (Authenticated::Tool(Box::new(receipt)), bytes, signer, id)
             }
@@ -498,11 +557,12 @@ pub(super) fn authenticate(
                     &row.raw_json,
                     "claim-log child receipt",
                     Some(entry_seq),
+                    &ctx.trusted,
                 )
                 .map_err(|error| WalkError::Integrity(error.to_string()))?;
                 let bytes = chio_core::canonical::canonical_json_bytes(&receipt)
                     .map_err(|error| WalkError::Integrity(error.to_string()))?;
-                let signer = receipt.kernel_key.clone();
+                let signer = receipt.kernel_key.id();
                 let id = receipt.id.clone();
                 (Authenticated::Child(Box::new(receipt)), bytes, signer, id)
             }
@@ -512,6 +572,17 @@ pub(super) fn authenticate(
                 )))
             }
         };
+        // Checkpoint and pending-leaf comparisons still use public key
+        // bytes. Only the enrolled Receipt role can supply them.
+        let signer = ctx
+            .trusted
+            .resolve(AuthorityRole::Receipt, &signer)
+            .filter(|key| key.id() == signer)
+            .ok_or_else(|| {
+                WalkError::Integrity(format!(
+                    "unenrolled receipt signer at entry_seq {entry_seq}"
+                ))
+            })?;
         if id != row.receipt_id {
             return Err(WalkError::Integrity(format!(
                 "claim receipt log entry {entry_seq} names `{}` but carries receipt `{id}`",
@@ -569,7 +640,7 @@ fn check_sources_in(
     live: &Connection,
     entries: &[AuthenticatedEntry],
 ) -> Result<(Vec<ProjectedToolRow>, Vec<ChildCursor>), CopyError> {
-    let watermark = watermark_i64(live).map_err(CopyError::Store)?;
+    let watermark = Boundary::read(live).map_err(CopyError::Store)?.end;
     let archive = if entries.iter().any(|entry| entry.row.entry_seq <= watermark) {
         let archive = open_archive(live, ctx.limits.busy_timeout).map_err(CopyError::Store)?;
         archive.execute_batch("BEGIN DEFERRED")?;
@@ -619,7 +690,10 @@ fn check_sources_in(
         let row = &entry.row;
         let mut charge = crate::integer::count(row.raw_json.len())
             .saturating_add(crate::integer::count(row.receipt_id.len()))
-            .saturating_add(crate::integer::count(row.kind.len()));
+            .saturating_add(crate::integer::count(row.kind.len()))
+            .saturating_add(crate::integer::count(
+                row.indexed_signer.as_ref().map_or(0, String::len),
+            ));
         if row.source_seq <= 0 {
             return Err(drift(row.entry_seq));
         }
@@ -746,7 +820,9 @@ pub(super) fn copy_checkpoints(
         .transaction()
         .map_err(|error| classify(sql(error), None))?;
     let guard = StepGuard::install(&live_tx, ctx.limits.sql_steps, ctx.cancel)?;
-    let watermark = watermark_i64(&live_tx).map_err(|error| guard.classify(error))?;
+    let watermark = Boundary::read(&live_tx)
+        .map_err(|error| guard.classify(error))?
+        .end;
     let sizes =
         checkpoint_row_sizes(&live_tx, start, page_end).map_err(|error| guard.classify(error))?;
     let needs_archive = sizes
@@ -858,7 +934,7 @@ pub(super) fn copy_checkpoints(
 
 /// `(checkpoint_seq, batch_end_seq, bytes of every variable-length column)`
 /// for a checkpoint range, read without allocating any of those columns.
-fn checkpoint_row_sizes(
+pub(super) fn checkpoint_row_sizes(
     connection: &Connection,
     start: i64,
     end: i64,
@@ -1101,7 +1177,7 @@ impl OwnedSink for SnapshotDb {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Observation {
     pub(super) head: i64,
-    pub(super) watermark: i64,
+    pub(super) boundary: Boundary,
     pub(super) checkpoint: i64,
     pub(super) lineage_rowid: i64,
     /// Largest live tool and child source sequences in the same read. Every
@@ -1117,13 +1193,13 @@ pub(super) fn observe(ctx: &WalkContext<'_>) -> Result<Observation, WalkError> {
         .map_err(|error| classify(sql(error), None))?;
     let guard = StepGuard::install(&live_tx, ctx.limits.sql_steps, ctx.cancel)?;
     let result = (|| -> Result<Observation, ReceiptStoreError> {
-        let watermark = watermark_i64(&live_tx)?;
+        let boundary = Boundary::read(&live_tx)?;
         let max_entry: i64 = live_tx.query_row(
             "SELECT COALESCE(MAX(entry_seq), 0) FROM claim_receipt_log_entries",
             [],
             |row| row.get(0),
         )?;
-        let head = max_entry.max(watermark);
+        let head = max_entry.max(boundary.end);
         // The newest checkpoint, whatever its unsigned coverage columns say:
         // its signed body is authenticated before its range is classified,
         // and must end at or below `head` (see `within_target`).
@@ -1148,7 +1224,7 @@ pub(super) fn observe(ctx: &WalkContext<'_>) -> Result<Observation, WalkError> {
         )?;
         Ok(Observation {
             head,
-            watermark,
+            boundary,
             checkpoint,
             lineage_rowid,
             max_source_seqs,
@@ -1177,7 +1253,7 @@ pub(super) fn within_target(checkpoint: &OwnedCheckpoint, head: i64) -> Result<(
 /// Live source counts and checkpoint projection id statistics read in one
 /// transaction: `(count, max id, ids beyond the newest checkpoint)` per table.
 struct LiveCounts {
-    watermark: i64,
+    boundary: Boundary,
     tools: u64,
     children: u64,
     projections: [(i64, i64, i64); 3],
@@ -1192,7 +1268,7 @@ struct LiveCounts {
 pub(super) fn verify_source_bijection(
     ctx: &WalkContext<'_>,
     max_seqs: (i64, i64),
-    owned_counts_above: &mut dyn FnMut(i64) -> Result<(u64, u64), WalkError>,
+    owned_counts_above: &mut dyn FnMut(Boundary) -> Result<(u64, u64), WalkError>,
     checkpoint_bound: i64,
     expected_witnesses: u64,
 ) -> Result<(), WalkError> {
@@ -1202,7 +1278,7 @@ pub(super) fn verify_source_bijection(
         .map_err(|error| classify(sql(error), None))?;
     let guard = StepGuard::install(&live_tx, ctx.limits.sql_steps, ctx.cancel)?;
     let counted = (|| -> Result<LiveCounts, ReceiptStoreError> {
-        let watermark = watermark_i64(&live_tx)?;
+        let boundary = Boundary::read(&live_tx)?;
         let tools: i64 = live_tx.query_row(
             "SELECT COUNT(*) FROM chio_tool_receipts WHERE seq <= ?1",
             [max_seqs.0],
@@ -1230,7 +1306,7 @@ pub(super) fn verify_source_bijection(
             )?;
         }
         Ok(LiveCounts {
-            watermark,
+            boundary,
             tools: u64::try_from(tools).unwrap_or(0),
             children: u64::try_from(children).unwrap_or(0),
             projections,
@@ -1239,13 +1315,15 @@ pub(super) fn verify_source_bijection(
     .map_err(|error| guard.classify(error));
     drop(guard);
     let _ = live_tx.commit();
+    // The bounded boundary check in the callback uses its own short read.
+    drop(live);
     let LiveCounts {
-        watermark,
+        boundary,
         tools: live_tools,
         children: live_children,
         projections,
     } = counted?;
-    let (owned_tools, owned_children) = owned_counts_above(watermark)?;
+    let (owned_tools, owned_children) = owned_counts_above(boundary)?;
     if (live_tools, live_children) != (owned_tools, owned_children) {
         return Err(WalkError::Integrity(format!(
             "live receipt source rows are not a bijection with the authenticated claim log: {live_tools} tool and {live_children} child rows, {owned_tools} and {owned_children} logged"

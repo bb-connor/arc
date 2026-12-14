@@ -76,6 +76,7 @@ pub(crate) fn dispatch_finding(
                 buyer_payout,
                 seller_principal,
                 seller_payout,
+                receipt_keys,
             } => cmd_finding_operator_init(
                 &directory,
                 listen,
@@ -84,9 +85,13 @@ pub(crate) fn dispatch_finding(
                 &buyer_payout,
                 &seller_principal,
                 &seller_payout,
+                &receipt_keys,
                 json_output,
             ),
-            FindingOperatorCommands::Serve { profile } => cmd_finding_operator_serve(&profile),
+            FindingOperatorCommands::Serve {
+                profile,
+                receipt_keys,
+            } => cmd_finding_operator_serve(&profile, &receipt_keys),
             FindingOperatorCommands::Tick { profile } => {
                 cmd_finding_operator_tick(&profile, json_output)
             }

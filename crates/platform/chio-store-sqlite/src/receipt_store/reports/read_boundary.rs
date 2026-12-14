@@ -56,6 +56,7 @@ pub(super) enum ReportReadExhaustion {
 }
 
 pub(super) struct ReportReadBudget {
+    trusted: Arc<TrustedKernelKeys>,
     pub limits: ReportReadLimits,
     surface: &'static str,
     rows: u64,
@@ -65,8 +66,13 @@ pub(super) struct ReportReadBudget {
 }
 
 impl ReportReadBudget {
-    fn new(surface: &'static str, limits: ReportReadLimits) -> Self {
+    fn new(
+        surface: &'static str,
+        limits: ReportReadLimits,
+        trusted: Arc<TrustedKernelKeys>,
+    ) -> Self {
         Self {
+            trusted,
             limits,
             surface,
             rows: 0,
@@ -142,7 +148,7 @@ impl ReportReadBudget {
         // SQLite may store TEXT as UTF-16. Measure the actual borrowed UTF-8
         // representation of the whole tuple before JSON or owned text copies.
         let mut actual = 0_u64;
-        for column in [2, 3, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17] {
+        for column in [2, 3, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18] {
             let size = match row.get_ref(column)? {
                 ValueRef::Text(bytes) | ValueRef::Blob(bytes) => crate::integer::count(bytes.len()),
                 ValueRef::Null => 0,
@@ -169,7 +175,14 @@ impl ReportReadBudget {
             }
         };
         self.decoded_text(raw)?;
-        let receipt = decode_verified_chio_receipt(raw, self.surface, Some(seq))?;
+        let receipt = decode_indexed_chio_receipt(
+            raw,
+            self.surface,
+            Some(seq),
+            report_text(row.get_ref(3)?)?,
+            report_text(row.get_ref(18)?)?,
+            &self.trusted,
+        )?;
         projection::verify(connection, row, &receipt, self)?;
         Ok((seq, receipt))
     }
@@ -209,6 +222,7 @@ pub(super) fn receipt_columns(row_byte_bound: usize) -> String {
         "cost_currency",
         "cost_charged_be",
         "attempted_cost_be",
+        "kernel_key_id",
     ];
     // Direct octet_length(column) uses SQLite's metadata-only column opcode.
     // A CAST argument would force loading the complete value before its bound.
@@ -219,10 +233,10 @@ pub(super) fn receipt_columns(row_byte_bound: usize) -> String {
         .join(" + ");
     let bounded =
         |column: &str| format!("CASE WHEN ({bytes}) <= ?{row_byte_bound} THEN r.{column} END");
-    format!("r.seq, {bytes}, {}, {}, r.timestamp, {}, {}, {}, {}, {}, {}, {}, r.grant_index, {}, {}, {}, {}, {}",
+    format!("r.seq, {bytes}, {}, {}, r.timestamp, {}, {}, {}, {}, {}, {}, {}, r.grant_index, {}, {}, {}, {}, {}, {}",
         bounded("raw_json"), bounded("receipt_id"), bounded("capability_id"), bounded("tool_server"), bounded("tool_name"),
         bounded("decision_kind"), bounded("tenant_id"), bounded("subject_key"), bounded("issuer_key"),
-        bounded("policy_hash"), bounded("content_hash"), bounded("cost_currency"), bounded("cost_charged_be"), bounded("attempted_cost_be"))
+        bounded("policy_hash"), bounded("content_hash"), bounded("cost_currency"), bounded("cost_charged_be"), bounded("attempted_cost_be"), bounded("kernel_key_id"))
 }
 
 /// Progress is cleared before the read transaction rolls back or its connection
@@ -238,21 +252,25 @@ impl<'connection> ReportSnapshot<'connection> {
         connection: &'connection Connection,
         surface: &'static str,
         limits: ReportReadLimits,
+        trusted: Arc<TrustedKernelKeys>,
     ) -> Result<Self, ReceiptStoreError> {
         let transaction = rusqlite::Transaction::new_unchecked(
             connection,
             rusqlite::TransactionBehavior::Deferred,
         )?;
         let progress = SqlWorkBudget::new_for(connection, limits.sql_steps, surface)?;
-        transaction.query_row(
-            "SELECT COUNT(*) FROM (SELECT 1 FROM chio_tool_receipts LIMIT 1)",
-            [],
+        if let Err(error) = transaction.query_row(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM chio_tool_receipts
+             WHERE kernel_key_id IN (SELECT value FROM json_each(?1)) LIMIT 1)",
+            params![trusted.id_json_array()],
             |_row| Ok(()),
-        )?;
+        ) {
+            return progress.finish(Err(error.into()));
+        }
         Ok(Self {
             progress,
             transaction,
-            accounting: ReportReadBudget::new(surface, limits),
+            accounting: ReportReadBudget::new(surface, limits, trusted),
         })
     }
 

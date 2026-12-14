@@ -1,4 +1,9 @@
 use super::*;
+use chio_kernel::receipt_store::TrustedKernelKeys;
+
+#[path = "lineage/parent.rs"]
+mod parent;
+use parent::{load_lineage_tool_receipt_tx, receipt_id_exists_tx};
 
 pub(crate) const SESSION_ANCHOR_SOURCE_KIND: &str = "session_anchor";
 pub(crate) const REQUEST_LINEAGE_SOURCE_KIND: &str = "request_lineage_record";
@@ -153,29 +158,6 @@ fn session_anchor_exists_tx(
         .is_some())
 }
 
-fn receipt_id_exists_tx(
-    tx: &rusqlite::Transaction<'_>,
-    receipt_id: &str,
-) -> Result<bool, ReceiptStoreError> {
-    Ok(tx
-        .query_row(
-            r#"
-            SELECT 1
-            FROM (
-                SELECT receipt_id FROM chio_tool_receipts
-                UNION ALL
-                SELECT receipt_id FROM chio_child_receipts
-            )
-            WHERE receipt_id = ?1
-            LIMIT 1
-            "#,
-            params![receipt_id],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
-}
-
 fn extract_lineage_evidence_class(statement_json: &serde_json::Value) -> Option<String> {
     let nested = statement_json
         .get("callChain")
@@ -260,14 +242,19 @@ fn extract_receipt_lineage_statement_identifiers(
     ReceiptLineageStatementIdentifiers::default()
 }
 
+struct LineageParents<'a> {
+    request_id: Option<&'a str>,
+    receipt_id: Option<&'a str>,
+}
+
 fn build_receipt_lineage_verification_tx(
     tx: &rusqlite::Transaction<'_>,
     receipt_id: &str,
     request_id: Option<&str>,
     session_id: Option<&str>,
     session_anchor_id: Option<&str>,
-    parent_request_id: Option<&str>,
-    parent_receipt_id: Option<&str>,
+    parents: LineageParents<'_>,
+    trusted: &TrustedKernelKeys,
 ) -> Result<ReceiptLineageVerification, ReceiptStoreError> {
     let session_anchor_verified = match (session_id, session_anchor_id) {
         (Some(session_id), Some(session_anchor_id)) => {
@@ -275,14 +262,14 @@ fn build_receipt_lineage_verification_tx(
         }
         _ => false,
     };
-    let parent_request_verified = match (session_id, parent_request_id) {
+    let parent_request_verified = match (session_id, parents.request_id) {
         (Some(session_id), Some(parent_request_id)) => {
             request_lineage_exists_tx(tx, session_id, parent_request_id)?
         }
         _ => false,
     };
-    let parent_receipt_verified = match parent_receipt_id {
-        Some(parent_receipt_id) => receipt_id_exists_tx(tx, parent_receipt_id)?,
+    let parent_receipt_verified = match parents.receipt_id {
+        Some(parent_receipt_id) => receipt_id_exists_tx(tx, parent_receipt_id, trusted)?,
         None => false,
     };
     let replay_protected = match (session_id, request_id, session_anchor_id) {
@@ -309,6 +296,7 @@ fn build_receipt_lineage_verification_tx(
 fn refresh_receipt_lineage_verification_state_tx(
     tx: &rusqlite::Transaction<'_>,
     receipt_id: &str,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     let row = tx
         .query_row(
@@ -341,8 +329,11 @@ fn refresh_receipt_lineage_verification_state_tx(
         request_id.as_deref(),
         session_id.as_deref(),
         session_anchor_id.as_deref(),
-        parent_request_id.as_deref(),
-        parent_receipt_id.as_deref(),
+        LineageParents {
+            request_id: parent_request_id.as_deref(),
+            receipt_id: parent_receipt_id.as_deref(),
+        },
+        trusted,
     )?;
     tx.execute(
         r#"
@@ -368,6 +359,7 @@ fn refresh_receipt_lineage_rows_for_request_tx(
     tx: &rusqlite::Transaction<'_>,
     session_id: &str,
     request_id: &str,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     let mut statement = tx.prepare(
         r#"
@@ -385,7 +377,7 @@ fn refresh_receipt_lineage_rows_for_request_tx(
     drop(statement);
 
     for receipt_id in receipt_ids {
-        refresh_receipt_lineage_verification_state_tx(tx, &receipt_id)?;
+        refresh_receipt_lineage_verification_state_tx(tx, &receipt_id, trusted)?;
     }
     Ok(())
 }
@@ -394,6 +386,7 @@ fn refresh_receipt_lineage_rows_for_anchor_tx(
     tx: &rusqlite::Transaction<'_>,
     session_id: &str,
     session_anchor_id: &str,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     let mut statement = tx.prepare(
         r#"
@@ -411,7 +404,7 @@ fn refresh_receipt_lineage_rows_for_anchor_tx(
     drop(statement);
 
     for receipt_id in receipt_ids {
-        refresh_receipt_lineage_verification_state_tx(tx, &receipt_id)?;
+        refresh_receipt_lineage_verification_state_tx(tx, &receipt_id, trusted)?;
     }
     Ok(())
 }
@@ -419,6 +412,7 @@ fn refresh_receipt_lineage_rows_for_anchor_tx(
 pub(crate) fn refresh_receipt_lineage_rows_for_parent_receipt_tx(
     tx: &rusqlite::Transaction<'_>,
     parent_receipt_id: &str,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     let mut statement = tx.prepare(
         r#"
@@ -433,7 +427,7 @@ pub(crate) fn refresh_receipt_lineage_rows_for_parent_receipt_tx(
     drop(statement);
 
     for receipt_id in receipt_ids {
-        refresh_receipt_lineage_verification_state_tx(tx, &receipt_id)?;
+        refresh_receipt_lineage_verification_state_tx(tx, &receipt_id, trusted)?;
     }
     Ok(())
 }
@@ -451,6 +445,7 @@ pub(crate) fn persist_session_anchor_tx(
     supersedes_anchor_id: Option<&str>,
     source_kind: &str,
     anchor_json: &serde_json::Value,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     let session_id =
         sanitize_required_identifier("session anchor", anchor_id, "session_id", session_id)?;
@@ -569,7 +564,7 @@ pub(crate) fn persist_session_anchor_tx(
             &raw_json,
         ],
     )?;
-    refresh_receipt_lineage_rows_for_anchor_tx(tx, &session_id, &anchor_id)?;
+    refresh_receipt_lineage_rows_for_anchor_tx(tx, &session_id, &anchor_id, trusted)?;
     Ok(())
 }
 
@@ -587,6 +582,7 @@ pub(crate) fn persist_request_lineage_tx(
     request_fingerprint: Option<&str>,
     source_kind: &str,
     lineage_json: &serde_json::Value,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     let session_id =
         sanitize_required_identifier("request lineage", request_id, "session_id", session_id)?;
@@ -683,7 +679,7 @@ pub(crate) fn persist_request_lineage_tx(
             &raw_json,
         ],
     )?;
-    refresh_receipt_lineage_rows_for_request_tx(tx, &session_id, &request_id)?;
+    refresh_receipt_lineage_rows_for_request_tx(tx, &session_id, &request_id, trusted)?;
     Ok(())
 }
 
@@ -703,6 +699,7 @@ pub(crate) fn persist_receipt_lineage_statement_tx(
     recorded_at: u64,
     source_kind: &str,
     statement_json: &serde_json::Value,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     let child_receipt_id = sanitize_required_identifier(
         "receipt lineage statement",
@@ -837,8 +834,11 @@ pub(crate) fn persist_receipt_lineage_statement_tx(
         request_id.as_deref(),
         session_id.as_deref(),
         session_anchor_id.as_deref(),
-        parent_request_id.as_deref(),
-        parent_receipt_id.as_deref(),
+        LineageParents {
+            request_id: parent_request_id.as_deref(),
+            receipt_id: parent_receipt_id.as_deref(),
+        },
+        trusted,
     )?;
     let evidence_class = extract_lineage_evidence_class(statement_json);
     let evidence_sources_json = extract_lineage_evidence_sources_json(statement_json)?;
@@ -907,30 +907,18 @@ pub(crate) fn persist_receipt_lineage_statement_tx(
             &raw_json,
         ],
     )?;
-    refresh_receipt_lineage_rows_for_parent_receipt_tx(tx, &child_receipt_id)?;
+    refresh_receipt_lineage_rows_for_parent_receipt_tx(tx, &child_receipt_id, trusted)?;
     Ok(())
 }
 
 pub(crate) fn ensure_receipt_lineage_statement_for_receipt_id_tx(
     tx: &rusqlite::Transaction<'_>,
     receipt_id: &str,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
     // Check stored evidence even when a cached statement already exists.
-    let receipt = tx
-        .query_row(
-            "SELECT seq, raw_json FROM chio_tool_receipts WHERE receipt_id = ?1",
-            params![receipt_id],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        )
-        .optional()?
-        .map(|(seq, raw_json)| {
-            decode_verified_chio_receipt(
-                &raw_json,
-                "persisted tool receipt",
-                Some(u64::try_from(seq.max(0)).unwrap_or_default()),
-            )
-        })
-        .transpose()?;
+    let receipt =
+        load_lineage_tool_receipt_tx(tx, receipt_id, trusted)?.map(|(_, receipt)| receipt);
     let governed = extract_governed_transaction_metadata(
         receipt
             .as_ref()
@@ -945,8 +933,8 @@ pub(crate) fn ensure_receipt_lineage_statement_for_receipt_id_tx(
         .optional()?
         .is_some()
     {
-        refresh_receipt_lineage_verification_state_tx(tx, receipt_id)?;
-        refresh_receipt_lineage_rows_for_parent_receipt_tx(tx, receipt_id)?;
+        refresh_receipt_lineage_verification_state_tx(tx, receipt_id, trusted)?;
+        refresh_receipt_lineage_rows_for_parent_receipt_tx(tx, receipt_id, trusted)?;
         return Ok(());
     }
 
@@ -957,7 +945,7 @@ pub(crate) fn ensure_receipt_lineage_statement_for_receipt_id_tx(
         .as_ref()
         .and_then(|stored| stored.transaction.call_chain.as_ref())
     else {
-        refresh_receipt_lineage_rows_for_parent_receipt_tx(tx, receipt_id)?;
+        refresh_receipt_lineage_rows_for_parent_receipt_tx(tx, receipt_id, trusted)?;
         return Ok(());
     };
 
@@ -973,6 +961,7 @@ pub(crate) fn ensure_receipt_lineage_statement_for_receipt_id_tx(
         receipt.timestamp,
         GOVERNED_RECEIPT_BACKFILL_SOURCE_KIND,
         &serde_json::to_value(call_chain)?,
+        trusted,
     )?;
     Ok(())
 }

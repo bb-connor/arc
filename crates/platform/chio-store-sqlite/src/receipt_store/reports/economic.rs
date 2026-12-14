@@ -28,7 +28,8 @@ impl SqliteReceiptStore {
         // One ordered cursor gives the count and the page the same snapshot.
         // Even after the page fills, validate both governed blocks before
         // deciding whether the row contributes to the economic count.
-        let rows_sql = r#"
+        let rows_sql = format!(
+            r#"
             SELECT
                 r.seq,
                 r.raw_json,
@@ -51,12 +52,13 @@ impl SqliteReceiptStore {
                 mbr.billed_cost_currency,
                 mbr.evidence_sha256,
                 mbr.recorded_at,
-                r.receipt_id AS stored_receipt_id
+                {REPORT_COLUMNS}
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             LEFT JOIN settlement_reconciliations sr ON r.receipt_id = sr.receipt_id
             LEFT JOIN metered_billing_reconciliations mbr ON r.receipt_id = mbr.receipt_id
-            WHERE (json_type(r.raw_json, '$.metadata.governed_transaction') IS NOT NULL
+            WHERE r.kernel_key_id IN (SELECT value FROM json_each(?7))
+              AND (json_type(r.raw_json, '$.metadata.governed_transaction') IS NOT NULL
                 OR json_type(r.raw_json, '$.metadata.governed_transaction_diagnostics') IS NOT NULL)
               AND (?1 IS NULL OR r.capability_id = ?1)
               AND (?2 IS NULL OR r.tool_server = ?2)
@@ -65,10 +67,12 @@ impl SqliteReceiptStore {
               AND (?5 IS NULL OR r.timestamp <= ?5)
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
             ORDER BY r.timestamp DESC, r.seq DESC
-        "#;
+        "#
+        );
 
+        let trusted = self.trusted_kernel_keys()?;
         let connection = self.connection()?;
-        let mut stmt = connection.prepare(rows_sql)?;
+        let mut stmt = connection.prepare(&rows_sql)?;
         let mut rows = stmt.query(params![
             capability_id,
             tool_server,
@@ -76,6 +80,7 @@ impl SqliteReceiptStore {
             since,
             until,
             agent_subject,
+            trusted.id_json_array(),
         ])?;
         let mut receipts = Vec::new();
         let mut matching_receipts = 0_u64;
@@ -90,7 +95,7 @@ impl SqliteReceiptStore {
         // These counters count disjoint outcomes or subsets of one SQLite
         // receipt scan, bounded by the table's signed rowid domain.
         while let Some(row) = rows.next()? {
-            let (receipt, projection) = report_receipt(row)?;
+            let (receipt, projection) = report_receipt(row, &trusted)?;
             let governed = projection
                 .ok_or_else(|| {
                     ReceiptStoreError::Canonical(

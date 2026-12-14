@@ -61,18 +61,20 @@ impl SqliteReceiptStore {
             .transpose()?;
         let agent_subject = operator_query.agent_subject.as_deref();
 
+        let trusted = self.trusted_kernel_keys()?;
         let mut connection = self.connection()?;
         let snapshot = connection.transaction()?;
-        let mut stmt = snapshot.prepare(r#"
+        let mut stmt = snapshot.prepare(&format!(r#"
             SELECT r.seq, r.raw_json,
                    COALESCE(sr.reconciliation_state, 'open'),
                    COALESCE(mbr.reconciliation_state, 'open'),
-                r.receipt_id AS stored_receipt_id
+                {REPORT_COLUMNS}
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             LEFT JOIN settlement_reconciliations sr ON r.receipt_id = sr.receipt_id
             LEFT JOIN metered_billing_reconciliations mbr ON r.receipt_id = mbr.receipt_id
-            WHERE (?1 IS NULL OR r.capability_id = ?1)
+            WHERE r.kernel_key_id IN (SELECT value FROM json_each(?8))
+              AND (?1 IS NULL OR r.capability_id = ?1)
               AND (?2 IS NULL OR r.tool_server = ?2)
               AND (?3 IS NULL OR r.tool_name = ?3)
               AND (?4 IS NULL OR r.timestamp >= ?4)
@@ -87,7 +89,7 @@ impl SqliteReceiptStore {
                     )
               )
             ORDER BY r.timestamp DESC, r.seq DESC
-        "#)?;
+        "#))?;
         let mut rows = stmt.query(params![
             capability_id,
             tool_server,
@@ -96,6 +98,7 @@ impl SqliteReceiptStore {
             until,
             agent_subject,
             losses_only,
+            trusted.id_json_array(),
         ])?;
         let mut settlements = BehavioralFeedSettlementSummary {
             pending_receipts: 0,
@@ -113,7 +116,20 @@ impl SqliteReceiptStore {
         // Validate every matching receipt before returning any counts. Only
         // the display projection is capped; older rows can still fail the read.
         while let Some(row) = rows.next()? {
-            let (receipt, governed) = report_receipt(row)?;
+            let (receipt, governed) = match report_receipt(row, &trusted) {
+                Err(ReceiptStoreError::ReceiptTrust(error)) if !losses_only => {
+                    return Err(error.in_signed_artifact().into())
+                }
+                Err(ReceiptStoreError::Conflict(_) | ReceiptStoreError::UntrustedInput(_))
+                    if !losses_only =>
+                {
+                    return Err(ReceiptTrustError::UnverifiedReceiptInSignedArtifact {
+                        receipt_id: row.get("stored_receipt_id")?,
+                    }
+                    .into())
+                }
+                result => result?,
+            };
             let reconciliation_state =
                 parse_settlement_reconciliation_state(&row.get::<_, String>(2)?)?;
             let financial = extract_financial_metadata(&receipt);

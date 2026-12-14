@@ -19,6 +19,7 @@ use chio_kernel::dpop::sign_dpop_proof;
 use chio_kernel::finding_purchase::{
     FINDING_PURCHASE_CONTEXT_KEY, FINDING_STATUS_PROOF_CONTEXT_KEY,
 };
+use chio_kernel::receipt_store::ReceiptTrustSource;
 use chio_kernel::{
     ChioKernel, DpopProofBody, KernelConfig, ReceiptStore, ToolCallOutput, ToolCallRequest,
     Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
@@ -141,6 +142,8 @@ pub struct FindingOperatorPurchaseStorage {
     pub authority: Arc<SqliteAuthorityStore>,
     pub operator_db_path: PathBuf,
     pub receipt_db_path: PathBuf,
+    /// Runtime reader shared with the service's operator-configured Receipt enrollment.
+    pub receipt_trust: ReceiptTrustSource,
     pub payload_tenant_id: TenantId,
     pub payload_key: TenantKey,
 }
@@ -187,7 +190,20 @@ impl FindingOperatorPurchaseExecutor {
         buyers: Vec<FindingOperatorBuyerCredential>,
         global_service_token: &str,
     ) -> Result<Self, String> {
+        let trust_error = |error| {
+            super::TrustServiceConfig::receipt_trust_error(error)
+                .report()
+                .message
+        };
+        let selected = storage.receipt_trust.snapshot().map_err(trust_error)?;
+        let require_current = || {
+            storage
+                .receipt_trust
+                .require_current(&selected)
+                .map_err(trust_error)
+        };
         market.validate().map_err(|error| error.to_string())?;
+        require_current()?;
         storage
             .authority
             .admission_operation_store()
@@ -251,6 +267,7 @@ impl FindingOperatorPurchaseExecutor {
                 return Err("buyer credentials must have distinct ids, tokens, and keys".to_owned());
             }
         }
+        require_current()?;
         chio_store_sqlite::initialize_finding_operator_database(&storage.operator_db_path)
             .map_err(|error| error.to_string())?;
         let bundle_store = SqliteFindingOperatorBundleStore::open(&storage.operator_db_path)
@@ -261,13 +278,15 @@ impl FindingOperatorPurchaseExecutor {
         );
         let payment_adapter = SqliteFindingOperatorPaymentAdapter::open(&storage.operator_db_path)
             .map_err(|error| error.to_string())?;
+        require_current()?;
         let receipt_store = Arc::new(
-            SqliteReceiptStore::open(&storage.receipt_db_path)
+            SqliteReceiptStore::open(&storage.receipt_db_path, storage.receipt_trust.clone())
                 .map_err(|error| error.to_string())?,
         );
         receipt_store
             .wait_for_writer_ready(std::time::Duration::from_secs(30))
             .map_err(|error| error.to_string())?;
+        require_current()?;
         Ok(Self {
             stop: TrustStop::for_authority(Some(&storage.authority)),
             authority: storage.authority,

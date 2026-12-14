@@ -287,25 +287,40 @@ fn settlement_schema_manifest(
 }
 
 impl SqliteReceiptStore {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, ReceiptStoreError> {
-        Self::open_with_clock(path, Arc::new(chio_security_types::clock::SystemClock))
+    pub fn open(
+        path: impl AsRef<Path>,
+        receipt_trust: ReceiptTrustSource,
+    ) -> Result<Self, ReceiptStoreError> {
+        Self::open_with_clock(
+            path,
+            Arc::new(chio_security_types::clock::SystemClock),
+            receipt_trust,
+        )
     }
 
     pub fn open_with_clock(
         path: impl AsRef<Path>,
         clock: Arc<dyn chio_security_types::clock::Clock>,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
-        Self::open_with_options_and_clock(path, crate::SqliteStoreOptions::default(), clock)
+        Self::open_with_options_and_clock(
+            path,
+            crate::SqliteStoreOptions::default(),
+            clock,
+            receipt_trust,
+        )
     }
 
     pub fn open_existing_with_clock(
         path: impl AsRef<Path>,
         clock: Arc<dyn chio_security_types::clock::Clock>,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
         Self::open_existing_with_options_and_clock(
             path,
             crate::SqliteStoreOptions::default(),
             clock,
+            receipt_trust,
         )
     }
 
@@ -370,13 +385,21 @@ impl SqliteReceiptStore {
         ))
     }
 
-    pub fn open_existing(path: impl AsRef<Path>) -> Result<Self, ReceiptStoreError> {
-        Self::open_existing_with_pool_config(path, crate::SqlitePoolConfig::default())
+    pub fn open_existing(
+        path: impl AsRef<Path>,
+        receipt_trust: ReceiptTrustSource,
+    ) -> Result<Self, ReceiptStoreError> {
+        Self::open_existing_with_pool_config(
+            path,
+            crate::SqlitePoolConfig::default(),
+            receipt_trust,
+        )
     }
 
     pub fn open_with_pool_config(
         path: impl AsRef<Path>,
         pool_config: crate::SqlitePoolConfig,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
         Self::open_with_options(
             path,
@@ -384,12 +407,14 @@ impl SqliteReceiptStore {
                 pool: pool_config,
                 ..crate::SqliteStoreOptions::default()
             },
+            receipt_trust,
         )
     }
 
     fn open_existing_with_pool_config(
         path: impl AsRef<Path>,
         pool_config: crate::SqlitePoolConfig,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
         Self::open_existing_with_options(
             path,
@@ -397,17 +422,20 @@ impl SqliteReceiptStore {
                 pool: pool_config,
                 ..crate::SqliteStoreOptions::default()
             },
+            receipt_trust,
         )
     }
 
     pub fn open_with_options(
         path: impl AsRef<Path>,
         options: crate::SqliteStoreOptions,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
         Self::open_with_options_and_clock(
             path,
             options,
             Arc::new(chio_security_types::clock::SystemClock),
+            receipt_trust,
         )
     }
 
@@ -415,18 +443,21 @@ impl SqliteReceiptStore {
         path: impl AsRef<Path>,
         options: crate::SqliteStoreOptions,
         clock: Arc<dyn chio_security_types::clock::Clock>,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
-        Self::open_with_pool_config_and_flags(path, options, true, None, clock)
+        Self::open_with_pool_config_and_flags(path, options, true, None, clock, receipt_trust)
     }
 
     pub fn open_existing_with_options(
         path: impl AsRef<Path>,
         options: crate::SqliteStoreOptions,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
         Self::open_existing_with_options_and_clock(
             path,
             options,
             Arc::new(chio_security_types::clock::SystemClock),
+            receipt_trust,
         )
     }
 
@@ -434,8 +465,9 @@ impl SqliteReceiptStore {
         path: impl AsRef<Path>,
         options: crate::SqliteStoreOptions,
         clock: Arc<dyn chio_security_types::clock::Clock>,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
-        Self::open_with_pool_config_and_flags(path, options, false, None, clock)
+        Self::open_with_pool_config_and_flags(path, options, false, None, clock, receipt_trust)
     }
 
     /// Open a receipt store that may be bound to a qualified finding-pool
@@ -444,11 +476,13 @@ impl SqliteReceiptStore {
     pub fn open_for_finding_pool(
         path: impl AsRef<Path>,
         rollback_anchor_root: impl AsRef<Path>,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
         Self::open_for_finding_pool_with_clock(
             path,
             rollback_anchor_root,
             Arc::new(chio_security_types::clock::SystemClock),
+            receipt_trust,
         )
     }
 
@@ -456,6 +490,7 @@ impl SqliteReceiptStore {
         path: impl AsRef<Path>,
         rollback_anchor_root: impl AsRef<Path>,
         clock: Arc<dyn chio_security_types::clock::Clock>,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
         Self::open_with_pool_config_and_flags(
             path,
@@ -463,6 +498,7 @@ impl SqliteReceiptStore {
             true,
             Some(rollback_anchor_root.as_ref()),
             clock,
+            receipt_trust,
         )
     }
 
@@ -472,11 +508,13 @@ impl SqliteReceiptStore {
     pub fn open_existing_for_finding_pool(
         path: impl AsRef<Path>,
         rollback_anchor_root: impl AsRef<Path>,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
         Self::open_existing_for_finding_pool_with_clock(
             path,
             rollback_anchor_root,
             Arc::new(chio_security_types::clock::SystemClock),
+            receipt_trust,
         )
     }
 
@@ -484,6 +522,7 @@ impl SqliteReceiptStore {
         path: impl AsRef<Path>,
         rollback_anchor_root: impl AsRef<Path>,
         clock: Arc<dyn chio_security_types::clock::Clock>,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
         Self::open_with_pool_config_and_flags(
             path,
@@ -491,6 +530,7 @@ impl SqliteReceiptStore {
             false,
             Some(rollback_anchor_root.as_ref()),
             clock,
+            receipt_trust,
         )
     }
 
@@ -500,7 +540,10 @@ impl SqliteReceiptStore {
         create_if_missing: bool,
         rollback_anchor_root: Option<&Path>,
         clock: Arc<dyn chio_security_types::clock::Clock>,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
+        // Fail before any path access, catalog work or writer startup.
+        let enrollment = receipt_trust.snapshot()?;
         let clock = crate::store_clock::StoreClock::new(clock);
         let path = path.as_ref();
         if rollback_anchor_root.is_some() {
@@ -602,7 +645,9 @@ impl SqliteReceiptStore {
                 receipt_sink_qualification.clone(),
             )?;
 
+            receipt_trust.require_current(&enrollment)?;
             return Ok(Self {
+                receipt_trust: receipt_trust.clone(),
                 clock: clock.clone(),
                 receipt_commit_actor: ReceiptCommitActor::start(
                     writer_pool,
@@ -610,6 +655,7 @@ impl SqliteReceiptStore {
                     options.incremental_verification,
                     rollback_anchor.clone(),
                     receipt_sink_qualification.clone(),
+                    receipt_trust.clone(),
                 ),
                 rollback_anchor,
                 pool: reader_pool,
@@ -671,7 +717,9 @@ impl SqliteReceiptStore {
             receipt_sink_qualification.clone(),
         )?;
 
+        receipt_trust.require_current(&enrollment)?;
         Ok(Self {
+            receipt_trust: receipt_trust.clone(),
             clock: clock.clone(),
             receipt_commit_actor: ReceiptCommitActor::start(
                 writer_pool,
@@ -679,6 +727,7 @@ impl SqliteReceiptStore {
                 options.incremental_verification,
                 rollback_anchor.clone(),
                 receipt_sink_qualification.clone(),
+                receipt_trust.clone(),
             ),
             rollback_anchor,
             pool: reader_pool,
@@ -693,6 +742,7 @@ impl SqliteReceiptStore {
         path: impl AsRef<Path>,
         reader_pool_max_size: u32,
         writer_pool_max_size: u32,
+        receipt_trust: ReceiptTrustSource,
     ) -> Result<Self, ReceiptStoreError> {
         Self::open_with_pool_config(
             path,
@@ -701,6 +751,7 @@ impl SqliteReceiptStore {
                 writer_pool_max_size,
                 max_page_count: None,
             },
+            receipt_trust,
         )
     }
 }
@@ -935,6 +986,12 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
             CREATE TABLE IF NOT EXISTS chio_tool_receipts (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 receipt_id TEXT NOT NULL UNIQUE,
+                kernel_key_id TEXT NOT NULL CHECK (
+                    typeof(kernel_key_id) = 'text' AND
+                    length(kernel_key_id) = 64 AND octet_length(kernel_key_id) = 64 AND
+                    instr(kernel_key_id, char(0)) = 0 AND
+                    kernel_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
                 timestamp INTEGER NOT NULL,
                 capability_id TEXT NOT NULL,
                 subject_key TEXT,
@@ -969,6 +1026,8 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 )
             );
 
+            CREATE INDEX IF NOT EXISTS idx_chio_tool_receipts_kernel_key
+                ON chio_tool_receipts(kernel_key_id, timestamp);
             CREATE INDEX IF NOT EXISTS idx_chio_tool_receipts_timestamp
                 ON chio_tool_receipts(timestamp);
             CREATE INDEX IF NOT EXISTS idx_chio_tool_receipts_capability

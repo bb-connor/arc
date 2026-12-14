@@ -4,8 +4,8 @@ use super::read_boundary::{ReportReadLimits, ReportSnapshot};
 use super::*;
 
 impl SqliteReceiptStore {
-    /// Complete totals for the selected stored rows, with embedded-signature
-    /// consistency only. This does not authenticate exclusion or corpus trust.
+    /// Complete totals for selected rows verified under one host enrollment.
+    /// Stored selectors can still exclude rows before verification.
     pub fn query_cost_attribution_report(
         &self,
         query: &CostAttributionQuery,
@@ -24,9 +24,11 @@ impl SqliteReceiptStore {
             .limit
             .unwrap_or(100)
             .clamp(1, MAX_COST_ATTRIBUTION_LIMIT);
-        let scope = AnalyticsScope::from_cost_query(query)?;
+        let trusted = self.trusted_kernel_keys()?;
+        let scope = AnalyticsScope::from_cost_query(query, &trusted)?;
         let connection = self.connection()?;
-        let mut owner = ReportSnapshot::new(&connection, "cost attribution report", limits)?;
+        let mut owner =
+            ReportSnapshot::new(&connection, "cost attribution report", limits, trusted)?;
         after_snapshot()?;
         let (snapshot, budget) = owner.split();
         let result = (|| {

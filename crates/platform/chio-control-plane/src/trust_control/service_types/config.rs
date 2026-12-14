@@ -1,4 +1,5 @@
 use super::*;
+use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource, TrustedKernelKeys};
 
 #[derive(Clone)]
 pub struct TrustFiscalRuntimeConfig {
@@ -72,6 +73,9 @@ pub struct TrustServiceConfig {
     /// Caller credentials, the internal listener and the pinned cluster
     /// peers. Every route authenticates against this and nothing else.
     pub access: Arc<crate::trust_control::caller_credentials::TrustAccess>,
+    /// Read-only operator enrollment for receipt admission and replication.
+    /// The routes are mounted even without a local receipt database.
+    pub receipt_trust: ReceiptTrustSource,
     pub receipt_db_path: Option<PathBuf>,
     /// Maximum private receipt query snapshot database bytes (at least 1 MiB).
     pub receipt_query_snapshot_quota_bytes: u64,
@@ -156,17 +160,53 @@ impl TrustServiceConfig {
     /// Operator startup validation. A keyring takes custody of the authority
     /// seed it is started with; startup then clears the seed from the serving
     /// configuration, so only this check requires it.
-    pub(crate) fn validate_bootstrap(&self) -> Result<(), CliError> {
+    pub(crate) fn validate_bootstrap(&self) -> Result<Arc<TrustedKernelKeys>, CliError> {
+        let selected = self
+            .receipt_trust
+            .snapshot()
+            .map_err(Self::receipt_trust_error)?;
         if self.authority_keyring_config_path.is_some() && self.authority_seed_path.is_none() {
             return Err(CliError::cli_other_error(
                 "authority keyring configuration requires --authority-seed-file".to_string(),
             ));
         }
-        self.validate()
+        self.validate_serving(&selected)?;
+        Ok(selected)
     }
 
     /// Serving invariants, which also hold once a keyring owns the seed.
     pub fn validate(&self) -> Result<(), CliError> {
+        let selected = self
+            .receipt_trust
+            .snapshot()
+            .map_err(Self::receipt_trust_error)?;
+        self.validate_serving(&selected)
+    }
+
+    pub(crate) fn receipt_trust_error(source: ReceiptTrustError) -> CliError {
+        let message = match &source {
+            ReceiptTrustError::TrustedKernelSetEmpty => {
+                "EmptyTrustSet: trust-control requires at least one explicitly enrolled Receipt key"
+            }
+            _ => "trust-control Receipt key enrollment is invalid or changed during startup",
+        };
+        CliError::with_public_source(
+            &chio_errors::_generated::error_codes::CLI_OTHER,
+            message,
+            source,
+        )
+    }
+
+    pub(crate) fn require_current_receipt_trust(
+        &self,
+        selected: &Arc<TrustedKernelKeys>,
+    ) -> Result<(), CliError> {
+        self.receipt_trust
+            .require_current(selected)
+            .map_err(Self::receipt_trust_error)
+    }
+
+    fn validate_serving(&self, selected: &Arc<TrustedKernelKeys>) -> Result<(), CliError> {
         self.transport
             .validate(self.listen)
             .map_err(std::io::Error::other)?;
@@ -306,7 +346,7 @@ impl TrustServiceConfig {
             }
         }
         crate::validate_distinct_database_paths(&database_paths)?;
-        Ok(())
+        self.require_current_receipt_trust(selected)
     }
 }
 

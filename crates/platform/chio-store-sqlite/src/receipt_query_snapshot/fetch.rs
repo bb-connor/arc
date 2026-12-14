@@ -3,14 +3,20 @@
 //! mutable store and accepted only when their signature verifies and their
 //! canonical leaf equals the owned leaf.
 use chio_core::receipt::body::ChioReceipt;
+use chio_kernel::receipt_query::ReceiptQuerySnapshotError;
 use chio_kernel::{ReceiptStoreError, StoredToolReceipt};
 use rusqlite::{Connection, OptionalExtension};
 
+use super::boundary::Boundary;
+use super::project::indexed_tool_signer;
 use super::query::SelectedRow;
+use super::service::Published;
+use super::walk::{owned_checkpoint, WalkError};
 use crate::receipt_store::support::{
-    latest_watermark_archive_path, retention_watermark, SqlWorkBudget,
+    decode_indexed_chio_receipt, latest_watermark_archive_path, parse_persisted_checkpoint_row,
+    PersistedCheckpointRow, SqlWorkBudget,
 };
-use crate::receipt_store::{decode_verified_chio_receipt, SqliteReceiptStore};
+use crate::receipt_store::SqliteReceiptStore;
 
 /// Per-request fetch limits.
 #[derive(Debug, Clone, Copy)]
@@ -40,8 +46,15 @@ pub(super) struct FetchedPage {
     pub(super) short: bool,
 }
 
+struct CopiedTool {
+    row: SelectedRow,
+    raw_json: String,
+    receipt_id: String,
+    indexed_signer: String,
+}
+
 enum Copied {
-    Rows(Vec<(SelectedRow, String)>, bool),
+    Rows(Vec<CopiedTool>, bool),
     Missing(i64),
 }
 
@@ -50,7 +63,12 @@ pub(super) fn fetch(
     rows: &[SelectedRow],
     tenant: Option<&str>,
     limits: FetchLimits,
+    published: &Published,
 ) -> Result<FetchedPage, FetchError> {
+    let trusted = &published.trusted;
+    store
+        .require_current_receipt_trust(trusted)
+        .map_err(FetchError::Store)?;
     if rows.is_empty() {
         return Ok(FetchedPage {
             receipts: Vec::new(),
@@ -59,8 +77,8 @@ pub(super) fn fetch(
     }
     // A row absent from both stores may have moved between them during a
     // rotation; one fresh attempt distinguishes that from loss.
-    let copied = match copy(store, rows, limits)? {
-        Copied::Missing(_) => copy(store, rows, limits)?,
+    let (copied, boundary) = match copy(store, rows, limits)? {
+        (Copied::Missing(_), _) => copy(store, rows, limits)?,
         copied => copied,
     };
     let (copied, short) = match copied {
@@ -71,11 +89,29 @@ pub(super) fn fetch(
             )))
         }
     };
+    if let Some(boundary) = boundary {
+        check_boundary(published, boundary)?;
+    }
     let mut receipts = Vec::with_capacity(copied.len());
-    for (row, raw_json) in copied {
-        let receipt: ChioReceipt =
-            decode_verified_chio_receipt(&raw_json, "snapshot receipt fetch", Some(row.seq))
-                .map_err(|error| FetchError::Mismatch(error.to_string()))?;
+    for CopiedTool {
+        row,
+        raw_json,
+        receipt_id,
+        indexed_signer,
+    } in copied
+    {
+        let receipt: ChioReceipt = decode_indexed_chio_receipt(
+            &raw_json,
+            "snapshot receipt fetch",
+            Some(row.seq),
+            &receipt_id,
+            &indexed_signer,
+            trusted,
+        )
+        .map_err(|error| match error {
+            ReceiptStoreError::ReceiptTrust(_) => FetchError::Store(error),
+            other => FetchError::Mismatch(other.to_string()),
+        })?;
         let bytes = chio_core::canonical::canonical_json_bytes(&receipt)
             .map_err(|error| FetchError::Mismatch(error.to_string()))?;
         if *chio_core::merkle::leaf_hash(&bytes).as_bytes() != row.leaf_hash {
@@ -101,11 +137,36 @@ pub(super) fn fetch(
     Ok(FetchedPage { receipts, short })
 }
 
+/// Check the signed row and its canonical digest against the exact checkpoint
+/// whose signer, predecessors and Merkle leaves this lineage authenticated.
+fn check_boundary(published: &Published, row: PersistedCheckpointRow) -> Result<(), FetchError> {
+    let checkpoint = parse_persisted_checkpoint_row(row)
+        .map_err(|error| FetchError::Mismatch(error.to_string()))?;
+    let expected =
+        owned_checkpoint(&checkpoint).map_err(|error| FetchError::Mismatch(error.to_string()))?;
+    let owned = published
+        .with_db(|db| db.load_checkpoint(expected.seq))
+        .map_err(|error| match error {
+            WalkError::WalkerBudget => FetchError::Budget,
+            WalkError::Integrity(reason) => FetchError::Mismatch(reason),
+            other => {
+                FetchError::Store(ReceiptQuerySnapshotError::Unavailable(other.to_string()).into())
+            }
+        })?;
+    match owned {
+        Some(row) if row == expected => Ok(()),
+        Some(_) => Err(FetchError::Mismatch(
+            "archived checkpoint differs from the authenticated boundary".into(),
+        )),
+        None => Err(FetchError::Store(ReceiptQuerySnapshotError::Stale.into())),
+    }
+}
+
 fn copy(
     store: &SqliteReceiptStore,
     rows: &[SelectedRow],
     limits: FetchLimits,
-) -> Result<Copied, FetchError> {
+) -> Result<(Copied, Option<PersistedCheckpointRow>), FetchError> {
     let mut live = store.connection().map_err(FetchError::Store)?;
     let live_tx = live
         .transaction()
@@ -126,10 +187,14 @@ fn copy_in(
     live: &Connection,
     rows: &[SelectedRow],
     limits: FetchLimits,
-) -> Result<Copied, FetchError> {
-    let store_error = |error: ReceiptStoreError| FetchError::Store(error);
-    let watermark = retention_watermark(live).map_err(store_error)?.unwrap_or(0);
-    let watermark = i64::try_from(watermark).unwrap_or(i64::MAX);
+) -> Result<(Copied, Option<PersistedCheckpointRow>), FetchError> {
+    let store_error = |error: ReceiptStoreError| match error {
+        ReceiptStoreError::QuerySnapshot(ReceiptQuerySnapshotError::Invalid(reason))
+        | ReceiptStoreError::Conflict(reason) => FetchError::Mismatch(reason),
+        other => FetchError::Store(other),
+    };
+    let boundary = Boundary::read(live).map_err(store_error)?;
+    let watermark = boundary.end;
     let archive = if rows.iter().any(|row| row.entry_seq <= watermark) {
         let path = latest_watermark_archive_path(live)
             .map_err(store_error)?
@@ -154,7 +219,14 @@ fn copy_in(
         .map(|archive| SqlWorkBudget::new_for(archive, limits.sql_steps, "receipt query fetch"))
         .transpose()
         .map_err(FetchError::Store)?;
-    let copied = copy_rows(live, archive.as_ref(), watermark, rows, limits);
+    let copied = archive
+        .as_ref()
+        .map(|archive| boundary.copy_pair(live, archive, limits.max_receipt_bytes))
+        .transpose()
+        .map_err(store_error)
+        .and_then(|pair| {
+            copy_rows(live, archive.as_ref(), watermark, rows, limits).map(|copied| (copied, pair))
+        });
     let exhausted = archive_budget
         .as_ref()
         .is_some_and(|budget| budget.exhausted());
@@ -185,43 +257,61 @@ fn copy_rows(
         };
         // The kind is compared in SQL and the payload measured before either
         // is allocated.
-        let found: Option<(bool, i64)> = source
+        let found: Option<(bool, i64, i64, i64)> = source
             .prepare_cached(
-                "SELECT receipt_kind = 'tool_receipt', octet_length(raw_json)
+                "SELECT receipt_kind = 'tool_receipt' COLLATE BINARY, source_seq,
+                        octet_length(raw_json), octet_length(receipt_id)
                  FROM claim_receipt_log_entries WHERE entry_seq = ?1",
             )
             .and_then(|mut statement| {
                 statement
-                    .query_row([row.entry_seq], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .query_row([row.entry_seq], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                    })
                     .optional()
             })
             .map_err(|error| FetchError::Store(error.into()))?;
-        let Some((tool, length)) = found else {
+        let Some((tool, source_seq, length, id_length)) = found else {
             return Ok(Copied::Missing(row.entry_seq));
         };
         let length = u64::try_from(length).unwrap_or(u64::MAX);
-        if !tool {
+        if !tool || u64::try_from(source_seq).ok() != Some(row.seq) {
             return Err(FetchError::Mismatch(format!(
                 "claim entry {} no longer holds the receipt the snapshot authenticated",
                 row.entry_seq
             )));
         }
-        if length > limits.max_receipt_bytes {
+        let stored_bytes = length.saturating_add(u64::try_from(id_length).unwrap_or(u64::MAX));
+        if stored_bytes > limits.max_receipt_bytes {
             return Err(FetchError::RowCap {
                 entry_seq: row.entry_seq,
-                bytes: length,
+                bytes: stored_bytes,
             });
         }
         if !copied.is_empty() && bytes.saturating_add(length) > limits.page_bytes {
             short = true;
             break;
         }
-        let raw_json: String = source
-            .prepare_cached("SELECT raw_json FROM claim_receipt_log_entries WHERE entry_seq = ?1")
-            .and_then(|mut statement| statement.query_row([row.entry_seq], |r| r.get(0)))
+        let (raw_json, receipt_id): (String, String) = source
+            .prepare_cached(
+                "SELECT raw_json, receipt_id FROM claim_receipt_log_entries WHERE entry_seq = ?1",
+            )
+            .and_then(|mut statement| {
+                statement.query_row([row.entry_seq], |r| Ok((r.get(0)?, r.get(1)?)))
+            })
             .map_err(|error| FetchError::Store(error.into()))?;
+        let indexed_signer = indexed_tool_signer(source, source_seq, &receipt_id, &raw_json)
+            .map_err(|error| match error {
+                ReceiptStoreError::Conflict(reason) => FetchError::Mismatch(reason),
+                other => FetchError::Store(other),
+            })?;
         bytes = bytes.saturating_add(length);
-        copied.push((row.clone(), raw_json));
+        copied.push(CopiedTool {
+            row: row.clone(),
+            raw_json,
+            receipt_id,
+            indexed_signer,
+        });
     }
     Ok(Copied::Rows(copied, short))
 }

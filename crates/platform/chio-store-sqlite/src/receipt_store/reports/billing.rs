@@ -21,6 +21,7 @@ impl SqliteReceiptStore {
     pub(super) fn query_metered_billing_summary_on_connection(
         connection: &Connection,
         query: &OperatorReportQuery,
+        trusted: &TrustedKernelKeys,
     ) -> Result<BehavioralFeedMeteredBillingSummary, ReceiptStoreError> {
         require_admin_receipt_read_context(query.read_context.as_ref(), "metered billing summary")?;
         let capability_id = query.capability_id.as_deref();
@@ -38,14 +39,15 @@ impl SqliteReceiptStore {
 
         // Selecting only metered objects would hide bad shapes and orphaned
         // diagnostics. Decode first and count only actual metered transactions.
-        let mut stmt = connection.prepare(
+        let mut stmt = connection.prepare(&format!(
             r#"
             SELECT r.seq, r.raw_json, COALESCE(mbr.reconciliation_state, 'open'),
-                r.receipt_id AS stored_receipt_id
+                {REPORT_COLUMNS}
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             LEFT JOIN metered_billing_reconciliations mbr ON r.receipt_id = mbr.receipt_id
-            WHERE (json_type(r.raw_json, '$.metadata.governed_transaction') IS NOT NULL
+            WHERE r.kernel_key_id IN (SELECT value FROM json_each(?7))
+              AND (json_type(r.raw_json, '$.metadata.governed_transaction') IS NOT NULL
                 OR json_type(r.raw_json, '$.metadata.governed_transaction_diagnostics') IS NOT NULL)
               AND (?1 IS NULL OR r.capability_id = ?1)
               AND (?2 IS NULL OR r.tool_server = ?2)
@@ -53,8 +55,8 @@ impl SqliteReceiptStore {
               AND (?4 IS NULL OR r.timestamp >= ?4)
               AND (?5 IS NULL OR r.timestamp <= ?5)
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
-        "#,
-        )?;
+        "#
+        ))?;
         let mut rows = stmt.query(params![
             capability_id,
             tool_server,
@@ -62,10 +64,11 @@ impl SqliteReceiptStore {
             since,
             until,
             agent_subject,
+            trusted.id_json_array(),
         ])?;
         let mut summary = empty_metered_summary();
         while let Some(row) = rows.next()? {
-            let (receipt, projection) = report_receipt(row)?;
+            let (receipt, projection) = report_receipt(row, trusted)?;
             let Some(metered) = projection
                 .as_ref()
                 .and_then(|p| p.strong.metered_billing.as_ref())

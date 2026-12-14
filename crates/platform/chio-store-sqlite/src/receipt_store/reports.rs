@@ -5,6 +5,7 @@ use chio_core::receipt::evidence::EvidenceLineageReferences;
 use chio_core::receipt::evidence::ReceiptReadBoundary;
 use chio_kernel::operator_report::GovernedTransactionDiagnostics;
 use chio_kernel::receipt_query::ReceiptReadContext;
+use chio_kernel::receipt_store::{ReceiptTrustError, TrustedKernelKeys};
 
 // Report generation for `SqliteReceiptStore`. The shared governed-transaction
 // projection helpers live here; each report family lives in its own submodule
@@ -54,26 +55,97 @@ struct GovernedTransactionProjection {
     diagnostics: Option<GovernedTransactionDiagnostics>,
 }
 
-/// Read one signed source row at a time. These queries select seq and raw_json
-/// first, and apply their output limits only after validation and accounting.
-fn report_receipt(
+// Append these columns after each report's own projection. Filter values
+// must agree with the verified receipt before it can influence any totals.
+const REPORT_COLUMNS: &str = "
+    r.receipt_id AS stored_receipt_id, r.kernel_key_id AS kernel_key_id,
+    r.timestamp AS indexed_timestamp, r.capability_id AS indexed_capability,
+    r.tool_server AS indexed_server, r.tool_name AS indexed_tool,
+    r.subject_key AS indexed_subject, cl.subject_key AS lineage_subject,
+    r.issuer_key AS indexed_issuer, cl.issuer_key AS lineage_issuer,
+    r.grant_index AS indexed_grant";
+
+fn report_optional_text(
+    value: rusqlite::types::ValueRef<'_>,
+) -> Result<Option<&str>, ReceiptStoreError> {
+    value
+        .as_str_or_null()
+        .map_err(|_| ReceiptStoreError::Conflict("report receipt field is not UTF-8 text".into()))
+}
+
+fn report_text(value: rusqlite::types::ValueRef<'_>) -> Result<&str, ReceiptStoreError> {
+    report_optional_text(value)?.ok_or_else(|| {
+        ReceiptStoreError::Conflict("required report receipt field is missing".into())
+    })
+}
+
+/// Every report cursor leads with seq and raw_json. The row supplies both
+/// independent identity checks. Only the host supplies the signing keys.
+fn indexed_receipt(
     row: &rusqlite::Row<'_>,
-) -> Result<(ChioReceipt, Option<GovernedTransactionProjection>), ReceiptStoreError> {
+    trusted: &TrustedKernelKeys,
+) -> Result<ChioReceipt, ReceiptStoreError> {
     let seq = sqlite_positive_u64(row.get(0)?, "report receipt sequence")?;
-    let raw = row.get_ref(1)?.as_str().map_err(|_| {
-        ReceiptStoreError::Conflict("report receipt payload is not UTF-8 text".into())
-    })?;
+    let raw = report_text(row.get_ref(1)?)?;
     if crate::integer::count(raw.len()) > read_boundary::ReportReadLimits::default().row_bytes {
         return Err(ReceiptStoreError::ReadBoundary(
             "report receipt exceeds the raw record byte limit".into(),
         ));
     }
-    let receipt = decode_verified_chio_receipt(raw, "persisted tool receipt", Some(seq))?;
-    if row.get_ref("stored_receipt_id")?.as_str().ok() != Some(receipt.id.as_str()) {
+    decode_indexed_chio_receipt(
+        raw,
+        "persisted tool receipt",
+        Some(seq),
+        report_text(row.get_ref("stored_receipt_id")?)?,
+        report_text(row.get_ref("kernel_key_id")?)?,
+        trusted,
+    )
+}
+
+fn verified_report_receipt(
+    row: &rusqlite::Row<'_>,
+    trusted: &TrustedKernelKeys,
+) -> Result<ChioReceipt, ReceiptStoreError> {
+    let receipt = indexed_receipt(row, trusted)?;
+    let attribution = extract_receipt_attribution(&receipt);
+    // A missing signed attribution may have been filled from local lineage
+    // during append, or persisted as NULL before that lineage arrived.
+    let matches_attribution = |column: &str, lineage: &str, signed: Option<&str>| {
+        let stored = report_optional_text(row.get_ref(column)?)?;
+        Ok::<_, ReceiptStoreError>(
+            stored == signed
+                || (signed.is_none() && stored == report_optional_text(row.get_ref(lineage)?)?),
+        )
+    };
+    if row.get::<_, i64>("indexed_timestamp")? != sqlite_i64(receipt.timestamp, "report timestamp")?
+        || report_text(row.get_ref("indexed_capability")?)? != receipt.capability_id
+        || report_text(row.get_ref("indexed_server")?)? != receipt.tool_server
+        || report_text(row.get_ref("indexed_tool")?)? != receipt.tool_name
+        || !matches_attribution(
+            "indexed_subject",
+            "lineage_subject",
+            attribution.subject_key.as_deref(),
+        )?
+        || !matches_attribution(
+            "indexed_issuer",
+            "lineage_issuer",
+            attribution.issuer_key.as_deref(),
+        )?
+        || row.get::<_, Option<i64>>("indexed_grant")? != attribution.grant_index.map(i64::from)
+    {
         return Err(ReceiptStoreError::Conflict(
-            "report receipt ID disagrees with signed row".into(),
+            "report projection differs from signed receipt".into(),
         ));
     }
+    Ok(receipt)
+}
+
+/// Governed totals validate every selected row before applying display limits.
+fn report_receipt(
+    row: &rusqlite::Row<'_>,
+    trusted: &TrustedKernelKeys,
+) -> Result<(ChioReceipt, Option<GovernedTransactionProjection>), ReceiptStoreError> {
+    let receipt = verified_report_receipt(row, trusted)?;
     let governed = extract_governed_transaction_metadata(receipt.metadata.as_ref())?
         .map(sanitize_governed_transaction_projection);
     Ok((receipt, governed))

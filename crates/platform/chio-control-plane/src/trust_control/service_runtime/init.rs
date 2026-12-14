@@ -6,6 +6,7 @@ use chio_http_serve::{
     apply_server_hygiene, run_until_drained, MaxConnListener, ServeHygieneConfig,
     ShutdownController,
 };
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -66,17 +67,19 @@ async fn serve_async_inner(
         Arc<dyn super::super::finding_challenge_handlers::FindingChallengeSubmissionExecutor>,
     >,
 ) -> Result<(), CliError> {
-    config.validate_bootstrap()?;
+    let selected = config.validate_bootstrap()?;
     let payload_maintenance_config = crate::TerminalPayloadMaintenanceConfig::from_env()?;
     payload_maintenance::validate_requested_authority(
         config.joint_authority_db_path.as_deref(),
         payload_maintenance_config,
     )?;
+    config.require_current_receipt_trust(&selected)?;
     let transport = crate::server_transport::prepare(&config.transport, config.listen)?;
     let internal_listen = config.access.config().internal_listen;
     let internal_transport = crate::server_transport::prepare(&config.transport, internal_listen)?;
     // Co-located startup stores may need the space held by abandoned snapshots.
     // Reclaim one bounded window before any of those stores opens or writes.
+    config.require_current_receipt_trust(&selected)?;
     if let Some(receipt_path) = config.receipt_db_path.as_deref() {
         chio_store_sqlite::receipt_query_snapshot::reclaim_abandoned_snapshots(receipt_path);
     }
@@ -93,9 +96,11 @@ async fn serve_async_inner(
         config.authority_keyring_receipt_anchor_root.as_deref(),
     ) {
         (Some(keyring_config), Some(seed_path), Some(receipt_path), Some(anchor_root)) => {
+            config.require_current_receipt_trust(&selected)?;
             let receipt_store = Arc::new(SqliteReceiptStore::open_for_finding_pool(
                 receipt_path,
                 anchor_root,
+                config.receipt_trust.clone(),
             )?);
             receipt_store.join_writer_on_reaper();
             // Keyring custody writes through this store, so it waits for the
@@ -110,6 +115,7 @@ async fn serve_async_inner(
                     "trust-control receipt writer readiness task failed: {error}"
                 ))
             })??;
+            config.require_current_receipt_trust(&selected)?;
             let keyring_receipts: Arc<dyn chio_kernel::ReceiptStore> = receipt_store.clone();
             let (_, composition) = crate::load_keyring_runtime_from_authority_seed(
                 keyring_config,
@@ -141,6 +147,7 @@ async fn serve_async_inner(
         "trust_control",
     )?;
     validate_verifier_policy_registry(config.verifier_policies_file.as_deref(), "trust_control")?;
+    config.require_current_receipt_trust(&selected)?;
     let joint_authority_store = match injected_joint_authority_store {
         Some(store) => {
             validate_injected_joint_authority_store(&config, &store)?;
@@ -166,14 +173,18 @@ async fn serve_async_inner(
         joint_authority_store.as_ref(),
         config.fiscal_runtime.as_ref(),
     )?;
+    config.require_current_receipt_trust(&selected)?;
     let payload_maintenance_owner = payload_maintenance::start_on_existing_authority(
         joint_authority_store.as_ref(),
         payload_maintenance_config,
     )?;
+    config.require_current_receipt_trust(&selected)?;
     let listener = transport.bind(config.listen).await?;
     let local_addr = listener.local_addr()?;
+    config.require_current_receipt_trust(&selected)?;
     let internal_listener = internal_transport.bind(internal_listen).await?;
     let internal_addr = internal_listener.local_addr()?;
+    config.require_current_receipt_trust(&selected)?;
     let budget_store = config
         .budget_db_path
         .as_deref()
@@ -204,6 +215,7 @@ async fn serve_async_inner(
         .map(Arc::new);
     let finding_challenge_clock: Arc<dyn chio_security_types::clock::Clock> =
         Arc::new(chio_security_types::clock::SystemClock);
+    config.require_current_receipt_trust(&selected)?;
     provision_service_authority(&config, finding_challenge_clock.clone())?;
     let cluster = build_cluster_state(&config, local_addr, finding_challenge_clock.clone())?;
     let peer_nonces = super::super::route_authorization::open_peer_nonce_cache(
@@ -214,15 +226,20 @@ async fn serve_async_inner(
         Some(store) => Some(store),
         None => {
             let path = config.receipt_db_path.clone();
-            tokio::task::spawn_blocking(move || open_service_receipt_store(path.as_deref()))
-                .await
-                .map_err(|error| {
-                    CliError::cli_other_error(format!(
-                        "trust-control receipt store startup task failed: {error}"
-                    ))
-                })??
+            let receipt_trust = config.receipt_trust.clone();
+            let selected = Arc::clone(&selected);
+            tokio::task::spawn_blocking(move || {
+                open_service_receipt_store(path.as_deref(), receipt_trust, &selected)
+            })
+            .await
+            .map_err(|error| {
+                CliError::cli_other_error(format!(
+                    "trust-control receipt store startup task failed: {error}"
+                ))
+            })??
         }
     };
+    config.require_current_receipt_trust(&selected)?;
     let receipt_store_owner = receipt_store.clone();
     let receipt_query_snapshots = receipt_store
         .as_ref()
@@ -295,6 +312,10 @@ async fn serve_async_inner(
         finding_authority_status_resolver,
         finding_challenge_executor,
     };
+    // A replacement, even with identical key material, invalidates startup.
+    // Check before spawning replication or accepting either listener.
+    state.config.require_current_receipt_trust(&selected)?;
+    drop(selected);
     let controller = Arc::new(ShutdownController::install());
     let cluster_sync_task = state
         .cluster
@@ -464,18 +485,29 @@ enum ReceiptWriterStartup {
 /// started for it.
 pub(crate) fn open_service_receipt_store(
     path: Option<&Path>,
+    receipt_trust: ReceiptTrustSource,
+    selected: &Arc<TrustedKernelKeys>,
 ) -> Result<Option<Arc<SqliteReceiptStore>>, CliError> {
+    // Queued startup work must still have the caller's exact enrollment.
+    let require_current = || {
+        receipt_trust
+            .require_current(selected)
+            .map_err(TrustServiceConfig::receipt_trust_error)
+    };
+    require_current()?;
     let Some(path) = path else {
         return Ok(None);
     };
     chio_store_sqlite::receipt_query_snapshot::reclaim_abandoned_snapshots(path);
-    let store = SqliteReceiptStore::open(path).map_err(|error| {
+    require_current()?;
+    let store = SqliteReceiptStore::open(path, receipt_trust.clone()).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to open trust-control receipt store: {error}"
         ))
     })?;
     store.join_writer_on_reaper();
     await_receipt_writer(&store, RECEIPT_WRITER_READY_WAIT)?;
+    require_current()?;
     Ok(Some(Arc::new(store)))
 }
 

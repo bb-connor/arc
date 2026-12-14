@@ -1,4 +1,6 @@
 use super::*;
+use chio_core::crypto::KeyId;
+use chio_kernel::receipt_store::{ReceiptTrustError, TrustedKernelKeys};
 
 pub(crate) fn unix_timestamp_now_i64(
     clock: &crate::store_clock::StoreClock,
@@ -63,14 +65,18 @@ fn count_receipt_signature_verification() {
     ALL_THREAD_RECEIPT_SIGNATURE_VERIFICATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-pub(crate) fn ensure_chio_receipt_verified(receipt: &ChioReceipt) -> Result<(), ReceiptStoreError> {
-    ensure_chio_receipt_verified_with_context(receipt, "tool receipt", None)
+pub(crate) fn ensure_chio_receipt_verified(
+    receipt: &ChioReceipt,
+    trusted: &TrustedKernelKeys,
+) -> Result<(), ReceiptStoreError> {
+    ensure_chio_receipt_verified_with_context(receipt, "tool receipt", None, trusted)
 }
 
 pub(crate) fn ensure_child_receipt_verified(
     receipt: &ChildRequestReceipt,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
-    ensure_child_receipt_verified_with_context(receipt, "child receipt", None)
+    ensure_child_receipt_verified_with_context(receipt, "child receipt", None, trusted)
 }
 
 fn format_receipt_context(
@@ -88,76 +94,73 @@ fn format_receipt_context(
     context
 }
 
+// The trust verifier checks enrollment and row bindings before it attempts a
+// signature. Only the signature and subsequent action check count as an attempt.
+fn verification_result(result: Result<(), ReceiptTrustError>) -> Result<(), ReceiptStoreError> {
+    #[cfg(test)]
+    if matches!(
+        result,
+        Ok(())
+            | Err(ReceiptTrustError::InvalidSignature { .. }
+                | ReceiptTrustError::InvalidActionHash { .. })
+    ) {
+        count_receipt_signature_verification();
+    }
+    result.map_err(ReceiptStoreError::ReceiptTrust)
+}
+
+// Row labels describe decoding failures. After decoding, trust errors retain
+// their typed cause and the receipt ID without formatting the cause as text.
 pub(crate) fn ensure_chio_receipt_verified_with_context(
     receipt: &ChioReceipt,
-    receipt_kind: &str,
-    seq: Option<u64>,
+    _receipt_kind: &str,
+    _seq: Option<u64>,
+    trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
-    #[cfg(test)]
-    count_receipt_signature_verification();
-    let context = format_receipt_context(receipt_kind, Some(receipt.id.as_str()), seq);
-    let signature_valid = receipt
-        .verify_signature(&receipt.kernel_key)
-        .map_err(|error| {
-            ReceiptStoreError::Conflict(format!("{context} verification failed: {error}"))
-        })?;
-    if !signature_valid {
-        return Err(ReceiptStoreError::Conflict(format!(
-            "{context} has invalid signature",
-        )));
-    }
-
-    let parameter_hash_valid = receipt.action.verify_hash().map_err(|error| {
-        ReceiptStoreError::Conflict(format!("{context} verification failed: {error}"))
-    })?;
-    if !parameter_hash_valid {
-        return Err(ReceiptStoreError::Conflict(format!(
-            "{context} has mismatched action parameter hash",
-        )));
-    }
-
-    Ok(())
+    verification_result(trusted.verify_tool_receipt(receipt))
 }
 
 pub(crate) fn ensure_child_receipt_verified_with_context(
     receipt: &ChildRequestReceipt,
+    _receipt_kind: &str,
+    _seq: Option<u64>,
+    trusted: &TrustedKernelKeys,
+) -> Result<(), ReceiptStoreError> {
+    verification_result(trusted.verify_child_receipt(receipt))
+}
+
+fn decode_receipt<T: serde::de::DeserializeOwned>(
+    raw_json: &str,
     receipt_kind: &str,
     seq: Option<u64>,
-) -> Result<(), ReceiptStoreError> {
-    #[cfg(test)]
-    count_receipt_signature_verification();
-    let context = format_receipt_context(receipt_kind, Some(receipt.id.as_str()), seq);
-    let signature_valid = receipt
-        .verify_signature(&receipt.kernel_key)
-        .map_err(|error| {
-            ReceiptStoreError::Conflict(format!("{context} verification failed: {error}"))
-        })?;
-    if !signature_valid {
+) -> Result<T, ReceiptStoreError> {
+    let value = decode_stored_json(raw_json)?;
+    if !value.is_object() {
         return Err(ReceiptStoreError::Conflict(format!(
-            "{context} has invalid signature",
+            "{} failed to decode: expected a receipt object",
+            format_receipt_context(receipt_kind, None, seq)
         )));
     }
-
-    Ok(())
+    let receipt_id = value
+        .get("id")
+        .and_then(|field| field.as_str())
+        .map(str::to_string);
+    serde_json::from_value(value).map_err(|error| {
+        ReceiptStoreError::Conflict(format!(
+            "{} failed to decode: {error}",
+            format_receipt_context(receipt_kind, receipt_id.as_deref(), seq)
+        ))
+    })
 }
 
 pub(crate) fn decode_verified_chio_receipt(
     raw_json: &str,
     receipt_kind: &str,
     seq: Option<u64>,
+    trusted: &TrustedKernelKeys,
 ) -> Result<ChioReceipt, ReceiptStoreError> {
-    let value = decode_stored_json(raw_json)?;
-    let receipt_id = value
-        .get("id")
-        .and_then(|field| field.as_str())
-        .map(str::to_string);
-    let receipt: ChioReceipt = serde_json::from_value(value).map_err(|error| {
-        ReceiptStoreError::Conflict(format!(
-            "{} failed to decode: {error}",
-            format_receipt_context(receipt_kind, receipt_id.as_deref(), seq)
-        ))
-    })?;
-    ensure_chio_receipt_verified_with_context(&receipt, receipt_kind, seq)?;
+    let receipt = decode_receipt(raw_json, receipt_kind, seq)?;
+    ensure_chio_receipt_verified_with_context(&receipt, receipt_kind, seq, trusted)?;
     Ok(receipt)
 }
 
@@ -165,19 +168,29 @@ pub(crate) fn decode_verified_child_receipt(
     raw_json: &str,
     receipt_kind: &str,
     seq: Option<u64>,
+    trusted: &TrustedKernelKeys,
 ) -> Result<ChildRequestReceipt, ReceiptStoreError> {
-    let value = decode_stored_json(raw_json)?;
-    let receipt_id = value
-        .get("id")
-        .and_then(|field| field.as_str())
-        .map(str::to_string);
-    let receipt: ChildRequestReceipt = serde_json::from_value(value).map_err(|error| {
-        ReceiptStoreError::Conflict(format!(
-            "{} failed to decode: {error}",
-            format_receipt_context(receipt_kind, receipt_id.as_deref(), seq)
-        ))
-    })?;
-    ensure_child_receipt_verified_with_context(&receipt, receipt_kind, seq)?;
+    let receipt = decode_receipt(raw_json, receipt_kind, seq)?;
+    ensure_child_receipt_verified_with_context(&receipt, receipt_kind, seq, trusted)?;
+    Ok(receipt)
+}
+
+/// Use the ID and signer index read from the selected row. Index membership
+/// narrows the query but cannot authorize the signed payload.
+pub(crate) fn decode_indexed_chio_receipt(
+    raw_json: &str,
+    receipt_kind: &str,
+    seq: Option<u64>,
+    stored_receipt_id: &str,
+    indexed_signer: &str,
+    trusted: &TrustedKernelKeys,
+) -> Result<ChioReceipt, ReceiptStoreError> {
+    let receipt: ChioReceipt = decode_receipt(raw_json, receipt_kind, seq)?;
+    let signer =
+        KeyId::from_hex(indexed_signer).map_err(|_| ReceiptTrustError::IndexedSignerMismatch {
+            receipt_id: receipt.id.clone(),
+        })?;
+    verification_result(trusted.verify_stored_tool_receipt(&receipt, stored_receipt_id, &signer))?;
     Ok(receipt)
 }
 
@@ -188,3 +201,7 @@ fn decode_stored_json(raw_json: &str) -> Result<serde_json::Value, ReceiptStoreE
         .decode_signed()
         .map_err(ReceiptStoreError::from)
 }
+
+#[cfg(test)]
+#[path = "receipt_verify/tests.rs"]
+mod tests;

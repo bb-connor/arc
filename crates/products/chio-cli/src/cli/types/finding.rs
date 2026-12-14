@@ -263,6 +263,22 @@ pub(crate) enum FindingPackageCommands {
     },
 }
 
+#[derive(clap::Args)]
+pub(crate) struct FindingReceiptTrustArgs {
+    /// Enroll a canonical pk1. Receipt public key. Repeat for each signer.
+    /// Required unless --trusted-kernel-keys-file is supplied.
+    #[arg(
+        long = "trusted-kernel-key",
+        value_name = "PK1_PUBLIC_KEY",
+        conflicts_with = "trusted_kernel_keys_file"
+    )]
+    pub(crate) trusted_kernel_keys: Vec<String>,
+
+    /// Read Receipt pins at startup from a nonempty JSON list of canonical pk1. public keys.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) trusted_kernel_keys_file: Option<PathBuf>,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum FindingOperatorCommands {
     /// Create a strict local operator profile and its durable stores.
@@ -288,6 +304,8 @@ pub(crate) enum FindingOperatorCommands {
         /// Canonical EVM destination used for initial seller proceeds.
         #[arg(long, default_value = "0x2222222222222222222222222222222222222222")]
         seller_payout: String,
+        #[command(flatten)]
+        receipt_keys: FindingReceiptTrustArgs,
     },
 
     /// Run the production-composed purchase service from one profile.
@@ -295,6 +313,8 @@ pub(crate) enum FindingOperatorCommands {
         /// Strict canonical operator profile created by `operator init`.
         #[arg(long)]
         profile: PathBuf,
+        #[command(flatten)]
+        receipt_keys: FindingReceiptTrustArgs,
     },
 
     /// Reconcile durable operator work and print current health counters.

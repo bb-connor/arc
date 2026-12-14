@@ -9,9 +9,15 @@ pub(crate) struct ArchiveCheckpointReader<'a> {
 
 impl<'a> ArchiveCheckpointReader<'a> {
     pub(crate) fn new(connection: &'a Connection) -> Result<Self, ReceiptStoreError> {
+        if connection.is_autocommit() {
+            return Err(ReceiptStoreError::ReadBoundary(
+                "archive checkpoint reads require a pinned transaction".into(),
+            ));
+        }
+        crate::receipt_store::evidence_retention::validate_standalone_archive_catalog(connection)?;
         let version = connection
             .query_row(
-                "SELECT version FROM chio_store_schema_versions WHERE store_key = ?1",
+                "SELECT version FROM main.chio_store_schema_versions WHERE store_key = ?1",
                 [RECEIPT_STORE_SCHEMA_KEY],
                 |row| row.get::<_, i32>(0),
             )
