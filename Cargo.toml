@@ -29,6 +29,7 @@ members = [
     "crates/security/chio-active-response-authority",
     "crates/security/chio-secure-ipc",
     "crates/security/chio-tls",
+    "crates/security/chio-pki",
     "crates/security/chio-secret-broker",
     #
     # Kernel variants
@@ -415,6 +416,7 @@ tokio = { version = "1", features = ["full"] }
 thiserror = "1"
 miette = { version = "7.6.0", features = ["fancy"] }
 chrono = "0.4"
+time = { version = "0.3", default-features = false, features = ["std"] }
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 sev = { version = "7.1.0", default-features = false, features = ["snp", "crypto_nossl"] }
 coset = { version = "0.4.2", default-features = false }
@@ -609,6 +611,7 @@ chio-semantic-contracts = { version = "=0.1.0", path = "crates/security/chio-sem
 chio-active-response-authority = { version = "=0.1.0", path = "crates/security/chio-active-response-authority" }
 chio-secure-ipc = { version = "=0.1.0", path = "crates/security/chio-secure-ipc" }
 chio-tls = { version = "=0.1.0", path = "crates/security/chio-tls" }
+chio-pki = { version = "=0.1.0", path = "crates/security/chio-pki" }
 chio-secret-broker = { version = "=0.1.0", path = "crates/security/chio-secret-broker" }
 chio-siem = { version = "=0.1.0", path = "crates/observability/chio-siem" }
 chio-sqlite-file-identity = { version = "=0.1.0", path = "crates/platform/chio-sqlite-file-identity" }
