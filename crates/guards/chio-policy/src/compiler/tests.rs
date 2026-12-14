@@ -468,7 +468,7 @@ extensions:
     threat_intel:
       enabled: true
       pattern_db: "{}"
-      similarity_threshold: 0.8
+      similarity_threshold_ppm: 800000
       top_k: 1
 "#,
         pattern_db.display()
@@ -501,7 +501,7 @@ extensions:
     threat_intel:
       enabled: true
       pattern_db: "pattern-db.json"
-      similarity_threshold: 0.8
+      similarity_threshold_ppm: 800000
       top_k: 1
 "#,
     )
@@ -651,7 +651,7 @@ extensions:
     threat_intel:
       enabled: true
       pattern_db: "{}"
-      similarity_threshold: 0.8
+      similarity_threshold_ppm: 800000
       top_k: 1
   origins:
     profiles:

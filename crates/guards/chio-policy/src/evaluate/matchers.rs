@@ -873,10 +873,9 @@ fn evaluate_patch_integrity(
         );
     }
     if rule.require_balance {
-        let ratio = imbalance_ratio(stats.additions, stats.deletions);
-        if ratio > rule.max_imbalance_ratio {
+        if imbalance_exceeds(stats.additions, stats.deletions, rule.max_imbalance_ratio_millis) {
             return deny_result(
-                Some("rules.patch_integrity.max_imbalance_ratio".to_string()),
+                Some("rules.patch_integrity.max_imbalance_ratio_millis".to_string()),
                 Some("patch exceeded max imbalance ratio".to_string()),
                 origin_profile_id,
                 posture,

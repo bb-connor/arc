@@ -25,7 +25,7 @@ rules:
     max_requests_per_agent: 30
     max_requests_per_session: 10
     window_secs: 3600
-    burst_factor: 1.25
+    burst_factor_millis: 1250
 "#,
     );
     let velocity = spec
@@ -260,7 +260,7 @@ fn velocity_rule_struct_literal_round_trips() {
             max_requests_per_agent: None,
             max_requests_per_session: None,
             window_secs: 60,
-            burst_factor: 1.0,
+            burst_factor_millis: 1000,
         }),
         ..Rules::default()
     };
