@@ -1,3 +1,4 @@
+use super::bundle_signers::ProofBundleSigners;
 use super::*;
 use chio_proof_room::structural_check;
 use std::{collections::BTreeSet, fs, io::Write, path::Path};
@@ -13,8 +14,6 @@ const PROOF_ROOM_BUNDLE_SIGNATURE_PATH: &str = "bundle-signature.dsse.json";
 const PROOF_ROOM_PENDING_BUNDLE_SIGNATURE_PATH: &str = ".bundle-signature.dsse.json.pending";
 const PROOF_ROOM_TRUST_ROOTS_PATH: &str = "artifacts/authority/trust-roots.json";
 const PROOF_ROOM_TRUST_ROOTS_SCHEMA: &str = "chio.proof.first-run.trust-roots.v1";
-pub(super) const PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX_ENV: &str =
-    "CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX";
 const CHIO_RECEIPT_SCHEMA: &str = "chio.receipt.v1";
 const RECEIPT_EVIDENCE_SCHEMA: &str = "chio.proof-room.receipt-evidence.v1";
 const RUNTIME_TERMINAL_RECEIPT_SCHEMA: &str = "chio.runtime.terminal-receipt.v1";
@@ -75,6 +74,7 @@ pub(super) fn collect_proof_bundle(
     kind: ProofCollectKind,
     artifact_dir: &Path,
     out: &Path,
+    signers: &ProofBundleSigners,
     json_output: bool,
 ) -> Result<(), CliError> {
     match kind {
@@ -83,7 +83,7 @@ pub(super) fn collect_proof_bundle(
         | ProofCollectKind::TransactionPassport
         | ProofCollectKind::RuntimeSpine => {
             fixture::copy_dir_contents(artifact_dir, out)?;
-            let report = seal_collected_proof_bundle(kind, out)?;
+            let report = seal_collected_proof_bundle(kind, out, signers)?;
             let passport_path = out.join("transaction-passport.json");
             let verifier_report_path = out.join("verifier/report.json");
             let collect_report = ProofCollectReport {
@@ -107,37 +107,28 @@ pub(super) fn collect_proof_bundle(
 pub(super) fn seal_collected_proof_bundle(
     kind: ProofCollectKind,
     bundle: &Path,
+    signers: &ProofBundleSigners,
 ) -> Result<serde_json::Value, CliError> {
     seal_collected_proof_bundle_with_fixture_id(
         kind,
         bundle,
         None,
         SealVerificationMode::Collect,
+        signers,
     )
 }
 
 pub(super) fn seal_generated_fixture_bundle(
     kind: ProofCollectKind,
     bundle: &Path,
+    signers: &ProofBundleSigners,
 ) -> Result<serde_json::Value, CliError> {
     seal_collected_proof_bundle_with_fixture_id(
         kind,
         bundle,
         None,
         SealVerificationMode::IsolatedFixture,
-    )
-}
-
-pub(super) fn seal_collected_public_fixture_bundle(
-    kind: ProofCollectKind,
-    bundle: &Path,
-    fixture_id: &str,
-) -> Result<serde_json::Value, CliError> {
-    seal_collected_proof_bundle_with_fixture_id(
-        kind,
-        bundle,
-        Some(fixture_id),
-        SealVerificationMode::IsolatedFixture,
+        signers,
     )
 }
 
@@ -154,6 +145,7 @@ fn seal_collected_proof_bundle_with_fixture_id(
     bundle: &Path,
     public_fixture_id: Option<&str>,
     verification_mode: SealVerificationMode,
+    signers: &ProofBundleSigners,
 ) -> Result<serde_json::Value, CliError> {
     let passport_path = bundle.join("transaction-passport.json");
     let verification_report = match verification_mode {
@@ -176,7 +168,14 @@ fn seal_collected_proof_bundle_with_fixture_id(
         fs::create_dir_all(parent)?;
     }
     write_json_line_file(&verifier_report_path, &report)?;
-    write_collected_proof_room_bundle(bundle, &report, kind, public_fixture_id, &signature_path)?;
+    write_collected_proof_room_bundle(
+        bundle,
+        &report,
+        kind,
+        public_fixture_id,
+        &signature_path,
+        signers,
+    )?;
     sync_collected_proof_room_bundle(bundle)?;
     if matches!(verification_mode, SealVerificationMode::Collect) {
         let pending_signature_path = bundle.join(PROOF_ROOM_PENDING_BUNDLE_SIGNATURE_PATH);
@@ -250,8 +249,8 @@ fn write_collected_proof_room_bundle(
     kind: ProofCollectKind,
     public_fixture_id: Option<&str>,
     signature_path: &Path,
+    signers: &ProofBundleSigners,
 ) -> Result<(), CliError> {
-    let keypair = proof_collect_bundle_signer_from_env()?;
     fs::create_dir_all(bundle.join("roots"))?;
     fs::create_dir_all(bundle.join("ui/proof-room-static"))?;
     for artifact in [
@@ -308,7 +307,7 @@ fn write_collected_proof_room_bundle(
         &bundle.join("ui/proof-room-static/load-report.json"),
         &ui_report,
     )?;
-    write_collected_trust_roots(bundle, passport_id, &keypair)?;
+    write_collected_trust_roots(bundle, passport_id, signers)?;
     write_collected_bundle_readme(bundle, &fixture_id, &source_command, verdict)?;
 
     let artifacts = collected_manifest_artifacts(bundle, &evidence_graph, &receipt_coverage)?;
@@ -349,7 +348,7 @@ fn write_collected_proof_room_bundle(
         }
     });
     write_json_line_file(&bundle.join("manifest.json"), &manifest)?;
-    write_bundle_signature_to_path(bundle, &keypair, signature_path)
+    write_bundle_signature_to_path(bundle, signers, signature_path)
 }
 
 fn write_collected_bundle_readme(
@@ -1186,27 +1185,23 @@ fn required_report_string<'a>(
 
 pub(super) fn write_bundle_signature(
     bundle: &Path,
-    keypair: &chio_core::Keypair,
+    signers: &ProofBundleSigners,
 ) -> Result<(), CliError> {
     write_bundle_signature_to_path(
         bundle,
-        keypair,
+        signers,
         &bundle.join(PROOF_ROOM_BUNDLE_SIGNATURE_PATH),
     )
 }
 
 fn write_bundle_signature_to_path(
     bundle: &Path,
-    keypair: &chio_core::Keypair,
+    signers: &ProofBundleSigners,
     signature_path: &Path,
 ) -> Result<(), CliError> {
     let manifest_bytes = crate::input::read(bundle.join("manifest.json"))?;
     let signed_payload = dsse_pre_auth_encoding(PROOF_ROOM_DSSE_PAYLOAD_TYPE, &manifest_bytes);
-    let sig = keypair
-        .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
-        .map_err(|error| {
-            CliError::cli_other_error(format!("failed to sign collected bundle: {error}"))
-        })?;
+    let sig = signers.sign_dsse_pae(&signed_payload)?;
     let signature = serde_json::json!({
         "payloadType": PROOF_ROOM_DSSE_PAYLOAD_TYPE,
         "payloadRef": {
@@ -1216,7 +1211,7 @@ fn write_bundle_signature_to_path(
         },
         "signatures": [
             {
-                "keyid": keypair.public_key().id().to_hex(),
+                "keyid": signers.dsse_id().to_hex(),
                 "sig": sig.to_text()
             }
         ]
@@ -1224,49 +1219,16 @@ fn write_bundle_signature_to_path(
     write_json_line_file(signature_path, &signature)
 }
 
-pub(super) fn proof_collect_bundle_signer_from_env() -> Result<chio_core::Keypair, CliError> {
-    match std::env::var(PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX_ENV) {
-        Ok(seed_hex) => {
-            let seed_hex = seed_hex.trim();
-            if seed_hex.is_empty() {
-                return Err(CliError::cli_other_error(format!(
-                    "{PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX_ENV} must contain a 32-byte hex seed"
-                )));
-            }
-            chio_core::Keypair::from_seed_hex(seed_hex).map_err(|error| {
-                CliError::cli_other_error(format!(
-                    "{PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX_ENV} is invalid: {error}"
-                ))
-            })
-        }
-        Err(std::env::VarError::NotPresent) => Err(CliError::cli_other_error(format!(
-            "proof collect requires {PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX_ENV} to sign the collected bundle manifest"
-        ))),
-        Err(std::env::VarError::NotUnicode(_)) => Err(CliError::cli_other_error(format!(
-            "{PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX_ENV} must be valid UTF-8"
-        ))),
-    }
-}
-
 fn write_collected_trust_roots(
     bundle: &Path,
     passport_id: &str,
-    keypair: &chio_core::Keypair,
+    signers: &ProofBundleSigners,
 ) -> Result<(), CliError> {
-    let public_key = keypair.public_key().id().to_hex();
-    let mut trust_roots = serde_json::json!({
-        "schema": PROOF_ROOM_TRUST_ROOTS_SCHEMA,
-        "id": format!("trust-roots-collected-{passport_id}"),
-        "trust_domain": format!("did:chio:proof-room-collected:{passport_id}"),
-        "roots": [
-            {
-                "subject": "did:chio:proof-room-collector",
-                "key_id": public_key,
-                "key_digest": chio_core::sha256_hex(public_key.as_bytes())
-            }
-        ]
-    });
-    sign_collected_json_artifact(&mut trust_roots, keypair)?;
+    let trust_roots = signed_trust_roots(
+        format!("trust-roots-collected-{passport_id}"),
+        format!("chio-proof-room:collected:{passport_id}"),
+        signers,
+    )?;
     let path = bundle.join(PROOF_ROOM_TRUST_ROOTS_PATH);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -1274,26 +1236,32 @@ fn write_collected_trust_roots(
     write_json_line_file(&path, &trust_roots)
 }
 
-fn sign_collected_json_artifact(
-    value: &mut serde_json::Value,
-    keypair: &chio_core::Keypair,
-) -> Result<(), CliError> {
-    let object = value.as_object_mut().ok_or_else(|| {
-        CliError::cli_other_error("collected proof artifact must be a JSON object")
-    })?;
-    object.remove("signature");
-    let schema_id = object
-        .get("schema")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| CliError::cli_other_error("collected proof artifact must carry a schema"))?
-        .to_owned();
-    let signature = chio_core::canonical::CanonicalBytes::from_serializable(value)
-        .and_then(|canonical| keypair.sign_wrapped(&schema_id, &canonical))
-        .map_err(|error| {
-            CliError::cli_other_error(format!("failed to sign collected proof artifact: {error}"))
-        })?;
-    value["signature"] = serde_json::Value::String(signature.to_text());
-    Ok(())
+/// First-run trust roots naming the issuer as the one root and signer, and
+/// the DSSE key as the one manifest signer, signed by the issuer.
+pub(super) fn signed_trust_roots(
+    id: String,
+    trust_domain: String,
+    signers: &ProofBundleSigners,
+) -> Result<chio_control_plane::transaction_passport::FirstRunTrustRoots, CliError> {
+    use chio_control_plane::transaction_passport::{
+        sign_first_run_trust_roots, FirstRunTrustRootEntry, FirstRunTrustRoots,
+    };
+    let placeholder = chio_core::Signature::from_bytes(&[0; chio_core::crypto::SIGNATURE_LEN])
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let mut trust_roots = FirstRunTrustRoots {
+        schema: PROOF_ROOM_TRUST_ROOTS_SCHEMA.to_owned(),
+        id,
+        trust_domain,
+        signer: signers.issuer_id(),
+        roots: vec![FirstRunTrustRootEntry {
+            label: "proof-bundle-issuer".to_owned(),
+            key_id: signers.issuer_id(),
+        }],
+        dsse_signer_ids: vec![signers.dsse_id()],
+        signature: placeholder,
+    };
+    sign_first_run_trust_roots(&mut trust_roots, signers.issuer()).map_err(map_proof_error)?;
+    Ok(trust_roots)
 }
 
 fn dsse_pre_auth_encoding(payload_type: &str, payload: &[u8]) -> Vec<u8> {

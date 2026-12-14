@@ -35,11 +35,11 @@ pub(crate) const PROOF_ROOM_DSSE_PAYLOAD_TYPE: &str =
 pub(crate) const TEST_SIGNATURE_SEED: [u8; 32] = [7; 32];
 pub(crate) const COLLECT_SIGNATURE_SEED: [u8; 32] = [11; 32];
 pub(crate) const PUBLIC_EXPORT_SIGNATURE_SEED: [u8; 32] = [13; 32];
+/// `ExemptDsse` seeds of the bundle manifests `proof collect` and
+/// `proof export` sign. The issuer seeds above sign passports and trust roots.
+pub(crate) const COLLECT_DSSE_SEED: [u8; 32] = [12; 32];
+pub(crate) const PUBLIC_EXPORT_DSSE_SEED: [u8; 32] = [14; 32];
 const PUBLIC_SETTLEMENT_BUNDLE_SIGNATURE_SEED: [u8; 32] = [9; 32];
-const COLLECT_SIGNATURE_SEED_HEX: &str =
-    "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b";
-const PUBLIC_EXPORT_SIGNATURE_SEED_HEX: &str =
-    "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d";
 const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &str =
     "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de";
 pub(crate) const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &str = concat!(
@@ -198,18 +198,78 @@ pub(crate) fn chio_command() -> std::process::Command {
                 "CHIO_SWARM_TRUSTED_WITNESS_KEYS",
                 SWARM_FIXTURE_TRUSTED_WITNESS_KEYS,
             ),
-            (
-                "CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX",
-                COLLECT_SIGNATURE_SEED_HEX,
-            ),
-            (
-                "CHIO_PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX",
-                PUBLIC_EXPORT_SIGNATURE_SEED_HEX,
-            ),
         ],
     );
     set_envs(&mut command, PUBLIC_SETTLEMENT_FIXTURE_ENV);
     command
+}
+
+/// Owner-only role seed files for the proof signing flags, written once per
+/// test binary under the Cargo target temporary directory.
+struct ProofSeedFiles {
+    _directory: tempfile::TempDir,
+    collect_issuer: String,
+    collect_dsse: String,
+    export_issuer: String,
+    export_dsse: String,
+}
+
+fn proof_seed_files() -> &'static ProofSeedFiles {
+    static FILES: OnceLock<ProofSeedFiles> = OnceLock::new();
+    FILES.get_or_init(|| {
+        use chio_core_types::crypto::AuthorityRole::{ExemptDsse, ProofBundleIssuer};
+        let directory =
+            tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).test_expect("seed directory");
+        let write = |name: &str, role, seed: [u8; 32]| {
+            write_role_seed_file(&directory.path().join(name), role, &seed)
+        };
+        ProofSeedFiles {
+            collect_issuer: write("collect-issuer.seed", ProofBundleIssuer, COLLECT_SIGNATURE_SEED),
+            collect_dsse: write("collect-dsse.seed", ExemptDsse, COLLECT_DSSE_SEED),
+            export_issuer: write(
+                "export-issuer.seed",
+                ProofBundleIssuer,
+                PUBLIC_EXPORT_SIGNATURE_SEED,
+            ),
+            export_dsse: write("export-dsse.seed", ExemptDsse, PUBLIC_EXPORT_DSSE_SEED),
+            _directory: directory,
+        }
+    })
+}
+
+/// Write `seed` bound to `role` as a new owner-only `chio-seed.v1` file.
+pub(crate) fn write_role_seed_file(
+    path: &Path,
+    role: chio_core_types::crypto::AuthorityRole,
+    seed: &[u8; 32],
+) -> String {
+    use chio_keyring::seed_file::{RoleSeed, SeedBinding};
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .test_expect("create seed file");
+    file.write_all(&RoleSeed::encode(SeedBinding::Role(role), seed))
+        .test_expect("write seed file");
+    path.to_str().test_expect("seed path is utf8").to_owned()
+}
+
+pub(crate) fn collect_issuer_seed_file() -> &'static str {
+    &proof_seed_files().collect_issuer
+}
+
+pub(crate) fn collect_dsse_seed_file() -> &'static str {
+    &proof_seed_files().collect_dsse
+}
+
+pub(crate) fn export_issuer_seed_file() -> &'static str {
+    &proof_seed_files().export_issuer
+}
+
+pub(crate) fn export_dsse_seed_file() -> &'static str {
+    &proof_seed_files().export_dsse
 }
 
 fn set_envs(command: &mut std::process::Command, values: &[(&str, &str)]) {
@@ -247,13 +307,13 @@ impl Drop for ScopedEnv {
 pub(crate) fn proof_room_fixture_trusted_bundle_signer_keys() -> String {
     let test_bundle_signer = Keypair::from_seed(&TEST_SIGNATURE_SEED)
         .public_key()
-        .to_hex();
-    let collect_bundle_signer = Keypair::from_seed(&COLLECT_SIGNATURE_SEED)
+        .to_text();
+    let collect_bundle_signer = Keypair::from_seed(&COLLECT_DSSE_SEED)
         .public_key()
-        .to_hex();
-    let public_export_bundle_signer = Keypair::from_seed(&PUBLIC_EXPORT_SIGNATURE_SEED)
+        .to_text();
+    let public_export_bundle_signer = Keypair::from_seed(&PUBLIC_EXPORT_DSSE_SEED)
         .public_key()
-        .to_hex();
+        .to_text();
     format!(
         "{PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS},{test_bundle_signer},{collect_bundle_signer},{public_export_bundle_signer}"
     )
@@ -262,10 +322,10 @@ pub(crate) fn proof_room_fixture_trusted_bundle_signer_keys() -> String {
 fn transaction_fixture_trusted_root_keys() -> String {
     let collect_bundle_signer = Keypair::from_seed(&COLLECT_SIGNATURE_SEED)
         .public_key()
-        .to_hex();
+        .to_text();
     let public_export_bundle_signer = Keypair::from_seed(&PUBLIC_EXPORT_SIGNATURE_SEED)
         .public_key()
-        .to_hex();
+        .to_text();
     format!(
         "{TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS},{collect_bundle_signer},{public_export_bundle_signer}"
     )
@@ -2262,11 +2322,11 @@ fn bundle_signature_seed(bundle: &Path) -> [u8; 32] {
 
     for seed in [
         TEST_SIGNATURE_SEED,
-        COLLECT_SIGNATURE_SEED,
-        PUBLIC_EXPORT_SIGNATURE_SEED,
+        COLLECT_DSSE_SEED,
+        PUBLIC_EXPORT_DSSE_SEED,
         PUBLIC_SETTLEMENT_BUNDLE_SIGNATURE_SEED,
     ] {
-        if Keypair::from_seed(&seed).public_key().to_hex() == keyid {
+        if Keypair::from_seed(&seed).public_key().id().to_hex() == keyid {
             return seed;
         }
     }

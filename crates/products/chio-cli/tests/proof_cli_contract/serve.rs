@@ -309,6 +309,10 @@ fn proof_serve_rejects_collected_family_report_not_recomputed_from_passport() {
     let collect = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -561,6 +565,10 @@ fn proof_serve_hosts_exported_bundle_assets() {
     let export = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         bundle.as_str(),
         "--out",
         output_file.as_str(),

@@ -10,14 +10,6 @@ const MAX_REGENERATION_PASSES: usize = 4;
 /// regeneration never reads host time.
 const FIXTURE_TRUST_TEXT: &[(&str, &str)] = &[
     (
-        "CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX",
-        "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
-    ),
-    (
-        "CHIO_PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX",
-        "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
-    ),
-    (
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CONTRACT_PACKAGE_ID",
         "chio.official-web3-contracts",
     ),
@@ -63,7 +55,7 @@ const FIXTURE_TRUST_TEXT: &[(&str, &str)] = &[
 /// byte). The pins are their `pk1.` public keys, comma separated.
 const FIXTURE_TRUST_KEY_SEEDS: &[(&str, &[u8])] = &[
     ("CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS", &[23, 29, 53]),
-    ("CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS", &[7, 11, 13]),
+    ("CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS", &[12]),
     ("CHIO_TRANSACTION_TRUSTED_ROOT_KEYS", &[7, 54, 11, 13]),
     ("CHIO_SWARM_TRUSTED_WITNESS_KEYS", &[31]),
     ("CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS", &[9]),

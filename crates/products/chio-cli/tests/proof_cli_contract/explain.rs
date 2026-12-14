@@ -405,6 +405,10 @@ fn proof_explain_reports_receipt_coverage_exclusions_for_matrix_claim() {
     let collect = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",

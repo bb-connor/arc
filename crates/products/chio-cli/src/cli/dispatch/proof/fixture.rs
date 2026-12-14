@@ -51,6 +51,33 @@ const RUNTIME_SWARM_LOOPBACK_NOW_UNIX_MS: u64 = 1_800_000_001_000;
 const PUBLIC_SETTLEMENT_BUNDLE_SIGNATURE_SEED: [u8; 32] = [9; 32];
 const PUBLIC_SETTLEMENT_ORACLE_SIGNATURE_SEED: [u8; 32] = [15; 32];
 const PUBLIC_SETTLEMENT_ANCHOR_SIGNATURE_SEED: [u8; 32] = [7; 32];
+/// Fixture `ProofBundleIssuer` seed of collected bundles and their passports.
+const FIXTURE_BUNDLE_ISSUER_SEED: [u8; 32] = [0x0b; 32];
+/// Fixture `ExemptDsse` seed of collected bundle manifests.
+const FIXTURE_BUNDLE_DSSE_SEED: [u8; 32] = [0x0c; 32];
+/// Fixture `ProofBundleIssuer` seed of uncollected source passports.
+const FIXTURE_SOURCE_PASSPORT_ISSUER_SEED: [u8; 32] = [7; 32];
+
+fn fixture_role_signer(
+    role: chio_core::crypto::AuthorityRole,
+    seed: &[u8; 32],
+) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(role, std::sync::Arc::new(Keypair::from_seed(seed)))
+}
+
+/// The fixed fixture signer pair collected fixture bundles are signed with.
+fn fixture_bundle_signers() -> Result<super::bundle_signers::ProofBundleSigners, CliError> {
+    super::bundle_signers::ProofBundleSigners::new(
+        fixture_role_signer(
+            chio_core::crypto::AuthorityRole::ProofBundleIssuer,
+            &FIXTURE_BUNDLE_ISSUER_SEED,
+        ),
+        fixture_role_signer(
+            chio_core::crypto::AuthorityRole::ExemptDsse,
+            &FIXTURE_BUNDLE_DSSE_SEED,
+        ),
+    )
+}
 const PUBLIC_SETTLEMENT_OPERATOR_KEY_HASH: &str =
     "0x0791868d8f29ea735f26a17a9aea038cd4255baac26eac5a74e58a07ed2f1975";
 const PUBLIC_SETTLEMENT_INDEPENDENT_CHAIN_HEAD_JSON_ENV: &str =
@@ -346,7 +373,11 @@ fn materialize_proof_fixture(
         && descriptor.id != RECURSIVE_RUNTIME_SWARM_FIXTURE_ID
         && matches!(layout, FixtureLayout::Sealed)
     {
-        collect::seal_generated_fixture_bundle(ProofCollectKind::TransactionPassport, out)?;
+        collect::seal_generated_fixture_bundle(
+            ProofCollectKind::TransactionPassport,
+            out,
+            &fixture_bundle_signers()?,
+        )?;
     }
     let verifier_report_path = proof_fixture_generated_verifier_report_path(descriptor, out);
     if let Some(verifier_report_path) = verifier_report_path.as_deref() {
@@ -555,8 +586,7 @@ fn refresh_proof_room_bundle_signature_if_stale(bundle: &Path) -> Result<(), Cli
         if actual_sha256 == Some(expected_sha256.as_str()) {
             return Ok(());
         }
-        let keypair = collect::proof_collect_bundle_signer_from_env()?;
-        collect::write_bundle_signature(bundle, &keypair)?;
+        collect::write_bundle_signature(bundle, &fixture_bundle_signers()?)?;
     }
     Ok(())
 }
@@ -2378,24 +2408,23 @@ fn write_signed_transaction_passport(
     path: &Path,
     passport: serde_json::Value,
 ) -> Result<(), CliError> {
-    let keypair = collect::proof_collect_bundle_signer_from_env()?;
-    write_transaction_passport_with_keypair(path, passport, &keypair)
+    write_transaction_passport_with_seed(path, passport, &FIXTURE_BUNDLE_ISSUER_SEED)
 }
 
 fn write_fixture_signed_transaction_passport(
     path: &Path,
     passport: serde_json::Value,
 ) -> Result<(), CliError> {
-    let keypair = Keypair::from_seed(&[7u8; 32]);
-    write_transaction_passport_with_keypair(path, passport, &keypair)
+    write_transaction_passport_with_seed(path, passport, &FIXTURE_SOURCE_PASSPORT_ISSUER_SEED)
 }
 
-fn write_transaction_passport_with_keypair(
+fn write_transaction_passport_with_seed(
     path: &Path,
     mut passport: serde_json::Value,
-    keypair: &Keypair,
+    seed: &[u8; 32],
 ) -> Result<(), CliError> {
-    sign_transaction_passport_value(&mut passport, keypair)?;
+    let issuer = fixture_role_signer(chio_core::crypto::AuthorityRole::ProofBundleIssuer, seed);
+    sign_transaction_passport_value(&mut passport, &issuer)?;
     write_json_line_file(path, &passport)
 }
 

@@ -14,6 +14,10 @@ fn proof_export_writes_tgz_bundle() {
     let output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         bundle.as_str(),
         "--out",
         output_file.as_str(),
@@ -36,6 +40,10 @@ fn proof_export_rejects_existing_output_archive() {
     let output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         bundle.as_str(),
         "--out",
         output_file.as_str(),
@@ -64,6 +72,10 @@ fn proof_export_public_redaction_excludes_unmanifested_internal_files() {
     let output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         utf8_path(&bundle).as_str(),
         "--out",
         utf8_path(&output_file).as_str(),
@@ -88,7 +100,6 @@ fn proof_export_public_redaction_requires_configured_signer() {
     let output_file = tempdir.path().join("proof-room-public.tgz");
     let mut command = chio_command();
     let output = command
-        .env_remove("CHIO_PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX")
         .args([
             "proof",
             "export",
@@ -103,7 +114,7 @@ fn proof_export_public_redaction_requires_configured_signer() {
 
     assert_failure(
         &output,
-        "public proof export requires CHIO_PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX",
+        "public proof export requires --bundle-issuer-seed-file and --bundle-dsse-seed-file",
     );
     assert!(!output_file.exists());
 }
@@ -153,6 +164,10 @@ fn proof_export_public_redaction_excludes_manifested_internal_artifacts() {
     let output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         utf8_path(&bundle).as_str(),
         "--out",
         utf8_path(&output_file).as_str(),
@@ -236,6 +251,10 @@ fn proof_export_public_redaction_excludes_manifested_receipt_log() {
     let output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         utf8_path(&bundle).as_str(),
         "--out",
         utf8_path(&output_file).as_str(),
@@ -319,6 +338,10 @@ fn proof_export_admin_full_evidence_v1_preserves_manifested_private_evidence() {
     let output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         utf8_path(&bundle).as_str(),
         "--out",
         utf8_path(&output_file).as_str(),
@@ -344,6 +367,10 @@ fn proof_export_public_redaction_preserves_collected_catalog_negative_artifacts(
     let collect = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -357,6 +384,10 @@ fn proof_export_public_redaction_preserves_collected_catalog_negative_artifacts(
     let export = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         utf8_path(&collected_bundle).as_str(),
         "--out",
         utf8_path(&output_file).as_str(),
@@ -531,6 +562,10 @@ fn proof_export_public_redaction_honors_manifest_ref_paths_and_signature_ref() {
     let export = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         utf8_path(&bundle).as_str(),
         "--out",
         utf8_path(&output_file).as_str(),
@@ -581,6 +616,10 @@ fn proof_export_rejects_unsupported_archive_extension() {
     let output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         bundle.as_str(),
         "--out",
         output_file.as_str(),
@@ -601,6 +640,10 @@ fn proof_export_rejects_passport_directory_without_proof_room_manifest() {
     let output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         bundle.as_str(),
         "--out",
         output_file.as_str(),
@@ -678,6 +721,10 @@ fn proof_verify_accepts_exported_tgz_bundle() {
     let export = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         bundle.as_str(),
         "--out",
         output_file.as_str(),
@@ -812,6 +859,10 @@ fn proof_export_and_verify_support_tar_zst_bundle() {
     let export = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         bundle.as_str(),
         "--out",
         output_file.as_str(),
@@ -839,6 +890,10 @@ fn proof_explain_accepts_exported_bundle() {
     let export = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         bundle.as_str(),
         "--out",
         output_file.as_str(),
@@ -888,6 +943,10 @@ fn proof_export_rejects_invalid_proof_room_bundle_without_archive() {
     let output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         bundle.as_str(),
         "--out",
         output_file.as_str(),
@@ -911,6 +970,10 @@ fn proof_export_rejects_bundle_with_symlink_member() {
     let output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         utf8_path(&bundle).as_str(),
         "--out",
         utf8_path(&output_file).as_str(),

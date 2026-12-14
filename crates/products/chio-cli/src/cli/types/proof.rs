@@ -23,6 +23,10 @@ pub(crate) enum ProofCommands {
         /// Directory where assembled roots will be written.
         #[arg(long, value_name = "DIR")]
         out: PathBuf,
+
+        /// Owner-only proof_bundle_issuer seed file that signs the passport.
+        #[arg(long, value_name = "FILE")]
+        bundle_issuer_seed_file: PathBuf,
     },
 
     /// Collect a verifier-backed proof bundle from proof artifacts.
@@ -38,6 +42,14 @@ pub(crate) enum ProofCommands {
         /// Directory where the collected proof bundle will be written.
         #[arg(long, value_name = "DIR")]
         out: PathBuf,
+
+        /// Owner-only proof_bundle_issuer seed file that signs the trust roots.
+        #[arg(long, value_name = "FILE")]
+        bundle_issuer_seed_file: PathBuf,
+
+        /// Owner-only exempt_dsse seed file that signs the bundle manifest.
+        #[arg(long, value_name = "FILE")]
+        bundle_dsse_seed_file: PathBuf,
     },
 
     /// Verify a Transaction Passport proof bundle rooted at a passport JSON file.
@@ -100,6 +112,16 @@ pub(crate) enum ProofCommands {
         /// Redaction profile to apply before writing the archive.
         #[arg(long, value_enum)]
         redact: Option<ProofExportRedactProfile>,
+
+        /// Owner-only proof_bundle_issuer seed file. Required when a redacted
+        /// signed bundle must be re-signed.
+        #[arg(long, value_name = "FILE")]
+        bundle_issuer_seed_file: Option<PathBuf>,
+
+        /// Owner-only exempt_dsse seed file. Required when a redacted signed
+        /// bundle must be re-signed.
+        #[arg(long, value_name = "FILE")]
+        bundle_dsse_seed_file: Option<PathBuf>,
     },
 
     /// Check proof evidence required for a proof scenario.

@@ -13,6 +13,10 @@ fn proof_collect_outputs_servable_bundle_for_passport_artifacts() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -90,6 +94,10 @@ fn proof_collect_outputs_servable_bundle_for_passport_artifacts() {
     let export_output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         out_dir.as_str(),
         "--out",
         archive.as_str(),
@@ -129,6 +137,10 @@ fn proof_collect_accepts_launch_documented_collection_kinds() {
         let output = chio(&[
             "proof",
             "collect",
+            "--bundle-issuer-seed-file",
+            collect_issuer_seed_file(),
+            "--bundle-dsse-seed-file",
+            collect_dsse_seed_file(),
             "--kind",
             kind,
             "--artifact-dir",
@@ -169,6 +181,10 @@ fn proof_collect_binds_bundle_signature_to_manifest_trust_roots() {
     let collect = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -191,29 +207,63 @@ fn proof_collect_binds_bundle_signature_to_manifest_trust_roots() {
 }
 
 #[test]
-fn proof_collect_requires_configured_bundle_signer() {
+fn proof_collect_refuses_a_seed_bound_to_another_role() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let artifact_dir = workspace_root().join("fixtures/proof-room/minimal-passport/valid");
     let out_path = tempdir.path().join("collected-passport");
-    let mut command = chio_command();
-    let output = command
-        .env_remove("CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX")
-        .args([
-            "proof",
-            "collect",
-            "--kind",
-            "transaction-passport",
-            "--artifact-dir",
-            utf8_path(&artifact_dir).as_str(),
-            "--out",
-            utf8_path(&out_path).as_str(),
-        ])
-        .output()
-        .test_expect("proof collect runs");
+    let output = chio(&[
+        "proof",
+        "collect",
+        "--bundle-issuer-seed-file",
+        collect_dsse_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
+        "--kind",
+        "transaction-passport",
+        "--artifact-dir",
+        utf8_path(&artifact_dir).as_str(),
+        "--out",
+        utf8_path(&out_path).as_str(),
+    ]);
 
     assert_failure(
         &output,
-        "proof collect requires CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX",
+        "--bundle-issuer-seed-file is not a usable proof_bundle_issuer seed",
+    );
+    assert!(!out_path.join("bundle-signature.dsse.json").exists());
+}
+
+#[test]
+fn proof_collect_refuses_a_group_readable_seed_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let tempdir = tempfile::tempdir().test_expect("tempdir");
+    let artifact_dir = workspace_root().join("fixtures/proof-room/minimal-passport/valid");
+    let out_path = tempdir.path().join("collected-passport");
+    let issuer = write_role_seed_file(
+        &tempdir.path().join("issuer.seed"),
+        chio_core_types::crypto::AuthorityRole::ProofBundleIssuer,
+        &COLLECT_SIGNATURE_SEED,
+    );
+    std::fs::set_permissions(&issuer, std::fs::Permissions::from_mode(0o640))
+        .test_expect("loosen seed mode");
+    let output = chio(&[
+        "proof",
+        "collect",
+        "--bundle-issuer-seed-file",
+        issuer.as_str(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
+        "--kind",
+        "transaction-passport",
+        "--artifact-dir",
+        utf8_path(&artifact_dir).as_str(),
+        "--out",
+        utf8_path(&out_path).as_str(),
+    ]);
+
+    assert_failure(
+        &output,
+        "--bundle-issuer-seed-file is not a usable proof_bundle_issuer seed",
     );
     assert!(!out_path.join("bundle-signature.dsse.json").exists());
 }
@@ -227,6 +277,10 @@ fn proof_collect_binds_catalog_semantic_negative_cases() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -285,6 +339,10 @@ fn proof_collect_preserves_domain_claims_in_manifest() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -400,6 +458,12 @@ fn proof_collect_rejects_catalog_negative_fixture_expected_failure_mismatch() {
         .env("CHIO_PROOF_FIXTURE_ROOT", &installed_root)
         .arg("proof")
         .arg("collect")
+        .args([
+            "--bundle-issuer-seed-file",
+            collect_issuer_seed_file(),
+            "--bundle-dsse-seed-file",
+            collect_dsse_seed_file(),
+        ])
         .arg("--kind")
         .arg("transaction-passport")
         .arg("--artifact-dir")
@@ -462,6 +526,12 @@ fn proof_collect_rejects_catalog_negative_fixture_failure_prefix() {
         .env("CHIO_PROOF_FIXTURE_ROOT", &installed_root)
         .arg("proof")
         .arg("collect")
+        .args([
+            "--bundle-issuer-seed-file",
+            collect_issuer_seed_file(),
+            "--bundle-dsse-seed-file",
+            collect_dsse_seed_file(),
+        ])
         .arg("--kind")
         .arg("transaction-passport")
         .arg("--artifact-dir")
@@ -487,6 +557,10 @@ fn proof_collect_binds_runtime_catalog_semantic_negative_cases() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -578,6 +652,8 @@ fn proof_assemble_writes_deterministic_verifiable_passport_roots() {
         let output = chio(&[
             "proof",
             "assemble",
+            "--bundle-issuer-seed-file",
+            collect_issuer_seed_file(),
             "--artifact-dir",
             utf8_path(&artifact_dir).as_str(),
             "--verifier-policy",
@@ -636,6 +712,8 @@ fn proof_assemble_rejects_reserved_roots_without_partial_output() {
     let output = chio(&[
         "proof",
         "assemble",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
         "--artifact-dir",
         utf8_path(&artifact_dir).as_str(),
         "--verifier-policy",
@@ -677,6 +755,8 @@ fn proof_assemble_rejects_missing_required_receipt_without_partial_output() {
     let output = chio(&[
         "proof",
         "assemble",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
         "--artifact-dir",
         utf8_path(&artifact_dir).as_str(),
         "--verifier-policy",
@@ -725,6 +805,8 @@ fn proof_assemble_outputs_runtime_security_bundle_verifiable_by_runtime_requirem
     let assemble = chio(&[
         "proof",
         "assemble",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
         "--artifact-dir",
         utf8_path(&artifact_dir).as_str(),
         "--verifier-policy",
@@ -817,6 +899,10 @@ fn proof_collect_derives_receipt_coverage_for_each_terminal_status() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -927,6 +1013,10 @@ fn proof_collect_rejects_unsafe_receipt_coverage_node_path() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -993,6 +1083,10 @@ fn proof_collect_records_receipt_coverage_exclusions_for_missing_terminal_status
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -1050,6 +1144,10 @@ fn proof_collect_rejects_existing_output_directory() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",

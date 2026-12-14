@@ -240,6 +240,8 @@ fn slug_negative_failure_code(code: &str) -> String {
 mod archive;
 #[path = "proof/assemble.rs"]
 mod assemble;
+#[path = "proof/bundle_signers.rs"]
+mod bundle_signers;
 #[path = "proof/collect.rs"]
 mod collect;
 #[path = "proof/doctor.rs"]
@@ -263,19 +265,30 @@ pub(crate) fn dispatch_proof(command: ProofCommands, json_output: bool) -> Resul
             passport_id,
             issued_at,
             out,
+            bundle_issuer_seed_file,
         } => assemble::assemble_transaction_passport(
             &artifact_dir,
             &verifier_policy,
             &passport_id,
             &issued_at,
             &out,
+            &bundle_signers::load_issuer_seed_file(&bundle_issuer_seed_file)?,
             json_output,
         ),
         ProofCommands::Collect {
             kind,
             artifact_dir,
             out,
-        } => collect::collect_proof_bundle(kind, &artifact_dir, &out, json_output),
+            bundle_issuer_seed_file,
+            bundle_dsse_seed_file,
+        } => {
+            let seed_files = bundle_signers::ProofBundleSeedFiles {
+                issuer: &bundle_issuer_seed_file,
+                dsse: &bundle_dsse_seed_file,
+            };
+            let signers = bundle_signers::ProofBundleSigners::from_seed_files(&seed_files)?;
+            collect::collect_proof_bundle(kind, &artifact_dir, &out, &signers, json_output)
+        }
         ProofCommands::Verify { path, out, require } => {
             match verify_transaction_passport(&path, out.as_deref(), &require) {
                 Ok(outcome) => exit_proof_verify_outcome(outcome),
@@ -295,7 +308,18 @@ pub(crate) fn dispatch_proof(command: ProofCommands, json_output: bool) -> Resul
             bundle,
             out,
             redact,
-        } => export::export_proof_bundle(&bundle, &out, redact, json_output),
+            bundle_issuer_seed_file,
+            bundle_dsse_seed_file,
+        } => export::export_proof_bundle(
+            &bundle,
+            &out,
+            redact,
+            export::ExportSeedFiles {
+                issuer: bundle_issuer_seed_file.as_deref(),
+                dsse: bundle_dsse_seed_file.as_deref(),
+            },
+            json_output,
+        ),
         ProofCommands::Doctor { scenario, root } => {
             let scenario = scenario.unwrap_or(ProofDoctorScenario::SingleCallAuthority);
             doctor::run_proof_doctor(scenario, root.as_deref(), json_output)
@@ -1836,10 +1860,12 @@ fn load_public_settlement_proof_bundle_from_graph(
 
 fn sign_transaction_passport_value(
     passport: &mut serde_json::Value,
-    keypair: &chio_core::Keypair,
+    issuer: &chio_core::crypto::RoleSigner,
 ) -> Result<(), CliError> {
+    let issuer_key = chio_core::crypto::Signer::public_key(issuer)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     passport["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().id().to_hex()));
+        serde_json::Value::String(format!("did:chio:{}", issuer_key.id().to_hex()));
     let placeholder = chio_core::Signature::from_bytes(&[0; chio_core::crypto::SIGNATURE_LEN])
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     passport["signature"] = serde_json::Value::String(placeholder.to_text());
@@ -1847,7 +1873,7 @@ fn sign_transaction_passport_value(
         crate::input::project(passport.clone())?;
     let signature = chio_control_plane::transaction_passport::sign_transaction_passport(
         &typed_passport,
-        keypair,
+        issuer,
     )
     .map_err(map_proof_error)?;
     passport["signature"] = serde_json::Value::String(signature.to_text());

@@ -1013,6 +1013,10 @@ fn proof_collect_runtime_spine_requires_delegation_and_runtime_parity() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "runtime-spine",
         "--artifact-dir",

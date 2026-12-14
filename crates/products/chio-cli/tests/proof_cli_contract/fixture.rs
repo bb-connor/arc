@@ -485,7 +485,7 @@ fn proof_verify_runtime_parity_rejects_tampered_regeneration_report() {
     refresh_manifest_artifact_ref(&bundle, "proof-regeneration-report.json");
     refresh_manifest_artifact_ref(&bundle, "roots/evidence-graph.json");
     refresh_manifest_artifact_ref(&bundle, "roots/transaction-passport.json");
-    refresh_bundle_signature_with_seed(&bundle, COLLECT_SIGNATURE_SEED);
+    refresh_bundle_signature_with_seed(&bundle, COLLECT_DSSE_SEED);
 
     let verify_output = chio(&[
         "proof",
