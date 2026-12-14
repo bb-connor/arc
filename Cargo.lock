@@ -3018,7 +3018,6 @@ dependencies = [
  "axum 0.8.8",
  "base64 0.22.1",
  "chio-acp-proxy",
- "chio-active-response-authority",
  "chio-api-protect",
  "chio-appraisal",
  "chio-arena",
