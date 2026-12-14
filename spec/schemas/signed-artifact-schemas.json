@@ -3788,22 +3788,6 @@
       "title": "Chio wasm module signed body"
     },
     {
-      "schema": "chio.web3-settlement-proof-bundle.v1",
-      "artifactKind": "web3_settlement_proof_bundle",
-      "introducedBy": "public-settlement-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/web3/web3-settlement-proof-bundle-body.schema.json",
-      "title": "chio.web3-settlement-proof-bundle.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-web3/v1/settlement-proof-bundle.schema.json",
-      "overrides": {
-        "/settlement_receipt/reconciled_anchor_proof/receipt_inclusion/proof/audit_path": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        }
-      }
-    },
-    {
       "schema": "chio.work-dispatch-permit.v1",
       "artifactKind": "work_dispatch_permit",
       "introducedBy": "signing-wrapper-v1",

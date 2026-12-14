@@ -274,8 +274,6 @@ pub const CHIO_RUNTIME_TERMINAL_RECEIPT_V1_SCHEMA: &str = "chio.runtime.terminal
 pub const CHIO_WEB3_SETTLEMENT_DISPATCH_V1_SCHEMA: &str = "chio.web3-settlement-dispatch.v1";
 pub const CHIO_WEB3_SETTLEMENT_EXECUTION_RECEIPT_V1_SCHEMA: &str =
     "chio.web3-settlement-execution-receipt.v1";
-pub const CHIO_WEB3_SETTLEMENT_PROOF_BUNDLE_V1_SCHEMA: &str =
-    "chio.web3-settlement-proof-bundle.v1";
 pub const CHIO_PUBLIC_SETTLEMENT_VERIFIER_REPORT_V1_SCHEMA: &str =
     "chio.public-settlement-verifier-report.v1";
 pub const CHIO_SWARM_TASK_GRAPH_V1_SCHEMA: &str = "chio.swarm.task-graph.v1";
@@ -399,7 +397,10 @@ pub const UNSIGNED_BODY_SCHEMAS: &[&str] = &[
 /// Known schema ids that only the pinned SLH-DSA cold root seals (f1-seal,
 /// MASTER-PLAN 5.1 item 1). No role may sign them: each has no
 /// schema-to-role row, and only a seal verifies one.
-pub const COLD_ROOT_SEAL_SCHEMAS: &[&str] = &[crate::crypto::CHIO_SEAL_KEY_DELEGATION_SCHEMA];
+pub const COLD_ROOT_SEAL_SCHEMAS: &[&str] = &[
+    crate::crypto::CHIO_SEAL_KEY_DELEGATION_SCHEMA,
+    crate::crypto::CHIO_SEAL_OPERATOR_ENROLMENT_SCHEMA,
+];
 
 /// Lightweight registry entry for schema-aware verifiers and reports.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -6,7 +6,7 @@ fn configuring_a_domain_requires_prior_activation_and_cannot_change_it() -> Anch
     let source = Source::new(&fixture, false)?;
     let imported = import(&fixture, &source, &pin(&fixture, &source)?)?;
     let domain = super::super::super::activation::domain(&imported)?;
-    let mut kernel = kernel(&fixture, Keypair::generate())?;
+    let mut kernel = kernel(&fixture, Keypair::generate(), &RetainedTestOrigins::new())?;
     let before = global_count(&fixture);
     let calls = source.calls();
     assert!(kernel

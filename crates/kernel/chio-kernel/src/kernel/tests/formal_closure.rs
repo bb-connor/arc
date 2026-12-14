@@ -18,9 +18,16 @@ fn formal_closure_kernel_with_store(prefix: &str) -> (ChioKernel, std::path::Pat
     (kernel, path)
 }
 
-fn formal_closure_assert_one_signed_receipt(path: &std::path::Path, response: &ToolCallResponse) {
+fn formal_closure_assert_one_signed_receipt(
+    kernel: &ChioKernel,
+    path: &std::path::Path,
+    response: &ToolCallResponse,
+) {
     assert_eq!(formal_closure_receipt_count(path), 1);
-    assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(kernel))
+        .unwrap());
 }
 
 struct FormalClosureGuardError;
@@ -84,7 +91,7 @@ fn formal_receipt_totality_allow_persists_one_signed_receipt() {
         .unwrap();
 
     assert_eq!(response.verdict, Verdict::Allow);
-    formal_closure_assert_one_signed_receipt(&path, &response);
+    formal_closure_assert_one_signed_receipt(&kernel, &path, &response);
 }
 
 #[test]
@@ -104,7 +111,7 @@ fn formal_receipt_totality_out_of_scope_persists_one_signed_receipt() {
         .unwrap();
 
     assert_eq!(response.verdict, Verdict::Deny);
-    formal_closure_assert_one_signed_receipt(&path, &response);
+    formal_closure_assert_one_signed_receipt(&kernel, &path, &response);
 }
 
 #[test]
@@ -125,7 +132,7 @@ fn formal_receipt_totality_revocation_persists_one_signed_receipt() {
         .unwrap();
 
     assert_eq!(response.verdict, Verdict::Deny);
-    formal_closure_assert_one_signed_receipt(&path, &response);
+    formal_closure_assert_one_signed_receipt(&kernel, &path, &response);
 }
 
 #[test]
@@ -151,7 +158,7 @@ fn formal_receipt_totality_malformed_capability_persists_one_signed_receipt() {
         .unwrap();
 
     assert_eq!(response.verdict, Verdict::Deny);
-    formal_closure_assert_one_signed_receipt(&path, &response);
+    formal_closure_assert_one_signed_receipt(&kernel, &path, &response);
 }
 
 #[test]
@@ -172,7 +179,7 @@ fn formal_receipt_totality_guard_error_persists_one_signed_receipt() {
         .unwrap();
 
     assert_eq!(response.verdict, Verdict::Deny);
-    formal_closure_assert_one_signed_receipt(&path, &response);
+    formal_closure_assert_one_signed_receipt(&kernel, &path, &response);
 }
 
 #[test]
@@ -191,7 +198,7 @@ fn formal_receipt_totality_dpop_failure_persists_one_signed_receipt() {
         .unwrap();
 
     assert_eq!(response.verdict, Verdict::Deny);
-    formal_closure_assert_one_signed_receipt(&path, &response);
+    formal_closure_assert_one_signed_receipt(&kernel, &path, &response);
 }
 
 #[test]
@@ -208,7 +215,7 @@ fn formal_receipt_totality_budget_exhaustion_persists_one_signed_receipt() {
         .unwrap();
 
     assert_eq!(response.verdict, Verdict::Deny);
-    formal_closure_assert_one_signed_receipt(&path, &response);
+    formal_closure_assert_one_signed_receipt(&kernel, &path, &response);
 }
 
 #[test]
@@ -235,5 +242,5 @@ fn formal_receipt_totality_tool_error_persists_one_signed_receipt() {
         .unwrap();
 
     assert_eq!(response.verdict, Verdict::Deny);
-    formal_closure_assert_one_signed_receipt(&path, &response);
+    formal_closure_assert_one_signed_receipt(&kernel, &path, &response);
 }

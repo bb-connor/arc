@@ -1,17 +1,24 @@
 use super::*;
 use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{ChioKernel, KernelConfig};
 
+/// The claim in this file is written through the store port, not kernel
+/// admission, so fresh host custody holds no original for it.
 fn kernel(fixture: &Fixture) -> AnchoredTestResult<ChioKernel> {
     kernel_with_signer(
         fixture,
         super::super::super::retained_request::original_signer()?,
+        &RetainedTestOrigins::new(),
     )
 }
 
+/// `origins` is the host custody of retained tool originals. Pass the same
+/// instance to every kernel that reopens one serving store.
 pub(super) fn kernel_with_signer(
     fixture: &Fixture,
     signer: Keypair,
+    origins: &Arc<RetainedTestOrigins>,
 ) -> AnchoredTestResult<ChioKernel> {
     let authorities = chio_kernel::KernelAuthorities::new(
         chio_kernel::KernelAuthoritiesSpec {
@@ -51,6 +58,8 @@ pub(super) fn kernel_with_signer(
         Arc::new(fixture.store.clone()),
         Arc::new(fixture.authority.tool_outcome_store()),
         fixture.fence.clone(),
+        origins.clone(),
+        origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(fixture.authority.budget_store()));
     Ok(kernel)

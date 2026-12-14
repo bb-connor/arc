@@ -12,15 +12,15 @@ fn signed_token(id: &str, subject: &Keypair, issuer: &Keypair) -> CapabilityToke
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 100,
             expires_at: 1_000,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &capability_role_signer(issuer),
     )
     .test_unwrap()
 }
@@ -49,8 +49,8 @@ fn synthetic_anchor(label: &str, federated_parent: Option<String>) -> Capability
     let issuer = Keypair::generate();
     CapabilitySnapshot {
         capability_id: format!("fed-del-{}", sha256_hex(label.as_bytes())),
-        subject_key: subject.public_key().to_hex(),
-        issuer_key: issuer.public_key().to_hex(),
+        subject_key: subject.public_key().id().to_hex(),
+        issuer_key: issuer.public_key().id().to_hex(),
         issued_at: 100,
         expires_at: 1_000,
         grants_json: serde_json::to_string(&ChioScope::default()).test_unwrap(),
@@ -80,8 +80,8 @@ fn share_import(share_id: &str, snapshot: CapabilitySnapshot) -> FederatedEviden
 #[test]
 fn federation_bridge_is_immutable_and_preserves_signed_parent() {
     let (_path_dir, path) = temp_sqlite_path("federated-bridge-immutable");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let issuer = Keypair::generate();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let issuer = capability_issuer_keypair();
     let child = signed_token("bridge-child", &Keypair::generate(), &issuer);
     let parent = signed_token("bridge-parent", &Keypair::generate(), &issuer);
     let other_parent = signed_token("bridge-other-parent", &Keypair::generate(), &issuer);
@@ -130,8 +130,8 @@ fn federation_bridge_is_immutable_and_preserves_signed_parent() {
 #[test]
 fn combined_delegation_chain_rejects_partial_and_cyclic_federated_lineage() {
     let (_path_dir, path) = temp_sqlite_path("federated-chain-integrity");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let issuer = Keypair::generate();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let issuer = capability_issuer_keypair();
     let missing_parent = signed_snapshot(
         &signed_token("missing-parent-child", &Keypair::generate(), &issuer),
         Some("missing-parent".to_string()),
@@ -164,8 +164,8 @@ fn combined_delegation_chain_rejects_partial_and_cyclic_federated_lineage() {
 #[test]
 fn federated_import_rejects_cross_share_divergence() {
     let (_path_dir, path) = temp_sqlite_path("federated-cross-share-conflict");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let issuer = Keypair::generate();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let issuer = capability_issuer_keypair();
     let token = signed_token("shared-capability", &Keypair::generate(), &issuer);
     let snapshot = signed_snapshot(&token, None);
 
@@ -222,7 +222,7 @@ fn federated_import_rejects_cross_share_divergence() {
 #[test]
 fn federated_row_decode_rejects_negative_synthetic_timestamp() {
     let (_path_dir, path) = temp_sqlite_path("federated-negative-timestamp");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let anchor = synthetic_anchor("negative-timestamp", None);
     store
         .import_federated_evidence_share(&share_import("share-negative", anchor.clone()))
@@ -248,13 +248,13 @@ fn federated_row_decode_rejects_negative_synthetic_timestamp() {
 #[test]
 fn atomic_federated_lineage_is_idempotent_and_concurrent() {
     let (_path_dir, path) = temp_sqlite_path("federated-lineage-concurrent");
-    let store_a = SqliteReceiptStore::open(&path).test_unwrap();
-    let store_b = SqliteReceiptStore::open(&path).test_unwrap();
+    let store_a = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store_b = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let anchor = synthetic_anchor("concurrent", None);
     let child_token = signed_token(
         "federated-child",
         &Keypair::generate(),
-        &Keypair::generate(),
+        &capability_issuer_keypair(),
     );
     let child = signed_snapshot(&child_token, Some(anchor.capability_id.clone()));
     let barrier = Arc::new(std::sync::Barrier::new(3));
@@ -273,7 +273,7 @@ fn atomic_federated_lineage_is_idempotent_and_concurrent() {
         worker.join().test_unwrap().test_unwrap();
     }
 
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     store
         .persist_federated_delegation_lineage(&anchor, None, &child)
         .test_unwrap();
@@ -307,11 +307,11 @@ fn atomic_federated_lineage_is_idempotent_and_concurrent() {
 #[test]
 fn atomic_federated_lineage_rolls_back_on_child_conflict() {
     let (_path_dir, path) = temp_sqlite_path("federated-lineage-rollback");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let existing = signed_token(
         "conflicting-federated-child",
         &Keypair::generate(),
-        &Keypair::generate(),
+        &capability_issuer_keypair(),
     );
     store
         .record_capability_snapshot(&existing, None)
@@ -321,7 +321,7 @@ fn atomic_federated_lineage_rolls_back_on_child_conflict() {
     let incoming = signed_token(
         "conflicting-federated-child",
         &Keypair::generate(),
-        &Keypair::generate(),
+        &capability_issuer_keypair(),
     );
     let child = signed_snapshot(&incoming, Some(anchor.capability_id.clone()));
     assert!(store
@@ -349,21 +349,21 @@ fn atomic_federated_lineage_rolls_back_on_child_conflict() {
 #[test]
 fn atomic_federated_lineage_rolls_back_on_sqlite_integer_overflow() {
     let (_path_dir, path) = temp_sqlite_path("federated-lineage-overflow");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let anchor = synthetic_anchor("overflow", None);
-    let issuer = Keypair::generate();
+    let issuer = capability_issuer_keypair();
     let child_token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "overflow-federated-child".to_string(),
-            issuer: issuer.public_key(),
-            subject: Keypair::generate().public_key(),
+            issuer: issuer.public_key().id(),
+            subject: Keypair::generate().public_key().id(),
             scope: ChioScope::default(),
             issued_at: i64::MAX as u64 + 1,
             expires_at: i64::MAX as u64 + 2,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_role_signer(&issuer),
     )
     .test_unwrap();
     let child = signed_snapshot(&child_token, Some(anchor.capability_id.clone()));

@@ -47,6 +47,8 @@ pub(super) struct Authority {
     pub(super) authority: SqliteAuthorityStore,
     pub(super) store: SqliteAdmissionOperationStore,
     pub(super) fence: StoreMutationFence,
+    /// Host custody of retained tool originals, carried across reopen.
+    pub(super) origins: Arc<chio_kernel::test_support::RetainedTestOrigins>,
     _clock: chio_test_support::clock::ClockScope,
 }
 
@@ -74,6 +76,7 @@ pub(super) fn authority() -> TestResult<Authority> {
         authority,
         store,
         fence,
+        origins: chio_kernel::test_support::RetainedTestOrigins::new(),
         _clock: clock,
     })
 }
@@ -133,6 +136,7 @@ impl Authority {
             authority,
             store,
             fence: _,
+            origins,
             _clock,
         } = self;
         drop(store);
@@ -147,6 +151,7 @@ impl Authority {
             authority,
             store,
             fence,
+            origins,
             _clock,
         })
     }

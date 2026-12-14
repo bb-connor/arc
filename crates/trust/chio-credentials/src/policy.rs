@@ -7,15 +7,6 @@ fn challenge_presentation_options(
     }
 }
 
-fn validate_unit_interval(field: &'static str, value: Option<f64>) -> Result<(), CredentialError> {
-    if let Some(value) = value {
-        if !(0.0..=1.0).contains(&value) {
-            return Err(CredentialError::InvalidVerifierThreshold { field, value });
-        }
-    }
-    Ok(())
-}
-
 fn verify_signed_passport_verifier_policy_body(
     body: &SignedPassportVerifierPolicyBody,
 ) -> Result<(), CredentialError> {
@@ -31,7 +22,6 @@ fn verify_signed_passport_verifier_policy_body(
     if body.created_at > body.expires_at {
         return Err(CredentialError::InvalidSignedVerifierPolicyValidityWindow);
     }
-    body.policy.validate()?;
     Ok(())
 }
 
@@ -56,7 +46,7 @@ fn evaluate_credential_against_policy(
         ));
     }
 
-    if let Some(minimum) = policy.min_composite_score {
+    if let Some(minimum) = policy.min_composite_score_ppm {
         require_metric_min(
             &mut reasons,
             "composite_score",
@@ -64,7 +54,7 @@ fn evaluate_credential_against_policy(
             minimum,
         );
     }
-    if let Some(minimum) = policy.min_reliability {
+    if let Some(minimum) = policy.min_reliability_ppm {
         require_metric_min(
             &mut reasons,
             "reliability",
@@ -72,7 +62,7 @@ fn evaluate_credential_against_policy(
             minimum,
         );
     }
-    if let Some(minimum) = policy.min_least_privilege {
+    if let Some(minimum) = policy.min_least_privilege_ppm {
         require_metric_min(
             &mut reasons,
             "least_privilege",
@@ -80,7 +70,7 @@ fn evaluate_credential_against_policy(
             minimum,
         );
     }
-    if let Some(minimum) = policy.min_delegation_hygiene {
+    if let Some(minimum) = policy.min_delegation_hygiene_ppm {
         require_metric_min(
             &mut reasons,
             "delegation_hygiene",
@@ -88,7 +78,7 @@ fn evaluate_credential_against_policy(
             minimum,
         );
     }
-    if let Some(maximum) = policy.max_boundary_pressure {
+    if let Some(maximum) = policy.max_boundary_pressure_ppm {
         require_metric_max(
             &mut reasons,
             "boundary_pressure",
@@ -169,17 +159,17 @@ fn evaluate_credential_against_policy(
         receipt_count: evidence.receipt_count,
         lineage_records: evidence.lineage_records,
         uncheckpointed_receipts: evidence.uncheckpointed_receipts,
-        composite_score: metrics.composite_score.as_option(),
-        reliability: metrics.reliability.score.as_option(),
-        least_privilege: metrics.least_privilege.score.as_option(),
-        delegation_hygiene: metrics.delegation_hygiene.score.as_option(),
-        boundary_pressure: metrics.boundary_pressure.deny_ratio.as_option(),
+        composite_score_ppm: metrics.composite_score.as_option(),
+        reliability_ppm: metrics.reliability.score.as_option(),
+        least_privilege_ppm: metrics.least_privilege.score.as_option(),
+        delegation_hygiene_ppm: metrics.delegation_hygiene.score.as_option(),
+        boundary_pressure_ppm: metrics.boundary_pressure.deny_ratio.as_option(),
         enterprise_identity_present: credential.unsigned.enterprise_identity_provenance.is_some(),
         enterprise_provider_ids,
     }
 }
 
-fn require_metric_min(reasons: &mut Vec<String>, field: &str, value: MetricValue, minimum: f64) {
+fn require_metric_min(reasons: &mut Vec<String>, field: &str, value: MetricValue, minimum: Ppm) {
     match value.as_option() {
         Some(value) if value >= minimum => {}
         Some(value) => reasons.push(format!(
@@ -190,7 +180,7 @@ fn require_metric_min(reasons: &mut Vec<String>, field: &str, value: MetricValue
     }
 }
 
-fn require_metric_max(reasons: &mut Vec<String>, field: &str, value: MetricValue, maximum: f64) {
+fn require_metric_max(reasons: &mut Vec<String>, field: &str, value: MetricValue, maximum: Ppm) {
     match value.as_option() {
         Some(value) if value <= maximum => {}
         Some(value) => reasons.push(format!(

@@ -72,12 +72,14 @@ impl DpopFixture {
         {
             return Err(mismatch());
         }
-        let verified = kernel.verify_capability_full_pre_admit(
-            &snapshot,
-            &request.capability,
-            None,
-            kernel.read_authority_time()?.as_secs(),
-        )?;
+        let verified = kernel
+            .verify_capability_full_pre_admit(
+                &snapshot,
+                &request.capability,
+                None,
+                kernel.read_authority_time()?.as_secs(),
+            )
+            .map_err(|_| mismatch())?;
         let issuer = snapshot
             .authorities()
             .slot_keys()

@@ -88,9 +88,11 @@ pub(super) fn fixture(
     let now = current_unix_timestamp_ms();
     let matching = security_binding::matching(&request)?;
     let snapshot = kernel.authority_snapshot();
+    let verified = security_binding::verified(&kernel, &snapshot, &request, now)?;
     let mut admission = kernel
         .begin_durable_tool_admission_for_transport(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
                 context.as_v1().tenant_id().as_str(),
             ),

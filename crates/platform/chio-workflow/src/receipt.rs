@@ -553,7 +553,8 @@ mod tests {
         receipt.vendor_signatures[0].signature = vendor_b
             .sign_exempt(
                 chio_core::crypto::ExemptFormat::JwsSigningInput,
-                b"not the workflow body",
+                // A well-formed JWS signing input over some other payload.
+                b"eyJhbGciOiJNTC1EU0EtODcifQ.bm90LXRoZS13b3JrZmxvdy1ib2R5",
             )
             .unwrap();
         assert!(matches!(

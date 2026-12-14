@@ -48,6 +48,26 @@ struct Fixture {
     new: Arc<Keypair>,
     witnesses: [RoleSigner; 3],
     policy: KeyLogPolicy,
+    genesis_event_id: EventId,
+}
+
+/// The unsigned Genesis of `old`, before its log id is derived.
+fn genesis_body(old: &Keypair, event_id: &EventId) -> KeyLogEventBody {
+    KeyLogEventBody {
+        schema: KEY_LOG_EVENT_SCHEMA.to_string(),
+        log_id: LogId::new("log.witness.test").test_unwrap(),
+        sequence: 0,
+        event_id: event_id.clone(),
+        previous_event_hash: None,
+        authority_id: AuthorityId::new("authority.witness.test").test_unwrap(),
+        key_id: old.public_key().id(),
+        public_key: old.public_key(),
+        operation: KeyLogOperation::Genesis { role: LOG_ROLE },
+        effective_at: 1_000,
+        verify_until: None,
+        reason: Some(EventReason::new("initial key").test_unwrap()),
+        issued_at: 1_000,
+    }
 }
 
 impl Fixture {
@@ -55,13 +75,16 @@ impl Fixture {
         Self::with_log_id("log.witness.test")
     }
 
+    /// A log whose Genesis is named after `log_id`, so each name derives
+    /// its own log id.
     fn with_log_id(log_id: &str) -> Self {
         let bootstrap = keypair(1);
         let operator = role_signer(AuthorityRole::KeyLogOperator, 10);
         let old = keypair(2);
         let new = keypair(3);
         let witnesses = [0, 1, 2].map(Self::witness_signer);
-        let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+        let genesis_event_id = EventId::new(format!("event.genesis.{log_id}")).test_unwrap();
+        let policy = chio_keyring::test_support::enrolled_genesis_policy(KeyLogPolicyConfig {
             role: LOG_ROLE,
             cold_root: cold_root(),
             log_id: LogId::new(log_id).test_unwrap(),
@@ -87,7 +110,7 @@ impl Fixture {
             recovery_keys: BTreeMap::new(),
             recovery_threshold: 0,
             max_checkpoint_future_skew: 100,
-        })
+        }, &mut genesis_body(&old, &genesis_event_id))
         .test_unwrap();
         Self {
             bootstrap,
@@ -96,6 +119,7 @@ impl Fixture {
             new,
             witnesses,
             policy,
+            genesis_event_id,
         }
     }
 
@@ -104,21 +128,8 @@ impl Fixture {
     }
 
     fn genesis(&self) -> SignedKeyLogEvent {
-        let body = KeyLogEventBody {
-            schema: KEY_LOG_EVENT_SCHEMA.to_string(),
-            log_id: self.policy.log_id().clone(),
-            sequence: 0,
-            event_id: EventId::new("event.genesis").test_unwrap(),
-            previous_event_hash: None,
-            authority_id: self.policy.authority_id().clone(),
-            key_id: self.old.public_key().id(),
-            public_key: self.old.public_key(),
-            operation: KeyLogOperation::Genesis,
-            effective_at: 1_000,
-            verify_until: None,
-            reason: Some(EventReason::new("initial key").test_unwrap()),
-            issued_at: 1_000,
-        };
+        let mut body = genesis_body(&self.old, &self.genesis_event_id);
+        body.log_id = self.policy.log_id().clone();
         SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::bootstrap(
                 BootstrapAuthorization::sign(&body, &*self.bootstrap).test_unwrap(),

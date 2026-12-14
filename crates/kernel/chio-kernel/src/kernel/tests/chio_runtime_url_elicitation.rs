@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 
 /// Sibling-sum delegation fixture whose child capabilities target a tool server
@@ -168,7 +169,13 @@ fn non_durable_url_elicitation_retains_sibling_budget_nested_flow(
     let result = rt.block_on(async {
         let mut client = NoopNestedFlowClient;
         kernel
-            .evaluate_tool_call_with_nested_flow_client_async(&context, &request, &mut client, None)
+            .evaluate_tool_call_with_nested_flow_client_async(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
+                &context,
+                &request,
+                &mut client,
+                None,
+            )
             .await
     });
     assert!(

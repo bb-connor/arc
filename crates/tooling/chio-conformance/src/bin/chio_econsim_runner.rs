@@ -6,16 +6,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use chio_conformance::econsim::{
-    sign_econsim_qualification_matrix, validate_econsim_qualification_matrix, EconsimDisposition,
-    EconsimFindingSeverity, EconsimHarnessProvenance, EconsimOutcome, EconsimQualificationMatrix,
-    EconsimScenarioResult, EconsimTargetStatus, ECONSIM_QUALIFICATION_MATRIX_SCHEMA,
-    ECONSIM_SCENARIO_CLASSES, ECONSIM_SCENARIO_RESULT_SCHEMA,
+    validate_econsim_diagnostic_report, EconsimDiagnosticReport, EconsimDisposition,
+    EconsimFindingSeverity, EconsimHarnessProvenance, EconsimOutcome, EconsimScenarioResult,
+    EconsimTargetStatus, ECONSIM_DIAGNOSTIC_REPORT_KIND, ECONSIM_SCENARIO_CLASSES,
+    ECONSIM_SCENARIO_RESULT_SCHEMA,
 };
-use chio_core::{sha256, Keypair};
+use chio_core::sha256;
 use serde::Deserialize;
 
 const INTERNAL_QUALIFICATION_SCOPE: &str =
-    "self-signed internal qualification only; not external evidence, underwriting input, or insurance fact";
+    "unsigned local diagnostic only; not external evidence, underwriting input, or insurance fact";
+
+/// The unsigned local diagnostic report this runner publishes.
+const DIAGNOSTIC_REPORT_FILENAME: &str = "diagnostic-report.json";
+
+/// Output of the retired signed runner. Its presence is never fresh output.
+const RETIRED_SIGNED_FILENAME: &str = "qualification-matrix.signed.json";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,7 +63,6 @@ struct RunnerArgs {
     repo_root: PathBuf,
     manifest: PathBuf,
     output_dir: PathBuf,
-    signing_seed: PathBuf,
     allow_dirty: bool,
     command: Vec<String>,
 }
@@ -131,6 +136,8 @@ fn run() -> Result<(), String> {
     let output_dir = args.repo_root.join(&args.output_dir);
     fs::create_dir_all(&output_dir)
         .map_err(|error| format!("create {}: {error}", output_dir.display()))?;
+    refuse_retired_output(&output_dir)?;
+    remove_stale_report(&output_dir)?;
     for result in &results {
         write_json(
             &output_dir.join(format!("{}.json", result.scenario_id)),
@@ -141,7 +148,7 @@ fn run() -> Result<(), String> {
         result.outcome == EconsimOutcome::TargetMissing
             || result.finding_severity >= Some(EconsimFindingSeverity::High)
     }) {
-        return Err("high or critical findings prevent qualification signing".to_owned());
+        return Err("high or critical findings prevent the diagnostic report".to_owned());
     }
 
     let source_tree_state = git_output(&args.repo_root, &["status", "--porcelain"])?;
@@ -151,10 +158,6 @@ fn run() -> Result<(), String> {
             "source tree is dirty; pass --allow-dirty to bind that state explicitly".to_owned(),
         );
     }
-    let seed_text = fs::read_to_string(args.repo_root.join(&args.signing_seed))
-        .map_err(|error| format!("read signing seed: {error}"))?;
-    let signer = Keypair::from_seed_hex(seed_text.trim())
-        .map_err(|error| format!("parse signing seed: {error}"))?;
     let provenance = EconsimHarnessProvenance {
         git_commit: git_output(&args.repo_root, &["rev-parse", "HEAD"])?
             .trim()
@@ -176,48 +179,43 @@ fn run() -> Result<(), String> {
         command: args.command,
         scenario_manifest_digest: digest(&manifest_bytes),
         corpus_manifest_digest: corpus_digest,
-        runner_key_id: signer.public_key().to_hex(),
         qualification_scope: INTERNAL_QUALIFICATION_SCOPE.to_owned(),
     };
-    let matrix = EconsimQualificationMatrix {
-        schema: ECONSIM_QUALIFICATION_MATRIX_SCHEMA.to_owned(),
+    let matrix = EconsimDiagnosticReport {
+        kind: ECONSIM_DIAGNOSTIC_REPORT_KIND.to_owned(),
         profile_id: manifest.profile_id,
         harness_provenance: provenance,
         cases: results,
     };
-    validate_econsim_qualification_matrix(&matrix).map_err(|error| error.to_string())?;
+    validate_econsim_diagnostic_report(&matrix).map_err(|error| error.to_string())?;
 
-    let manifest_digest_before_signing = digest(
+    let manifest_digest_before_publishing = digest(
         &fs::read(&manifest_path)
             .map_err(|error| format!("re-read {}: {error}", manifest_path.display()))?,
     );
-    let corpus_digest_before_signing = digest(
+    let corpus_digest_before_publishing = digest(
         &fs::read(&corpus_path)
             .map_err(|error| format!("re-read {}: {error}", corpus_path.display()))?,
     );
-    let executable_digest_before_signing = digest(
+    let executable_digest_before_publishing = digest(
         &fs::read(env::current_exe().map_err(|error| error.to_string())?)
             .map_err(|error| format!("re-read runner executable: {error}"))?,
     );
-    let lock_digest_before_signing = digest(
+    let lock_digest_before_publishing = digest(
         &fs::read(args.repo_root.join("Cargo.lock"))
             .map_err(|error| format!("re-read Cargo.lock: {error}"))?,
     );
-    let source_digest_before_signing = source_tree_digest(&args.repo_root)?;
-    if manifest_digest_before_signing != matrix.harness_provenance.scenario_manifest_digest
-        || corpus_digest_before_signing != matrix.harness_provenance.corpus_manifest_digest
-        || executable_digest_before_signing != matrix.harness_provenance.executable_digest
-        || lock_digest_before_signing != matrix.harness_provenance.cargo_lock_digest
-        || source_digest_before_signing != matrix.harness_provenance.source_tree_digest
+    let source_digest_before_publishing = source_tree_digest(&args.repo_root)?;
+    if manifest_digest_before_publishing != matrix.harness_provenance.scenario_manifest_digest
+        || corpus_digest_before_publishing != matrix.harness_provenance.corpus_manifest_digest
+        || executable_digest_before_publishing != matrix.harness_provenance.executable_digest
+        || lock_digest_before_publishing != matrix.harness_provenance.cargo_lock_digest
+        || source_digest_before_publishing != matrix.harness_provenance.source_tree_digest
     {
-        return Err("bound provenance changed before signing".to_owned());
+        return Err("bound provenance changed before publishing".to_owned());
     }
-    let signed =
-        sign_econsim_qualification_matrix(matrix, &signer).map_err(|error| error.to_string())?;
-    write_json(
-        &output_dir.join("qualification-matrix.signed.json"),
-        &signed,
-    )?;
+    refuse_retired_output(&output_dir)?;
+    write_json(&output_dir.join(DIAGNOSTIC_REPORT_FILENAME), &matrix)?;
     if manifest.advisory {
         eprintln!("econsim: advisory facet held for all six scenario classes");
     }
@@ -233,14 +231,12 @@ fn parse_args(raw: Vec<OsString>) -> Result<RunnerArgs, String> {
     let mut repo_root = None;
     let mut manifest = None;
     let mut output_dir = None;
-    let mut signing_seed = None;
     let mut allow_dirty = false;
     while let Some(flag) = values.next() {
         match flag.to_string_lossy().as_ref() {
             "--repo-root" => repo_root = Some(next_path(&mut values, "--repo-root")?),
             "--manifest" => manifest = Some(next_path(&mut values, "--manifest")?),
             "--output-dir" => output_dir = Some(next_path(&mut values, "--output-dir")?),
-            "--signing-seed" => signing_seed = Some(next_path(&mut values, "--signing-seed")?),
             "--allow-dirty" => allow_dirty = true,
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -249,10 +245,32 @@ fn parse_args(raw: Vec<OsString>) -> Result<RunnerArgs, String> {
         repo_root: repo_root.ok_or("missing --repo-root")?,
         manifest: manifest.ok_or("missing --manifest")?,
         output_dir: output_dir.ok_or("missing --output-dir")?,
-        signing_seed: signing_seed.ok_or("missing --signing-seed")?,
         allow_dirty,
         command,
     })
+}
+
+/// A signed matrix from the retired runner must never pass for fresh output.
+fn refuse_retired_output(output_dir: &Path) -> Result<(), String> {
+    let retired = output_dir.join(RETIRED_SIGNED_FILENAME);
+    match fs::symlink_metadata(&retired) {
+        Ok(_) => Err(format!(
+            "{} holds a retired signed econsim matrix; remove it before running",
+            retired.display()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("inspect {}: {error}", retired.display())),
+    }
+}
+
+/// A report left by an earlier run is not this run's output.
+fn remove_stale_report(output_dir: &Path) -> Result<(), String> {
+    let report = output_dir.join(DIAGNOSTIC_REPORT_FILENAME);
+    match fs::remove_file(&report) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("remove stale {}: {error}", report.display())),
+    }
 }
 
 fn next_path(values: &mut impl Iterator<Item = OsString>, flag: &str) -> Result<PathBuf, String> {
@@ -476,6 +494,46 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    fn args(extra: &[&str]) -> Vec<OsString> {
+        [
+            "chio-econsim-runner",
+            "--repo-root",
+            ".",
+            "--manifest",
+            "m.toml",
+            "--output-dir",
+            "out",
+        ]
+        .iter()
+        .chain(extra)
+        .map(OsString::from)
+        .collect()
+    }
+
+    #[test]
+    fn retired_signing_seed_option_is_unknown() {
+        assert!(parse_args(args(&[])).is_ok());
+        let error = match parse_args(args(&["--signing-seed", "seed.hex"])) {
+            Ok(_) => panic!("--signing-seed must be refused"),
+            Err(error) => error,
+        };
+        assert_eq!(error, "unknown argument: --signing-seed");
+    }
+
+    #[test]
+    fn retired_signed_matrix_is_never_fresh_output() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        assert!(refuse_retired_output(dir.path()).is_ok());
+        fs::write(dir.path().join(RETIRED_SIGNED_FILENAME), b"{}")?;
+        assert!(refuse_retired_output(dir.path()).is_err());
+
+        let stale = dir.path().join(DIAGNOSTIC_REPORT_FILENAME);
+        fs::write(&stale, b"{}")?;
+        remove_stale_report(dir.path())?;
+        assert!(!stale.exists());
+        Ok(())
     }
 
     #[test]

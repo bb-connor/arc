@@ -22,7 +22,7 @@ use chio_keyring::{
 mod log_fixture;
 mod support;
 
-use log_fixture::{seal_evidence, seal_grant, seal_key, FixedClock, LogFixture, LOG_ID};
+use log_fixture::{seal_evidence, seal_grant, seal_key, FixedClock, LogFixture};
 use support::{cold_root_key, private_tempdir, trusted_temp_path};
 
 struct SealedLog {
@@ -95,7 +95,7 @@ impl SealedLog {
 }
 
 fn log_id() -> LogId {
-    LogId::new(LOG_ID).test_unwrap()
+    log_fixture::log_id()
 }
 
 /// [`seal_evidence`] with `delegation` in place of the fixture's grant.

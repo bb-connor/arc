@@ -5,7 +5,6 @@ const FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/stop_operator_config"
 );
-const WEAK_KEY: &str = "0100000000000000000000000000000000000000000000000000000000000000";
 
 fn key(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
@@ -184,10 +183,6 @@ fn rejected(body: StopOperatorConfigBodyV1) -> StopConfigError {
 
 #[test]
 fn every_load_time_rejection_is_exact() {
-    let weak = PublicKey::from_hex(WEAK_KEY).unwrap();
-    let mut weak_operator = operator(11, true);
-    weak_operator.subject_key = weak.clone();
-    weak_operator.principal = PrincipalId::from_subject_key(&weak);
     let mut mismatched = operator(11, true);
     mismatched.principal = PrincipalId::from_subject_key(&key(12).public_key());
     let mut receipt_signer = operator(9, true);
@@ -256,13 +251,6 @@ fn every_load_time_rejection_is_exact() {
         ),
         (
             StopOperatorConfigBodyV1 {
-                time_attestation_key: Some(weak.clone()),
-                ..first_body()
-            },
-            StopConfigError::WeakKey,
-        ),
-        (
-            StopOperatorConfigBodyV1 {
                 resume_policy: ResumePolicyV1::SamePrincipalAfter,
                 ..first_body()
             },
@@ -324,18 +312,6 @@ fn every_load_time_rejection_is_exact() {
                 ..first_body()
             },
             StopConfigError::PrincipalsUnordered,
-        ),
-        (
-            StopOperatorConfigBodyV1 {
-                rosters: vec![StopRosterV1 {
-                    scope: StopScope::Kernel,
-                    principals: vec![weak_operator],
-                    quorum_k: 1,
-                }],
-                resume_policy: ResumePolicyV1::Quorum,
-                ..first_body()
-            },
-            StopConfigError::WeakKey,
         ),
         (
             StopOperatorConfigBodyV1 {

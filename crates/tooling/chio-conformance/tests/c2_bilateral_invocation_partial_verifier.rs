@@ -83,8 +83,8 @@ fn sample_receipt(kp_b: &Keypair) -> ChioReceipt {
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: kp_b.public_key(),
-        bbs_projection_version: None,
+        signer: kp_b.public_key().id(),
+        subject: None,
     };
     ChioReceipt::sign(body, kp_b).unwrap_or_else(|e| panic!("receipt sign: {e:?}"))
 }

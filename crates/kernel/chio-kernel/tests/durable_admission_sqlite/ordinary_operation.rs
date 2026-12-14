@@ -10,8 +10,9 @@ pub(super) fn from_signed_response(
     fence: &StoreMutationFence,
     request: &ToolCallRequest,
     response: &ToolCallResponse,
+    receipt_key: &chio_core::crypto::PublicKey,
 ) -> Result<AdmissionOperationV1, Box<dyn Error>> {
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(receipt_key)?);
     assert_eq!(response.request_id, request.request_id);
     assert_eq!(response.receipt.capability_id, request.capability.id);
     let value = response
