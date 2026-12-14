@@ -317,9 +317,6 @@ impl ChioAcpEdge {
             return PermissionDecision::Deny;
         };
 
-        if !matches!(execution.capability.verify_integrity_embedded_key(), Ok(true)) {
-            return PermissionDecision::Deny;
-        }
         let Some(trusted_issuer) = TrustedIssuer::pin(kernel, &execution.capability) else {
             return PermissionDecision::Deny;
         };
@@ -871,10 +868,21 @@ impl ChioAcpEdge {
 struct TrustedIssuer(());
 
 impl TrustedIssuer {
+    /// The issuer must be one of the kernel's current trusted issuers, and
+    /// the capability must verify under the key the kernel pins for that
+    /// issuer. The key never comes from the capability.
     fn pin(kernel: &ChioKernel, capability: &CapabilityToken) -> Option<Self> {
-        kernel
-            .capability_issuer_is_trusted(&capability.issuer)
-            .then_some(Self(()))
+        use chio_core::crypto::{AuthorityRole, RoleKeyResolver};
+
+        if !kernel.capability_issuer_is_trusted(&capability.issuer) {
+            return None;
+        }
+        let lease = kernel
+            .capability_issuer_view()
+            .acquire_for_verification()
+            .ok()?;
+        let pinned = lease.resolve(AuthorityRole::Capability, &capability.issuer)?;
+        matches!(capability.verify_signature(&pinned), Ok(true)).then_some(Self(()))
     }
 
     fn allow(self) -> PermissionDecision {

@@ -23,7 +23,7 @@ security-context authority. Constructing an adapter alone does not install it.
 | `pre_invocation` | `Guard`; resolved flow admission and input-taint persistence. |
 | `pre_dispatch` | `SecurityPreDispatchHook`; final flow fence and dispatch outcome recording. |
 | `post_invocation` | `PostInvocationHook`; flow output transition and raw-output tripwire wrapper. |
-| `tripwire` | Decoy/watermark detection, signed event publication, and receipt linkage. |
+| `tripwire` | Decoy detection, signed event publication, and receipt linkage. |
 | `tripwire/arguments` | Bounded, byte-preserving candidates from JSON keys and string values. |
 | `containment` | Session, principal, lineage, and capability overlay guard. |
 | `capability_set_suspension` | Exact tenant/capability suspension lookup and validation. |
@@ -52,7 +52,6 @@ inspection containing the verdict and its evidence.
 
 `TripwireGuard` collects argument candidates before any lookup, then checks
 capability identity, tool identity, and each candidate's supported decoy kinds.
-`RawOutputTripwireHook` inspects canonical JSON output for signed watermarks.
 On a match the publisher attempts to append the observation receipt, builds a
 security event linked to that receipt, signs it, and submits it to
 `SecurityEventIngress::verify_and_append`. A match still blocks when persistence
@@ -98,7 +97,7 @@ output as a successful durable transition.
 
 `chio-kernel` supplies extension interfaces and evidence delivery.
 `chio-flow` evaluates resolved information-flow decisions. `chio-decoy` handles
-authenticated decoy and watermark detection. `chio-security-types` supplies
+authenticated decoy detection. `chio-security-types` supplies
 ports, overlay validators, clock types, and response-independent security records.
 `chio-core` provides canonical bytes, hashes, signing, and security receipt/event
 formats; Serde encodes the local commitments.
