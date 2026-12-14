@@ -120,15 +120,21 @@ fn terminal_advance_rejects_non_exact_batch_shape_and_time() -> Result<(), Chann
     side_array
         .effect_slots
         .push(fixture.dispatch_effect.clone());
-    assert!(side_array.seal(&Keypair::from_seed(&[61; 32])).is_err());
+    assert!(side_array
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
+        .is_err());
 
     let mut duplicate = fixture.advance.batch().clone();
     duplicate.transitions.push(duplicate.transitions[0].clone());
-    assert!(duplicate.seal(&Keypair::from_seed(&[61; 32])).is_err());
+    assert!(duplicate
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
+        .is_err());
 
     let mut reordered = fixture.advance.batch().clone();
     reordered.transitions.swap(0, 1);
-    assert!(reordered.seal(&Keypair::from_seed(&[61; 32])).is_err());
+    assert!(reordered
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
+        .is_err());
     Ok(())
 }
 
