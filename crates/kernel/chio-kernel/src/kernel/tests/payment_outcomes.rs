@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use tracing::instrument::WithSubscriber;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -294,6 +295,7 @@ impl Fixture {
                     .begin_session_request(&context, OperationKind::ToolCall, true)?;
                 self.kernel
                     .evaluate_tool_call_with_nested_flow_client_async(
+                        EvaluationAuthority::local(&self.kernel.authority_snapshot()),
                         &context,
                         &self.request,
                         &mut NoopNestedFlowClient,
@@ -314,7 +316,7 @@ impl Fixture {
         assert_eq!(self.counters.authorizations.load(Ordering::SeqCst), 1);
         assert_eq!(self.counters.invocations.load(Ordering::SeqCst), 1);
         assert_eq!(self.counters.captures.load(Ordering::SeqCst), 1);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(response.receipt.verify_signature(&kernel_receipt_key(&self.kernel))?);
         let terminals: Vec<_> = self
             .kernel
             .receipt_log()

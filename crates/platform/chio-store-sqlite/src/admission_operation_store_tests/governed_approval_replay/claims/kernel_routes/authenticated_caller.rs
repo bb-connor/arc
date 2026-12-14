@@ -58,11 +58,16 @@ fn authenticated_caller_start_retains_approval_without_legacy_replay_or_reacquis
         executor.clone(),
         4,
     )?;
+    let original = route.kernel.authority_snapshot();
+    let executor_signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Subject,
+        Arc::new(key.clone()),
+    );
     let report = ledger.execute_once(
         &authorization,
-        &route.signer.public_key(),
+        &original,
         &authorization.authorization.invocation,
-        &key,
+        &executor_signer,
         || {
             Ok(CallerExecutionReport {
                 output: serde_json::json!({"external": true}),
@@ -70,7 +75,11 @@ fn authenticated_caller_start_retains_approval_without_legacy_replay_or_reacquis
             })
         },
     )?;
-    let mut reopened = kernel_recovery::kernel_with_signer(&route.fixture, route.signer.clone())?;
+    let mut reopened = kernel_recovery::kernel_with_signer(
+        &route.fixture,
+        route.signer.clone(),
+        &route.origins,
+    )?;
     reopened.set_caller_executor(executor)?;
     reopened.set_operation_owned_governed_approval_authority(route.binding.clone())?;
     reopened.set_execution_nonce_store(

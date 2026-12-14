@@ -123,7 +123,7 @@ async fn cleanup_fault_observation_preserves_the_original_terminal_owner() {
     );
     let report = log.get(0).expect("cleanup report");
     assert!(report
-        .verify_integrity_embedded_key()
+        .verify_signature(&kernel_receipt_key(&kernel))
         .expect("report signature"));
     assert_eq!(report.receipt_kind, ReceiptKind::TraceObservation);
     assert_eq!(report.boundary_class, BoundaryClass::DetectOnly);
@@ -197,7 +197,7 @@ async fn confirmed_cleanup_replays_its_original_cancellation_receipt() {
         .clone()
         .expect("committed cancellation receipt");
     assert!(original
-        .verify_integrity_embedded_key()
+        .verify_signature(&kernel_receipt_key(&kernel))
         .expect("cancellation signature"));
     let replay = kernel
         .evaluate_tool_call(&request)

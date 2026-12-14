@@ -8,6 +8,31 @@ use chio_core::Keypair;
 use chio_reputation::{LocalReputationScorecard, MetricValue};
 use serde_json::{json, Value};
 
+fn ppm(value: u32) -> Ppm {
+    Ppm::new(value).unwrap_or_else(|error| panic!("{error}"))
+}
+
+#[test]
+fn verifier_policy_threshold_above_one_million_ppm_is_refused() {
+    let accepted: PassportVerifierPolicy =
+        serde_json::from_value(json!({ "minCompositeScorePpm": 1_000_000 })).test_ok("decode");
+    assert_eq!(accepted.min_composite_score_ppm, Some(Ppm::ONE));
+    for threshold in [json!(1_000_001), json!(0.8), json!(-1)] {
+        assert!(
+            serde_json::from_value::<PassportVerifierPolicy>(
+                json!({ "minCompositeScorePpm": threshold })
+            )
+            .is_err(),
+            "threshold {threshold} must be refused"
+        );
+    }
+    assert!(
+        serde_json::from_value::<PassportVerifierPolicy>(json!({ "minCompositeScore": 0.8 }))
+            .is_err(),
+        "the float field name is unknown"
+    );
+}
+
 trait TestResultExt<T, E> {
     fn test_ok(self, context: &str) -> T;
 }
@@ -122,52 +147,52 @@ fn sample_scorecard(subject_key: &str) -> LocalReputationScorecard {
         subject_key: subject_key.to_string(),
         computed_at: 1_710_000_000,
         boundary_pressure: chio_reputation::BoundaryPressureMetrics {
-            deny_ratio: MetricValue::Known(0.1),
+            deny_ratio: MetricValue::Known(ppm(100_000)),
             policies_observed: 1,
             receipts_observed: 3,
         },
         resource_stewardship: chio_reputation::ResourceStewardshipMetrics {
-            average_utilization: MetricValue::Known(0.6),
-            fit_score: MetricValue::Known(0.9),
+            average_utilization: MetricValue::Known(ppm(600_000)),
+            fit_score: MetricValue::Known(ppm(900_000)),
             capped_grants_observed: 1,
         },
         least_privilege: chio_reputation::LeastPrivilegeMetrics {
-            score: MetricValue::Known(0.8),
+            score: MetricValue::Known(ppm(800_000)),
             capabilities_observed: 1,
         },
         history_depth: chio_reputation::HistoryDepthMetrics {
-            score: MetricValue::Known(0.7),
+            score: MetricValue::Known(ppm(700_000)),
             receipt_count: 3,
             active_days: 3,
             first_seen: Some(1_709_900_000),
             last_seen: Some(1_710_000_000),
             span_days: 3,
-            activity_ratio: MetricValue::Known(1.0),
+            activity_ratio: MetricValue::Known(ppm(1_000_000)),
         },
         specialization: chio_reputation::SpecializationMetrics {
-            score: MetricValue::Known(0.5),
+            score: MetricValue::Known(ppm(500_000)),
             distinct_tools: 2,
         },
         delegation_hygiene: chio_reputation::DelegationHygieneMetrics {
-            score: MetricValue::Known(0.9),
+            score: MetricValue::Known(ppm(900_000)),
             delegations_observed: 1,
-            scope_reduction_rate: MetricValue::Known(1.0),
-            ttl_reduction_rate: MetricValue::Known(1.0),
-            budget_reduction_rate: MetricValue::Known(1.0),
+            scope_reduction_rate: MetricValue::Known(ppm(1_000_000)),
+            ttl_reduction_rate: MetricValue::Known(ppm(1_000_000)),
+            budget_reduction_rate: MetricValue::Known(ppm(1_000_000)),
         },
         reliability: chio_reputation::ReliabilityMetrics {
-            score: MetricValue::Known(0.95),
-            completion_rate: MetricValue::Known(1.0),
-            cancellation_rate: MetricValue::Known(0.0),
-            incompletion_rate: MetricValue::Known(0.0),
+            score: MetricValue::Known(ppm(950_000)),
+            completion_rate: MetricValue::Known(ppm(1_000_000)),
+            cancellation_rate: MetricValue::Known(ppm(0)),
+            incompletion_rate: MetricValue::Known(ppm(0)),
             receipts_observed: 3,
         },
         incident_correlation: chio_reputation::IncidentCorrelationMetrics {
             score: MetricValue::Unknown,
             incidents_observed: None,
         },
-        composite_score: MetricValue::Known(0.82),
-        effective_weight_sum: 0.9,
+        composite_score: MetricValue::Known(ppm(820_000)),
+        effective_weight_sum_ppm: ppm(900_000),
     }
 }
 
@@ -788,9 +813,9 @@ fn verifier_policy_accepts_matching_single_issuer_passport() {
             issuer_allowlist: [passport.credentials[0].unsigned.issuer.clone()]
                 .into_iter()
                 .collect(),
-            min_composite_score: Some(0.80),
-            min_reliability: Some(0.90),
-            max_boundary_pressure: Some(0.20),
+            min_composite_score_ppm: Some(ppm(800_000)),
+            min_reliability_ppm: Some(ppm(900_000)),
+            max_boundary_pressure_ppm: Some(ppm(200_000)),
             min_receipt_count: Some(3),
             min_lineage_records: Some(1),
             min_history_days: Some(3),
@@ -833,7 +858,7 @@ fn verifier_policy_rejects_unknown_metric_and_stale_attestation() {
         &keys,
         1_712_000_000,
         &PassportVerifierPolicy {
-            min_composite_score: Some(0.90),
+            min_composite_score_ppm: Some(ppm(900_000)),
             max_attestation_age_days: Some(1),
             require_checkpoint_coverage: true,
             require_receipt_log_urls: true,
@@ -878,8 +903,8 @@ fn verifier_policy_accepts_if_any_credential_matches_without_fake_aggregation() 
     let issuer = Keypair::from_seed(&[1u8; 32]);
     let keys = pins(&[&issuer], &[&holder]);
     let mut weaker = sample_scorecard(&subject);
-    weaker.composite_score = MetricValue::Known(0.40);
-    weaker.reliability.score = MetricValue::Known(0.60);
+    weaker.composite_score = MetricValue::Known(ppm(400_000));
+    weaker.reliability.score = MetricValue::Known(ppm(600_000));
     let stronger = sample_scorecard(&subject);
 
     let weak_credential = issue_reputation_credential(
@@ -910,8 +935,8 @@ fn verifier_policy_accepts_if_any_credential_matches_without_fake_aggregation() 
         &keys,
         1_710_010_000,
         &PassportVerifierPolicy {
-            min_composite_score: Some(0.80),
-            min_reliability: Some(0.90),
+            min_composite_score_ppm: Some(ppm(800_000)),
+            min_reliability_ppm: Some(ppm(900_000)),
             ..PassportVerifierPolicy::default()
         },
     )
@@ -950,8 +975,8 @@ fn challenge_bound_presentation_verifies_and_evaluates_policy() {
         },
         Some(PassportVerifierPolicy {
             issuer_allowlist: [credential.unsigned.issuer.clone()].into_iter().collect(),
-            min_composite_score: Some(0.80),
-            min_reliability: Some(0.90),
+            min_composite_score_ppm: Some(ppm(800_000)),
+            min_reliability_ppm: Some(ppm(900_000)),
             require_checkpoint_coverage: true,
             require_receipt_log_urls: true,
             ..PassportVerifierPolicy::default()
@@ -1244,7 +1269,7 @@ fn challenge_bound_presentation_reports_policy_rejection_without_structural_fail
         },
         Some(PassportVerifierPolicy {
             issuer_allowlist: [credential.unsigned.issuer.clone()].into_iter().collect(),
-            min_composite_score: Some(0.99),
+            min_composite_score_ppm: Some(ppm(990_000)),
             require_checkpoint_coverage: true,
             require_receipt_log_urls: true,
             ..PassportVerifierPolicy::default()

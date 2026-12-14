@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -128,6 +129,7 @@ fn invocation_owned_connections_close_on_completion_denial_and_cancellation() ->
             let parent = make_operation_context(&session, "owned-parent-request", "owned-parent");
             kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
             let mut client = NoopNestedFlowClient;
+            let snapshot = kernel.authority_snapshot();
             let incident = matches!(outcome, OwnedOutcome::CancelDispatch).then(|| {
                 super::unknown_incident_assertions::IncidentOrigin::before_dispatch(
                     &kernel, &request,
@@ -137,6 +139,7 @@ fn invocation_owned_connections_close_on_completion_denial_and_cancellation() ->
                 Box<dyn Future<Output = Result<ToolCallResponse, KernelError>> + '_>,
             > = if nested {
                 Box::pin(kernel.evaluate_tool_call_with_nested_flow_client_async(
+                    EvaluationAuthority::local(&snapshot),
                     &parent,
                     &request,
                     &mut client,
@@ -334,6 +337,7 @@ fn assert_delivery_revocation_denied(nested: bool) -> TestResult {
             make_operation_context(&session_id, "delivery-parent-request", "delivery-parent");
         kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
         kernel.evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent,
             &request,
             &mut NoopNestedFlowClient,
@@ -349,7 +353,7 @@ fn assert_delivery_revocation_denied(nested: bool) -> TestResult {
         "revoked capability reached the tool"
     );
     assert_eq!(response.verdict, Verdict::Deny, "{response:?}");
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(
         store.operation().state(),
         AdmissionOperationState::CompensatedBeforeDispatch
@@ -395,9 +399,11 @@ fn suspended_delivery(nested: bool, outcome: SuspendedOutcome) -> TestResult {
     let parent = make_operation_context(&session_id, "delivery-parent-request", "delivery-parent");
     kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
     let mut client = NoopNestedFlowClient;
+    let snapshot = kernel.authority_snapshot();
     let mut evaluation: Pin<Box<dyn Future<Output = Result<ToolCallResponse, KernelError>> + '_>> =
         if nested {
             Box::pin(kernel.evaluate_tool_call_with_nested_flow_client_async(
+                EvaluationAuthority::local(&snapshot),
                 &parent,
                 &request,
                 &mut client,
@@ -457,7 +463,7 @@ fn suspended_delivery(nested: bool, outcome: SuspendedOutcome) -> TestResult {
         kernel.revoke_capability(&request.capability.id)?;
     }
     let response = block_on_async_tool_dispatch(evaluation)?;
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     if matches!(outcome, SuspendedOutcome::Allow) {
         assert_eq!(response.verdict, Verdict::Allow, "{response:?}");
         assert_eq!(invocations.load(Ordering::SeqCst), 1);
@@ -570,7 +576,7 @@ fn immediately_ready_delivery_still_revalidates_runtime_admission() -> TestResul
     assert_eq!(preparations.load(Ordering::SeqCst), 1);
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
     assert_eq!(response.verdict, Verdict::Deny, "{response:?}");
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     assert!(response
         .reason
         .as_deref()

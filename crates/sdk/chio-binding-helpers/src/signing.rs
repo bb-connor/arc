@@ -298,7 +298,6 @@ mod tests {
             .chain([
                 "chio.federation.transport.peer-auth.v1",
                 "chio.federation.transport.iroh.peer-directory-bundle.v1",
-                "chio.ag-ui-receipt.v1",
                 "chio.agent-web.external-projection-manifest.v1",
                 "chio.unregistered-fixture.v1",
                 "chio.proof-room.bundle.v1",

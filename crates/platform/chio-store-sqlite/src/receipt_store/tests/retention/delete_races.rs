@@ -13,8 +13,8 @@ fn p0p1_delete_rechecks_exact_prefix_eligibility() -> Result<(), Box<dyn std::er
         let archive = directory.path().join("archive.db");
         let archive_path = archive.to_str().ok_or("archive path invalid")?.to_string();
         let keypair = super::super::support::receipt_test_keypair();
-        let store = SqliteReceiptStore::open(&path)?;
-        store.enable_background_checkpoints(super::super::support::signer(&keypair, 2))?;
+        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+        store.enable_background_checkpoints(super::super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4 {
             store.append_chio_receipt_returning_seq(
                 &super::super::support::sample_receipt_with_keypair_and_timestamp(
@@ -40,6 +40,8 @@ fn p0p1_delete_rechecks_exact_prefix_eligibility() -> Result<(), Box<dyn std::er
                 &archive_path,
                 None,
                 &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
+                test_trusted(),
+                &test_checkpoints(),
             );
             connection.execute_batch("DETACH DATABASE archive")?;
             Ok(matches!(result, Err(ReceiptStoreError::Conflict(_))))
@@ -102,9 +104,9 @@ fn p0p1_rotation_validates_dependencies_within_verified_ceiling(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     let archive = directory.path().join("archive.db");
-    let store = SqliteReceiptStore::open(directory.path().join("live.db"))?;
+    let store = SqliteReceiptStore::open(directory.path().join("live.db"), receipt_trust()).map(with_test_keys)?;
     let keypair = super::super::support::receipt_test_keypair();
-    store.enable_background_checkpoints(super::super::support::signer(&keypair, 2))?;
+    store.enable_background_checkpoints(super::super::support::signer(&checkpoint_test_keypair(), 2))?;
     for i in 0..4 {
         store.append_chio_receipt_returning_seq(
             &super::super::support::sample_receipt_with_keypair_and_timestamp(
@@ -129,6 +131,8 @@ fn p0p1_rotation_validates_dependencies_within_verified_ceiling(
             Some(2),
             None,
             &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
+            test_trusted(),
+            &test_checkpoints(),
         )
     })?;
     assert_eq!(
@@ -159,8 +163,8 @@ fn delete_fails_closed_when_a_dependent_row_escapes_the_copy(
     let archive_path = archive.to_str().ok_or("archive path invalid")?;
     let keypair = super::super::support::receipt_test_keypair();
 
-    let store = SqliteReceiptStore::open(&path)?;
-    store.enable_background_checkpoints(super::super::support::signer(&keypair, 2))?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    store.enable_background_checkpoints(super::super::support::signer(&checkpoint_test_keypair(), 2))?;
     for i in 0..2u64 {
         let receipt = super::super::support::sample_receipt_with_keypair_and_timestamp(
             &format!("toctou-{i}"),
@@ -191,7 +195,7 @@ fn delete_fails_closed_when_a_dependent_row_escapes_the_copy(
                  VALUES (?1, 'settled', NULL, 1)",
                 rusqlite::params![receipt_id],
             )?;
-            let result = delete_archived_prefix_in_tx(connection, 2, 150, &archive_path, None, &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()));
+            let result = delete_archived_prefix_in_tx(connection, 2, 150, &archive_path, None, &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()), test_trusted(), &test_checkpoints());
             connection.execute_batch("DETACH DATABASE archive")?;
             Ok(result.is_err())
         }
@@ -247,8 +251,8 @@ fn delete_rechecks_archive_path_under_the_write_lock() -> Result<(), Box<dyn std
     let archive_b_path = archive_b.to_str().ok_or("archive path invalid")?;
     let keypair = super::super::support::receipt_test_keypair();
 
-    let store = SqliteReceiptStore::open(&path)?;
-    store.enable_background_checkpoints(super::super::support::signer(&keypair, 2))?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    store.enable_background_checkpoints(super::super::support::signer(&checkpoint_test_keypair(), 2))?;
     // Two aged batches: [1,2] at timestamp 100, [3,4] at timestamp 200.
     for i in 0..2u64 {
         let r = super::super::support::sample_receipt_with_keypair_and_timestamp(
@@ -294,6 +298,8 @@ fn delete_rechecks_archive_path_under_the_write_lock() -> Result<(), Box<dyn std
                 &archive_b_path,
                 None,
                 &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
+                test_trusted(),
+                &test_checkpoints(),
             );
             connection.execute_batch("DETACH DATABASE archive")?;
             Ok(result.err().map(|error| error.to_string()))

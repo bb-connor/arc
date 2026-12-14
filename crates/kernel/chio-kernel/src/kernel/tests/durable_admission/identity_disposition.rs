@@ -1,8 +1,12 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
-fn assert_disposition(response: &ToolCallResponse, expected: &str) {
+fn assert_disposition(kernel: &ChioKernel, response: &ToolCallResponse, expected: &str) {
     assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(kernel))
+        .unwrap());
     assert_eq!(
         response
             .receipt
@@ -25,7 +29,7 @@ fn unconfirmed_begin_retains_identity_without_dispatch() {
         .is_some_and(|reason| reason.contains("injected begin acknowledgement loss")));
     assert_eq!(store.operation().state(), AdmissionOperationState::Prepared);
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
-    assert_disposition(&response, "retained");
+    assert_disposition(&kernel, &response, "retained");
 }
 
 #[test]
@@ -38,9 +42,18 @@ fn conflicting_begin_preserves_the_live_owner_without_a_terminal_receipt() {
         specificity: (0, 0, 0),
     }];
     let snapshot = kernel.authority_snapshot();
+    let verified = kernel
+        .verify_capability_full_pre_admit(
+            &snapshot,
+            &request.capability,
+            None,
+            current_unix_timestamp_ms() / 1000,
+        )
+        .unwrap();
     let admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -78,7 +91,7 @@ fn unconfirmed_broker_registration_retains_identity_without_dispatch() {
         AdmissionOperationState::BrokerAttemptRegistered
     );
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
-    assert_disposition(&response, "retained");
+    assert_disposition(&kernel, &response, "retained");
 }
 
 #[test]
@@ -93,9 +106,18 @@ fn early_refusal_reuses_only_an_unoccupied_request_identity() {
                 specificity: (0, 0, 0),
             }];
             let snapshot = kernel.authority_snapshot();
+            let verified = kernel
+                .verify_capability_full_pre_admit(
+                    &snapshot,
+                    &request.capability,
+                    None,
+                    current_unix_timestamp_ms() / 1000,
+                )
+                .unwrap();
             kernel
                 .begin_durable_tool_admission(
                     &snapshot,
+                    &verified,
                     crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
                     &request,
                     &matching,
@@ -123,7 +145,7 @@ fn early_refusal_reuses_only_an_unoccupied_request_identity() {
             assert_eq!(store.operation(), original);
             assert_eq!(kernel.receipt_log().len(), receipts);
         } else {
-            assert_disposition(&result.expect("unoccupied early refusal"), "reusable");
+            assert_disposition(&kernel, &result.expect("unoccupied early refusal"), "reusable");
             assert!(!store.has_operation());
         }
         assert_eq!(invocations.load(Ordering::SeqCst), 0);
@@ -169,6 +191,7 @@ fn capture_boundary_retains_only_an_unknown_submitted_commit() {
                     .begin_session_request(&parent, OperationKind::ToolCall, true)
                     .unwrap();
                 kernel.evaluate_tool_call_with_nested_flow_client(
+                    EvaluationAuthority::local(&kernel.authority_snapshot()),
                     &parent,
                     &request,
                     &mut NoopNestedFlowClient,
@@ -179,7 +202,7 @@ fn capture_boundary_retains_only_an_unknown_submitted_commit() {
             };
             let expected_state = if unknown {
                 let response = result.expect("unconfirmed capture response");
-                assert_disposition(&response, "retained");
+                assert_disposition(&kernel, &response, "retained");
                 AdmissionOperationState::CapturePending
             } else {
                 let error =

@@ -1,14 +1,97 @@
 //! Exercise the certificate reader against the actual retained receipt store.
 
-use chio_core::crypto::Keypair;
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
 };
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{build_checkpoint, ReceiptReadContext, ReceiptStoreError};
-use chio_store_sqlite::{collect_retained_session_receipts_read_only, SqliteReceiptStore};
+use chio_kernel_core::evidence_verify::CheckpointSigner;
+use chio_store_sqlite::{
+    collect_retained_session_receipts_read_only, RetainedSessionReceipts, SqliteReceiptStore,
+};
 use chio_test_support::prelude::*;
 use serde_json::json;
+
+fn checkpoint_key() -> Keypair {
+    Keypair::from_seed(&[0xc4; 32])
+}
+
+/// One independent enrollment: pinned Receipt and Checkpoint keys, never shared.
+struct Enrollment {
+    trust: ReceiptTrustSource,
+    roles: Arc<DisjointRoleKeys>,
+}
+
+impl Enrollment {
+    fn new(receipts: &[&Keypair], checkpoints: &[&Keypair]) -> Self {
+        let pins = receipts
+            .iter()
+            .map(|key| (AuthorityRole::Receipt, key.public_key()))
+            .chain(
+                checkpoints
+                    .iter()
+                    .map(|key| (AuthorityRole::Checkpoint, key.public_key())),
+            );
+        let roles = Arc::new(DisjointRoleKeys::from_pins(pins).test_unwrap());
+        let trusted =
+            TrustedKernelKeys::new(receipts.iter().map(|key| key.public_key()), &roles)
+                .test_unwrap();
+        Self {
+            trust: ReceiptTrustSource::fixed(trusted),
+            roles,
+        }
+    }
+
+    fn open(&self, path: &Path) -> Result<SqliteReceiptStore, ReceiptStoreError> {
+        SqliteReceiptStore::open(path, self.trust.clone())
+            .map(|store| store.with_checkpoint_signer_keys(self.roles.clone()))
+    }
+
+    fn collect(
+        &self,
+        path: &Path,
+        session_id: &str,
+        read_context: &ReceiptReadContext,
+    ) -> Result<RetainedSessionReceipts, ReceiptStoreError> {
+        collect_retained_session_receipts_read_only(
+            path,
+            session_id,
+            read_context,
+            &self.trust,
+            &*self.roles,
+            &*self.roles,
+        )
+    }
+}
+
+/// The reader's enrollment: the seed-42 Receipt key and the 0xc4 Checkpoint key.
+fn local() -> &'static Enrollment {
+    static LOCAL: OnceLock<Enrollment> = OnceLock::new();
+    LOCAL.get_or_init(|| {
+        Enrollment::new(&[&Keypair::from_seed(&[42; 32])], &[&checkpoint_key()])
+    })
+}
+
+fn checkpoint_role_signer(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(key.clone()))
+}
+
+fn open(path: &Path) -> Result<SqliteReceiptStore, ReceiptStoreError> {
+    local().open(path)
+}
+
+fn collect(
+    path: &Path,
+    session_id: &str,
+    read_context: &ReceiptReadContext,
+) -> Result<RetainedSessionReceipts, ReceiptStoreError> {
+    local().collect(path, session_id, read_context)
+}
 
 fn receipt(key: &Keypair, index: u64, session: &str, timestamp: u64) -> ChioReceipt {
     ChioReceipt::sign(
@@ -31,8 +114,8 @@ fn receipt(key: &Keypair, index: u64, session: &str, timestamp: u64) -> ChioRece
             evidence: Vec::new(),
             metadata: Some(json!({ "receipt_context": { "session_id": session } })),
             trust_level: Default::default(),
-            kernel_key: key.public_key(),
-            bbs_projection_version: None,
+            signer: key.public_key().id(),
+            subject: None,
             tenant_id: Some("tenant-a".into()),
         },
         key,
@@ -40,7 +123,7 @@ fn receipt(key: &Keypair, index: u64, session: &str, timestamp: u64) -> ChioRece
     .test_unwrap()
 }
 
-fn checkpoint(store: &SqliteReceiptStore, key: &Keypair, end: u64) {
+fn checkpoint(store: &SqliteReceiptStore, end: u64) {
     let bytes = store
         .receipts_canonical_bytes_range(1, end)
         .test_unwrap()
@@ -48,7 +131,13 @@ fn checkpoint(store: &SqliteReceiptStore, key: &Keypair, end: u64) {
         .map(|(_, bytes)| bytes)
         .collect::<Vec<_>>();
     store
-        .store_checkpoint(&build_checkpoint(1, 1, end, &bytes, key).test_unwrap())
+        .store_checkpoint(&build_checkpoint(
+            1,
+            1,
+            end,
+            &bytes,
+            CheckpointSigner::new(&checkpoint_role_signer(&checkpoint_key())).test_unwrap(),
+        ).test_unwrap())
         .test_unwrap();
 }
 
@@ -58,13 +147,13 @@ fn session_certificate_reads_authenticated_interleaved_archive_and_live_history(
     let path = directory.path().join("live.db");
     let archive = directory.path().join("archive.db");
     let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open(&path).test_unwrap();
     for (index, session) in [(1, "target_%"), (2, "other"), (3, "target_%"), (4, "other")] {
         store
             .append_chio_receipt_returning_seq(&receipt(&key, index, session, 100))
             .test_unwrap();
     }
-    checkpoint(&store, &key, 4);
+    checkpoint(&store, 4);
     assert_eq!(
         store
             .archive_receipts_before(101, archive.to_str().test_unwrap())
@@ -74,14 +163,16 @@ fn session_certificate_reads_authenticated_interleaved_archive_and_live_history(
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 5, "target_%", 200))
         .test_unwrap();
-    store.create_next_receipt_checkpoint(1, &key).test_unwrap();
+    store.create_next_receipt_checkpoint(
+            1,
+            CheckpointSigner::new(&checkpoint_role_signer(&checkpoint_key())).test_unwrap(),
+        ).test_unwrap();
     let next = store.load_checkpoint_by_seq(2).test_unwrap().test_unwrap();
 
-    let collected = collect_retained_session_receipts_read_only(
+    let collected = collect(
         &path,
         "target_%",
         &ReceiptReadContext::authenticated_tenant("tenant-a"),
-        &key.public_key(),
     )
     .test_unwrap();
     assert_eq!(
@@ -103,21 +194,20 @@ fn session_certificate_refuses_uncheckpointed_tail_instead_of_certifying_a_subse
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("live.db");
     let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open(&path).test_unwrap();
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 1, "target", 100))
         .test_unwrap();
-    checkpoint(&store, &key, 1);
+    checkpoint(&store, 1);
     // Even an unrelated-session append changes the whole snapshot boundary.
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 2, "other", 200))
         .test_unwrap();
     assert!(matches!(
-        collect_retained_session_receipts_read_only(
+        collect(
             &path,
             "target",
             &ReceiptReadContext::local_operator_admin_all(),
-            &key.public_key(),
         ),
         Err(ReceiptStoreError::ReadBoundary(_))
     ));
@@ -127,12 +217,10 @@ fn session_certificate_refuses_uncheckpointed_tail_instead_of_certifying_a_subse
 fn session_certificate_reader_never_creates_or_migrates_a_database() {
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("missing.db");
-    let key = Keypair::from_seed(&[42; 32]);
-    assert!(collect_retained_session_receipts_read_only(
+    assert!(collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .is_err());
     assert!(!path.exists());
@@ -144,11 +232,10 @@ fn session_certificate_reader_never_creates_or_migrates_a_database() {
         )
         .test_unwrap();
     let before = std::fs::read(&path).test_unwrap();
-    assert!(collect_retained_session_receipts_read_only(
+    assert!(collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .is_err());
     assert_eq!(std::fs::read(&path).test_unwrap(), before);
@@ -169,18 +256,17 @@ fn session_certificate_cannot_ignore_the_collectors_legacy_mutable_history() {
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("live.db");
     let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open(&path).test_unwrap();
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 1, "target", 100))
         .test_unwrap();
-    checkpoint(&store, &key, 1);
+    checkpoint(&store, 1);
     let connection = rusqlite::Connection::open(&path).test_unwrap();
     connection.execute_batch("CREATE TABLE chio_receipts (json_data TEXT); INSERT INTO chio_receipts VALUES ('legacy mutable receipt');").test_unwrap();
-    assert!(collect_retained_session_receipts_read_only(
+    assert!(collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .is_err());
 }
@@ -190,18 +276,17 @@ fn session_certificate_reads_4097_selected_receipts_without_portable_bundle_trun
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("live.db");
     let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open(&path).test_unwrap();
     for index in 1..=4_097 {
         store
             .append_chio_receipt_returning_seq(&receipt(&key, index, "target", index))
             .test_unwrap();
     }
-    checkpoint(&store, &key, 4_097);
-    let collected = collect_retained_session_receipts_read_only(
+    checkpoint(&store, 4_097);
+    let collected = collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .test_unwrap();
     assert_eq!(collected.receipts().len(), 4_097);
@@ -215,7 +300,7 @@ fn session_certificate_refuses_conflicting_signed_membership() {
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("live.db");
     let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open(&path).test_unwrap();
     let mut body = receipt(&key, 1, "target", 100).body();
     body.metadata = Some(json!({
         "acp": { "sessionId": "foreign" },
@@ -225,12 +310,11 @@ fn session_certificate_refuses_conflicting_signed_membership() {
     store
         .append_chio_receipt_returning_seq(&conflicting)
         .test_unwrap();
-    checkpoint(&store, &key, 1);
-    let error = collect_retained_session_receipts_read_only(
+    checkpoint(&store, 1);
+    let error = collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .test_unwrap_err();
     assert!(error.to_string().contains("membership fields conflict"));
@@ -241,11 +325,11 @@ fn session_certificate_refuses_original_duplicate_membership_before_projection()
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("live.db");
     let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open(&path).test_unwrap();
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 1, "target", 100))
         .test_unwrap();
-    checkpoint(&store, &key, 1);
+    checkpoint(&store, 1);
     let connection = rusqlite::Connection::open(&path).test_unwrap();
     connection
         .execute_batch("DROP TRIGGER claim_receipt_log_entries_reject_update")
@@ -268,11 +352,10 @@ fn session_certificate_refuses_original_duplicate_membership_before_projection()
             [duplicate],
         )
         .test_unwrap();
-    assert!(collect_retained_session_receipts_read_only(
+    assert!(collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .is_err());
 }
@@ -282,27 +365,25 @@ fn session_certificate_does_not_trust_unsigned_session_or_tenant_indexes() {
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("live.db");
     let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open(&path).test_unwrap();
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 1, "target", 100))
         .test_unwrap();
-    checkpoint(&store, &key, 1);
+    checkpoint(&store, 1);
     let connection = rusqlite::Connection::open(&path).test_unwrap();
     connection.execute_batch("CREATE TABLE unsigned_sessions (session_id TEXT, source_seq INTEGER); INSERT INTO unsigned_sessions VALUES ('foreign', 1);").test_unwrap();
-    let collected = collect_retained_session_receipts_read_only(
+    let collected = collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .test_unwrap();
     assert_eq!(collected.receipts().len(), 1);
     connection.execute_batch("DROP TRIGGER chio_tool_receipts_reject_update; UPDATE chio_tool_receipts SET tenant_id = 'foreign'").test_unwrap();
-    assert!(collect_retained_session_receipts_read_only(
+    assert!(collect(
         &path,
         "target",
         &ReceiptReadContext::authenticated_tenant("tenant-a"),
-        &key.public_key(),
     )
     .is_err());
 }
@@ -313,22 +394,34 @@ fn session_certificate_refuses_an_untrusted_foreign_session_checkpoint() {
     let path = directory.path().join("live.db");
     let key = Keypair::from_seed(&[42; 32]);
     let foreign = Keypair::from_seed(&[43; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let foreign_checkpoint = Keypair::from_seed(&[0xc5; 32]);
+    // The writer enrolls a foreign Receipt and Checkpoint key the reader never pins.
+    let writer = Enrollment::new(&[&key, &foreign], &[&checkpoint_key(), &foreign_checkpoint]);
+    let store = writer.open(&path).test_unwrap();
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 1, "target", 100))
         .test_unwrap();
-    checkpoint(&store, &key, 1);
+    checkpoint(&store, 1);
     store
         .append_chio_receipt_returning_seq(&receipt(&foreign, 2, "foreign", 200))
         .test_unwrap();
     store
-        .create_next_receipt_checkpoint(1, &foreign)
+        .create_next_receipt_checkpoint(
+            1,
+            CheckpointSigner::new(&checkpoint_role_signer(&foreign_checkpoint)).test_unwrap(),
+        )
         .test_unwrap();
-    assert!(collect_retained_session_receipts_read_only(
+    assert!(writer
+        .collect(
+            &path,
+            "target",
+            &ReceiptReadContext::local_operator_admin_all(),
+        )
+        .is_ok());
+    assert!(collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .is_err());
 }
@@ -339,11 +432,11 @@ fn session_certificate_refuses_missing_or_replaced_authenticated_archive() {
     let path = directory.path().join("live.db");
     let archive = directory.path().join("archive.db");
     let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open(&path).test_unwrap();
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 1, "target", 100))
         .test_unwrap();
-    checkpoint(&store, &key, 1);
+    checkpoint(&store, 1);
     assert_eq!(
         store
             .archive_receipts_before(101, archive.to_str().test_unwrap())
@@ -352,24 +445,22 @@ fn session_certificate_refuses_missing_or_replaced_authenticated_archive() {
     );
     let saved = archive.with_extension("saved");
     std::fs::rename(&archive, &saved).test_unwrap();
-    assert!(collect_retained_session_receipts_read_only(
+    assert!(collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .is_err());
     assert!(!archive.exists());
-    let replacement = SqliteReceiptStore::open(&archive).test_unwrap();
+    let replacement = open(&archive).test_unwrap();
     replacement
         .append_chio_receipt_returning_seq(&receipt(&key, 2, "foreign", 100))
         .test_unwrap();
-    checkpoint(&replacement, &key, 1);
-    assert!(collect_retained_session_receipts_read_only(
+    checkpoint(&replacement, 1);
+    assert!(collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .is_err());
 }
@@ -379,7 +470,7 @@ fn session_certificate_isolates_bounded_foreign_oversize_but_refuses_selected_or
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("live.db");
     let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open(&path).test_unwrap();
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 1, "target", 100))
         .test_unwrap();
@@ -390,24 +481,22 @@ fn session_certificate_isolates_bounded_foreign_oversize_but_refuses_selected_or
     store
         .append_chio_receipt_returning_seq(&ChioReceipt::sign(body, &key).test_unwrap())
         .test_unwrap();
-    checkpoint(&store, &key, 2);
+    checkpoint(&store, 2);
     assert_eq!(
-        collect_retained_session_receipts_read_only(
+        collect(
             &path,
             "target",
             &ReceiptReadContext::local_operator_admin_all(),
-            &key.public_key(),
         )
         .test_unwrap()
         .receipts()
         .len(),
         1
     );
-    assert!(collect_retained_session_receipts_read_only(
+    assert!(collect(
         &path,
         "foreign",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .is_err());
 
@@ -438,11 +527,10 @@ fn session_certificate_isolates_bounded_foreign_oversize_but_refuses_selected_or
         )
         .test_unwrap();
     assert_eq!(
-        collect_retained_session_receipts_read_only(
+        collect(
             &path,
             "target",
             &ReceiptReadContext::local_operator_admin_all(),
-            &key.public_key(),
         )
         .test_unwrap()
         .receipts()
@@ -457,11 +545,10 @@ fn session_certificate_isolates_bounded_foreign_oversize_but_refuses_selected_or
             [padded],
         )
         .test_unwrap();
-    let error = collect_retained_session_receipts_read_only(
+    let error = collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .test_unwrap_err();
     assert!(error.to_string().contains("selected receipt byte limit"));
@@ -473,7 +560,7 @@ fn session_certificate_actual_store_accepts_128_mib_and_refuses_one_more_selecte
     let directory = tempfile::tempdir_in("/dev/shm").test_unwrap();
     let path = directory.path().join("live.db");
     let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open(&path).test_unwrap();
     for index in 1..=128 {
         store
             .append_chio_receipt_returning_seq(&receipt(&key, index, "target", 100))
@@ -484,7 +571,7 @@ fn session_certificate_actual_store_accepts_128_mib_and_refuses_one_more_selecte
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 129, "foreign", 100))
         .test_unwrap();
-    checkpoint(&store, &key, 129);
+    checkpoint(&store, 129);
     let mut connection = rusqlite::Connection::open(&path).test_unwrap();
     connection.execute_batch("DROP TRIGGER chio_tool_receipts_reject_update; DROP TRIGGER claim_receipt_log_entries_reject_update;").test_unwrap();
     let transaction = connection.transaction().test_unwrap();
@@ -511,11 +598,10 @@ fn session_certificate_actual_store_accepts_128_mib_and_refuses_one_more_selecte
             .test_unwrap();
     }
     transaction.commit().test_unwrap();
-    let exact = collect_retained_session_receipts_read_only(
+    let exact = collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .test_unwrap();
     assert_eq!(exact.receipts().len(), 128);
@@ -524,12 +610,14 @@ fn session_certificate_actual_store_accepts_128_mib_and_refuses_one_more_selecte
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 130, "target", 100))
         .test_unwrap();
-    store.create_next_receipt_checkpoint(1, &key).test_unwrap();
-    let error = collect_retained_session_receipts_read_only(
+    store.create_next_receipt_checkpoint(
+            1,
+            CheckpointSigner::new(&checkpoint_role_signer(&checkpoint_key())).test_unwrap(),
+        ).test_unwrap();
+    let error = collect(
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
     )
     .test_unwrap_err();
     assert!(error.to_string().contains("session byte limit"));

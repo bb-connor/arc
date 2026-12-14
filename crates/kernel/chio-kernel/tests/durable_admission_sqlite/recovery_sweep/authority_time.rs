@@ -1,6 +1,7 @@
 //! A recovery sweep observes authority time for each page and each item.
 use super::*;
 use chio_core::capability::token::CapabilityTokenBody;
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 use chio_kernel::admission_operation::{
     AdmissionAuthorityProfileV1, AdmissionAuthoritySelectionV1, AdmissionDigest,
     AdmissionIdentifier, AdmissionOperationBindingInputV1, AdmissionOperationBindingV1,
@@ -35,13 +36,13 @@ fn prepared(
     signer: &Keypair,
     issued_at_secs: u64,
 ) -> TestResult<(AdmissionOperationV1, RetainedToolAdmissionRequestV1)> {
-    let key = Keypair::generate();
+    let key = Arc::new(Keypair::generate());
     let request_id = format!("sweep-time-{index:03}");
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: format!("sweep-time-capability-{index:03}"),
-            issuer: key.public_key(),
-            subject: key.public_key(),
+            issuer: key.public_key().id(),
+            subject: key.public_key().id(),
             scope: serde_json::from_value(serde_json::json!({"grants": [{
                 "server_id": "server", "tool_name": "tool", "operations": ["invoke"],
             }]}))?,
@@ -50,7 +51,7 @@ fn prepared(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &key,
+        &RoleSigner::new(AuthorityRole::Capability, key.clone()),
     )?;
     let request: ToolCallRequest = serde_json::from_value(serde_json::json!({
         "request_id": request_id, "capability": capability,
@@ -66,7 +67,10 @@ fn prepared(
         approval: None,
         dpop: None,
     })?;
-    let signing = serde_json::json!({ "public_key": signer.public_key() });
+    let signing = serde_json::json!({
+        "role": AuthorityRole::Receipt,
+        "key_id": signer.public_key().id(),
+    });
     let immutable = serde_json::json!({
         "schema": "chio.tool-admission-request.v1",
         "server_id": request.server_id, "tool_name": request.tool_name,
@@ -128,8 +132,9 @@ impl Sweep {
     /// retained operations without a deferral sort after all of them.
     fn new(deferred: usize, pending: usize) -> TestResult<Self> {
         let (directory, database, locks) = provision()?;
+        let origins = RetainedTestOrigins::new();
         let clock = SweepClock::new()?;
-        let serving = Serving::open(&database, &locks, &clock)?;
+        let serving = Serving::open(&database, &locks, &clock, &origins)?;
         let signer = Keypair::generate();
         let kernel = serving.kernel(signer.clone(), &clock)?;
         let at = clock.now_ms()?;

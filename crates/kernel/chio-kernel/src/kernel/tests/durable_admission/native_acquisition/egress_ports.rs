@@ -22,9 +22,11 @@ fn unsupported_native_egress_ports_reject_commands_and_history_without_mutation(
     let context = security_binding::context(&request, 1)?;
     let now = current_unix_timestamp_ms();
     let snapshot = kernel.authority_snapshot();
+    let verified = security_binding::verified(&kernel, &snapshot, &request, now)?;
     let admission = kernel
         .begin_durable_tool_admission_for_transport(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
                 context.as_v1().tenant_id().as_str(),
             ),

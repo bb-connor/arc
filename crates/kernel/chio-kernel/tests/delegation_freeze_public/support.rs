@@ -6,6 +6,7 @@ use chio_core::capability::caveat::{
 };
 use chio_core::capability::scope::{ChioScope, Operation, ResourceGrant, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, KeySet, RoleSigner, Signer};
 use chio_core::receipt::evidence::CapabilitySnapshot;
 use chio_core::receipt::{body::ChioReceipt, lineage::ChildRequestReceipt};
 use chio_core::{Keypair, PublicKey, ResourceContent, ResourceDefinition, SessionId};
@@ -138,7 +139,8 @@ impl ResourceProvider for DocsResourceProvider {
 
 pub struct Fixture {
     pub kernel: ChioKernel,
-    pub issuer: Keypair,
+    /// The kernel's Capability slot key.
+    pub issuer: PublicKey,
     pub root: CapabilityToken,
     pub root_holder: Keypair,
     pub store: Arc<SqliteReceiptStore>,
@@ -149,10 +151,11 @@ pub struct Fixture {
 impl Fixture {
     pub fn new() -> TestResult<Self> {
         let clock = chio_test_support::clock::scope_unix_secs(1_800_000_000);
-        let issuer = Keypair::generate();
+        let receipt = Keypair::generate();
+        let receipt_key = receipt.public_key();
         let mut kernel = ChioKernel::new_with_clock(
             KernelConfig {
-                authorities: crate::role_authorities::role_authorities(issuer.clone())?,
+                authorities: crate::role_authorities::role_authorities(receipt)?,
                 verify_only_keys: Default::default(),
                 capability_issuers: Default::default(),
                 capability_trust_roots: Default::default(),
@@ -174,6 +177,11 @@ impl Fixture {
             chio_test_support::clock::clock(),
         )?;
         kernel.register_resource_provider(Box::new(DocsResourceProvider));
+        let issuer = kernel
+            .authority_snapshot()
+            .authorities()
+            .capability()
+            .public_key()?;
         let root_holder = Keypair::generate();
         let scope = ChioScope {
             grants: vec![ToolGrant {
@@ -194,12 +202,17 @@ impl Fixture {
         };
         let root = kernel.issue_capability(&root_holder.public_key(), scope.clone(), 300)?;
         let directory = tempfile::tempdir()?;
-        let store = Arc::new(SqliteReceiptStore::open(
-            directory.path().join("receipts.sqlite3"),
-        )?);
+        let issuers = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.clone())])?;
+        let store = Arc::new(
+            SqliteReceiptStore::open(
+                directory.path().join("receipts.sqlite3"),
+                crate::receipt_trust::receipt_trust(receipt_key)?,
+            )?
+            .with_export_signer_keys(Arc::new(issuers)),
+        );
         store.record_capability_snapshot(&root, None)?;
         kernel.set_receipt_store_handle(store.clone())?;
-        let _ = kernel.set_capability_trust_root(issuer.public_key(), scope_hash(&scope)?);
+        let _ = kernel.set_capability_trust_root(issuer.clone(), scope_hash(&scope)?);
         Ok(Self {
             kernel,
             issuer,
@@ -211,23 +224,23 @@ impl Fixture {
         })
     }
 
-    pub fn binding(&self, subject: &PublicKey, lineage: &str) -> CapabilitySecurityBinding {
+    pub fn binding(&self, subject: &KeyId, lineage: &str) -> CapabilitySecurityBinding {
         CapabilitySecurityBinding {
             schema: CAPABILITY_SECURITY_BINDING_SCHEMA.into(),
             tenant_id: TENANT.into(),
             lineage_id: lineage.into(),
             session_id: SESSION.into(),
-            principal_id: subject.id().to_hex(),
+            principal_id: subject.to_hex(),
             isolation_epoch_id: "epoch-delegation".into(),
             context_generation: 1,
             workload_id: "workload-delegation".into(),
             server_id: SERVER.into(),
-            workload_signer_public_key: self.issuer.public_key().to_text(),
+            workload_signer_public_key: self.issuer.to_text(),
         }
     }
 
-    pub fn delegated(&self, id: &str, lineage: Option<&str>) -> TestResult<CapabilityToken> {
-        self.delegated_from(&self.root, id, lineage)
+    pub fn delegated(&self, id: &str) -> TestResult<CapabilityToken> {
+        self.delegated_from(&self.root, id)
     }
 
     /// The parent must share the root holder as its subject.
@@ -235,64 +248,70 @@ impl Fixture {
         &self,
         parent: &CapabilityToken,
         id: &str,
-        lineage: Option<&str>,
     ) -> TestResult<CapabilityToken> {
-        self.delegated_by(parent, &self.root_holder, id, lineage)
+        self.delegated_by(parent, &self.root_holder, id)
             .map(|(token, _holder)| token)
     }
 
+    /// Signed delegation carries no security binding: only a directly
+    /// issued token can be bound, so every delegated child is unbound.
     pub fn delegated_by(
         &self,
         parent: &CapabilityToken,
         parent_holder: &Keypair,
         id: &str,
-        lineage: Option<&str>,
     ) -> TestResult<(CapabilityToken, Keypair)> {
         let child_holder = Keypair::generate();
+        let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_holder.clone()));
         let link = DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: parent.id.clone(),
                 delegator: parent.subject.clone(),
-                delegatee: child_holder.public_key(),
+                delegatee: child_holder.public_key().id(),
                 attenuations: Vec::new(),
                 timestamp: parent.issued_at,
-                scope_hash: Some(scope_hash(&parent.scope)?),
+                scope_hash: scope_hash(&parent.scope)?,
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            parent_holder,
+            &delegator,
         )?;
         let mut delegation_chain = parent.delegation_chain.clone();
         delegation_chain.push(link);
+        // The exact delegator table: every earlier delegator plus the parent
+        // holder who signed the new link.
+        let delegators = KeySet::from_untrusted_keys(
+            parent
+                .keys
+                .iter()
+                .flat_map(|keys| keys.iter().map(|(_, key)| key.clone()))
+                .chain([parent_holder.public_key()]),
+        )?;
         let body = CapabilityTokenBody {
             id: id.into(),
-            issuer: self.issuer.public_key(),
-            subject: child_holder.public_key(),
+            issuer: self.issuer.id(),
+            subject: child_holder.public_key().id(),
             scope: parent.scope.clone(),
             issued_at: parent.issued_at,
             expires_at: parent.expires_at,
             delegation_chain,
             aggregate_invocation_budget: None,
         };
-        let token = match lineage {
-            Some(lineage) => CapabilityToken::sign_with_security_binding(
-                body,
-                self.binding(&child_holder.public_key(), lineage),
-                &self.issuer,
-            )?,
-            None => CapabilityToken::sign(body, &self.issuer)?,
-        };
-        assert!(token.verify_integrity_embedded_key_at(parent.issued_at)?);
+        let snapshot = self.kernel.authority_snapshot();
+        let token =
+            CapabilityToken::sign_with_keys(body, delegators, snapshot.authorities().capability())?;
+        assert!(token.verify_signature_at(&self.issuer, parent.issued_at)?);
         Ok((token, child_holder))
     }
 
     pub fn bound_root(&self) -> TestResult<CapabilityToken> {
         let mut body = self.root.body();
         body.id = "root-bound-public".into();
+        let snapshot = self.kernel.authority_snapshot();
         Ok(CapabilityToken::sign_with_security_binding(
             body,
             self.binding(&self.root.subject, FROZEN),
-            &self.issuer,
+            snapshot.authorities().capability(),
         )?)
     }
 
@@ -300,10 +319,11 @@ impl Fixture {
     pub fn recorded_bound_root(&self, lineage: &str) -> TestResult<CapabilityToken> {
         let mut body = self.root.body();
         body.id = format!("root-bound-{lineage}");
+        let snapshot = self.kernel.authority_snapshot();
         let root = CapabilityToken::sign_with_security_binding(
             body,
             self.binding(&self.root.subject, lineage),
-            &self.issuer,
+            snapshot.authorities().capability(),
         )?;
         self.store.record_capability_snapshot(&root, None)?;
         Ok(root)
@@ -325,7 +345,7 @@ impl Fixture {
     pub fn open_for(&self, token: &CapabilityToken) -> TestResult<SessionId> {
         let session = self.kernel.open_session_with_id(
             SessionId::new(SESSION),
-            token.subject.id().to_hex(),
+            token.subject.to_hex(),
             vec![token.clone()],
         )?;
         self.kernel.activate_session(&session)?;

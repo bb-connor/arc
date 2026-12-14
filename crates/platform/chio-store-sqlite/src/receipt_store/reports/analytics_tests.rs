@@ -1,6 +1,10 @@
 // Aggregation contract for the receipt analytics financial totals.
 
 use super::*;
+use crate::receipt_store::tests::support::{
+    capability_issuer_keypair, capability_role_signer, receipt_test_keypair, receipt_trust,
+    test_trusted, with_test_keys,
+};
 
 use std::collections::BTreeMap;
 
@@ -155,7 +159,7 @@ fn range_edge_receipts() -> Vec<FixtureReceipt> {
 }
 
 fn sign_fixture_receipt(index: usize, receipt: &FixtureReceipt) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = receipt_test_keypair();
     let financial =
         receipt
             .financial
@@ -206,8 +210,8 @@ fn sign_fixture_receipt(index: usize, receipt: &FixtureReceipt) -> ChioReceipt {
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         &keypair,
     )
@@ -216,7 +220,7 @@ fn sign_fixture_receipt(index: usize, receipt: &FixtureReceipt) -> ChioReceipt {
 
 fn populate(prefix: &str, receipts: Vec<FixtureReceipt>) -> Fixture {
     let (directory, path) = temp_sqlite_path(prefix);
-    let store = SqliteReceiptStore::open(&path).test_expect("open receipt store");
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_expect("open receipt store");
     for (index, receipt) in receipts.iter().enumerate() {
         store
             .append_chio_receipt_returning_seq(&sign_fixture_receipt(index, receipt))
@@ -876,7 +880,7 @@ fn dimension_plans(
     connection: &SqliteStoreConnection,
     query: &ReceiptAnalyticsQuery,
 ) -> Vec<(&'static str, Vec<String>)> {
-    let scope = AnalyticsScope::from_query(query).test_expect("bounded analytics query");
+    let scope = AnalyticsScope::from_query(query, test_trusted()).test_expect("bounded analytics query");
     let group_limit = MAX_ANALYTICS_GROUP_LIMIT as i64;
     let bucket_width = DAY_SECS as i64;
     let summary = summary_query(&scope);

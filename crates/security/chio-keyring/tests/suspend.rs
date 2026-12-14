@@ -474,7 +474,6 @@ fn recover_must_name_the_suspended_key_and_the_configured_policy() {
 }
 
 #[test]
-#[ignore = "w2a B1: Recover under a retained seal is the next l8b step"]
 fn sealed_recover_lifts_it() {
     // A seal under a delegated key on the head that includes the
     // `Recover` makes it take effect: the suspended key becomes `Revoked`

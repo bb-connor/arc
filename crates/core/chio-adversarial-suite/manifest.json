@@ -571,49 +571,49 @@
       "content_sha256": "7423a55ae224e9f6ad567dfd5670bbe33bf36a41527e4634b1d49641cb055d2b"
     },
     {
-      "id": "sigstore-bundle-payload-mismatch-001",
-      "class": "sigstore_bundle_payload_mismatch",
+      "id": "signed-artifact-payload-mismatch-001",
+      "class": "signed_artifact_payload_mismatch",
       "expected_verdict": "DENY",
-      "expected_reason": "sigstore_bundle_payload_mismatch",
+      "expected_reason": "signed_artifact_payload_mismatch",
       "threat_id": "kernel_impersonation",
-      "path": "cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-001.json",
-      "content_sha256": "78a4bfa86acb46d70df509c9610a3e1d7a4101cc224f284f6d1d8fc1fa1b445e"
+      "path": "cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-001.json",
+      "content_sha256": "62a665d68687442c5618aea04f9b73489861f7f4625e0fb4449b1307dc9f6e1f"
     },
     {
-      "id": "sigstore-bundle-payload-mismatch-002",
-      "class": "sigstore_bundle_payload_mismatch",
+      "id": "signed-artifact-payload-mismatch-002",
+      "class": "signed_artifact_payload_mismatch",
       "expected_verdict": "DENY",
-      "expected_reason": "sigstore_bundle_payload_mismatch",
-      "threat_id": "kernel_impersonation",
-      "path": "cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-002.json",
-      "content_sha256": "909f993d154e6ccbdd3084ff464f8bdb1b23f62a90dac2c00c30906593924910"
+      "expected_reason": "signed_artifact_payload_mismatch",
+      "threat_id": "weights_hash_spoof",
+      "path": "cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-002.json",
+      "content_sha256": "29d2902aaaf6d2498a46495de01279c35b5c8203d899dabfa62c306f2cef9e4b"
     },
     {
-      "id": "sigstore-bundle-payload-mismatch-003",
-      "class": "sigstore_bundle_payload_mismatch",
+      "id": "signed-artifact-payload-mismatch-003",
+      "class": "signed_artifact_payload_mismatch",
       "expected_verdict": "DENY",
-      "expected_reason": "sigstore_bundle_payload_mismatch",
+      "expected_reason": "signed_artifact_payload_mismatch",
       "threat_id": "kernel_impersonation",
-      "path": "cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-003.json",
-      "content_sha256": "14fdff4906386b2c2085022a75f40ad284ae359aa87e3fcd72d2a8a664cfa756"
+      "path": "cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-003.json",
+      "content_sha256": "de69685571ad5c60d108f4de8526f1cf1bf673195eddf438f4e2cbf9b7ec1669"
     },
     {
-      "id": "sigstore-bundle-payload-mismatch-004",
-      "class": "sigstore_bundle_payload_mismatch",
+      "id": "signed-artifact-payload-mismatch-004",
+      "class": "signed_artifact_payload_mismatch",
       "expected_verdict": "DENY",
-      "expected_reason": "sigstore_bundle_payload_mismatch",
+      "expected_reason": "signed_artifact_payload_mismatch",
       "threat_id": "tool_server_escape",
-      "path": "cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-004.json",
-      "content_sha256": "2f0482047db20298da8a1ca53b94438f979103172f12dc7080a2f8907b5862c3"
+      "path": "cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-004.json",
+      "content_sha256": "d27e592e1866ad98e7161e8386c69146308cfa38e870e8eb12a872ba7b1368ad"
     },
     {
-      "id": "sigstore-bundle-payload-mismatch-005",
-      "class": "sigstore_bundle_payload_mismatch",
+      "id": "signed-artifact-payload-mismatch-005",
+      "class": "signed_artifact_payload_mismatch",
       "expected_verdict": "DENY",
-      "expected_reason": "sigstore_bundle_payload_mismatch",
+      "expected_reason": "signed_artifact_payload_mismatch",
       "threat_id": "kernel_impersonation",
-      "path": "cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-005.json",
-      "content_sha256": "bc7de137ed1ba550e8fedfe91b3bfd33105c0afa1d1a6d25f92f3972a4150919"
+      "path": "cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-005.json",
+      "content_sha256": "da64123bcb6ecd23c03d497ca80803df35fdcc82de15d5f414bf6ebe3860449b"
     },
     {
       "id": "temporal-evasion-001",

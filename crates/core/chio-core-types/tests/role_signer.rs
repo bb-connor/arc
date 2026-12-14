@@ -660,12 +660,24 @@ fn own_custody_helper_refuses_a_schema_outside_the_set() {
     assert!(!KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&"chio.not-registered.v1"));
 }
 
-/// CR-6 (ruled): the finding-pool mutation receipt is signed today as
-/// `chio.receipt.v1` with the finding-pool key. It gets its own schema id
-/// under FindingPool in a later wave; until then FindingPool may not sign
-/// the receipt schema, so that signing path is refused.
+/// CR-6 (ruled): the finding-pool mutation receipt has its own schema id
+/// under FindingPool. Only the FindingPool role signs it.
 #[test]
-fn finding_pool_refuses_the_receipt_schema_cr6() {
+fn finding_pool_role_signs_the_mutation_receipt_and_receipt_role_refuses_it() {
+    let schema_id = "chio.finding.pool-mutation-receipt.v1";
+    assert!(registered_wrapper_schema(schema_id));
+    assert_eq!(
+        registered_wrapper_schema_role(schema_id),
+        Some(AuthorityRole::FindingPool)
+    );
+    assert!(signs(AuthorityRole::FindingPool, schema_id));
+    assert!(refuses(AuthorityRole::Receipt, schema_id));
+}
+
+/// CR-6: the FindingPool key may not sign the ordinary receipt schema, so a
+/// mutation receipt signed as `chio.receipt.v1` cannot come from it.
+#[test]
+fn finding_pool_mutation_receipt_signed_as_chio_receipt_v1_is_refused() {
     assert!(!signs(AuthorityRole::FindingPool, "chio.receipt.v1"));
     assert_eq!(
         registered_wrapper_schema_role("chio.receipt.v1"),
@@ -1400,7 +1412,7 @@ fn role_table_matches_the_card() {
         (Capability, 21),
         (Checkpoint, 1),
         (ActiveResponse, 1),
-        (FindingPool, 2),
+        (FindingPool, 3),
         (Revocation, 4),
         (KeyLogOperator, 3),
         (KeyLogAuditor, 1),
@@ -1671,7 +1683,10 @@ fn producers_deleted_pending_removal_keep_their_schema_home() {
 /// for them, and no `RoleSigner` signs them.
 #[test]
 fn cold_root_seal_ids_have_no_role() {
-    assert_eq!(COLD_ROOT_SEAL_SCHEMAS, ["chio.seal.key-delegation.v1"]);
+    assert_eq!(
+        COLD_ROOT_SEAL_SCHEMAS,
+        ["chio.seal.key-delegation.v1", "chio.seal.operator-enrolment.v1"]
+    );
     for schema_id in COLD_ROOT_SEAL_SCHEMAS {
         assert!(registered_wrapper_schema(schema_id), "{schema_id}");
         assert_no_role(schema_id);
@@ -1725,9 +1740,9 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (291, 2, 0, 81, 49, 1)
+        (292, 2, 0, 78, 49, 2)
     );
-    assert_eq!(registry.len(), 424);
+    assert_eq!(registry.len(), 423);
 }
 
 #[test]
