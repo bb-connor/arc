@@ -97,6 +97,11 @@ pub struct FindingOperatorSecretSeeds {
     pub verifier_report: String,
     pub collateral: String,
     pub purchase: String,
+    /// FindingPool reservation signer, distinct from the purchase signer.
+    pub reservation_authority: String,
+    /// Capability issuer of seller offers. The purchase kernel issues and
+    /// verifies under it as its own `Capability` slot.
+    pub seller_capability_issuer: String,
     pub failed_delivery: String,
     pub challenge_evaluator: String,
     pub venue_finalization: String,
@@ -437,26 +442,24 @@ impl FindingOperatorProfile {
 
     pub fn purchase_keys(&self) -> Result<FindingOperatorPurchaseKeys, String> {
         self.validate()?;
-        let sellers = self
-            .sellers
-            .iter()
-            .map(|seller| canonical_keypair(&seller.signing_seed, "seller"))
-            .collect::<Result<Vec<_>, _>>()?;
         Ok(FindingOperatorPurchaseKeys {
-            listing: canonical_keypair(&self.secrets.listing, "listing")?,
             purchase: canonical_keypair(&self.secrets.purchase, "purchase")?,
+            reservation: canonical_keypair(
+                &self.secrets.reservation_authority,
+                "reservation authority",
+            )?,
+            seller_capability_issuer: canonical_keypair(
+                &self.secrets.seller_capability_issuer,
+                "seller capability issuer",
+            )?,
             failed_delivery: canonical_keypair(&self.secrets.failed_delivery, "failed delivery")?,
             status_operator: canonical_keypair(
                 &self.secrets.status_feed_operator,
                 "status feed operator",
             )?,
             kernel: canonical_keypair(&self.secrets.kernel, "kernel")?,
-            checkpoint: role_signer(
-                &self.secrets.checkpoint,
-                AuthorityRole::Checkpoint,
-                "checkpoint",
-            )?,
-            sellers,
+            dispatch: canonical_keypair(&self.secrets.dispatch, "dispatch")?,
+            checkpoint: canonical_keypair(&self.secrets.checkpoint, "checkpoint")?,
         })
     }
 
@@ -539,6 +542,22 @@ impl FindingOperatorProfile {
                 &self.secrets.purchase,
                 self.market.purchase.key().map_err(string_error)?,
                 "purchase",
+            ),
+            (
+                &self.secrets.reservation_authority,
+                self.market
+                    .reservation_authority
+                    .key()
+                    .map_err(string_error)?,
+                "reservation authority",
+            ),
+            (
+                &self.secrets.seller_capability_issuer,
+                self.market
+                    .seller_capability_issuer
+                    .key()
+                    .map_err(string_error)?,
+                "seller capability issuer",
             ),
             (
                 &self.secrets.failed_delivery,
