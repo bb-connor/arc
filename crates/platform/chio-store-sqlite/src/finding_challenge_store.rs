@@ -79,13 +79,15 @@ use input_validation::*;
 use std::sync::Arc;
 
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, RoleKeyResolver};
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_core::{sha256_hex, StoreMutationFence};
 use chio_finding::{
     verify_signed_challenge_outcome,
     FindingChallengeAuthorizationKind as ArtifactAuthorizationKind,
     FindingChallengeEvidenceKind as ArtifactEvidenceKind,
-    FindingChallengeVerdict as ArtifactVerdict, SignedFindingChallengeOutcome,
+    FindingChallengeVerdict as ArtifactVerdict, SignedFindingChallenge,
+    SignedFindingChallengeOutcome,
 };
 use chio_kernel::admission_operation::AdmissionOperationStoreError;
 use chio_settle::ConfirmedFindingImpairmentReconciliation;
