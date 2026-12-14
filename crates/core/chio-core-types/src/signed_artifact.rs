@@ -69,10 +69,6 @@ pub const CHIO_FINCRED_SOURCE_MEMBER_V1_SCHEMA: &str = "chio.fincred.source-memb
 pub const CHIO_FINCRED_SOURCE_CHECKPOINT_V1_SCHEMA: &str = "chio.fincred.source-checkpoint.v1";
 pub const CHIO_FINCRED_SOURCE_COMPLETENESS_ATTESTATION_V1_SCHEMA: &str =
     "chio.fincred.source-completeness-attestation.v1";
-pub const CHIO_FINANCIAL_AGENT_PASSPORT_SOURCE_MANIFEST_V1_SCHEMA: &str =
-    "chio.financial-agent-passport.source-manifest.v1";
-pub const CHIO_FINANCIAL_AGENT_PASSPORT_PRESENTATION_CHALLENGE_V1_SCHEMA: &str =
-    "chio.financial-agent-passport-presentation-challenge.v1";
 /// Cognition-market finding artifact.
 pub const CHIO_FINDING_V1_SCHEMA: &str = "chio.finding.v1";
 /// Cognition-market venue admission bundle.
