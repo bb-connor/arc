@@ -103,6 +103,11 @@ fn require(condition: bool, message: &str) -> Result<(), CliError> {
     }
 }
 
+fn policy_receipt_key(policy: &McpCageLaunchPolicy) -> Result<chio_core::PublicKey, CliError> {
+    chio_core::PublicKey::from_text(&policy.receipt.trusted_signer_public_key)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))
+}
+
 fn verify_policy_bound_enforcement(
     signed_policy: &str,
     receipt: &ChioReceipt,
@@ -163,13 +168,12 @@ fn verify_policy_bound_enforcement(
     let manifest = registry
         .authorize_cage_manifest(server_id)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    let key = chio_core::PublicKey::from_hex(&policy.receipt.trusted_signer_public_key)
-        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let key = policy_receipt_key(&policy)?;
     let enforcement = verify_signed_cage_receipt_with_trusted_key(receipt, &key)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let admitted_policy_digest = wire::body_digest(&policy)?;
     require(
-        enforcement.admitted_policy_digest.as_deref()
-            == Some(chio_core::sha256_hex(signed_policy.as_bytes()).as_str()),
+        enforcement.admitted_policy_digest.as_deref() == Some(admitted_policy_digest.as_str()),
         "receipt does not bind the complete admitted signed policy",
     )?;
     require(
@@ -228,8 +232,7 @@ fn verify_launch(
         trusted_policy_signer,
         brokered,
     )?;
-    let key = chio_core::PublicKey::from_hex(&policy.receipt.trusted_signer_public_key)
-        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let key = policy_receipt_key(&policy)?;
     let terminal = verify_signed_cage_receipt_with_trusted_key(&evidence.terminal, &key)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     require(
@@ -368,13 +371,13 @@ fn export_observations(
         .rollback_anchor_root
         .as_ref()
         .ok_or_else(|| CliError::cli_other_error("missing signed receipt rollback anchor"))?;
+    let key = policy_receipt_key(&policy)?;
     let store = chio_store_sqlite::SqliteReceiptStore::open_for_finding_pool(
         &policy.receipt.database_path,
         anchor,
+        cage_receipt_trust(&key)?,
     )
     .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    let key = chio_core::PublicKey::from_hex(&policy.receipt.trusted_signer_public_key)
-        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     let mut launches = BTreeMap::new();
     let mut since = u64::MAX;
     for id in receipt_ids {

@@ -37,7 +37,6 @@ pub(super) fn verify(
         "host record differs from original provisioning",
     )?;
     super::super::state::require_abi(&evidence.host_record.abi, "completed run")?;
-    super::native::verify(evidence, native_pins)?;
     observation(&evidence.bootstrap, "provision_swarm")?;
     require(
         evidence.bootstrap.action.parameters["runtime_id"] == runtime_id,
@@ -165,6 +164,7 @@ pub(super) fn verify(
         "allocation authority and aggregate limit differ",
     )?;
     let parents = calls::verify(evidence, &caps, key)?;
+    super::native::verify(evidence, native_pins)?;
     terminal(evidence, &parents, &workers, &tasks)
 }
 

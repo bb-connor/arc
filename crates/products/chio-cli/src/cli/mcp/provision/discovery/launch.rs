@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 
+use chio_core::crypto::{AuthorityRole, PublicKey, RoleSigner, Signer};
+
 use super::{CliError, ProvisionInputs};
 
 pub(super) struct DiscoveryChild(chio_cage::EnforcedChild);
@@ -15,14 +17,39 @@ pub(super) fn start(
     inputs: &ProvisionInputs,
     deadline: std::time::Instant,
 ) -> Result<(DiscoveryChild, File, File, File), CliError> {
+    with_discovery_authority(inputs.discovery_authority(), |signer, pinned| {
+        launch_discovery(inputs, deadline, signer, pinned)
+    })
+}
+
+fn with_discovery_authority<T>(
+    authority: Result<(&RoleSigner, &PublicKey), CliError>,
+    launch: impl FnOnce(&RoleSigner, &PublicKey) -> Result<T, CliError>,
+) -> Result<T, CliError> {
+    let (signer, pinned) = authority?;
+    if signer.role() != AuthorityRole::Manifest {
+        return Err(failure("discovery requires a Manifest signer"));
+    }
+    let current = signer.public_key().map_err(failure)?;
+    if current.id() != pinned.id() || current.as_bytes() != pinned.as_bytes() {
+        return Err(failure(chio_core::Error::SignerKeyMismatch));
+    }
+    launch(signer, pinned)
+}
+
+fn launch_discovery(
+    inputs: &ProvisionInputs,
+    deadline: std::time::Instant,
+    signer: &RoleSigner,
+    pinned: &PublicKey,
+) -> Result<(DiscoveryChild, File, File, File), CliError> {
     use chio_manifest::{
         RequiredPermissions, RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolManifest,
         VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
     };
 
-    // This ephemeral authority admits only a metadata-discovery process. No
-    // discovered tool is registered until its returned surface is validated.
-    let signer = chio_core::Keypair::generate();
+    // This dedicated registration admits only metadata discovery. The returned
+    // tool surface is reviewed separately and confers no admission grant.
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: inputs.server_id.clone(),
@@ -52,12 +79,17 @@ pub(super) fn start(
             environment_variables: None,
             native_syscall_profile: inputs.profile.syscall_profile,
         }),
-        public_key: signer.public_key().to_hex(),
+        signer: pinned.id(),
     };
-    let signed = chio_manifest::sign_manifest(&manifest, &signer).map_err(failure)?;
+    let signed = chio_manifest::sign_manifest(&manifest, signer).map_err(failure)?;
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::local())
+        .register_public_only(
+            signed,
+            &inputs.server_id,
+            pinned,
+            RuntimeToolTopology::local(),
+        )
         .map_err(failure)?;
     let ceilings = chio_cage::OperatorCeilings::new(
         inputs.profile.ceilings.read_paths.clone(),
@@ -112,3 +144,7 @@ fn with_stdio(mut child: DiscoveryChild) -> Result<(DiscoveryChild, File, File, 
 fn failure(error: impl std::fmt::Display) -> CliError {
     CliError::cli_other_error(format!("failed to launch MCP discovery: {error}"))
 }
+
+#[cfg(test)]
+#[path = "launch/tests.rs"]
+mod tests;

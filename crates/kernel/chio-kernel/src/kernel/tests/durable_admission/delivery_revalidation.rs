@@ -614,10 +614,16 @@ impl ToolServerConnection for LaunchedServer {
 }
 
 fn launch_receipt(
+    launch_pin: &chio_core::crypto::PublicKey,
     state: &str,
     decision: Option<chio_core::receipt::decision::Decision>,
 ) -> Result<chio_core::receipt::body::ChioReceipt, Box<dyn std::error::Error>> {
-    let keypair = chio_core::crypto::Keypair::from_seed(&[47; 32]);
+    use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+
+    let signer = RoleSigner::new(
+        AuthorityRole::Receipt,
+        Arc::new(Keypair::from_seed(&[47; 32])),
+    );
     let (receipt_kind, boundary_class, observation_outcome, trust_level) = if decision.is_some() {
         (
             chio_core::receipt::kinds::ReceiptKind::MediatedDecision,
@@ -633,9 +639,9 @@ fn launch_receipt(
             chio_core::receipt::kinds::TrustLevel::Verified,
         )
     };
-    Ok(chio_core::receipt::body::ChioReceipt::sign(
+    let launch = chio_core::receipt::body::ChioReceipt::sign(
         chio_core::receipt::body::ChioReceiptBody {
-            id: format!("launch-{state}"),
+            id: String::new(),
             timestamp: 1,
             capability_id: "launch-capability".to_owned(),
             tool_server: "durable-server".to_owned(),
@@ -643,7 +649,7 @@ fn launch_receipt(
             action: chio_core::receipt::decision::ToolCallAction::from_parameters(
                 serde_json::json!({"attempt_id": "attempt-1", "stage": "enforcement", "state": state}),
             )?,
-            decision,
+            decision: decision.clone(),
             receipt_kind,
             boundary_class,
             observation_outcome,
@@ -656,26 +662,35 @@ fn launch_receipt(
             metadata: None,
             trust_level,
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: launch_pin.id(),
+            subject: None,
         },
-        &keypair,
-    )?)
+        &signer,
+    )?;
+    assert!(launch.verify_signature(launch_pin)?);
+    assert!(launch.action.verify_hash()?);
+    assert_eq!(launch.action.parameters["state"], state);
+    assert_eq!(launch.decision, decision);
+    Ok(launch)
 }
 
 #[test]
 fn long_lived_server_binds_its_fully_enforced_launch_at_dispatch() -> TestResult {
     let (mut kernel, request, store, invocations) = durable_admission_fixture("launched-delivery");
+    let launch_pin = chio_core::crypto::Keypair::from_seed(&[47; 32]).public_key();
     let launch = launch_receipt(
+        &launch_pin,
         "fully_enforced",
         Some(chio_core::receipt::decision::Decision::Allow),
     )?;
+    let body_ref = chio_core::receipt::receipt_body_ref(&launch)?.to_hex();
     kernel.register_tool_server(Box::new(LaunchedServer {
         launch: launch.clone(),
         invocations: invocations.clone(),
     }));
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{response:?}");
+    assert_ne!(response.receipt.signer, launch_pin.id());
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
     let metadata = response
         .receipt
@@ -686,7 +701,7 @@ fn long_lived_server_binds_its_fully_enforced_launch_at_dispatch() -> TestResult
         metadata["native_launch"],
         serde_json::json!({
             "receipt_id": launch.id,
-            "receipt_sha256": sha256_hex(&chio_core::canonical_json_bytes(&launch)?),
+            "receipt_sha256": body_ref,
         })
     );
     assert_eq!(
@@ -698,11 +713,17 @@ fn long_lived_server_binds_its_fully_enforced_launch_at_dispatch() -> TestResult
 
 #[test]
 fn launch_without_full_enforcement_is_never_bound_and_denies_dispatch() -> TestResult {
-    let deny = || chio_core::receipt::decision::Decision::Deny {
+    use chio_core::receipt::decision::Decision;
+
+    let launch_pin = chio_core::crypto::Keypair::from_seed(&[47; 32]).public_key();
+    let deny = || Decision::Deny {
         reason: "native cage launch did not reach full enforcement".to_owned(),
         guard: "chio-cage".to_owned(),
     };
     for (state, decision) in [
+        // These signed Allow receipts isolate the state check from the decision check.
+        ("bootstrap_failed", Some(Decision::Allow)),
+        ("rejected", Some(Decision::Allow)),
         ("bootstrap_failed", Some(deny())),
         ("rejected", Some(deny())),
         ("exited", None),
@@ -711,11 +732,12 @@ fn launch_without_full_enforcement_is_never_bound_and_denies_dispatch() -> TestR
         let (mut kernel, request, store, invocations) =
             durable_admission_fixture("unenforced-delivery");
         kernel.register_tool_server(Box::new(LaunchedServer {
-            launch: launch_receipt(state, decision)?,
+            launch: launch_receipt(&launch_pin, state, decision)?,
             invocations: invocations.clone(),
         }));
         let response = kernel.evaluate_tool_call_blocking(&request)?;
         assert_eq!(response.verdict, Verdict::Deny, "{state}: {response:?}");
+        assert_ne!(response.receipt.signer, launch_pin.id());
         assert_eq!(invocations.load(Ordering::SeqCst), 0, "{state}");
         assert!(response
             .reason

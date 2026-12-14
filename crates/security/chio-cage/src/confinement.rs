@@ -1,5 +1,5 @@
 use chio_core::crypto::PublicKey;
-use chio_core::receipt::body::ChioReceipt;
+use chio_core::receipt::{body::ChioReceipt, receipt_body_ref};
 use serde::Deserialize;
 
 use crate::{
@@ -19,11 +19,10 @@ struct NativeLaunchReference {
 
 /// Render a tool-call receipt's tool-server confinement.
 ///
-/// Confined only when the receipt verifies under `trusted_kernel_key` and its
-/// kernel-bound `native_launch` reference names `launch` exactly: same id,
-/// same canonical digest, same tool server, signed by `trusted_launch_signer`,
-/// and in state `FullyEnforced`. Every other case renders unconfined with the
-/// reason taken from the receipt's signed `tool_origin`.
+/// Supply distinct, independently pinned Receipt keys for the kernel and
+/// launcher. Confinement requires both signatures, an exact launch id and
+/// body reference, the same tool server and a fully enforced launch. On any
+/// failure, report unconfined using the receipt's `tool_origin` classification.
 #[must_use]
 pub fn render_tool_confinement(
     receipt: &ChioReceipt,
@@ -53,8 +52,22 @@ fn bound_launch_is_fully_enforced(
     trusted_kernel_key: &PublicKey,
     trusted_launch_signer: &PublicKey,
 ) -> bool {
-    if &receipt.kernel_key != trusted_kernel_key
-        || !receipt.verify_integrity_embedded_key().unwrap_or(false)
+    let kernel_id = trusted_kernel_key.id();
+    let launcher_id = trusted_launch_signer.id();
+    if kernel_id == launcher_id
+        || receipt.signer != kernel_id
+        || launch.signer != launcher_id
+        || !matches!(receipt.verify_signature(trusted_kernel_key), Ok(true))
+        || !matches!(receipt.action.verify_hash(), Ok(true))
+    {
+        return false;
+    }
+    let Ok(body) = verify_signed_cage_receipt_with_trusted_key(launch, trusted_launch_signer)
+    else {
+        return false;
+    };
+    if body.enforcement_record.state != CageEnforcementState::FullyEnforced
+        || launch.tool_server != receipt.tool_server
     {
         return false;
     }
@@ -66,12 +79,6 @@ fn bound_launch_is_fully_enforced(
     else {
         return false;
     };
-    let Ok(launch_bytes) = chio_core::canonical_json_bytes(launch) else {
-        return false;
-    };
     reference.receipt_id == launch.id
-        && reference.receipt_sha256 == chio_core::sha256_hex(&launch_bytes)
-        && launch.tool_server == receipt.tool_server
-        && verify_signed_cage_receipt_with_trusted_key(launch, trusted_launch_signer)
-            .is_ok_and(|body| body.enforcement_record.state == CageEnforcementState::FullyEnforced)
+        && receipt_body_ref(launch).is_ok_and(|digest| reference.receipt_sha256 == digest.to_hex())
 }

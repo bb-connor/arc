@@ -26,10 +26,15 @@ fn run() -> chio_secret_broker::Result<()> {
             _ => return Err(invalid()),
         }
     }
+    let encoded = signer.ok_or_else(invalid)?;
+    let receipt_signer = PublicKey::from_text(&encoded).map_err(|_| invalid())?;
+    if receipt_signer.to_text() != encoded {
+        return Err(invalid());
+    }
     let config = PreparedBrokerMcpConfig::new(
         tenant.ok_or_else(invalid)?,
         tool.ok_or_else(invalid)?,
-        PublicKey::from_hex(&signer.ok_or_else(invalid)?).map_err(|_| invalid())?,
+        receipt_signer,
     )?;
     // SAFETY: the native cage launch transfers broker slot 8 exclusively to
     // this executable. No code above opens, adopts or replaces descriptors.

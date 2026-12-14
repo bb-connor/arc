@@ -1,4 +1,7 @@
 mod projection;
+mod signing;
+#[cfg(test)]
+mod tests;
 
 pub use projection::{
     CageBindingsProjection, CageEnforcementProjection, CageExitProjection, CageReceiptProjection,
@@ -6,7 +9,7 @@ pub use projection::{
 
 use serde::{Deserialize, Serialize};
 
-use chio_core::crypto::{PublicKey, SigningBackend};
+use chio_core::crypto::{PublicKey, RoleSigner};
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::kinds::{
@@ -282,29 +285,28 @@ struct CageReceiptMetadata {
     cage_receipt: CageReceiptBody,
 }
 
+/// The evaluated body, its one-use handle and the independently configured launch pin.
 #[derive(Debug)]
 pub struct PreparedCageReceipt {
     body: ChioReceiptBody,
     handle: ReceiptSigningHandle,
+    trusted_signer: PublicKey,
 }
 
 impl PreparedCageReceipt {
-    pub fn sign(self, backend: &dyn SigningBackend) -> Result<ChioReceipt, CageReceiptError> {
-        let receipt = ChioReceipt::sign_with_backend_using_handle(self.body, backend, self.handle)?;
-        verify_signed_cage_receipt(&receipt)?;
+    pub fn sign(self, signer: &RoleSigner) -> Result<ChioReceipt, CageReceiptError> {
+        let pinned = signing::PinnedReceiptSigner::new(signer, &self.trusted_signer)?;
+        let receipt = ChioReceipt::sign_with_handle(self.body, &pinned, self.handle)
+            .map_err(signing::signing_error)?;
+        verify_signed_cage_receipt_with_trusted_key(&receipt, &self.trusted_signer)?;
         Ok(receipt)
-    }
-
-    #[must_use]
-    pub fn into_signing_parts(self) -> (ChioReceiptBody, ReceiptSigningHandle) {
-        (self.body, self.handle)
     }
 }
 
 pub fn prepare_cage_receipt(
     mut cage_receipt: CageReceiptBody,
     context: &CageReceiptSigningContext,
-    kernel_key: PublicKey,
+    trusted_signer: PublicKey,
 ) -> Result<PreparedCageReceipt, CageReceiptError> {
     cage_receipt.validate()?;
     context.validate()?;
@@ -356,24 +358,35 @@ pub fn prepare_cage_receipt(
         metadata: Some(serde_json::to_value(metadata)?),
         trust_level,
         tenant_id: context.tenant_id.clone(),
-        kernel_key,
-        bbs_projection_version: None,
+        signer: trusted_signer.id(),
+        subject: None,
     };
-    Ok(PreparedCageReceipt { body, handle })
+    Ok(PreparedCageReceipt {
+        body,
+        handle,
+        trusted_signer,
+    })
 }
 
+/// Sign with the Receipt role under the independently configured launch key.
 pub fn sign_cage_receipt(
     cage_receipt: CageReceiptBody,
     context: &CageReceiptSigningContext,
-    backend: &dyn SigningBackend,
+    signer: &RoleSigner,
+    trusted_signer: &PublicKey,
 ) -> Result<ChioReceipt, CageReceiptError> {
-    prepare_cage_receipt(cage_receipt, context, backend.public_key()?)?.sign(backend)
+    prepare_cage_receipt(cage_receipt, context, trusted_signer.clone())?.sign(signer)
 }
 
-pub fn verify_signed_cage_receipt(
+/// Verify with the host's launch Receipt pin, including the complete cage projection.
+pub fn verify_signed_cage_receipt_with_trusted_key(
     receipt: &ChioReceipt,
+    trusted_kernel_key: &PublicKey,
 ) -> Result<CageReceiptBody, CageReceiptError> {
-    if !receipt.verify_integrity_embedded_key()? || !receipt.action.verify_hash()? {
+    if receipt.signer != trusted_kernel_key.id() {
+        return Err(CageReceiptError::UntrustedSigner);
+    }
+    if !receipt.verify_signature(trusted_kernel_key)? || !receipt.action.verify_hash()? {
         return Err(CageReceiptError::InvalidSignature);
     }
     validate_identifier(&receipt.capability_id)?;
@@ -427,36 +440,17 @@ pub fn verify_signed_cage_receipt(
         || receipt.redaction_mode != RedactionMode::Summary
         || !receipt.actor_chain.is_empty()
         || !receipt.evidence.is_empty()
-        || receipt.bbs_projection_version.is_some()
-        || receipt.bbs_signature.is_some()
+        || receipt.subject.is_some()
     {
         return Err(CageReceiptError::SemanticMismatch);
     }
     Ok(metadata.cage_receipt)
 }
 
-pub fn verify_signed_cage_receipt_with_trusted_key(
-    receipt: &ChioReceipt,
-    trusted_kernel_key: &PublicKey,
-) -> Result<CageReceiptBody, CageReceiptError> {
-    if &receipt.kernel_key != trusted_kernel_key {
-        return Err(CageReceiptError::UntrustedSigner);
-    }
-    verify_signed_cage_receipt(receipt)
-}
-
 #[derive(Debug)]
 pub enum CageReceiptPersistenceError<E> {
     Invalid(CageReceiptError),
     Sink(E),
-}
-
-pub fn persist_signed_cage_receipt<E>(
-    receipt: &ChioReceipt,
-    append_chio_receipt: impl FnOnce(&ChioReceipt) -> Result<(), E>,
-) -> Result<(), CageReceiptPersistenceError<E>> {
-    verify_signed_cage_receipt(receipt).map_err(CageReceiptPersistenceError::Invalid)?;
-    append_chio_receipt(receipt).map_err(CageReceiptPersistenceError::Sink)
 }
 
 pub fn persist_signed_cage_receipt_with_trusted_key<E>(

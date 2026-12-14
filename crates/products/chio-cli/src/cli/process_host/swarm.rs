@@ -118,10 +118,15 @@ fn routes(record: &Record) -> Result<BTreeMap<String, Route>, CliError> {
                     .ok_or_else(|| error("missing launch policy"))?,
                 crate::input::MAX_DOCUMENT_BYTES,
             )?;
-            (
-                "mcp",
-                hash(&(server, &manifest_sha256, sha256_hex(&launch)))?,
-            )
+            let trusted = crate::mcp_cli::parse_cage_policy_trust_root(
+                server
+                    .launch_policy_signer
+                    .as_deref()
+                    .ok_or_else(|| error("missing launch policy signer"))?,
+            )?;
+            let policy_digest =
+                crate::mcp_cli::verified_cage_policy_digest(&launch, &server.id, &trusted)?;
+            ("mcp", hash(&(server, &manifest_sha256, policy_digest))?)
         } else {
             ("chio", hash(&(&manifest_sha256, &record.config.mailboxes))?)
         };

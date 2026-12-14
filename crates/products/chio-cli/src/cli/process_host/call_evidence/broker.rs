@@ -131,11 +131,6 @@ pub(super) fn verify(
         .metadata
         .as_ref()
         .ok_or_else(|| error("missing call metadata"))?["native_launch"];
-    require(
-        reference["receipt_id"] == evidence.confinement.enforcement.id
-            && reference["receipt_sha256"] == hash(&evidence.confinement.enforcement)?,
-        "broker cage receipt differs from the original call's prepared connection",
-    )?;
     let server = trusted
         .servers
         .iter()
@@ -147,7 +142,7 @@ pub(super) fn verify(
         .iter()
         .find(|manifest| manifest.server_id == call.tool_server)
         .ok_or_else(|| error("missing selected broker manifest"))?;
-    let signer = PublicKey::from_hex(
+    let signer = PublicKey::from_text(
         server
             .launch_policy_signer
             .as_deref()
@@ -158,6 +153,19 @@ pub(super) fn verify(
         &evidence.confinement,
         &server.id,
         &signer,
+    )?;
+    let enforcement = &evidence.confinement.enforcement;
+    require(
+        reference
+            .as_object()
+            .is_some_and(|fields| fields.len() == 2)
+            && call.signer != enforcement.signer
+            && reference["receipt_id"] == enforcement.id
+            && reference["receipt_sha256"]
+                == chio_core::receipt::receipt_body_ref(enforcement)
+                    .map_err(error)?
+                    .to_hex(),
+        "broker cage receipt differs from the original call's prepared connection",
     )?;
     require(
         window.target_argv == server.command
@@ -202,7 +210,7 @@ pub(super) fn export(
         .iter()
         .find(|server| server.id == call.tool_server)
         .ok_or_else(|| error("missing broker route"))?;
-    let signer = PublicKey::from_hex(
+    let signer = PublicKey::from_text(
         server
             .launch_policy_signer
             .as_deref()

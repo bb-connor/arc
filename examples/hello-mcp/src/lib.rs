@@ -6,13 +6,13 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::CapabilityToken,
 };
-use chio_core::crypto::Keypair;
+use chio_core::{AuthorityRole, Keypair, RoleSigner};
 use chio_kernel::{
     ChioKernel, KernelConfig, KernelError, ToolCallOutput, ToolCallRequest, ToolServerConnection,
     DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
-use chio_manifest::{ToolDefinition, ToolManifest};
+use chio_manifest::{RuntimeToolTopology, ToolDefinition, ToolManifest, VerifiedManifestRegistry};
 use chio_mcp_edge::{ChioMcpEdge, McpEdgeConfig};
 use serde_json::{json, Value};
 
@@ -57,12 +57,19 @@ pub struct HelloMcpDemoState {
     kernel: ChioKernel,
     capability: CapabilityToken,
     agent_id: String,
-    manifest: ToolManifest,
+    registry: VerifiedManifestRegistry,
 }
 
 impl HelloMcpDemoState {
-    fn into_edge_parts(self) -> (ChioKernel, CapabilityToken, String, ToolManifest) {
-        (self.kernel, self.capability, self.agent_id, self.manifest)
+    fn into_edge_parts(
+        self,
+    ) -> (
+        ChioKernel,
+        CapabilityToken,
+        String,
+        VerifiedManifestRegistry,
+    ) {
+        (self.kernel, self.capability, self.agent_id, self.registry)
     }
 
     fn into_bridge_parts(self) -> (ChioKernel, CapabilityToken, String) {
@@ -91,8 +98,14 @@ fn kernel_config(authority: Keypair) -> KernelConfig {
     }
 }
 
-pub fn demo_manifest() -> ToolManifest {
-    let manifest_key = Keypair::generate();
+fn manifest_signer() -> (RoleSigner, chio_core::PublicKey) {
+    let key = Keypair::generate();
+    let pin = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, std::sync::Arc::new(key));
+    (signer, pin)
+}
+
+pub fn demo_manifest(signer: chio_core::KeyId) -> ToolManifest {
     ToolManifest {
         schema: chio_manifest::TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: SERVER_ID.to_string(),
@@ -127,8 +140,23 @@ pub fn demo_manifest() -> ToolManifest {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: manifest_key.public_key().to_hex(),
+        signer,
     }
+}
+
+fn register_manifest(
+    signed: chio_manifest::SignedManifest,
+    pin: &chio_core::PublicKey,
+) -> Result<VerifiedManifestRegistry, chio_manifest::VerifiedManifestAdmissionError> {
+    let mut registry = VerifiedManifestRegistry::default();
+    registry.register_public_only(signed, SERVER_ID, pin, RuntimeToolTopology::local())?;
+    Ok(registry)
+}
+
+fn demo_registry() -> HelloMcpResult<VerifiedManifestRegistry> {
+    let (signer, pin) = manifest_signer();
+    let signed = chio_manifest::sign_manifest(&demo_manifest(pin.id()), &signer)?;
+    Ok(register_manifest(signed, &pin)?)
 }
 
 pub fn build_demo_state() -> HelloMcpResult<HelloMcpDemoState> {
@@ -163,18 +191,18 @@ pub fn build_demo_state() -> HelloMcpResult<HelloMcpDemoState> {
         kernel,
         capability,
         agent_id: agent.public_key().to_hex(),
-        manifest: demo_manifest(),
+        registry: demo_registry()?,
     })
 }
 
 pub fn make_edge() -> HelloMcpResult<ChioMcpEdge> {
-    let (kernel, capability, agent_id, manifest) = build_demo_state()?.into_edge_parts();
-    ChioMcpEdge::new(
+    let (kernel, capability, agent_id, registry) = build_demo_state()?.into_edge_parts();
+    ChioMcpEdge::new_with_manifest_registry(
         McpEdgeConfig::default(),
         kernel,
         agent_id,
         vec![capability],
-        vec![manifest],
+        &registry,
     )
     .map_err(|error| -> Box<dyn Error + Send + Sync> {
         format!("create hello-mcp edge: {error}").into()
@@ -301,6 +329,27 @@ mod tests {
     use chio_kernel::{KernelError, ToolServerConnection};
     use serde_json::{json, Value};
     use std::io::Cursor;
+
+    #[test]
+    fn foreign_manifest_pin_is_refused() -> HelloMcpResult<()> {
+        let (signer, pin) = super::manifest_signer();
+        let foreign_pin = super::Keypair::generate().public_key();
+        assert_ne!(pin.id(), foreign_pin.id());
+        let signed = chio_manifest::sign_manifest(&super::demo_manifest(pin.id()), &signer)?;
+        let registry = super::register_manifest(signed.clone(), &pin)?;
+        let verified = registry
+            .verified_manifest(super::SERVER_ID)
+            .ok_or("missing verified MCP manifest")?;
+        assert_eq!(verified.manifest.signer, pin.id());
+        chio_manifest::verify_manifest(verified, &pin)?;
+        assert!(matches!(
+            super::register_manifest(signed, &foreign_pin),
+            Err(chio_manifest::VerifiedManifestAdmissionError::Manifest(
+                chio_manifest::ManifestError::VerificationFailed
+            ))
+        ));
+        Ok(())
+    }
 
     #[test]
     fn inbound_authority_example_bounds_frames_before_whitespace_or_json() {

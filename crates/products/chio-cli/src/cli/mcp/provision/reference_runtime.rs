@@ -47,6 +47,14 @@ pub(crate) struct ProvisionReferenceRuntimeArgs {
     #[arg(long, value_name = "PATH")]
     pub runtime_security_dir: Option<PathBuf>,
 
+    /// Existing operator seed directory with separate role-bound slots.
+    #[arg(long, value_name = "PATH")]
+    pub authority_seed_dir: PathBuf,
+
+    /// Independent public registration for this server and all required roles.
+    #[arg(long, value_name = "PATH")]
+    pub authority_pins: PathBuf,
+
     /// Static position-independent `chio-cage-init` the policy binds.
     #[arg(long, value_name = "PATH")]
     pub cage_init: PathBuf,
@@ -209,6 +217,8 @@ pub(crate) fn cmd_provision_reference_runtime(
         profile,
         &args.output_dir,
         args.runtime_security_dir.as_deref(),
+        &args.authority_seed_dir,
+        &args.authority_pins,
         match (&args.tools_fixture, args.discover_tools) {
             (Some(fixture), false) => ToolSurfaceSource::Fixture(fixture),
             _ => ToolSurfaceSource::Discovered,

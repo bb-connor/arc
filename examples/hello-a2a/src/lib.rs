@@ -4,7 +4,7 @@ use std::io::{self, BufRead, Write};
 
 use chio_a2a_edge::{A2aEdgeConfig, A2aKernelExecutionContext, ChioA2aEdge};
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core::crypto::Keypair;
+use chio_core::{AuthorityRole, Keypair, RoleSigner};
 use chio_kernel::{
     ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallChunk, ToolCallStream,
     ToolServerConnection, ToolServerStreamResult, DEFAULT_CHECKPOINT_BATCH_SIZE,
@@ -18,8 +18,11 @@ const TOOL_NAME: &str = "hello_task";
 
 pub type HelloA2aResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
-fn manifest_signer() -> Keypair {
-    Keypair::from_seed(&[75; 32])
+fn manifest_signer() -> (RoleSigner, chio_core::PublicKey) {
+    let key = Keypair::generate();
+    let pin = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, std::sync::Arc::new(key));
+    (signer, pin)
 }
 
 struct HelloStreamServer;
@@ -108,7 +111,7 @@ fn kernel_config() -> KernelConfig {
     }
 }
 
-pub fn demo_manifest() -> ToolManifest {
+pub fn demo_manifest(signer: chio_core::KeyId) -> ToolManifest {
     ToolManifest {
         schema: chio_manifest::TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: SERVER_ID.to_string(),
@@ -136,15 +139,22 @@ pub fn demo_manifest() -> ToolManifest {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: manifest_signer().public_key().to_hex(),
+        signer,
     }
 }
 
 fn demo_registry() -> HelloA2aResult<VerifiedManifestRegistry> {
-    let signer = manifest_signer();
-    let signed = chio_manifest::sign_manifest(&demo_manifest(), &signer)?;
+    let (signer, pin) = manifest_signer();
+    let signed = chio_manifest::sign_manifest(&demo_manifest(pin.id()), &signer)?;
+    Ok(register_manifest(signed, &pin)?)
+}
+
+fn register_manifest(
+    signed: chio_manifest::SignedManifest,
+    pin: &chio_core::PublicKey,
+) -> Result<VerifiedManifestRegistry, chio_manifest::VerifiedManifestAdmissionError> {
     let mut registry = VerifiedManifestRegistry::default();
-    registry.register_public_only(signed, &signer.public_key(), RuntimeToolTopology::local())?;
+    registry.register_public_only(signed, SERVER_ID, pin, RuntimeToolTopology::local())?;
     Ok(registry)
 }
 
@@ -282,6 +292,27 @@ mod tests {
     use chio_kernel::{KernelError, ToolServerConnection};
     use serde_json::{json, Value};
     use std::io::Cursor;
+
+    #[test]
+    fn foreign_manifest_pin_is_refused() -> HelloA2aResult<()> {
+        let (signer, pin) = super::manifest_signer();
+        let foreign_pin = super::Keypair::generate().public_key();
+        assert_ne!(pin.id(), foreign_pin.id());
+        let signed = chio_manifest::sign_manifest(&super::demo_manifest(pin.id()), &signer)?;
+        let registry = super::register_manifest(signed.clone(), &pin)?;
+        let verified = registry
+            .verified_manifest(super::SERVER_ID)
+            .ok_or("missing verified A2A manifest")?;
+        assert_eq!(verified.manifest.signer, pin.id());
+        chio_manifest::verify_manifest(verified, &pin)?;
+        assert!(matches!(
+            super::register_manifest(signed, &foreign_pin),
+            Err(chio_manifest::VerifiedManifestAdmissionError::Manifest(
+                chio_manifest::ManifestError::VerificationFailed
+            ))
+        ));
+        Ok(())
+    }
 
     #[test]
     fn inbound_authority_example_bounds_frames_before_whitespace_or_json() {

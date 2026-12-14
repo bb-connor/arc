@@ -104,7 +104,8 @@ pub(crate) use cage_policy::{
     export_native_launch_observations,
 };
 pub(crate) use cage_policy::{
-    load_native_mcp_launch, parse_cage_policy_trust_root, SignedCagePolicyLaunchFactory,
+    load_native_mcp_launch, parse_cage_policy_trust_root, verified_cage_policy_digest,
+    SignedCagePolicyLaunchFactory,
 };
 pub(crate) use cage_policy::{
     verify_broker_native_launch_evidence, verify_native_launch_evidence,

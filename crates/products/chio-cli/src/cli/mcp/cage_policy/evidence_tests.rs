@@ -1,8 +1,8 @@
 //! Synthetic signed fixtures check composition, not actual kernel enforcement.
-use super::super::tests::{policy, signed_policy};
+use super::super::tests::{policy, receipt_signer, signed_policy};
 use super::*;
 use chio_cage::*;
-use chio_core::{canonical_json_bytes, Ed25519Backend, Keypair};
+use chio_core::{canonical_json_bytes, AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_manifest::NativeSyscallProfile;
 use serde_json::json;
 
@@ -19,6 +19,16 @@ fn refusal<T>(result: std::result::Result<T, CliError>, label: &str, expected: &
     } else {
         Err(format!("{label}: unexpected refusal: {message}").into())
     }
+}
+
+fn receipt_authority(policy: &McpCageLaunchPolicy) -> Result<(RoleSigner, PublicKey)> {
+    let pin = policy_receipt_key(policy)?;
+    let keypair = receipt_signer();
+    assert_eq!(keypair.public_key().as_bytes(), pin.as_bytes());
+    Ok((
+        RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair)),
+        pin,
+    ))
 }
 
 fn fixture() -> Result<(NativeLaunchEvidence, McpCageLaunchPolicy, Keypair)> {
@@ -83,8 +93,9 @@ fn fixture() -> Result<(NativeLaunchEvidence, McpCageLaunchPolicy, Keypair)> {
         "3".repeat(64),
         policy.receipt.tenant_id.clone(),
     )?
-    .with_admitted_policy_digest(chio_core::sha256_hex(signed_policy.as_bytes()))?;
-    let backend = Ed25519Backend::new(signer.clone());
+    .with_admitted_policy_digest(wire::body_digest(&policy)?)?;
+    let (backend, receipt_pin) = receipt_authority(&policy)?;
+    assert_ne!(receipt_pin.id(), signer.public_key().id());
     let enforcement = sign_cage_receipt(
         CageReceiptBody::new(
             "attempt-1",
@@ -95,6 +106,7 @@ fn fixture() -> Result<(NativeLaunchEvidence, McpCageLaunchPolicy, Keypair)> {
         )?,
         &context,
         &backend,
+        &receipt_pin,
     )?;
     let terminal = sign_cage_receipt(
         CageReceiptBody::new(
@@ -114,6 +126,7 @@ fn fixture() -> Result<(NativeLaunchEvidence, McpCageLaunchPolicy, Keypair)> {
         )?,
         &context,
         &backend,
+        &receipt_pin,
     )?;
     Ok((
         NativeLaunchEvidence {
@@ -172,8 +185,22 @@ fn native_run_evidence_requires_external_policy_pin_and_same_observed_launch() -
             "native launch evidence: receipt does not bind the complete admitted signed policy",
         )?;
     }
+    let mut other_policy = policy.clone();
+    let other_receipt_pin = Keypair::from_seed(&[98; 32]).public_key();
+    other_policy.receipt.trusted_signer_public_key = other_receipt_pin.to_text();
+    let mut untrusted = evidence.clone();
+    untrusted.signed_policy =
+        String::from_utf8(canonical_json_bytes(&signed_policy(other_policy, &signer))?)?;
+    refusal(
+        verify(&untrusted),
+        "policy-replaced-receipt-pin",
+        &CageReceiptError::UntrustedSigner.to_string(),
+    )?;
+
     let mut changed = evidence.clone();
-    let mut terminal = verify_signed_cage_receipt(&evidence.terminal)?;
+    let (backend, receipt_pin) = receipt_authority(&policy)?;
+    let mut terminal =
+        verify_signed_cage_receipt_with_trusted_key(&evidence.terminal, &receipt_pin)?;
     terminal.attempt_id = "another-launch".into();
     let context = CageReceiptSigningContext::new(
         policy.receipt.capability_id.clone(),
@@ -182,11 +209,12 @@ fn native_run_evidence_requires_external_policy_pin_and_same_observed_launch() -
         "3".repeat(64),
         policy.receipt.tenant_id.clone(),
     )?
-    .with_admitted_policy_digest(chio_core::sha256_hex(evidence.signed_policy.as_bytes()))?;
+    .with_admitted_policy_digest(wire::body_digest(&policy)?)?;
     // The complete-policy commitment supplements the observed executable and
     // execution-identity checks. A matching policy tag alone is insufficient.
     for field in ["helper", "target", "identity"] {
-        let mut observed = verify_signed_cage_receipt(&evidence.enforcement)?;
+        let mut observed =
+            verify_signed_cage_receipt_with_trusted_key(&evidence.enforcement, &receipt_pin)?;
         let full = observed
             .enforcement_record
             .fully_enforced
@@ -204,7 +232,7 @@ fn native_run_evidence_requires_external_policy_pin_and_same_observed_launch() -
             }
         }
         observed.bindings = Some(CageReceiptBindings::from_prepared(&full.prepared));
-        let receipt = sign_cage_receipt(observed, &context, &Ed25519Backend::new(signer.clone()))?;
+        let receipt = sign_cage_receipt(observed, &context, &backend, &receipt_pin)?;
         let error = verify_policy_bound_enforcement(
             &evidence.signed_policy,
             &receipt,
@@ -219,7 +247,7 @@ fn native_run_evidence_requires_external_policy_pin_and_same_observed_launch() -
             "{field}: {error}"
         );
     }
-    changed.terminal = sign_cage_receipt(terminal, &context, &Ed25519Backend::new(signer.clone()))?;
+    changed.terminal = sign_cage_receipt(terminal, &context, &backend, &receipt_pin)?;
     refusal(
         verify(&changed),
         "terminal-other-launch",
@@ -236,12 +264,26 @@ fn native_start_verification_binds_original_receipt_without_claiming_exit() -> R
     let receipt_path = directory.path().join("receipt.json");
     std::fs::write(&policy_path, &evidence.signed_policy)?;
     std::fs::write(&receipt_path, canonical_json_bytes(&evidence.enforcement)?)?;
-    let pin = signer.public_key().to_hex();
+    let pin = signer.public_key().to_text();
     let target = &policy.runtime.target_binding_digest;
     let verify = |server: &str, key: &str, id: &str, target: &str| {
         verify_native_start_file(&policy_path, &receipt_path, server, key, id, target)
     };
     verify("cage-policy-test", &pin, &evidence.enforcement.id, target)?;
+    let padded = format!("{pin}=");
+    let malformed = PublicKey::from_text(&padded)
+        .err()
+        .ok_or("accepted padded pk1")?;
+    refusal(
+        verify(
+            "cage-policy-test",
+            &padded,
+            &evidence.enforcement.id,
+            target,
+        ),
+        "start-malformed-policy-pin",
+        &malformed.to_string(),
+    )?;
     refusal(
         verify("other-server", &pin, &evidence.enforcement.id, target),
         "start-other-server",
@@ -250,7 +292,7 @@ fn native_start_verification_binds_original_receipt_without_claiming_exit() -> R
     refusal(
         verify(
             "cage-policy-test",
-            &Keypair::from_seed(&[92; 32]).public_key().to_hex(),
+            &Keypair::from_seed(&[92; 32]).public_key().to_text(),
             &evidence.enforcement.id,
             target,
         ),
@@ -362,7 +404,7 @@ fn native_policy_substitutions_by_the_same_operator_fail_all_verifiers() -> Resu
             &policy_path,
             &receipt_path,
             "cage-policy-test",
-            &signer.public_key().to_hex(),
+            &signer.public_key().to_text(),
             &evidence.enforcement.id,
             &policy.runtime.target_binding_digest,
         )
@@ -391,22 +433,58 @@ fn native_policy_substitutions_by_the_same_operator_fail_all_verifiers() -> Resu
         )?;
         assert_eq!(std::fs::read(&receipt_path)?, original_receipt);
     }
-    // A fresh policy signer also cannot relabel the original signed launch.
-    let replacement = Keypair::from_seed(&[93; 32]);
+    // The external trust root authenticates the signer. Only the unsigned
+    // policy body contributes to the receipt's admitted policy commitment.
+    let replacement = Keypair::from_seed(&[97; 32]);
     let mut changed = evidence.clone();
-    changed.signed_policy =
-        String::from_utf8(canonical_json_bytes(&signed_policy(policy, &replacement))?)?;
+    changed.signed_policy = String::from_utf8(canonical_json_bytes(&signed_policy(
+        policy.clone(),
+        &replacement,
+    ))?)?;
+    refusal(
+        verify_native_launch_evidence(&changed, "cage-policy-test", &signer.public_key()),
+        "policy-replacement-signer",
+        "cage launch policy is not signed by the configured trust root",
+    )?;
+    let repinned = decode_cage_policy(
+        &policy_path,
+        changed.signed_policy.as_bytes(),
+        &replacement.public_key(),
+    )?;
+    assert_eq!(wire::body_digest(&repinned)?, wire::body_digest(&policy)?);
+    let mut alternate = policy;
+    alternate.limits.launch_timeout_ms += 1;
+    changed.signed_policy = String::from_utf8(canonical_json_bytes(&signed_policy(
+        alternate,
+        &replacement,
+    ))?)?;
     refusal(
         verify_native_launch_evidence(&changed, "cage-policy-test", &replacement.public_key()),
-        "policy-replacement-signer",
+        "policy-replacement-signer-changed-body",
         "native launch evidence: receipt does not bind the complete admitted signed policy",
     )?;
     Ok(())
 }
 
 #[test]
+fn native_evidence_accepts_a_fresh_signature_over_the_same_policy_body() -> Result {
+    let (mut evidence, policy, signer) = fixture()?;
+    let resigned = String::from_utf8(canonical_json_bytes(&signed_policy(policy, &signer))?)?;
+    assert_ne!(resigned, evidence.signed_policy);
+    evidence.signed_policy = resigned;
+    let window =
+        verify_native_launch_evidence(&evidence, "cage-policy-test", &signer.public_key())?;
+    assert_eq!(
+        (window.started_at_unix_ms, window.exited_at_unix_ms),
+        (1300, 2000)
+    );
+    Ok(())
+}
+
+#[test]
 fn native_policy_verification_rejects_legacy_and_mismatched_terminal_commitments() -> Result {
     let (mut evidence, policy, signer) = fixture()?;
+    let (backend, receipt_pin) = receipt_authority(&policy)?;
     let legacy_context = CageReceiptSigningContext::new(
         policy.receipt.capability_id,
         "cage-policy-test",
@@ -414,10 +492,11 @@ fn native_policy_verification_rejects_legacy_and_mismatched_terminal_commitments
         "3".repeat(64),
         policy.receipt.tenant_id,
     )?;
-    let backend = Ed25519Backend::new(signer.clone());
-    let mut terminal = verify_signed_cage_receipt(&evidence.terminal)?;
+    let mut terminal =
+        verify_signed_cage_receipt_with_trusted_key(&evidence.terminal, &receipt_pin)?;
     terminal.admitted_policy_digest = None;
-    evidence.terminal = sign_cage_receipt(terminal.clone(), &legacy_context, &backend)?;
+    evidence.terminal =
+        sign_cage_receipt(terminal.clone(), &legacy_context, &backend, &receipt_pin)?;
     refusal(
         verify_native_launch_evidence(&evidence, "cage-policy-test", &signer.public_key()),
         "terminal-legacy-context",
@@ -426,15 +505,16 @@ fn native_policy_verification_rejects_legacy_and_mismatched_terminal_commitments
     let alternate = legacy_context
         .clone()
         .with_admitted_policy_digest("a".repeat(64))?;
-    evidence.terminal = sign_cage_receipt(terminal, &alternate, &backend)?;
+    evidence.terminal = sign_cage_receipt(terminal, &alternate, &backend, &receipt_pin)?;
     refusal(
         verify_native_launch_evidence(&evidence, "cage-policy-test", &signer.public_key()),
         "terminal-alternate-context",
         "native launch evidence: enforcement and terminal receipts belong to different launches",
     )?;
-    let mut legacy = verify_signed_cage_receipt(&evidence.enforcement)?;
+    let mut legacy =
+        verify_signed_cage_receipt_with_trusted_key(&evidence.enforcement, &receipt_pin)?;
     legacy.admitted_policy_digest = None;
-    evidence.enforcement = sign_cage_receipt(legacy, &legacy_context, &backend)?;
+    evidence.enforcement = sign_cage_receipt(legacy, &legacy_context, &backend, &receipt_pin)?;
     let error = verify_policy_bound_enforcement(
         &evidence.signed_policy,
         &evidence.enforcement,
@@ -476,7 +556,10 @@ fn native_observation_keeps_missing_exit_distinct_and_rejects_substituted_termin
     observed.terminal = Some(evidence.terminal.clone());
     assert_eq!(verify(&observed)?.exited_at_unix_ms, Some(2000));
 
-    let mut terminal = verify_signed_cage_receipt(&evidence.terminal)?;
+    let (backend, receipt_pin) = receipt_authority(&policy)?;
+    let policy_digest = wire::body_digest(&policy)?;
+    let mut terminal =
+        verify_signed_cage_receipt_with_trusted_key(&evidence.terminal, &receipt_pin)?;
     terminal.attempt_id = "unrelated-attempt".into();
     let context = CageReceiptSigningContext::new(
         policy.receipt.capability_id,
@@ -485,11 +568,12 @@ fn native_observation_keeps_missing_exit_distinct_and_rejects_substituted_termin
         "3".repeat(64),
         policy.receipt.tenant_id,
     )?
-    .with_admitted_policy_digest(chio_core::sha256_hex(observed.signed_policy.as_bytes()))?;
+    .with_admitted_policy_digest(policy_digest)?;
     observed.terminal = Some(sign_cage_receipt(
         terminal,
         &context,
-        &Ed25519Backend::new(signer.clone()),
+        &backend,
+        &receipt_pin,
     )?);
     refusal(
         verify(&observed),

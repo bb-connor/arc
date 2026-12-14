@@ -5,11 +5,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use chio_core::receipt::{body::ChioReceipt, receipt_body_ref};
 use chio_core::{
-    CompletionResult, PromptDefinition, PromptResult, ResourceContent, ResourceDefinition,
-    ResourceTemplateDefinition, SigningBackend,
+    AuthorityRole, CompletionResult, PromptDefinition, PromptResult, ResourceContent,
+    ResourceDefinition, ResourceTemplateDefinition, RoleSigner, Signer,
 };
-use chio_kernel::{NestedFlowBridge, ReceiptStore, ToolDispatchContext};
+use chio_kernel::{NestedFlowBridge, ReceiptStore, ReceiptStoreError, ToolDispatchContext};
 use serde_json::json;
 use tracing::{debug, warn};
 
@@ -38,6 +39,10 @@ use ingress_budget::{AccountedMessage, IngressBudget};
 
 include!("stdio_parts/transport.inc");
 include!("stdio_parts/lifecycle_and_tests.inc");
+
+#[cfg(test)]
+#[path = "stdio_parts/receipt_tests.rs"]
+mod receipt_tests;
 
 #[path = "stdio_writer.rs"]
 mod writer;

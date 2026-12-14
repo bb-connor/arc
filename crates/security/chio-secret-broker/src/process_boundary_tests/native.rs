@@ -39,6 +39,54 @@ enum DeliveryRoute {
     ConfinedMcp,
 }
 
+fn remote_manifests(
+    config: &BrokerDaemonConfig,
+    caller: PublicKey,
+) -> std::result::Result<Arc<chio_manifest::VerifiedManifestRegistry>, Box<dyn std::error::Error>> {
+    use chio_core_types::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver, RoleSigner};
+
+    // Preselect the publisher independently of the authority serving dispatch.
+    let publisher = Keypair::from_seed(&[216; 32]);
+    let pin = publisher.public_key();
+    let pins = [
+        (AuthorityRole::Manifest, pin.clone()),
+        (AuthorityRole::Dispatch, config.trusted_authority.clone()),
+        (
+            AuthorityRole::Capability,
+            config.trusted_capability_issuer.clone(),
+        ),
+        (AuthorityRole::SecretBroker, config.broker_identity.clone()),
+        (
+            AuthorityRole::AuditRunner,
+            config.trusted_audit_runner.clone(),
+        ),
+        (AuthorityRole::Subject, caller),
+        (AuthorityRole::Subject, config.admin.subject.clone()),
+    ]
+    .into_iter()
+    .chain(
+        config
+            .admin
+            .trusted_approvers
+            .iter()
+            .cloned()
+            .map(|key| (AuthorityRole::Subject, key)),
+    )
+    .chain(
+        config
+            .enterprise_migration
+            .trusted_transition_signers
+            .iter()
+            .cloned()
+            .map(|key| (AuthorityRole::OperatorConfig, key)),
+    );
+    let registered_key = DisjointRoleKeys::from_pins(pins)?
+        .resolve(AuthorityRole::Manifest, &pin.id())
+        .ok_or("native broker manifest publisher is not enrolled")?;
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(publisher));
+    host::manifests(&signer, &registered_key, false)
+}
+
 #[test]
 fn native_kernel_broker_daemon_captures_once_and_sends_real_tls_without_secret_crossing(
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -173,19 +221,17 @@ fn run_native_delivery_with_observer_delay(
     #[cfg(feature = "real-linux-enforcement")]
     let confined = (route == DeliveryRoute::ConfinedMcp)
         .then(|| {
-            confined::ConfinedDelivery::new(
-                tool_directory.path(),
-                &fixture.config,
-                broker.id(),
-                &authority_key,
-            )
+            confined::ConfinedDelivery::new(tool_directory.path(), &fixture.config, broker.id())
         })
         .transpose()?;
     let (connection, registry) = match route {
-        DeliveryRoute::Direct => (None, host::manifests(&authority_key, false)?),
+        DeliveryRoute::Direct => (
+            None,
+            remote_manifests(&fixture.config, caller.public_key())?,
+        ),
         DeliveryRoute::ObservedMcp => (
             Some(tool.clone() as Arc<dyn crate::kernel_admission::BrokerMcpToolConnection>),
-            host::manifests(&authority_key, false)?,
+            remote_manifests(&fixture.config, caller.public_key())?,
         ),
         #[cfg(feature = "real-linux-enforcement")]
         DeliveryRoute::ConfinedMcp => {

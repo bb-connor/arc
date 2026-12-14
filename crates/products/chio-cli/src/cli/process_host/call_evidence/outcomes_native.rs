@@ -11,7 +11,7 @@ pub(super) fn pins(values: &[String]) -> Result<BTreeMap<String, PublicKey>, Cli
             .ok_or_else(|| error("native policy pin must be SERVER=PUBLIC_KEY"))?;
         super::super::super::state::identifier(server)?;
         require(
-            pins.insert(server.to_owned(), PublicKey::from_hex(key).map_err(error)?)
+            pins.insert(server.to_owned(), PublicKey::from_text(key).map_err(error)?)
                 .is_none(),
             "duplicate native policy signer pin",
         )?;
@@ -55,16 +55,23 @@ pub(super) fn verify(
             .confinement
             .get(id)
             .ok_or_else(|| error("referenced native launch is absent"))?;
-        require(
-            launch.enforcement.id == id
-                && reference["receipt_sha256"] == hash(&launch.enforcement)?,
-            "native launch differs from original signed response reference",
-        )?;
         let key = pins
             .get(&call.tool_server)
             .ok_or_else(|| error("missing external native policy signer pin"))?;
         let mut window =
             crate::mcp_cli::verify_native_launch_observation(launch, &call.tool_server, key)?;
+        require(
+            reference
+                .as_object()
+                .is_some_and(|fields| fields.len() == 2)
+                && call.signer != launch.enforcement.signer
+                && launch.enforcement.id == id
+                && reference["receipt_sha256"]
+                    == chio_core::receipt::receipt_body_ref(&launch.enforcement)
+                        .map_err(error)?
+                        .to_hex(),
+            "native launch differs from original signed response reference",
+        )?;
         let server = run
             .host_record
             .config
@@ -82,19 +89,20 @@ pub(super) fn verify(
         require(
             hash(&window.manifest)? == hash(manifest)?
                 && server.command == window.target_argv
-                && server.launch_policy_signer.as_deref() == Some(key.to_hex().as_str()),
+                && server.launch_policy_signer.as_deref() == Some(key.to_text().as_str()),
             "native policy differs from original host configuration",
         )?;
-        let route = hash(&(
-            server,
-            hash(manifest)?,
-            sha256_hex(launch.signed_policy.as_bytes()),
-        ))?;
+        let policy_digest = crate::mcp_cli::verified_cage_policy_digest(
+            launch.signed_policy.as_bytes(),
+            &call.tool_server,
+            key,
+        )?;
+        let route = hash(&(server, hash(manifest)?, policy_digest))?;
         require(
             metadata["route"]["protocolTarget"] == format!("mcp://sha256/{route}")
                 && metadata["route"]["selectedRoute"] == format!("mcp:{}", call.tool_server)
                 && metadata["route"]["bridge"] == "mcp",
-            "native policy bytes differ from signed response route",
+            "native policy body differs from signed response route",
         )?;
         require(
             window.tools.contains(&call.tool_name)
@@ -170,7 +178,7 @@ pub(super) fn export(
             .iter()
             .find(|server| server.id == server_id)
             .ok_or_else(|| error("native server absent from operator configuration"))?;
-        let key = PublicKey::from_hex(
+        let key = PublicKey::from_text(
             server
                 .launch_policy_signer
                 .as_deref()

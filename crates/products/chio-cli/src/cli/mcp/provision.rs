@@ -30,6 +30,9 @@ use private_files::{restrict_private_file, validate_private_handle};
 mod reference_runtime;
 #[path = "provision/shared_objects.rs"]
 mod shared_objects;
+#[path = "provision/signers.rs"]
+mod signers;
+use signers::ProvisionSigners;
 
 pub(crate) use reference_runtime::{
     cmd_provision_reference_runtime, ProvisionReferenceRuntimeArgs,
@@ -60,21 +63,22 @@ const MAX_EXECUTABLE_BYTES: u64 = 1024 * 1024 * 1024;
 
 const REVIEWED_TOOLS_FILE: &str = "reviewed-tools.json";
 const SIGNED_MANIFEST_FILE: &str = "signed-manifest.json";
-const MANIFEST_SEED_FILE: &str = "manifest-signer.seed";
+const DISCOVERY_SEED_FILE: &str = "discovery/manifest.seed";
+const MANIFEST_SEED_FILE: &str = "manifest.seed";
 const MANIFEST_PUBLIC_KEY_FILE: &str = "manifest-public-key";
 const CAGE_POLICY_FILE: &str = "cage-launch-policy.json";
-const CAGE_POLICY_SEED_FILE: &str = "cage-policy-signer.seed";
+const CAGE_POLICY_SEED_FILE: &str = "operator_config.seed";
 const CAGE_POLICY_PUBLIC_KEY_FILE: &str = "cage-policy-signer";
-const MIGRATION_SEED_FILE: &str = "cage-migration-signer.seed";
+const MIGRATION_SEED_FILE: &str = "migration/operator_config.seed";
 const MIGRATION_PUBLIC_KEY_FILE: &str = "cage-migration-public-key";
 const MIGRATION_REGISTRATION_FILE: &str = "cage-migration-registration.json";
 const MIGRATION_DATABASE_FILE: &str = "enterprise-migration.sqlite3";
 const MIGRATION_DATABASE_WAL_FILE: &str = "enterprise-migration.sqlite3-wal";
 const MIGRATION_DATABASE_SHM_FILE: &str = "enterprise-migration.sqlite3-shm";
-const RECEIPT_SEED_FILE: &str = "cage-receipt-signer.seed";
+const RECEIPT_SEED_FILE: &str = "receipt.seed";
 const RECEIPT_PUBLIC_KEY_FILE: &str = "cage-receipt-public-key";
 const RECEIPT_DATABASE_FILE: &str = "cage-receipts.sqlite3";
-const CONTROL_AUTHORITY_SEED_FILE: &str = "control-authority.seed";
+const CONTROL_AUTHORITY_SEED_FILE: &str = "capability.seed";
 const CONTROL_AUTHORITY_PUBLIC_KEY_FILE: &str = "control-authority-public-key";
 const TARGET_COMMAND_FILE: &str = "target-command";
 const REPORT_FILE: &str = "provision-report.json";
@@ -207,6 +211,9 @@ impl From<ReviewedMcpTool> for chio_mcp_adapter::edge::McpToolInfo {
 }
 
 struct ProvisionInputs {
+    authority_seed_dir: PathBuf,
+    authority_pins: PathBuf,
+    signers: ProvisionSigners,
     profile: ProvisionProfile,
     output_directory: PathBuf,
     runtime_security_directory: PathBuf,
@@ -227,12 +234,17 @@ struct ProvisionInputs {
     server_version: String,
 }
 
-struct ProvisionSigners {
-    manifest: chio_core::Keypair,
-    policy: chio_core::Keypair,
-    migration: chio_core::Keypair,
-    receipt: chio_core::Keypair,
-    control_authority: chio_core::Keypair,
+impl ProvisionInputs {
+    fn discovery_authority(
+        &self,
+    ) -> Result<(&chio_core::RoleSigner, &chio_core::PublicKey), CliError> {
+        let authority = self.signers.discovery.as_ref().ok_or_else(|| {
+            CliError::cli_other_error(
+                "discovery requires a separately pinned Manifest authority".to_string(),
+            )
+        })?;
+        Ok((&authority.signer, &authority.pin))
+    }
 }
 
 struct StagingDirectory {
@@ -272,6 +284,8 @@ fn resolve_inputs(
     mut profile: ProvisionProfile,
     output_dir: &Path,
     runtime_security_dir: Option<&Path>,
+    authority_seed_dir: &Path,
+    authority_pins: &Path,
     tool_surface: ToolSurfaceSource<'_>,
     target: &Path,
     target_args: &[String],
@@ -303,7 +317,23 @@ fn resolve_inputs(
         }
         None => output_directory.clone(),
     };
-    authority_paths::protect(&mut profile, &output_directory, &runtime_security_directory)?;
+    let authority_seed_dir =
+        require_exact_canonical_directory(authority_seed_dir, "authority seed directory")?;
+    let authority_pins =
+        require_exact_canonical_path(authority_pins, "authority public registration")?;
+    authority_paths::protect(
+        &mut profile,
+        &output_directory,
+        &runtime_security_directory,
+        &authority_seed_dir,
+        &authority_pins,
+    )?;
+    let signers = ProvisionSigners::load(
+        &authority_seed_dir,
+        &authority_pins,
+        server_id,
+        matches!(&tool_surface, ToolSurfaceSource::Discovered),
+    )?;
     let target_path = require_exact_canonical_path(target, "target executable")?;
     let target_binding_digest = hash_executable(&target_path, "target executable")?;
     let execution_identity = chio_cage::ExecutionIdentity::new(
@@ -356,6 +386,9 @@ fn resolve_inputs(
         .collect::<Vec<_>>();
 
     let mut inputs = ProvisionInputs {
+        authority_seed_dir,
+        authority_pins,
+        signers,
         profile,
         output_directory,
         runtime_security_directory,
@@ -495,15 +528,8 @@ fn provision_new(inputs: &ProvisionInputs) -> Result<(), CliError> {
         path: Some(staging_path.clone()),
     };
 
-    let signers = ProvisionSigners {
-        manifest: chio_core::Keypair::generate(),
-        policy: chio_core::Keypair::generate(),
-        migration: chio_core::Keypair::generate(),
-        receipt: chio_core::Keypair::generate(),
-        control_authority: chio_core::Keypair::generate(),
-    };
-    persist_signers(&staging_path, &signers)?;
-    write_public_keys(&staging_path, &signers)?;
+    let signers = &inputs.signers;
+    write_public_keys(&staging_path, signers)?;
     write_private_file(
         &staging_path.join(REVIEWED_TOOLS_FILE),
         &inputs.reviewed_tools_bytes,
@@ -519,7 +545,14 @@ fn provision_new(inputs: &ProvisionInputs) -> Result<(), CliError> {
         "target command",
     )?;
 
-    let signed_manifest = build_signed_manifest(inputs, &signers.manifest)?;
+    let manifest = reviewed_manifest(inputs, &signers.manifest.pin)?;
+    let signed_manifest = chio_manifest::sign_manifest(&manifest, &signers.manifest.signer)
+        .map_err(|error| {
+            CliError::cli_other_error(format!("failed to sign strict manifest: {error}"))
+        })?;
+    chio_manifest::verify_manifest(&signed_manifest, &signers.manifest.pin).map_err(|error| {
+        CliError::cli_other_error(format!("failed to verify strict manifest: {error}"))
+    })?;
     let signed_manifest_bytes =
         chio_core::canonical_json_bytes(&signed_manifest).map_err(|error| {
             CliError::cli_other_error(format!("failed to encode signed manifest: {error}"))
@@ -531,18 +564,36 @@ fn provision_new(inputs: &ProvisionInputs) -> Result<(), CliError> {
     )?;
 
     let deployment_id = deployment_id(&inputs.profile, &inputs.server_id)?;
-    let factory = build_policy_factory(inputs, signed_manifest, &signers, deployment_id.clone())?;
+    let factory = build_policy_factory(inputs, signed_manifest, signers, deployment_id.clone())?;
     let launch_contract = factory.launch_contract()?;
     let created_at_unix_ms = current_unix_ms()?;
     let migration_key = migration_key(&deployment_id, &inputs.server_id)?;
-    let transition = build_registration(
-        &signers,
+    let migration_policy = super::cage_policy::migration_open_policy(
+        std::slice::from_ref(&signers.migration.pin),
+        Vec::new(),
+    )?;
+    let body = registration_body(
+        signers,
         &deployment_id,
         &migration_key,
         &launch_contract,
-        &signed_manifest_bytes,
         created_at_unix_ms,
     )?;
+    let transition = chio_store_sqlite::sign_enterprise_migration_transition(
+        body,
+        &signers.migration.signer,
+        &migration_policy,
+    )
+    .map_err(|error| {
+        CliError::cli_other_error(format!(
+            "failed to sign the migration registration: {error}"
+        ))
+    })?;
+    let transition_digest =
+        chio_store_sqlite::enterprise_migration_transition_digest(&transition, &migration_policy)
+            .map_err(|error| {
+            CliError::cli_other_error(format!("failed to verify migration registration: {error}"))
+        })?;
     let transition_bytes = chio_core::canonical_json_bytes(&transition).map_err(|error| {
         CliError::cli_other_error(format!("failed to encode migration registration: {error}"))
     })?;
@@ -555,13 +606,7 @@ fn provision_new(inputs: &ProvisionInputs) -> Result<(), CliError> {
     let migration_database_path = staging_path.join(MIGRATION_DATABASE_FILE);
     let store = chio_store_sqlite::SqliteEnterpriseMigrationStateStore::open(
         &migration_database_path,
-        chio_store_sqlite::SqliteEnterpriseMigrationOpenPolicy::new(
-            vec![signers.migration.public_key()],
-            Vec::new(),
-        )
-        .map_err(|error| {
-            CliError::cli_other_error(format!("invalid migration open policy: {error}"))
-        })?,
+        migration_policy,
     )
     .map_err(|error| {
         CliError::cli_other_error(format!("failed to create migration ledger: {error}"))
@@ -578,12 +623,16 @@ fn provision_new(inputs: &ProvisionInputs) -> Result<(), CliError> {
         }
     }
     let migration_state = load_migration_state(&store, &migration_key)?;
+    if migration_state.transition_digest != transition_digest {
+        return Err(tampered("fresh ledger returned a different registration"));
+    }
     let head = migration_state.head();
     drop(store);
     set_private_file_permissions(&migration_database_path)?;
     secure_existing_migration_sidecars(&migration_database_path)?;
 
-    let cage_policy_bytes = factory.signed_policy_bytes(head, &signers.policy)?;
+    let cage_policy_bytes = factory.signed_policy_bytes(head.clone(), &signers.policy.signer)?;
+    let policy_digest = factory.verified_policy_digest(head, &cage_policy_bytes)?;
     write_private_file(
         &staging_path.join(CAGE_POLICY_FILE),
         &cage_policy_bytes,
@@ -592,11 +641,11 @@ fn provision_new(inputs: &ProvisionInputs) -> Result<(), CliError> {
 
     let report = build_report(
         inputs,
-        &signers,
+        signers,
         created_at_unix_ms,
-        &signed_manifest_bytes,
-        &cage_policy_bytes,
-        &migration_state,
+        &launch_contract,
+        policy_digest,
+        transition_digest,
     );
     let report_bytes = chio_core::canonical_json_bytes(&report).map_err(|error| {
         CliError::cli_other_error(format!("failed to encode provision report: {error}"))
@@ -657,8 +706,8 @@ fn validate_existing_provision(inputs: &ProvisionInputs) -> Result<ProvisionRepo
         ));
     }
 
-    let signers = load_existing_signers(&inputs.output_directory)?;
-    validate_public_key_files(&inputs.output_directory, &signers)?;
+    let signers = &inputs.signers;
+    validate_public_key_files(&inputs.output_directory, signers)?;
     let target_command = read_bounded_regular_file(
         &inputs.output_directory.join(TARGET_COMMAND_FILE),
         16 * 1024,
@@ -677,18 +726,23 @@ fn validate_existing_provision(inputs: &ProvisionInputs) -> Result<ProvisionRepo
         ));
     }
 
-    let signed_manifest = build_signed_manifest(inputs, &signers.manifest)?;
-    let expected_manifest_bytes =
-        chio_core::canonical_json_bytes(&signed_manifest).map_err(|error| {
-            CliError::cli_other_error(format!("failed to encode expected manifest: {error}"))
-        })?;
     let signed_manifest_bytes = read_bounded_regular_file(
         &inputs.output_directory.join(SIGNED_MANIFEST_FILE),
         MAX_JSON_ARTIFACT_BYTES,
         true,
         "signed manifest",
     )?;
-    if signed_manifest_bytes != expected_manifest_bytes {
+    let signed_manifest: chio_manifest::SignedManifest = crate::input::json(&signed_manifest_bytes)
+        .map_err(|error| tampered(&format!("invalid signed manifest: {error}")))?;
+    require_canonical_json(&signed_manifest, &signed_manifest_bytes, "signed manifest")?;
+    chio_manifest::verify_manifest(&signed_manifest, &signers.manifest.pin)
+        .map_err(|error| tampered(&format!("manifest verification failed: {error}")))?;
+    let expected_manifest = reviewed_manifest(inputs, &signers.manifest.pin)?;
+    let reviewed_bytes = chio_core::canonical_json_bytes(&expected_manifest)
+        .map_err(|error| tampered(&format!("invalid reviewed manifest: {error}")))?;
+    let actual_bytes = chio_core::canonical_json_bytes(&signed_manifest.manifest)
+        .map_err(|error| tampered(&format!("invalid stored manifest: {error}")))?;
+    if actual_bytes != reviewed_bytes {
         return Err(tampered(
             "signed manifest does not match the reviewed tool surface",
         ));
@@ -707,8 +761,13 @@ fn validate_existing_provision(inputs: &ProvisionInputs) -> Result<ProvisionRepo
             CliError::cli_other_error(format!("invalid migration registration: {error}"))
         })?;
     require_canonical_json(&transition, &registration_bytes, "migration registration")?;
-    let transition_digest = transition_digest_of(&transition)
-        .map_err(|error| tampered(&format!("migration registration is invalid: {error}")))?;
+    let migration_policy = super::cage_policy::migration_open_policy(
+        std::slice::from_ref(&signers.migration.pin),
+        Vec::new(),
+    )?;
+    let transition_digest =
+        chio_store_sqlite::enterprise_migration_transition_digest(&transition, &migration_policy)
+            .map_err(|error| tampered(&format!("migration registration is invalid: {error}")))?;
 
     let migration_database_path = inputs.output_directory.join(MIGRATION_DATABASE_FILE);
     validate_private_regular_file(
@@ -716,61 +775,47 @@ fn validate_existing_provision(inputs: &ProvisionInputs) -> Result<ProvisionRepo
         MAX_MIGRATION_DATABASE_BYTES,
         "migration database",
     )?;
-    let store = chio_store_sqlite::SqliteEnterpriseMigrationStateStore::open(
-        &migration_database_path,
-        chio_store_sqlite::SqliteEnterpriseMigrationOpenPolicy::new(
-            vec![signers.migration.public_key()],
-            Vec::new(),
-        )
-        .map_err(|error| {
-            CliError::cli_other_error(format!("invalid migration open policy: {error}"))
-        })?,
-    )
-    .map_err(|error| tampered(&format!("migration ledger verification failed: {error}")))?;
-    let state = store
-        .load(&migration_key)
-        .map_err(|error| tampered(&format!("migration ledger load failed: {error}")))?
-        .ok_or_else(|| tampered("migration ledger has no registration"))?;
-    if state.transition_digest != transition_digest {
-        return Err(tampered(
-            "migration ledger does not hold the published registration",
-        ));
-    }
-    let head = state.head();
-    drop(store);
-    secure_existing_migration_sidecars(&migration_database_path)?;
+    // Derive the exact required head from the independently verified
+    // registration before allowing SQLite to acquire or initialize any file.
+    let head = chio_security_types::EnterpriseMigrationHead {
+        key: migration_key.clone(),
+        transition_digest,
+    };
 
-    let factory = build_policy_factory(inputs, signed_manifest, &signers, deployment_id.clone())?;
+    let factory = build_policy_factory(inputs, signed_manifest, signers, deployment_id.clone())?;
     let launch_contract = factory.launch_contract()?;
-    let expected_transition = build_registration(
-        &signers,
+    let expected_transition = registration_body(
+        signers,
         &deployment_id,
         &migration_key,
         &launch_contract,
-        &signed_manifest_bytes,
         report.created_at_unix_ms,
     )?;
-    let expected_transition_bytes =
-        chio_core::canonical_json_bytes(&expected_transition).map_err(|error| {
-            CliError::cli_other_error(format!(
-                "failed to encode expected migration registration: {error}"
-            ))
-        })?;
-    if registration_bytes != expected_transition_bytes {
-        return Err(tampered(
-            "migration registration does not match the exact signed launch contract",
-        ));
-    }
-    let expected_policy_bytes = factory.signed_policy_bytes(head, &signers.policy)?;
+    let expected_body = chio_core::canonical_json_bytes(&expected_transition)
+        .map_err(|error| tampered(&format!("invalid expected registration: {error}")))?;
+    require_canonical_json(
+        &transition.body,
+        &expected_body,
+        "migration registration body",
+    )?;
     let cage_policy_bytes = read_bounded_regular_file(
         &inputs.output_directory.join(CAGE_POLICY_FILE),
         MAX_JSON_ARTIFACT_BYTES,
         true,
         "cage policy",
     )?;
-    if cage_policy_bytes != expected_policy_bytes {
+    let policy_digest = factory.verified_policy_digest(head, &cage_policy_bytes)?;
+    let expected_report = build_report(
+        inputs,
+        signers,
+        report.created_at_unix_ms,
+        &launch_contract,
+        policy_digest,
+        transition_digest,
+    );
+    if report != expected_report {
         return Err(tampered(
-            "cage policy does not match the exact launch contract",
+            "provision report does not match the verified artifacts",
         ));
     }
     let target_args = inputs
@@ -780,27 +825,14 @@ fn validate_existing_provision(inputs: &ProvisionInputs) -> Result<ProvisionRepo
         .map(String::as_str)
         .collect::<Vec<_>>();
     super::cage_policy::validate_provisioned_policy(
-        &inputs.output_directory.join(CAGE_POLICY_FILE),
-        &signers.policy.public_key(),
+        &cage_policy_bytes,
+        &signers.policy.pin,
         path_utf8(&inputs.target_path, "target executable")?,
         &target_args,
         &inputs.server_id,
         &migration_database_path,
     )?;
-
-    let expected_report = build_report(
-        inputs,
-        &signers,
-        report.created_at_unix_ms,
-        &signed_manifest_bytes,
-        &cage_policy_bytes,
-        &state,
-    );
-    if report != expected_report {
-        return Err(tampered(
-            "provision report does not match the verified artifacts",
-        ));
-    }
+    secure_existing_migration_sidecars(&migration_database_path)?;
     validate_exact_artifact_set(&inputs.output_directory)?;
     Ok(report)
 }
@@ -819,24 +851,15 @@ fn load_migration_state(
         })
 }
 
-fn transition_digest_of(
-    transition: &chio_security_types::EnterpriseMigrationTransition,
-) -> Result<chio_security_types::ports::Digest32, CliError> {
-    chio_store_sqlite::enterprise_migration_transition_digest(transition).map_err(|error| {
-        CliError::cli_other_error(format!("failed to digest a migration transition: {error}"))
-    })
-}
-
-/// The signed enforced registration of the ledger, bound to the launch
-/// contract and the signed manifest.
-fn build_registration(
+/// Derive the expected registration without acquiring signing authority.
+/// The manifest evidence binds its verified body, independent of signing randomness.
+fn registration_body(
     signers: &ProvisionSigners,
     deployment_id: &chio_security_types::ports::RecordId,
     migration_key: &chio_security_types::EnterpriseMigrationKey,
     launch_contract: &chio_security_types::CageLaunchContractDigests,
-    signed_manifest_bytes: &[u8],
     trusted_at_unix_ms: u64,
-) -> Result<chio_security_types::EnterpriseMigrationTransition, CliError> {
+) -> Result<chio_security_types::EnterpriseMigrationTransitionBody, CliError> {
     let posture_digest = chio_security_types::cage_migration_posture_digest(
         deployment_id,
         &migration_key.scope_id,
@@ -845,38 +868,31 @@ fn build_registration(
     .map_err(|error| {
         CliError::cli_other_error(format!("failed to encode the migration posture: {error}"))
     })?;
-    let body = chio_security_types::EnterpriseMigrationTransitionBody::enforced(
+    chio_security_types::EnterpriseMigrationTransitionBody::enforced(
         migration_key.clone(),
         posture_digest,
-        digest32(signed_manifest_bytes),
+        launch_contract.signed_manifest_digest,
         canonical_digest32(launch_contract, "launch contract")?,
         launch_contract.runtime_digest,
         trusted_at_unix_ms,
-        signers.migration.public_key().to_hex(),
+        signers.migration.pin.to_text(),
     )
     .map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to build the migration registration: {error}"
         ))
-    })?;
-    chio_store_sqlite::sign_enterprise_migration_transition(body, &signers.migration).map_err(
-        |error| {
-            CliError::cli_other_error(format!(
-                "failed to sign the migration registration: {error}"
-            ))
-        },
-    )
+    })
 }
 
-fn build_signed_manifest(
+fn reviewed_manifest(
     inputs: &ProvisionInputs,
-    signer: &chio_core::Keypair,
-) -> Result<chio_manifest::SignedManifest, CliError> {
+    pin: &chio_core::PublicKey,
+) -> Result<chio_manifest::ToolManifest, CliError> {
     let config = chio_mcp_adapter::adapter::McpAdapterConfig {
         server_id: inputs.server_id.clone(),
         server_name: inputs.server_name.clone(),
         server_version: inputs.server_version.clone(),
-        public_key: signer.public_key().to_hex(),
+        signer: pin.id(),
     };
     let mut manifest =
         chio_mcp_adapter::generate_manifest(&config, inputs.tools.clone()).map_err(|error| {
@@ -895,9 +911,7 @@ fn build_signed_manifest(
             inputs.profile.syscall_profile
         },
     });
-    chio_manifest::sign_manifest(&manifest, signer).map_err(|error| {
-        CliError::cli_other_error(format!("failed to sign strict manifest: {error}"))
-    })
+    Ok(manifest)
 }
 
 fn declared_grants(paths: &BTreeSet<PathBuf>) -> Option<Vec<String>> {
@@ -922,11 +936,13 @@ fn build_policy_factory(
         max_artifact_bytes: inputs.profile.max_artifact_bytes,
         receipt_rollback_anchor_root: inputs.profile.receipt_rollback_anchor_root.clone(),
         signed_manifest,
-        registered_public_key: signers.manifest.public_key(),
-        policy_signer_public_key: signers.policy.public_key(),
+        registered_public_key: signers.manifest.pin.clone(),
+        policy_signer_public_key: signers.policy.pin.clone(),
         ceilings: authority_paths::runtime_ceilings(
             &inputs.profile,
             &inputs.runtime_security_directory,
+            &inputs.authority_seed_dir,
+            &inputs.authority_pins,
         ),
         broker: inputs.profile.broker.clone(),
         syscall_profile: inputs.profile.syscall_profile,
@@ -943,12 +959,12 @@ fn build_policy_factory(
             .runtime_security_directory
             .join(MIGRATION_DATABASE_FILE),
         deployment_id,
-        migration_signer_public_key: signers.migration.public_key(),
+        migration_signer_public_key: signers.migration.pin.clone(),
         receipt_database_path: inputs
             .runtime_security_directory
             .join(RECEIPT_DATABASE_FILE),
-        receipt_signer_seed_path: inputs.runtime_security_directory.join(RECEIPT_SEED_FILE),
-        receipt_signer_public_key: signers.receipt.public_key(),
+        receipt_signer_seed_path: inputs.authority_seed_dir.join(RECEIPT_SEED_FILE),
+        receipt_signer_public_key: signers.receipt.pin.clone(),
     })
 }
 
@@ -956,9 +972,9 @@ fn build_report(
     inputs: &ProvisionInputs,
     signers: &ProvisionSigners,
     created_at_unix_ms: u64,
-    signed_manifest_bytes: &[u8],
-    cage_policy_bytes: &[u8],
-    migration_state: &chio_security_types::EnterpriseMigrationState,
+    launch_contract: &chio_security_types::CageLaunchContractDigests,
+    policy_digest: String,
+    transition_digest: chio_security_types::ports::Digest32,
 ) -> ProvisionReport {
     let profile = &inputs.profile;
     ProvisionReport {
@@ -980,93 +996,60 @@ fn build_report(
         execution_identity: inputs.execution_identity.clone(),
         chio_executable_path: inputs.chio_executable_path.clone(),
         chio_executable_digest: inputs.chio_executable_digest.clone(),
-        signed_manifest_digest: chio_core::sha256_hex(signed_manifest_bytes),
-        cage_policy_digest: chio_core::sha256_hex(cage_policy_bytes),
-        migration_transition_digest: hex::encode(migration_state.transition_digest.as_bytes()),
-        manifest_public_key: signers.manifest.public_key().to_hex(),
-        cage_policy_public_key: signers.policy.public_key().to_hex(),
-        migration_public_key: signers.migration.public_key().to_hex(),
-        receipt_public_key: signers.receipt.public_key().to_hex(),
-        control_authority_public_key: signers.control_authority.public_key().to_hex(),
+        signed_manifest_digest: hex::encode(launch_contract.signed_manifest_digest.as_bytes()),
+        cage_policy_digest: policy_digest,
+        migration_transition_digest: hex::encode(transition_digest.as_bytes()),
+        manifest_public_key: signers.manifest.pin.to_text(),
+        cage_policy_public_key: signers.policy.pin.to_text(),
+        migration_public_key: signers.migration.pin.to_text(),
+        receipt_public_key: signers.receipt.pin.to_text(),
+        control_authority_public_key: signers.control_authority.pin.to_text(),
         cage_init_path: inputs.cage_init_path.clone(),
         cage_init_binding_digest: inputs.cage_init_binding_digest.clone(),
         read_paths: profile.ceilings.read_paths.clone(),
         write_paths: profile.ceilings.write_paths.clone(),
         runtime_files: profile.ceilings.runtime_files.clone(),
         broker: profile.broker.clone(),
-        artifacts: artifact_paths(&inputs.output_directory),
+        artifacts: artifact_paths(&inputs.output_directory, &inputs.authority_seed_dir),
     }
 }
 
-fn artifact_paths(directory: &Path) -> ProvisionArtifactPaths {
+fn artifact_paths(directory: &Path, authority_seed_dir: &Path) -> ProvisionArtifactPaths {
     ProvisionArtifactPaths {
         reviewed_tools: directory.join(REVIEWED_TOOLS_FILE),
         signed_manifest: directory.join(SIGNED_MANIFEST_FILE),
-        manifest_signer_seed: directory.join(MANIFEST_SEED_FILE),
+        manifest_signer_seed: authority_seed_dir.join(MANIFEST_SEED_FILE),
         manifest_public_key: directory.join(MANIFEST_PUBLIC_KEY_FILE),
         cage_policy: directory.join(CAGE_POLICY_FILE),
-        cage_policy_signer_seed: directory.join(CAGE_POLICY_SEED_FILE),
+        cage_policy_signer_seed: authority_seed_dir.join(CAGE_POLICY_SEED_FILE),
         cage_policy_public_key: directory.join(CAGE_POLICY_PUBLIC_KEY_FILE),
-        migration_signer_seed: directory.join(MIGRATION_SEED_FILE),
+        migration_signer_seed: authority_seed_dir.join(MIGRATION_SEED_FILE),
         migration_public_key: directory.join(MIGRATION_PUBLIC_KEY_FILE),
         migration_registration: directory.join(MIGRATION_REGISTRATION_FILE),
         migration_database: directory.join(MIGRATION_DATABASE_FILE),
-        receipt_signer_seed: directory.join(RECEIPT_SEED_FILE),
+        receipt_signer_seed: authority_seed_dir.join(RECEIPT_SEED_FILE),
         receipt_public_key: directory.join(RECEIPT_PUBLIC_KEY_FILE),
-        control_authority_seed: directory.join(CONTROL_AUTHORITY_SEED_FILE),
+        control_authority_seed: authority_seed_dir.join(CONTROL_AUTHORITY_SEED_FILE),
         control_authority_public_key: directory.join(CONTROL_AUTHORITY_PUBLIC_KEY_FILE),
         target_command: directory.join(TARGET_COMMAND_FILE),
         report: directory.join(REPORT_FILE),
     }
 }
 
-fn persist_signers(directory: &Path, signers: &ProvisionSigners) -> Result<(), CliError> {
-    for (file_name, signer) in [
-        (MANIFEST_SEED_FILE, &signers.manifest),
-        (CAGE_POLICY_SEED_FILE, &signers.policy),
-        (MIGRATION_SEED_FILE, &signers.migration),
-        (RECEIPT_SEED_FILE, &signers.receipt),
-        (CONTROL_AUTHORITY_SEED_FILE, &signers.control_authority),
-    ] {
-        write_private_file(
-            &directory.join(file_name),
-            format!("{}\n", signer.seed_hex()).as_bytes(),
-            "signer seed",
-        )?;
-    }
-    Ok(())
-}
-
-fn load_existing_signers(directory: &Path) -> Result<ProvisionSigners, CliError> {
-    Ok(ProvisionSigners {
-        manifest: load_signer(directory, MANIFEST_SEED_FILE)?,
-        policy: load_signer(directory, CAGE_POLICY_SEED_FILE)?,
-        migration: load_signer(directory, MIGRATION_SEED_FILE)?,
-        receipt: load_signer(directory, RECEIPT_SEED_FILE)?,
-        control_authority: load_signer(directory, CONTROL_AUTHORITY_SEED_FILE)?,
-    })
-}
-
-fn load_signer(directory: &Path, file_name: &str) -> Result<chio_core::Keypair, CliError> {
-    validate_private_regular_file(&directory.join(file_name), 256, file_name)?;
-    chio_control_plane::load_existing_authority_keypair(&directory.join(file_name))
-        .map_err(|error| tampered(&format!("private signer {file_name} is invalid: {error}")))
-}
-
 fn write_public_keys(directory: &Path, signers: &ProvisionSigners) -> Result<(), CliError> {
     for (file_name, key) in [
-        (MANIFEST_PUBLIC_KEY_FILE, signers.manifest.public_key()),
-        (CAGE_POLICY_PUBLIC_KEY_FILE, signers.policy.public_key()),
-        (MIGRATION_PUBLIC_KEY_FILE, signers.migration.public_key()),
-        (RECEIPT_PUBLIC_KEY_FILE, signers.receipt.public_key()),
+        (MANIFEST_PUBLIC_KEY_FILE, signers.manifest.pin.clone()),
+        (CAGE_POLICY_PUBLIC_KEY_FILE, signers.policy.pin.clone()),
+        (MIGRATION_PUBLIC_KEY_FILE, signers.migration.pin.clone()),
+        (RECEIPT_PUBLIC_KEY_FILE, signers.receipt.pin.clone()),
         (
             CONTROL_AUTHORITY_PUBLIC_KEY_FILE,
-            signers.control_authority.public_key(),
+            signers.control_authority.pin.clone(),
         ),
     ] {
         write_private_file(
             &directory.join(file_name),
-            key.to_hex().as_bytes(),
+            key.to_text().as_bytes(),
             file_name,
         )?;
     }
@@ -1075,17 +1058,17 @@ fn write_public_keys(directory: &Path, signers: &ProvisionSigners) -> Result<(),
 
 fn validate_public_key_files(directory: &Path, signers: &ProvisionSigners) -> Result<(), CliError> {
     for (file_name, expected) in [
-        (MANIFEST_PUBLIC_KEY_FILE, signers.manifest.public_key()),
-        (CAGE_POLICY_PUBLIC_KEY_FILE, signers.policy.public_key()),
-        (MIGRATION_PUBLIC_KEY_FILE, signers.migration.public_key()),
-        (RECEIPT_PUBLIC_KEY_FILE, signers.receipt.public_key()),
+        (MANIFEST_PUBLIC_KEY_FILE, signers.manifest.pin.clone()),
+        (CAGE_POLICY_PUBLIC_KEY_FILE, signers.policy.pin.clone()),
+        (MIGRATION_PUBLIC_KEY_FILE, signers.migration.pin.clone()),
+        (RECEIPT_PUBLIC_KEY_FILE, signers.receipt.pin.clone()),
         (
             CONTROL_AUTHORITY_PUBLIC_KEY_FILE,
-            signers.control_authority.public_key(),
+            signers.control_authority.pin.clone(),
         ),
     ] {
-        let bytes = read_bounded_regular_file(&directory.join(file_name), 128, true, file_name)?;
-        if bytes != expected.to_hex().as_bytes() {
+        let bytes = read_bounded_regular_file(&directory.join(file_name), 4096, true, file_name)?;
+        if bytes != expected.to_text().as_bytes() {
             return Err(tampered(&format!(
                 "public key file {file_name} does not match its private signer"
             )));
@@ -1553,18 +1536,13 @@ fn validate_exact_artifact_set(directory: &Path) -> Result<(), CliError> {
     let expected = [
         REVIEWED_TOOLS_FILE,
         SIGNED_MANIFEST_FILE,
-        MANIFEST_SEED_FILE,
         MANIFEST_PUBLIC_KEY_FILE,
         CAGE_POLICY_FILE,
-        CAGE_POLICY_SEED_FILE,
         CAGE_POLICY_PUBLIC_KEY_FILE,
-        MIGRATION_SEED_FILE,
         MIGRATION_PUBLIC_KEY_FILE,
         MIGRATION_REGISTRATION_FILE,
         MIGRATION_DATABASE_FILE,
-        RECEIPT_SEED_FILE,
         RECEIPT_PUBLIC_KEY_FILE,
-        CONTROL_AUTHORITY_SEED_FILE,
         CONTROL_AUTHORITY_PUBLIC_KEY_FILE,
         TARGET_COMMAND_FILE,
         REPORT_FILE,

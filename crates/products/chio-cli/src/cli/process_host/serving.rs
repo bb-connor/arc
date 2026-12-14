@@ -88,7 +88,7 @@ pub(super) fn connect(
                 server_id: server.id.clone(),
                 server_name: admitted.manifest.name.clone(),
                 server_version: admitted.manifest.version.clone(),
-                public_key: admitted.manifest.public_key.clone(),
+                signer: admitted.manifest.signer,
             },
             launch,
             StdioRequestTimeouts::with_request_timeout_seconds(server.request_timeout_seconds)

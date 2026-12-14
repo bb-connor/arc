@@ -4,6 +4,8 @@ use chio_cage::{
     CageEnforcementState, CageReceiptSigningContext, ExecutionIdentity, OperatorCeilings,
     RuntimeResourcePaths,
 };
+use chio_core_types::{AuthorityRole, DisjointRoleKeys, RoleSigner};
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_manifest::{NativeSyscallProfile, VerifiedManifestRegistry};
 use chio_mcp_adapter::edge::AdapterError;
 use chio_mcp_adapter::transport::{
@@ -32,16 +34,13 @@ pub(super) struct ConfinedDelivery {
     pub registry: Arc<VerifiedManifestRegistry>,
     receipts: PathBuf,
     anchor: tempfile::TempDir,
-    signer: PublicKey,
+    receipt_pin: PublicKey,
+    receipt_trust: ReceiptTrustSource,
+    contract: String,
 }
 
 impl ConfinedDelivery {
-    pub fn new(
-        directory: &Path,
-        broker: &BrokerDaemonConfig,
-        broker_pid: u32,
-        signer: &Keypair,
-    ) -> TestResult<Self> {
+    pub fn new(directory: &Path, broker: &BrokerDaemonConfig, broker_pid: u32) -> TestResult<Self> {
         let target = fs::canonicalize(
             std::env::var_os("CHIO_BROKER_MCP_TOOL")
                 .ok_or("CHIO_BROKER_MCP_TOOL must identify the actual static tool")?,
@@ -56,18 +55,48 @@ impl ConfinedDelivery {
             .tempdir_in("/dev/shm")?;
         fs::set_permissions(anchor.path(), fs::Permissions::from_mode(0o700))?;
         let receipts = directory.join("cage-receipts.sqlite3");
-        let registry = host::manifests(signer, true)?;
+        // Enroll the two launch roles before constructing a signer or
+        // accepting a manifest. Neither role inherits the broker's authority.
+        let manifest_key = Keypair::generate();
+        let receipt_key = Keypair::generate();
+        let manifest_pin = manifest_key.public_key();
+        let receipt_pin = receipt_key.public_key();
+        let enrolled = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Manifest, manifest_pin.clone()),
+            (AuthorityRole::Receipt, receipt_pin.clone()),
+            (AuthorityRole::Dispatch, broker.trusted_authority.clone()),
+            (AuthorityRole::SecretBroker, broker.broker_identity.clone()),
+            (
+                AuthorityRole::Capability,
+                broker.trusted_capability_issuer.clone(),
+            ),
+            (
+                AuthorityRole::AuditRunner,
+                broker.trusted_audit_runner.clone(),
+            ),
+        ])?;
+        let receipt_trust =
+            ReceiptTrustSource::fixed(TrustedKernelKeys::new([receipt_pin.clone()], &enrolled)?);
+        let manifest_signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(manifest_key));
+        let receipt_signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt_key));
+        let registry = host::manifests(&manifest_signer, &manifest_pin, true)?;
+        let authorization = registry.authorize_cage_manifest(host::SERVER)?;
+        chio_manifest::verify_manifest(authorization.signed_manifest(), &manifest_pin)?;
+        assert!(
+            chio_manifest::verify_manifest(authorization.signed_manifest(), &receipt_pin).is_err()
+        );
         let args = vec![
             "--tenant-scope".into(),
             broker.tenant_scope.clone(),
             "--tool-name".into(),
             host::TOOL.into(),
             "--receipt-signer".into(),
-            broker.broker_identity.to_hex(),
+            broker.broker_identity.to_text(),
         ];
         let receipt_store = Arc::new(SqliteReceiptStore::open_for_finding_pool(
             &receipts,
             anchor.path(),
+            receipt_trust.clone(),
         )?);
         receipt_store.wait_for_writer_ready(Duration::from_secs(30))?;
         let mut factory = ConfinedFactory {
@@ -77,8 +106,10 @@ impl ConfinedDelivery {
             directory,
             receipts: receipts.clone(),
             anchor: anchor.path().to_path_buf(),
-            signer: signer.clone(),
-            receipt_store: std::sync::Mutex::new(receipt_store),
+            manifest_pin,
+            manifest_digest: authorization.manifest_digest().to_owned(),
+            receipt_pin: receipt_pin.clone(),
+            receipt_writer: std::sync::Mutex::new((Arc::new(receipt_signer), receipt_store)),
             migration: std::sync::Mutex::new(None),
             contract: String::new(),
             peer: chio_cage::BrokerPeerIdentity {
@@ -88,15 +119,13 @@ impl ConfinedDelivery {
             },
         };
         factory.contract = factory.authorization_contract_digest()?;
-        let admitted = chio_cage::admit(
-            registry.authorize_cage_manifest(host::SERVER)?,
-            &factory.ceilings(),
-        )?;
+        let admitted = chio_cage::admit(authorization, &factory.ceilings())?;
         *factory
             .migration
             .lock()
             .map_err(|_| "cage migration lock poisoned")? =
             Some(factory.provision_migration(&admitted, &factory.contract)?);
+        let contract = factory.contract.clone();
         let factory = Arc::new(factory);
         let tool = Arc::new(crate::native_mcp::NativeBrokerMcpTool::new(
             target.to_str().ok_or("tool path is not UTF-8")?.into(),
@@ -110,12 +139,18 @@ impl ConfinedDelivery {
             registry,
             receipts,
             anchor,
-            signer: signer.public_key(),
+            receipt_pin,
+            receipt_trust,
+            contract,
         })
     }
 
     pub fn verify_receipts(&self, canary: &[u8]) -> TestResult {
-        let store = SqliteReceiptStore::open_for_finding_pool(&self.receipts, self.anchor.path())?;
+        let store = SqliteReceiptStore::open_existing_for_finding_pool(
+            &self.receipts,
+            self.anchor.path(),
+            self.receipt_trust.clone(),
+        )?;
         let connection = rusqlite::Connection::open(&self.receipts)?;
         let count: i64 = connection.query_row(
             "SELECT COUNT(*) FROM claim_receipt_log_entries",
@@ -129,14 +164,28 @@ impl ConfinedDelivery {
             2,
             "one enforcement receipt and one terminal receipt"
         );
+        let authorization = self.registry.authorize_cage_manifest(host::SERVER)?;
+        assert_ne!(authorization.signer(), self.receipt_pin.id());
         let mut bodies = Vec::new();
         for (_, bytes) in rows {
             assert_raw_absent(canary, &bytes, "persisted cage receipt");
             let receipt = serde_json::from_slice(&bytes)?;
-            bodies.push(chio_cage::verify_signed_cage_receipt_with_trusted_key(
+            let body = chio_cage::verify_signed_cage_receipt_with_trusted_key(
                 &receipt,
-                &self.signer,
-            )?);
+                &self.receipt_pin,
+            )?;
+            assert_eq!(receipt.tool_server, host::SERVER);
+            assert_eq!(receipt.tenant_id.as_deref(), Some(TENANT_SCOPE));
+            assert_eq!(
+                body.admitted_policy_digest.as_deref(),
+                Some(self.contract.as_str())
+            );
+            let bindings = body
+                .bindings
+                .as_ref()
+                .ok_or("cage receipt missing bindings")?;
+            assert_eq!(bindings.manifest_digest, authorization.manifest_digest());
+            bodies.push(body);
         }
         assert_eq!(
             bodies[0].enforcement_record.state,
@@ -167,8 +216,10 @@ impl ConfinedDelivery {
                 .prepare("SELECT raw_json FROM claim_receipt_log_entries ORDER BY entry_seq")?;
             for raw in statement.query_map([], |row| row.get::<_, String>(0))? {
                 let receipt = serde_json::from_str(&raw?)?;
-                let body =
-                    chio_cage::verify_signed_cage_receipt_with_trusted_key(&receipt, &self.signer)?;
+                let body = chio_cage::verify_signed_cage_receipt_with_trusted_key(
+                    &receipt,
+                    &self.receipt_pin,
+                )?;
                 eprintln!(
                     "confined cage preparation record: {:?}",
                     body.enforcement_record
@@ -199,9 +250,11 @@ struct ConfinedFactory {
     directory: PathBuf,
     receipts: PathBuf,
     anchor: PathBuf,
-    signer: Keypair,
+    manifest_pin: PublicKey,
+    manifest_digest: String,
+    receipt_pin: PublicKey,
     peer: chio_cage::BrokerPeerIdentity,
-    receipt_store: std::sync::Mutex<Arc<SqliteReceiptStore>>,
+    receipt_writer: std::sync::Mutex<(Arc<RoleSigner>, Arc<SqliteReceiptStore>)>,
     migration: std::sync::Mutex<Option<EnterpriseMigrationRuntimeBinding>>,
     contract: String,
 }
@@ -249,6 +302,11 @@ impl ConfinedFactory {
         }
         let admitted =
             chio_cage::admit(registry.authorize_cage_manifest(server)?, &self.ceilings())?;
+        if admitted.signer() != self.manifest_pin.id()
+            || admitted.manifest_digest() != self.manifest_digest
+        {
+            return Err("confined manifest registration changed".into());
+        }
         let runtime = self.runtime()?;
         let broker_contract = canonical_json_bytes(&self.peer)?;
         let socket = chio_cage::retain_broker_ipc(
@@ -275,15 +333,17 @@ impl ConfinedFactory {
             Some(TENANT_SCOPE.into()),
         )?
         .with_admitted_policy_digest(&contract)?;
+        let (receipt_signer, receipt_store) = self
+            .receipt_writer
+            .lock()
+            .map_err(|_| "cage receipt store lock poisoned")?
+            .clone();
         let persistence = CageReceiptPersistence::new(
             format!("native-broker-cage-{}", compiled.plan_digest()),
             context,
-            Arc::new(Ed25519Backend::new(self.signer.clone())),
-            self.signer.public_key(),
-            self.receipt_store
-                .lock()
-                .map_err(|_| "cage receipt store lock poisoned")?
-                .clone(),
+            receipt_signer,
+            self.receipt_pin.clone(),
+            receipt_store,
         )?;
         Ok(CageRequiredLaunch::new(
             registry,
@@ -327,15 +387,25 @@ impl ConfinedFactory {
             scope_id: RecordId::new(host::SERVER)?,
             control: EnterpriseMigrationControl::CageEnforcement,
         };
+        let (pin, enrolled, operator) = crate::migration::test_operator::enroll(235)?;
+        if pin.id() == self.manifest_pin.id() || pin.id() == self.receipt_pin.id() {
+            return Err("cage operator overlaps a launch authority".into());
+        }
+        let mut manifest_digest = [0; 32];
+        hex::decode_to_slice(admitted.manifest_digest(), &mut manifest_digest)?;
         let inputs = CageLaunchContractDigests {
             policy_schema_digest: digest(b"chio.native-broker-process-cage.v1"),
-            policy_signer_digest: digest(&canonical_json_bytes(&self.signer.public_key())?),
-            signed_manifest_digest: digest(admitted.signed_manifest_digest().as_bytes()),
-            registered_public_key_digest: digest(&canonical_json_bytes(&self.signer.public_key())?),
+            policy_signer_digest: digest(&canonical_json_bytes(&pin.id())?),
+            signed_manifest_digest: Digest32::new(manifest_digest),
+            registered_public_key_digest: digest(&canonical_json_bytes(&self.manifest_pin.id())?),
             operator_ceilings_digest: digest(admitted.operator_ceiling_digest().as_bytes()),
             runtime_digest: digest(contract.as_bytes()),
             limits_digest: digest(&canonical_json_bytes(&Self::limits())?),
-            receipt_digest: digest(&canonical_json_bytes(&(&self.receipts, &self.anchor))?),
+            receipt_digest: digest(&canonical_json_bytes(&(
+                &self.receipts,
+                &self.anchor,
+                self.receipt_pin.id(),
+            ))?),
             broker_binding_digest: digest(&canonical_json_bytes(&self.peer)?),
             migration_ledger_digest: digest(&canonical_json_bytes(&key)?),
         };
@@ -345,8 +415,6 @@ impl ConfinedFactory {
             &inputs,
         )?;
         let path = self.directory.join("cage-migration.sqlite3");
-        // The cage manifest signer stays part of the posture only.
-        let (pin, enrolled, operator) = crate::migration::test_operator::enroll(235)?;
         let policy =
             SqliteEnterpriseMigrationOpenPolicy::new(vec![pin.clone()], Vec::new(), &enrolled)?;
         let store = SqliteEnterpriseMigrationStateStore::open(&path, policy.clone())?;
@@ -388,7 +456,9 @@ impl NativeMcpLaunchFactory for ConfinedFactory {
                     "target": runtime.target().binding_digest(),
                     "argv": self.args, "directory": self.directory, "peer": self.peer,
                     "receipts": self.receipts, "anchor": self.anchor,
-                    "signer": self.signer.public_key(),
+                    "manifestDigest": self.manifest_digest,
+                    "manifestSigner": self.manifest_pin.id(),
+                    "receiptSigner": self.receipt_pin.id(),
                 }),
             )?)))
         };

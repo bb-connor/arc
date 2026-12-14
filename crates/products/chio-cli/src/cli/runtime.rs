@@ -1225,6 +1225,10 @@ pub(crate) fn cmd_mcp_serve(
             "MCP serve requires an active-defense host for flow-required manifests".to_string(),
         ));
     }
+    let manifest_signer = manifest_registry
+        .verified_manifest(server_id)
+        .map(|admitted| admitted.manifest.signer)
+        .ok_or_else(|| CliError::cli_other_error("MCP server has no admitted manifest"))?;
 
     let loaded_policy = load_policy(resolved_policy_path)?;
     let receipt_trust = enrollment.reader(&loaded_policy, control_url)?;
@@ -1299,7 +1303,7 @@ pub(crate) fn cmd_mcp_serve(
             server_version: server_version
                 .unwrap_or(env!("CARGO_PKG_VERSION"))
                 .to_string(),
-            public_key: manifest_public_key.to_string(),
+            signer: manifest_signer,
         },
         manifest_registry.as_ref(),
         native_launch,

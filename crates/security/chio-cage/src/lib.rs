@@ -52,8 +52,7 @@ pub use launch::{
     TerminationSignal,
 };
 pub use receipt::{
-    persist_signed_cage_receipt, persist_signed_cage_receipt_with_trusted_key,
-    prepare_cage_receipt, sign_cage_receipt, verify_signed_cage_receipt,
+    persist_signed_cage_receipt_with_trusted_key, prepare_cage_receipt, sign_cage_receipt,
     verify_signed_cage_receipt_with_trusted_key, CageReceiptBindings, CageReceiptBody,
     CageReceiptError, CageReceiptPersistenceError, CageReceiptSigningContext, CageReceiptStage,
     PreparedCageReceipt, CAGE_RECEIPT_BODY_SCHEMA, CAGE_RECEIPT_METADATA_SCHEMA,
