@@ -682,3 +682,105 @@ fn pricing_decision_rejects_future_training_cutoff() {
         Err(AutonomyContractError::InvalidDecision(_))
     ));
 }
+
+/// w2e-4 acceptance: each of the nine autonomy bodies validates, refuses a
+/// mismatched schema, has exactly one `unsigned-body` registry row, and every
+/// signing path refuses its id. An unsigned body carries no signer evidence.
+#[test]
+fn nine_autonomy_bodies_are_unsigned_and_validate() {
+    use chio_core_types::crypto::{sign_wrapped, Keypair};
+    use chio_core_types::{
+        registered_wrapper_schema, registered_wrapper_schema_role, Error, UNSIGNED_BODY_SCHEMAS,
+    };
+
+    macro_rules! body_case {
+        ($sample:expr, $validate:ident, $schema:expr) => {{
+            let mut body = $sample;
+            assert_eq!(body.schema, $schema);
+            assert!($validate(&body).is_ok(), "{} validates", $schema);
+            body.schema = format!("{}.mismatched", $schema);
+            assert!(
+                matches!(
+                    $validate(&body),
+                    Err(AutonomyContractError::UnsupportedSchema(ref refused)) if *refused == body.schema
+                ),
+                "{} refuses a mismatched schema",
+                $schema
+            );
+            $schema
+        }};
+    }
+
+    let ids = [
+        body_case!(
+            sample_input(),
+            validate_autonomous_pricing_input,
+            CHIO_AUTONOMOUS_PRICING_INPUT_SCHEMA
+        ),
+        body_case!(
+            sample_authority_envelope(),
+            validate_autonomous_pricing_authority_envelope,
+            CHIO_AUTONOMOUS_PRICING_AUTHORITY_ENVELOPE_SCHEMA
+        ),
+        body_case!(
+            sample_decision(),
+            validate_autonomous_pricing_decision,
+            CHIO_AUTONOMOUS_PRICING_DECISION_SCHEMA
+        ),
+        body_case!(
+            sample_optimization(),
+            validate_capital_pool_optimization,
+            CHIO_CAPITAL_POOL_OPTIMIZATION_SCHEMA
+        ),
+        body_case!(
+            sample_simulation(),
+            validate_capital_pool_simulation_report,
+            CHIO_CAPITAL_POOL_SIMULATION_REPORT_SCHEMA
+        ),
+        body_case!(
+            sample_execution_decision(),
+            validate_autonomous_execution_decision,
+            CHIO_AUTONOMOUS_EXECUTION_DECISION_SCHEMA
+        ),
+        body_case!(
+            sample_rollback_plan(),
+            validate_autonomous_rollback_plan,
+            CHIO_AUTONOMOUS_ROLLBACK_PLAN_SCHEMA
+        ),
+        body_case!(
+            sample_comparison_report(),
+            validate_autonomous_comparison_report,
+            CHIO_AUTONOMOUS_COMPARISON_REPORT_SCHEMA
+        ),
+        body_case!(
+            sample_drift_report(),
+            validate_autonomous_drift_report,
+            CHIO_AUTONOMOUS_DRIFT_REPORT_SCHEMA
+        ),
+    ];
+
+    let registry: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../spec/schemas/registry.json"))
+            .expect("registry.json parses");
+    let rows = registry["artifacts"]
+        .as_array()
+        .expect("registry artifacts");
+    let keypair = Keypair::from_seed(&[7u8; 32]);
+    let body = serde_json::json!({"k": 1});
+    for id in ids {
+        let matching: Vec<&serde_json::Value> =
+            rows.iter().filter(|row| row["schema"] == id).collect();
+        assert_eq!(matching.len(), 1, "{id}: exactly one registry row");
+        assert_eq!(matching[0]["kind"], "unsigned-body", "{id}");
+        assert!(UNSIGNED_BODY_SCHEMAS.contains(&id), "{id}");
+        assert!(!registered_wrapper_schema(id), "{id}");
+        assert_eq!(registered_wrapper_schema_role(id), None, "{id}");
+        assert!(
+            matches!(
+                sign_wrapped(&keypair, id, &body),
+                Err(Error::UnregisteredSchemaId(ref refused)) if refused == id
+            ),
+            "{id}: signing is refused"
+        );
+    }
+}
