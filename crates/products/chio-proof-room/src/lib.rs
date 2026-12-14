@@ -21,6 +21,7 @@ mod fixture_a;
 mod fixture_b;
 mod receipt_coverage;
 mod server;
+pub mod settlement_pins;
 mod source_verifier;
 pub mod structural_check;
 #[cfg(test)]
@@ -590,64 +591,38 @@ pub(crate) fn public_settlement_verifier_trust_from_env(
     ),
     String,
 > {
-    let capital_signers = required_public_keys_from_env(
-        PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS_ENV,
-        "public settlement capital signer",
-    )?;
-    let capital_authority = chio_web3::credit::TrustedCapitalAuthority::new(
-        required_public_keys_from_env(
+    let keys = settlement_pins::PublicSettlementPins {
+        capital_signers: required_public_keys_from_env(
+            PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS_ENV,
+            "public settlement capital signer",
+        )?,
+        capital_authority: required_public_keys_from_env(
             PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS_ENV,
             "public settlement capital authority",
         )?,
-    )
-    .map_err(|error| format!("{PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS_ENV}: {error}"))?;
-    let anchor_kernels = required_public_keys_from_env(
-        PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS_ENV,
-        "public settlement anchor kernel",
-    )?;
-    let beneficiaries = required_public_keys_from_env(
-        PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS_ENV,
-        "public settlement beneficiary identity",
-    )?;
-    let operators = public_settlement_operators_from_env()?;
-    let mut role_pins = Vec::new();
-    role_pins.extend(
-        capital_signers
-            .iter()
-            .map(|key| (AuthorityRole::Capability, key.clone())),
-    );
-    role_pins.extend(
-        anchor_kernels
-            .iter()
-            .map(|key| (AuthorityRole::Checkpoint, key.clone())),
-    );
-    role_pins.extend(
-        beneficiaries
-            .iter()
-            .map(|key| (AuthorityRole::Subject, key.clone())),
-    );
-    for (subject, receipt, checkpoint) in &operators {
-        role_pins.push((AuthorityRole::Subject, subject.clone()));
-        role_pins.push((AuthorityRole::Receipt, receipt.clone()));
-        role_pins.push((AuthorityRole::Checkpoint, checkpoint.clone()));
+        anchor_kernels: required_public_keys_from_env(
+            PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS_ENV,
+            "public settlement anchor kernel",
+        )?,
+        beneficiaries: required_public_keys_from_env(
+            PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS_ENV,
+            "public settlement beneficiary identity",
+        )?,
+        operators: settlement_pins::parse_operators(
+            PUBLIC_SETTLEMENT_TRUSTED_OPERATORS_ENV,
+            &required_string_from_env(
+                PUBLIC_SETTLEMENT_TRUSTED_OPERATORS_ENV,
+                "public settlement operators",
+            )?,
+        )?,
     }
-    let role_keys = distinct_role_keys(role_pins)?;
-    let key_ids = |keys: &[PublicKey]| keys.iter().map(PublicKey::id).collect::<BTreeSet<_>>();
+    .resolve()?;
     let trust = chio_web3::settlement_proof::PublicSettlementVerifierTrust {
-        trusted_capital_signer_keys: key_ids(&capital_signers),
-        trusted_capital_authority: capital_authority,
-        trusted_anchor_kernel_keys: key_ids(&anchor_kernels),
-        trusted_beneficiary_identity_keys: key_ids(&beneficiaries),
-        trusted_operators: operators
-            .iter()
-            .map(
-                |(subject, receipt, checkpoint)| chio_web3::anchors::Web3OperatorPins {
-                    subject: subject.id(),
-                    receipt: receipt.id(),
-                    checkpoint: checkpoint.id(),
-                },
-            )
-            .collect(),
+        trusted_capital_signer_keys: keys.capital_signers,
+        trusted_capital_authority: keys.capital_authority,
+        trusted_anchor_kernel_keys: keys.anchor_kernels,
+        trusted_beneficiary_identity_keys: keys.beneficiaries,
+        trusted_operators: keys.operators,
         allowed_chain_ids: required_string_list_from_env(
             PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS_ENV,
             "public settlement chain IDs",
@@ -694,47 +669,7 @@ pub(crate) fn public_settlement_verifier_trust_from_env(
             },
         ),
     };
-    Ok((trust, role_keys))
-}
-
-/// One `DisjointRoleKeys` from role pins: the same key pinned twice under
-/// the same role counts once; a key under two roles is refused.
-fn distinct_role_keys(
-    pins: impl IntoIterator<Item = (AuthorityRole, PublicKey)>,
-) -> Result<DisjointRoleKeys, String> {
-    let distinct = pins
-        .into_iter()
-        .collect::<BTreeSet<(AuthorityRole, PublicKey)>>();
-    DisjointRoleKeys::from_pins(distinct)
-        .map_err(|error| format!("public settlement role pins refused: {error}"))
-}
-
-/// `CHIO_PUBLIC_SETTLEMENT_TRUSTED_OPERATORS`: comma-separated operator
-/// tuples, each `subject_pk;receipt_pk;checkpoint_pk` in `pk1.` text.
-fn public_settlement_operators_from_env() -> Result<Vec<(PublicKey, PublicKey, PublicKey)>, String>
-{
-    let env_name = PUBLIC_SETTLEMENT_TRUSTED_OPERATORS_ENV;
-    parse_string_list(
-        env_name,
-        &required_string_from_env(env_name, "public settlement operators")?,
-    )?
-    .iter()
-    .map(|tuple| {
-        let keys = tuple
-            .split(';')
-            .map(|key| {
-                PublicKey::from_text(key.trim())
-                    .map_err(|error| format!("{env_name} contains invalid public key: {error}"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        match <[PublicKey; 3]>::try_from(keys) {
-            Ok([subject, receipt, checkpoint]) => Ok((subject, receipt, checkpoint)),
-            Err(_) => Err(format!(
-                "{env_name} entries must be subject;receipt;checkpoint public keys"
-            )),
-        }
-    })
-    .collect()
+    Ok((trust, keys.role_keys))
 }
 
 pub(crate) fn transaction_trusted_root_keys_from_env() -> Result<Vec<PublicKey>, String> {
