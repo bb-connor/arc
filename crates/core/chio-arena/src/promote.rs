@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use chio_core::canonical_json_bytes;
-use chio_core::crypto::{sha256_hex, RoleKeyResolver, RoleSigner};
+use chio_core::crypto::{sha256_hex, RoleKeyResolver, RoleSigner, Signer};
 use chio_replay_corpus::{write_fixture, ByteSizes, WriterError};
 use chio_tee_frame::{
     sign_frame_body, verify_tenant_sig, FrameError, FrameInputs, Otel, Provenance, UnsignedFrame,
