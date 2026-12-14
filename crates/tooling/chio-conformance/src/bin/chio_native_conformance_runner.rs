@@ -40,9 +40,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "--trace-freshness-negative-output" => {
                 options.trace_freshness_negative_output = Some(next_path(&mut args, &flag)?);
             }
-            "--trace-observer-key-output" => {
-                options.trace_observer_key_output = Some(next_path(&mut args, &flag)?);
-            }
             other => return Err(format!("unexpected flag: {other}").into()),
         }
     }
@@ -70,9 +67,6 @@ fn print_summary(summary: &NativeConformanceRunSummary) {
     }
     if let Some(path) = &summary.trace_freshness_negative_output {
         println!("freshness negative trace: {}", path.display());
-    }
-    if let Some(path) = &summary.trace_observer_key_output {
-        println!("trace observer key: {}", path.display());
     }
 }
 
