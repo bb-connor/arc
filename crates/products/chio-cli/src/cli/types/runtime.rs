@@ -438,12 +438,10 @@ pub(crate) enum GuardCommands {
         /// WIT file to publish as the first layer.
         #[arg(long, default_value = "wit/chio-guard/world.wit")]
         wit: PathBuf,
-        /// Ed25519 signer public key as ed25519:<base64>. If omitted, guard-manifest.yaml is used.
+        /// The `guard_module` role seed file that signs the module. Its key
+        /// id must be the manifest's `signer`.
         #[arg(long)]
-        signer_public_key: Option<String>,
-        /// Optional Sigstore signer subject annotation.
-        #[arg(long)]
-        signer_subject: Option<String>,
+        signing_seed_file: PathBuf,
         /// Runtime fuel limit recorded in the config blob.
         #[arg(long, default_value_t = 5_000_000)]
         fuel_limit: u64,
@@ -476,6 +474,19 @@ pub(crate) enum GuardCommands {
         /// Digest-pinned OCI source, for example oci://ghcr.io/chio/tool-gate@sha256:<digest>.
         #[arg(long = "ref")]
         reference: String,
+        /// Expected guard module name.
+        #[arg(long)]
+        name: String,
+        /// Expected guard module version.
+        #[arg(long)]
+        version: String,
+        /// Expected publisher key id (64 hex): the operator's signer pin.
+        #[arg(long)]
+        signer: String,
+        /// A trusted guard module public key in pk1. text form. Repeat for
+        /// each key; at least one is required.
+        #[arg(long = "trusted-key", required = true)]
+        trusted_keys: Vec<String>,
         /// Registry username for HTTP basic auth.
         #[arg(long)]
         username: Option<String>,
@@ -513,9 +524,9 @@ pub(crate) enum GuardCommands {
     Sign {
         /// Path to the `.wasm` file to sign.
         wasm: PathBuf,
-        /// Path to a file containing a hex-encoded 32-byte Ed25519 signing seed.
+        /// A `guard_module` role seed file (`chio key generate --role guard_module`).
         #[arg(long)]
-        key: PathBuf,
+        signing_seed_file: PathBuf,
         /// Module name to embed in the signed envelope (matches `guard-manifest.yaml`).
         #[arg(long)]
         name: String,
@@ -524,10 +535,15 @@ pub(crate) enum GuardCommands {
         version: String,
     },
 
-    /// Verify the `.wasm.sig` sidecar for a .wasm guard binary (exits 0 on success).
+    /// Verify the `.wasm.sig` sidecar for a .wasm guard binary against the
+    /// adjacent guard-manifest.yaml (exits 0 on success).
     Verify {
         /// Path to the `.wasm` file to verify.
         wasm: PathBuf,
+        /// A trusted guard module public key in pk1. text form. Repeat for
+        /// each key; at least one is required.
+        #[arg(long = "trusted-key", required = true)]
+        trusted_keys: Vec<String>,
     },
 
     /// Marketplace surface: list, info, install priced guards.

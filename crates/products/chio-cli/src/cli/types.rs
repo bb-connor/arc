@@ -577,6 +577,8 @@ mod cli_env_tests {
             "oci://ghcr.io/chio/tool-gate:v1",
             "--epoch-id-seed",
             "seed-1",
+            "--signing-seed-file",
+            "guard.seed",
             "--username",
             "registry-user",
         ])

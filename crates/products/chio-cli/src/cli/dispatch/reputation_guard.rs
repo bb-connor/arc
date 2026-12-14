@@ -80,8 +80,7 @@ pub(crate) fn dispatch_guard(
             project,
             reference,
             wit,
-            signer_public_key,
-            signer_subject,
+            signing_seed_file,
             fuel_limit,
             memory_limit_bytes,
             epoch_id_seed,
@@ -92,8 +91,7 @@ pub(crate) fn dispatch_guard(
             project_dir: &project,
             reference: &reference,
             wit_path: &wit,
-            signer_public_key: signer_public_key.as_deref(),
-            signer_subject: signer_subject.as_deref(),
+            signing_seed_file: &signing_seed_file,
             fuel_limit,
             memory_limit_bytes,
             epoch_id_seed: &epoch_id_seed,
@@ -103,11 +101,19 @@ pub(crate) fn dispatch_guard(
         }),
         GuardCommands::Pull {
             reference,
+            name,
+            version,
+            signer,
+            trusted_keys,
             username,
             password,
             allow_http_registry,
         } => guard::cmd_guard_pull(guard::GuardPullCommand {
             reference: &reference,
+            name: &name,
+            version: &version,
+            signer: &signer,
+            trusted_keys: &trusted_keys,
             username: username.as_deref(),
             password: password.as_deref(),
             allow_http_registry: allow_http_registry.clone(),
@@ -120,11 +126,13 @@ pub(crate) fn dispatch_guard(
         GuardCommands::Install { path, target_dir } => guard::cmd_guard_install(&path, &target_dir),
         GuardCommands::Sign {
             wasm,
-            key,
+            signing_seed_file,
             name,
             version,
-        } => guards::sign::cmd_guard_sign(&wasm, &key, &name, &version),
-        GuardCommands::Verify { wasm } => guards::sign::cmd_guard_verify(&wasm),
+        } => guards::sign::cmd_guard_sign(&wasm, &signing_seed_file, &name, &version),
+        GuardCommands::Verify { wasm, trusted_keys } => {
+            guards::sign::cmd_guard_verify(&wasm, &trusted_keys)
+        }
         GuardCommands::Market { command } => match command {
             GuardMarketCommands::List {
                 catalog,
