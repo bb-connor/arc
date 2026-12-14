@@ -1,10 +1,15 @@
-//! Durable quorum state that needs no anchor: the member sign-once ledger
-//! and the rotation drain. Collection flows are exercised by the federation
-//! crate's verified fixtures, since only it can build a sealed log view.
+//! Durable quorum state: the member sign-once ledger, the rotation drain,
+//! and roster links taken from a genuine sealed quorum history.
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chio_federation::quorum_cert::{Digest32, MemberId, SignOnceLedger};
+use chio_federation::quorum_cert::{
+    verify_roster_chain, Digest32, MemberId, QuorumActionPreimageV1, QuorumAuthorizationDomain,
+    QuorumClearingRoundFinalizeActionV1, SignOnceLedger, VerifiedRosterCache,
+    CHIO_QUORUM_CLEARING_ROUND_FINALIZE_ACTION_SCHEMA,
+};
+use chio_federation::test_support::QuorumFixture;
+use chio_test_support::stack::on_big_stack;
 use chio_store_sqlite::{
     QuorumRotationState, QuorumStoreError, SqliteAuthorityStore, SqliteQuorumStore,
 };
@@ -127,5 +132,60 @@ fn rotation_stage_drains_the_epoch_and_reopens_only_after_discard() -> TestResul
         quorum.load_rotation(&staged.rotation_id)?,
         Some(discarded)
     );
+    Ok(())
+}
+
+fn clearing() -> QuorumActionPreimageV1 {
+    QuorumActionPreimageV1::ClearingRoundFinalize(QuorumClearingRoundFinalizeActionV1 {
+        schema: CHIO_QUORUM_CLEARING_ROUND_FINALIZE_ACTION_SCHEMA.into(),
+        round_finalization_body_digest: "11".repeat(32),
+        output_manifest_root: "22".repeat(32),
+        acceptance_root: "33".repeat(32),
+        round_id: "round-1".into(),
+        resource_version: 1,
+        resource_fence: 1,
+    })
+}
+
+fn sealed_genesis_link_survives_reopen() -> TestResult {
+    let quorum_fixture = QuorumFixture::new(QuorumAuthorizationDomain::ClearingRoundFinalize)?;
+    let evidence = quorum_fixture.completed_evidence(&clearing(), SCOPE)?;
+    let roster_digest = evidence.authorization.body.roster_digest;
+    let resolved = quorum_fixture.roster_resolver()?.resolve_link(&roster_digest)?;
+    // The link verifies through the sealed log before the store keeps it.
+    let history = quorum_fixture.history()?;
+    verify_roster_chain(
+        &roster_digest,
+        history.resolver,
+        history.log,
+        history.trust,
+        &mut VerifiedRosterCache::new(),
+    )?;
+
+    let fixture = StoreFixture::new()?;
+    {
+        let (authority, quorum) = fixture.open()?;
+        let fence = authority.mutation_fence();
+        quorum.record_roster_link(&resolved.link, None, &fence, 1_000)?;
+        quorum.record_roster_link(&resolved.link, None, &fence, 2_000)?;
+    }
+    let (authority, quorum) = fixture.open()?;
+    let stored = quorum
+        .load_roster_link(&roster_digest.to_hex())?
+        .ok_or("stored roster link is missing")?;
+    assert_eq!(stored.link, resolved.link);
+    assert_eq!(stored.rotation_action, None);
+    assert_eq!(quorum.load_roster_link(&"00".repeat(32))?, None);
+
+    let mut drifted = resolved.link.clone();
+    drifted.roster.key_epoch += 1;
+    let fence = authority.mutation_fence();
+    assert!(quorum.record_roster_link(&drifted, None, &fence, 3_000).is_err());
+    Ok(())
+}
+
+#[test]
+fn roster_link_from_a_sealed_history_is_retained_once_across_reopen() -> TestResult {
+    on_big_stack(|| sealed_genesis_link_survives_reopen().map_err(|error| error.to_string()))?;
     Ok(())
 }

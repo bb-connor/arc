@@ -83,6 +83,7 @@ chio-quarantine = { workspace = true }
 # `cargo bench` only.
 chio-store-sqlite = { workspace = true, features = ["admission-test-support", "security-admission-test-support"] }
 chio-test-support = { workspace = true }
+chio-federation = { workspace = true, features = ["test-support"] }
 chio-open-market = { workspace = true }
 criterion = { workspace = true }
 loom = { workspace = true }

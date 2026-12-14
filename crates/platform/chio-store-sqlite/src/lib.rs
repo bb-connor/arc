@@ -518,6 +518,7 @@ pub use quorum_store::{
     QuorumCollectionCancellation, QuorumCollectionLease, QuorumCollectionRequest,
     QuorumCollectionSessionRecord, QuorumCollectionState, QuorumRotationRecord,
     QuorumRotationState, QuorumStoreError, SqliteQuorumSignOnceLedger, SqliteQuorumStore,
+    StoredQuorumRosterLink,
 };
 pub use receipt_store::{
     collect_retained_session_receipts_read_only, BackgroundCheckpointSigner,
