@@ -1,4 +1,4 @@
-9f3c4f93f66d2a6e14fb8c309c39d22f31df103aeccb3fbeff8c25cd3b1a04b9  spec/schemas/MANIFEST.sha256
+a302bf72a975a7547644866932139a061011b8ffafe27f7f6337ad1ca3452edf  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -47,8 +47,8 @@ c7c97c34234ddd057ad2e9fe5781f5118f76dc552372fc14b594a2736ba2eec6  spec/schemas/c
 43ed401bc6c0ed68201d876e279992e064d15c2a8607f5f6b867b53bdc083979  spec/schemas/chio-economy/channel-release-authorization.v1.json
 dfab86d52d7ec624c26b55b56613752ac3b6fe63d57ce9711de3ffb42f9d79f7  spec/schemas/chio-economy/channel-reservation.v1.json
 3968c6118f5f54792babc974d39a05bda00b8f05f9e457edfaf534d21bb13e29  spec/schemas/chio-economy/channel-state.v1.json
-467cb084d827bdb1a813deba7922c23bf23138792da4bc7b1da9561265b7386a  spec/schemas/chio-economy/channel-terminal-outcome-commitment.v1.json
-ad1752586147954ef86e96c3e84489d7e850c32a193fa1960b7a51682f0eafc1  spec/schemas/chio-economy/channel-transition-replay.v1.json
+014d2634554a06112def1bfb8abbfd498ddcf7948842666bb8b64388dc8f2571  spec/schemas/chio-economy/channel-terminal-outcome-commitment.v1.json
+f57104d325394ce22560cc17fe89ec8c966c39ddde1a91d3c1ca1ff98174e3ea  spec/schemas/chio-economy/channel-transition-replay.v1.json
 a26ca08dac8ee389e464a87888ebe56b3316ad548bdaed651fb33b029b5a944b  spec/schemas/chio-economy/clearing-atom-transformation.v1.json
 4d9370458294584a3266c04e11dfd9b4e7a16cc7cbd21f0754c45fa34a798fcf  spec/schemas/chio-economy/clearing-input-manifest.v1.json
 895a5f1d0db33bdbb147f53e52a80352733828626a73f7068a208461a0f132c0  spec/schemas/chio-economy/clearing-netting-round-core.v1.json
