@@ -87,7 +87,6 @@ pub mod finding_purchase_store;
 pub mod finding_recovery_store;
 pub mod finding_status_store;
 pub mod fiscal_store;
-pub mod frost_store;
 #[cfg(feature = "fuzz")]
 pub mod fuzz;
 mod governed_approval_replay_store;
@@ -98,6 +97,7 @@ pub mod lineage_cte;
 pub mod memory_provenance_store;
 mod pool;
 mod read_companion;
+pub mod quorum_store;
 pub mod receipt_query;
 pub mod receipt_query_snapshot;
 // Linux snapshots own a private file and recheck custody on every connection borrow.
@@ -421,7 +421,9 @@ pub use channel_release_publisher_store::{
     ChannelReleasePublisherError, ChannelReleaseSubmissionOutcomeV1,
     SqliteChannelReleasePublisherStore, VerifiedChannelReleasePublicationV1,
 };
-pub use clearing_lifecycle_store::{ClearingLifecycleStoreError, SqliteClearingLifecycleStore};
+pub use clearing_lifecycle_store::{
+    ClearingLifecycleStoreError, ClearingQuorumHistory, SqliteClearingLifecycleStore,
+};
 pub use cluster_peer_replay_store::{
     ClusterPeerReplayStoreError, SqliteClusterPeerReplayStore, CLUSTER_PEER_REPLAY_MAX_PEERS,
 };
@@ -507,21 +509,16 @@ pub use finding_status_store::{
     MAX_FINDING_RETRACTION_EVIDENCE_BYTES, MAX_FINDING_STATUS_EPOCH_BYTES,
     MAX_FINDING_STATUS_PROOF_BYTES, MAX_FINDING_STATUS_VALUE_BYTES,
 };
-pub use frost_store::{
-    FrostActiveRosterRecord, FrostCeremonyRecord, FrostCeremonyRound1Record,
-    FrostCeremonyRound2Record, FrostCeremonyState, FrostCoordinatorCancellation,
-    FrostCoordinatorCommitment, FrostCoordinatorLease, FrostCoordinatorSessionRecord,
-    FrostCoordinatorSessionRequest, FrostCoordinatorSessionState, FrostCoordinatorShare,
-    FrostCoordinatorSigningPackage, FrostCustodyKey, FrostRotationRecord, FrostRotationState,
-    FrostSignerCommitment, FrostSignerSessionRecord, FrostSignerSessionRequest,
-    FrostSignerSessionState, FrostSignerShare, FrostStoreError, SqliteFrostStore,
-    StagedFrostRotation, StoredFrostCeremonyCompletion,
-};
 pub use governed_approval_replay_store::{
     SqliteGovernedApprovalReplayStore, SqliteGovernedApprovalReplayStoreError,
 };
 pub use iou_store::SqliteIouEnvelopeStore;
 pub use memory_provenance_store::{SqliteMemoryProvenanceStore, SqliteMemoryProvenanceStoreError};
+pub use quorum_store::{
+    QuorumCollectionCancellation, QuorumCollectionLease, QuorumCollectionRequest,
+    QuorumCollectionSessionRecord, QuorumCollectionState, QuorumRotationRecord,
+    QuorumRotationState, QuorumStoreError, SqliteQuorumSignOnceLedger, SqliteQuorumStore,
+};
 pub use receipt_store::{
     collect_retained_session_receipts_read_only, BackgroundCheckpointSigner,
     RetainedSessionReceipt, RetainedSessionReceipts, RetainedSessionSnapshotCoverage,

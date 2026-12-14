@@ -3,11 +3,11 @@ use chio_core::{sha256_hex, StoreMutationFence};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 
-use super::{FrostStoreError, SqliteFrostStore};
+use super::{invalid, read_u64, sqlite_u64, QuorumStoreError, SqliteQuorumStore};
 
 const PROJECTION_CHAIN_GENESIS: &str =
     "0000000000000000000000000000000000000000000000000000000000000000";
-const COMMIT_DIGEST_PREFIX: &[u8] = b"chio.frost.projection-commit.digest.v1\0";
+const COMMIT_DIGEST_PREFIX: &[u8] = b"chio.quorum.projection-commit.digest.v1\0";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,16 +33,16 @@ pub(super) struct ProjectionMutation<'a> {
 
 pub(super) fn append_projection_commit(
     transaction: &Transaction<'_>,
-    store: &SqliteFrostStore,
+    store: &SqliteQuorumStore,
     projection_key: &str,
     mutation: ProjectionMutation<'_>,
     fence: &StoreMutationFence,
-) -> Result<(), FrostStoreError> {
+) -> Result<(), QuorumStoreError> {
     if !matches!(
         mutation.projection_type,
-        "ceremony" | "ceremony_inbox" | "rotation" | "signer" | "coordinator"
+        "collection" | "sign_once" | "rotation"
     ) {
-        return Err(invalid("unknown FROST projection type"));
+        return Err(invalid("unknown quorum projection type"));
     }
     let previous = if mutation.sequence == 1 {
         PROJECTION_CHAIN_GENESIS.to_string()
@@ -50,18 +50,18 @@ pub(super) fn append_projection_commit(
         transaction
             .query_row(
                 r#"
-                SELECT chain_digest FROM frost_projection_commits
+                SELECT chain_digest FROM quorum_projection_commits
                 WHERE projection_key = ?1 AND projection_sequence = ?2
                 "#,
                 params![
                     projection_key,
-                    sqlite_u64(mutation.sequence - 1, "previous FROST sequence")?
+                    sqlite_u64(mutation.sequence - 1, "previous quorum sequence")?
                 ],
                 |row| row.get::<_, String>(0),
             )
             .optional()
             .map_err(super::sqlite_error)?
-            .ok_or_else(|| invalid("previous FROST projection commit is absent"))?
+            .ok_or_else(|| invalid("previous quorum projection commit is absent"))?
     };
     let chain_digest = projection_commit_digest(
         projection_key,
@@ -75,7 +75,7 @@ pub(super) fn append_projection_commit(
     transaction
         .execute(
             r#"
-            INSERT INTO frost_projection_commits (
+            INSERT INTO quorum_projection_commits (
                 projection_key, projection_sequence, projection_type,
                 mutation_kind, record_digest, previous_chain_digest,
                 chain_digest, store_uuid, store_lease_id, store_owner_epoch
@@ -83,7 +83,7 @@ pub(super) fn append_projection_commit(
             "#,
             params![
                 projection_key,
-                sqlite_u64(mutation.sequence, "FROST projection sequence")?,
+                sqlite_u64(mutation.sequence, "quorum projection sequence")?,
                 mutation.projection_type,
                 mutation.mutation_kind,
                 mutation.record_digest,
@@ -91,7 +91,7 @@ pub(super) fn append_projection_commit(
                 &chain_digest,
                 &fence.store_uuid,
                 &fence.lease_id,
-                sqlite_u64(fence.owner_epoch, "FROST store owner epoch")?,
+                sqlite_u64(fence.owner_epoch, "quorum store owner epoch")?,
             ],
         )
         .map_err(super::sqlite_error)?;
@@ -100,23 +100,23 @@ pub(super) fn append_projection_commit(
         .append_global_commit(
             transaction,
             mutation.mutation_kind,
-            "frost",
+            "quorum",
             projection_key,
             mutation.sequence,
         )
-        .map_err(|error| FrostStoreError::Unavailable(error.to_string()))
+        .map_err(|error| QuorumStoreError::Unavailable(error.to_string()))
 }
 
 pub(super) fn verify_projection_commit_chains(
     connection: &Connection,
-) -> Result<(), FrostStoreError> {
+) -> Result<(), QuorumStoreError> {
     let mut statement = connection
         .prepare(
             r#"
             SELECT projection_key, projection_sequence, projection_type,
                    mutation_kind, record_digest, previous_chain_digest,
                    chain_digest, store_uuid, store_lease_id, store_owner_epoch
-            FROM frost_projection_commits
+            FROM quorum_projection_commits
             ORDER BY projection_key, projection_sequence
             "#,
         )
@@ -154,11 +154,11 @@ pub(super) fn verify_projection_commit_chains(
             .ok_or_else(|| invalid("projection sequence overflowed"))?;
         if !matches!(
             projection_type.as_str(),
-            "ceremony" | "ceremony_inbox" | "rotation" | "signer" | "coordinator"
+            "collection" | "sign_once" | "rotation"
         ) || sequence != expected_sequence
             || committed_previous != previous
         {
-            return Err(invalid("FROST projection commit chain is discontinuous"));
+            return Err(invalid("quorum projection commit chain is discontinuous"));
         }
         let expected = projection_commit_digest(
             &key,
@@ -170,7 +170,7 @@ pub(super) fn verify_projection_commit_chains(
             &fence,
         )?;
         if chain_digest != expected {
-            return Err(invalid("FROST projection commit digest is invalid"));
+            return Err(invalid("quorum projection commit digest is invalid"));
         }
         previous = chain_digest;
     }
@@ -189,11 +189,11 @@ fn projection_commit_digest(
     record_digest: &str,
     previous_chain_digest: &str,
     fence: &StoreMutationFence,
-) -> Result<String, FrostStoreError> {
+) -> Result<String, QuorumStoreError> {
     prefixed_digest(
         COMMIT_DIGEST_PREFIX,
         &ProjectionCommitPreimage {
-            format: "chio.frost.projection-commit.v1",
+            format: "chio.quorum.projection-commit.v1",
             projection_key: key,
             projection_sequence: sequence,
             projection_type,
@@ -210,24 +210,11 @@ fn projection_commit_digest(
 pub(super) fn prefixed_digest<T: Serialize>(
     prefix: &[u8],
     value: &T,
-) -> Result<String, FrostStoreError> {
+) -> Result<String, QuorumStoreError> {
     let canonical = canonical_json_bytes(value)
-        .map_err(|error| FrostStoreError::InvalidState(error.to_string()))?;
+        .map_err(|error| QuorumStoreError::InvalidState(error.to_string()))?;
     let mut bytes = Vec::with_capacity(prefix.len() + canonical.len());
     bytes.extend_from_slice(prefix);
     bytes.extend_from_slice(&canonical);
     Ok(sha256_hex(&bytes))
-}
-
-fn sqlite_u64(value: u64, field: &'static str) -> Result<i64, FrostStoreError> {
-    i64::try_from(value)
-        .map_err(|_| FrostStoreError::InvalidState(format!("{field} exceeds SQLite range")))
-}
-
-fn read_u64(value: i64, field: &'static str) -> Result<u64, FrostStoreError> {
-    u64::try_from(value).map_err(|_| FrostStoreError::InvalidState(format!("{field} is negative")))
-}
-
-fn invalid(detail: impl Into<String>) -> FrostStoreError {
-    FrostStoreError::InvalidState(detail.into())
 }

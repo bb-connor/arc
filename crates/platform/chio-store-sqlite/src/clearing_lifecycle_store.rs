@@ -11,7 +11,9 @@ use chio_credit::clearing::{
     ClearingSettlementOutcomeVerifier, CLEARING_LIFECYCLE_REPLAY_DESCRIPTOR_KIND,
     CLEARING_ROUND_RESOURCE_FAMILY,
 };
-use chio_federation::frost::FrostArtifactTrustStore;
+use chio_federation::quorum_cert::{
+    QuorumHistoryContext, QuorumRosterLinkResolver, QuorumTrustStore, SealedLogRoots,
+};
 
 use crate::economic_state_cache::EconomicStageAdmissionCheckpoint;
 use crate::{
@@ -27,11 +29,29 @@ pub enum ClearingLifecycleStoreError {
     Clearing(#[from] ClearingError),
 }
 
+/// Owned roster history for quorum-authorized clearing transitions.
+#[derive(Clone)]
+pub struct ClearingQuorumHistory {
+    pub resolver: Arc<dyn QuorumRosterLinkResolver + Send + Sync>,
+    pub log: Arc<dyn SealedLogRoots + Send + Sync>,
+    pub trust: Arc<QuorumTrustStore>,
+}
+
+impl ClearingQuorumHistory {
+    fn context(&self) -> QuorumHistoryContext<'_> {
+        QuorumHistoryContext {
+            resolver: self.resolver.as_ref(),
+            log: self.log.as_ref(),
+            trust: self.trust.as_ref(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SqliteClearingLifecycleStore {
     cache: SqliteEconomicStateCache,
     pins: ClearingLifecycleAuthorityPinsV1,
-    frost_trust: Option<Arc<FrostArtifactTrustStore>>,
+    quorum_history: Option<ClearingQuorumHistory>,
     dispute_resolver: Arc<dyn ClearingDisputeWindowResolver>,
     settlement_outcome_verifier: Option<Arc<dyn ClearingSettlementOutcomeVerifier>>,
 }
@@ -40,14 +60,14 @@ impl SqliteClearingLifecycleStore {
     pub fn new(
         cache: SqliteEconomicStateCache,
         pins: ClearingLifecycleAuthorityPinsV1,
-        frost_trust: Option<Arc<FrostArtifactTrustStore>>,
+        quorum_history: Option<ClearingQuorumHistory>,
         dispute_resolver: Arc<dyn ClearingDisputeWindowResolver>,
     ) -> Result<Self, ClearingLifecycleStoreError> {
         pins.validate()?;
         Ok(Self {
             cache,
             pins,
-            frost_trust,
+            quorum_history,
             dispute_resolver,
             settlement_outcome_verifier: None,
         })
@@ -69,12 +89,13 @@ impl SqliteClearingLifecycleStore {
         active_fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
     ) -> Result<EconomicStateStageRecord, ClearingLifecycleStoreError> {
+        let quorum_history = self.quorum_history.as_ref().map(ClearingQuorumHistory::context);
         verify_clearing_lifecycle_replay_with_outcome(
             advance.current(),
             advance.batch(),
             replay,
             &self.pins,
-            self.frost_trust.as_deref(),
+            quorum_history.as_ref(),
             Some(self.dispute_resolver.as_ref()),
             self.settlement_outcome_verifier.as_deref(),
         )?;
@@ -165,11 +186,12 @@ impl ClearingLifecycleAuthorityVerifier for SqliteClearingLifecycleStore {
             .base_view()
             .head(&round_key)
             .ok_or(ClearingError::IncompleteLifecycleProjection)?;
+        let quorum_history = self.quorum_history.as_ref().map(ClearingQuorumHistory::context);
         verify_clearing_lifecycle_replay_authority_verification_with_outcome(
             source_round_head,
             &replay,
             &self.pins,
-            self.frost_trust.as_deref(),
+            quorum_history.as_ref(),
             Some(self.dispute_resolver.as_ref()),
             self.settlement_outcome_verifier.as_deref(),
         )
