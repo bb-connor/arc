@@ -113,7 +113,9 @@ impl AuthoritySignerSource for Installation {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Intent {
     Rotate,
+    RotateUntil(u64),
     Alternate,
+    Retire(KeyId),
     Revoke(KeyId),
 }
 
@@ -126,6 +128,10 @@ impl Intent {
                     .ok_or_else(|| refused("fixture rotation deadline overflow"))?;
                 Ok(AuthorityLifecycleChange::Rotate { verify_until })
             }
+            Self::RotateUntil(verify_until) => {
+                Ok(AuthorityLifecycleChange::Rotate { verify_until })
+            }
+            Self::Retire(key_id) => Ok(AuthorityLifecycleChange::Retire { key_id }),
             Self::Revoke(key_id) => Ok(AuthorityLifecycleChange::Revoke { key_id }),
         }
     }
@@ -164,7 +170,7 @@ impl AuthoritySignerSource for Publisher {
     }
 }
 
-pub(super) struct TestAuthorityHost {
+pub struct TestAuthorityHost {
     seed: u8,
     pins: Vec<KeyId>,
     successor_election: Option<(String, NonZeroU64)>,
@@ -173,13 +179,13 @@ pub(super) struct TestAuthorityHost {
 }
 
 impl TestAuthorityHost {
-    pub(super) fn new(seed: u8, activated_at: u64) -> Result<Self, AuthorityStoreError> {
+    pub fn new(seed: u8, activated_at: u64) -> Result<Self, AuthorityStoreError> {
         Self::with_elections(seed, activated_at, None, None)
     }
 
     /// Select both publications' elections before any store is provisioned.
     /// Different selections exercise the store's refusal path.
-    pub(super) fn with_elections(
+    pub fn with_elections(
         seed: u8,
         activated_at: u64,
         active_election: Option<(&str, NonZeroU64)>,
@@ -230,30 +236,46 @@ impl TestAuthorityHost {
         })
     }
 
-    pub(super) fn enrollment(&self) -> Arc<AuthorityEnrollment> {
+    pub fn enrollment(&self) -> Arc<AuthorityEnrollment> {
         Arc::clone(&self.enrollment)
     }
 
-    pub(super) fn observer(&self) -> Arc<AuthorityEnrollment> {
+    pub fn observer(&self) -> Arc<AuthorityEnrollment> {
         Arc::new(self.enrollment.observer())
     }
 
-    pub(super) fn signers(&self) -> Arc<dyn AuthoritySignerSource> {
+    pub fn signers(&self) -> Arc<dyn AuthoritySignerSource> {
         self.publisher.clone()
     }
 
     /// Retrying a failed rotation leases the same preparation. Only one
     /// successor lease may be outstanding and the published head stays live.
-    pub(super) fn successor(&self) -> Result<AuthoritySigningLease, AuthorityStoreError> {
+    pub fn successor(&self) -> Result<AuthoritySigningLease, AuthorityStoreError> {
         self.prepare(Intent::Rotate)
     }
 
     /// Use on a second host enrolled with the same plan to exercise a fork.
-    pub(super) fn alternate_successor(&self) -> Result<AuthoritySigningLease, AuthorityStoreError> {
+    pub fn alternate_successor(&self) -> Result<AuthoritySigningLease, AuthorityStoreError> {
         self.prepare(Intent::Alternate)
     }
 
-    pub(super) fn revocation_successor(
+    /// A rotation whose previous issuer verifies only until `verify_until`.
+    pub fn successor_with_deadline(
+        &self,
+        verify_until: u64,
+    ) -> Result<AuthoritySigningLease, AuthorityStoreError> {
+        self.prepare(Intent::RotateUntil(verify_until))
+    }
+
+    /// A lease for the unchanged active key that retires `issuer`.
+    pub fn retirement_successor(
+        &self,
+        issuer: &KeyId,
+    ) -> Result<AuthoritySigningLease, AuthorityStoreError> {
+        self.prepare(Intent::Retire(*issuer))
+    }
+
+    pub fn revocation_successor(
         &self,
         issuer: &KeyId,
     ) -> Result<AuthoritySigningLease, AuthorityStoreError> {
@@ -270,12 +292,12 @@ impl TestAuthorityHost {
                 .checked_add(1)
                 .ok_or_else(|| refused("fixture generation exhausted"))?;
             let index = match intent {
-                Intent::Rotate => u8::try_from(state.snapshot.generation)
+                Intent::Rotate | Intent::RotateUntil(_) => u8::try_from(state.snapshot.generation)
                     .ok()
                     .filter(|&index| index < ALTERNATE)
                     .ok_or_else(|| refused("no more fixture successors"))?,
                 Intent::Alternate => ALTERNATE,
-                Intent::Revoke(_) => state.active.index,
+                Intent::Retire(_) | Intent::Revoke(_) => state.active.index,
             };
             let id = self
                 .pins
@@ -314,9 +336,9 @@ impl TestAuthorityHost {
         AuthoritySigningLease::acquire(installation.lease()?, installation)
     }
 
-    /// Call only after a successful default rotation or revocation. Commit
+    /// Call only after a successful prepared rotation, retirement or revocation. Commit
     /// time is the only input from outside the original host plan.
-    pub(super) fn activate_successor(
+    pub fn activate_successor(
         &self,
         status: &AuthorityStatus,
     ) -> Result<(), AuthorityStoreError> {

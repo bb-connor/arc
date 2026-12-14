@@ -6,7 +6,7 @@ pub(super) fn build_acknowledgement(
     submission: &VerifiedFactorAssignmentSubmission,
     current: &DurableObligationV1,
     successor: &ObligationDispositionRecordV1,
-) -> Result<VerifiedAssignmentAcknowledgementV1, AdmissionOperationStoreError> {
+) -> Result<VerifiedAssignmentAcknowledgementEvidenceV1, AdmissionOperationStoreError> {
     let agreement = submission.authorization.agreement();
     let body = AssignmentAcknowledgementBodyV1::new(AssignmentAcknowledgementInputV1 {
         operation_id: commit
@@ -26,7 +26,6 @@ pub(super) fn build_acknowledgement(
             .buyer_settlement_destination_ref()
             .to_owned(),
         assignment_authorization_set_digest: submission.authorization.digest().to_owned(),
-        status_proof_digest: submission.status_proof.envelope_digest().to_owned(),
         prior_disposition_version: current.disposition().version(),
         prior_disposition_lifecycle_fence: current.disposition().lifecycle_fence(),
         prior_disposition_digest: current
@@ -55,7 +54,7 @@ pub(super) fn build_acknowledgement(
     .map_err(factor_error)?;
     let signed = SignedAssignmentAcknowledgementV1::sign(body, &commit.signing_authority.signer)
         .map_err(factor_error)?;
-    verify_assignment_acknowledgement(
+    verify_assignment_acknowledgement_evidence(
         &signed.canonical_bytes().map_err(factor_error)?,
         &AssignmentAcknowledgementVerificationV1 {
             atom: current.atom(),
@@ -63,7 +62,7 @@ pub(super) fn build_acknowledgement(
             claim: &submission.claim,
             offer: commit.offer,
             authorization: &submission.authorization,
-            status_proof: &submission.status_proof,
+            expected: expected_observations(&submission.expected),
             resulting_disposition: successor,
             trust: &authority.result_trust,
         },
@@ -77,7 +76,7 @@ pub(super) fn build_not_applied(
     submission: &VerifiedFactorAssignmentSubmission,
     current: &DurableObligationV1,
     reason: AssignmentNotAppliedReasonV1,
-) -> Result<VerifiedAssignmentNotAppliedV1, AdmissionOperationStoreError> {
+) -> Result<VerifiedAssignmentNotAppliedEvidenceV1, AdmissionOperationStoreError> {
     let agreement = submission.authorization.agreement();
     let body = AssignmentNotAppliedBodyV1::new(AssignmentNotAppliedInputV1 {
         operation_id: commit
@@ -92,15 +91,14 @@ pub(super) fn build_not_applied(
         obligation_id: current.atom().obligation_id().to_owned(),
         obligation_atom_digest: current.atom().digest().map_err(obligation_error)?,
         assignment_authorization_set_digest: submission.authorization.digest().to_owned(),
-        status_proof_digest: submission.status_proof.envelope_digest().to_owned(),
         expected_disposition_version: commit.request.expected_disposition_version(),
         expected_disposition_lifecycle_fence: commit.request.expected_disposition_lifecycle_fence(),
         expected_settlement_lifecycle_version: commit
             .request
             .expected_settlement_lifecycle_version(),
         expected_settlement_lifecycle_fence: commit.request.expected_settlement_lifecycle_fence(),
-        expected_snapshot_version: submission.status_proof.body().snapshot_version(),
-        expected_resource_fence: submission.status_proof.body().resource_fence(),
+        expected_snapshot_version: submission.expected.snapshot_version(),
+        expected_resource_fence: submission.expected.resource_fence(),
         observed_disposition_version: current.disposition().version(),
         observed_disposition_lifecycle_fence: current.disposition().lifecycle_fence(),
         observed_disposition_digest: current
@@ -124,7 +122,7 @@ pub(super) fn build_not_applied(
     .map_err(factor_error)?;
     let signed = SignedAssignmentNotAppliedV1::sign(body, &commit.signing_authority.signer)
         .map_err(factor_error)?;
-    verify_assignment_not_applied(
+    verify_assignment_not_applied_evidence(
         &signed.canonical_bytes().map_err(factor_error)?,
         &AssignmentNotAppliedVerificationV1 {
             atom: current.atom(),
@@ -132,7 +130,7 @@ pub(super) fn build_not_applied(
             claim: &submission.claim,
             offer: commit.offer,
             authorization: &submission.authorization,
-            status_proof: &submission.status_proof,
+            expected: expected_observations(&submission.expected),
             observed_disposition: current.disposition(),
             observed_settlement_lifecycle: current.settlement_lifecycle(),
             observed_snapshot_version: current.snapshot_version(),

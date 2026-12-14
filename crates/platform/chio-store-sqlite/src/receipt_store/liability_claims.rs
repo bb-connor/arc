@@ -35,7 +35,7 @@ impl SqliteReceiptStore {
         verify_signed_export(claim, export_keys.as_ref())?;
         claim
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let claim_owned = claim.clone();
@@ -206,7 +206,7 @@ impl SqliteReceiptStore {
         verify_signed_export(response, export_keys.as_ref())?;
         response
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let response_owned = response.clone();
@@ -298,7 +298,7 @@ impl SqliteReceiptStore {
         verify_signed_export(dispute, export_keys.as_ref())?;
         dispute
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let dispute_owned = dispute.clone();
@@ -390,7 +390,7 @@ impl SqliteReceiptStore {
         verify_signed_export(adjudication, export_keys.as_ref())?;
         adjudication
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let adjudication_owned = adjudication.clone();
@@ -477,7 +477,7 @@ impl SqliteReceiptStore {
         verify_signed_export(payout_instruction, export_keys.as_ref())?;
         payout_instruction
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let payout_instruction_owned = payout_instruction.clone();
@@ -571,7 +571,7 @@ impl SqliteReceiptStore {
         verify_signed_export(payout_receipt, export_keys.as_ref())?;
         payout_receipt
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let payout_receipt_owned = payout_receipt.clone();
@@ -665,7 +665,7 @@ impl SqliteReceiptStore {
         verify_signed_export(settlement_instruction, export_keys.as_ref())?;
         settlement_instruction
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let settlement_instruction_owned = settlement_instruction.clone();
@@ -769,7 +769,7 @@ impl SqliteReceiptStore {
         verify_signed_export(settlement_receipt, export_keys.as_ref())?;
         settlement_receipt
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let settlement_receipt_owned = settlement_receipt.clone();

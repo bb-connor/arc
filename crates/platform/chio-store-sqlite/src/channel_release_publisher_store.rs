@@ -18,7 +18,7 @@ use chio_settle::channel::{
     VerifiedSignedChannelReleaseAuthorizationV1, CHANNEL_RELEASE_BROADCAST_EFFECT_KIND,
     CHANNEL_RELEASE_ROOT_PUBLICATION_EFFECT_KIND,
 };
-use chio_settle::{PreparedAuthorizedChannelMerkleReleaseV1, SettlementChainConfig};
+use chio_settle::{PreparedAuthorizedChannelEscrowReleaseV1, SettlementChainConfig};
 use rusqlite::{
     params, Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior,
 };
@@ -177,7 +177,7 @@ pub struct VerifiedChannelReleasePublicationV1 {
 impl VerifiedChannelReleasePublicationV1 {
     pub fn verify(
         authorization: &VerifiedSignedChannelReleaseAuthorizationV1,
-        prepared: &PreparedAuthorizedChannelMerkleReleaseV1,
+        prepared: &PreparedAuthorizedChannelEscrowReleaseV1,
         closing: &VerifiedChannelLifecycleSnapshotV1,
     ) -> Result<Self, ChannelReleasePublisherError> {
         Ok(Self {
@@ -285,7 +285,7 @@ struct ChannelReleasePublisherCandidate {
 impl ChannelReleasePublisherCandidate {
     fn from_verified(
         authorization: &VerifiedSignedChannelReleaseAuthorizationV1,
-        prepared: &PreparedAuthorizedChannelMerkleReleaseV1,
+        prepared: &PreparedAuthorizedChannelEscrowReleaseV1,
         closing: &VerifiedChannelLifecycleSnapshotV1,
     ) -> Result<Self, ChannelReleasePublisherError> {
         let authority = authorization.authority();
@@ -294,7 +294,6 @@ impl ChannelReleasePublisherCandidate {
         if prepared.authorization() != binding
             || prepared.authorization_digest() != authority.authorization_digest()
             || body.authority() != binding
-            || body.publication_root() != prepared.publication_root()
         {
             return Err(invalid(
                 "prepared channel release lost its verified authorization",
