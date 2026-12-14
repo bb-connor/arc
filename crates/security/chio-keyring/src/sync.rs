@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::{
-    KeyLogPolicy, KeyLogState, KeyringError, LogPosition, Result, SignedKeyActivationCommit,
+    KeyLogPolicy, KeyLogState, KeyringError, LogPosition, Result, SealEvidence,
+    SignedKeyActivationCommit,
     SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessedActivationSet,
 };
 
@@ -42,6 +43,10 @@ pub struct KeyLogSyncResponse {
     pub activation_commits: Vec<SignedKeyActivationCommit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consistency_proof: Option<MerkleConsistencyProof>,
+    /// The highest seal over this page's history, with its checkpoint, so
+    /// a reader that lacks it can verify and retain it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal: Option<SealEvidence>,
 }
 
 fn deserialize_bounded_sync_vec<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
@@ -128,7 +133,11 @@ impl KeyLogSyncResponse {
             ));
         }
         // Typed callers can construct vectors that the persistent decoder refuses.
-        for checkpoint in &self.checkpoints {
+        for checkpoint in self
+            .checkpoints
+            .iter()
+            .chain(self.seal.iter().filter_map(|seal| seal.checkpoint.as_ref()))
+        {
             checkpoint.check_witness_order()?;
         }
         Ok(())
@@ -206,6 +215,7 @@ pub(crate) fn verify_retained_history(
             event_envelopes: events.to_vec(),
             activation_commits: commits.to_vec(),
             consistency_proof: None,
+            seal: None,
         },
         policy,
         now,
@@ -344,6 +354,7 @@ pub(crate) fn synchronization_page(
     events: &[SignedKeyLogEvent],
     checkpoints: &[SignedKeyLogCheckpoint],
     activation_commits: &[SignedKeyActivationCommit],
+    seals: &[SealEvidence],
 ) -> Result<KeyLogSyncResponse> {
     if events.is_empty() || events.len() != checkpoints.len() {
         return Err(KeyringError::StateInvariant(
@@ -390,7 +401,12 @@ pub(crate) fn synchronization_page(
 
     let maximum_page_end = synchronization_page_end(event_start, events.len())?;
     if maximum_page_end <= event_start {
-        return commit_only_page(base_checkpoint_hash, activation_commits, commit_start);
+        return commit_only_page(
+            base_checkpoint_hash,
+            activation_commits,
+            commit_start,
+            page_seal(seals, checkpoints, checkpoints.len())?,
+        );
     }
     // Whole events and their checkpoints, while their own bytes fit. The
     // response adds framing, the consistency proof and activation commits,
@@ -447,6 +463,7 @@ pub(crate) fn synchronization_page(
                 base_checkpoint_hash,
                 page_end: candidate_end,
             },
+            seals,
         )?;
         if canonical_json_bytes(&candidate)?.len() <= crate::MAX_CANONICAL_RECORD_BYTES {
             response = Some(candidate);
@@ -472,6 +489,7 @@ fn commit_only_page(
     base_checkpoint_hash: Option<Hash>,
     activation_commits: &[SignedKeyActivationCommit],
     commit_start: usize,
+    seal: Option<SealEvidence>,
 ) -> Result<KeyLogSyncResponse> {
     let mut commit_end = commit_start
         .checked_add(MAX_SYNC_ITEMS)
@@ -493,6 +511,7 @@ fn commit_only_page(
                 .ok_or(KeyringError::NumericRange)?
                 .to_vec(),
             consistency_proof: None,
+            seal: seal.clone(),
         };
         if canonical_json_bytes(&response)?.len() <= crate::MAX_CANONICAL_RECORD_BYTES {
             response.validate_bounds()?;
@@ -518,6 +537,7 @@ fn build_sync_response_page(
     activation_commits: &[SignedKeyActivationCommit],
     tree: Option<&MerkleTree>,
     window: SyncPageWindow,
+    seals: &[SealEvidence],
 ) -> Result<KeyLogSyncResponse> {
     let SyncPageWindow {
         checkpoint_start,
@@ -565,7 +585,31 @@ fn build_sync_response_page(
             .ok_or(KeyringError::NumericRange)?
             .to_vec(),
         consistency_proof,
+        seal: page_seal(seals, checkpoints, checkpoint_end)?,
     })
+}
+
+/// The highest seal over the first `end` checkpoints, carrying its
+/// checkpoint.
+fn page_seal(
+    seals: &[SealEvidence],
+    checkpoints: &[SignedKeyLogCheckpoint],
+    end: usize,
+) -> Result<Option<SealEvidence>> {
+    let Some(seal) = seals
+        .iter()
+        .filter(|seal| {
+            usize::try_from(seal.head.checkpoint_sequence).is_ok_and(|index| index < end)
+        })
+        .max_by_key(|seal| seal.head.checkpoint_sequence)
+    else {
+        return Ok(None);
+    };
+    let checkpoint = seal.retained_checkpoint(checkpoints)?.clone();
+    Ok(Some(SealEvidence {
+        checkpoint: Some(checkpoint),
+        ..seal.clone()
+    }))
 }
 
 fn synchronization_shape_is_valid(

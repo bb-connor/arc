@@ -7,6 +7,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBeha
 use serde::{Deserialize, Serialize};
 
 use crate::gossip::Archive;
+use crate::seal::{retain_page_seal, SealTable};
 use crate::{
     Clock, KeyLogPolicy, KeyLogSyncResponse, KeyringError, Result, SignedKeyLogCheckpoint,
     WitnessId, WitnessSignature,
@@ -51,6 +52,12 @@ CREATE TABLE IF NOT EXISTS witness_pin (
     checkpoint_hash TEXT NOT NULL,
     root_hash TEXT NOT NULL,
     signing_epoch INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS witness_seals (
+    checkpoint_sequence INTEGER PRIMARY KEY CHECK (checkpoint_sequence >= 0),
+    checkpoint_hash TEXT NOT NULL,
+    seal_key_id TEXT NOT NULL,
+    canonical_seal BLOB NOT NULL CHECK (typeof(canonical_seal) = 'blob' AND length(canonical_seal) <= 1048576)
 );
 CREATE TABLE IF NOT EXISTS witness_conflicts (
     conflict_hash TEXT PRIMARY KEY,
@@ -168,7 +175,7 @@ impl SqliteKeyLogWitness {
         )?;
         connection.execute_batch(WITNESS_SCHEMA)?;
         let durable_state_exists = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM witness_events UNION ALL SELECT 1 FROM witness_checkpoints UNION ALL SELECT 1 FROM witness_activation_commits UNION ALL SELECT 1 FROM witness_decisions UNION ALL SELECT 1 FROM witness_pin UNION ALL SELECT 1 FROM witness_conflicts UNION ALL SELECT 1 FROM witness_gossip LIMIT 1)",
+            "SELECT EXISTS(SELECT 1 FROM witness_events UNION ALL SELECT 1 FROM witness_checkpoints UNION ALL SELECT 1 FROM witness_activation_commits UNION ALL SELECT 1 FROM witness_decisions UNION ALL SELECT 1 FROM witness_pin UNION ALL SELECT 1 FROM witness_conflicts UNION ALL SELECT 1 FROM witness_seals UNION ALL SELECT 1 FROM witness_gossip LIMIT 1)",
             [],
             |row| row.get::<_, i64>(0),
         )? != 0;
@@ -242,11 +249,9 @@ impl SqliteKeyLogWitness {
                 .get(index)
                 .ok_or(KeyringError::StateInvariant("decided checkpoint is absent"))?;
             if checkpoint.checkpoint_hash()? == candidate.checkpoint_hash()? {
-                // A retry can return without applying a page. A witness
-                // holds no seals, so it takes nothing past an unsealed
-                // `Recover`.
+                // A retry can return without applying a page.
                 history
-                    .replay(&self.policy, now, None)?
+                    .replay(&self.policy, now, self.sealed_through(&transaction, &history)?)?
                     .ok_or(KeyringError::StateInvariant(
                         "witness decision has no retained history",
                     ))?;
@@ -265,7 +270,14 @@ impl SqliteKeyLogWitness {
                     || !response.event_envelopes.is_empty()
                     || !response.activation_commits.is_empty()
                 {
-                    let verified = history.advance(response, &self.policy, now, None)?;
+                    let sealed_through = retain_page_seal(
+                        &transaction,
+                        SealTable::Witness,
+                        &self.policy,
+                        history.checkpoints(),
+                        response,
+                    )?;
+                    let verified = history.advance(response, &self.policy, now, sealed_through)?;
                     // The pin may only rest on a decided checkpoint. A replay of
                     // this candidate that carries newer checkpoints returns the
                     // existing signature without retaining them.
@@ -323,7 +335,14 @@ impl SqliteKeyLogWitness {
             }
         }
 
-        let verified = history.advance(response, &self.policy, now, None)?;
+        let sealed_through = retain_page_seal(
+            &transaction,
+            SealTable::Witness,
+            &self.policy,
+            history.checkpoints(),
+            response,
+        )?;
+        let verified = history.advance(response, &self.policy, now, sealed_through)?;
         let verified_candidate =
             verified
                 .checkpoints
@@ -447,13 +466,27 @@ impl SqliteKeyLogWitness {
             .find(|observation| observation.checkpoint.body.checkpoint_sequence == sequence))
     }
 
+    /// The highest position the retained witness seals cover.
+    fn sealed_through(
+        &self,
+        connection: &Connection,
+        history: &crate::retained::StoredHistory,
+    ) -> Result<Option<crate::LogPosition>> {
+        crate::SealEvidence::sealed_through(
+            &self.policy,
+            history.checkpoints(),
+            &SealTable::Witness.load(connection)?,
+        )
+    }
+
     fn local_observations(
         &self,
         connection: &Connection,
         now: u64,
     ) -> Result<Vec<CheckpointGossip>> {
         let history = Archive::Witness.load_history(connection)?;
-        let Some(verified) = history.replay(&self.policy, now, None)? else {
+        let sealed_through = self.sealed_through(connection, &history)?;
+        let Some(verified) = history.replay(&self.policy, now, sealed_through)? else {
             return Ok(Vec::new());
         };
         let mut decisions = self.load_decisions(connection, &verified.checkpoints)?;

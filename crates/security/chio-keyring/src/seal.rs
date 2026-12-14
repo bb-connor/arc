@@ -416,6 +416,59 @@ fn snapshot_id(
     Ok(chio_core_types::sha256(&input))
 }
 
+/// A sync page never replaces a sealed head: every checkpoint it carries
+/// at a sealed sequence must be the sealed checkpoint.
+pub(crate) fn ensure_sealed_heads_kept(
+    checkpoints: &[SignedKeyLogCheckpoint],
+    seals: &[SealEvidence],
+) -> Result<()> {
+    for checkpoint in checkpoints {
+        for seal in seals {
+            if seal.head.checkpoint_sequence == checkpoint.body.checkpoint_sequence
+                && seal.head.checkpoint_hash != checkpoint.checkpoint_hash()?
+            {
+                return Err(KeyringError::InvalidCheckpoint(
+                    "synchronization contradicts a sealed head",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify the seal a sync page carries over the retained history extended
+/// by the page, under the pinned cold root, and retain it in `table`. Then
+/// return the highest position the retained seals cover over that
+/// extended history. A page that contradicts a retained seal is refused.
+pub(crate) fn retain_page_seal(
+    connection: &rusqlite::Connection,
+    table: SealTable,
+    policy: &KeyLogPolicy,
+    retained: &[SignedKeyLogCheckpoint],
+    response: &crate::KeyLogSyncResponse,
+) -> Result<Option<LogPosition>> {
+    let extended = retained
+        .iter()
+        .chain(&response.checkpoints)
+        .cloned()
+        .collect::<Vec<_>>();
+    if let Some(seal) = &response.seal {
+        let checkpoint = if seal.is_past(&extended)? {
+            seal.carried_checkpoint()?
+        } else {
+            seal.retained_checkpoint(&extended)?
+        };
+        if checkpoint.body.log_id != policy.log_id {
+            return Err(KeyringError::IdentityMismatch);
+        }
+        seal.verify_over(policy, checkpoint)?;
+        table.store(connection, seal)?;
+    }
+    let seals = table.load(connection)?;
+    ensure_sealed_heads_kept(&response.checkpoints, &seals)?;
+    SealEvidence::sealed_through(policy, &extended, &seals)
+}
+
 /// Equal evidence apart from the carried checkpoint, which only locates
 /// the checkpoint the head already names by hash.
 fn same_seal(stored: &SealEvidence, seal: &SealEvidence) -> bool {
@@ -430,6 +483,7 @@ fn same_seal(stored: &SealEvidence, seal: &SealEvidence) -> bool {
 pub(crate) enum SealTable {
     Store,
     Verifier,
+    Witness,
 }
 
 impl SealTable {
@@ -437,6 +491,7 @@ impl SealTable {
         match self {
             Self::Store => "key_seals",
             Self::Verifier => "verifier_seals",
+            Self::Witness => "witness_seals",
         }
     }
 
