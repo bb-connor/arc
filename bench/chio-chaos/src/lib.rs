@@ -20,10 +20,13 @@ use std::env::VarError;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use chio_core_types::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
 use chio_core_types::receipt::kinds::TrustLevel;
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_store_sqlite::SqliteReceiptStore;
 
 /// Chaos scenario vocabulary. Each variant names a real fault the harness
@@ -103,11 +106,35 @@ pub fn ack_line(seq: u64) -> String {
     format!("ack {seq}\n")
 }
 
+/// The dedicated benchmark Receipt signer for one configured victim run. The
+/// run generates the key once and hands its seed to each victim process.
+pub fn chaos_signer(keypair: Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair))
+}
+
+/// The store trust for a victim run: exactly the independently pinned
+/// benchmark Receipt key. A store opened with it refuses to append or read
+/// back a receipt signed by any other key.
+pub fn chaos_receipt_trust(pinned: &PublicKey) -> Result<ReceiptTrustSource, ChaosError> {
+    let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, pinned.clone())])
+        .map_err(|error| ChaosError::Boot(format!("enroll chaos receipt key: {error}")))?;
+    let trusted = TrustedKernelKeys::new([pinned.clone()], &enrolled)
+        .map_err(|error| ChaosError::Boot(format!("trust chaos receipt key: {error}")))?;
+    Ok(ReceiptTrustSource::fixed(trusted))
+}
+
 /// Build a signed workload receipt for the chaos victim. `unique` disambiguates
 /// the receipt id across victim processes and loop iterations so the shared
 /// receipt store never sees a duplicate id; `timestamp` orders the body.
-pub fn chaos_receipt(unique: &str, timestamp: u64) -> Result<ChioReceipt, ChaosError> {
-    let keypair = Keypair::generate();
+pub fn chaos_receipt(
+    unique: &str,
+    timestamp: u64,
+    signer: &RoleSigner,
+) -> Result<ChioReceipt, ChaosError> {
+    let signer_id = signer
+        .public_key()
+        .map_err(|error| ChaosError::Boot(format!("chaos receipt signer key: {error}")))?
+        .id();
     let action = ToolCallAction::from_parameters(serde_json::json!({ "chaos": unique }))
         .map_err(|error| ChaosError::Boot(format!("build chaos tool action: {error}")))?;
     ChioReceipt::sign(
@@ -131,10 +158,10 @@ pub fn chaos_receipt(unique: &str, timestamp: u64) -> Result<ChioReceipt, ChaosE
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: signer_id,
+            subject: None,
         },
-        &keypair,
+        signer,
     )
     .map_err(|error| ChaosError::Boot(format!("sign chaos receipt: {error}")))
 }
