@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core::Ppm;
 use chio_core::crypto::{ensure_schema_role, AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
 use chio_core::receipt::body::CHIO_RECEIPT_SCHEMA;
 use chio_core::receipt::{
