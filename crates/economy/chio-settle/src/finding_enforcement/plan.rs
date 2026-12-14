@@ -23,8 +23,8 @@ use super::verify::{
 };
 use super::{parse_chain_hash, parse_evm_address, reject, require_authenticated_allocation_hold};
 use crate::{
-    scale_chio_amount_to_token_minor_units, EvmBondSnapshot, PreparedBondSettlement, PreparedEvmCall,
-    SettlementChainConfig, SettlementError,
+    scale_chio_amount_to_token_minor_units, EvmBondSnapshot, PreparedBondSettlement,
+    PreparedEvmCall, SettlementChainConfig, SettlementError,
 };
 
 /// Tool server recorded by the anchored receipt that authorizes one finding

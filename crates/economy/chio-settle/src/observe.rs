@@ -217,8 +217,6 @@ pub async fn project_escrow_execution_receipt(
         lifecycle_state,
         settlement_reference: input.settlement_reference,
         reconciled_anchor_proof: input.anchor_proof.cloned(),
-        identity_registry_evidence: None,
-        identity_registry_evidence_binding: None,
         oracle_evidence: input.oracle_evidence.cloned(),
         settled_amount,
         reversal_of: input.reversal_of.clone(),
@@ -417,7 +415,7 @@ mod tests {
     use chio_core::web3::settlement::{
         Web3SettlementDispatchArtifact, Web3SettlementLifecycleState,
     };
-    use chio_core::web3::trust_profile::{Web3FinalityMode, Web3SettlementPath};
+    use chio_core::web3::trust_profile::Web3FinalityMode;
     use chio_web3_bindings::{IChioBondVault, IChioEscrow};
     use serde_json::{json, Value};
 
@@ -584,7 +582,6 @@ mod tests {
         let mut dispatch = crate::evm::tests::sample_dispatch();
         dispatch.escrow_id =
             "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string();
-        dispatch.settlement_path = Web3SettlementPath::DualSignature;
         dispatch.support_boundary.anchor_proof_required = false;
         dispatch.support_boundary.oracle_evidence_required_for_fx = false;
         dispatch
@@ -1076,13 +1073,11 @@ mod tests {
     async fn project_escrow_execution_receipt_projects_partial_settlement() {
         // A settled receipt reconciles the anchored governed receipt.
         let mut dispatch = sample_dispatch();
-        dispatch.settlement_path = Web3SettlementPath::MerkleProof;
         dispatch.support_boundary.anchor_proof_required = true;
-        let anchor_proof =
-            crate::evm::tests::anchor_proof_for(&crate::evm::tests::AnchorContent {
-                execution_receipt_id: "exec-2",
-                settlement_reference: "settlement-2",
-            });
+        let anchor_proof = crate::evm::tests::anchor_proof_for(&crate::evm::tests::AnchorContent {
+            execution_receipt_id: "exec-2",
+            settlement_reference: "settlement-2",
+        });
         let server = MockJsonRpcServer::spawn(vec![
             rpc_result(json!(encode_hex(
                 IChioEscrow::getEscrowCall::abi_encode_returns(&IChioEscrow::getEscrowReturn {

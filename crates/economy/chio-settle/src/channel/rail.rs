@@ -570,7 +570,10 @@ pub(super) fn verify_channel_release_authorization_parts(
         ("release_quorum_slot_id", &quorum.authorization_slot_id),
         ("release_quorum_authorization_id", &quorum.authorization_id),
         ("release_quorum_action_digest", &quorum.action_digest),
-        ("release_quorum_signer_set_digest", &quorum.signer_set_digest),
+        (
+            "release_quorum_signer_set_digest",
+            &quorum.signer_set_digest,
+        ),
         ("release_quorum_roster_digest", &quorum.roster_digest),
     ] {
         validate_digest(field, value)?;

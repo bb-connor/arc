@@ -12,8 +12,9 @@ pub const CHIO_WEB3_TRUST_PROFILE_SCHEMA: &str = "chio.web3-trust-profile.v1";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Web3SettlementPath {
-    DualSignature,
-    MerkleProof,
+    /// Release or bond settlement authorized by a one-time release key that
+    /// the operator's ML-DSA-signed offer bound into the on-chain terms.
+    ReleaseAuthorization,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
