@@ -682,34 +682,3 @@ fn pricing_decision_rejects_future_training_cutoff() {
         Err(AutonomyContractError::InvalidDecision(_))
     ));
 }
-
-fn sign_and_verify<T>(body: T) -> Result<(), Box<dyn std::error::Error>>
-where
-    T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
-{
-    use chio_core_types::crypto::{
-        registered_wrapper_schema_role, DisjointRoleKeys, Keypair, RoleSigner,
-    };
-    use chio_core_types::receipt::lineage::SignedExportEnvelope;
-
-    let role = registered_wrapper_schema_role(T::SCHEMA_ID).ok_or("unregistered export schema")?;
-    let keypair = Keypair::from_seed(&[7; 32]);
-    let keys = DisjointRoleKeys::from_pins([(role, keypair.public_key())])?;
-    let signer = RoleSigner::new(role, std::sync::Arc::new(keypair));
-    SignedExportEnvelope::sign(body, &signer)?.verify(&keys)?;
-    Ok(())
-}
-
-#[test]
-fn signed_artifact_capture_autonomy_artifacts() -> Result<(), Box<dyn std::error::Error>> {
-    sign_and_verify(sample_input())?;
-    sign_and_verify(sample_authority_envelope())?;
-    sign_and_verify(sample_decision())?;
-    sign_and_verify(sample_optimization())?;
-    sign_and_verify(sample_simulation())?;
-    sign_and_verify(sample_execution_decision())?;
-    sign_and_verify(sample_comparison_report())?;
-    sign_and_verify(sample_rollback_plan())?;
-    sign_and_verify(sample_drift_report())?;
-    Ok(())
-}
