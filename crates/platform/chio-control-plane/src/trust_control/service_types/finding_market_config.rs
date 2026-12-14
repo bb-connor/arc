@@ -448,6 +448,44 @@ impl FindingStatusServiceBond {
     }
 }
 
+/// Role keys of the chain anchor operator (canonical `pk1.` text).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindingAnchorOperatorPin {
+    pub subject: String,
+    pub receipt: String,
+    pub checkpoint: String,
+}
+
+impl FindingAnchorOperatorPin {
+    fn keys(&self) -> Result<[(AuthorityRole, PublicKey); 3], CliError> {
+        Ok([
+            (
+                AuthorityRole::Subject,
+                pinned_key(&self.subject, "anchor operator subject")?,
+            ),
+            (
+                AuthorityRole::Receipt,
+                pinned_key(&self.receipt, "anchor operator receipt")?,
+            ),
+            (
+                AuthorityRole::Checkpoint,
+                pinned_key(&self.checkpoint, "anchor operator checkpoint")?,
+            ),
+        ])
+    }
+
+    /// The role tuple settlement selects before inspecting an anchor proof.
+    pub fn pins(&self) -> Result<chio_core::web3::anchors::Web3OperatorPins, CliError> {
+        let [(_, subject), (_, receipt), (_, checkpoint)] = self.keys()?;
+        Ok(chio_core::web3::anchors::Web3OperatorPins {
+            subject: subject.id(),
+            receipt: receipt.id(),
+            checkpoint: checkpoint.id(),
+        })
+    }
+}
+
 /// The finding-market deployment configuration. `None` on
 /// `TrustServiceConfig` keeps every finding surface at 409, matching the
 /// fiscal-runtime gating convention.
@@ -498,6 +536,12 @@ pub struct FindingMarketConfig {
     /// Kernel authorized to publish the mediated enforcement-root receipt
     /// that the settlement planner accepts.
     pub anchor_publisher: FindingAuthorityPin,
+    /// Operator whose bond offer and vault terms settlement accepts. Every
+    /// bond snapshot must name it. Never a key the market pins.
+    pub bond_operator_key_id: KeyId,
+    /// The operator whose chain anchor proofs settlement accepts. Its keys
+    /// enroll under `Subject`, `Receipt` and `Checkpoint`.
+    pub anchor_operator: FindingAnchorOperatorPin,
     /// Oldest collateral snapshot the settlement choke point may accept.
     pub max_snapshot_age_secs: u64,
     /// Chain finality required before a finding enforcement may impair
@@ -594,6 +638,20 @@ impl FindingMarketConfig {
             ));
         }
         self.status_feed_operator.validate()?;
+        if roster
+            .iter()
+            .any(|(_, _, key)| key.id() == self.bond_operator_key_id)
+            || self
+                .anchor_operator
+                .keys()?
+                .iter()
+                .any(|(_, key)| key.id() == self.bond_operator_key_id)
+        {
+            return Err(CliError::cli_other_error(
+                "finding-market bond operator must be distinct from every pinned authority"
+                    .to_string(),
+            ));
+        }
         self.status_feed_service_bond
             .validate(&self.status_feed_operator)?;
         if self.status_max_epoch_age_secs == 0
@@ -745,6 +803,14 @@ impl FindingMarketConfig {
                 AuthorityRole::Checkpoint,
                 pinned_key(text, "checkpoint signer")?,
             ));
+        }
+        // The anchor operator's keys join their roles unless the same key is
+        // already enrolled there. One key under two roles still refuses,
+        // which keeps the operator's subject, receipt and checkpoint distinct.
+        for (role, key) in self.anchor_operator.keys()? {
+            if !enrolled.contains(&(role, key.clone())) {
+                enrolled.push((role, key));
+            }
         }
         DisjointRoleKeys::from_pins(authorities.chain(operators).chain(enrolled)).map_err(|_| {
             CliError::cli_other_error(

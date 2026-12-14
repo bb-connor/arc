@@ -161,7 +161,7 @@ use crate::trust_control::finding_challenge_coordinator::{
     FINDING_AUTHORITY_STATUS_SCHEMA_V1,
 };
 use crate::trust_control::{
-    FederationAdmissionRateLimiter, FindingAuthorityPin, FindingChallengeSubmissionExecutor,
+    FederationAdmissionRateLimiter, FindingAnchorOperatorPin, FindingAuthorityPin, FindingChallengeSubmissionExecutor,
     FindingChallengeSubmissionRequest, FindingChallengeSubmissionResponse,
     FindingChallengeSubmissionRuntime, FindingChallengeSubmissionWrite, FindingMarketConfig,
     FindingPoolPin, FindingStatusOperatorPin, FindingStatusServiceBond, TrustServiceConfig,
@@ -421,6 +421,12 @@ fn market_config() -> FindingMarketConfig {
         market_penalty: authority_pin(33, "market-penalty"),
         settlement_observer: authority_pin(34, "settlement-observer"),
         anchor_publisher: authority_pin(7, "anchor-publisher"),
+        bond_operator_key_id: keypair(96).public_key().id(),
+        anchor_operator: FindingAnchorOperatorPin {
+            subject: keypair(98).public_key().to_text(),
+            receipt: production_kernel().public_key().to_text(),
+            checkpoint: production_log_signer().public_key().to_text(),
+        },
         max_snapshot_age_secs: MAX_SNAPSHOT_AGE_SECS,
         settlement_finality_requirement: chio_settle::FindingFinalityRequirement::Confirmations {
             min_depth: 64,

@@ -314,7 +314,11 @@ profile names the verifier-report and purchase roles and their key-lifecycle
 requirements before any Finding is authored, while deployment governance
 independently pins those authorities. The reservation authority must differ
 from the purchase key, and the seller Capability issuer, enrolled under
-`Capability`, is the only issuer a seller offer may bind to. Each
+`Capability`, is the only issuer a seller offer may bind to. Settlement also
+pins the bond operator key id every bond snapshot must name, and the chain
+anchor operator's subject, receipt and checkpoint keys, selected as one tuple
+before any anchor proof is inspected. Both must be distinct from every other
+pinned authority. Each
 artifact body names its authority, and the envelope signer must equal that
 configured role and the body authority. Embedded-key verification alone is
 never sufficient.

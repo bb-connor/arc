@@ -1061,7 +1061,9 @@ impl FindingChallengeCoordinator {
                 settlement_observer: config.settlement_observer.clone(),
                 anchor_publisher: config.anchor_publisher.clone(),
                 bond_operator: config.bond_operator_key_id,
-                anchor_operator: config.anchor_operator_pins,
+                anchor_operator: config.anchor_operator.pins().map_err(|error| {
+                    ChallengeCoordinatorError::Configuration(error.to_string())
+                })?,
                 settlement_finality_requirement: config.settlement_finality_requirement,
             },
             evaluator_authority,

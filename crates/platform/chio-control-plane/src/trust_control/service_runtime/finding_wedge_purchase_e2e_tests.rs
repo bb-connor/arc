@@ -524,6 +524,12 @@ fn market_config() -> FindingMarketConfig {
         market_penalty: authority_pin(33, "market-penalty"),
         settlement_observer: authority_pin(34, "settlement-observer"),
         anchor_publisher: authority_pin(7, "anchor-publisher"),
+        bond_operator_key_id: keypair(96).public_key().id(),
+        anchor_operator: FindingAnchorOperatorPin {
+            subject: keypair(98).public_key().to_text(),
+            receipt: keypair(21).public_key().to_text(),
+            checkpoint: keypair(23).public_key().to_text(),
+        },
         max_snapshot_age_secs: 3_600,
         settlement_finality_requirement: chio_settle::FindingFinalityRequirement::Confirmations {
             min_depth: 64,
