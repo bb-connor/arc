@@ -22,4 +22,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ("chio.seal.key-delegation.v1", None),
     ("chio.holder-key-binding.v1", None),
     ("chio.finding.pool-mutation-receipt.v1", None),
+    // Cold-root seal statement, no role (f1-seal 5.3, w2a B2).
+    ("chio.seal.operator-enrolment.v1", None),
 ];

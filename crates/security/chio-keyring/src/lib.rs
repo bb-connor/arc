@@ -40,6 +40,9 @@ mod store;
 mod sync;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+// Unit tests share `tests/support`, which names this crate by its path.
+#[cfg(test)]
+extern crate self as chio_keyring;
 mod time;
 mod verification;
 mod verifier;

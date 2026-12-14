@@ -168,7 +168,11 @@ fn http_receipt(signer: &Keypair, id: &str) -> HttpReceipt {
         metadata: None,
         kernel_key: signer.public_key(),
     };
-    HttpReceipt::sign(body, signer).expect("sign http receipt")
+    let signer = chio_core_types::RoleSigner::new(
+        chio_core_types::AuthorityRole::Receipt,
+        std::sync::Arc::new(signer.clone()),
+    );
+    HttpReceipt::sign(body, &signer).expect("sign http receipt")
 }
 
 #[test]

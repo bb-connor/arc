@@ -44,10 +44,9 @@ Coverage states:
   - `future-dated-005` (class `future_dated`, reason `future_dated_authority_signature`, path `cases/future_dated/future-dated-005.json`)
   - `partial-signature-001` (class `partial_signature`, reason `partial_signature_envelope`, path `cases/partial_signature/partial-signature-001.json`)
   - `partial-signature-002` (class `partial_signature`, reason `partial_signature_missing_scope_claim`, path `cases/partial_signature/partial-signature-002.json`)
-  - `sigstore-bundle-payload-mismatch-001` (class `sigstore_bundle_payload_mismatch`, reason `sigstore_bundle_payload_mismatch`, path `cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-001.json`)
-  - `sigstore-bundle-payload-mismatch-002` (class `sigstore_bundle_payload_mismatch`, reason `sigstore_bundle_payload_mismatch`, path `cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-002.json`)
-  - `sigstore-bundle-payload-mismatch-003` (class `sigstore_bundle_payload_mismatch`, reason `sigstore_bundle_payload_mismatch`, path `cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-003.json`)
-  - `sigstore-bundle-payload-mismatch-005` (class `sigstore_bundle_payload_mismatch`, reason `sigstore_bundle_payload_mismatch`, path `cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-005.json`)
+  - `signed-artifact-payload-mismatch-001` (class `signed_artifact_payload_mismatch`, reason `signed_artifact_payload_mismatch`, path `cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-001.json`)
+  - `signed-artifact-payload-mismatch-003` (class `signed_artifact_payload_mismatch`, reason `signed_artifact_payload_mismatch`, path `cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-003.json`)
+  - `signed-artifact-payload-mismatch-005` (class `signed_artifact_payload_mismatch`, reason `signed_artifact_payload_mismatch`, path `cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-005.json`)
   - `threshold-proposal-mutations-001` (class `authority_binding_mutation`, reason `threshold_proposal_binding_mutated`, path `cases/authority_binding_mutation/threshold-proposal-mutations-001.json`)
 
 ## Threat: tool_server_escape
@@ -58,7 +57,7 @@ Coverage states:
 - **Test stub:** `crates/tooling/chio-conformance/tests/threats/tool_server_escape.rs`
 - **Escape harness:** `crates/guards/chio-wasm-guards/tests/escape/`
 - **Corpus cases:**
-  - `sigstore-bundle-payload-mismatch-004` (class `sigstore_bundle_payload_mismatch`, reason `sigstore_bundle_payload_mismatch`, path `cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-004.json`)
+  - `signed-artifact-payload-mismatch-004` (class `signed_artifact_payload_mismatch`, reason `signed_artifact_payload_mismatch`, path `cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-004.json`)
 
 ## Threat: native_channel_replay
 
@@ -195,7 +194,8 @@ Coverage states:
 - **State:** Partial
 - **Surfaces:** kernel_to_tool, native_chio
 - **Test stub:** `crates/tooling/chio-conformance/tests/threats/weights_hash_spoof.rs`
-- **Corpus cases:** (none cite this threat ID)
+- **Corpus cases:**
+  - `signed-artifact-payload-mismatch-002` (class `signed_artifact_payload_mismatch`, reason `signed_artifact_payload_mismatch`, path `cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-002.json`)
 
 ## Threat: mobile_attestation_replay
 

@@ -131,10 +131,11 @@ crate    = "chio-attest-verify"
 path     = "fuzz/fuzz_targets/attest_verify.rs"
 triggers = [
     "crates/trust/chio-attest-verify/**",
-    "spec/schemas/attestation/**",
+    "fuzz/fuzz_targets/attest_verify.rs",
+    "fuzz/corpus/attest_verify/**",
 ]
 seeds    = "fuzz/corpus/attest_verify"
-notes    = "Sigstore bundle parser + cert chain verify; trust-boundary."
+notes    = "TDX, SEV-SNP and Nitro quote parsers + report_data binding; trust-boundary."
 
 [targets.jwt_vc_verify]
 crate    = "chio-credentials"

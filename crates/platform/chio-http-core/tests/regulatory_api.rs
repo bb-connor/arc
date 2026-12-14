@@ -1,14 +1,16 @@
 //! HTTP integration tests for `GET /regulatory/receipts`.
 //!
 //! Exercise the wire contract:
-//!   1. Returned envelope verifies against the kernel public key.
+//!   1. Returned envelope verifies under the pinned export key.
 //!   2. Stale / inverted time windows are rejected with 400.
 //!   3. Unauthorized callers are rejected with 401.
-//!   4. Tampered envelopes fail verification.
+//!   4. An envelope from an unpinned signer fails verification.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
 };
@@ -17,6 +19,20 @@ use chio_http_core::{
     RegulatoryApiError, RegulatoryReceiptQueryResult, RegulatoryReceiptSource,
     RegulatoryReceiptsQuery, REGULATORY_RECEIPT_EXPORT_SCHEMA,
 };
+use chio_core_types::registered_wrapper_schema_role;
+
+fn export_role() -> AuthorityRole {
+    registered_wrapper_schema_role(REGULATORY_RECEIPT_EXPORT_SCHEMA)
+        .expect("regulatory export schema has a role row")
+}
+
+fn export_signer(keypair: &Keypair) -> RoleSigner {
+    RoleSigner::new(export_role(), Arc::new(keypair.clone()))
+}
+
+fn pins(keypair: &Keypair) -> DisjointRoleKeys {
+    DisjointRoleKeys::from_pins([(export_role(), keypair.public_key())]).expect("pin export key")
+}
 
 fn make_receipt(keypair: &Keypair, id: &str, timestamp: u64) -> ChioReceipt {
     let action =
@@ -41,9 +57,9 @@ fn make_receipt(keypair: &Keypair, id: &str, timestamp: u64) -> ChioReceipt {
             evidence: Vec::new(),
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
             tenant_id: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         keypair,
     )
@@ -89,7 +105,7 @@ fn signed_envelope_verifies_against_kernel_public_key() {
             before: Some(2_000),
             ..Default::default()
         },
-        &kernel_keypair,
+        &export_signer(&kernel_keypair),
         42,
     )
     .unwrap();
@@ -99,8 +115,8 @@ fn signed_envelope_verifies_against_kernel_public_key() {
     assert_eq!(envelope.body.generated_at, 42);
     assert_eq!(envelope.body.receipts.len(), 2);
 
-    let verified = verify_regulatory_export(&envelope, &kernel_keypair.public_key()).unwrap();
-    assert!(verified, "envelope must verify against kernel public key");
+    let verified = verify_regulatory_export(envelope, &pins(&kernel_keypair)).unwrap();
+    assert_eq!(verified.signer(), &kernel_keypair.public_key().id());
 }
 
 #[test]
@@ -116,13 +132,14 @@ fn wrong_signer_key_fails_verification() {
         &source,
         Some(&identity),
         &RegulatoryReceiptsQuery::default(),
-        &kernel_keypair,
+        &export_signer(&kernel_keypair),
         0,
     )
     .unwrap();
 
-    let verified = verify_regulatory_export(&envelope, &other_keypair.public_key()).unwrap();
-    assert!(!verified, "verification must fail for a different key");
+    let err = verify_regulatory_export(envelope, &pins(&other_keypair))
+        .expect_err("verification must fail for an unpinned signer");
+    assert_eq!(err.status(), 422);
 }
 
 #[test]
@@ -133,7 +150,7 @@ fn unauthorized_caller_rejected_with_401() {
         &source,
         None,
         &RegulatoryReceiptsQuery::default(),
-        &keypair,
+        &export_signer(&keypair),
         0,
     )
     .unwrap_err();
@@ -155,7 +172,7 @@ fn inverted_time_window_rejected_with_400() {
             before: Some(100),
             ..Default::default()
         },
-        &keypair,
+        &export_signer(&keypair),
         0,
     )
     .unwrap_err();

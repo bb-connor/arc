@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "signed-artifact-payload-mismatch-002",
+  "class": "signed_artifact_payload_mismatch",
+  "expected_verdict": "DENY",
+  "expected_reason": "signed_artifact_payload_mismatch",
+  "threat_id": "weights_hash_spoof",
+  "pending": false,
+  "artifact": {
+    "case_kind": "model_card",
+    "signed": {
+      "subject_digest": "sha256:approved-model-card",
+      "signer_key_id": "7f3c9a1e5b2d4f6081a3c5e7f9b1d3e5a7c9e1f3b5d7f9a1c3e5b7d9f1a3c5e7"
+    },
+    "payload": {
+      "model_card_digest": "sha256:substituted-model-card",
+      "model_name": "chio-eval-small"
+    }
+  }
+}

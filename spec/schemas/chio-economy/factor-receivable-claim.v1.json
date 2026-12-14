@@ -6,8 +6,8 @@
   "additionalProperties": false,
   "required": [
     "schema", "claimId", "obligationId", "obligationAtomDigest", "sellerId",
-    "receiptId", "receiptDigest", "iouId", "iouDigest", "payeeBindingDigest",
-    "statusProofDigest", "faceValue", "dueAtUnixMs", "builtAtUnixMs"
+    "receiptId", "receiptDigest", "iouId", "iouRef", "payeeBindingDigest",
+    "faceValue", "dueAtUnixMs", "builtAtUnixMs"
   ],
   "properties": {
     "schema": { "const": "chio.factor.receivable-claim.v1" },
@@ -18,9 +18,8 @@
     "receiptId": { "$ref": "#/$defs/text" },
     "receiptDigest": { "$ref": "#/$defs/digest" },
     "iouId": { "$ref": "#/$defs/text" },
-    "iouDigest": { "$ref": "#/$defs/digest" },
+    "iouRef": { "$ref": "#/$defs/digest" },
     "payeeBindingDigest": { "$ref": "#/$defs/digest" },
-    "statusProofDigest": { "$ref": "#/$defs/digest" },
     "faceValue": { "$ref": "#/$defs/positiveAmount" },
     "dueAtUnixMs": { "$ref": "#/$defs/positiveInteger" },
     "builtAtUnixMs": { "$ref": "#/$defs/positiveInteger" }
