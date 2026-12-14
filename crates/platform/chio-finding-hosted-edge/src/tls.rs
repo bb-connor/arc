@@ -234,7 +234,9 @@ fn validate_server_chain(
     }
     if parsed.len() == 1 {
         let leaf = parsed.first().ok_or(HostedEdgeError::Configuration)?;
-        if leaf.subject() != leaf.issuer() || leaf.verify_signature(None).is_err() {
+        // A lone certificate must be self-issued; webpki below verifies its
+        // signature with the certificate as its own trust anchor.
+        if leaf.subject() != leaf.issuer() {
             return Err(HostedEdgeError::Configuration);
         }
     }
