@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum PostCommitBudgetFailure {
@@ -520,7 +521,13 @@ async fn evaluate_top_or_nested(
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let mut client = NoopNestedFlowClient;
     Ok(kernel
-        .evaluate_tool_call_with_nested_flow_client_async(&context, request, &mut client, None)
+        .evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
+            &context,
+            request,
+            &mut client,
+            None,
+        )
         .await?)
 }
 
@@ -882,6 +889,7 @@ async fn assert_nested_failure_retains_funds(
     let first = fixture
         .kernel
         .evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&fixture.kernel.authority_snapshot()),
             &context,
             &fixture.request,
             &mut client,
@@ -910,6 +918,7 @@ async fn assert_nested_failure_retains_funds(
     let retry = fixture
         .kernel
         .evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&fixture.kernel.authority_snapshot()),
             &replay_context,
             &fresh,
             &mut client,
@@ -980,6 +989,7 @@ async fn lost_capture_acknowledgement_records_ambiguity_and_blocks_replay(
             let mut client = NoopNestedFlowClient;
             kernel
                 .evaluate_tool_call_with_nested_flow_client_async(
+                    EvaluationAuthority::local(&kernel.authority_snapshot()),
                     &context,
                     &request,
                     &mut client,
@@ -1037,6 +1047,7 @@ async fn lost_capture_acknowledgement_records_ambiguity_and_blocks_replay(
             let mut client = NoopNestedFlowClient;
             kernel
                 .evaluate_tool_call_with_nested_flow_client_async(
+                    EvaluationAuthority::local(&kernel.authority_snapshot()),
                     &context,
                     &request,
                     &mut client,
@@ -1664,6 +1675,7 @@ async fn lost_cancellation_acknowledgement_records_ambiguity_and_blocks_dispatch
             let mut client = NoopNestedFlowClient;
             kernel
                 .evaluate_tool_call_with_nested_flow_client_async(
+                    EvaluationAuthority::local(&kernel.authority_snapshot()),
                     &context,
                     &request,
                     &mut client,

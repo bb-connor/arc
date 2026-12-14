@@ -83,11 +83,14 @@ impl Fixture {
             &config.capability_issuers,
             &config.capability_trust_roots,
         )?;
+        let origins = RetainedTestOrigins::new();
         let mut kernel = ChioKernel::new_with_clock(config, clock.clone())?;
         kernel.set_durable_admission_store(
             Arc::new(authority.admission_operation_store()),
             Arc::new(authority.tool_outcome_store()),
             authority.mutation_fence(),
+            origins.clone(),
+            origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         kernel.register_tool_server(Box::new(MutationServer {
@@ -477,8 +480,8 @@ fn caller_approval_wait_past_nonce_ttl_keeps_only_original_bound_authority() -> 
     request.approval_tokens = vec![GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "original-approved-vote".into(),
-            approver: approver.public_key(),
-            subject,
+            approver: approver.public_key().id(),
+            subject: subject.id(),
             governed_intent_hash: proposal.body.governed_intent_hash.clone(),
             request_id: request.request_id.clone(),
             threshold_proposal_hash: Some(proposal.artifact_digest()?),
@@ -486,7 +489,7 @@ fn caller_approval_wait_past_nonce_ttl_keeps_only_original_bound_authority() -> 
             expires_at: proposal.body.proposal_deadline,
             decision: GovernedApprovalDecision::Approved,
         },
-        &approver,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver)),
     )?];
     request.threshold_approval_proposal = Some(proposal);
     fixture

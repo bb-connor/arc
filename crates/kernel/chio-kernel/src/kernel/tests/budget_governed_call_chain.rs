@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 #[test]
 fn governed_monetary_allow_receipt_contains_approval_metadata() {
     let mut kernel = make_kernel(make_monetary_config());
@@ -395,9 +396,9 @@ fn governed_call_chain_receipt_observes_capability_lineage_subjects() {
         .record_capability_snapshot(&root_capability, None)
         .unwrap();
     drop(seed_store);
-    kernel
-        .set_receipt_store(Box::new(SqliteReceiptStore::open(&path).unwrap()))
-        .unwrap();
+    let store = SqliteReceiptStore::open(&path).unwrap();
+    store.pin_receipt_key(kernel_receipt_key(&kernel)).unwrap();
+    kernel.set_receipt_store(Box::new(store)).unwrap();
     set_capability_trust_root_for_scope(&kernel, &root_scope);
     kernel
         .register_budget_parent(root_capability.id.clone(), 10_000)
@@ -556,9 +557,9 @@ fn retired_upstream_proof_cannot_downgrade_to_observed_delegation() {
         .record_capability_snapshot(&root_capability, None)
         .unwrap();
     drop(seed_store);
-    kernel
-        .set_receipt_store(Box::new(SqliteReceiptStore::open(&path).unwrap()))
-        .unwrap();
+    let store = SqliteReceiptStore::open(&path).unwrap();
+    store.pin_receipt_key(kernel_receipt_key(&kernel)).unwrap();
+    kernel.set_receipt_store(Box::new(store)).unwrap();
     set_capability_trust_root_for_scope(&kernel, &root_scope);
     kernel
         .register_budget_parent(root_capability.id.clone(), 10_000)
@@ -802,9 +803,9 @@ fn governed_request_rejects_call_chain_delegator_subject_that_conflicts_with_cap
         .record_capability_snapshot(&root_capability, None)
         .unwrap();
     drop(seed_store);
-    kernel
-        .set_receipt_store(Box::new(SqliteReceiptStore::open(&path).unwrap()))
-        .unwrap();
+    let store = SqliteReceiptStore::open(&path).unwrap();
+    store.pin_receipt_key(kernel_receipt_key(&kernel)).unwrap();
+    kernel.set_receipt_store(Box::new(store)).unwrap();
 
     set_capability_trust_root_for_scope(&kernel, &root_scope);
     kernel
@@ -924,6 +925,7 @@ fn governed_call_chain_receipt_observes_session_parent_request_lineage() {
     };
     let response = kernel
         .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent_context,
             &ToolCallRequest {
                 request_id: "req-child-session-lineage".to_string(),
@@ -1226,6 +1228,7 @@ fn nested_governed_call_chain_evidence_store_error_consumes_no_budget() {
 
     let response = kernel
         .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent_context,
             &ToolCallRequest {
                 request_id: "req-child-nested-store-error".to_string(),
@@ -1340,6 +1343,7 @@ fn nested_missing_session_roots_lookup_reverses_pre_execution_budget() {
 
     let response = kernel
         .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent_context,
             &ToolCallRequest {
                 request_id: "req-child-missing-roots".to_string(),

@@ -76,9 +76,13 @@ fn durable_admission_passes_opaque_supplemental_bytes_to_installed_verifier() {
     .expect("matching grants");
 
     let snapshot = kernel.authority_snapshot();
+    let verified =
+        security_binding::verified(&kernel, &snapshot, &request, current_unix_timestamp_ms())
+            .expect("verified capability");
     let admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -87,17 +91,17 @@ fn durable_admission_passes_opaque_supplemental_bytes_to_installed_verifier() {
         .expect("verified durable admission")
         .expect("covered durable admission");
 
-    let verified = admission
+    let quota = admission
         .supplemental_quota()
         .expect("verified supplemental quota");
-    assert_eq!(verified.max_invocations(), 7);
-    assert_eq!(verified.broker_capability_id(), "broker-capability-7");
+    assert_eq!(quota.max_invocations(), 7);
+    assert_eq!(quota.broker_capability_id(), "broker-capability-7");
     assert_eq!(
         admission
             .operation()
             .supplemental_authorization_digest()
             .map(crate::admission_operation::AdmissionDigest::as_str),
-        Some(verified.authorization_artifact_digest())
+        Some(quota.authorization_artifact_digest())
     );
 }
 
@@ -162,9 +166,13 @@ fn startup_recovery_terminalizes_admission_before_budget_authorization() {
     )
     .expect("matching grants");
     let snapshot = kernel.authority_snapshot();
+    let verified =
+        security_binding::verified(&kernel, &snapshot, &request, current_unix_timestamp_ms())
+            .expect("verified capability");
     let admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -205,9 +213,12 @@ fn startup_recovery_reverses_the_executable_hold_after_budget_authorization() {
     .expect("matching grants");
     let now_unix_ms = current_unix_timestamp_ms();
     let snapshot = kernel.authority_snapshot();
+    let verified = security_binding::verified(&kernel, &snapshot, &request, now_unix_ms)
+        .expect("verified capability");
     let mut admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,

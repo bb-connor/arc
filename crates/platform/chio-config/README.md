@@ -7,15 +7,19 @@ receipt, and telemetry declarations together.
 ## Usage
 
 Parse a configuration and lower its kernel settings without opening the
-declared upstream or creating a receipt store. `generate` creates a fresh
-signing key when `to_kernel_config` resolves the key.
+declared upstream or creating a receipt store. `to_kernel_config` loads each
+role seed and refuses one that derives a key other than its pinned key ID.
 
-```rust
+```rust,no_run
 use chio_config::load_from_str;
 
 let config = load_from_str(r#"
 kernel:
-  signing_key: generate
+  authorities:
+    receipt: { seed_path: /etc/chio/receipt.seed, key_id: "<hex>" }
+    dispatch: { seed_path: /etc/chio/dispatch.seed, key_id: "<hex>" }
+    capability: { seed_path: /etc/chio/capability.seed, key_id: "<hex>" }
+    checkpoint: { seed_path: /etc/chio/checkpoint.seed, key_id: "<hex>" }
 adapters:
   - id: catalog
     protocol: openapi

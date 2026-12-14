@@ -50,9 +50,13 @@ fn changed_runtime_selection_is_not_an_exact_retry(authority: &str, generation: 
     .expect("matching grants");
     let now = current_unix_timestamp_ms();
     let snapshot = kernel.authority_snapshot();
+    let verified = kernel
+        .verify_capability_full_pre_admit(&snapshot, &request.capability, None, now / 1000)
+        .expect("verified capability");
     let original = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -63,6 +67,7 @@ fn changed_runtime_selection_is_not_an_exact_retry(authority: &str, generation: 
     select(&mut kernel, authority, generation);
     let retry = kernel.begin_durable_tool_admission(
         &snapshot,
+        &verified,
         crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
         &request,
         &matching,
@@ -141,9 +146,13 @@ fn prepared_credentials_cannot_rebind_the_original_authority_profile() {
     .expect("matching");
     let now = current_unix_timestamp_ms();
     let snapshot = kernel.authority_snapshot();
+    let verified = kernel
+        .verify_capability_full_pre_admit(&snapshot, &request.capability, None, now / 1000)
+        .expect("verified capability");
     let admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -159,7 +168,14 @@ fn prepared_credentials_cannot_rebind_the_original_authority_profile() {
         .clone()
         .expect("original request");
     let prepared = kernel
-        .prepare_dispatch_credentials(&request, &request.capability, false, now / 1000, false)
+        .prepare_dispatch_credentials(
+            &snapshot,
+            &request,
+            &request.capability,
+            false,
+            now / 1000,
+            false,
+        )
         .expect("non-consuming preparation");
     prepared
         .validate_origin(&kernel, &original)

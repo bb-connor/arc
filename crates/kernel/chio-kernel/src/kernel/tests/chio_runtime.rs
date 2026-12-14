@@ -669,6 +669,7 @@ impl crate::post_invocation::PostInvocationHook for BlockingPostInvocationHook {
 fn assert_package_valid_allow_receipt(
     response: &ToolCallResponse,
     request: &ToolCallRequest,
+    receipt_pin: &PublicKey,
 ) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(response.request_id, request.request_id);
     assert_eq!(response.verdict, Verdict::Allow);
@@ -677,7 +678,7 @@ fn assert_package_valid_allow_receipt(
     assert_eq!(response.receipt.tool_server, request.server_id);
     assert_eq!(response.receipt.tool_name, request.tool_name);
     assert!(
-        response.receipt.verify_integrity_embedded_key()?,
+        response.receipt.verify_signature(receipt_pin)?,
         "response receipt signature must verify"
     );
 
@@ -685,7 +686,7 @@ fn assert_package_valid_allow_receipt(
     let unpacked: ChioReceipt = serde_json::from_slice(&package)?;
     assert_eq!(unpacked.id, response.receipt.id);
     assert!(
-        unpacked.verify_integrity_embedded_key()?,
+        unpacked.verify_signature(receipt_pin)?,
         "serialized receipt package must verify"
     );
     Ok(())
