@@ -57,14 +57,6 @@ fn proof_fixture_list_reports_proof_fixtures() {
         "recursive-runtime-swarm-max-depth-exceeded",
         "recursive-runtime-swarm-witness-child-scope-mismatch",
         "disclosure-lineage-ledger",
-        "crypto-context-valid-bbs",
-        "crypto-context-forbidden-algorithm",
-        "crypto-context-missing-holder-binding",
-        "crypto-context-missing-revocation-snapshot",
-        "crypto-context-preview-transparency",
-        "crypto-context-replayed-nonce",
-        "crypto-context-stale-key",
-        "crypto-context-wrong-audience",
         "public-settlement-offline-finality",
         "public-settlement-finality-below-threshold",
         "public-settlement-observed-execution-outside-window",
@@ -151,10 +143,7 @@ fn proof_fixture_list_reports_proof_fixtures() {
         "disclosure-lineage-unknown-lineage-root",
         "disclosure-lineage-excess-disclosed-field",
         "disclosure-lineage-forbidden-disclosed-field",
-        "disclosure-lineage-undeclared-hidden-predicate",
-        "disclosure-lineage-projection-manifest-id-mismatch",
         "disclosure-lineage-privacy-profile-not-bound-to-transaction",
-        "disclosure-lineage-nonce-replay",
         "disclosure-lineage-unsupported-edge-kind",
         "disclosure-lineage-missing-parent",
         "disclosure-lineage-node-digest-mismatch",
@@ -1007,73 +996,6 @@ fn proof_fixture_generate_outputs_servable_enterprise_bundle() {
     ]);
 
     assert_success(&serve_output);
-}
-
-#[test]
-fn proof_fixture_generate_copies_crypto_context_fixture() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let out_path = tempdir.path().join("crypto-context-valid-bbs");
-    let out_dir = utf8_path(&out_path);
-
-    let output = chio(&[
-        "proof",
-        "fixture",
-        "generate",
-        "crypto-context-valid-bbs",
-        "--out",
-        out_dir.as_str(),
-        "--json",
-    ]);
-
-    assert_success(&output);
-    assert!(out_path.join("verification-context.json").exists());
-    assert!(out_path.join("crypto-context-report.json").exists());
-    assert!(out_path.join("key-state.json").exists());
-    let stdout = stdout(output);
-    assert!(stdout.contains("\"fixture_id\":\"crypto-context-valid-bbs\""));
-}
-
-#[test]
-fn proof_fixture_generate_reports_crypto_context_rejection_report() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let out_path = tempdir.path().join("crypto-context-wrong-audience");
-    let out_dir = utf8_path(&out_path);
-
-    let output = chio(&[
-        "proof",
-        "fixture",
-        "generate",
-        "crypto-context-wrong-audience",
-        "--out",
-        out_dir.as_str(),
-        "--json",
-    ]);
-
-    assert_success(&output);
-    let stdout = stdout(output);
-    let report: serde_json::Value =
-        serde_json::from_str(&stdout).test_expect("fixture generate report parses");
-    assert_eq!(report["expected_verdict"], "rejected");
-    assert!(report["expected_failure"]
-        .as_str()
-        .test_expect("fixture generate report includes expected failure")
-        .contains("disclosure_context_audience_mismatch"));
-    let verifier_report_path = report["verifier_report_path"]
-        .as_str()
-        .test_expect("fixture generate report includes verifier report path");
-    let verifier_report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(verifier_report_path).test_expect("read report"))
-            .test_expect("verifier report parses");
-    assert_eq!(
-        verifier_report["schema"],
-        "chio.disclosure.crypto-context-report.v1"
-    );
-    assert_eq!(verifier_report["verdict"], "rejected");
-    assert!(verifier_report["rejected_checks"]
-        .as_array()
-        .test_expect("rejected checks array")
-        .iter()
-        .any(|check| check["code"] == "disclosure_context_audience_mismatch"));
 }
 
 #[test]

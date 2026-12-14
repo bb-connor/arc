@@ -683,7 +683,6 @@ pub(crate) const STEPS: &[Step] = &[
             "fixtures/proof-room/*.json",
             "fixtures/proof-room/agent-web/**",
             "fixtures/proof-room/commerce-payments/**",
-            "fixtures/proof-room/crypto-context/**",
             "fixtures/proof-room/disclosure-lineage/**",
             "fixtures/proof-room/enterprise-export/**",
             "fixtures/proof-room/finding/**",
