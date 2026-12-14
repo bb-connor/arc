@@ -684,15 +684,7 @@ impl DurableAttestedFindingBatchPlanner {
             Ok(artifacts) => artifacts,
             Err(error) => return self.close_admission_failure(&claimed, error, report),
         };
-        let trusted_artifact_authority = match self.policy.trusted_artifact_authority() {
-            Ok(authority) => authority,
-            Err(error) => return self.close_admission_failure(&claimed, error, report),
-        };
-        let (plan, artifact_digest) = match plan.bind_admission_artifacts(
-            &artifacts,
-            &trusted_artifact_authority,
-            now_unix_ms,
-        ) {
+        let (plan, artifact_digest) = match plan.bind_admission_artifacts(&artifacts, now_unix_ms) {
             Ok(bound) => bound,
             Err(error) => return self.close_admission_failure(&claimed, error, report),
         };

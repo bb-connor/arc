@@ -30,10 +30,6 @@ impl AttestedFindingResponsePolicyPlanner for ExecutingResponsePolicy {
         Ok(())
     }
 
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[95_u8; 32]).public_key())
-    }
-
     fn select_response_policy(
         &self,
         finding: &AuthoritativeCorrelatedFindingEvidence,

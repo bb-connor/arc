@@ -31,9 +31,6 @@ pub use adapters::{
     NativeFindingAuthorityConfigError, NativeSchedulerHealthPort, NativeSecurityReceiptSink,
     PersistentFlowResolver, SqliteSiemOutbox, StructuredClassificationAdapter,
 };
-pub use chio_kernel::{
-    ActiveResponseArtifactAuthorityAttestation, ActiveResponseArtifactAuthorityAttestationBody,
-};
 pub use correlation::AttestedCorrelationWriter;
 pub use durability::{AuthorityDurability, SecurityDurability};
 pub use event_consumer::{

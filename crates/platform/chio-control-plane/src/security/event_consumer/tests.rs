@@ -52,7 +52,6 @@ pub(super) use chio_kernel::security_admission_operation::{
 };
 pub(super) use chio_kernel::threshold_approval::ThresholdApprovalProposalBody;
 pub(super) use chio_kernel::threshold_approval::ThresholdApprovalRequirement;
-pub(super) use chio_kernel::ActiveResponseArtifactAuthorityAttestationBody;
 pub(super) use chio_kernel::ActiveResponseCommittedDispatch;
 pub(super) use chio_kernel::ActiveResponseExecutionApproval;
 pub(super) use chio_kernel::ActiveResponseExecutionRequest;
@@ -614,10 +613,6 @@ impl AttestedFindingResponsePolicyPlanner for RecordingResponsePolicy {
         Ok(())
     }
 
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
-    }
-
     fn select_response_policy(
         &self,
         _: &AuthoritativeCorrelatedFindingEvidence,
@@ -829,10 +824,6 @@ impl AttestedFindingResponsePolicyPlanner for MissingArtifactResponsePolicy {
         Ok(())
     }
 
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
-    }
-
     fn select_response_policy(
         &self,
         _: &AuthoritativeCorrelatedFindingEvidence,
@@ -849,10 +840,6 @@ pub(super) struct SelectiveArtifactResponsePolicy {
 impl AttestedFindingResponsePolicyPlanner for SelectiveArtifactResponsePolicy {
     fn ensure_ready(&self) -> PortResult<()> {
         Ok(())
-    }
-
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
     }
 
     fn select_response_policy(
@@ -1250,10 +1237,6 @@ impl AttestedFindingResponsePolicyPlanner for RecoveryPolicy {
         Ok(())
     }
 
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
-    }
-
     fn select_response_policy(
         &self,
         _: &AuthoritativeCorrelatedFindingEvidence,
@@ -1287,10 +1270,6 @@ pub(super) struct GovernedRecoveryPolicy {
 impl AttestedFindingResponsePolicyPlanner for GovernedRecoveryPolicy {
     fn ensure_ready(&self) -> PortResult<()> {
         Ok(())
-    }
-
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
     }
 
     fn select_response_policy(

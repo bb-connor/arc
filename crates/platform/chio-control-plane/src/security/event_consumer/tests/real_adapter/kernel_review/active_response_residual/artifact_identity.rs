@@ -33,12 +33,7 @@ fn shorter_signed_request(
     );
     let artifact_ref =
         AdmissionArtifactRef::new("independent-shorter-signed-admission-artifact").test_unwrap();
-    let mut attestation_body = original.artifact_authority_attestation().body.clone();
-    attestation_body.artifact_ref = artifact_ref.clone();
-    attestation_body.expires_at_unix_ms = proof.body.expires_at_unix_ms;
-    attestation_body.submission_proof_digest =
-        chio_kernel::active_response_submission_proof_digest(&proof).test_unwrap();
-    attestation_body.artifact_payload_digest =
+    assert_ne!(
         chio_kernel::active_response_admission_artifact_payload_digest(
             original.authorization().plan_body(),
             original.authorization().operator_capability(),
@@ -47,20 +42,17 @@ fn shorter_signed_request(
             &original.threshold_proposal().cloned(),
             original.approval_tokens(),
         )
-        .test_unwrap();
-    assert_ne!(
-        attestation_body.artifact_payload_digest,
-        original
-            .artifact_authority_attestation()
-            .body
-            .artifact_payload_digest
+        .test_unwrap(),
+        chio_kernel::active_response_admission_artifact_payload_digest(
+            original.authorization().plan_body(),
+            original.authorization().operator_capability(),
+            original.authorization().governed_intent(),
+            original.authorization().submission_proof(),
+            &original.threshold_proposal().cloned(),
+            original.approval_tokens(),
+        )
+        .test_unwrap()
     );
-    let attestation = ActiveResponseArtifactAuthorityAttestation::sign(
-        attestation_body,
-        &fixture.submission_authority.clone(),
-    )
-    .test_unwrap();
-    assert!(attestation.verify_integrity_embedded_key().test_unwrap());
     let authorization = ActiveResponseAuthorizationRequest::new(
         original.authorization().operator_capability().clone(),
         original.authorization().plan_body().clone(),
@@ -73,7 +65,6 @@ fn shorter_signed_request(
             .test_unwrap(),
         authorization,
         artifact_ref,
-        attestation,
         original.threshold_proposal().cloned(),
         original.approval_tokens().to_vec(),
     )
@@ -154,7 +145,6 @@ fn prove_counterpart_was_admissible_at_recorded_time(
         &paths,
         &fixture.operator_authority,
         &fixture.executor_signer,
-        &fixture.submission_authority,
         &fixture.threshold_policy_authority,
         &fixture.threshold_requirement,
         &fixture.finding,

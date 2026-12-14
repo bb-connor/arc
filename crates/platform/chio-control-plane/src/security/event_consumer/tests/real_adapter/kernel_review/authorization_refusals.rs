@@ -57,29 +57,7 @@ fn signed_request(
         })
         .collect();
     let proof = real_adapter_submission_proof(&plan, &intent, &Keypair::from_seed(&[0x83_u8; 32]));
-    let mut attestation = original.artifact_authority_attestation().body.clone();
-    attestation.plan_body_hash = plan.plan_hash;
-    attestation.governed_intent_hash =
-        crate::security::event_consumer::digest_from_canonical_hex(&intent_hash).test_unwrap();
-    attestation.submission_proof_digest =
-        chio_kernel::active_response_submission_proof_digest(&proof).test_unwrap();
     let proposal = Some(proposal);
-    attestation.artifact_payload_digest =
-        chio_kernel::active_response_admission_artifact_payload_digest(
-            &plan.authorization_body(),
-            &capability,
-            &intent,
-            &proof,
-            &proposal,
-            &tokens,
-        )
-        .test_unwrap();
-    let attestation = ActiveResponseArtifactAuthorityAttestation::sign(
-        attestation,
-        &fixture.submission_authority.clone(),
-    )
-    .test_unwrap();
-    assert!(attestation.verify_integrity_embedded_key().test_unwrap());
     let authorization = ActiveResponseAuthorizationRequest::new(
         capability,
         plan.authorization_body(),
@@ -91,7 +69,6 @@ fn signed_request(
         chio_security_types::FreshLiveAdmission::new(plan).test_unwrap(),
         authorization,
         original.admission_artifact_ref().clone(),
-        attestation,
         proposal,
         tokens,
     )
