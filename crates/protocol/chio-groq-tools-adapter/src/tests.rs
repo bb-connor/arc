@@ -1,16 +1,67 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
+use chio_core::{AuthorityRole, Keypair, RoleSigner};
+use chio_manifest::{
+    RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolFlowDeclaration, ToolManifest,
+    VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
+};
 use serde_json::json;
 
 fn config() -> GroqAdapterConfig {
+    config_for(Keypair::generate().public_key().id())
+}
+
+fn config_for(signer: chio_core::KeyId) -> GroqAdapterConfig {
     GroqAdapterConfig::new(
         "groq-1",
         "Groq generateContent",
         "0.1.0",
-        "deadbeef",
+        signer,
         "org_chio_demo",
     )
+}
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn registered_manifest() -> TestResult<(GroqAdapterConfig, VerifiedManifestRegistry)> {
+    let publisher = Keypair::generate();
+    let registered_key = publisher.public_key();
+    let operator = config_for(registered_key.id());
+    let manifest = ToolManifest {
+        schema: TOOL_MANIFEST_SCHEMA.into(),
+        server_id: "groq-1".into(),
+        name: "Groq generateContent".into(),
+        version: "0.1.0".into(),
+        description: None,
+        signer: publisher.public_key().id(),
+        tools: vec![ToolDefinition {
+            name: "get_weather".into(),
+            description: "Read weather".into(),
+            input_schema: json!({"type": "object", "properties": {"city": {"type": "string"}}}),
+            output_schema: None,
+            pricing: None,
+            annotations: ToolAnnotations {
+                read_only: true,
+                idempotent: true,
+                ..ToolAnnotations::default()
+            },
+            latency_hint: None,
+            flow: Some(ToolFlowDeclaration::public_egress()),
+        }],
+        server_tools: Vec::new(),
+        required_permissions: None,
+    };
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(publisher));
+    let signed = chio_manifest::sign_manifest(&manifest, &signer)?;
+    let mut registry = VerifiedManifestRegistry::default();
+    registry.register_public_only(
+        signed,
+        &operator.server_id,
+        &registered_key,
+        RuntimeToolTopology::remote(),
+    )?;
+    Ok((operator, registry))
 }
 
 fn config_with_api_version(api_version: &str) -> GroqAdapterConfig {
@@ -85,6 +136,123 @@ fn config_pins_api_version() {
     let cfg = config();
     assert_eq!(cfg.api_version, GROQ_API_VERSION);
     assert_eq!(cfg.api_version, "2025-04");
+}
+
+#[test]
+fn verified_manifest_matches_configured_provider() -> TestResult {
+    let (config, registry) = registered_manifest()?;
+    for field in ["signer", "provider"] {
+        let mut incomplete = serde_json::to_value(&config)?;
+        assert!(incomplete
+            .as_object_mut()
+            .ok_or("missing config")?
+            .remove(field)
+            .is_some());
+        assert!(serde_json::from_value::<GroqAdapterConfig>(incomplete).is_err());
+    }
+    let mut legacy = serde_json::to_value(&config)?;
+    assert!(legacy.get("public_key").is_none());
+    legacy["public_key"] = json!("legacy");
+    assert!(serde_json::from_value::<GroqAdapterConfig>(legacy).is_err());
+    let adapter =
+        GroqAdapter::new_with_registry(config.clone(), Arc::new(MockTransport::new()), &registry)?;
+    let calls = adapter.lift_batch(raw_payload(tool_call_payload()))?;
+    assert_eq!(calls.len(), 1);
+    let call = &calls[0];
+    assert_eq!(call.provider, ProviderId::Groq);
+    assert_eq!(call.provenance.provider, config.provider);
+    assert_eq!(call.provenance.api_version, GROQ_API_VERSION);
+    assert_eq!(call.provenance.request_id, "call_api_pin");
+    assert_eq!(
+        call.provenance.principal,
+        Principal::GroqProject {
+            project_id: config.project_id
+        }
+    );
+    assert_eq!(call.tool_name, "get_weather");
+    let metadata = call
+        .bridge_security
+        .as_ref()
+        .ok_or("missing manifest sidecar")?;
+    assert!(metadata.has_registry_coordinates());
+    assert_eq!(metadata.server_id(), Some("groq-1"));
+    assert_eq!(metadata.tool_name(), Some("get_weather"));
+    assert_eq!(metadata.flow(), Some(&ToolFlowDeclaration::public_egress()));
+    registry.validate_bridge_security(&config.server_id, &call.tool_name, metadata)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn manifest_signer_or_provider_substitution_is_refused() -> TestResult {
+    let (config, registry) = registered_manifest()?;
+    let transport = Arc::new(MockTransport::new());
+    let admitted = GroqAdapter::new_with_registry(config.clone(), transport.clone(), &registry)?;
+    let mut other_server = config.clone();
+    other_server.server_id = "missing-groq".into();
+    assert!(matches!(
+        GroqAdapter::new_with_registry(other_server.clone(), transport.clone(), &registry),
+        Err(GroqAdapterError::RegistryManifestUnavailable { .. })
+    ));
+    let mut changed = admitted.clone();
+    changed.config = other_server;
+    assert_binding_refused(changed.lift_batch(raw_payload(tool_call_payload())));
+    changed.config = GroqAdapterConfig {
+        project_id: "different-project".into(),
+        ..config.clone()
+    };
+    assert_binding_refused(changed.lift_batch(raw_payload(tool_call_payload())));
+    for replacement in [
+        GroqAdapterConfig {
+            signer: Keypair::generate().public_key().id(),
+            ..config.clone()
+        },
+        GroqAdapterConfig {
+            provider: ProviderId::Mistral,
+            ..config.clone()
+        },
+        GroqAdapterConfig {
+            server_name: "another server".into(),
+            ..config.clone()
+        },
+        GroqAdapterConfig {
+            server_version: "2.0.0".into(),
+            ..config.clone()
+        },
+    ] {
+        assert!(matches!(
+            GroqAdapter::new_with_registry(replacement.clone(), transport.clone(), &registry),
+            Err(GroqAdapterError::ConfigManifestMismatch { .. })
+        ));
+        let mut adapter = admitted.clone();
+        adapter.config = replacement;
+        assert_binding_refused(adapter.lift_batch(raw_payload(tool_call_payload())));
+        assert_binding_refused(
+            adapter.gate_sse_stream(&tool_call_stream(), |_| panic!("unexpected evaluation")),
+        );
+        assert_binding_refused(adapter.send_chat_completion(&chat_request_body()).await);
+        assert_binding_refused(
+            adapter
+                .send_chat_completion_stream(&chat_request_body(), |_| {
+                    panic!("unexpected evaluation")
+                })
+                .await,
+        );
+        assert!(transport.calls().is_empty());
+        assert_binding_refused(adapter.lower_function_response(
+            "call_api_pin",
+            VerdictResult::Allow {
+                redactions: vec![],
+                receipt_id: chio_tool_call_fabric::ReceiptId("rcpt_pin".into()),
+            },
+            ToolResult(b"{}".to_vec()),
+        ));
+    }
+    Ok(())
+}
+
+fn assert_binding_refused<T>(result: Result<T, ProviderError>) {
+    assert!(matches!(result, Err(ProviderError::Malformed(message))
+        if message.contains("Groq configuration does not match")));
 }
 
 #[test]

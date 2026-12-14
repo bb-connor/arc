@@ -7,12 +7,13 @@ async fn adapter_discovers_jsonrpc_and_invokes_skill() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_bearer_token("secret-token")
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover JSONRPC adapter");
 
+    assert_eq!(adapter.manifest().signer, manifest_key.public_key().id());
     assert_eq!(adapter.tool_names(), vec!["research".to_string()]);
     let result = adapter
         .invoke(
@@ -51,7 +52,7 @@ async fn adapter_jsonrpc_send_message_missing_result_names_method() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover JSONRPC adapter");
@@ -147,7 +148,7 @@ async fn adapter_rejects_json_tool_body_on_cross_origin_redirect() {
     let mut contract = test_egress_contract(&initial_base_url);
     insert_test_egress_authority(&mut contract, &target_base_url);
     let adapter = A2aAdapter::discover(
-        A2aAdapterConfig::new(&initial_base_url, manifest_key.public_key().to_hex())
+        A2aAdapterConfig::new(&initial_base_url, manifest_key.public_key().id())
             .with_egress_contract(contract)
             .with_bearer_token("secret-token")
             .with_request_cookie("partner_session", "cookie-alpha")
@@ -257,7 +258,7 @@ async fn adapter_rejects_http_json_tool_body_on_cross_origin_redirect() {
     let mut contract = test_egress_contract(&initial_base_url);
     insert_test_egress_authority(&mut contract, &target_base_url);
     let adapter = A2aAdapter::discover(
-        A2aAdapterConfig::new(&initial_base_url, manifest_key.public_key().to_hex())
+        A2aAdapterConfig::new(&initial_base_url, manifest_key.public_key().id())
             .with_egress_contract(contract)
             .with_api_key_header("X-A2A-Key", "secret-key")
             .with_timeout(Duration::from_secs(2)),
@@ -361,7 +362,7 @@ async fn adapter_rejects_json_tool_body_before_cross_origin_redirect_chain() {
     let mut contract = test_egress_contract(&initial_base_url);
     insert_test_egress_authority(&mut contract, &middle_base_url);
     let adapter = A2aAdapter::discover(
-        A2aAdapterConfig::new(&initial_base_url, manifest_key.public_key().to_hex())
+        A2aAdapterConfig::new(&initial_base_url, manifest_key.public_key().id())
             .with_egress_contract(contract)
             .with_bearer_token("secret-token")
             .with_request_cookie("partner_session", "cookie-alpha")
@@ -393,7 +394,7 @@ async fn adapter_generic_request_auth_surfaces_apply_to_discovery_and_invoke() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_request_header("X-Partner", "partner-alpha")
             .with_request_query_param("partner", "alpha")
             .with_request_cookie("partner_session", "cookie-alpha")
@@ -429,106 +430,105 @@ async fn adapter_generic_request_auth_surfaces_apply_to_discovery_and_invoke() {
 
 #[tokio::test]
 async fn adapter_rejects_malformed_request_auth_material_before_discovery() {
-    let public_key = Keypair::generate().public_key().to_hex();
+    let signer = Keypair::generate().public_key().id();
     let base_url = "http://127.0.0.1:9";
     let cases = vec![
         (
             "bad header name",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_request_header(" X-Partner", "secret-header"),
             "request header",
         ),
         (
             "bad header name separator",
-            test_adapter_config(base_url, public_key.clone())
-                .with_request_header("X=Partner", "secret-header"),
+            test_adapter_config(base_url, signer).with_request_header("X=Partner", "secret-header"),
             "request header",
         ),
         (
             "bad header value",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_request_header("X-Partner", "secret\r\nInjected: yes"),
             "request header value",
         ),
         (
             "bad query name",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_request_query_param(" partner", "secret-query"),
             "request query parameter",
         ),
         (
             "bad API key query value",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_api_key_query_param("partner", " secret-query"),
             "request query parameter value",
         ),
         (
             "bad bearer token",
-            test_adapter_config(base_url, public_key.clone()).with_bearer_token(" secret"),
+            test_adapter_config(base_url, signer).with_bearer_token(" secret"),
             "bearer token",
         ),
         (
             "bad bearer token internal whitespace",
-            test_adapter_config(base_url, public_key.clone()).with_bearer_token("abc def"),
+            test_adapter_config(base_url, signer).with_bearer_token("abc def"),
             "bearer token",
         ),
         (
             "bad authorization bearer token internal whitespace",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_request_header("Authorization", "Bearer abc def"),
             "bearer token",
         ),
         (
             "bad authorization scheme",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_request_header("Authorization", "\u{e9}\u{e9}\u{e9}\u{e9}"),
             "authorization scheme",
         ),
         (
             "bad authorization scheme separator",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_request_header("Authorization", "Bearer=opaque"),
             "authorization scheme",
         ),
         (
             "bad cookie name",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_request_cookie("partner session", "secret-cookie"),
             "request cookie name",
         ),
         (
             "bad cookie name separator",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_request_cookie("partner=session", "secret-cookie"),
             "request cookie name",
         ),
         (
             "bad cookie value",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_request_cookie("partner_session", "secret-cookie; injected=yes"),
             "request cookie value",
         ),
         (
             "bad OAuth client id",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_oauth_client_credentials("", "client-secret"),
             "OAuth client id",
         ),
         (
             "bad OAuth client id padding",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_oauth_client_credentials(" client-id", "client-secret"),
             "OAuth client id",
         ),
         (
             "bad OAuth client secret padding",
-            test_adapter_config(base_url, public_key.clone())
+            test_adapter_config(base_url, signer)
                 .with_oauth_client_credentials("client-id", " client-secret"),
             "OAuth client credential",
         ),
         (
             "bad OAuth client secret control",
-            test_adapter_config(base_url, public_key)
+            test_adapter_config(base_url, signer)
                 .with_oauth_client_credentials("client-id", "client\nsecret"),
             "OAuth client credential",
         ),
@@ -556,7 +556,7 @@ async fn partner_policy_rejects_wrong_tenant_on_discovery() {
     };
     let manifest_key = Keypair::generate();
     let error = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_partner_policy(
                 A2aPartnerPolicy::new("partner-alpha").with_required_tenant("tenant-required"),
             )
@@ -596,7 +596,7 @@ async fn task_registry_allows_follow_up_after_restart_and_rejects_unknown_tasks(
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -678,7 +678,7 @@ async fn task_registry_rejects_follow_up_from_different_partner() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_partner_policy(A2aPartnerPolicy::new("partner-alpha"))
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),

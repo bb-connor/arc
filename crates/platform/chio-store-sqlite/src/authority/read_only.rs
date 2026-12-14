@@ -261,7 +261,9 @@ impl SqliteAuthorityInspection {
 
 /// Accept only storage the writable owner provisioned at this binary's schema
 /// revision.
-fn validate_existing_schema(connection: &Connection) -> Result<(), AuthorityInspectionError> {
+pub(super) fn validate_existing_schema(
+    connection: &Connection,
+) -> Result<(), AuthorityInspectionError> {
     let user_tables: i64 = connection.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
         [],

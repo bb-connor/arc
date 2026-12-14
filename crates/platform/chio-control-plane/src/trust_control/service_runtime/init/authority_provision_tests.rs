@@ -12,6 +12,8 @@ fn config() -> TrustServiceConfig {
         transport: Default::default(),
         listen: SocketAddr::from(([127, 0, 0, 1], 0)),
         access: crate::trust_control::caller_credentials::tests::test_access("token"),
+        receipt_trust: TrustServiceConfig::test_receipt_trust(),
+        capability_issuance: None,
         receipt_db_path: None,
         receipt_query_snapshot_quota_bytes: 2_147_483_648,
         revocation_db_path: None,
@@ -125,5 +127,53 @@ fn final_f11_startup_owner_never_recreates_keyring_owned_plain_seed() -> TestRes
         !seed.exists(),
         "plain owner provisioning recreated keyring custody"
     );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_seed_cannot_become_a_signing_authority_during_startup() -> TestResult {
+    let directory = chio_test_support::private_tempdir()?;
+    let seed = directory.path().join("absent.seed");
+    let mut config = config();
+    config.authority_seed_path = Some(seed.clone());
+    assert!(matches!(
+        provision_service_authority(&config, fixed(100)),
+        Err(CliError::MissingSeed {
+            binding: crate::SeedBinding::Role(chio_core::crypto::AuthorityRole::Capability),
+            path,
+        }) if path == seed
+    ));
+    assert!(std::fs::read_dir(directory.path())?.next().is_none());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn missing_authority_database_cannot_be_bootstrapped_on_open() -> TestResult {
+    let directory = chio_test_support::private_tempdir()?;
+    let mut config = config();
+    config.authority_db_path = Some(directory.path().join("absent.sqlite3"));
+    assert!(matches!(
+        provision_service_authority(&config, fixed(100)),
+        Err(CliError::AuthorityStore(
+            chio_kernel::AuthorityStoreError::MissingIdentity
+        ))
+    ));
+    assert!(std::fs::read_dir(directory.path())?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn keyring_cannot_start_without_external_enrollment() -> TestResult {
+    let directory = chio_test_support::private_tempdir()?;
+    let mut config = config();
+    config.authority_keyring_config_path = Some(directory.path().join("keyring.json"));
+    config.authority_seed_path = Some(directory.path().join("authority.seed"));
+    let Err(error) = check_keyring_enrollment(&config) else {
+        return Err("a path alone must not authorize the keyring".into());
+    };
+    assert!(error.to_string().contains("enrolled Capability custody"));
+    assert!(std::fs::read_dir(directory.path())?.next().is_none());
     Ok(())
 }

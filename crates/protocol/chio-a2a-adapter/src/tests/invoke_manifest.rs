@@ -7,7 +7,7 @@ async fn adapter_invokes_http_json_binding() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover HTTP+JSON adapter");
@@ -37,7 +37,7 @@ async fn adapter_rejects_insecure_non_localhost_urls() {
     let manifest_key = Keypair::generate();
     let error = A2aAdapter::discover(A2aAdapterConfig::new(
         "http://example.com",
-        manifest_key.public_key().to_hex(),
+        manifest_key.public_key().id(),
     ))
     .expect_err("insecure remote URL should fail");
     assert!(error.to_string().contains("https"));
@@ -51,7 +51,7 @@ async fn adapter_jsonrpc_get_task_follow_up() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -107,7 +107,7 @@ async fn adapter_http_json_get_task_follow_up() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -213,7 +213,7 @@ async fn build_send_message_request_propagates_interface_tenant() {
     let manifest = build_manifest(
         "tenant-test",
         "0.1.0",
-        &Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().id(),
         &agent_card,
         &A2aProtocolBinding::JsonRpc,
     )
@@ -411,7 +411,7 @@ async fn build_manifest_projects_skill_input_modes_into_tool_schema() {
     let manifest = build_manifest(
         "tenant-test",
         "0.1.0",
-        &Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().id(),
         &adapter.agent_card,
         &A2aProtocolBinding::JsonRpc,
     )
@@ -439,7 +439,7 @@ async fn build_manifest_accepts_parameterized_json_input_mode() {
     let manifest = build_manifest(
         "tenant-test",
         "0.1.0",
-        &Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().id(),
         &adapter.agent_card,
         &A2aProtocolBinding::JsonRpc,
     )
@@ -470,7 +470,7 @@ async fn build_manifest_skips_non_projectable_skills() {
     let manifest = build_manifest(
         "tenant-test",
         "0.1.0",
-        &Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().id(),
         &adapter.agent_card,
         &A2aProtocolBinding::JsonRpc,
     )
@@ -492,7 +492,7 @@ async fn build_manifest_rejects_when_no_skills_are_projectable() {
     let error = build_manifest(
         "tenant-test",
         "0.1.0",
-        &Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().id(),
         &adapter.agent_card,
         &A2aProtocolBinding::JsonRpc,
     )
@@ -627,7 +627,7 @@ async fn empty_default_input_modes_accept_text_and_json() {
     let manifest = build_manifest(
         "tenant-test",
         "0.1.0",
-        &Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().id(),
         &adapter.agent_card,
         &A2aProtocolBinding::JsonRpc,
     )

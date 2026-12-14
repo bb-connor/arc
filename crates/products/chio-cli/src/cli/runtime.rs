@@ -1644,6 +1644,13 @@ pub(crate) fn cmd_trust_serve(
         .unwrap_or((None, None));
     let roster_policy = roster_policy_file.map(load_roster_policy).transpose()?;
     let capital_authority = parse_capital_authority_keys(capital_authority_keys)?;
+    // This CLI has no independent Capability enrollment. A seed or existing
+    // authority database supports status reads without authorizing issuance.
+    if authority_keyring_config_path.is_some() {
+        return Err(CliError::cli_other_error(
+            "trust serve cannot supply the enrolled Capability issuer required by --authority-keyring-config",
+        ));
+    }
     let fiscal_runtime = match (
         fiscal_genesis_policy,
         fiscal_anchor_url,
@@ -1674,6 +1681,7 @@ pub(crate) fn cmd_trust_serve(
         listen,
         access,
         receipt_trust,
+        capability_issuance: None,
         receipt_db_path: receipt_db_path.map(Path::to_path_buf),
         receipt_query_snapshot_quota_bytes,
         revocation_db_path: revocation_db_path.map(Path::to_path_buf),

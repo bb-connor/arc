@@ -18,7 +18,7 @@ impl Operation {
                     State(state),
                     headers,
                     Json(IssueCapabilityRequest {
-                        subject_public_key: Keypair::generate().public_key().to_hex(),
+                        subject_public_key: Keypair::generate().public_key().to_text(),
                         scope: ChioScope::default(),
                         ttl_seconds: 60,
                         runtime_attestation: None,

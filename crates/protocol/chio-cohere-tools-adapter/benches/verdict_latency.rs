@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use chio_cohere_tools_adapter::{
     transport, CohereAdapter, CohereAdapterConfig, COHERE_API_VERSION,
 };
-use chio_core::{canonical::canonical_json_bytes, Keypair};
+use chio_core::{canonical::canonical_json_bytes, AuthorityRole, Keypair, RoleSigner};
 use chio_manifest::{
     RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolFlowDeclaration, ToolManifest,
     VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
@@ -22,12 +22,14 @@ fn stream_bytes() -> Result<Vec<u8>, ProviderError> {
 }
 
 fn cold_adapter() -> Result<CohereAdapter, ProviderError> {
-    let signer = Keypair::from_seed(&[79; 32]);
+    let key = Keypair::generate();
+    let registered = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
     let config = CohereAdapterConfig::new(
         "cohere-latency",
         "Cohere Latency",
         "0.1.0",
-        signer.public_key().to_hex(),
+        registered.id(),
         "org_chio_latency",
     );
     let manifest = ToolManifest {
@@ -54,14 +56,19 @@ fn cold_adapter() -> Result<CohereAdapter, ProviderError> {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: config.public_key.clone(),
+        signer: registered.id(),
     };
     let signed = chio_manifest::sign_manifest(&manifest, &signer).map_err(|error| {
         ProviderError::Malformed(format!("benchmark manifest signing: {error}"))
     })?;
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered,
+            RuntimeToolTopology::remote(),
+        )
         .map_err(|error| {
             ProviderError::Malformed(format!("benchmark registry admission: {error}"))
         })?;

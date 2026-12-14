@@ -5,7 +5,7 @@ use chio_cohere_tools_adapter::{
     CohereAdapter, CohereAdapterConfig, CohereAdapterError, MockTransport,
 };
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::Keypair;
+use chio_core::{AuthorityRole, Keypair, RoleSigner};
 use chio_manifest::{
     RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolFlowDeclaration, ToolManifest,
     VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
@@ -33,13 +33,15 @@ fn signed_registry() -> (
     VerifiedManifestRegistry,
     ToolFlowDeclaration,
 ) {
-    let signer = Keypair::from_seed(&[63; 32]);
+    let key = Keypair::generate();
+    let registered = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
     let flow = ToolFlowDeclaration::public_egress();
     let config = CohereAdapterConfig::new(
         SERVER_ID,
         "Cohere security",
         "1.0.0",
-        signer.public_key().to_hex(),
+        registered.id(),
         "org-security",
     );
     let manifest = ToolManifest {
@@ -65,12 +67,17 @@ fn signed_registry() -> (
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: config.public_key.clone(),
+        signer: registered.id(),
     };
     let signed = chio_manifest::sign_manifest(&manifest, &signer).test_unwrap();
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            SERVER_ID,
+            &registered,
+            RuntimeToolTopology::remote(),
+        )
         .test_unwrap();
     (config, registry, flow)
 }

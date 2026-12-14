@@ -1214,6 +1214,8 @@ fn trust_config(
         access: std::sync::Arc::new(access),
         receipt_db_path: None,
         receipt_trust,
+        // The finding operator's joint ledger provides no Capability issuer.
+        capability_issuance: None,
         receipt_query_snapshot_quota_bytes: 2_147_483_648,
         revocation_db_path: None,
         authority_seed_path: None,

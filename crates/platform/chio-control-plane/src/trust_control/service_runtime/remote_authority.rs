@@ -5,6 +5,18 @@ mod lifecycle;
 #[path = "remote_authority/clock_tests.rs"]
 mod clock_tests;
 
+#[cfg(test)]
+#[path = "remote_authority/pin_tests.rs"]
+mod pin_tests;
+
+use chio_core::capability::token::CHIO_CAPABILITY_SCHEMA;
+use chio_core::crypto::{
+    ensure_schema_role, AuthorityRole, DisjointRoleKeys, KeyId, RoleKeyResolver,
+};
+use chio_kernel::authority::replication::MAX_AUTHORITY_KEYS;
+use chio_kernel::KernelError;
+use chio_security_types::clock::UnixMillis;
+
 use super::client::build_client;
 use super::*;
 
@@ -20,21 +32,12 @@ pub fn build_remote_capability_authority(
 }
 
 pub fn build_remote_capability_authority_with_clock(
-    control_url: &str,
-    control_token: &str,
-    clock: Arc<dyn chio_security_types::clock::Clock>,
+    _control_url: &str,
+    _control_token: &str,
+    _clock: Arc<dyn chio_security_types::clock::Clock>,
 ) -> Result<Box<dyn CapabilityAuthority>, CliError> {
-    let client = build_client(control_url, control_token)?;
-    let status = client.authority_status()?;
-    let cache = AuthorityKeyCache::from_status(&status)?;
-    Ok(Box::new(RemoteCapabilityAuthority {
-        clock,
-        client,
-        cache: Mutex::new(cache),
-        refresh_lock: Mutex::new(()),
-        pinned_current: None,
-        pinned_trusted: Vec::new(),
-    }))
+    // A service cannot establish its own enrollment through a status response.
+    Err(CliError::cli_other_error(MISSING_CAPABILITY_PINS))
 }
 
 pub fn build_pinned_remote_capability_authority(
@@ -60,17 +63,22 @@ pub fn build_pinned_remote_capability_authority_with_clock(
     mut pinned_trusted: Vec<PublicKey>,
     clock: Arc<dyn chio_security_types::clock::Clock>,
 ) -> Result<Box<dyn CapabilityAuthority>, CliError> {
-    if !pinned_trusted.contains(&pinned_current) {
+    check_key_count(pinned_trusted.len())?;
+    if !pinned_trusted
+        .iter()
+        .any(|pin| same_key(pin, &pinned_current))
+    {
         pinned_trusted.push(pinned_current.clone());
+        check_key_count(pinned_trusted.len())?;
     }
     // Operator pins and the remote cache must use the same canonical text order.
     pinned_trusted.sort_by_cached_key(PublicKey::to_text);
-    pinned_trusted.dedup();
+    let pins = CapabilityPins::new(Some(&pinned_current), &pinned_trusted)?;
 
     let client = build_client(control_url, workload_token)?;
     let status = client.authority_status()?;
     let cache = AuthorityKeyCache::from_status(&status)?;
-    validate_authority_pins(&cache, &pinned_current, &pinned_trusted)?;
+    pins.validate(&cache)?;
     Ok(Box::new(RemoteCapabilityAuthority {
         clock,
         client,
@@ -81,29 +89,143 @@ pub fn build_pinned_remote_capability_authority_with_clock(
     }))
 }
 
-fn validate_authority_pins(
-    cache: &AuthorityKeyCache,
-    pinned_current: &PublicKey,
-    pinned_trusted: &[PublicKey],
-) -> Result<(), CliError> {
-    if cache.current.as_ref() != Some(pinned_current) {
+const MISSING_CAPABILITY_PINS: &str =
+    "remote capability authority requires independent operator Capability pins";
+
+fn check_key_count(count: usize) -> Result<(), CliError> {
+    if !(1..=MAX_AUTHORITY_KEYS).contains(&count) {
         return Err(CliError::cli_other_error(
-            "remote capability authority current key does not match the operator pin".to_string(),
-        ));
-    }
-    if cache.trusted != pinned_trusted {
-        return Err(CliError::cli_other_error(
-            "remote capability authority trusted key set does not match the operator pins"
-                .to_string(),
+            "remote capability authority key count is outside the allowed bounds",
         ));
     }
     Ok(())
 }
 
+fn same_key(left: &PublicKey, right: &PublicKey) -> bool {
+    left.id() == right.id() && left.as_bytes() == right.as_bytes()
+}
+
+/// Built exclusively from the operator's Capability configuration. Status can
+/// restrict a pin's lifetime but cannot enroll an issuer or change the head.
+struct CapabilityPins<'a> {
+    current: &'a PublicKey,
+    trusted: &'a [PublicKey],
+    keys: DisjointRoleKeys,
+}
+
+impl<'a> CapabilityPins<'a> {
+    fn new(current: Option<&'a PublicKey>, trusted: &'a [PublicKey]) -> Result<Self, CliError> {
+        let current = current.ok_or_else(|| CliError::cli_other_error(MISSING_CAPABILITY_PINS))?;
+        check_key_count(trusted.len())?;
+        ensure_schema_role(CHIO_CAPABILITY_SCHEMA, AuthorityRole::Capability)?;
+        let keys = DisjointRoleKeys::from_pins(
+            trusted
+                .iter()
+                .cloned()
+                .map(|key| (AuthorityRole::Capability, key)),
+        )?;
+        let pins = Self {
+            current,
+            trusted,
+            keys,
+        };
+        if pins.resolve(current).is_none() {
+            return Err(CliError::cli_other_error(MISSING_CAPABILITY_PINS));
+        }
+        Ok(pins)
+    }
+
+    fn resolve(&self, issuer: &PublicKey) -> Option<PublicKey> {
+        self.keys
+            .resolve(AuthorityRole::Capability, &issuer.id())
+            .filter(|pin| same_key(pin, issuer))
+    }
+
+    fn signing_key(&self, issuer: KeyId) -> Result<PublicKey, KernelError> {
+        if issuer != self.current.id() {
+            return Err(KernelError::UntrustedIssuer);
+        }
+        self.resolve(self.current)
+            .ok_or(KernelError::UntrustedIssuer)
+    }
+
+    fn validate(&self, cache: &AuthorityKeyCache) -> Result<(), CliError> {
+        if !cache
+            .current
+            .as_ref()
+            .is_some_and(|key| same_key(key, self.current))
+        {
+            return Err(CliError::cli_other_error(
+                "remote capability authority current key does not match the operator pin",
+            ));
+        }
+        if cache.trusted.len() != self.trusted.len()
+            || !cache
+                .trusted
+                .iter()
+                .zip(self.trusted)
+                .all(|(key, pin)| same_key(key, pin))
+        {
+            return Err(CliError::cli_other_error(
+                "remote capability authority trusted key set does not match the operator pins",
+            ));
+        }
+        Ok(())
+    }
+}
+
 const AUTHORITY_CACHE_UNAVAILABLE: &str = "remote capability authority cache is unavailable";
 const NO_CURRENT_AUTHORITY_KEY: &str = "remote capability authority has no current key";
 
+/// A stale cache requires a fresh status before the issuance RPC. Keep that
+/// candidate private until the signed response passes every check.
+struct IssuanceStatus {
+    observed: UnixMillis,
+    candidate: Option<AuthorityKeyCache>,
+}
+
+impl IssuanceStatus {
+    fn selected<'a>(
+        &'a self,
+        installed: &'a AuthorityKeyCache,
+    ) -> Result<&'a AuthorityKeyCache, KernelError> {
+        let Some(candidate) = &self.candidate else {
+            return Ok(installed);
+        };
+        // Another operation may have refreshed the cache during the RPC.
+        // Never overwrite that observation, even for an unversioned backend.
+        if candidate.refreshed_at < installed.refreshed_at {
+            return Err(KernelError::UntrustedIssuer);
+        }
+        candidate
+            .ensure_not_older_than(installed)
+            .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
+        Ok(candidate)
+    }
+
+    fn verify_and_install(
+        self,
+        installed: &mut AuthorityKeyCache,
+        verify: impl FnOnce(&AuthorityKeyCache, UnixMillis) -> Result<(), KernelError>,
+    ) -> Result<(), KernelError> {
+        verify(self.selected(installed)?, self.observed)?;
+        if let Some(candidate) = self.candidate {
+            *installed = candidate;
+        }
+        Ok(())
+    }
+}
+
+enum StatusPurpose {
+    Identity,
+    Issuance,
+}
+
 impl RemoteCapabilityAuthority {
+    fn operator_pins(&self) -> Result<CapabilityPins<'_>, CliError> {
+        CapabilityPins::new(self.pinned_current.as_ref(), &self.pinned_trusted)
+    }
+
     pub fn refresh_status(&self) -> Result<(), CliError> {
         let _refresh_guard = self.lock_refresh();
         let cache = self.fetch_status_cache()?;
@@ -111,11 +233,10 @@ impl RemoteCapabilityAuthority {
     }
 
     fn fetch_status_cache(&self) -> Result<AuthorityKeyCache, CliError> {
+        let pins = self.operator_pins()?;
         let status = self.client.authority_status()?;
         let cache = AuthorityKeyCache::from_status(&status)?;
-        if let Some(pinned_current) = self.pinned_current.as_ref() {
-            validate_authority_pins(&cache, pinned_current, &self.pinned_trusted)?;
-        }
+        pins.validate(&cache)?;
         Ok(cache)
     }
 
@@ -127,9 +248,7 @@ impl RemoteCapabilityAuthority {
     }
 
     fn install_status_cache(&self, cache: AuthorityKeyCache) -> Result<(), CliError> {
-        if let Some(pinned_current) = self.pinned_current.as_ref() {
-            validate_authority_pins(&cache, pinned_current, &self.pinned_trusted)?;
-        }
+        self.operator_pins()?.validate(&cache)?;
         let mut guard = self
             .cache
             .lock()
@@ -161,106 +280,120 @@ impl RemoteCapabilityAuthority {
         }
     }
 
-    fn issuance_key_snapshot(&self) -> Result<(PublicKey, bool), chio_kernel::KernelError> {
-        let (current, stale) = {
-            let guard = self.cache.lock().map_err(|_| {
-                chio_kernel::KernelError::CapabilityIssuanceFailed(
-                    AUTHORITY_CACHE_UNAVAILABLE.to_string(),
-                )
-            })?;
-            (
-                guard.current.clone(),
-                guard.refreshed_at.elapsed() >= AUTHORITY_CACHE_TTL,
-            )
-        };
-        current.map(|current| (current, stale)).ok_or_else(|| {
-            chio_kernel::KernelError::CapabilityIssuanceFailed(
-                "remote capability-authority cache has no current issuer key".to_string(),
-            )
+    fn issuance_cache(&self) -> Result<std::sync::MutexGuard<'_, AuthorityKeyCache>, KernelError> {
+        self.cache.lock().map_err(|_| {
+            KernelError::CapabilityIssuanceFailed(AUTHORITY_CACHE_UNAVAILABLE.to_string())
         })
+    }
+
+    fn current_pins(
+        &self,
+        purpose: StatusPurpose,
+    ) -> Result<(CapabilityPins<'_>, IssuanceStatus), KernelError> {
+        let observed = self.clock.unix_millis()?;
+        let pins = self
+            .operator_pins()
+            .map_err(|_| KernelError::UntrustedIssuer)?;
+        let _refresh_guard = self.lock_refresh();
+        let stale = self.issuance_cache()?.refreshed_at.elapsed() >= AUTHORITY_CACHE_TTL;
+        let candidate = stale
+            .then(|| self.fetch_status_cache())
+            .transpose()
+            .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
+        let mut installed = self.issuance_cache()?;
+        let mut status = IssuanceStatus {
+            observed,
+            candidate,
+        };
+        let cache = status.selected(&installed)?;
+        if cache.current.is_none() {
+            return Err(KernelError::CapabilityIssuanceFailed(
+                NO_CURRENT_AUTHORITY_KEY.to_string(),
+            ));
+        }
+        pins.validate(cache)
+            .map_err(|_| KernelError::UntrustedIssuer)?;
+        let now = observed.max(self.clock.unix_millis()?);
+        if cache.refreshed_at.elapsed() >= AUTHORITY_CACHE_TTL
+            || !cache.permits(pins.current, None, now.as_secs())
+        {
+            return Err(KernelError::UntrustedIssuer);
+        }
+        status.observed = now;
+        if matches!(purpose, StatusPurpose::Identity) {
+            if let Some(candidate) = status.candidate.take() {
+                *installed = candidate;
+            }
+        }
+        Ok((pins, status))
     }
 
     fn verify_issuance_response(
         &self,
+        pins: &CapabilityPins<'_>,
+        mut before: IssuanceStatus,
         capability: &CapabilityToken,
         requested_subject: &PublicKey,
         requested_scope: &ChioScope,
         requested_ttl_seconds: u64,
-    ) -> Result<(), chio_kernel::KernelError> {
+    ) -> Result<(), KernelError> {
         let _refresh_guard = self.lock_refresh();
-        let (current, stale) = self.issuance_key_snapshot()?;
-        if capability.issuer == current && !stale {
-            return chio_kernel::validate_issued_capability_response(
+        let stale = {
+            let installed = self.issuance_cache()?;
+            before.selected(&installed)?.refreshed_at.elapsed() >= AUTHORITY_CACHE_TTL
+        };
+        // Retry status once on a stale view or unexpected signer. Neither a
+        // successor nor a historical issuer can replace the original pin.
+        if stale || capability.issuer != pins.current.id() {
+            let refreshed = self.fetch_status_cache().map_err(|error| {
+                KernelError::CapabilityIssuanceFailed(format!(
+                    "failed to refresh remote capability-authority trust: {error}"
+                ))
+            })?;
+            if let Some(candidate) = before.candidate.as_ref() {
+                refreshed
+                    .ensure_not_older_than(candidate)
+                    .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
+            }
+            before.candidate = Some(refreshed);
+        }
+        let mut installed = self.issuance_cache()?;
+        before.verify_and_install(&mut installed, |cache, observed| {
+            pins.validate(cache)
+                .map_err(|_| KernelError::UntrustedIssuer)?;
+            let current = pins.signing_key(capability.issuer)?;
+            let now = observed.max(self.clock.unix_millis()?);
+            chio_kernel::validate_issued_capability_response(
                 capability,
                 requested_subject,
                 requested_scope,
                 requested_ttl_seconds,
                 &current,
-                self.clock.unix_millis()?,
-            );
-        }
-
-        let refreshed = self.fetch_status_cache().map_err(|error| {
-            chio_kernel::KernelError::CapabilityIssuanceFailed(format!(
-                "failed to refresh remote capability-authority trust: {error}"
-            ))
-        })?;
-        self.install_verified_status_cache(
-            capability,
-            requested_subject,
-            requested_scope,
-            requested_ttl_seconds,
-            refreshed,
-        )
-    }
-
-    fn install_verified_status_cache(
-        &self,
-        capability: &CapabilityToken,
-        requested_subject: &PublicKey,
-        requested_scope: &ChioScope,
-        requested_ttl_seconds: u64,
-        refreshed: AuthorityKeyCache,
-    ) -> Result<(), chio_kernel::KernelError> {
-        let current = refreshed.current.as_ref().ok_or_else(|| {
-            chio_kernel::KernelError::CapabilityIssuanceFailed(
-                "refreshed capability-authority status has no current issuer key".to_string(),
-            )
-        })?;
-        chio_kernel::validate_issued_capability_response(
-            capability,
-            requested_subject,
-            requested_scope,
-            requested_ttl_seconds,
-            current,
-            self.clock.unix_millis()?,
-        )?;
-        self.install_status_cache(refreshed).map_err(|error| {
-            chio_kernel::KernelError::CapabilityIssuanceFailed(error.to_string())
-        })?;
-        Ok(())
+                now,
+            )?;
+            if cache.refreshed_at.elapsed() >= AUTHORITY_CACHE_TTL
+                || !cache.permits(&current, Some(capability.issued_at), now.as_secs())
+            {
+                return Err(KernelError::UntrustedIssuer);
+            }
+            Ok(())
+        })
     }
 }
 
 impl CapabilityAuthority for RemoteCapabilityAuthority {
     /// A failed refresh, an unavailable cache or a missing current key
     /// refuses issuance.
-    fn authority_public_key(&self) -> Result<PublicKey, chio_kernel::KernelError> {
-        self.refresh_status_if_stale().map_err(|error| {
-            chio_kernel::KernelError::CapabilityIssuanceFailed(error.to_string())
-        })?;
-        let cache = self.cache.lock().map_err(|_| {
-            chio_kernel::KernelError::CapabilityIssuanceFailed(
-                AUTHORITY_CACHE_UNAVAILABLE.to_string(),
-            )
-        })?;
-        cache.current.clone().ok_or_else(|| {
-            chio_kernel::KernelError::CapabilityIssuanceFailed(NO_CURRENT_AUTHORITY_KEY.to_string())
-        })
+    fn authority_key_id(&self) -> Result<KeyId, KernelError> {
+        let (pins, _) = self.current_pins(StatusPurpose::Identity)?;
+        Ok(pins.current.id())
     }
 
-    fn trusted_public_keys(&self) -> Vec<PublicKey> {
+    fn trusted_key_ids(&self) -> Vec<KeyId> {
         let Ok(now) = self.clock.unix_millis() else {
+            return Vec::new();
+        };
+        let Ok(pins) = self.operator_pins() else {
             return Vec::new();
         };
         if self.refresh_status_if_stale().is_err() {
@@ -269,11 +402,22 @@ impl CapabilityAuthority for RemoteCapabilityAuthority {
         let Ok(cache) = self.cache.lock() else {
             return Vec::new();
         };
+        if pins.validate(&cache).is_err() {
+            return Vec::new();
+        }
         // Both refresh and a fresh-cache lock wait may outlive an issuer.
         let Ok(after_refresh) = self.clock.unix_millis() else {
             return Vec::new();
         };
-        cache.live_keys(now.as_secs().max(after_refresh.as_secs()))
+        if cache.refreshed_at.elapsed() >= AUTHORITY_CACHE_TTL {
+            return Vec::new();
+        }
+        cache
+            .live_keys(now.as_secs().max(after_refresh.as_secs()))
+            .iter()
+            .map(|key| pins.resolve(key).map(|pin| pin.id()))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default()
     }
 
     fn check_issuer_lifecycle(
@@ -303,7 +447,7 @@ impl CapabilityAuthority for RemoteCapabilityAuthority {
     ) -> Result<CapabilityToken, chio_kernel::KernelError> {
         chio_kernel::ensure_capability_issuance_supported(&scope)?;
         // Reject a failed owner clock before the remote authority can persist issuance.
-        self.clock.unix_millis()?;
+        let (pins, before) = self.current_pins(StatusPurpose::Issuance)?;
         let capability = self
             .client
             .issue_capability_with_attestation(
@@ -315,7 +459,7 @@ impl CapabilityAuthority for RemoteCapabilityAuthority {
             .map_err(|error| {
                 chio_kernel::KernelError::CapabilityIssuanceFailed(error.to_string())
             })?;
-        self.verify_issuance_response(&capability, subject, &scope, ttl_seconds)?;
+        self.verify_issuance_response(&pins, before, &capability, subject, &scope, ttl_seconds)?;
         Ok(capability)
     }
 }
@@ -342,20 +486,31 @@ impl AuthorityKeyCache {
                 "trust control service returned no current authority public key".to_string(),
             ));
         }
-        let trusted = status
+        check_key_count(status.trusted_public_keys.len())?;
+        let mut trusted = status
             .trusted_public_keys
             .iter()
             .map(|value| PublicKey::from_text(value))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut trusted = trusted;
-        if !current.as_ref().is_some_and(|key| trusted.contains(key)) {
+        let ids = trusted
+            .iter()
+            .map(PublicKey::id)
+            .collect::<std::collections::BTreeSet<_>>();
+        if ids.len() != trusted.len() {
+            return Err(CliError::cli_other_error(
+                "authority status repeats a trusted public key",
+            ));
+        }
+        if !current
+            .as_ref()
+            .is_some_and(|key| trusted.iter().any(|pin| same_key(key, pin)))
+        {
             return Err(CliError::cli_other_error(
                 "authority status omits its current key from live trust",
             ));
         }
         lifecycle::validate_status_lifecycle(status)?;
         trusted.sort_by_cached_key(PublicKey::to_text);
-        trusted.dedup();
         Ok(Self {
             current,
             trusted,
@@ -367,6 +522,13 @@ impl AuthorityKeyCache {
     }
 
     fn ensure_not_older_than(&self, installed: &Self) -> Result<(), CliError> {
+        // A version increase cannot turn a managed issuer into a backend
+        // without activation and retirement metadata.
+        if installed.issuer_state.is_some() && self.issuer_state.is_none() {
+            return Err(CliError::cli_other_error(
+                "remote authority status dropped issuer lifecycle state",
+            ));
+        }
         match (
             self.generation,
             self.rotated_at,

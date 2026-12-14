@@ -1,5 +1,5 @@
 use super::*;
-use chio_core::Keypair;
+use chio_core::{AuthorityRole, Keypair, RoleSigner};
 use chio_manifest::{
     RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolFlowDeclaration, ToolManifest,
     VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
@@ -7,11 +7,15 @@ use chio_manifest::{
 use serde_json::json;
 
 fn config() -> OllamaAdapterConfig {
+    config_with_signer(Keypair::from_seed(&[61; 32]).public_key().id())
+}
+
+fn config_with_signer(signer: chio_core::KeyId) -> OllamaAdapterConfig {
     OllamaAdapterConfig::new(
         "ollama-1",
         "Ollama Chat",
         "0.1.0",
-        "deadbeef",
+        signer,
         "local_chio_demo",
     )
 }
@@ -37,14 +41,10 @@ fn admitted_registry(
     VerifiedManifestRegistry,
     ToolFlowDeclaration,
 ) {
-    let signer = Keypair::from_seed(&[61; 32]);
-    let config = OllamaAdapterConfig::new(
-        "ollama-1",
-        "Ollama Chat",
-        "0.1.0",
-        signer.public_key().to_hex(),
-        "local_chio_demo",
-    );
+    let keypair = Keypair::from_seed(&[61; 32]);
+    let registered_key = keypair.public_key();
+    let config = config_with_signer(registered_key.id());
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(keypair));
     let flow = ToolFlowDeclaration::public_egress();
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
@@ -69,12 +69,17 @@ fn admitted_registry(
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: registered_key.id(),
     };
     let signed = chio_manifest::sign_manifest(&manifest, &signer).unwrap();
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered_key,
+            RuntimeToolTopology::remote(),
+        )
         .unwrap();
     (config, registry, flow)
 }
@@ -140,6 +145,107 @@ fn adapter_reports_provider_and_pin() {
 }
 
 #[test]
+fn config_requires_signer_and_provider_without_embedded_key() {
+    let config = config();
+    let mut encoded = serde_json::to_value(&config).unwrap();
+    assert_eq!(
+        serde_json::from_value::<OllamaAdapterConfig>(encoded.clone()).unwrap(),
+        config
+    );
+    for field in ["signer", "provider"] {
+        let mut missing = encoded.clone();
+        missing.as_object_mut().unwrap().remove(field).unwrap();
+        assert!(serde_json::from_value::<OllamaAdapterConfig>(missing).is_err());
+    }
+    encoded["public_key"] = json!("old-key");
+    assert!(serde_json::from_value::<OllamaAdapterConfig>(encoded).is_err());
+}
+
+#[test]
+fn verified_manifest_matches_configured_provider() {
+    let (config, registry, _) = admitted_registry("get_weather");
+    let manifest = &registry
+        .verified_manifest(&config.server_id)
+        .unwrap()
+        .manifest;
+    assert_eq!(config.provider, ProviderId::Ollama);
+    assert_eq!(config.signer, manifest.signer);
+    let adapter = OllamaAdapter::new_with_registry(config.clone(), mock(), &registry).unwrap();
+    let invocation = adapter
+        .lift_batch(raw_payload(tool_call_payload()))
+        .unwrap()
+        .remove(0);
+    assert_eq!(invocation.provider, config.provider);
+    assert_eq!(invocation.provenance.provider, config.provider);
+    assert_eq!(
+        invocation.provenance.principal,
+        Principal::OllamaHost {
+            host: config.org_id
+        }
+    );
+    let security = invocation.bridge_security.as_ref().unwrap();
+    assert!(security.has_registry_coordinates());
+    registry
+        .validate_bridge_security(&config.server_id, "get_weather", security)
+        .unwrap();
+}
+
+#[test]
+fn manifest_signer_or_provider_substitution_is_refused() {
+    let (config, registry, _) = admitted_registry("get_weather");
+    let mut wrong_signer = config.clone();
+    wrong_signer.signer = Keypair::from_seed(&[62; 32]).public_key().id();
+    let mut wrong_provider = config.clone();
+    wrong_provider.provider = ProviderId::Groq;
+    for replacement in [wrong_signer, wrong_provider] {
+        assert!(matches!(
+            OllamaAdapter::new_with_registry(replacement.clone(), mock(), &registry),
+            Err(OllamaAdapterError::ConfigManifestMismatch { .. })
+        ));
+
+        let mut adapter =
+            OllamaAdapter::new_with_registry(config.clone(), mock(), &registry).unwrap();
+        adapter.config = replacement;
+        assert!(matches!(
+            adapter.lift_batch(raw_payload(tool_call_payload())),
+            Err(ProviderError::Malformed(_))
+        ));
+        let mut evaluations = 0;
+        let result = adapter.gate_sse_stream(&tool_call_stream(), |_| {
+            evaluations += 1;
+            Ok(allow_verdict())
+        });
+        assert!(matches!(result, Err(ProviderError::Malformed(_))));
+        assert_eq!(evaluations, 0);
+        assert!(matches!(
+            adapter.lower_tool_message("get_weather", allow_verdict(), ToolResult(b"{}".to_vec())),
+            Err(ProviderError::Malformed(_))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn replaced_host_is_refused_before_transport() {
+    let (config, registry, _) = admitted_registry("get_weather");
+    let transport = mock();
+    let mut adapter =
+        OllamaAdapter::new_with_registry(config.clone(), transport.clone(), &registry).unwrap();
+    adapter.config = OllamaAdapterConfig {
+        org_id: "different_host".into(),
+        ..config
+    };
+    assert!(matches!(
+        adapter.chat(b"{}").await,
+        Err(ProviderError::Malformed(_))
+    ));
+    assert!(matches!(
+        adapter.chat_stream(b"{}", |_| Ok(allow_verdict())).await,
+        Err(ProviderError::Malformed(_))
+    ));
+    assert!(transport.calls().is_empty());
+}
+
+#[test]
 fn registry_bound_lift_preserves_exact_flow_sidecar() {
     let (adapter, expected_flow) = admitted_adapter("get_weather");
     let invocation = adapter
@@ -176,18 +282,17 @@ fn registry_bound_constructor_rejects_missing_server() {
 
 #[test]
 fn registry_bound_constructor_rejects_config_mismatch() {
-    let (mut config, registry, _) = admitted_registry("get_weather");
-    config.server_name = "Other Ollama".to_string();
-
-    let error = match OllamaAdapter::new_with_registry(config, mock(), &registry) {
-        Ok(_) => panic!("config identity mismatch must fail closed"),
-        Err(error) => error,
-    };
-
-    assert!(matches!(
-        error,
-        OllamaAdapterError::ConfigManifestMismatch { .. }
-    ));
+    let (config, registry, _) = admitted_registry("get_weather");
+    let mut wrong_name = config.clone();
+    wrong_name.server_name = "Other Ollama".to_string();
+    let mut wrong_version = config;
+    wrong_version.server_version = "0.2.0".to_string();
+    for mismatch in [wrong_name, wrong_version] {
+        assert!(matches!(
+            OllamaAdapter::new_with_registry(mismatch, mock(), &registry),
+            Err(OllamaAdapterError::ConfigManifestMismatch { .. })
+        ));
+    }
 }
 
 #[test]

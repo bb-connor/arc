@@ -63,7 +63,7 @@ pub(super) fn live_public_keys(
     let mut keys = Vec::new();
     for (index, key) in snapshot.trusted_keys.iter().enumerate() {
         if issuer_is_live(snapshot, index, None, now)? {
-            keys.push(PublicKey::from_hex(&key.public_key_hex)?);
+            keys.push(PublicKey::from_text(&key.public_key_hex)?);
         }
     }
     Ok(keys)
@@ -189,10 +189,11 @@ impl SqliteCapabilityAuthority {
             observe_time(&transaction, observed)?;
             let snapshot = replication::read_snapshot(&transaction)?;
             chio_kernel::authority::replication::validate_state(&snapshot)?;
+            let issuer_text = issuer.to_text();
             let permitted = match snapshot
                 .trusted_keys
                 .iter()
-                .position(|key| key.public_key_hex == issuer.to_hex())
+                .position(|key| key.public_key_hex == issuer_text)
             {
                 Some(index) => issuer_is_live(
                     &snapshot,

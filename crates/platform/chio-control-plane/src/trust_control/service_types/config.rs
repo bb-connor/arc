@@ -76,6 +76,9 @@ pub struct TrustServiceConfig {
     /// Read-only operator enrollment for receipt admission and replication.
     /// The routes are mounted even without a local receipt database.
     pub receipt_trust: ReceiptTrustSource,
+    /// Independently enrolled Capability custody for this service instance.
+    /// A metadata-only authority or a seed path cannot authorize issuance.
+    pub capability_issuance: Option<Arc<crate::issuance::CapabilityIssuanceSource>>,
     pub receipt_db_path: Option<PathBuf>,
     /// Maximum private receipt query snapshot database bytes (at least 1 MiB).
     pub receipt_query_snapshot_quota_bytes: u64,
@@ -132,6 +135,28 @@ pub struct TrustServiceConfig {
 const MIN_RECEIPT_QUERY_SNAPSHOT_QUOTA_BYTES: u64 = 1024 * 1024;
 
 impl TrustServiceConfig {
+    /// Isolated configuration tests have no issuing kernel. Supply only a
+    /// fixed, separately enrolled Receipt key. Tests of live signed history
+    /// must use the pins of their own provisioned producer instead.
+    #[cfg(test)]
+    pub(crate) fn test_receipt_trust() -> ReceiptTrustSource {
+        use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+        use chio_test_support::prelude::*;
+
+        let key = chio_core::crypto::Keypair::from_seed(&[71; 32]).public_key();
+        let pins =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())]).test_unwrap();
+        ReceiptTrustSource::fixed(TrustedKernelKeys::new([key], &pins).test_unwrap())
+    }
+
+    /// Use the issuing host's existing clock fence whenever one is installed.
+    pub(crate) fn authority_clock(&self) -> Arc<dyn chio_security_types::clock::Clock> {
+        match self.capability_issuance.as_ref() {
+            Some(source) => source.clock(),
+            None => Arc::new(chio_security_types::clock::SystemClock),
+        }
+    }
+
     /// Node ids of the pinned cluster peers, in order.
     #[must_use]
     pub fn peer_urls(&self) -> Vec<String> {
@@ -384,6 +409,8 @@ mod service_config_tests {
             transport: Default::default(),
             listen,
             access: crate::trust_control::caller_credentials::tests::test_access("token"),
+            receipt_trust: TrustServiceConfig::test_receipt_trust(),
+            capability_issuance: None,
             receipt_db_path: None,
             receipt_query_snapshot_quota_bytes: 2_147_483_648,
             revocation_db_path: None,
@@ -473,6 +500,45 @@ mod service_config_tests {
         assert!(error
             .to_string()
             .contains("fiscal runtime requires the joint authority database"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn seed_custody_refusal_never_exposes_the_path() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let directory = chio_test_support::private_tempdir()?;
+        let path = directory.path().join("operator-private.seed");
+        let mut config = base_config();
+        config.authority_seed_path = Some(path.clone());
+        for existing in [false, true] {
+            if existing {
+                std::fs::OpenOptions::new()
+                    .mode(0o600)
+                    .create_new(true)
+                    .write(true)
+                    .open(&path)?;
+            }
+            let result = crate::trust_control::report_validation::load_authority_status(&config);
+            let Err(response) = result else {
+                return Err("absent or malformed custody produced a status".into());
+            };
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::SERVICE_UNAVAILABLE
+            );
+            let bytes = axum::body::to_bytes(response.into_body(), 512).await?;
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&bytes)?,
+                serde_json::json!({"error": "Capability authority custody is unavailable"})
+            );
+            assert_eq!(path.try_exists()?, existing);
+            if existing {
+                assert_eq!(std::fs::metadata(&path)?.len(), 0);
+            }
+        }
+        Ok(())
     }
 
     #[test]

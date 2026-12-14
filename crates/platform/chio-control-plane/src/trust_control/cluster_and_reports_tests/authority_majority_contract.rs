@@ -93,7 +93,7 @@ async fn assert_admitted_read_and_issue(state: &TrustServiceState) {
         State(state.clone()),
         workload_headers(),
         Json(IssueCapabilityRequest {
-            subject_public_key: Keypair::generate().public_key().to_hex(),
+            subject_public_key: Keypair::generate().public_key().to_text(),
             scope: ChioScope::default(),
             ttl_seconds: 60,
             runtime_attestation: None,
@@ -312,7 +312,7 @@ async fn final_f11_majority_known_signed_fork_survives_minority_transport_loss()
             State(cluster.leader.state.clone()),
             workload_headers(),
             Json(IssueCapabilityRequest {
-                subject_public_key: Keypair::generate().public_key().to_hex(),
+                subject_public_key: Keypair::generate().public_key().to_text(),
                 scope: ChioScope::default(),
                 ttl_seconds: 60,
                 runtime_attestation: None,

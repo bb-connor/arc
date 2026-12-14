@@ -19,7 +19,7 @@ fn config() -> AnthropicAdapterConfig {
         "anthropic-1",
         "Anthropic Messages",
         "0.1.0",
-        "deadbeef",
+        chio_core::Keypair::generate().public_key().id(),
         "wks_test",
     )
 }

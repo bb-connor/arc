@@ -488,9 +488,27 @@ fn load_capability_authority_with_lineage_mode(
     persist_lineage_immediately: bool,
 ) -> Result<Box<dyn CapabilityAuthority>, Response> {
     let config = &state.config;
-    let wrap = |inner: Box<dyn CapabilityAuthority>| match state.receipt_store.as_ref() {
+    let Some(source) = config.capability_issuance.as_ref() else {
+        return Err(plain_http_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Capability issuance requires an independently enrolled signing authority",
+        ));
+    };
+    let service = state.clone();
+    let source = source.with_admission(move |inner, key, generation| {
+        authority_admission::admit_capability_authority(&service, inner, key, generation).map_err(
+            |_| {
+                chio_kernel::KernelError::CapabilityIssuanceDenied(
+                    "Capability authority is not the admitted live head".to_string(),
+                )
+            },
+        )
+    });
+    // Selection, service admission and signing all run within a single
+    // operation. No unguarded backend is cached by this policy wrapper.
+    Ok(match state.receipt_store.as_ref() {
         Some(receipt_store) => issuance::wrap_capability_authority_with_receipt_store(
-            inner,
+            source,
             config.issuance_policy.clone(),
             config.runtime_assurance_policy.clone(),
             Arc::clone(receipt_store),
@@ -499,7 +517,7 @@ fn load_capability_authority_with_lineage_mode(
             persist_lineage_immediately,
         ),
         None if persist_lineage_immediately => issuance::wrap_capability_authority(
-            inner,
+            source,
             config.issuance_policy.clone(),
             config.runtime_assurance_policy.clone(),
             None,
@@ -507,46 +525,21 @@ fn load_capability_authority_with_lineage_mode(
             config.budget_db_path.as_deref(),
         ),
         None => issuance::wrap_capability_authority_with_deferred_lineage(
-            inner,
+            source,
             config.issuance_policy.clone(),
             config.runtime_assurance_policy.clone(),
             None,
             Some(&config.receipt_trust),
             config.budget_db_path.as_deref(),
         ),
-    };
-    if let Some(keyring) = state.authority_keyring.as_ref() {
-        let authority = keyring.capability_authority().map_err(|_| {
-            plain_http_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "witnessed capability authority is unavailable",
-            )
-        })?;
-        return authority_admission::admit_capability_authority(state, wrap(Box::new(authority)));
-    }
-    match (
-        config.authority_seed_path.as_deref(),
-        config.authority_db_path.as_deref(),
-    ) {
-        (Some(_), Some(_)) => Err(plain_http_error(
-            StatusCode::CONFLICT,
-            "trust control service requires either --authority-seed-file or --authority-db, not both",
-        )),
-        (Some(path), None) => {
-            let keypair = crate::load_existing_authority_keypair(path).map_err(|error| {
-                plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
-            })?;
-            authority_admission::admit_capability_authority(state, wrap(Box::new(LocalCapabilityAuthority::new_with_clock(keypair, state.finding_challenge_clock.clone()))))
-        }
-        (None, Some(path)) => {
-            let authority = open_authority_for_state(state, path).map_err(|error| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string()))?;
-            authority_admission::admit_capability_authority(state, wrap(Box::new(authority)))
-        },
-        (None, None) => Err(plain_http_error(
-            StatusCode::CONFLICT,
-            "trust control service requires --authority-seed-file or --authority-db",
-        )),
-    }
+    })
+}
+
+fn capability_custody_unavailable() -> Response {
+    plain_http_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Capability authority custody is unavailable",
+    )
 }
 
 pub(crate) fn load_authority_status_for_state(
@@ -584,15 +577,11 @@ pub(crate) fn load_authority_status_for_state(
                     &state.finding_challenge_clock,
                 )
             }
-            .map_err(|error| {
-                plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
-            })?;
+            .map_err(|_| capability_custody_unavailable())?;
             let now = state
                 .finding_challenge_clock
                 .unix_millis()
-                .map_err(|error| {
-                    plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
-                })?;
+                .map_err(|_| unavailable())?;
             if !verification.is_live_at(now) {
                 return Err(unavailable());
             }
@@ -661,13 +650,9 @@ pub(crate) fn seed_authority_status(path: &Path) -> Result<TrustAuthorityStatus,
 pub(crate) fn load_authority_status(
     config: &TrustServiceConfig,
 ) -> Result<TrustAuthorityStatus, Response> {
-    if let Some(path) = config.authority_db_path.as_deref() {
-        let status = SqliteCapabilityAuthority::open(path)
-            .and_then(|authority| authority.status())
-            .map_err(|error| {
-                plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-            })?;
-        return Ok(authority_status_response("sqlite".to_string(), status));
+    if config.authority_db_path.is_some() {
+        return public_authority_status(config, &config.authority_clock())
+            .map_err(|_| capability_custody_unavailable());
     }
 
     let Some(path) = config.authority_seed_path.as_deref() else {
@@ -682,8 +667,7 @@ pub(crate) fn load_authority_status(
             trusted_public_keys: Vec::new(),
         });
     };
-    seed_authority_status(path)
-        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))
+    seed_authority_status(path).map_err(|_| capability_custody_unavailable())
 }
 
 pub(crate) fn rotate_authority(

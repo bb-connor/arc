@@ -7,7 +7,7 @@ async fn adapter_invoke_stream_returns_none_without_stream_flag() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover JSONRPC adapter");
@@ -43,7 +43,7 @@ async fn adapter_jsonrpc_streaming_invocation_returns_complete_stream() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover JSONRPC adapter");
@@ -93,7 +93,7 @@ async fn adapter_blocking_registry_conflict_rejects_rebound_task_response() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -132,7 +132,7 @@ async fn adapter_streaming_registry_conflict_rejects_rebound_stream() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -171,7 +171,7 @@ async fn adapter_streaming_registry_corruption_fails_closed() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -210,7 +210,7 @@ async fn adapter_streaming_registry_corruption_with_rebind_phrase_fails_closed()
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -246,7 +246,7 @@ async fn adapter_http_json_streaming_invocation_returns_complete_stream() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover HTTP+JSON adapter");
@@ -287,7 +287,7 @@ async fn adapter_streaming_closure_without_terminal_state_is_incomplete() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_timeout(Duration::from_secs(2)),
     )
     .expect("discover JSONRPC adapter");
@@ -321,7 +321,7 @@ async fn adapter_jsonrpc_subscribe_task_returns_complete_stream() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -364,7 +364,7 @@ async fn adapter_http_json_subscribe_task_returns_complete_stream() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -407,7 +407,7 @@ async fn adapter_subscribe_task_closure_without_terminal_state_is_incomplete() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -442,7 +442,7 @@ async fn adapter_jsonrpc_cancel_task_returns_cancelled_task() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -481,7 +481,7 @@ async fn adapter_http_json_cancel_task_returns_cancelled_task() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -520,7 +520,7 @@ async fn adapter_jsonrpc_push_notification_config_crud_roundtrip() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -623,7 +623,7 @@ async fn adapter_http_json_push_notification_config_crud_roundtrip() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -726,7 +726,7 @@ async fn adapter_rejects_insecure_push_notification_callback_url() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -761,7 +761,7 @@ async fn adapter_rejects_push_notification_callback_url_userinfo_before_dispatch
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -796,7 +796,7 @@ async fn adapter_rejects_push_notification_callback_url_fragment_before_dispatch
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )
@@ -831,7 +831,7 @@ async fn adapter_rejects_malformed_push_notification_auth_material_before_dispat
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_task_registry_file(&registry_path)
             .with_timeout(Duration::from_secs(2)),
     )

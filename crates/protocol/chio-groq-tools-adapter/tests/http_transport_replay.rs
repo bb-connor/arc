@@ -27,7 +27,7 @@ fn adapter(server_uri: &str) -> GroqAdapter {
         "groq-http",
         "Groq HTTP",
         "0.1.0",
-        "deadbeef",
+        chio_core::Keypair::generate().public_key().id(),
         "org_chio_demo",
     );
     GroqAdapter::new(cfg, Arc::new(transport))

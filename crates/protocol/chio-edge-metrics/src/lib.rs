@@ -353,6 +353,38 @@ mod tests {
     }
 
     #[test]
+    fn failed_append_is_observable_without_key_material() {
+        // The edge reports a failed append to the shared sink with this label.
+        let counters = ReceiptWriteCounters::new();
+        counters.record(RECEIPT_WRITE_OUTCOME_ERROR);
+        assert_eq!(
+            counters.snapshot(),
+            ReceiptWriteSnapshot {
+                allow: 0,
+                deny: 0,
+                pending_approval: 0,
+                error: 1,
+            }
+        );
+
+        let expected = concat!(
+            "# HELP chio_receipt_write_total Total receipt write outcomes after policy or guard evaluation.\n",
+            "# TYPE chio_receipt_write_total counter\n",
+            "chio_receipt_write_total{outcome=\"allow\"} 0\n",
+            "chio_receipt_write_total{outcome=\"deny\"} 0\n",
+            "chio_receipt_write_total{outcome=\"pending_approval\"} 0\n",
+            "chio_receipt_write_total{outcome=\"error\"} 1\n",
+        );
+        assert_eq!(counters.render_prometheus(), expected);
+
+        // Even a misrouted diagnostic must collapse to the same closed label.
+        let diagnostic = ReceiptWriteCounters::new();
+        diagnostic.record("append failed: signer=private-detail-canary");
+        assert_eq!(diagnostic.render_prometheus(), expected);
+        assert!(!format!("{diagnostic:?}").contains("private-detail-canary"));
+    }
+
+    #[test]
     fn unknown_outcome_records_under_error() {
         let counters = ReceiptWriteCounters::new();
         counters.record("totally-unknown");

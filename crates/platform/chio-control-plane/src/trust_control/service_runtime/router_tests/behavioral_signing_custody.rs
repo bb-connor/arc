@@ -25,7 +25,7 @@ async fn issue(
     state: &TrustServiceState,
 ) -> Result<(StatusCode, Vec<u8>), Box<dyn std::error::Error>> {
     let payload = IssueCapabilityRequest {
-        subject_public_key: Keypair::generate().public_key().to_hex(),
+        subject_public_key: Keypair::generate().public_key().to_text(),
         scope: ChioScope::default(),
         ttl_seconds: 60,
         runtime_attestation: None,

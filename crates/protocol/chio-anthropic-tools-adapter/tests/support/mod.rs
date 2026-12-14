@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chio_anthropic_tools_adapter::{AnthropicAdapter, AnthropicAdapterConfig, Transport};
-use chio_core::Keypair;
+use chio_core::{AuthorityRole, Keypair, RoleSigner};
 use chio_manifest::{
     sign_manifest, RuntimeToolTopology, ServerTool, ToolAnnotations, ToolDefinition,
     ToolFlowDeclaration, ToolManifest, VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
@@ -26,13 +26,14 @@ pub fn adapter_with_manifest_options(
     server_tools: Vec<ServerTool>,
     regular_tool_flow: Option<ToolFlowDeclaration>,
 ) -> AnthropicAdapter {
-    let signer = Keypair::from_seed(&[29; 32]);
-    let public_key = signer.public_key().to_hex();
+    let key = Keypair::generate();
+    let registered = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
     let config = AnthropicAdapterConfig::new(
         "anthropic-1",
         "Anthropic Messages",
         "0.1.0",
-        public_key.clone(),
+        registered.id(),
         "wks_chio_demo",
     );
     let tools = [
@@ -73,7 +74,7 @@ pub fn adapter_with_manifest_options(
         tools,
         server_tools,
         required_permissions: None,
-        public_key,
+        signer: registered.id(),
     };
     let signed = sign_manifest(&manifest, &signer)
         .unwrap_or_else(|error| panic!("failed to sign explicit Anthropic test manifest: {error}"));
@@ -119,7 +120,13 @@ pub fn adapter_with_manifest_options(
         .collect::<BTreeMap<_, _>>();
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register(signed, &signer.public_key(), &policies, &topologies)
+        .register(
+            signed,
+            &config.server_id,
+            &registered,
+            &policies,
+            &topologies,
+        )
         .unwrap_or_else(|error| panic!("failed to admit Anthropic test manifest: {error}"));
     AnthropicAdapter::new_with_registry(config, transport, &registry)
         .unwrap_or_else(|error| panic!("failed to build Anthropic test adapter: {error}"))

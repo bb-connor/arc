@@ -31,6 +31,7 @@ pub use crate::transport::{
 
 /// Configuration for the Gemini adapter.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct GeminiAdapterConfig {
     /// Stable identifier for this adapter instance.
     pub server_id: String,
@@ -38,8 +39,10 @@ pub struct GeminiAdapterConfig {
     pub server_name: String,
     /// Adapter version string (independent of the upstream API version).
     pub server_version: String,
-    /// Hex-encoded Ed25519 public key for receipt provenance.
-    pub public_key: String,
+    /// Manifest signer expected by the operator for this server.
+    pub signer: chio_core::KeyId,
+    /// Provider selected by the operator. This adapter requires Gemini.
+    pub provider: ProviderId,
     /// Pinned upstream API version, always [`GEMINI_API_VERSION`].
     pub api_version: String,
     /// Google Cloud project identifier that scopes Gemini tool calls. Stamped
@@ -54,18 +57,25 @@ impl GeminiAdapterConfig {
         server_id: impl Into<String>,
         server_name: impl Into<String>,
         server_version: impl Into<String>,
-        public_key: impl Into<String>,
+        signer: chio_core::KeyId,
         project_id: impl Into<String>,
     ) -> Self {
         Self {
             server_id: server_id.into(),
             server_name: server_name.into(),
             server_version: server_version.into(),
-            public_key: public_key.into(),
+            signer,
+            provider: ProviderId::Gemini,
             api_version: GEMINI_API_VERSION.to_string(),
             project_id: project_id.into(),
         }
     }
+}
+
+/// Keep the admitted configuration and its registry sidecars together.
+struct GeminiAdmission {
+    config: GeminiAdapterConfig,
+    security: BTreeMap<String, chio_manifest::BridgeSecurityMetadata>,
 }
 
 /// Adapter handle.
@@ -73,7 +83,7 @@ impl GeminiAdapterConfig {
 pub struct GeminiAdapter {
     config: GeminiAdapterConfig,
     transport: Arc<dyn Transport>,
-    admitted_security: Option<BTreeMap<String, chio_manifest::BridgeSecurityMetadata>>,
+    admission: Option<Arc<GeminiAdmission>>,
 }
 
 impl GeminiAdapter {
@@ -85,7 +95,7 @@ impl GeminiAdapter {
         Self {
             config,
             transport,
-            admitted_security: None,
+            admission: None,
         }
     }
 
@@ -101,9 +111,11 @@ impl GeminiAdapter {
             .ok_or_else(|| GeminiAdapterError::RegistryManifestUnavailable {
                 server_id: config.server_id.clone(),
             })?;
-        if manifest.name != config.server_name
+        if config.provider != ProviderId::Gemini
+            || manifest.server_id != config.server_id
+            || manifest.name != config.server_name
             || manifest.version != config.server_version
-            || manifest.public_key != config.public_key
+            || manifest.signer != config.signer
         {
             return Err(GeminiAdapterError::ConfigManifestMismatch {
                 server_id: config.server_id.clone(),
@@ -122,10 +134,14 @@ impl GeminiAdapter {
             admitted_security.insert(tool.name.clone(), security);
         }
 
+        let admission = GeminiAdmission {
+            config: config.clone(),
+            security: admitted_security,
+        };
         Ok(Self {
             config,
             transport,
-            admitted_security: Some(admitted_security),
+            admission: Some(Arc::new(admission)),
         })
     }
 
@@ -150,6 +166,16 @@ impl GeminiAdapter {
     }
 
     pub(crate) fn ensure_supported_api_version(&self) -> Result<(), ProviderError> {
+        if self.config.provider != self.provider()
+            || self
+                .admission
+                .as_ref()
+                .is_some_and(|admission| admission.config != self.config)
+        {
+            return Err(ProviderError::Malformed(
+                "Gemini provider or admitted configuration mismatch".to_string(),
+            ));
+        }
         if self.config.api_version != GEMINI_API_VERSION {
             return Err(ProviderError::Malformed(format!(
                 "Gemini adapter supports only API version {GEMINI_API_VERSION}; configured {}",
@@ -169,14 +195,15 @@ impl GeminiAdapter {
         &self,
         tool_name: &str,
     ) -> Result<Option<chio_manifest::BridgeSecurityMetadata>, ProviderError> {
-        let Some(bindings) = &self.admitted_security else {
+        let Some(admission) = &self.admission else {
             return Ok(None);
         };
-        bindings.get(tool_name).cloned().map(Some).ok_or_else(|| {
+        let security = admission.security.get(tool_name).ok_or_else(|| {
             ProviderError::Malformed(format!(
                 "registry-bound Gemini lift has no admitted security sidecar for tool `{tool_name}`"
             ))
-        })
+        })?;
+        Ok(Some(security.clone()))
     }
 
     /// Proxy a non-streaming Gemini `generateContent` request and lift the
@@ -474,7 +501,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use chio_core::Keypair;
+    use chio_core::{AuthorityRole, KeyId, Keypair, RoleSigner};
     use chio_manifest::{
         RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolFlowDeclaration, ToolManifest,
         VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
@@ -486,7 +513,7 @@ mod tests {
             "gemini-1",
             "Gemini generateContent",
             "0.1.0",
-            "deadbeef",
+            KeyId::from_bytes([62; 32]),
             "proj_chio_demo",
         )
     }
@@ -529,12 +556,14 @@ mod tests {
         VerifiedManifestRegistry,
         ToolFlowDeclaration,
     ) {
-        let signer = Keypair::from_seed(&[62; 32]);
+        let key = Arc::new(Keypair::from_seed(&[62; 32]));
+        let registered_key = key.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Manifest, key);
         let config = GeminiAdapterConfig::new(
             "gemini-1",
             "Gemini generateContent",
             "0.1.0",
-            signer.public_key().to_hex(),
+            registered_key.id(),
             "proj_chio_demo",
         );
         let flow = ToolFlowDeclaration::public_egress();
@@ -561,12 +590,17 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: signer.public_key().to_hex(),
+            signer: registered_key.id(),
         };
         let signed = chio_manifest::sign_manifest(&manifest, &signer).unwrap();
         let mut registry = VerifiedManifestRegistry::default();
         registry
-            .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+            .register_public_only(
+                signed,
+                "gemini-1",
+                &registered_key,
+                RuntimeToolTopology::remote(),
+            )
             .unwrap();
         (config, registry, flow)
     }
@@ -648,6 +682,137 @@ mod tests {
         let adapter = GeminiAdapter::new(cfg, Arc::new(transport));
         assert_eq!(adapter.provider(), ProviderId::Gemini);
         assert_eq!(adapter.api_version(), "v1beta");
+    }
+
+    #[test]
+    fn verified_manifest_matches_configured_provider() {
+        let (config, registry, _) = admitted_registry("get_weather");
+        assert_eq!(config.provider, ProviderId::Gemini);
+        let expected = registry
+            .bridge_security(&config.server_id, "get_weather")
+            .unwrap();
+        let adapter = GeminiAdapter::new_with_registry(
+            config.clone(),
+            Arc::new(transport::MockTransport::new()),
+            &registry,
+        )
+        .unwrap();
+        let invocation = adapter
+            .lift_batch(raw_payload(function_call_payload()))
+            .unwrap()
+            .remove(0);
+        assert_eq!(invocation.provider, ProviderId::Gemini);
+        assert_eq!(invocation.provenance.provider, config.provider);
+        assert_eq!(invocation.provenance.api_version, GEMINI_API_VERSION);
+        assert_eq!(
+            invocation.provenance.principal,
+            Principal::GeminiProject {
+                project_id: config.project_id
+            },
+        );
+        let security = invocation.bridge_security.expect("admitted Gemini tool");
+        assert!(security.has_registry_coordinates());
+        assert_eq!(security.server_id(), Some(config.server_id.as_str()));
+        assert_eq!(security.tool_name(), Some("get_weather"));
+        assert_eq!(security, expected);
+    }
+
+    #[test]
+    fn manifest_signer_or_provider_substitution_is_refused() {
+        let (config, registry, _) = admitted_registry("get_weather");
+        let mock = Arc::new(transport::MockTransport::new());
+        let admitted =
+            GeminiAdapter::new_with_registry(config.clone(), mock.clone(), &registry).unwrap();
+        let mut wrong_signer = config.clone();
+        wrong_signer.signer = Keypair::from_seed(&[63; 32]).public_key().id();
+        let mut wrong_provider = config.clone();
+        wrong_provider.provider = ProviderId::Mistral;
+        let raw = GeminiAdapter::new(wrong_provider.clone(), mock.clone());
+        assert!(matches!(
+            raw.lift_batch(raw_payload(function_call_payload())),
+            Err(ProviderError::Malformed(_))
+        ));
+        let mut wrong_name = config;
+        wrong_name.server_name = "other server".into();
+
+        for replacement in [wrong_signer, wrong_provider, wrong_name] {
+            assert!(matches!(
+                GeminiAdapter::new_with_registry(replacement.clone(), mock.clone(), &registry),
+                Err(GeminiAdapterError::ConfigManifestMismatch { .. })
+            ));
+            let mut changed = admitted.clone();
+            changed.config = replacement;
+            assert!(matches!(
+                changed.lift_batch(raw_payload(function_call_payload())),
+                Err(ProviderError::Malformed(_))
+            ));
+            let evaluated = std::cell::Cell::new(false);
+            assert!(matches!(
+                changed.gate_sse_stream(&function_call_stream(), |_| {
+                    evaluated.set(true);
+                    Ok(allow_verdict())
+                }),
+                Err(ProviderError::Malformed(_))
+            ));
+            assert!(!evaluated.get());
+            assert!(matches!(
+                changed.lower_function_response(
+                    "get_weather",
+                    allow_verdict(),
+                    ToolResult(b"{}".to_vec())
+                ),
+                Err(ProviderError::Malformed(_))
+            ));
+        }
+
+        let valid = admitted
+            .gate_sse_stream(&function_call_stream(), |_| Ok(allow_verdict()))
+            .unwrap();
+        assert_eq!(valid.invocations.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn changed_admitted_project_is_refused_before_either_transport_call() {
+        let (config, registry, _) = admitted_registry("get_weather");
+        let mock = Arc::new(transport::MockTransport::new());
+        let mut adapter =
+            GeminiAdapter::new_with_registry(config.clone(), mock.clone(), &registry).unwrap();
+        adapter.config = GeminiAdapterConfig {
+            project_id: "other_project".into(),
+            ..config
+        };
+        assert!(matches!(
+            adapter.generate_content("gemini-1.5-pro", b"{}").await,
+            Err(ProviderError::Malformed(_))
+        ));
+        assert!(matches!(
+            adapter
+                .generate_content_stream("gemini-1.5-pro", b"{}", |_| Ok(allow_verdict()))
+                .await,
+            Err(ProviderError::Malformed(_))
+        ));
+        assert!(mock.calls().is_empty());
+    }
+
+    #[test]
+    fn config_requires_explicit_provider_and_signer() {
+        let config = config();
+        let encoded = serde_json::to_value(&config).unwrap();
+        assert_eq!(encoded["provider"], "gemini");
+        assert_eq!(encoded["signer"], config.signer.to_hex());
+        assert!(encoded.get("public_key").is_none());
+        assert_eq!(
+            serde_json::from_value::<GeminiAdapterConfig>(encoded.clone()).unwrap(),
+            config
+        );
+        for field in ["provider", "signer"] {
+            let mut missing = encoded.clone();
+            assert!(missing.as_object_mut().unwrap().remove(field).is_some());
+            assert!(serde_json::from_value::<GeminiAdapterConfig>(missing).is_err());
+        }
+        let mut legacy = encoded;
+        legacy["public_key"] = json!("legacy");
+        assert!(serde_json::from_value::<GeminiAdapterConfig>(legacy).is_err());
     }
 
     #[test]

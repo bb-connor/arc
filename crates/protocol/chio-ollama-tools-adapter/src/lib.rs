@@ -53,6 +53,7 @@ const PROVIDER_LABEL: &str = "Ollama";
 
 /// Configuration for the Ollama adapter.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct OllamaAdapterConfig {
     /// Stable identifier for this adapter instance.
     pub server_id: String,
@@ -60,8 +61,10 @@ pub struct OllamaAdapterConfig {
     pub server_name: String,
     /// Adapter version string (independent of the upstream API version).
     pub server_version: String,
-    /// Hex-encoded Ed25519 public key for receipt provenance.
-    pub public_key: String,
+    /// Manifest signer identifier from the operator's server configuration.
+    pub signer: chio_core::KeyId,
+    /// Provider expected by the operator for this adapter.
+    pub provider: ProviderId,
     /// Pinned upstream API version, always [`OLLAMA_API_VERSION`].
     pub api_version: String,
     /// Ollama host or instance label. Ollama is a local daemon with no upstream
@@ -77,18 +80,26 @@ impl OllamaAdapterConfig {
         server_id: impl Into<String>,
         server_name: impl Into<String>,
         server_version: impl Into<String>,
-        public_key: impl Into<String>,
+        signer: chio_core::KeyId,
         org_id: impl Into<String>,
     ) -> Self {
         Self {
             server_id: server_id.into(),
             server_name: server_name.into(),
             server_version: server_version.into(),
-            public_key: public_key.into(),
+            signer,
+            provider: ProviderId::Ollama,
             api_version: OLLAMA_API_VERSION.to_string(),
             org_id: org_id.into(),
         }
     }
+}
+
+/// Keep each admitted security sidecar bound to the configuration that selected it.
+#[derive(Clone)]
+struct AdmittedSecurity {
+    config: OllamaAdapterConfig,
+    tools: BTreeMap<String, chio_manifest::BridgeSecurityMetadata>,
 }
 
 /// Adapter handle.
@@ -96,7 +107,7 @@ impl OllamaAdapterConfig {
 pub struct OllamaAdapter {
     config: OllamaAdapterConfig,
     transport: Arc<dyn Transport>,
-    admitted_security: Option<BTreeMap<String, chio_manifest::BridgeSecurityMetadata>>,
+    admitted_security: Option<AdmittedSecurity>,
 }
 
 impl OllamaAdapter {
@@ -124,16 +135,18 @@ impl OllamaAdapter {
             .ok_or_else(|| OllamaAdapterError::RegistryManifestUnavailable {
                 server_id: config.server_id.clone(),
             })?;
-        if manifest.name != config.server_name
+        if config.provider != ProviderId::Ollama
+            || manifest.server_id != config.server_id
+            || manifest.name != config.server_name
             || manifest.version != config.server_version
-            || manifest.public_key != config.public_key
+            || manifest.signer != config.signer
         {
             return Err(OllamaAdapterError::ConfigManifestMismatch {
                 server_id: config.server_id.clone(),
             });
         }
 
-        let mut admitted_security = BTreeMap::new();
+        let mut tools = BTreeMap::new();
         for tool in &manifest.tools {
             let security = registry
                 .bridge_security(&config.server_id, &tool.name)
@@ -142,13 +155,16 @@ impl OllamaAdapter {
                     server_id: config.server_id.clone(),
                     tool_name: tool.name.clone(),
                 })?;
-            admitted_security.insert(tool.name.clone(), security);
+            tools.insert(tool.name.clone(), security);
         }
 
         Ok(Self {
+            admitted_security: Some(AdmittedSecurity {
+                config: config.clone(),
+                tools,
+            }),
             config,
             transport,
-            admitted_security: Some(admitted_security),
         })
     }
 
@@ -179,6 +195,17 @@ impl OllamaAdapter {
                 self.config.api_version
             )));
         }
+        if self.config.provider != self.provider()
+            || self
+                .admitted_security
+                .as_ref()
+                .is_some_and(|admitted| admitted.config != self.config)
+        {
+            return Err(ProviderError::Malformed(
+                "Ollama configuration does not match the adapter or its verified registry binding"
+                    .into(),
+            ));
+        }
         Ok(())
     }
 
@@ -186,10 +213,10 @@ impl OllamaAdapter {
         &self,
         tool_name: &str,
     ) -> Result<Option<chio_manifest::BridgeSecurityMetadata>, ProviderError> {
-        let Some(bindings) = &self.admitted_security else {
+        let Some(AdmittedSecurity { tools, .. }) = &self.admitted_security else {
             return Ok(None);
         };
-        bindings.get(tool_name).cloned().map(Some).ok_or_else(|| {
+        tools.get(tool_name).cloned().map(Some).ok_or_else(|| {
             ProviderError::Malformed(format!(
                 "registry-bound Ollama lift has no admitted security sidecar for tool `{tool_name}`"
             ))

@@ -362,7 +362,7 @@ mod tests {
                 "cohere-stream",
                 "Cohere stream",
                 "0.1.0",
-                "deadbeef",
+                chio_core::Keypair::generate().public_key().id(),
                 "org_chio_stream",
             ),
             Arc::new(transport::MockTransport::new()),

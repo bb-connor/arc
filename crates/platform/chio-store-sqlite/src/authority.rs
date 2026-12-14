@@ -23,6 +23,7 @@ mod custody;
 mod lifecycle;
 mod read_only;
 mod replication;
+mod startup;
 use boundaries::*;
 pub use read_only::{
     AuthorityInspectionError, AuthorityPeerChainEvidence, AuthorityPeerHistory,
@@ -174,7 +175,7 @@ impl SqliteCapabilityAuthority {
         let (public_key, generation, rotated_at) =
             Self::read_public_state_from_connection(&transaction)?;
         let snapshot = AuthoritySnapshot {
-            public_key_hex: public_key.to_hex(),
+            public_key_hex: public_key.to_text(),
             generation,
             rotated_at,
             trusted_keys: Self::read_trusted_key_snapshots(&transaction)?,
@@ -546,7 +547,7 @@ impl SqliteCapabilityAuthority {
                 ))
             },
         )?;
-        let public_key = PublicKey::from_hex(public_key_hex.trim())?;
+        let public_key = PublicKey::from_text(&public_key_hex)?;
         Ok((
             public_key,
             authority_unsigned(
@@ -582,7 +583,7 @@ impl SqliteCapabilityAuthority {
     ) -> Result<Vec<PublicKey>, AuthorityStoreError> {
         Self::read_trusted_key_snapshots(connection)?
             .into_iter()
-            .map(|key| PublicKey::from_hex(&key.public_key_hex).map_err(AuthorityStoreError::from))
+            .map(|key| PublicKey::from_text(&key.public_key_hex).map_err(AuthorityStoreError::from))
             .collect()
     }
 
@@ -606,8 +607,9 @@ impl SqliteCapabilityAuthority {
         })?;
         rows.map(|row| {
             let (key, generation, at, lifecycle) = row?;
+            PublicKey::from_text(&key)?;
             Ok(AuthorityTrustedKeySnapshot {
-                public_key_hex: PublicKey::from_hex(key.trim())?.to_hex(),
+                public_key_hex: key,
                 generation: authority_unsigned(
                     authority_generation(authority_unsigned(
                         generation,

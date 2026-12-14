@@ -15,7 +15,7 @@ pub(in crate::authority) fn read_snapshot(
     let (public_key, generation, rotated_at) =
         SqliteCapabilityAuthority::read_public_state_from_connection(connection)?;
     Ok(AuthoritySnapshot {
-        public_key_hex: public_key.to_hex(),
+        public_key_hex: public_key.to_text(),
         generation,
         rotated_at,
         trusted_keys: SqliteCapabilityAuthority::read_trusted_key_snapshots(connection)?,

@@ -135,7 +135,7 @@ struct A2aTransportConfig {
 pub struct A2aAdapterConfig {
     agent_card_url: String,
     clock: ClockSource,
-    public_key: String,
+    signer: chio_core::KeyId,
     request_headers: Vec<A2aRequestHeader>,
     request_query_params: Vec<A2aRequestQueryParam>,
     request_cookies: Vec<A2aRequestCookie>,
@@ -155,11 +155,11 @@ pub struct A2aAdapterConfig {
 
 impl A2aAdapterConfig {
     #[must_use]
-    pub fn new(agent_card_url: impl Into<String>, public_key: impl Into<String>) -> Self {
+    pub fn new(agent_card_url: impl Into<String>, signer: chio_core::KeyId) -> Self {
         Self {
             agent_card_url: agent_card_url.into(),
             clock: ClockSource::default(),
-            public_key: public_key.into(),
+            signer,
             request_headers: Vec::new(),
             request_query_params: Vec::new(),
             request_cookies: Vec::new(),

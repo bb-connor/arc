@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use chio_core::Keypair;
+use chio_core::{AuthorityRole, KeyId, Keypair, RoleSigner};
 use chio_groq_tools_adapter::transport::MockTransport;
 use chio_groq_tools_adapter::{GroqAdapter, GroqAdapterConfig};
 use chio_manifest::{
@@ -21,31 +21,38 @@ struct TaxonomyRow {
 }
 
 fn adapter() -> Result<GroqAdapter, String> {
-    let signer = Keypair::from_seed(&[74; 32]);
+    let publisher = Keypair::generate();
+    let registered_key = publisher.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(publisher));
     let config = GroqAdapterConfig::new(
         "groq-1",
         "Groq chat/completions",
         "0.1.0",
-        signer.public_key().to_hex(),
+        registered_key.id(),
         "org_chio_demo",
     );
     let manifest = taxonomy_manifest(
         &config.server_id,
         &config.server_name,
         &config.server_version,
-        &config.public_key,
+        registered_key.id(),
     );
     let signed = chio_manifest::sign_manifest(&manifest, &signer)
         .map_err(|error| format!("failed to sign Groq taxonomy manifest: {error}"))?;
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered_key,
+            RuntimeToolTopology::remote(),
+        )
         .map_err(|error| format!("failed to admit Groq taxonomy manifest: {error}"))?;
     GroqAdapter::new_with_registry(config, Arc::new(MockTransport::new()), &registry)
         .map_err(|error| format!("failed to bind Groq taxonomy adapter: {error}"))
 }
 
-fn taxonomy_manifest(server_id: &str, name: &str, version: &str, public_key: &str) -> ToolManifest {
+fn taxonomy_manifest(server_id: &str, name: &str, version: &str, signer: KeyId) -> ToolManifest {
     ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: server_id.to_string(),
@@ -69,7 +76,7 @@ fn taxonomy_manifest(server_id: &str, name: &str, version: &str, public_key: &st
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: public_key.to_string(),
+        signer,
     }
 }
 

@@ -34,14 +34,17 @@ impl AuthorityKeyCache {
             .collect()
     }
 
-    fn permits(&self, issuer: &PublicKey, issued_at: Option<u64>, now: u64) -> bool {
-        if !self.trusted.contains(issuer) {
+    pub(super) fn permits(&self, issuer: &PublicKey, issued_at: Option<u64>, now: u64) -> bool {
+        if !self.trusted.iter().any(|pin| same_key(pin, issuer)) {
             return false;
         }
         let Some(state) = &self.issuer_state else {
             // Status without issuer lifecycle state (keyring and seed-file
             // backends): trust only the current key.
-            return self.current.as_ref() == Some(issuer);
+            return self
+                .current
+                .as_ref()
+                .is_some_and(|pin| same_key(pin, issuer));
         };
         let issuer_text = issuer.to_text();
         state
@@ -60,6 +63,10 @@ impl RemoteCapabilityAuthority {
         now: u64,
     ) -> Result<(), KernelError> {
         let observed = self.clock.unix_millis()?.as_secs();
+        let pins = self
+            .operator_pins()
+            .map_err(|_| KernelError::UntrustedIssuer)?;
+        let issuer = pins.resolve(issuer).ok_or(KernelError::UntrustedIssuer)?;
         // Retirement must be observed at fresh admission, including when a
         // diagnostic cache entry has not reached its refresh interval yet.
         self.refresh_status().map_err(|error| {
@@ -75,11 +82,14 @@ impl RemoteCapabilityAuthority {
         // Refresh and cache contention can cross a retirement deadline. Sample
         // under the final cache lock, retaining every earlier time floor.
         let after_refresh = self.clock.unix_millis()?.as_secs();
-        if cache.permits(
-            issuer,
-            Some(issued_at),
-            now.max(observed).max(after_refresh),
-        ) {
+        if pins.validate(&cache).is_ok()
+            && cache.refreshed_at.elapsed() < AUTHORITY_CACHE_TTL
+            && cache.permits(
+                &issuer,
+                Some(issued_at),
+                now.max(observed).max(after_refresh),
+            )
+        {
             Ok(())
         } else {
             Err(KernelError::UntrustedIssuer)

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use chio_cohere_tools_adapter::transport::MockTransport;
 use chio_cohere_tools_adapter::{CohereAdapter, CohereAdapterConfig};
-use chio_core::Keypair;
+use chio_core::{AuthorityRole, KeyId, Keypair, RoleSigner};
 use chio_manifest::{
     RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolManifest, VerifiedManifestRegistry,
     TOOL_MANIFEST_SCHEMA,
@@ -20,31 +20,38 @@ struct TaxonomyRow {
 }
 
 fn adapter() -> Result<CohereAdapter, String> {
-    let signer = Keypair::from_seed(&[76; 32]);
+    let key = Keypair::generate();
+    let registered = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
     let config = CohereAdapterConfig::new(
         "cohere-1",
         "Cohere v2 chat",
         "0.1.0",
-        signer.public_key().to_hex(),
+        registered.id(),
         "org_chio_demo",
     );
     let manifest = taxonomy_manifest(
         &config.server_id,
         &config.server_name,
         &config.server_version,
-        &config.public_key,
+        registered.id(),
     );
     let signed = chio_manifest::sign_manifest(&manifest, &signer)
         .map_err(|error| format!("failed to sign Cohere taxonomy manifest: {error}"))?;
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered,
+            RuntimeToolTopology::remote(),
+        )
         .map_err(|error| format!("failed to admit Cohere taxonomy manifest: {error}"))?;
     CohereAdapter::new_with_registry(config, Arc::new(MockTransport::new()), &registry)
         .map_err(|error| format!("failed to bind Cohere taxonomy adapter: {error}"))
 }
 
-fn taxonomy_manifest(server_id: &str, name: &str, version: &str, public_key: &str) -> ToolManifest {
+fn taxonomy_manifest(server_id: &str, name: &str, version: &str, signer: KeyId) -> ToolManifest {
     ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: server_id.to_string(),
@@ -68,7 +75,7 @@ fn taxonomy_manifest(server_id: &str, name: &str, version: &str, public_key: &st
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: public_key.to_string(),
+        signer,
     }
 }
 
@@ -299,7 +306,13 @@ async fn documented_forbidden_status_and_bad_arguments_use_reachable_boundaries(
     let mock = Arc::new(MockTransport::new());
     mock.push_error(chio_provider_adapter_core::http::HttpTransportError::Status { code });
     let transport_adapter = CohereAdapter::new(
-        CohereAdapterConfig::new("local", "Example", "1", "00", "org"),
+        CohereAdapterConfig::new(
+            "local",
+            "Example",
+            "1",
+            Keypair::generate().public_key().id(),
+            "org",
+        ),
         mock,
     );
     require_provider_error(transport_adapter.chat(b"{}").await, "ContentPolicy")?;

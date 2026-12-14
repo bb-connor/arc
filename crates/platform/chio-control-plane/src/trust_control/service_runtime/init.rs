@@ -77,6 +77,12 @@ async fn serve_async_inner(
     let transport = crate::server_transport::prepare(&config.transport, config.listen)?;
     let internal_listen = config.access.config().internal_listen;
     let internal_transport = crate::server_transport::prepare(&config.transport, internal_listen)?;
+    let finding_challenge_clock = config.authority_clock();
+    // Validate existing custody before any store opens for serving. Keep
+    // observers on the existing-only path even without an issuing host.
+    config.require_current_receipt_trust(&selected)?;
+    check_keyring_enrollment(&config)?;
+    provision_service_authority(&config, finding_challenge_clock.clone())?;
     // Co-located startup stores may need the space held by abandoned snapshots.
     // Reclaim one bounded window before any of those stores opens or writes.
     config.require_current_receipt_trust(&selected)?;
@@ -117,11 +123,13 @@ async fn serve_async_inner(
             })??;
             config.require_current_receipt_trust(&selected)?;
             let keyring_receipts: Arc<dyn chio_kernel::ReceiptStore> = receipt_store.clone();
-            let (_, composition) = crate::load_keyring_runtime_from_authority_seed(
+            let (_, composition) = crate::load_keyring_runtime_from_authority_seed_with_clock(
                 keyring_config,
                 seed_path,
                 keyring_receipts,
+                finding_challenge_clock.clone(),
             )?;
+            check_witnessed_head(&config, &composition)?;
             (Some(composition), Some(receipt_store))
         }
         (None, None, _, None) => (None, None),
@@ -213,10 +221,7 @@ async fn serve_async_inner(
         .map(crate::passport_revocation::open_passport_revocation_oracle)
         .transpose()?
         .map(Arc::new);
-    let finding_challenge_clock: Arc<dyn chio_security_types::clock::Clock> =
-        Arc::new(chio_security_types::clock::SystemClock);
     config.require_current_receipt_trust(&selected)?;
-    provision_service_authority(&config, finding_challenge_clock.clone())?;
     let cluster = build_cluster_state(&config, local_addr, finding_challenge_clock.clone())?;
     let peer_nonces = super::super::route_authorization::open_peer_nonce_cache(
         &config,
@@ -314,6 +319,11 @@ async fn serve_async_inner(
     };
     // A replacement, even with identical key material, invalidates startup.
     // Check before spawning replication or accepting either listener.
+    if let Some(keyring) = state.authority_keyring.as_ref() {
+        check_witnessed_head(&state.config, keyring)?;
+    } else if state.config.capability_issuance.is_some() {
+        provision_service_authority(&state.config, state.finding_challenge_clock.clone())?;
+    }
     state.config.require_current_receipt_trust(&selected)?;
     drop(selected);
     let controller = Arc::new(ShutdownController::install());
@@ -616,6 +626,8 @@ mod windows_authority_tests {
             transport: Default::default(),
             listen: SocketAddr::from(([127, 0, 0, 1], 0)),
             access: crate::trust_control::caller_credentials::tests::test_access("service-token"),
+            receipt_trust: TrustServiceConfig::test_receipt_trust(),
+            capability_issuance: None,
             receipt_db_path: None,
             receipt_query_snapshot_quota_bytes: 2_147_483_648,
             revocation_db_path: None,
@@ -667,22 +679,89 @@ mod windows_authority_tests {
     }
 }
 
-/// The authenticated service owner provisions its database with the same clock
-/// and receiver policy used by runtime inspections and replication.
+/// Validate the independently installed key before opening keyring-backed
+/// receipt storage. The keyring is the only owner of pending handoffs.
+fn check_keyring_enrollment(config: &TrustServiceConfig) -> Result<(), CliError> {
+    if config.authority_keyring_config_path.is_none() {
+        return Ok(());
+    }
+    let missing =
+        || CliError::cli_other_error("keyring issuance requires enrolled Capability custody");
+    let source = config.capability_issuance.as_ref().ok_or_else(missing)?;
+    let path = config.authority_seed_path.as_deref().ok_or_else(missing)?;
+    source.with_current_head(|_, enrolled| {
+        let seed = crate::load_role_seed(
+            path,
+            crate::SeedBinding::Role(chio_core::crypto::AuthorityRole::Capability),
+        )?;
+        let loaded = seed.public_key();
+        if loaded.id() != enrolled.id() || loaded.as_bytes() != enrolled.as_bytes() {
+            return Err(missing());
+        }
+        Ok(())
+    })?
+}
+
+/// A witnessed rotation may have completed during startup. Do not expose a
+/// signing service if its published head differs from external enrollment.
+fn check_witnessed_head(
+    config: &TrustServiceConfig,
+    keyring: &crate::KeyringRuntimeComposition,
+) -> Result<(), CliError> {
+    let unavailable =
+        || CliError::cli_other_error("witnessed Capability head does not match active enrollment");
+    let source = config
+        .capability_issuance
+        .as_ref()
+        .ok_or_else(unavailable)?;
+    source.with_current_head(|generation, enrolled| {
+        let status = keyring.authority_status().map_err(|_| unavailable())?;
+        if status.signing_epoch.checked_add(1) != Some(generation.get())
+            || status.public_key.id() != enrolled.id()
+            || status.public_key.as_bytes() != enrolled.as_bytes()
+            || !status
+                .witnessed_verification_keys
+                .iter()
+                .any(|key| key.id() == enrolled.id() && key.as_bytes() == enrolled.as_bytes())
+        {
+            return Err(unavailable());
+        }
+        Ok(())
+    })?
+}
+
+/// Reopen only an existing authority. Observers may refresh the local time
+/// floor without a signer. An issuing service must also match the independently
+/// held generation and key before the store can advance that floor.
 pub(super) fn provision_service_authority(
     config: &TrustServiceConfig,
     clock: Arc<dyn chio_security_types::clock::Clock>,
 ) -> Result<(), CliError> {
-    if config.authority_keyring_config_path.is_none() {
-        if let Some(path) = config.authority_db_path.as_deref() {
-            SqliteCapabilityAuthority::open_with_clock_and_replication_policy(
-                path,
-                clock,
-                config.authority_replication_clock_policy()?,
-            )?;
-        } else if let Some(path) = config.authority_seed_path.as_deref() {
-            load_or_create_authority_keypair(path)?;
+    if config.authority_keyring_config_path.is_some() {
+        // Keyring startup alone owns its handoff file. Never reopen the seed
+        // from this general service path.
+        return Ok(());
+    }
+    if let Some(path) = config.authority_db_path.as_deref() {
+        let policy = config.authority_replication_clock_policy()?;
+        let observe =
+            |head| SqliteCapabilityAuthority::observe_existing_startup(path, clock, policy, head);
+        if let Some(source) = &config.capability_issuance {
+            source.with_current_head(|generation, key| observe(Some((generation, key.id()))))??;
+        } else {
+            observe(None)?;
         }
+    } else if config.capability_issuance.is_some() {
+        return Err(CliError::cli_other_error(
+            "Capability issuance requires a published authority generation",
+        ));
+    } else if let Some(path) = config.authority_seed_path.as_deref() {
+        // The single-key status route has no authenticated generation. Check
+        // the file's explicit role and discard custody without enabling issue.
+        crate::load_role_seed(
+            path,
+            crate::SeedBinding::Role(chio_core::crypto::AuthorityRole::Capability),
+        )?;
     }
     Ok(())
 }

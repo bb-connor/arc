@@ -52,8 +52,8 @@ pub(super) fn bind_fake_a2a_listener(label: &str) -> Option<TcpListener> {
     }
 }
 
-pub(super) fn test_adapter_config(base_url: &str, public_key: String) -> A2aAdapterConfig {
-    A2aAdapterConfig::new(base_url, public_key).with_egress_contract(test_egress_contract(base_url))
+pub(super) fn test_adapter_config(base_url: &str, signer: chio_core::KeyId) -> A2aAdapterConfig {
+    A2aAdapterConfig::new(base_url, signer).with_egress_contract(test_egress_contract(base_url))
 }
 
 pub(super) fn test_egress_contract(base_url: &str) -> HttpEgressContract {
@@ -134,7 +134,7 @@ pub(super) fn local_test_adapter(
     let manifest = build_manifest(
         "tenant-test",
         "0.1.0",
-        &Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().id(),
         &agent_card,
         &selected_binding,
     )

@@ -12,7 +12,7 @@ fn reading(elapsed: u64) -> ClockReading {
 fn adapter(clock: Arc<dyn Clock>) -> Arc<A2aAdapter> {
     let server = FakeA2aServer::spawn_jsonrpc_push_notification_capability_only().unwrap();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), Keypair::generate().public_key().to_hex())
+        test_adapter_config(server.base_url(), Keypair::generate().public_key().id())
             .with_clock(clock),
     )
     .unwrap();

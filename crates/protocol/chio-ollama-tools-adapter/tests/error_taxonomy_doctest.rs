@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use chio_core::Keypair;
+use chio_core::{AuthorityRole, Keypair, RoleSigner};
 use chio_manifest::{
     RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolManifest, VerifiedManifestRegistry,
     TOOL_MANIFEST_SCHEMA,
@@ -21,12 +21,14 @@ struct TaxonomyRow {
 }
 
 fn adapter() -> Result<OllamaAdapter, String> {
-    let signer = Keypair::from_seed(&[65; 32]);
+    let key = Keypair::from_seed(&[65; 32]);
+    let registered_key = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
     let config = OllamaAdapterConfig::new(
         "ollama-1",
         "Ollama Chat",
         "0.1.0",
-        signer.public_key().to_hex(),
+        registered_key.id(),
         "local_chio_demo",
     );
     let manifest = ToolManifest {
@@ -52,13 +54,18 @@ fn adapter() -> Result<OllamaAdapter, String> {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: registered_key.id(),
     };
     let signed = chio_manifest::sign_manifest(&manifest, &signer)
         .map_err(|error| format!("failed to sign taxonomy manifest: {error}"))?;
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered_key,
+            RuntimeToolTopology::remote(),
+        )
         .map_err(|error| format!("failed to register taxonomy manifest: {error}"))?;
     OllamaAdapter::new_with_registry(
         config,

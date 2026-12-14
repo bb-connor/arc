@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use chio_core::Keypair;
+use chio_core::{AuthorityRole, Keypair, RoleSigner};
 use chio_gemini_tools_adapter::transport::MockTransport;
 use chio_gemini_tools_adapter::{GeminiAdapter, GeminiAdapterConfig};
 use chio_manifest::{
@@ -21,12 +21,14 @@ struct TaxonomyRow {
 }
 
 fn adapter() -> Result<GeminiAdapter, String> {
-    let signer = Keypair::from_seed(&[66; 32]);
+    let key = Keypair::from_seed(&[66; 32]);
+    let registered_key = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
     let config = GeminiAdapterConfig::new(
         "gemini-1",
         "Gemini generateContent",
         "0.1.0",
-        signer.public_key().to_hex(),
+        registered_key.id(),
         "proj_chio_demo",
     );
     let manifest = ToolManifest {
@@ -52,13 +54,18 @@ fn adapter() -> Result<GeminiAdapter, String> {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: registered_key.id(),
     };
     let signed = chio_manifest::sign_manifest(&manifest, &signer)
         .map_err(|error| format!("failed to sign taxonomy manifest: {error}"))?;
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered_key,
+            RuntimeToolTopology::remote(),
+        )
         .map_err(|error| format!("failed to register taxonomy manifest: {error}"))?;
     GeminiAdapter::new_with_registry(config, Arc::new(MockTransport::new()), &registry)
         .map_err(|error| format!("failed to construct taxonomy adapter: {error}"))

@@ -7,7 +7,7 @@ async fn adapter_oauth2_client_credentials_fetches_token_and_caches_it() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_oauth_client_credentials("client-id", "client-secret")
             .with_oauth_scope("offline_access")
             .with_timeout(Duration::from_secs(2)),
@@ -346,7 +346,7 @@ async fn adapter_openid_client_credentials_fetches_discovery_and_token() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_oauth_client_credentials("client-id", "client-secret")
             .with_timeout(Duration::from_secs(2)),
     )
@@ -386,7 +386,7 @@ async fn adapter_required_bearer_security_without_configured_token_fails_closed(
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(test_adapter_config(
         server.base_url(),
-        manifest_key.public_key().to_hex(),
+        manifest_key.public_key().id(),
     ))
     .expect("discover JSONRPC adapter");
 
@@ -412,7 +412,7 @@ async fn adapter_http_basic_security_is_negotiated_from_agent_card() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_http_basic_auth("a2a-user", "secret-pass")
             .with_timeout(Duration::from_secs(2)),
     )
@@ -481,7 +481,7 @@ async fn adapter_http_basic_security_without_configured_credentials_fails_closed
     let manifest = build_manifest(
         "basic-auth-test",
         "0.1.0",
-        &Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().id(),
         &agent_card,
         &A2aProtocolBinding::HttpJson,
     )
@@ -530,7 +530,7 @@ async fn adapter_api_key_header_security_is_negotiated_from_agent_card() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_api_key_header("X-A2A-Key", "secret-key")
             .with_timeout(Duration::from_secs(2)),
     )
@@ -565,7 +565,7 @@ async fn adapter_api_key_query_security_is_negotiated_from_agent_card() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_api_key_query_param("a2a_key", "secret-key")
             .with_timeout(Duration::from_secs(2)),
     )
@@ -623,7 +623,7 @@ async fn adapter_api_key_cookie_security_is_negotiated_from_agent_card() {
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_api_key_cookie("a2a_session", "secret-cookie")
             .with_timeout(Duration::from_secs(2)),
     )
@@ -690,7 +690,7 @@ async fn adapter_api_key_query_security_without_configured_value_fails_closed() 
     let manifest = build_manifest(
         "query-auth-test",
         "0.1.0",
-        &Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().id(),
         &agent_card,
         &A2aProtocolBinding::HttpJson,
     )
@@ -742,7 +742,7 @@ async fn adapter_mtls_security_without_configured_identity_fails_closed() {
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(test_adapter_config(
         server.base_url(),
-        manifest_key.public_key().to_hex(),
+        manifest_key.public_key().id(),
     ))
     .expect("discover JSONRPC adapter");
 
@@ -769,7 +769,7 @@ async fn adapter_jsonrpc_mtls_security_uses_client_certificate_for_discovery_and
     };
     let manifest_key = Keypair::generate();
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), manifest_key.public_key().to_hex())
+        test_adapter_config(server.base_url(), manifest_key.public_key().id())
             .with_tls_root_ca_pem(server.root_ca_pem())
             .with_mtls_client_auth_pem(
                 server.client_cert_chain_pem(),
@@ -808,7 +808,7 @@ fn protocol_boundary_short_oauth_expiry_is_never_cached() {
     };
     let adapter = A2aAdapter::discover(test_adapter_config(
         server.base_url(),
-        Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().id(),
     ))
     .expect("discover");
     for ttl in [None, Some(1), Some(30)] {

@@ -31,6 +31,7 @@ impl AnthropicAdapter {
     /// - an envelope with `body`, `response`, `payload`, or `message`
     /// - a single `tool_use` content block
     pub fn lift_batch(&self, raw: ProviderRequest) -> Result<Vec<ToolInvocation>, ProviderError> {
+        self.require_current_config()?;
         let blocks = tool_use_blocks(raw)?;
         if blocks.is_empty() {
             return Err(ProviderError::Malformed(
@@ -47,6 +48,7 @@ impl AnthropicAdapter {
     }
 
     fn lift_one(&self, raw: ProviderRequest) -> Result<ToolInvocation, ProviderError> {
+        self.require_current_config()?;
         let blocks = tool_use_blocks(raw)?;
         if blocks.len() != 1 {
             return Err(ProviderError::Malformed(format!(
@@ -108,6 +110,7 @@ impl AnthropicAdapter {
         verdict: VerdictResult,
         result: ToolResult,
     ) -> Result<ToolResultBlock, ProviderError> {
+        self.require_current_config()?;
         let tool_use_id = non_empty_str(tool_use_id, "tool_use_id")?;
         match verdict {
             VerdictResult::Allow { redactions, .. } => {
@@ -123,6 +126,7 @@ impl AnthropicAdapter {
         pending: PendingToolResult,
         verdict: VerdictResult,
     ) -> Result<ToolResultBlock, ProviderError> {
+        self.require_current_config()?;
         let tool_use_id = non_empty_str(&pending.tool_use_id, "tool_use_id")?;
         match verdict {
             VerdictResult::Allow { redactions, .. } => {
@@ -409,7 +413,7 @@ mod tests {
             "anthropic-1",
             "Anthropic Messages",
             "0.1.0",
-            "deadbeef",
+            chio_core::Keypair::from_seed(&[17; 32]).public_key().id(),
             "wks_chio_demo",
         );
         AnthropicAdapter::new(config, Arc::new(MockTransport::new()))

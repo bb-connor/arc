@@ -132,6 +132,11 @@ pub(crate) async fn handle_issue_capability(
     .unwrap_or_else(std::convert::identity)
 }
 
+fn parse_issue_subject(text: &str) -> Result<PublicKey, Response> {
+    PublicKey::from_text(text)
+        .map_err(|error| plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()))
+}
+
 fn issue_capability_blocking(
     state: &TrustServiceState,
     payload: IssueCapabilityRequest,
@@ -139,9 +144,9 @@ fn issue_capability_blocking(
     if let Err(response) = enforce_authority_mutation_fence(state) {
         return response;
     }
-    let subject = match PublicKey::from_hex(&payload.subject_public_key) {
+    let subject = match parse_issue_subject(&payload.subject_public_key) {
         Ok(subject) => subject,
-        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(response) => return response,
     };
     if let Some(runtime_attestation) = payload.runtime_attestation.as_ref() {
         if let Err(error) = runtime_attestation.validate_workload_identity_binding() {
@@ -632,5 +637,38 @@ pub(crate) async fn handle_revoke_capability(
             )
         }
         Err(error) => revocation_failure(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chio_core::crypto::{PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN};
+
+    #[test]
+    fn issue_subject_requires_canonical_full_key() -> Result<(), Box<dyn std::error::Error>> {
+        // All-one bits exercise the URL-safe '_' spelling without a signing key.
+        let label = "pk1.";
+        let text = format!("{label}{}", "_".repeat(PUBLIC_KEY_TEXT_LEN - label.len()));
+        let subject = parse_issue_subject(&text).map_err(|_| "canonical subject refused")?;
+        assert_eq!(subject.as_bytes(), &[u8::MAX; PUBLIC_KEY_LEN]);
+        assert_eq!(subject.to_text(), text);
+
+        for rejected in [
+            subject.id().to_hex(),
+            "ab".repeat(32),
+            format!(" {text}"),
+            format!("{text}\n"),
+            format!("{text}="),
+            text.replacen('_', " ", 1),
+            text.replacen('_', "/", 1),
+            text.replacen(label, "pk2.", 1),
+        ] {
+            assert!(matches!(
+                parse_issue_subject(&rejected),
+                Err(response) if response.status() == StatusCode::BAD_REQUEST
+            ));
+        }
+        Ok(())
     }
 }

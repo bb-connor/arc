@@ -37,7 +37,7 @@ fn protocol_boundary_oauth_deadlines_are_finite_checked_and_fault_sensitive() {
     let server = FakeA2aServer::spawn_http_json().expect("local test server");
     let clock = Arc::new(ProtocolClock::new());
     let adapter = A2aAdapter::discover(
-        test_adapter_config(server.base_url(), Keypair::generate().public_key().to_hex())
+        test_adapter_config(server.base_url(), Keypair::generate().public_key().id())
             .with_clock(clock.clone()),
     )
     .expect("discover");

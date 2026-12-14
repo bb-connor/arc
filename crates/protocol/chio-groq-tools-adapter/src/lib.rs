@@ -52,6 +52,7 @@ const PROVIDER_LABEL: &str = "Groq";
 
 /// Configuration for the Groq adapter.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct GroqAdapterConfig {
     /// Stable identifier for this adapter instance.
     pub server_id: String,
@@ -59,8 +60,10 @@ pub struct GroqAdapterConfig {
     pub server_name: String,
     /// Adapter version string (independent of the upstream API version).
     pub server_version: String,
-    /// Hex-encoded Ed25519 public key for receipt provenance.
-    pub public_key: String,
+    /// Manifest signer independently pinned for this server.
+    pub signer: chio_core::KeyId,
+    /// Provider selected by the operator for this adapter.
+    pub provider: ProviderId,
     /// Pinned upstream API version, always [`GROQ_API_VERSION`].
     pub api_version: String,
     /// Groq project identifier that scopes tool calls on Groq's
@@ -76,18 +79,26 @@ impl GroqAdapterConfig {
         server_id: impl Into<String>,
         server_name: impl Into<String>,
         server_version: impl Into<String>,
-        public_key: impl Into<String>,
+        signer: chio_core::KeyId,
         project_id: impl Into<String>,
     ) -> Self {
         Self {
             server_id: server_id.into(),
             server_name: server_name.into(),
             server_version: server_version.into(),
-            public_key: public_key.into(),
+            signer,
+            provider: ProviderId::Groq,
             api_version: GROQ_API_VERSION.to_string(),
             project_id: project_id.into(),
         }
     }
+}
+
+/// Retain the operator configuration with the sidecars admitted under it.
+#[derive(Clone)]
+struct ManifestAdmission {
+    config: GroqAdapterConfig,
+    security: BTreeMap<String, chio_manifest::BridgeSecurityMetadata>,
 }
 
 /// Adapter handle.
@@ -95,7 +106,7 @@ impl GroqAdapterConfig {
 pub struct GroqAdapter {
     config: GroqAdapterConfig,
     transport: Arc<dyn Transport>,
-    admitted_security: Option<BTreeMap<String, chio_manifest::BridgeSecurityMetadata>>,
+    admission: Option<ManifestAdmission>,
 }
 
 impl GroqAdapter {
@@ -108,7 +119,7 @@ impl GroqAdapter {
         Self {
             config,
             transport,
-            admitted_security: None,
+            admission: None,
         }
     }
 
@@ -124,9 +135,11 @@ impl GroqAdapter {
             .ok_or_else(|| GroqAdapterError::RegistryManifestUnavailable {
                 server_id: config.server_id.clone(),
             })?;
-        if manifest.name != config.server_name
+        if config.provider != ProviderId::Groq
+            || manifest.server_id != config.server_id
+            || manifest.name != config.server_name
             || manifest.version != config.server_version
-            || manifest.public_key != config.public_key
+            || manifest.signer != config.signer
         {
             return Err(GroqAdapterError::ConfigManifestMismatch {
                 server_id: config.server_id.clone(),
@@ -146,9 +159,12 @@ impl GroqAdapter {
         }
 
         Ok(Self {
+            admission: Some(ManifestAdmission {
+                config: config.clone(),
+                security: admitted_security,
+            }),
             config,
             transport,
-            admitted_security: Some(admitted_security),
         })
     }
 
@@ -178,6 +194,16 @@ impl GroqAdapter {
                 "Groq adapter supports only API version {GROQ_API_VERSION}; configured {}",
                 self.config.api_version
             )));
+        }
+        if self.config.provider != ProviderId::Groq
+            || self
+                .admission
+                .as_ref()
+                .is_some_and(|accepted| accepted.config != self.config)
+        {
+            return Err(ProviderError::Malformed(
+                "Groq configuration does not match the provider or admitted manifest".to_string(),
+            ));
         }
         Ok(())
     }
@@ -265,13 +291,15 @@ impl GroqAdapter {
                 "Groq functionCall args failed canonical JSON encoding: {error}"
             ))
         })?;
-        let bridge_security = match &self.admitted_security {
-            Some(bindings) => Some(bindings.get(&call.name).cloned().ok_or_else(|| {
-                ProviderError::Malformed(format!(
-                    "admitted security sidecar is missing for Groq tool `{}`",
-                    call.name
-                ))
-            })?),
+        let bridge_security = match &self.admission {
+            Some(admission) => {
+                Some(admission.security.get(&call.name).cloned().ok_or_else(|| {
+                    ProviderError::Malformed(format!(
+                        "admitted security sidecar is missing for Groq tool `{}`",
+                        call.name
+                    ))
+                })?)
+            }
             None => None,
         };
 

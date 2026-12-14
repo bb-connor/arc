@@ -2,13 +2,12 @@ use super::*;
 
 #[test]
 fn unsigned_matching_attestation_cannot_mint_verified_capabilities() {
+    let host = Enrolled::new();
     let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            Keypair::generate(),
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         None,
         Some(test_trusted_runtime_assurance_policy()),
+        None,
         None,
         None,
     );
@@ -43,4 +42,5 @@ fn unsigned_matching_attestation_cannot_mint_verified_capabilities() {
         assert!(matches!(error, KernelError::CapabilityIssuanceDenied(_)));
         assert!(error.to_string().contains("authenticated"), "{error}");
     }
+    assert_eq!(host.selections(), 2);
 }

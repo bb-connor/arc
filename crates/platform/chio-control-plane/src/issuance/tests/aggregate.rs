@@ -25,20 +25,20 @@ fn aggregate_issuance_retains_policy_refusals() -> Result<(), Box<dyn std::error
         (Some(test_policy()), None),
         (None, Some(test_runtime_assurance_policy())),
     ] {
+        let host = Enrolled::new();
         let authority = wrap_capability_authority(
-            Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-                Keypair::generate(),
-                chio_test_support::clock::clock(),
-            )),
+            host.source(),
             reputation,
             assurance,
             Some(&receipt_db),
+            Some(&host.receipts),
             None,
         );
         assert!(matches!(
             authority.issue_aggregate_family_root(&subject, scope(), 300, 2),
-            Err(KernelError::CapabilityIssuanceDenied(_))
+            Err(KernelError::CapabilityIssuanceDenied(reason)) if reason.contains("policy tier")
         ));
+        assert_eq!(host.selections(), 1);
     }
     Ok(())
 }
@@ -48,16 +48,14 @@ fn aggregate_issuance_persists_the_actual_signed_family_root(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir()?;
     let receipt_db = directory.path().join("receipts.db");
-    let key = Keypair::generate();
+    let host = Enrolled::new();
     let subject = Keypair::generate().public_key();
     let authority = wrap_capability_authority(
-        Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-            key.clone(),
-            chio_test_support::clock::clock(),
-        )),
+        host.source(),
         None,
         None,
         Some(&receipt_db),
+        Some(&host.receipts),
         None,
     );
     let scope = scope();
@@ -67,11 +65,14 @@ fn aggregate_issuance_persists_the_actual_signed_family_root(
         &subject,
         &scope,
         300,
-        &key.public_key(),
+        &host.issuer,
         2,
         chio_security_types::clock::UnixMillis::new(chio_test_support::clock::unix_millis()),
     )?;
-    let stored = SqliteReceiptStore::open(&receipt_db)?
+    assert_eq!(host.selections(), 1);
+    assert_eq!(root.issuer, host.issuer.id());
+    assert!(root.verify_signature(&host.issuer)?);
+    let stored = SqliteReceiptStore::open(&receipt_db, host.receipts.clone())?
         .get_capability_snapshot(&root.id)?
         .ok_or("missing root snapshot")?;
     assert_eq!(
@@ -84,26 +85,33 @@ fn aggregate_issuance_persists_the_actual_signed_family_root(
 #[test]
 fn legacy_authority_cannot_fall_back_to_an_unbudgeted_token(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let key = Keypair::generate();
+    let host = Enrolled::new();
     let subject = Keypair::generate().public_key();
-    let plain = chio_kernel::LocalCapabilityAuthority::new_with_clock(
-        key.clone(),
-        chio_test_support::clock::clock(),
-    )
-    .issue_capability(&subject, scope(), 300)?;
+    let plain = wrap_capability_authority(host.source(), None, None, None, None, None)
+        .issue_capability(&subject, scope(), 300)?;
+    assert_eq!(host.selections(), 1);
+    assert!(plain.verify_signature(&host.issuer)?);
+    assert!(plain.aggregate_invocation_budget.is_none());
+
     let authority = wrap_capability_authority(
-        Box::new(FixedResponseAuthority {
+        host.fixed(FixedResponseAuthority {
             response: plain,
-            current_issuer: key.public_key(),
-            trusted_issuers: vec![key.public_key()],
+            current_issuer: host.issuer.clone(),
+            trusted_issuers: vec![host.issuer.clone()],
         }),
         None,
         None,
         None,
         None,
+        None,
     );
-    assert!(authority
-        .issue_aggregate_family_root(&subject, scope(), 300, 2)
-        .is_err());
+    let result = authority.issue_aggregate_family_root(&subject, scope(), 300, 2);
+    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(KernelError::CapabilityIssuanceDenied(reason))
+            if reason.contains("does not support aggregate family-root issuance")
+    ));
+    assert_eq!(host.selections(), 2);
     Ok(())
 }
