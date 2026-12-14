@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 pub use chio_attest_buyer_core::claims::{
     ChioProofClaims, LeaseScopeBindingArtifact, PeerLadderBinding, VendorKeyBinding,
@@ -15,9 +16,7 @@ pub use chio_attest_buyer_core::context::{
     verification_context_from_json, verification_context_json, ChioVerificationContext,
     VERIFICATION_CONTEXT_SCHEMA,
 };
-pub use chio_attest_buyer_core::disclosure::ChioDisclosurePolicy;
 pub use chio_attest_buyer_core::error::ChioPackageError;
-pub use chio_attest_buyer_core::issuer::TrustedBbsIssuer;
 pub use chio_attest_buyer_core::proof_package::{
     package_json, proof_package_from_json, ChioProofPackage, PROOF_PACKAGE_SCHEMA,
 };
@@ -36,7 +35,7 @@ pub use chio_attest_buyer_core::trust_bundle::{
 };
 use chio_core_types::canonical::{canonical_json_bytes, canonical_json_string};
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, Keypair, PublicKey, RoleSigner, Signer};
 use chio_core_types::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::BoundaryClass, kinds::ReceiptKind, kinds::RedactionMode, kinds::ToolOrigin,
@@ -46,8 +45,8 @@ use chio_federation::{
     bilateral_dsse::sign_chio_bilateral_dsse_envelope,
     bilateral_dsse::BilateralPredicateExtensions, bilateral_dsse::CapabilityLeaseRef,
     bilateral_dsse::DsseEnvelope, bilateral_dsse::GovernanceReceiptRef, bilateral_dsse::HashRecord,
-    bilateral_dsse::Keyid, bilateral_dsse::PolicyEvaluationSummary, bilateral_dsse::PolicyVerdict,
-    bilateral_dsse::PREDICATE_TYPE_CHIO_BILATERAL_INVOCATION,
+    bilateral_dsse::PolicyEvaluationSummary, bilateral_dsse::PolicyVerdict,
+    bilateral_dsse::ToolHostSigningKeys, bilateral_dsse::PREDICATE_TYPE_CHIO_BILATERAL_INVOCATION,
     trust_establishment::LadderManifestRef,
 };
 pub use chio_federation_authority::{
@@ -61,11 +60,6 @@ pub use chio_federation_authority::{
 };
 use chio_governance::authorization::{GovernanceReceiptCaseKind, SignedGovernanceReceipt};
 use chio_governance::lease::{CapabilityLeaseActionClass, SignedCapabilityLease};
-use chio_selective_disclosure::{
-    derive_selective_disclosure_proof, generate_bbs_keypair, project_workflow_receipt_body,
-    sign_projection, verify_selective_disclosure_proof, DisclosureSet, InMemoryIssuerRegistry,
-    SelectiveDisclosureProof,
-};
 use chio_workflow::receipt::{
     StepOutcome, StepRecord, WorkflowOutcome, WorkflowReceipt, WorkflowReceiptBody,
     WORKFLOW_RECEIPT_SCHEMA,
@@ -86,16 +80,18 @@ const GOVERNANCE_ISSUED_AT_UNIX_MS: u64 = GENERATED_AT_UNIX_MS - 20_000;
 const GOVERNANCE_EXPIRES_AT_UNIX_MS: u64 = GENERATED_AT_UNIX_MS + 20_000;
 const AUTHORITY_VALID_FROM_UNIX_MS: u64 = GENERATED_AT_UNIX_MS - 600_000;
 const AUTHORITY_VALID_UNTIL_UNIX_MS: u64 = GENERATED_AT_UNIX_MS + 600_000;
-const BBS_KEY_MATERIAL: &[u8] = b"chio-conformance-bbs-key-material-0001";
-const BBS_KEY_INFO: &[u8] = b"chio";
-
 const BUYER_SEED: [u8; 32] = [11; 32];
+const BUYER_DSSE_SEED: [u8; 32] = [14; 32];
+const BUYER_RECEIPT_SEED: [u8; 32] = [15; 32];
 const GOVERNANCE_SEED: [u8; 32] = [12; 32];
 const REVOCATION_SEED: [u8; 32] = [13; 32];
 const RUNTIME_POLICY_SEED: [u8; 32] = [42; 32];
 const VENDOR_A_SEED: [u8; 32] = [21; 32];
 const VENDOR_B_SEED: [u8; 32] = [22; 32];
 const VENDOR_C_SEED: [u8; 32] = [23; 32];
+const VENDOR_A_RECEIPT_SEED: [u8; 32] = [24; 32];
+const VENDOR_B_RECEIPT_SEED: [u8; 32] = [25; 32];
+const VENDOR_C_RECEIPT_SEED: [u8; 32] = [26; 32];
 
 #[derive(Debug, Clone)]
 struct VendorFixture {
@@ -106,7 +102,10 @@ struct VendorFixture {
     receipt_id: &'static str,
     lease_id: &'static str,
     ladder_manifest_id: &'static str,
+    /// ExemptDsse passport key, also the vendor's workflow co-signing key.
     seed: [u8; 32],
+    /// Independent Receipt key for the tool receipts this vendor hosts.
+    receipt_seed: [u8; 32],
     destructive: bool,
     duration_ms: u64,
     cost_units: u64,
@@ -123,6 +122,7 @@ const VENDORS: [VendorFixture; 3] = [
         lease_id: "lease-vendor-a-read",
         ladder_manifest_id: "ladder:vendor-a:refund:v1",
         seed: VENDOR_A_SEED,
+        receipt_seed: VENDOR_A_RECEIPT_SEED,
         destructive: false,
         duration_ms: 12,
         cost_units: 100,
@@ -137,6 +137,7 @@ const VENDORS: [VendorFixture; 3] = [
         lease_id: "lease-vendor-b-kyc",
         ladder_manifest_id: "ladder:vendor-b:refund:v1",
         seed: VENDOR_B_SEED,
+        receipt_seed: VENDOR_B_RECEIPT_SEED,
         destructive: false,
         duration_ms: 18,
         cost_units: 200,
@@ -151,6 +152,7 @@ const VENDORS: [VendorFixture; 3] = [
         lease_id: "lease-vendor-c-refund",
         ladder_manifest_id: "ladder:vendor-c:refund:v1",
         seed: VENDOR_C_SEED,
+        receipt_seed: VENDOR_C_RECEIPT_SEED,
         destructive: true,
         duration_ms: 12,
         cost_units: 250,
@@ -181,8 +183,24 @@ fn canonical_string<T: Serialize>(value: &T) -> Result<String, ChioPackageError>
     canonical_json_string(value).map_err(|error| ChioPackageError::Canonical(error.to_string()))
 }
 
-fn key_id(public_key: &chio_core_types::crypto::PublicKey) -> String {
-    Keyid::from_public_key(public_key).0
+fn key_id(public_key: &PublicKey) -> String {
+    public_key.id().to_hex()
+}
+
+fn role_signer(role: AuthorityRole, seed: [u8; 32]) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(Keypair::from_seed(&seed)))
+}
+
+fn vendor_receipt_signer(vendor: &VendorFixture) -> RoleSigner {
+    role_signer(AuthorityRole::Receipt, vendor.receipt_seed)
+}
+
+fn vendor_dsse_signer(vendor: &VendorFixture) -> RoleSigner {
+    role_signer(AuthorityRole::ExemptDsse, vendor.seed)
+}
+
+fn buyer_dsse_signer() -> RoleSigner {
+    role_signer(AuthorityRole::ExemptDsse, BUYER_DSSE_SEED)
 }
 
 fn signed_governance_digest(receipt: &SignedGovernanceReceipt) -> Result<String, ChioPackageError> {
@@ -204,7 +222,7 @@ fn buyer_ladder_ref() -> LadderManifestRef {
 
 fn receipt_body(
     vendor: &VendorFixture,
-    vendor_key: &Keypair,
+    receipt_key: &PublicKey,
 ) -> Result<ChioReceiptBody, ChioPackageError> {
     let action = ToolCallAction::from_parameters(serde_json::json!({
         "workflowId": WORKFLOW_ID,
@@ -238,8 +256,8 @@ fn receipt_body(
         })),
         trust_level: TrustLevel::Mediated,
         tenant_id: Some("buyer-tenant".to_string()),
-        kernel_key: vendor_key.public_key(),
-        bbs_projection_version: None,
+        signer: receipt_key.id(),
+        subject: None,
     })
 }
 
@@ -333,26 +351,6 @@ fn step_record(
     }
 }
 
-fn disclosure_proof_for_workflow(
-    workflow_body: &WorkflowReceiptBody,
-    context: &ChioVerificationContext,
-) -> Result<SelectiveDisclosureProof, ChioPackageError> {
-    let projection = project_workflow_receipt_body(workflow_body)
-        .map_err(|error| ChioPackageError::SelectiveDisclosure(error.to_string()))?;
-    let bbs_keypair = generate_bbs_keypair(BBS_KEY_MATERIAL, BBS_KEY_INFO)
-        .map_err(|error| ChioPackageError::SelectiveDisclosure(error.to_string()))?;
-    let signed = sign_projection(&projection, &bbs_keypair)
-        .map_err(|error| ChioPackageError::SelectiveDisclosure(error.to_string()))?;
-    derive_selective_disclosure_proof(
-        &signed,
-        &projection,
-        &bbs_keypair,
-        &DisclosureSet(vec![4, 8, 9, 10]),
-        &context.expected_bbs_proof_nonce()?,
-    )
-    .map_err(|error| ChioPackageError::SelectiveDisclosure(error.to_string()))
-}
-
 pub fn verification_context() -> ChioVerificationContext {
     ChioVerificationContext {
         schema: VERIFICATION_CONTEXT_SCHEMA.to_string(),
@@ -364,15 +362,6 @@ pub fn verification_context() -> ChioVerificationContext {
     }
 }
 
-fn trusted_bbs_issuers() -> Result<Vec<TrustedBbsIssuer>, ChioPackageError> {
-    let bbs_keypair = generate_bbs_keypair(BBS_KEY_MATERIAL, BBS_KEY_INFO)
-        .map_err(|error| ChioPackageError::SelectiveDisclosure(error.to_string()))?;
-    Ok(vec![TrustedBbsIssuer {
-        issuer_fingerprint: bbs_keypair.issuer_fingerprint,
-        public_key_hex: bbs_keypair.public_key_hex,
-    }])
-}
-
 pub fn authority_profile_document() -> Result<AuthorityProfileDocument, ChioPackageError> {
     let buyer_key = Keypair::from_seed(&BUYER_SEED);
     let governance_key = Keypair::from_seed(&GOVERNANCE_SEED);
@@ -380,7 +369,6 @@ pub fn authority_profile_document() -> Result<AuthorityProfileDocument, ChioPack
     let runtime_policy_key = Keypair::from_seed(&RUNTIME_POLICY_SEED);
     Ok(AuthorityProfileDocument {
         schema: AUTHORITY_PROFILE_SCHEMA.to_string(),
-        trusted_bbs_issuers: trusted_bbs_issuers()?,
         lease_authorities: vec![ChioTrustedLeaseAuthority {
             issuer: BUYER_KERNEL_ID.to_string(),
             key_id: Some(key_id(&buyer_key.public_key())),
@@ -452,11 +440,14 @@ fn issuance_request(steps: Vec<ChioIssuanceStepRequest>) -> ChioIssuanceRequest 
 pub fn authority_issuance_request() -> Result<ChioIssuanceRequest, ChioPackageError> {
     let mut steps = Vec::new();
     for (index, vendor) in VENDORS.iter().enumerate() {
-        let vendor_key = Keypair::from_seed(&vendor.seed);
-        let body = receipt_body(vendor, &vendor_key)?;
+        let signer = vendor_receipt_signer(vendor);
+        let receipt_key = signer
+            .public_key()
+            .map_err(|error| ChioPackageError::Inconsistent(error.to_string()))?;
+        let body = receipt_body(vendor, &receipt_key)?;
         let tool_args_hash = body.action.parameter_hash.clone();
         let step_sha256 = if vendor.destructive {
-            let receipt = ChioReceipt::sign(body, &vendor_key)
+            let receipt = ChioReceipt::sign(body, &signer)
                 .map_err(|error| ChioPackageError::Inconsistent(error.to_string()))?;
             Some(canonical_sha256(&receipt.body())?)
         } else {
@@ -561,21 +552,6 @@ pub fn revocation_publication_request(
     }
 }
 
-pub fn disclosure_policy() -> ChioDisclosurePolicy {
-    ChioDisclosurePolicy {
-        projection_version: "chio.bbs-projection.workflow.v1".to_string(),
-        ciphersuite: "BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_".to_string(),
-        message_count: 14,
-        required_disclosed_indices: vec![4, 8, 9, 10],
-        required_disclosed_fields: vec![
-            "id".to_string(),
-            "session_id".to_string(),
-            "skill_id".to_string(),
-            "skill_version".to_string(),
-        ],
-    }
-}
-
 fn signed_revocation_checkpoint(
     revoked_key_fingerprints: Vec<String>,
 ) -> Result<SignedChioRevocationCheckpoint, ChioPackageError> {
@@ -625,7 +601,6 @@ pub fn verifier_trust_bundle_document_for_package(
         &authority_profile_document()?,
         &peer_pins_document_for_package(package),
         &package.workflow_intersection,
-        disclosure_policy(),
         signed_revocation_checkpoint(Vec::new())?,
     )
     .map_err(ChioPackageError::from)
@@ -641,84 +616,41 @@ pub fn verifier_trust_bundle() -> Result<ChioVerifierTrustBundle, ChioPackageErr
     ChioVerifierTrustBundle::from_document(verifier_trust_bundle_document()?)
 }
 
-pub fn build_proof_package(
-    selective_disclosure_proof: SelectiveDisclosureProof,
-) -> Result<ChioProofPackage, ChioPackageError> {
-    let package =
-        build_proof_package_unchecked(ProofPackageInput::Fixture, selective_disclosure_proof)?;
-    ensure_disclosure_subject_matches_workflow(&package)?;
-    Ok(package)
+pub fn build_proof_package() -> Result<ChioProofPackage, ChioPackageError> {
+    build_proof_package_unchecked(ProofPackageInput::Fixture)
 }
 
 pub fn fresh_proof_package() -> Result<ChioProofPackage, ChioPackageError> {
-    let context = verification_context();
-    let mut package =
-        build_proof_package_unchecked(ProofPackageInput::Fixture, empty_disclosure_proof())?;
-    package.selective_disclosure_proof =
-        disclosure_proof_for_workflow(&package.workflow_receipt.body(), &context)?;
-    ensure_disclosure_subject_matches_workflow(&package)?;
-    Ok(package)
-}
-
-/// [`fresh_proof_package`] that carries `committed` as its disclosure proof
-/// when `committed` verifies and proves exactly the derived disclosure. BBS
-/// proof generation draws fresh blinding scalars, so only a kept proof makes
-/// the package bytes reproducible.
-pub fn fresh_proof_package_keeping_disclosure(
-    committed: &SelectiveDisclosureProof,
-) -> Result<ChioProofPackage, ChioPackageError> {
-    let mut package = fresh_proof_package()?;
-    let derived = &package.selective_disclosure_proof;
-    let mut comparable = committed.clone();
-    comparable
-        .proof_bytes_hex
-        .clone_from(&derived.proof_bytes_hex);
-    let mut registry = InMemoryIssuerRegistry::default();
-    registry.insert(
-        derived.issuer_fingerprint.clone(),
-        derived.issuer_public_key_hex.clone(),
-    );
-    if comparable == *derived && verify_selective_disclosure_proof(committed, &registry).is_ok() {
-        package.selective_disclosure_proof = committed.clone();
-    }
-    Ok(package)
+    build_proof_package_unchecked(ProofPackageInput::Fixture)
 }
 
 pub fn proof_package_from_runtime_receipts(
     tool_receipts: Vec<ChioReceipt>,
 ) -> Result<ChioProofPackage, ChioPackageError> {
-    let context = verification_context();
-    let mut package = build_proof_package_unchecked(
-        ProofPackageInput::RuntimeReceipts(tool_receipts),
-        empty_disclosure_proof(),
-    )?;
-    package.selective_disclosure_proof =
-        disclosure_proof_for_workflow(&package.workflow_receipt.body(), &context)?;
-    ensure_disclosure_subject_matches_workflow(&package)?;
-    Ok(package)
+    build_proof_package_unchecked(ProofPackageInput::RuntimeReceipts(tool_receipts))
 }
 
 pub fn proof_package_from_runtime_artifacts(
     runtime_artifacts: Vec<RuntimeProofArtifact>,
 ) -> Result<ChioProofPackage, ChioPackageError> {
-    let context = verification_context();
-    let mut package = build_proof_package_unchecked(
-        ProofPackageInput::RuntimeArtifacts(runtime_artifacts),
-        empty_disclosure_proof(),
-    )?;
-    package.selective_disclosure_proof =
-        disclosure_proof_for_workflow(&package.workflow_receipt.body(), &context)?;
-    ensure_disclosure_subject_matches_workflow(&package)?;
-    Ok(package)
+    build_proof_package_unchecked(ProofPackageInput::RuntimeArtifacts(runtime_artifacts))
 }
 
+/// The vendor's ExemptDsse passport key for bilateral envelopes.
 pub fn runtime_vendor_keypair(step_index: usize) -> Result<Keypair, ChioPackageError> {
     let vendor = runtime_vendor(step_index)?;
     Ok(Keypair::from_seed(&vendor.seed))
 }
 
+/// The vendor's Receipt key, independent of its passport key.
+pub fn runtime_vendor_receipt_keypair(step_index: usize) -> Result<Keypair, ChioPackageError> {
+    let vendor = runtime_vendor(step_index)?;
+    Ok(Keypair::from_seed(&vendor.receipt_seed))
+}
+
+/// The buyer's ExemptDsse passport key for bilateral envelopes.
 pub fn runtime_buyer_keypair() -> Keypair {
-    Keypair::from_seed(&BUYER_SEED)
+    Keypair::from_seed(&BUYER_DSSE_SEED)
 }
 
 pub fn runtime_vendor_binding(
@@ -758,13 +690,10 @@ fn resign_workflow_receipt(package: &mut ChioProofPackage) -> Result<(), ChioPac
 
 fn refresh_verifier_material_for_package(
     package: &mut ChioProofPackage,
-    context: &ChioVerificationContext,
 ) -> Result<ChioVerifierTrustBundleDocument, ChioPackageError> {
     package
         .workflow_intersection
         .aggregate_workflow_receipt_sha256 = canonical_sha256(&package.workflow_receipt.body())?;
-    package.selective_disclosure_proof =
-        disclosure_proof_for_workflow(&package.workflow_receipt.body(), context)?;
     verifier_trust_bundle_document_for_package(package)
 }
 
@@ -808,7 +737,7 @@ pub fn write_signed_negative_case_inputs(out_dir: &Path) -> Result<(), ChioPacka
             }
         }
         resign_workflow_receipt(&mut package)?;
-        let trust_bundle_document = refresh_verifier_material_for_package(&mut package, &context)?;
+        let trust_bundle_document = refresh_verifier_material_for_package(&mut package)?;
         write_json_document(
             &out_dir.join(format!("{case_id}-package.json")),
             package_json(&package)?,
@@ -832,4 +761,3 @@ mod package;
 mod runtime_validation;
 
 use package::build_proof_package_unchecked;
-use runtime_validation::{empty_disclosure_proof, ensure_disclosure_subject_matches_workflow};
