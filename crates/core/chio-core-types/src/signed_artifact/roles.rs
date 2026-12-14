@@ -72,6 +72,8 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.finding.pool-allocation.v1", FindingPool),
     // Market purchase ids are LIVE (lead change request, 2026-12-12).
     ("chio.marketplace.reservation-receipt.v1", FindingPool),
+    // CR-6 (lead, 2026-12-12): the finding-pool mutation receipt.
+    ("chio.finding.pool-mutation-receipt.v1", FindingPool),
     // Revocation: Revocation roots, snapshots and checkpoints.
     ("chio.trust.passport-revocation-root.v1", Revocation),
     ("chio.trust.revocation-snapshot.v1", Revocation),

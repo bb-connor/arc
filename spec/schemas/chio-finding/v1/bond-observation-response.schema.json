@@ -15,14 +15,13 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
+    "keyId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "chainHash": {
       "type": "string",
       "pattern": "^(0x)?[0-9a-f]{64}$"
-    },
-    "text": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 2048
     },
     "nonzeroIJsonU64": {
       "type": "integer",
@@ -55,10 +54,7 @@
       "required": [
         "blockHash",
         "observedFinality",
-        "identityRegistryRecord",
-        "operatorKeyHash",
-        "operatorKeyEpoch",
-        "operatorActive"
+        "operatorKeyId"
       ],
       "properties": {
         "blockHash": {
@@ -68,10 +64,7 @@
           ]
         },
         "observedFinality": { "$ref": "#/$defs/observedFinality" },
-        "identityRegistryRecord": { "$ref": "#/$defs/text" },
-        "operatorKeyHash": { "$ref": "#/$defs/chainHash" },
-        "operatorKeyEpoch": { "$ref": "#/$defs/nonzeroIJsonU64" },
-        "operatorActive": { "type": "boolean" }
+        "operatorKeyId": { "$ref": "#/$defs/keyId" }
       }
     }
   }

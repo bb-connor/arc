@@ -4,6 +4,7 @@
 //! or the oracle moves it. Each quote read takes `ORACLE_IO_SECS` of trusted
 //! time, so every freshness comparison is between exact instants.
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use crate::tool_outcome::ResolvedToolOutcomeV1;
 use chio_security_types::clock::{Clock, ClockError, ClockReading, MonotonicInstant, UnixMillis};
 use serde_json::{json, Value};
@@ -427,7 +428,9 @@ fn evaluate_nested(kernel: &ChioKernel, request: &ToolCallRequest) -> Fallible<T
         &request.agent_id,
     );
     kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
+    let snapshot = kernel.authority_snapshot();
     Ok(kernel.evaluate_tool_call_with_nested_flow_client(
+        EvaluationAuthority::local(&snapshot),
         &parent,
         request,
         &mut NoopNestedFlowClient,
@@ -439,10 +442,9 @@ fn evaluate_nested(kernel: &ChioKernel, request: &ToolCallRequest) -> Fallible<T
 fn durable_live_return_prices_a_quote_stamped_during_oracle_io() -> TestResult {
     let fx = durable_fx("fx-clock-durable-live", QuoteStamp::ReadEnd)?;
     let _verified = fx.origin.enroll_paid(&fx.kernel, &fx.request)?;
-    let original = fx.origin.paid_evaluation(&fx.kernel, &fx.request)?;
     let response = fx
         .kernel
-        .evaluate_tool_call_blocking(original, &fx.request)?;
+        .evaluate_tool_call_blocking(&fx.request)?;
     assert_durable_read_priced(&fx, &response, fx.timeline.start)
 }
 
@@ -457,12 +459,10 @@ fn durable_nested_return_prices_a_quote_stamped_during_oracle_io() -> TestResult
 fn durable_recovery_prices_a_quote_stamped_during_oracle_io() -> TestResult {
     let fx = durable_fx("fx-clock-durable-recovery", QuoteStamp::ReadEnd)?;
     let _verified = fx.origin.enroll_paid(&fx.kernel, &fx.request)?;
-    let original = fx.origin.paid_evaluation(&fx.kernel, &fx.request)?;
-    let retry = fx.origin.paid_evaluation(&fx.kernel, &fx.request)?;
     fx.store.fail_next_evaluation_begin();
     let error = fx
         .kernel
-        .evaluate_tool_call_blocking(original, &fx.request)
+        .evaluate_tool_call_blocking(&fx.request)
         .err()
         .ok_or("injected evaluation begin failure was accepted")?;
     assert!(matches!(error, KernelError::AdmissionRecovery(failure)
@@ -478,7 +478,7 @@ fn durable_recovery_prices_a_quote_stamped_during_oracle_io() -> TestResult {
     let recovery_start = fx.timeline.start + CLAIM_EXPIRY_SECS;
     fx.timeline.clock.set_secs(recovery_start)?;
     assert_eq!(fx.kernel.reconcile_recoverable_admissions()?, 1);
-    let replay = fx.kernel.evaluate_tool_call_blocking(retry, &fx.request)?;
+    let replay = fx.kernel.evaluate_tool_call_blocking(&fx.request)?;
     assert_durable_read_priced(&fx, &replay, recovery_start)
 }
 
@@ -500,10 +500,9 @@ fn ordinary_nested_return_prices_a_quote_stamped_during_oracle_io() -> TestResul
 fn durable_return_refuses_a_quote_stamped_after_oracle_io() -> TestResult {
     let fx = durable_fx("fx-clock-durable-future", QuoteStamp::AfterReadEnd(1))?;
     let _verified = fx.origin.enroll_paid(&fx.kernel, &fx.request)?;
-    let original = fx.origin.paid_evaluation(&fx.kernel, &fx.request)?;
     let response = fx
         .kernel
-        .evaluate_tool_call_blocking(original, &fx.request)?;
+        .evaluate_tool_call_blocking(&fx.request)?;
     let started_at = fx.timeline.start;
     let completed_at = started_at + ORACLE_IO_SECS;
     assert_eq!(response.verdict, Verdict::Allow);
@@ -555,12 +554,10 @@ fn ordinary_return_refuses_a_quote_stamped_after_oracle_io() -> TestResult {
 fn resolved_durable_pricing_replays_without_a_live_quote() -> TestResult {
     let fx = durable_fx("fx-clock-durable-replay", QuoteStamp::ReadStart)?;
     let _verified = fx.origin.enroll_paid(&fx.kernel, &fx.request)?;
-    let original = fx.origin.paid_evaluation(&fx.kernel, &fx.request)?;
-    let retry = fx.origin.paid_evaluation(&fx.kernel, &fx.request)?;
     fx.calls.capture_pending.store(true, Ordering::SeqCst);
     let error = fx
         .kernel
-        .evaluate_tool_call_blocking(original, &fx.request)
+        .evaluate_tool_call_blocking(&fx.request)
         .err()
         .ok_or("pending payment capture was accepted")?;
     assert!(matches!(error, KernelError::AdmissionRecovery(failure)
@@ -584,7 +581,7 @@ fn resolved_durable_pricing_replays_without_a_live_quote() -> TestResult {
         Some(CONVERTED_CENTS)
     );
     fx.usd_per_eth.store(USD_PER_ETH * 2, Ordering::SeqCst);
-    let replay = fx.kernel.evaluate_tool_call_blocking(retry, &fx.request)?;
+    let replay = fx.kernel.evaluate_tool_call_blocking(&fx.request)?;
     assert_eq!(replay.verdict, Verdict::Allow);
     assert_eq!(
         fx.store.operation().state(),
@@ -620,8 +617,7 @@ fn assert_quote_completed_before_clock_fault(
 fn assert_durable_quote_clock_fault(stamp: QuoteStamp, expected: ClockError) -> TestResult {
     let fx = durable_fx("fx-clock-durable-global-fault", stamp)?;
     let _verified = fx.origin.enroll_paid(&fx.kernel, &fx.request)?;
-    let original = fx.origin.paid_evaluation(&fx.kernel, &fx.request)?;
-    let result = fx.kernel.evaluate_tool_call_blocking(original, &fx.request);
+    let result = fx.kernel.evaluate_tool_call_blocking(&fx.request);
     assert!(
         matches!(&result, Err(KernelError::Clock(error)) if *error == expected),
         "{result:?}"

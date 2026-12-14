@@ -4,41 +4,54 @@
 // Surfaces: hosted_mcp, native_chio.
 //
 // Coverage strategy: import the production body-only signing primitive
-// `chio_kernel_core::sign_receipt_relaying_trusted_body` (the kernel-key
-// guard this threat exercises) and the
-// `chio_core::receipt::body::ChioReceipt::verify_integrity_embedded_key` verifier
+// `chio_kernel_core::sign_receipt_relaying_trusted_body` and the
+// `chio_core::receipt::body::ChioReceipt::verify_signature` verifier
 // directly. (The sibling WYSIWYS recompute gate that closes render-A/sign-B
 // lives in `chio_kernel_core::sign_receipt` and is covered by the
 // `chio-kernel-core` `tests/portable_build.rs` suite; this threat targets the
-// orthogonal kernel-key impersonation guard, which both primitives share.)
-// Two attacker models are exercised:
+// orthogonal signer-key impersonation guard, which both primitives share.)
+// Three attacker models are exercised:
 //
 //   1. Mint-side impersonation. Build a `ChioReceiptBody` whose
-//      `kernel_key` field claims the legitimate kernel public key
-//      `K_kernel`. Pass an Ed25519 signing backend whose actual
-//      keypair is the attacker key `K_attacker`. The production
+//      `signer` field names the legitimate kernel key id. Pass a Receipt
+//      role signer whose actual key is the attacker key. The production
 //      signing primitive MUST refuse with
-//      `ReceiptSigningError::KernelKeyMismatch` so the attacker
-//      cannot produce a forged-but-internally-consistent receipt.
+//      `ReceiptSigningError::SignerKeyMismatch`.
 //
-//   2. Verify-side impersonation. Sign a receipt with the attacker
-//      keypair and then mutate the embedded `kernel_key` field on
-//      the resulting receipt to claim `K_kernel`. The production
-//      `ChioReceipt::verify_integrity_embedded_key` MUST then return `Ok(false)`
-//      because the canonical-JSON signature was produced over a body
-//      whose `kernel_key` field differs from the on-the-wire claim.
+//   2. Verify-side impersonation. Sign a receipt with the attacker key and
+//      then rewrite the `signer` field to name the kernel key. Verification
+//      under the pinned kernel key MUST fail: the signature covers the
+//      attacker key id.
+//
+//   3. Wrong role. A kernel key bound to another authority role MUST NOT
+//      be accepted as a receipt signer.
 //
 // Production call sites:
 //   `crates/kernel/chio-kernel-core/src/receipts.rs`
-//     (`sign_receipt_relaying_trusted_body`).
-//   `crates/core/chio-core-types/src/receipt.rs:292`
-//     (`ChioReceipt::verify_integrity_embedded_key`).
+//     (`ReceiptSigner::new`, `sign_receipt_relaying_trusted_body`).
+//   `crates/core/chio-core-types/src/receipt/body.rs`
+//     (`ChioReceipt::verify_signature`).
 
-use chio_core::crypto::{Ed25519Backend, Keypair};
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner};
 use chio_core::receipt::{body::ChioReceiptBody, decision::Decision, decision::ToolCallAction};
-use chio_kernel_core::receipts::{sign_receipt_relaying_trusted_body, ReceiptSigningError};
+use chio_kernel_core::receipts::{
+    sign_receipt_relaying_trusted_body, ReceiptSigner, ReceiptSigningError,
+};
 
-fn sample_body(kernel_key: chio_core::crypto::PublicKey) -> ChioReceiptBody {
+fn role_signer(key: &Keypair, role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+fn receipt_signer(signer: &RoleSigner) -> ReceiptSigner<'_> {
+    match ReceiptSigner::new(signer) {
+        Ok(signer) => signer,
+        Err(err) => panic!("receipt role signer refused: {err:?}"),
+    }
+}
+
+fn sample_body(signer: KeyId) -> ChioReceiptBody {
     let action = match ToolCallAction::from_parameters(serde_json::json!({"path": "/tmp/x"})) {
         Ok(action) => action,
         Err(err) => panic!("ToolCallAction::from_parameters: {err}"),
@@ -63,108 +76,114 @@ fn sample_body(kernel_key: chio_core::crypto::PublicKey) -> ChioReceiptBody {
         metadata: None,
         trust_level: Default::default(),
         tenant_id: None,
-        kernel_key,
-        bbs_projection_version: None,
+        signer,
+        subject: None,
     }
+}
+
+fn verify(receipt: &chio_core::receipt::body::ChioReceipt, pinned: &PublicKey) -> bool {
+    matches!(receipt.verify_signature(pinned), Ok(true))
 }
 
 #[test]
 fn threat_kernel_impersonation_signing_with_mismatched_key_rejected() {
     // covers: kernel_impersonation
     //
-    // Attacker scenario: the attacker controls a signing backend
-    // (K_attacker) but tries to mint a receipt that claims the
-    // kernel's public key (K_kernel). The production sign_receipt
-    // guard MUST reject.
+    // Attacker scenario: the attacker controls a Receipt role signer
+    // but tries to mint a receipt that names the kernel key. The
+    // production sign_receipt guard MUST reject.
     let kernel_kp = Keypair::generate();
     let attacker_kp = Keypair::generate();
     assert_ne!(kernel_kp.public_key(), attacker_kp.public_key());
 
-    let body = sample_body(kernel_kp.public_key());
+    let body = sample_body(kernel_kp.public_key().id());
+    let attacker = role_signer(&attacker_kp, AuthorityRole::Receipt);
 
-    let attacker_backend = Ed25519Backend::new(attacker_kp);
-
-    let err = match sign_receipt_relaying_trusted_body(body, &attacker_backend) {
+    let err = match sign_receipt_relaying_trusted_body(body, &receipt_signer(&attacker)) {
         Ok(_) => panic!(
-            "production signing primitive MUST reject when body.kernel_key \
-             does not match backend.public_key(); got Ok"
+            "production signing primitive MUST reject when body.signer \
+             does not name the signer's key; got Ok"
         ),
         Err(err) => err,
     };
     assert!(
-        matches!(err, ReceiptSigningError::KernelKeyMismatch),
-        "expected ReceiptSigningError::KernelKeyMismatch, got {err:?}"
+        matches!(err, ReceiptSigningError::SignerKeyMismatch),
+        "expected ReceiptSigningError::SignerKeyMismatch, got {err:?}"
     );
 }
 
 #[test]
-fn threat_kernel_impersonation_tampered_kernel_key_field_fails_verification() {
+fn threat_kernel_impersonation_tampered_signer_field_fails_verification() {
     // covers: kernel_impersonation
     //
-    // Attacker scenario: the attacker signs a receipt with K_attacker
-    // and then swaps the on-the-wire `kernel_key` field to claim
-    // K_kernel. The production verifier MUST reject because the
-    // signature was canonicalized over the attacker key.
+    // Attacker scenario: the attacker signs a receipt with its own key
+    // and then rewrites the on-the-wire `signer` field to name the
+    // kernel key. Verification under the pinned kernel key MUST fail.
     let kernel_kp = Keypair::generate();
     let attacker_kp = Keypair::generate();
     assert_ne!(kernel_kp.public_key(), attacker_kp.public_key());
 
-    // Sign a receipt that genuinely uses the attacker key.
-    let attacker_backend = Ed25519Backend::new(attacker_kp.clone());
-    let attacker_body = sample_body(attacker_kp.public_key());
-    let mut tampered = match sign_receipt_relaying_trusted_body(attacker_body, &attacker_backend) {
-        Ok(receipt) => receipt,
-        Err(err) => panic!("attacker self-signed receipt failed to sign: {err:?}"),
-    };
-
-    // Sanity: the genuine receipt verifies.
-    let genuine_ok = match tampered.verify_integrity_embedded_key() {
-        Ok(ok) => ok,
-        Err(err) => panic!("attacker self-signed receipt verify failed: {err}"),
-    };
+    let attacker = role_signer(&attacker_kp, AuthorityRole::Receipt);
+    let attacker_body = sample_body(attacker_kp.public_key().id());
+    let mut tampered =
+        match sign_receipt_relaying_trusted_body(attacker_body, &receipt_signer(&attacker)) {
+            Ok(receipt) => receipt,
+            Err(err) => panic!("attacker self-signed receipt failed to sign: {err:?}"),
+        };
     assert!(
-        genuine_ok,
-        "self-consistent attacker receipt must verify before tampering"
+        verify(&tampered, &attacker_kp.public_key()),
+        "self-consistent attacker receipt must verify under its own key before tampering"
+    );
+    assert!(
+        !verify(&tampered, &kernel_kp.public_key()),
+        "attacker receipt MUST NOT verify under the pinned kernel key"
     );
 
-    // Now claim the kernel's public key. The receipt is no longer
-    // self-consistent: the signature was produced over the attacker
-    // key, but the on-the-wire kernel_key claims K_kernel.
-    tampered.kernel_key = kernel_kp.public_key();
-
-    let result = match tampered.verify_integrity_embedded_key() {
-        Ok(ok) => ok,
-        Err(err) => panic!("verify_signature unexpectedly raised: {err}"),
-    };
+    tampered.signer = kernel_kp.public_key().id();
     assert!(
-        !result,
-        "production ChioReceipt::verify_integrity_embedded_key MUST return false when the on-the-wire kernel_key has been swapped to impersonate the kernel"
+        !verify(&tampered, &kernel_kp.public_key()),
+        "production ChioReceipt::verify_signature MUST refuse a receipt whose signer field was swapped to impersonate the kernel"
     );
+}
+
+#[test]
+fn threat_kernel_impersonation_non_receipt_role_signer_refused() {
+    // covers: kernel_impersonation
+    //
+    // A kernel key bound to the Capability role cannot sign receipts.
+    let kernel_kp = Keypair::generate();
+    let capability = role_signer(&kernel_kp, AuthorityRole::Capability);
+    match ReceiptSigner::new(&capability) {
+        Ok(_) => panic!("a Capability role signer MUST NOT be accepted as a receipt signer"),
+        Err(err) => assert!(
+            matches!(
+                err,
+                ReceiptSigningError::RoleMismatch {
+                    role: AuthorityRole::Capability
+                }
+            ),
+            "expected RoleMismatch, got {err:?}"
+        ),
+    }
 }
 
 #[test]
 fn threat_kernel_impersonation_genuine_receipt_round_trips() {
     // covers: kernel_impersonation
     //
-    // Sanity arm: a body whose kernel_key matches the signing
-    // backend's public key produces a receipt whose signature
-    // verifies cleanly under that same key. This guards against a
-    // false-positive deny path (the mismatch guard rejecting
-    // legitimate receipts).
+    // Sanity arm: a body whose signer matches the Receipt role signer
+    // produces a receipt that verifies under that pinned key. This
+    // guards against a false-positive deny path.
     let kernel_kp = Keypair::generate();
-    let backend = Ed25519Backend::new(kernel_kp.clone());
-    let body = sample_body(kernel_kp.public_key());
+    let kernel = role_signer(&kernel_kp, AuthorityRole::Receipt);
+    let body = sample_body(kernel_kp.public_key().id());
 
-    let receipt = match sign_receipt_relaying_trusted_body(body, &backend) {
+    let receipt = match sign_receipt_relaying_trusted_body(body, &receipt_signer(&kernel)) {
         Ok(r) => r,
         Err(err) => panic!("legitimate sign_receipt_relaying_trusted_body failed: {err:?}"),
     };
-    let ok = match receipt.verify_integrity_embedded_key() {
-        Ok(ok) => ok,
-        Err(err) => panic!("legitimate receipt verify_signature: {err}"),
-    };
     assert!(
-        ok,
+        verify(&receipt, &kernel_kp.public_key()),
         "legitimate receipt must verify (otherwise the mismatch guard is over-rejecting)"
     );
 }

@@ -62,20 +62,22 @@ pub struct LocalReputationCorpus {
     pub incident_reports: Option<Vec<IncidentRecord>>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "state", content = "value", rename_all = "snake_case")]
+/// A metric that is either known, as parts per million, or unknown.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "state", content = "value_ppm", rename_all = "snake_case")]
 pub enum MetricValue {
-    Known(f64),
+    Known(Ppm),
     Unknown,
 }
 
 impl MetricValue {
+    /// A locally computed fraction; NaN or an infinity is unknown.
     fn known(value: f64) -> Self {
-        Self::Known(clamp01(value))
+        Ppm::from_fraction(value).map_or(Self::Unknown, Self::Known)
     }
 
     #[must_use]
-    pub fn as_option(self) -> Option<f64> {
+    pub fn as_option(self) -> Option<Ppm> {
         match self {
             Self::Known(value) => Some(value),
             Self::Unknown => None,
@@ -304,7 +306,9 @@ pub struct LocalReputationScorecard {
     pub reliability: ReliabilityMetrics,
     pub incident_correlation: IncidentCorrelationMetrics,
     pub composite_score: MetricValue,
-    pub effective_weight_sum: f64,
+    /// The configured weight of the known metrics as a share of all
+    /// configured weight.
+    pub effective_weight_sum_ppm: Ppm,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -459,7 +463,7 @@ impl From<AllowedSigners> for Vec<KeyId> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportedTrustPolicy {
-    pub attenuation_factor: f64,
+    pub attenuation_factor_ppm: Ppm,
     pub require_proofs: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_signal_age_days: Option<u32>,
@@ -471,12 +475,12 @@ pub struct ImportedTrustPolicy {
 
 impl ImportedTrustPolicy {
     /// A policy admitting only `allowed_issuers` and `allowed_signers`, with
-    /// attenuation 0.50, proofs required, a 30-day age limit, and the
+    /// attenuation one half (500000 ppm), proofs required, a 30-day age limit, and the
     /// bilateral-evidence-share trust mode.
     #[must_use]
     pub fn new(allowed_issuers: AllowedIssuers, allowed_signers: AllowedSigners) -> Self {
         Self {
-            attenuation_factor: 0.50,
+            attenuation_factor_ppm: Ppm::from_const(500_000),
             require_proofs: true,
             max_signal_age_days: Some(30),
             allowed_issuers,
@@ -498,5 +502,5 @@ pub struct ImportedReputationSignal {
     pub reasons: Vec<String>,
     pub scorecard: LocalReputationScorecard,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attenuated_composite_score: Option<f64>,
+    pub attenuated_composite_score_ppm: Option<Ppm>,
 }

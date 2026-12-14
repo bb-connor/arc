@@ -61,9 +61,11 @@ fn historical_native_response(
     let now = current_unix_timestamp_ms();
     let matching = matching(request)?;
     let snapshot = kernel.authority_snapshot();
+    let verified = verified(kernel, &snapshot, request, now)?;
     let mut admission = kernel
         .begin_durable_tool_admission_for_transport(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
                 security_context.as_v1().tenant_id().as_str(),
             ),
@@ -108,6 +110,8 @@ fn historical_native_response(
     // Both production evaluate paths require the final gate above to succeed.
     let frozen = kernel
         .freeze_and_commit_durable_dispatch(
+            &snapshot,
+            &verified,
             &mut admission,
             &request.capability,
             &mut budget,
@@ -136,7 +140,7 @@ fn historical_native_response(
             trusted_now_unix_ms: current_unix_timestamp_ms(),
         },
     )?;
-    kernel.finalize_durable_tool_return(&mut admission, request, &returned)
+    kernel.finalize_durable_tool_return(&snapshot, &verified, &mut admission, request, &returned)
 }
 
 fn replay(nested: bool) -> TestResult {
@@ -352,8 +356,10 @@ fn native_selection_requires_retained_admission_outside_mode_coverage() -> TestR
         kernel.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);
         let original = context(&request, 1)?;
         let snapshot = kernel.authority_snapshot();
+        let verified = verified(&kernel, &snapshot, &request, current_unix_timestamp_ms())?;
         let admission = kernel.begin_durable_tool_admission_for_transport(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
                 original.as_v1().tenant_id().as_str(),
             ),
@@ -405,8 +411,10 @@ fn native_selection_cannot_fall_back_without_a_durable_store() -> TestResult {
         kernel.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);
         let original = context(&request, 1)?;
         let snapshot = kernel.authority_snapshot();
+        let verified = verified(&kernel, &snapshot, &request, current_unix_timestamp_ms())?;
         let result = kernel.begin_durable_tool_admission_for_transport(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
                 original.as_v1().tenant_id().as_str(),
             ),
@@ -442,9 +450,11 @@ fn native_selection_change_is_rejected_before_dispatch_capture() -> TestResult {
     let matching = matching(&request)?;
     let original = context(&request, 1)?;
     let snapshot = kernel.authority_snapshot();
+    let verified = verified(&kernel, &snapshot, &request, now)?;
     let mut admission = kernel
         .begin_durable_tool_admission_for_transport(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
                 original.as_v1().tenant_id().as_str(),
             ),
@@ -473,6 +483,8 @@ fn native_selection_change_is_rejected_before_dispatch_capture() -> TestResult {
     let operation = store.operation();
     hook.select(Some(binding("native-store", "other", b"initialization")?));
     let result = kernel.freeze_and_commit_durable_dispatch(
+        &snapshot,
+        &verified,
         &mut admission,
         &request.capability,
         &mut budget,

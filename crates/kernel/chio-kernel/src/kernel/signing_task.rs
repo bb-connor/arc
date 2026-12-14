@@ -937,8 +937,8 @@ pub(crate) fn signing_error(error: ReceiptSigningError) -> KernelError {
 mod admission_tests {
     use super::super::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
     use super::{
-        sign_one, AuthorityRole, ChioReceipt, ChioReceiptBody, KernelAuthoritySnapshot,
-        KernelError, SigningTaskHandle,
+        sign_one, AuthorityRole, ChioReceiptBody, KernelAuthoritySnapshot, KernelError,
+        SigningTaskHandle,
     };
     use chio_core_types::crypto::{
         sha256_hex, KeyId, KeySet, Keypair, PublicKey, RoleSigner, Signer, SigningMessage,

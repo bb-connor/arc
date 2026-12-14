@@ -12,9 +12,10 @@
 //!   (`pub fn` at `src/ops.rs:346`).
 //! - `AnchorIndexerCursor::from_sequences`
 //!   (`pub fn` at `src/ops.rs:167`).
-//! - Algebraic model of `evaluate_witness_policy`
-//!   (`pub fn` at `src/witness.rs:312`) covering the three
-//!   `WitnessState` x `require_public_witness` arms.
+//! - Algebraic model of the witness policy covering the three
+//!   witness-state x `require_public_witness` arms. The production
+//!   `evaluate_witness_policy` was deleted with the signed anchor batch
+//!   (#2054, role table D1); the model is kept as the policy obligation.
 //!
 //! # What these harnesses model and what they do not
 //!
@@ -26,8 +27,8 @@
 //! algebraic surrogate.
 //!
 //! `verify_proof_bundle`, the EVM publication helpers, and the
-//! Rekor/OTS clients all transit cryptographic verification (ECDSA
-//! P-256, X.509 chain, COSE/CBOR) and async network I/O; both are
+//! OTS client all transit cryptographic verification (ML-DSA-87
+//! signatures, Merkle and OTS proofs) and async network I/O; both are
 //! out of scope for symbolic execution. Their fail-closed properties
 //! are pinned by the integration tests under
 //! `crates/economy/chio-anchor/tests/` and by the conformance lane.
@@ -66,18 +67,9 @@
 //! - The fifth harness
 //!   (`public_evaluate_witness_policy_advisory_fail_closed_model`)
 //!   proves the local `model_evaluate_witness_policy` over
-//!   `ModelWitnessState`, NOT the production
-//!   `chio_anchor::witness::evaluate_witness_policy` (`src/witness.rs:312`).
-//!   A regression in the production function that left the model
-//!   unchanged would NOT trip Kani; the runtime regression is caught
-//!   instead by:
-//!     - the advisory-path fail-closed tests in
-//!       `crates/economy/chio-anchor/src/witness.rs`, covering
-//!       `WitnessPolicyError::PendingNotAllowed`,
-//!       `WitnessPolicyError::SelfAssertedWitnessed`, and
-//!       `WitnessPolicyError::StaleNotPreviouslyVerified`.
-//!     - the negative conformance regression tests under
-//!       `crates/tooling/chio-conformance/tests/`.
+//!   `ModelWitnessState`. Its production counterpart was deleted with
+//!   the signed anchor batch (#2054); the model states the fail-closed
+//!   policy any future public-witness lane must meet.
 
 extern crate alloc;
 
@@ -460,13 +452,9 @@ fn model_evaluate_witness_policy(
     match state {
         ModelWitnessState::Witnessed => {
             if !witnessed_invariants_hold {
-                // The production path returns one of the
-                // `WitnessReceipt*Mismatch` variants here; we
-                // collapse all of them to a single rejection arm
-                // because the algebra under test is the
-                // require_public_witness gate. The concrete
-                // mismatch variants are pinned by the runtime
-                // tests in `src/witness.rs`.
+                // Every receipt mismatch collapses to a single
+                // rejection arm because the algebra under test is
+                // the require_public_witness gate.
                 return ModelWitnessOutcome::SelfAssertedWitnessed;
             }
             if require_public_witness {
@@ -492,19 +480,11 @@ fn model_evaluate_witness_policy(
     }
 }
 
-/// This harness pins the algebra of `evaluate_witness_policy` (the
-/// advisory variant). The fail-closed property is what
-/// `verify_anchor_batch_with_witness_policy` relies on when the
-/// caller does not supply a verifier client; a regression in the
-/// advisory path that accepted Pending or Stale under
-/// `require_public_witness == true` would silently downgrade the
-/// audit-log integrity of every batch verifier that did not pass a
-/// client.
-///
-/// Production entry: `chio_anchor::witness::evaluate_witness_policy`
-/// (`pub fn` in `crates/economy/chio-anchor/src/witness.rs`). The full
-/// `evaluate_witness_policy_with_verifier` async path is intractable
-/// here (it transits canonical JSON + SHA-256 + an async client).
+/// This harness pins the algebra of the advisory witness policy: under
+/// `require_public_witness == true` it never accepts Pending, a
+/// self-asserted Witnessed, or Stale without a prior verification. The
+/// production policy was deleted with the signed anchor batch (#2054);
+/// this model is the obligation a future public-witness lane must meet.
 #[kani::proof]
 #[kani::unwind(8)]
 pub fn public_evaluate_witness_policy_advisory_fail_closed_model() {

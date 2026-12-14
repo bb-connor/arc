@@ -6,17 +6,19 @@ use crate::admission_operation::{
 };
 use chio_core::capability::scope::{ChioScope, Operation};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::Keypair;
+use std::sync::Arc;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn fixture() -> TestResult<(RetainedToolAdmissionRequestV1, AdmissionOperationBindingV1)> {
-    let key = Keypair::generate();
+    let key = Arc::new(Keypair::generate());
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "retained-capability".into(),
-            issuer: key.public_key(),
-            subject: key.public_key(),
+            issuer: key.public_key().id(),
+            subject: key.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "server".into(),
@@ -35,7 +37,7 @@ fn fixture() -> TestResult<(RetainedToolAdmissionRequestV1, AdmissionOperationBi
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &key,
+        &RoleSigner::new(AuthorityRole::Capability, key.clone()),
     )?;
     let request: ToolCallRequest = serde_json::from_value(serde_json::json!({
         "request_id": "retained-request", "capability": capability,
@@ -48,7 +50,7 @@ fn fixture() -> TestResult<(RetainedToolAdmissionRequestV1, AdmissionOperationBi
         specificity: (0, 0, 0),
     }];
     let profile = AdmissionAuthorityProfileV1::unconfigured_for_test()?;
-    let signer = FrozenReceiptSigningIdentityV1::new(key.public_key());
+    let signer = FrozenSignerIdentityV1::receipt_for_test(&key.public_key());
     let retained = RetainedToolAdmissionRequestV1::from_admission(
         &request,
         &matching,
@@ -142,8 +144,8 @@ fn retained_request_rejects_malformed_signer_shape() -> TestResult {
 fn retained_request_rejects_signer_substitution() -> TestResult {
     let (retained, binding) = fixture()?;
     let mut wire: serde_json::Value = serde_json::from_slice(retained.canonical_bytes())?;
-    wire["frozen_receipt_signing_identity"]["public_key"] =
-        serde_json::to_value(Keypair::generate().public_key())?;
+    wire["frozen_receipt_signing_identity"]["key_id"] =
+        serde_json::to_value(Keypair::generate().public_key().id())?;
     let changed =
         RetainedToolAdmissionRequestV1::from_canonical_bytes(&canonical_json_bytes(&wire)?)?;
     assert_eq!(

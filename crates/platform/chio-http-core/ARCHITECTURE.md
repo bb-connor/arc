@@ -72,7 +72,7 @@ supply clocks/security interfaces, egress restrictions, and metric names.
 
 Tests cover capability-input provenance, authority/security binding,
 execution nonces, final receipt links, egress contracts, administrative
-endpoints, plan evaluation, and signed regulatory exports. Authority unit
+endpoints, plan evaluation, and the regulatory receipt query. Authority unit
 tests cover durability errors and invalid capabilities on safe routes. Run
 `cargo test -p chio-http-core`; use `--features reqwest-egress` to include
 the optional helpers. The README default-feature example selects ephemeral

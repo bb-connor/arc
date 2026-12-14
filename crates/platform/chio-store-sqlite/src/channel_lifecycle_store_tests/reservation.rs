@@ -1,5 +1,7 @@
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_view,
     EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1, EconomicContentV1,
@@ -60,14 +62,44 @@ struct ReservationFlow {
     timeline: Timeline,
 }
 
-fn anchor_pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "channel-anchor".to_owned(),
-        namespace: "channel-namespace".to_owned(),
-        signer_key_id: "channel-anchor-key".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: Keypair::from_seed(&[61; 32]).public_key(),
-    }
+fn anchor_keypair() -> Keypair {
+    Keypair::from_seed(&[61; 32])
+}
+
+fn anchor_signer() -> RoleSigner {
+    role_signer(AuthorityRole::EconomicAnchor, &anchor_keypair())
+}
+
+fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+/// Local policy enrolls every channel party, authority and anchor key the
+/// flow uses under its registered role.
+fn channel_keys() -> TestResult<DisjointRoleKeys> {
+    let enrolled: [(AuthorityRole, &[u8]); 4] = [
+        (AuthorityRole::Subject, &[31, 32]),
+        (AuthorityRole::ChannelFunding, &[35]),
+        (AuthorityRole::ChannelReservation, &[33]),
+        (AuthorityRole::EconomicAnchor, &[61]),
+    ];
+    Ok(DisjointRoleKeys::from_pins(enrolled.into_iter().flat_map(
+        |(role, seeds)| {
+            seeds
+                .iter()
+                .map(move |seed| (role, Keypair::from_seed(&[*seed; 32]).public_key()))
+        },
+    ))?)
+}
+
+fn anchor_pins() -> TestResult<EconomicStateAnchorPins> {
+    Ok(EconomicStateAnchorPins::new(
+        "channel-anchor".to_owned(),
+        "channel-namespace".to_owned(),
+        anchor_keypair().public_key().id(),
+        1,
+        &channel_keys()?,
+    )?)
 }
 
 fn asset_binding() -> ChannelAssetBindingV1 {
@@ -181,7 +213,7 @@ fn funding_authority(
     ChannelFundingAuthorityV1 {
         authority_id: "funding-authority".to_owned(),
         authority_key_epoch: 4,
-        authority_key: key.public_key(),
+        authority_key_id: key.public_key().id(),
         trusted_time_unix_ms: BEGIN_AT,
         chain_id: body.escrow_reference.chain_id.clone(),
         escrow_contract: body.escrow_reference.escrow_contract.clone(),
@@ -201,6 +233,9 @@ fn open_fixture() -> TestResult<OpenFixture> {
     let payer_key = Keypair::from_seed(&[31; 32]);
     let payee_key = Keypair::from_seed(&[32; 32]);
     let funding_key = Keypair::from_seed(&[35; 32]);
+    let payer_signer = role_signer(AuthorityRole::Subject, &payer_key);
+    let payee_signer = role_signer(AuthorityRole::Subject, &payee_key);
+    let funding_signer = role_signer(AuthorityRole::ChannelFunding, &funding_key);
     let dispute_policy = ChannelDisputePolicyV1 {
         schema: CHANNEL_DISPUTE_POLICY_SCHEMA.to_owned(),
         policy_id: "reservation-policy".to_owned(),
@@ -227,17 +262,17 @@ fn open_fixture() -> TestResult<OpenFixture> {
             &funding_body,
             "funding-authority".to_owned(),
             4,
-            &funding_key,
+            &funding_signer,
         )?,
         body: funding_body,
     };
     let funding_authority = funding_authority(&funding_key, &funding.body);
     let trust = ChannelOpenTrustV1 {
         payer_id: "channel-payer".to_owned(),
-        payer_key: payer_key.public_key(),
+        payer_key_id: payer_key.public_key().id(),
         payer_key_epoch: 2,
         payee_id: "channel-payee".to_owned(),
-        payee_key: payee_key.public_key(),
+        payee_key_id: payee_key.public_key().id(),
         payee_key_epoch: 3,
         settlement_authority_scope_id: "channel-settlement".to_owned(),
         original_web3_dispatch_digest: digest("reservation-web3-dispatch"),
@@ -248,11 +283,11 @@ fn open_fixture() -> TestResult<OpenFixture> {
         schema: CHANNEL_OPEN_INTENT_SCHEMA.to_owned(),
         open_intent_id: digest("reservation-open-intent"),
         payer_id: trust.payer_id.clone(),
-        payer_key: trust.payer_key.clone(),
+        payer_key_id: trust.payer_key_id,
         payer_key_epoch: trust.payer_key_epoch,
         payer_refund_address: funding.body.escrow_terms.depositor.clone(),
         payee_id: trust.payee_id.clone(),
-        payee_key: trust.payee_key.clone(),
+        payee_key_id: trust.payee_key_id,
         payee_key_epoch: trust.payee_key_epoch,
         payee_beneficiary_address: funding.body.escrow_terms.beneficiary.clone(),
         settlement_authority_scope_id: trust.settlement_authority_scope_id.clone(),
@@ -282,13 +317,13 @@ fn open_fixture() -> TestResult<OpenFixture> {
             &intent_body,
             trust.payer_id.clone(),
             trust.payer_key_epoch,
-            &payer_key,
+            &payer_signer,
         )?,
         payee_signature: ChannelSignatureV1::sign(
             &intent_body,
             trust.payee_id.clone(),
             trust.payee_key_epoch,
-            &payee_key,
+            &payee_signer,
         )?,
         body: intent_body,
     };
@@ -298,6 +333,7 @@ fn open_fixture() -> TestResult<OpenFixture> {
         &funding_authority,
         &dispute_policy,
         &trust,
+        &channel_keys()?,
     )?;
     let acknowledgement_body = ChannelFundingAcknowledgementBodyV1 {
         schema: CHANNEL_FUNDING_ACKNOWLEDGEMENT_SCHEMA.to_owned(),
@@ -317,7 +353,7 @@ fn open_fixture() -> TestResult<OpenFixture> {
             &acknowledgement_body,
             funding_authority.authority_id.clone(),
             funding_authority.authority_key_epoch,
-            &funding_key,
+            &funding_signer,
         )?,
         body: acknowledgement_body,
     };
@@ -342,13 +378,13 @@ fn open_fixture() -> TestResult<OpenFixture> {
             &open_body,
             trust.payer_id.clone(),
             trust.payer_key_epoch,
-            &payer_key,
+            &payer_signer,
         )?,
         payee_signature: ChannelSignatureV1::sign(
             &open_body,
             trust.payee_id.clone(),
             trust.payee_key_epoch,
-            &payee_key,
+            &payee_signer,
         )?,
         body: open_body,
     };
@@ -358,6 +394,7 @@ fn open_fixture() -> TestResult<OpenFixture> {
         &funding_acknowledgement,
         &funding_authority,
         &trust,
+        &channel_keys()?,
     )?;
     Ok(OpenFixture {
         payer_key,
@@ -480,12 +517,12 @@ fn available_view(
         request_replays: Vec::new(),
         absent_request_keys: vec![request.key()],
         observed_at: BEGIN_AT,
-        signer_key_id: "channel-anchor-key".to_owned(),
+        signer_key_id: anchor_keypair().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&Keypair::from_seed(&[61; 32]))?;
-    Ok(verify_economic_state_view(view, &anchor_pins())?)
+    view.seal(&anchor_signer(), &anchor_pins()?)?;
+    Ok(verify_economic_state_view(view, &anchor_pins()?)?)
 }
 
 fn signed_projection_batch(
@@ -508,11 +545,11 @@ fn signed_projection_batch(
         request_replays: projection.request_replays().to_vec(),
         operation_id: projection.operation_id().map(str::to_owned),
         issued_at,
-        signer_key_id: current.view().signer_key_id.clone(),
+        signer_key_id: current.view().signer_key_id,
         signer_key_epoch: current.view().signer_key_epoch,
         anchor_signature: String::new(),
     };
-    batch.seal(&Keypair::from_seed(&[61; 32]))?;
+    batch.seal(&anchor_signer(), &anchor_pins()?)?;
     Ok(batch)
 }
 
@@ -549,8 +586,8 @@ fn committed_view(
     committed
         .request_replays
         .sort_by_key(|replay| replay.request.key());
-    committed.seal(&Keypair::from_seed(&[61; 32]))?;
-    Ok(verify_economic_state_view(committed, &anchor_pins())?)
+    committed.seal(&anchor_signer(), &anchor_pins()?)?;
+    Ok(verify_economic_state_view(committed, &anchor_pins()?)?)
 }
 
 fn with_absent_reservation_keys(
@@ -563,8 +600,8 @@ fn with_absent_reservation_keys(
     view.absent_resource_keys.sort();
     view.absent_request_keys.push(request.key());
     view.absent_request_keys.sort();
-    view.seal(&Keypair::from_seed(&[61; 32]))?;
-    Ok(verify_economic_state_view(view, &anchor_pins())?)
+    view.seal(&anchor_signer(), &anchor_pins()?)?;
+    Ok(verify_economic_state_view(view, &anchor_pins()?)?)
 }
 
 fn reservation_flow(fence: &StoreMutationFence, request_id: &str) -> TestResult<ReservationFlow> {
@@ -694,7 +731,7 @@ fn reservation_flow_from(
     let reservation_authority = ChannelReservationAuthorityV1 {
         authority_id: "channel-authority".to_owned(),
         authority_key_epoch: 7,
-        authority_key: reservation_authority_key.public_key(),
+        authority_key_id: reservation_authority_key.public_key().id(),
         trusted_time_unix_ms: open.trust.trusted_time_unix_ms,
     };
     let trusted_kernel_key = Keypair::from_seed(&[36; 32]);
@@ -727,18 +764,28 @@ fn reservation_flow_from(
         channel_state_expected_version: lifecycle.state_version,
         lifecycle_fence: lifecycle.lifecycle_fence,
     };
+    let parties = ChannelReservationPartiesV1 {
+        payer: ChannelReservationSignerV1 {
+            signer_id: open.trust.payer_id.clone(),
+            key_epoch: open.trust.payer_key_epoch,
+            signer: open.trust.payer_key_id,
+        },
+        authority: ChannelReservationSignerV1 {
+            signer_id: reservation_authority.authority_id.clone(),
+            key_epoch: reservation_authority.authority_key_epoch,
+            signer: reservation_authority.authority_key_id,
+        },
+    };
     let signed_reservation = SignedChannelReservationV1 {
-        payer_signature: ChannelSignatureV1::sign(
+        payer_signature: sign_channel_reservation_payer(
             &reservation_body,
-            open.trust.payer_id.clone(),
-            open.trust.payer_key_epoch,
-            &open.payer_key,
+            &parties,
+            &role_signer(AuthorityRole::Subject, &open.payer_key),
         )?,
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_channel_reservation_authority(
             &reservation_body,
-            reservation_authority.authority_id.clone(),
-            reservation_authority.authority_key_epoch,
-            &reservation_authority_key,
+            &parties,
+            &role_signer(AuthorityRole::ChannelReservation, &reservation_authority_key),
         )?,
         body: reservation_body,
     };
@@ -764,6 +811,7 @@ fn reservation_flow_from(
         &prior,
         &reservation_authority,
         &open.trust,
+        &channel_keys()?,
     )?;
     let prepared_artifact = prepare_channel_reservation(
         &admitted_open,
@@ -789,7 +837,8 @@ fn reservation_flow_from(
         open.funding_authority.clone(),
         reservation_authority,
         Some(trusted_kernel_key.public_key()),
-        &anchor_pins(),
+        &anchor_pins()?,
+        &channel_keys()?,
     )?;
     let descriptor = ChannelTransitionReplayDescriptorV1::for_reservation(
         &context,
@@ -805,7 +854,7 @@ fn reservation_flow_from(
     let verifier =
         ChannelTransitionReplayVerifierV1::from_canonical_bytes(&replay_bytes, &authority_pins)?;
     let advance =
-        verify_economic_state_batch_advance(&current, batch.clone(), &anchor_pins(), &verifier)?;
+        verify_economic_state_batch_advance(&current, batch.clone(), &anchor_pins()?, &verifier)?;
     let committed = committed_view(&current, &batch)?;
     let reservation = verifier.verify_committed_reservation(&committed)?;
     Ok(ReservationFlow {

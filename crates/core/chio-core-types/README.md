@@ -79,6 +79,12 @@ dependency.
   its class's scope set. `verify` checks the shape and the pinned cold
   root's seal and returns a `VerifiedSealDelegation`. The id is in
   `COLD_ROOT_SEAL_SCHEMAS` and has no role.
+- `SignedOperatorEnrolment` is the cold root's
+  `chio.seal.operator-enrolment.v1` statement (card f1-seal 5.3): out of
+  log, it enrols or revokes the bootstrap key of one derived key-log id.
+  `verify` checks the shape and the pinned cold root's seal and returns a
+  `VerifiedOperatorEnrolment`. The id is in `COLD_ROOT_SEAL_SCHEMAS` and has
+  no role.
 
 ## Status
 

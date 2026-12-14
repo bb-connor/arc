@@ -64,6 +64,7 @@ fn run(zero_charge: bool, allowed: bool) -> TestResult {
     let locks = temp.path().join("locks");
     create_private_directory(&locks)?;
     SqliteAuthorityStore::provision(&database, &locks)?;
+    let origins = RetainedTestOrigins::new();
     let keypair = Keypair::generate();
     let invocations = Arc::new(AtomicU64::new(0));
     let payments = Arc::new(PaymentCalls::default());
@@ -77,11 +78,13 @@ fn run(zero_charge: bool, allowed: bool) -> TestResult {
         let mut kernel = ChioKernel::new_with_clock(
             kernel_config(keypair.clone())?,
             chio_test_support::clock::clock(),
-        );
+        )?;
         kernel.set_durable_admission_store(
             Arc::new(authority.admission_operation_store()),
             Arc::new(authority.tool_outcome_store()),
             authority.mutation_fence(),
+            origins.clone(),
+            origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {

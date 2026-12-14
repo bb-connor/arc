@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 40] = [
+const RETIRED: [&str; 44] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -47,6 +47,13 @@ const RETIRED: [&str; 40] = [
     "chio.financial.cross-issuer.lifecycle-checkpoint.v1",
     "chio.financial.cross-issuer.lifecycle-generation-pin.v1",
     "chio.financial.cross-issuer.lifecycle-result.v1",
+    // D2 deletes the public settlement proof bundle wrapper; no code signs it.
+    "chio.web3-settlement-proof-bundle.v1",
+    // T4 retires the AG-UI receipt and the fabric provenance stamp.
+    "chio.ag-ui-receipt.v1",
+    "chio.provenance-stamp.v1",
+    // T4 deletes the decoy signed watermark (D1).
+    "chio.signed-watermark-envelope.v1",
     // The chio-pheromone crate is deleted whole with its eight ids.
     "chio.pheromone-deposit.v1",
     "chio.pheromone-observation-cost-statement.v1",
@@ -109,11 +116,11 @@ fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Err
     );
     assert_eq!(
         chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS.len(),
-        CATALOG_ROWS - RETIRED.len() + 7,
+        CATALOG_ROWS - RETIRED.len() + 9,
         "catalog row count changed"
     );
     // Preserve the original catalog digest and pin the CR-7, B3, CR-4,
-    // f1-seal and CR-1 appends.
+    // f1-seal, CR-1, CR-6 and B2 appends.
     let Some(current) = serialized.strip_suffix(concat!(
         "chio.authority-recovery.v1\t\t\n",
         "chio.channel.reservation-payer.v1\t\t\n",
@@ -122,8 +129,12 @@ fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Err
         "chio.web3-bond-release-key-offer.v1\t\t\n",
         "chio.seal.key-delegation.v1\t\t\n",
         "chio.holder-key-binding.v1\t\t\n",
+        "chio.finding.pool-mutation-receipt.v1		
+",
+        "chio.seal.operator-enrolment.v1		
+",
     )) else {
-        panic!("expected the pending CR-7, B3, CR-4, f1-seal and CR-1 rows last");
+        panic!("expected the pending CR-7, B3, CR-4, f1-seal, CR-1, CR-6 and B2 rows last");
     };
     assert_eq!(
         current,

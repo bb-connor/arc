@@ -1,4 +1,5 @@
 use chio_core::canonical::canonical_json_bytes;
+use chio_core::crypto::{KeyId, PublicKey, Signature};
 use chio_core::hashing::{sha256, Hash};
 use chio_core::merkle::MerkleTree;
 use chio_core::receipt::body::ChioReceipt;
@@ -7,30 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::AnchorError;
 
-/// Off-chain Functions verifier. Each receipt signature covers the
-/// `chio.receipt.v1` signing wrapper of `signing_body_hex`, which the script
-/// rebuilds from those bytes before verifying against `public_key_hex`.
-pub const CHIO_FUNCTIONS_ED25519_SOURCE: &str = r#"import * as ed from "https://esm.sh/@noble/ed25519";
-
-const encoder = new TextEncoder();
-const prefix = encoder.encode("chio.signing-wrapper.v1\0");
-const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-const schemaDigest = await sha256(encoder.encode("chio.receipt.v1"));
-
-const receipts = JSON.parse(args[0]);
-for (const item of receipts) {
-  const wrapper = new Uint8Array(88);
-  wrapper.set(prefix, 0);
-  wrapper.set(schemaDigest, 24);
-  wrapper.set(await sha256(ed.etc.hexToBytes(item.signing_body_hex)), 56);
-  const valid = await ed.verifyAsync(item.signature_hex, wrapper, item.public_key_hex);
-  if (!valid) {
-    return Functions.encodeUint256(0);
-  }
-}
-
-return Functions.encodeUint256(1);
-"#;
+/// No Chainlink Functions consumer verifies ML-DSA-87 receipt signatures.
+/// Requests are prepared for audit, but [`assess_functions_verification`]
+/// refuses every `Verified` response until one exists.
+const FUNCTIONS_LANE_UNAVAILABLE: &str =
+    "functions_lane_unavailable: no Functions consumer verifies ML-DSA-87 receipt signatures";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -94,10 +76,12 @@ pub struct FunctionsBatchItem {
     pub receipt_body_sha256: Hash,
     pub receipt_leaf_hash: Hash,
     /// Canonical `ChioReceiptSigningBody` bytes whose `chio.receipt.v1`
-    /// signing wrapper `signature_hex` covers.
+    /// signing wrapper `signature` covers.
     pub signing_body_hex: String,
-    pub signature_hex: String,
-    pub public_key_hex: String,
+    /// Receipt signer. A verifier resolves it under the Receipt role from
+    /// its own configuration, never from this item.
+    pub signer: KeyId,
+    pub signature: Signature,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -108,7 +92,6 @@ pub struct PreparedFunctionsVerificationRequest {
     pub purpose: FunctionsVerificationPurpose,
     pub receipt_count: usize,
     pub request_size_bytes: usize,
-    pub source_code_sha256: Hash,
     pub receipt_batch_root: Hash,
     pub batch_items: Vec<FunctionsBatchItem>,
     pub request_payload_sha256: Hash,
@@ -147,10 +130,14 @@ pub struct FunctionsFallbackAssessment {
     pub rejection_reason: Option<String>,
 }
 
+/// Prepare a bounded Functions request for receipts signed by `receipt_key`,
+/// the Receipt key from the caller's configuration. Every receipt must name
+/// that key before any signature is checked.
 pub fn prepare_functions_batch_verification(
     target: ChainlinkFunctionsTarget,
     purpose: FunctionsVerificationPurpose,
     receipts: &[ChioReceipt],
+    receipt_key: &PublicKey,
     max_notional_value_usd_cents: u64,
     policy: FunctionsVerificationPolicy,
     note: Option<String>,
@@ -188,9 +175,16 @@ pub fn prepare_functions_batch_verification(
     let mut items = Vec::with_capacity(receipts.len());
     let mut leaf_hashes = Vec::with_capacity(receipts.len());
     let mut request_size_bytes = 0usize;
+    let receipt_signer = receipt_key.id();
+    if let Some(foreign) = receipts
+        .iter()
+        .find(|receipt| receipt.signer != receipt_signer)
+    {
+        return Err(AnchorError::SignerUntrusted(foreign.signer.to_hex()));
+    }
     for receipt in receipts {
         let verified = receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(receipt_key)
             .map_err(|error| AnchorError::Verification(error.to_string()))?;
         if !verified {
             return Err(AnchorError::Verification(format!(
@@ -208,11 +202,9 @@ pub fn prepare_functions_batch_verification(
                 AnchorError::Serialization("functions request size overflowed".to_string())
             })?;
 
-        let signing_body_bytes = canonical_json_bytes(&ChioReceiptSigningBody::from_body_and_bbs(
-            &receipt.body(),
-            receipt.bbs_signature.as_ref(),
-        ))
-        .map_err(|error| AnchorError::Serialization(error.to_string()))?;
+        let signing_body_bytes =
+            canonical_json_bytes(&ChioReceiptSigningBody::from(&receipt.body()))
+                .map_err(|error| AnchorError::Serialization(error.to_string()))?;
         let receipt_body_sha256 = sha256(&body_bytes);
         let receipt_leaf_hash = chio_core::merkle::leaf_hash(&body_bytes);
         leaf_hashes.push(receipt_leaf_hash);
@@ -222,8 +214,8 @@ pub fn prepare_functions_batch_verification(
             receipt_body_sha256,
             receipt_leaf_hash,
             signing_body_hex: hex::encode(&signing_body_bytes),
-            signature_hex: receipt.signature.to_hex(),
-            public_key_hex: receipt.kernel_key.to_hex(),
+            signer: receipt.signer,
+            signature: receipt.signature.clone(),
         });
     }
 
@@ -242,7 +234,6 @@ pub fn prepare_functions_batch_verification(
     let tree = MerkleTree::from_hashes(leaf_hashes)
         .map_err(|error| AnchorError::Verification(error.to_string()))?;
     let receipt_batch_root = tree.root();
-    let source_code_sha256 = sha256(CHIO_FUNCTIONS_ED25519_SOURCE.as_bytes());
     let request_payload_sha256 = sha256(&payload_json);
     let request_id = format!(
         "chio.functions.{}.{}",
@@ -256,7 +247,6 @@ pub fn prepare_functions_batch_verification(
         purpose,
         receipt_count: items.len(),
         request_size_bytes: payload_json.len(),
-        source_code_sha256,
         receipt_batch_root,
         batch_items: items,
         request_payload_sha256,
@@ -293,49 +283,36 @@ pub fn assess_functions_verification(
             "Functions response batch root does not match prepared request".to_string(),
         ));
     }
-    if response.status == FunctionsFallbackStatus::Verified
-        && response.verified_receipt_count != request.receipt_count
-    {
-        return Err(AnchorError::Verification(format!(
-            "Functions response verified {} receipts but request expected {}",
-            response.verified_receipt_count, request.receipt_count
-        )));
-    }
-
-    let accepted = matches!(response.status, FunctionsFallbackStatus::Verified);
-    let rejection_reason = if accepted {
-        None
-    } else {
-        Some(match response.status {
-            FunctionsFallbackStatus::Rejected => {
-                "DON result rejected the receipt batch".to_string()
-            }
-            FunctionsFallbackStatus::Unsupported => {
-                "requested verification mode remains outside the bounded Functions surface"
-                    .to_string()
-            }
-            FunctionsFallbackStatus::Verified => {
-                unreachable!("accepted == false implies status != Verified")
-            }
-        })
+    let rejection_reason = match response.status {
+        FunctionsFallbackStatus::Verified => {
+            return Err(AnchorError::Verification(
+                FUNCTIONS_LANE_UNAVAILABLE.to_string(),
+            ));
+        }
+        FunctionsFallbackStatus::Rejected => "DON result rejected the receipt batch".to_string(),
+        FunctionsFallbackStatus::Unsupported => {
+            "requested verification mode remains outside the bounded Functions surface".to_string()
+        }
     };
 
     Ok(FunctionsFallbackAssessment {
         request_id: request.request_id.clone(),
-        accepted,
+        accepted: false,
         status: response.status,
         receipt_batch_root: request.receipt_batch_root,
         challenge_window_secs: request.policy.challenge_window_secs,
         direct_fund_release_allowed: request.policy.allow_direct_fund_release,
         receipt_event_log_required: request.policy.require_receipt_event_log,
-        rejection_reason,
+        rejection_reason: Some(rejection_reason),
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use chio_core::crypto::Keypair;
-    use chio_core::hashing::{sha256, Hash};
+    use std::sync::Arc;
+
+    use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
+    use chio_core::hashing::Hash;
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         metadata::GuardEvidence, signing::ChioReceiptSigningBody,
@@ -344,13 +321,17 @@ mod tests {
     use super::{
         assess_functions_verification, prepare_functions_batch_verification,
         ChainlinkFunctionsTarget, FunctionsFallbackStatus, FunctionsVerificationPolicy,
-        FunctionsVerificationPurpose, FunctionsVerificationResponse, CHIO_FUNCTIONS_ED25519_SOURCE,
+        FunctionsVerificationPurpose, FunctionsVerificationResponse,
     };
+    use crate::AnchorError;
 
     use chio_test_support::prelude::*;
 
-    fn sample_receipt(id: &str, timestamp: u64) -> ChioReceipt {
-        let keypair = Keypair::generate();
+    fn receipt_keypair() -> Keypair {
+        Keypair::from_seed(&[17; 32])
+    }
+
+    fn sample_receipt_signed_by(keypair: &Keypair, id: &str, timestamp: u64) -> ChioReceipt {
         let body = ChioReceiptBody {
             id: id.to_string(),
             timestamp,
@@ -381,10 +362,19 @@ mod tests {
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         };
-        ChioReceipt::sign(body, &keypair).test_unwrap()
+        let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone()));
+        ChioReceipt::sign(body, &signer).test_unwrap()
+    }
+
+    fn sample_receipt(id: &str, timestamp: u64) -> ChioReceipt {
+        sample_receipt_signed_by(&receipt_keypair(), id, timestamp)
+    }
+
+    fn receipt_key() -> PublicKey {
+        receipt_keypair().public_key()
     }
 
     fn sample_target() -> ChainlinkFunctionsTarget {
@@ -398,6 +388,19 @@ mod tests {
         }
     }
 
+    fn sample_request(receipts: &[ChioReceipt]) -> super::PreparedFunctionsVerificationRequest {
+        prepare_functions_batch_verification(
+            sample_target(),
+            FunctionsVerificationPurpose::AnchorAuditBatch,
+            receipts,
+            &receipt_key(),
+            1_000,
+            FunctionsVerificationPolicy::default(),
+            None,
+        )
+        .test_unwrap()
+    }
+
     #[test]
     fn prepares_bounded_functions_batch_request() {
         let receipts = vec![
@@ -408,6 +411,7 @@ mod tests {
             sample_target(),
             FunctionsVerificationPurpose::AnchorAuditBatch,
             &receipts,
+            &receipt_key(),
             50_000,
             FunctionsVerificationPolicy::default(),
             Some("batch anchor audit".to_string()),
@@ -428,42 +432,90 @@ mod tests {
             sample_receipt("rcpt-001", 1_744_000_000),
             sample_receipt("rcpt-002", 1_744_000_030),
         ];
-        let request = prepare_functions_batch_verification(
-            sample_target(),
-            FunctionsVerificationPurpose::AnchorAuditBatch,
-            &receipts,
-            50_000,
-            FunctionsVerificationPolicy::default(),
-            None,
-        )
-        .test_unwrap();
+        let request = sample_request(&receipts);
 
         for (item, receipt) in request.batch_items.iter().zip(&receipts) {
+            // Rebuild the signing body independently from the frozen receipt
+            // body and check the signature over its v2 wrapper.
             let signing_body = hex::decode(&item.signing_body_hex).test_unwrap();
             let canonical = chio_core::canonical::CanonicalBytes::from_serializable(
-                &ChioReceiptSigningBody::from_body_and_bbs(
-                    &receipt.body(),
-                    receipt.bbs_signature.as_ref(),
-                ),
+                &ChioReceiptSigningBody::from(&receipt.body()),
             )
             .test_unwrap();
             assert_eq!(canonical.as_bytes(), signing_body.as_slice());
-            let mut script_wrapper = b"chio.signing-wrapper.v1\0".to_vec();
-            script_wrapper.extend_from_slice(sha256(b"chio.receipt.v1").as_bytes());
-            script_wrapper.extend_from_slice(sha256(&signing_body).as_bytes());
-            let wrapper =
-                chio_core::crypto::SigningWrapper::new("chio.receipt.v1", &canonical).test_unwrap();
-            assert_eq!(script_wrapper.as_slice(), wrapper.as_bytes().as_slice());
             chio_core::crypto::verify_wrapped_bytes(
-                &receipt.kernel_key,
+                &receipt_key(),
                 "chio.receipt.v1",
                 &canonical,
-                &receipt.signature,
+                &item.signature,
             )
             .test_unwrap();
-            assert_eq!(item.signature_hex, receipt.signature.to_hex());
+            assert_eq!(item.signer, receipt_key().id());
+            assert_eq!(item.signature, receipt.signature);
         }
-        assert!(CHIO_FUNCTIONS_ED25519_SOURCE.contains("item.signing_body_hex"));
+    }
+
+    #[test]
+    fn foreign_receipt_refused_before_functions_submission() {
+        let foreign = Keypair::from_seed(&[29; 32]);
+        let receipts = vec![
+            sample_receipt("rcpt-001", 1_744_000_000),
+            sample_receipt_signed_by(&foreign, "rcpt-002", 1_744_000_030),
+        ];
+        let error = prepare_functions_batch_verification(
+            sample_target(),
+            FunctionsVerificationPurpose::AnchorAuditBatch,
+            &receipts,
+            &receipt_key(),
+            1_000,
+            FunctionsVerificationPolicy::default(),
+            None,
+        )
+        .test_unwrap_err();
+
+        assert!(matches!(error, AnchorError::SignerUntrusted(_)));
+    }
+
+    #[test]
+    fn encoded_batch_over_limit_is_refused() {
+        let receipts = vec![sample_receipt("rcpt-001", 1_744_000_000)];
+        let policy = FunctionsVerificationPolicy {
+            max_request_size_bytes: 512,
+            ..FunctionsVerificationPolicy::default()
+        };
+        let error = prepare_functions_batch_verification(
+            sample_target(),
+            FunctionsVerificationPurpose::AnchorAuditBatch,
+            &receipts,
+            &receipt_key(),
+            1_000,
+            policy,
+            None,
+        )
+        .test_unwrap_err();
+
+        assert!(error.to_string().contains("functions request size"));
+    }
+
+    #[test]
+    fn direct_fund_release_policy_is_refused() {
+        let receipts = vec![sample_receipt("rcpt-001", 1_744_000_000)];
+        let policy = FunctionsVerificationPolicy {
+            allow_direct_fund_release: true,
+            ..FunctionsVerificationPolicy::default()
+        };
+        let error = prepare_functions_batch_verification(
+            sample_target(),
+            FunctionsVerificationPurpose::AnchorAuditBatch,
+            &receipts,
+            &receipt_key(),
+            1_000,
+            policy,
+            None,
+        )
+        .test_unwrap_err();
+
+        assert!(error.to_string().contains("direct fund-release gate"));
     }
 
     #[test]
@@ -473,6 +525,7 @@ mod tests {
             sample_target(),
             FunctionsVerificationPurpose::AnchorAuditBatch,
             &receipts,
+            &receipt_key(),
             1_000_001,
             FunctionsVerificationPolicy::default(),
             None,
@@ -483,17 +536,9 @@ mod tests {
     }
 
     #[test]
-    fn assesses_verified_response() {
+    fn verified_response_is_refused_until_a_pq_functions_consumer_exists() {
         let receipts = vec![sample_receipt("rcpt-001", 1_744_000_000)];
-        let request = prepare_functions_batch_verification(
-            sample_target(),
-            FunctionsVerificationPurpose::AnchorAuditBatch,
-            &receipts,
-            1_000,
-            FunctionsVerificationPolicy::default(),
-            None,
-        )
-        .test_unwrap();
+        let request = sample_request(&receipts);
 
         let response = FunctionsVerificationResponse {
             request_id: request.request_id.clone(),
@@ -506,10 +551,30 @@ mod tests {
             executed_at: 1_744_000_120,
             note: Some("OCR consensus: verified".to_string()),
         };
+        let error = assess_functions_verification(&request, &response).test_unwrap_err();
+
+        assert!(error.to_string().contains("functions_lane_unavailable"));
+    }
+
+    #[test]
+    fn rejected_response_is_reported_not_accepted() {
+        let receipts = vec![sample_receipt("rcpt-001", 1_744_000_000)];
+        let request = sample_request(&receipts);
+
+        let response = FunctionsVerificationResponse {
+            request_id: request.request_id.clone(),
+            target_chain_id: request.target.chain_id.clone(),
+            status: FunctionsFallbackStatus::Rejected,
+            verified_receipt_count: 0,
+            returned_bytes: 32,
+            receipt_batch_root: request.receipt_batch_root,
+            result_payload_sha256: request.request_payload_sha256,
+            executed_at: 1_744_000_120,
+            note: None,
+        };
         let assessment = assess_functions_verification(&request, &response).test_unwrap();
 
-        assert!(assessment.accepted);
-        assert_eq!(assessment.status, FunctionsFallbackStatus::Verified);
+        assert!(!assessment.accepted);
         assert!(!assessment.direct_fund_release_allowed);
         assert!(assessment.receipt_event_log_required);
     }
@@ -517,15 +582,7 @@ mod tests {
     #[test]
     fn rejects_mismatched_response_root() {
         let receipts = vec![sample_receipt("rcpt-001", 1_744_000_000)];
-        let request = prepare_functions_batch_verification(
-            sample_target(),
-            FunctionsVerificationPurpose::AnchorAuditBatch,
-            &receipts,
-            1_000,
-            FunctionsVerificationPolicy::default(),
-            None,
-        )
-        .test_unwrap();
+        let request = sample_request(&receipts);
 
         let response = FunctionsVerificationResponse {
             request_id: request.request_id.clone(),

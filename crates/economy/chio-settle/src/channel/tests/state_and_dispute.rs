@@ -20,7 +20,7 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
     let channel_id = open.artifact().body.channel_id.clone();
     let kernel_key = Keypair::from_seed(&[36; 32]);
     let receipt_authority_digest =
-        derive_channel_receipt_authority_digest(&kernel_key.public_key())?;
+        derive_channel_receipt_authority_digest(&kernel_key.public_key().id())?;
     let request_id = "request-1".to_owned();
     let operation_id = digest("operation-1");
     let service = ready_channel_service(&request_id)?;
@@ -422,10 +422,11 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
     assert_eq!(
         verify_channel_receipt_binding(
             &receipt,
-            &kernel_key.public_key(),
+            &kernel_key.public_key().id(),
             &reservation,
             &open,
             None,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -442,10 +443,11 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
     )?;
     let denied_zero = verify_channel_receipt_binding(
         &denied_zero,
-        &kernel_key.public_key(),
+        &kernel_key.public_key().id(),
         &reservation,
         &open,
         None,
+        &channel_keys(),
     )?;
     let denied_state = build_channel_state_transition(prior, &reservation, &denied_zero, &open)?;
     assert_eq!(denied_state.seq, 1);
@@ -460,10 +462,11 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
     )?;
     assert!(verify_channel_receipt_binding(
         &allowed_zero,
-        &kernel_key.public_key(),
+        &kernel_key.public_key().id(),
         &reservation,
         &open,
         None,
+        &channel_keys(),
     )
     .is_ok());
 
@@ -483,10 +486,11 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
         assert_eq!(
             verify_channel_receipt_binding(
                 &wrong_status,
-                &kernel_key.public_key(),
+                &kernel_key.public_key().id(),
                 &reservation,
                 &open,
                 None,
+                &channel_keys(),
             )
             .err(),
             Some(ChannelError::AuthorityVerification)
@@ -510,10 +514,11 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
         assert_eq!(
             verify_channel_receipt_binding(
                 &nonterminal,
-                &kernel_key.public_key(),
+                &kernel_key.public_key().id(),
                 &reservation,
                 &open,
                 None,
+                &channel_keys(),
             )
             .err(),
             Some(ChannelError::AuthorityVerification)
@@ -530,10 +535,11 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
     assert_eq!(
         verify_channel_receipt_binding(
             &wrong_positive_status,
-            &kernel_key.public_key(),
+            &kernel_key.public_key().id(),
             &reservation,
             &open,
             Some(&wrong_positive_obligation),
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -541,10 +547,11 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
     assert_eq!(
         verify_channel_receipt_binding(
             &allowed_zero,
-            &kernel_key.public_key(),
+            &kernel_key.public_key().id(),
             &reservation,
             &open,
             Some(&obligation),
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -553,20 +560,22 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
     assert_eq!(
         verify_channel_receipt_binding(
             &receipt,
-            &kernel_key.public_key(),
+            &kernel_key.public_key().id(),
             &reservation,
             &alternate_open.open,
             Some(&obligation),
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
     );
     let receipt = verify_channel_receipt_binding(
         &receipt,
-        &kernel_key.public_key(),
+        &kernel_key.public_key().id(),
         &reservation,
         &open,
         Some(&obligation),
+        &channel_keys(),
     )?;
     assert_eq!(
         build_channel_state_transition(prior, &alternate, &receipt, &open).err(),
@@ -1025,11 +1034,11 @@ fn channel_snapshot_rejects_resource_clocks_ahead_of_signed_view() -> Result<(),
 
 #[test]
 fn reservation_payer_and_authority_signatures_cannot_be_swapped() -> Result<(), ChannelError> {
-    let fixture = verified_channel_fixture()?;
+    // One build: hedged signatures make a second fixture derive another channel.
     let terminal = terminal_advance_fixture()?;
-    let payer_key = fixture.payer_key;
-    let trust = fixture.trust;
-    let open = fixture.open;
+    let payer_key = Keypair::from_seed(&[31; 32]);
+    let trust = terminal.open_trust.clone();
+    let open = terminal.open.clone();
     let prior = open.initial_state();
     let authority = terminal.reservation_authority.clone();
     let authority_key = Keypair::from_seed(&[33; 32]);

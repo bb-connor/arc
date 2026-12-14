@@ -675,7 +675,7 @@ fn chio_runtime_hook_denies_swarm_continuation_expired_since_storage(
     swarm_bundle.continuation_tokens[0].expires_at_unix_ms = 1_800_000_001_500;
     swarm_bundle.continuation_tokens[0].signature = sign_swarm_continuation_token(
         &swarm_bundle.continuation_tokens[0],
-        &swarm_witness_keypair(),
+        &swarm_witness_signer(),
     )?;
     let graphs = retained_swarm_graphs(&swarm_bundle);
 
@@ -1090,13 +1090,14 @@ fn unsigned_admission_report_cannot_authorize_or_be_signed(
     )
     .is_none());
     let signer = Keypair::generate();
+    // Any well-formed signature: the envelope shape itself is refused.
     let supplied = serde_json::json!({
         "body": serde_json::to_value(&report)?,
         "signer": signer.public_key().id(),
         "signature": signer.sign_exempt(
             chio_core_types::crypto::ExemptFormat::JwsSigningInput,
-            json.as_bytes(),
-        ),
+            b"e30.e30",
+        )?,
     });
     assert!(serde_json::from_value::<runtime_api::RuntimeAdmissionReport>(supplied).is_err());
     let mut with_signature = serde_json::to_value(&report)?;

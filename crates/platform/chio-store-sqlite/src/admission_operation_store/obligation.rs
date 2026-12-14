@@ -7,8 +7,6 @@ use super::*;
 mod head;
 
 pub(super) use head::append_disposition_transition as append_obligation_disposition_transition;
-#[cfg(test)]
-pub(super) use head::append_settlement_transition as append_obligation_settlement_transition;
 
 #[derive(Deserialize)]
 struct PersistedObligationProjectionV1 {

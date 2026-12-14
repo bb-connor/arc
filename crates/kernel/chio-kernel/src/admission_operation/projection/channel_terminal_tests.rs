@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::sync::Arc;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleSigner};
 use chio_core::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_batch_commit,
     verify_economic_state_view, EconomicAdmissionHandoffV1, EconomicContentV1,
@@ -15,6 +17,7 @@ use chio_core::economic_continuity::{
     CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
 };
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
+use chio_core::receipt::decision::Decision;
 use chio_core::receipt::decision::ToolCallAction;
 use chio_core::receipt::economics::{
     ChannelReceiptMetadataV1, ChannelSettlementModeV1, FinancialReceiptMetadata, SettlementStatus,
@@ -24,7 +27,6 @@ use chio_core::receipt::kinds::{
     BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
 };
 use chio_core::web3::trust_profile::Web3FinalityMode;
-use chio_core::{crypto::Keypair, receipt::decision::Decision};
 use chio_credit::obligation::{
     ObligationAtomInputV1, ObligationAtomV1, ObligationCreditElectionV1, ObligationDispositionV1,
 };
@@ -37,6 +39,15 @@ use crate::tool_outcome::test_support::{
 
 use super::*;
 use crate::admission_operation::test_signing::TestOriginalReceipt;
+
+/// Channel verifiers resolve the kernel key under the Receipt role from
+/// local pins only.
+fn receipt_pins(kernel_key: &chio_core::crypto::PublicKey) -> TestResult<DisjointRoleKeys> {
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Receipt,
+        kernel_key.clone(),
+    )])?)
+}
 
 #[path = "channel_terminal_tests/authority.rs"]
 mod authority;
@@ -108,14 +119,69 @@ fn transition(
     Ok(operation.apply_command(&command, 1_500)?.into_operation())
 }
 
-fn anchor_pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "channel-anchor".to_owned(),
-        namespace: "channel-namespace".to_owned(),
-        signer_key_id: "channel-anchor-key".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: Keypair::from_seed(&[61; 32]).public_key(),
-    }
+fn anchor_keypair() -> Keypair {
+    Keypair::from_seed(&[61; 32])
+}
+
+fn anchor_key_id() -> KeyId {
+    anchor_keypair().public_key().id()
+}
+
+fn anchor_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(anchor_keypair()))
+}
+
+// Local policy enrolls the anchor key under EconomicAnchor before any view exists.
+fn anchor_pins() -> TestResult<EconomicStateAnchorPins> {
+    let keys = DisjointRoleKeys::from_pins([(
+        AuthorityRole::EconomicAnchor,
+        anchor_keypair().public_key(),
+    )])?;
+    Ok(EconomicStateAnchorPins::new(
+        "channel-anchor".to_owned(),
+        "channel-namespace".to_owned(),
+        anchor_key_id(),
+        1,
+        &keys,
+    )?)
+}
+
+/// Local policy enrolls every channel party and authority key the fixture
+/// signs with under its registered role.
+fn channel_keys() -> TestResult<DisjointRoleKeys> {
+    let enrolled: [(AuthorityRole, u8); 4] = [
+        (AuthorityRole::Subject, 31),
+        (AuthorityRole::Subject, 32),
+        (AuthorityRole::ChannelReservation, 33),
+        (AuthorityRole::ChannelFunding, 35),
+    ];
+    Ok(DisjointRoleKeys::from_pins(enrolled.into_iter().map(
+        |(role, seed)| (role, Keypair::from_seed(&[seed; 32]).public_key()),
+    ))?)
+}
+
+fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+/// Sign `body` with `key` under the role its schema is registered to.
+fn sign_as<T: ChannelSignedBody>(
+    body: &T,
+    signer_id: String,
+    key_epoch: u64,
+    key: &Keypair,
+) -> Result<ChannelSignatureV1, ChannelError> {
+    ChannelSignatureV1::sign(
+        body,
+        signer_id,
+        key_epoch,
+        &role_signer(T::SIGNER_ROLE, key),
+    )
+}
+
+fn original_authority(operation: &AdmissionOperationV1) -> TestResult<OriginalAdmissionAuthority> {
+    Ok(TestOriginalReceipt::from_seed(36)?
+        .authority(operation.binding(), AdmissionAuthorityUse::Fresh)?)
 }
 
 struct DirectTransitionVerifier;
@@ -172,7 +238,7 @@ fn anchored_channel_view(
             state: channel_state,
             operation_id: operation_id.clone(),
             effect_idempotency_key: effect_idempotency_key.clone(),
-            frost: None,
+            quorum: None,
             terminal_result: None,
             trusted_clock_high_water: observed_at_unix_ms,
             predecessor_digest: None,
@@ -201,7 +267,7 @@ fn anchored_channel_view(
             state: escrow_state,
             operation_id,
             effect_idempotency_key,
-            frost: None,
+            quorum: None,
             terminal_result: None,
             trusted_clock_high_water: observed_at_unix_ms,
             predecessor_digest: None,
@@ -222,12 +288,12 @@ fn anchored_channel_view(
         request_replays: Vec::new(),
         absent_request_keys: Vec::new(),
         observed_at: observed_at_unix_ms,
-        signer_key_id: "channel-anchor-key".to_owned(),
+        signer_key_id: anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&Keypair::from_seed(&[61; 32]))?;
-    Ok(verify_economic_state_view(view, &anchor_pins())?)
+    view.seal(&anchor_signer(), &anchor_pins()?)?;
+    Ok(verify_economic_state_view(view, &anchor_pins()?)?)
 }
 
 fn effect_head(
@@ -272,7 +338,7 @@ fn effect_head(
         state,
         operation_id: Some(effect.operation_id.clone()),
         effect_idempotency_key: Some(effect.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result,
         trusted_clock_high_water: observed_at_unix_ms,
         predecessor_digest,
@@ -305,7 +371,7 @@ fn state_head_successor<T: serde::Serialize>(
         state: content,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: observed_at_unix_ms,
         predecessor_digest: Some(current.digest()?),
@@ -338,15 +404,15 @@ fn verified_terminal_batch(
         request_replays: Vec::new(),
         operation_id: Some(operation_id.to_owned()),
         issued_at,
-        signer_key_id: "channel-anchor-key".to_owned(),
+        signer_key_id: anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&Keypair::from_seed(&[61; 32]))?;
+    batch.seal(&anchor_signer(), &anchor_pins()?)?;
     Ok(verify_economic_state_batch_advance(
         current,
         batch,
-        &anchor_pins(),
+        &anchor_pins()?,
         &DirectTransitionVerifier,
     )?)
 }
@@ -462,7 +528,7 @@ fn funding_authority(
     ChannelFundingAuthorityV1 {
         authority_id: "funding-authority".to_owned(),
         authority_key_epoch: 4,
-        authority_key: key.public_key(),
+        authority_key_id: key.public_key().id(),
         trusted_time_unix_ms: 1_500,
         chain_id: body.escrow_reference.chain_id.clone(),
         escrow_contract: body.escrow_reference.escrow_contract.clone(),
@@ -489,6 +555,7 @@ fn verified_channel_fixture(suffix: &str) -> TestResult<VerifiedChannelFixture> 
     let payer_key = Keypair::from_seed(&[31; 32]);
     let payee_key = Keypair::from_seed(&[32; 32]);
     let funding_key = Keypair::from_seed(&[35; 32]);
+    let keys = channel_keys()?;
     let policy = ChannelDisputePolicyV1 {
         schema: CHANNEL_DISPUTE_POLICY_SCHEMA.to_owned(),
         policy_id: format!("channel-policy-{suffix}"),
@@ -511,7 +578,7 @@ fn verified_channel_fixture(suffix: &str) -> TestResult<VerifiedChannelFixture> 
     let mut funding_body = funding_body();
     funding_body.asset_binding.settlement_policy_digest = policy.digest()?;
     let funding = SignedChannelFundingEvidenceV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &funding_body,
             "funding-authority".to_owned(),
             4,
@@ -522,10 +589,10 @@ fn verified_channel_fixture(suffix: &str) -> TestResult<VerifiedChannelFixture> 
     let authority = funding_authority(&funding_key, &funding.body);
     let trust = ChannelOpenTrustV1 {
         payer_id: "channel-payer".to_owned(),
-        payer_key: payer_key.public_key(),
+        payer_key_id: payer_key.public_key().id(),
         payer_key_epoch: 2,
         payee_id: "channel-payee".to_owned(),
-        payee_key: payee_key.public_key(),
+        payee_key_id: payee_key.public_key().id(),
         payee_key_epoch: 3,
         settlement_authority_scope_id: "channel-settlement".to_owned(),
         original_web3_dispatch_digest: channel_digest(format!("web3-dispatch-{suffix}")),
@@ -536,11 +603,11 @@ fn verified_channel_fixture(suffix: &str) -> TestResult<VerifiedChannelFixture> 
         schema: CHANNEL_OPEN_INTENT_SCHEMA.to_owned(),
         open_intent_id: channel_digest(format!("open-intent-{suffix}")),
         payer_id: trust.payer_id.clone(),
-        payer_key: trust.payer_key.clone(),
+        payer_key_id: trust.payer_key_id,
         payer_key_epoch: trust.payer_key_epoch,
         payer_refund_address: funding.body.escrow_terms.depositor.clone(),
         payee_id: trust.payee_id.clone(),
-        payee_key: trust.payee_key.clone(),
+        payee_key_id: trust.payee_key_id,
         payee_key_epoch: trust.payee_key_epoch,
         payee_beneficiary_address: funding.body.escrow_terms.beneficiary.clone(),
         settlement_authority_scope_id: trust.settlement_authority_scope_id.clone(),
@@ -566,13 +633,13 @@ fn verified_channel_fixture(suffix: &str) -> TestResult<VerifiedChannelFixture> 
         participant_snapshot_digest: trust.participant_snapshot_digest.clone(),
     };
     let intent = SignedChannelOpenIntentV1 {
-        payer_signature: ChannelSignatureV1::sign(
+        payer_signature: sign_as(
             &intent_body,
             trust.payer_id.clone(),
             trust.payer_key_epoch,
             &payer_key,
         )?,
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &intent_body,
             trust.payee_id.clone(),
             trust.payee_key_epoch,
@@ -581,7 +648,7 @@ fn verified_channel_fixture(suffix: &str) -> TestResult<VerifiedChannelFixture> 
         body: intent_body,
     };
     let verified_intent =
-        verify_channel_open_intent(&intent, &funding, &authority, &policy, &trust)?;
+        verify_channel_open_intent(&intent, &funding, &authority, &policy, &trust, &keys)?;
     let acknowledgement_body = ChannelFundingAcknowledgementBodyV1 {
         schema: CHANNEL_FUNDING_ACKNOWLEDGEMENT_SCHEMA.to_owned(),
         open_intent_digest: intent.digest()?,
@@ -596,7 +663,7 @@ fn verified_channel_fixture(suffix: &str) -> TestResult<VerifiedChannelFixture> 
         expires_at_unix_ms: 1_700,
     };
     let acknowledgement = SignedChannelFundingAcknowledgementV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &acknowledgement_body,
             authority.authority_id.clone(),
             authority.authority_key_epoch,
@@ -621,13 +688,13 @@ fn verified_channel_fixture(suffix: &str) -> TestResult<VerifiedChannelFixture> 
         opened_at_unix_ms: 1_450,
     };
     let open = SignedChannelOpenV1 {
-        payer_signature: ChannelSignatureV1::sign(
+        payer_signature: sign_as(
             &open_body,
             trust.payer_id.clone(),
             trust.payer_key_epoch,
             &payer_key,
         )?,
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &open_body,
             trust.payee_id.clone(),
             trust.payee_key_epoch,
@@ -641,6 +708,7 @@ fn verified_channel_fixture(suffix: &str) -> TestResult<VerifiedChannelFixture> 
         &acknowledgement,
         &authority,
         &trust,
+        &keys,
     )?;
     Ok(VerifiedChannelFixture {
         payer_key,
@@ -714,12 +782,15 @@ fn build_advance_fixture(
     let prior = channel_fixture.open.initial_state().clone();
     let open_digest = channel_fixture.open.artifact().digest()?;
     let prior_digest = prior.digest()?;
-    let kernel = Keypair::from_seed(&[36; 32]);
+    let kernel = TestOriginalReceipt::from_seed(36)?;
+    let kernel_key = kernel.receipt_key().public_key();
+    let original = kernel.authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    let keys = channel_keys()?;
     let reservation_authority_key = Keypair::from_seed(&[33; 32]);
     let reservation_authority = ChannelReservationAuthorityV1 {
         authority_id: "channel-authority".to_owned(),
         authority_key_epoch: 7,
-        authority_key: reservation_authority_key.public_key(),
+        authority_key_id: reservation_authority_key.public_key().id(),
         trusted_time_unix_ms: 1_500,
     };
     let provider = ProviderAttemptBindingV1 {
@@ -779,7 +850,7 @@ fn build_advance_fixture(
         next_sequence: 1,
         prior_state_digest: prior_digest.clone(),
         service_binding_digest: service.digest()?,
-        receipt_authority_digest: derive_channel_receipt_authority_digest(&kernel.public_key())?,
+        receipt_authority_digest: derive_channel_receipt_authority_digest(&kernel_key.id())?,
         maximum_charge: MonetaryAmount {
             units: 40,
             currency: "USD".to_owned(),
@@ -790,18 +861,31 @@ fn build_advance_fixture(
         channel_state_expected_version: 1,
         lifecycle_fence: 2,
     };
+    let reservation_parties = ChannelReservationPartiesV1 {
+        payer: ChannelReservationSignerV1 {
+            signer_id: channel_fixture.trust.payer_id.clone(),
+            key_epoch: channel_fixture.trust.payer_key_epoch,
+            signer: channel_fixture.trust.payer_key_id,
+        },
+        authority: ChannelReservationSignerV1 {
+            signer_id: reservation_authority.authority_id.clone(),
+            key_epoch: reservation_authority.authority_key_epoch,
+            signer: reservation_authority.authority_key_id,
+        },
+    };
     let signed_reservation = SignedChannelReservationV1 {
-        payer_signature: ChannelSignatureV1::sign(
+        payer_signature: sign_channel_reservation_payer(
             &reservation_body,
-            channel_fixture.trust.payer_id.clone(),
-            channel_fixture.trust.payer_key_epoch,
-            &channel_fixture.payer_key,
+            &reservation_parties,
+            &role_signer(AuthorityRole::Subject, &channel_fixture.payer_key),
         )?,
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_channel_reservation_authority(
             &reservation_body,
-            reservation_authority.authority_id.clone(),
-            reservation_authority.authority_key_epoch,
-            &reservation_authority_key,
+            &reservation_parties,
+            &role_signer(
+                AuthorityRole::ChannelReservation,
+                &reservation_authority_key,
+            ),
         )?,
         body: reservation_body,
     };
@@ -843,6 +927,7 @@ fn build_advance_fixture(
         &prior,
         &reservation_authority,
         &channel_fixture.trust,
+        &keys,
     )?;
     let prepared_artifact = prepare_channel_reservation(
         &admitted_open,
@@ -971,8 +1056,8 @@ fn build_advance_fixture(
         .checkpoint_sequence
         .checked_add(1)
         .ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
-    reserved_channel_view.seal(&Keypair::from_seed(&[61; 32]))?;
-    let reserved_channel_view = verify_economic_state_view(reserved_channel_view, &anchor_pins())?;
+    reserved_channel_view.seal(&anchor_signer(), &anchor_pins()?)?;
+    let reserved_channel_view = verify_economic_state_view(reserved_channel_view, &anchor_pins()?)?;
     let channel_key = EconomicResourceKeyV1 {
         resource_family: CHANNEL_LIFECYCLE_RESOURCE_FAMILY.to_owned(),
         scope_id: channel_fixture.trust.settlement_authority_scope_id.clone(),
@@ -1024,7 +1109,7 @@ fn build_advance_fixture(
             .to_owned(),
         parameters_digest: reservation_digest.as_str().to_owned(),
         resource_head_digest: reserved_channel_head.digest()?,
-        frost: None,
+        quorum: None,
         idempotency_key: derive_channel_service_dispatch_idempotency_key(
             operation.binding().operation_id().as_str(),
             &proposal.artifact().body.reservation_id,
@@ -1046,8 +1131,8 @@ fn build_advance_fixture(
         operation_id: ready_effect.operation_id.clone(),
         effect_slot_ids: vec![ready_effect.slot_id.clone()],
     }];
-    reservation_view.seal(&Keypair::from_seed(&[61; 32]))?;
-    let reservation_view = verify_economic_state_view(reservation_view, &anchor_pins())?;
+    reservation_view.seal(&anchor_signer(), &anchor_pins()?)?;
+    let reservation_view = verify_economic_state_view(reservation_view, &anchor_pins()?)?;
     let reservation = verify_admitted_channel_reservation(&proposal, &prepared, &reservation_view)?;
     let mut dispatch_effect = ready_effect;
     dispatch_effect.state = EconomicEffectStateV1::DispatchCommitted;
@@ -1074,9 +1159,9 @@ fn build_advance_fixture(
         .position(|head| head.resource_key == dispatch_effect.resource_head_key())
         .ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
     dispatched_view.heads[dispatch_index] = dispatch_head;
-    dispatched_view.seal(&Keypair::from_seed(&[61; 32]))?;
-    let dispatched_view = verify_economic_state_view(dispatched_view, &anchor_pins())?;
-    verify_economic_state_batch_commit(&dispatch_advance, &dispatched_view, &anchor_pins())?;
+    dispatched_view.seal(&anchor_signer(), &anchor_pins()?)?;
+    let dispatched_view = verify_economic_state_view(dispatched_view, &anchor_pins()?)?;
+    verify_economic_state_batch_commit(&dispatch_advance, &dispatched_view, &anchor_pins()?)?;
     let actual_charge = MonetaryAmount {
         units: actual_charge_units,
         currency: "USD".to_owned(),
@@ -1155,14 +1240,14 @@ fn build_advance_fixture(
             })),
             trust_level: TrustLevel::Mediated,
             tenant_id: Some("channel-tenant".to_owned()),
-            signer: kernel.public_key().id(),
+            signer: kernel_key.id(),
             subject: None,
         },
-        &kernel,
+        kernel.receipt_key(),
     )?;
     let receipt = VerifiedAdmissionReceipt::from_kernel_verified(
         raw_receipt.clone(),
-        &kernel.public_key(),
+        &original,
         &operation,
         &context,
         &tool_outcome,
@@ -1197,10 +1282,11 @@ fn build_advance_fixture(
         .transpose()?;
     let channel_receipt = verify_channel_receipt_binding(
         &raw_receipt,
-        &kernel.public_key(),
+        &kernel_key.id(),
         &reservation,
         &channel_fixture.open,
         atom.as_ref(),
+        &receipt_pins(&kernel_key)?,
     )?;
     let next_body = build_channel_state_transition(
         &prior,
@@ -1209,7 +1295,7 @@ fn build_advance_fixture(
         &channel_fixture.open,
     )?;
     let signed_next = SignedChannelStateV1 {
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &next_body,
             channel_fixture.trust.payee_id.clone(),
             channel_fixture.trust.payee_key_epoch,
@@ -1224,6 +1310,7 @@ fn build_advance_fixture(
         &channel_receipt,
         &channel_fixture.open,
         &channel_fixture.trust,
+        &keys,
     )?;
     let terminal_lifecycle = ChannelLifecycleViewV1 {
         latest_state_digest: next.digest()?,
@@ -1327,13 +1414,15 @@ fn build_advance_fixture(
         &receipt,
         &tool_outcome,
         &context,
-        &kernel,
+        &kernel.receipt_signer()?,
+        &original,
     )?;
     let terminal_outcome = verify_channel_terminal_outcome_commitment(
         &signed_terminal_outcome,
-        &kernel.public_key(),
+        &kernel_key.id(),
         &reservation,
         receipt.receipt(),
+        &receipt_pins(&kernel_key)?,
     )?;
     let verified_advance = verify_channel_terminal_advance(
         &channel_fixture.open,
@@ -1371,6 +1460,7 @@ fn build_fixture(actual_charge_units: u64, suffix: &str) -> TestResult<ChannelPr
         &base.receipt,
         &base.tool_outcome,
         &base.advance,
+        &original_authority(&base.operation)?,
     )?;
     Ok(ChannelProjectionFixture {
         base,
@@ -1546,10 +1636,12 @@ fn channel_terminal_constructor_derives_exact_positive_and_zero_charge_records()
             kinds.contains(&AdmissionProjectionRecordKind::Obligation),
             obligation_expected
         );
-        let terminal = fixture
-            .base
-            .operation
-            .apply_terminal_projection(&projection, &capabilities())?;
+        let terminal = fixture.base.operation.apply_terminal_projection(
+            &projection,
+            &capabilities(),
+            &original_authority(&fixture.base.operation)?,
+            AdmissionAuthorityUse::Fresh,
+        )?;
         assert_eq!(terminal.state(), AdmissionOperationState::Completed);
     }
     Ok(())
@@ -1558,14 +1650,21 @@ fn channel_terminal_constructor_derives_exact_positive_and_zero_charge_records()
 #[test]
 fn kernel_terminal_outcome_adapter_derives_exact_private_evidence() -> TestResult<()> {
     let fixture = build_fixture(7, "kernel-outcome-adapter")?;
-    let kernel = Keypair::from_seed(&[36; 32]);
+    let kernel = TestOriginalReceipt::from_seed(36)?;
+    let signer = kernel.receipt_signer()?;
+    let original = kernel.authority(
+        fixture.base.operation.binding(),
+        AdmissionAuthorityUse::Fresh,
+    )?;
+    let kernel_key = kernel.receipt_key().public_key();
     let signed = sign_channel_terminal_outcome_commitment(
         &fixture.base.operation,
         &fixture.base.reservation,
         &fixture.base.receipt,
         &fixture.base.tool_outcome,
         &fixture.base.context,
-        &kernel,
+        &signer,
+        &original,
     )?;
     let expected_result = EconomicContentV1::Inline {
         value: serde_json::to_value(&fixture.base.tool_outcome)?,
@@ -1590,14 +1689,16 @@ fn kernel_terminal_outcome_adapter_derives_exact_private_evidence() -> TestResul
         signed.body.terminalized_at_unix_ms,
         fixture.base.context.trusted_time_unix_ms
     );
+    let pins = receipt_pins(&kernel_key)?;
     verify_channel_terminal_outcome_commitment(
         &signed,
-        &kernel.public_key(),
+        &kernel_key.id(),
         &fixture.base.reservation,
         fixture.base.receipt.receipt(),
+        &pins,
     )?;
     for (label, kernel_signature) in
-        crate::wrapper_refusals::refused_signatures(&kernel, &signed.body)
+        crate::wrapper_refusals::refused_signatures(kernel.receipt_key(), &signed.body)
     {
         let refused = SignedChannelTerminalOutcomeCommitmentV1 {
             kernel_signature,
@@ -1607,9 +1708,10 @@ fn kernel_terminal_outcome_adapter_derives_exact_private_evidence() -> TestResul
             matches!(
                 verify_channel_terminal_outcome_commitment(
                     &refused,
-                    &kernel.public_key(),
+                    &kernel_key.id(),
                     &fixture.base.reservation,
                     fixture.base.receipt.receipt(),
+                    &pins,
                 ),
                 Err(ChannelError::AuthorityVerification)
             ),
@@ -1624,7 +1726,8 @@ fn kernel_terminal_outcome_adapter_derives_exact_private_evidence() -> TestResul
         &alternate.base.receipt,
         &alternate.base.tool_outcome,
         &fixture.base.context,
-        &kernel,
+        &signer,
+        &original,
     )
     .is_err());
     assert!(sign_channel_terminal_outcome_commitment(
@@ -1633,7 +1736,8 @@ fn kernel_terminal_outcome_adapter_derives_exact_private_evidence() -> TestResul
         &fixture.base.receipt,
         &fixture.base.tool_outcome,
         &fixture.base.context,
-        &kernel,
+        &signer,
+        &original,
     )
     .is_err());
     Ok(())
@@ -1808,6 +1912,9 @@ fn resigned_terminal_envelope_rejects_substituted_obligation_record() -> TestRes
 #[test]
 fn channel_receipt_rejects_every_substituted_obligation_binding() -> TestResult<()> {
     let fixture = build_fixture(7, "obligation-substitution")?;
+    let kernel_key = TestOriginalReceipt::from_seed(36)?
+        .receipt_key()
+        .public_key();
     let atom = fixture
         .base
         .atom
@@ -1843,10 +1950,11 @@ fn channel_receipt_rejects_every_substituted_obligation_binding() -> TestResult<
         assert!(
             verify_channel_receipt_binding(
                 fixture.base.receipt.receipt(),
-                &fixture.base.receipt.receipt().kernel_key,
+                &kernel_key.id(),
                 &fixture.base.reservation,
                 &fixture.base.open,
                 Some(&substituted),
+                &receipt_pins(&kernel_key)?,
             )
             .is_err(),
             "substituted obligation field was accepted: {field}"
@@ -1872,6 +1980,7 @@ fn channel_terminal_constructor_rejects_receipt_and_tool_outcome_substitution() 
         &alternate_receipt.receipt,
         &fixture.base.tool_outcome,
         &fixture.base.advance,
+        &original_authority(&fixture.base.operation)?,
     )
     .is_err());
 
@@ -1889,6 +1998,7 @@ fn channel_terminal_constructor_rejects_receipt_and_tool_outcome_substitution() 
         &fixture.base.receipt,
         &alternate_outcome.tool_outcome,
         &fixture.base.advance,
+        &original_authority(&fixture.base.operation)?,
     )
     .is_err());
 

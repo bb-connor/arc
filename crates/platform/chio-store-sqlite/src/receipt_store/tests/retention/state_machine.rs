@@ -87,9 +87,9 @@ fn prop_retention_preserves_append_invariant() -> Result<(), Box<dyn std::error:
         let mut appended_ids: BTreeSet<String> = BTreeSet::new();
         {
             phase("open");
-            let store = SqliteReceiptStore::open(&path).map_err(map_err)?;
+            let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).map_err(map_err)?;
             store
-                .enable_background_checkpoints(super::super::support::signer(&keypair, 2))
+                .enable_background_checkpoints(super::super::support::signer(&checkpoint_test_keypair(), 2))
                 .map_err(map_err)?;
             for (i, op) in ops.iter().enumerate() {
                 // Non-monotonic timestamps within an aged band to exercise
@@ -161,7 +161,7 @@ fn prop_retention_preserves_append_invariant() -> Result<(), Box<dyn std::error:
         // The verified-head seed runs on the commit-writer thread, so flush
         // to drain it before sampling health; until the seed completes the
         // head reads poisoned and the writer serves closed.
-        let reopened = SqliteReceiptStore::open(&path).map_err(map_err)?;
+        let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).map_err(map_err)?;
         reopened.flush_receipt_writes().map_err(map_err)?;
         prop_assert!(reopened.receipt_store_health().map_err(map_err)?.healthy);
 
