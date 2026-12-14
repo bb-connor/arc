@@ -78,7 +78,6 @@ Provenance fields must be nonempty; library validation does not prove their trut
 `serde_json` and `toml` decode fixtures and peer locks.
 `reqwest` and `tiny_http` support local HTTP fixture traffic.
 `tempfile` holds temporary runtime state.
-Optional `chio-selective-disclosure` and `chio-workflow` support BBS tests.
 The larger dev-dependency graph exposes production crates to regression tests.
 
 ## Verification
