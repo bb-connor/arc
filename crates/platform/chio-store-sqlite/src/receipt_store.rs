@@ -9,7 +9,7 @@ use std::time::Duration;
 use chacha20poly1305::aead::rand_core::{OsRng, RngCore};
 use chio_core::canonical::{canonical_json_bytes, CanonicalBytes};
 use chio_core::capability::{scope::ChioScope, token::CapabilityToken};
-use chio_core::crypto::{sha256_hex, Keypair, Signature};
+use chio_core::crypto::{sha256_hex, Signature};
 use chio_core::receipt::checkpoint::{KernelCheckpoint, KernelCheckpointBody};
 use chio_core::receipt::evidence::ReceiptReadBoundary;
 use chio_core::receipt::evidence::{
@@ -1507,8 +1507,10 @@ fn receipt_commit_actor_loop(
                             &health,
                             rollback_anchor,
                             sink_qualification,
-                            trust,
-                            checkpoint_keys,
+                            WriterCheckpointTrust {
+                                trust,
+                                keys: checkpoint_keys,
+                            },
                         ) {
                             flush_barrier_error = Some(error);
                         }
@@ -1704,8 +1706,10 @@ fn handle_non_append_command(
                             rollback_anchor,
                             job,
                             trust,
-                            &trusted,
-                            &checkpoints,
+                            ReceiptVerifyKeys {
+                                trusted: &trusted,
+                                checkpoints: &checkpoints,
+                            },
                         )
                     } else {
                         let (respond, succeeded) = match job {
@@ -1800,8 +1804,10 @@ fn handle_non_append_command(
                                     health,
                                     rollback_anchor,
                                     sink_qualification,
-                                    trust,
-                                    checkpoint_keys,
+                                    WriterCheckpointTrust {
+                                        trust,
+                                        keys: checkpoint_keys,
+                                    },
                                 );
                             }
                         }
@@ -1942,8 +1948,10 @@ fn handle_non_append_command(
                     verified_ceiling,
                     rollback_anchor,
                     &health.clock,
-                    &trusted,
-                    &checkpoints,
+                    ReceiptVerifyKeys {
+                        trusted: &trusted,
+                        checkpoints: &checkpoints,
+                    },
                 )
             }))
             .unwrap_or_else(|payload| Err(receipt_writer_job_panic_error(&payload)));
@@ -2005,8 +2013,10 @@ fn handle_non_append_command(
                         health,
                         rollback_anchor,
                         sink_qualification,
-                        trust,
-                        checkpoint_keys,
+                        WriterCheckpointTrust {
+                            trust,
+                            keys: checkpoint_keys,
+                        },
                     );
                 }
             }
@@ -2089,8 +2099,10 @@ fn handle_non_append_command(
                             health,
                             rollback_anchor,
                             sink_qualification,
-                            trust,
-                            checkpoint_keys,
+                            WriterCheckpointTrust {
+                                trust,
+                                keys: checkpoint_keys,
+                            },
                         );
                     }
                     Ok(())
@@ -2230,6 +2242,13 @@ fn handle_non_append_command(
 /// error (if any) so a flush-as-checkpoint-barrier caller can surface it to its
 /// co-drained flush waiters; the durable append/write path ignores the return
 /// and stays fail-closed via `last_error`.
+/// Receipt trust and the checkpoint key slot a writer checkpoint build reads.
+#[derive(Clone, Copy)]
+struct WriterCheckpointTrust<'a> {
+    trust: &'a ReceiptTrustSource,
+    keys: &'a CheckpointKeySlot,
+}
+
 fn build_due_checkpoints_and_record(
     pool: &Pool<SqliteConnectionManager>,
     head: &mut VerifiedHead,
@@ -2237,8 +2256,7 @@ fn build_due_checkpoints_and_record(
     health: &ReceiptCommitWriterHealth,
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     sink_qualification: Option<&ReceiptSinkQualification>,
-    trust: &ReceiptTrustSource,
-    checkpoint_keys: &CheckpointKeySlot,
+    checkpoint_trust: WriterCheckpointTrust<'_>,
 ) -> Option<ReceiptStoreError> {
     let signer = checkpoint_signer.as_ref()?;
     // Panic isolation: a panic mid-build
@@ -2253,8 +2271,7 @@ fn build_due_checkpoints_and_record(
             rollback_anchor,
             sink_qualification,
             &health.clock,
-            trust,
-            checkpoint_keys,
+            checkpoint_trust,
         )
     }))
     .unwrap_or_else(|payload| Err(receipt_writer_job_panic_error(&payload)));
@@ -2287,9 +2304,12 @@ fn build_due_checkpoints(
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     sink_qualification: Option<&ReceiptSinkQualification>,
     clock: &crate::store_clock::StoreClock,
-    trust: &ReceiptTrustSource,
-    checkpoint_keys: &CheckpointKeySlot,
+    checkpoint_trust: WriterCheckpointTrust<'_>,
 ) -> Result<bool, ReceiptStoreError> {
+    let WriterCheckpointTrust {
+        trust,
+        keys: checkpoint_keys,
+    } = checkpoint_trust;
     if signer.max_batch == 0 {
         return Ok(false); // ADR-0008: batch_size 0 disables checkpointing
     }
@@ -2321,8 +2341,10 @@ fn build_due_checkpoints(
         rollback_anchor,
         clock,
         trust,
-        &trusted,
-        &checkpoints,
+        ReceiptVerifyKeys {
+            trusted: &trusted,
+            checkpoints: &checkpoints,
+        },
     )
     .map(|advanced| refreshed || advanced)
 }
@@ -2340,9 +2362,12 @@ fn maybe_build_checkpoint(
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
     trust: &ReceiptTrustSource,
-    trusted: &Arc<TrustedKernelKeys>,
-    checkpoints: &CheckpointKeys<'_>,
+    keys: ReceiptVerifyKeys<'_>,
 ) -> Result<bool, ReceiptStoreError> {
+    let ReceiptVerifyKeys {
+        trusted,
+        checkpoints,
+    } = keys;
     if signer.max_batch == 0 {
         return Ok(false);
     }
@@ -2509,34 +2534,6 @@ fn resync_head_after_write(
     head.claim_log_count = checked_claim_count(head.claim_log_count, &[delta_count])?;
     head.claim_log_max_seq = post_max;
     verify_head_against_latest_checkpoint(connection, head, trusted, checkpoints)
-}
-
-#[cfg(test)]
-fn commit_receipt_batch(
-    pool: &Pool<SqliteConnectionManager>,
-    head_state: &mut WriterHeadState,
-    incremental_verification: bool,
-    rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
-    requests: Vec<ReceiptCommitRequest>,
-    health: &ReceiptCommitWriterHealth,
-    trust: &ReceiptTrustSource,
-    checkpoint_keys: &CheckpointKeySlot,
-) -> Option<ReceiptStoreError> {
-    commit_receipt_batch_with_completions(
-        pool,
-        head_state,
-        ReceiptWriterQualification {
-            trust,
-            incremental_verification,
-            rollback_anchor,
-            sink_qualification: None,
-            checkpoint_keys,
-        },
-        requests,
-        health,
-        Vec::new(),
-        Vec::new(),
-    )
 }
 
 fn commit_receipt_batch_with_completions(
@@ -3023,9 +3020,12 @@ fn execute_anchored_receipt_write(
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     job: WriterClosure,
     trust: &ReceiptTrustSource,
-    trusted: &Arc<TrustedKernelKeys>,
-    checkpoints: &CheckpointKeys<'_>,
+    keys: ReceiptVerifyKeys<'_>,
 ) -> (WriterResponder, ReceiptWriterJobState) {
+    let ReceiptVerifyKeys {
+        trusted,
+        checkpoints,
+    } = keys;
     let tx = match connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
         Ok(tx) => tx,
         Err(error) => {
@@ -3276,7 +3276,7 @@ pub(crate) mod retained_read;
 mod session_certificate_read;
 pub use session_certificate_read::{
     collect_retained_session_receipts_read_only, RetainedSessionReceipt, RetainedSessionReceipts,
-    RetainedSessionSnapshotCoverage,
+    RetainedSessionSnapshotCoverage, SessionReadTrust,
 };
 
 #[path = "receipt_store/evidence_retention.rs"]
@@ -4438,7 +4438,7 @@ mod receipt_commit_actor_tests {
 
     fn actor_test_keys() -> Result<ReceiptTrustSource, Box<dyn std::error::Error>> {
         use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
-        let key = Keypair::from_seed(&[43; 32]).public_key();
+        let key = chio_core::crypto::Keypair::from_seed(&[43; 32]).public_key();
         let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())])?;
         Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new(
             [key],
@@ -4448,7 +4448,7 @@ mod receipt_commit_actor_tests {
 
     fn actor_test_receipt() -> Result<ChioReceipt, ReceiptStoreError> {
         use chio_core::crypto::{AuthorityRole, RoleSigner};
-        let keypair = Keypair::from_seed(&[43; 32]);
+        let keypair = chio_core::crypto::Keypair::from_seed(&[43; 32]);
         ChioReceipt::sign(
             chio_core::receipt::body::ChioReceiptBody {
                 id: String::new(),

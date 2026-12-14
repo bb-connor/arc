@@ -4,6 +4,7 @@ use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::ReceiptAttributionMetadata,
 };
+use chio_core::Ppm;
 use chio_reputation::{
     compute_local_scorecard, BudgetUsageRecord, CapabilityLineageRecord, IncidentRecord,
     LocalReputationCorpus, MetricValue, ReputationConfig,
@@ -114,7 +115,7 @@ fn scoring_config(seed: u8) -> ReputationConfig {
         .unwrap_or_else(|error| panic!("distinct test receipt keys: {error:?}"))
 }
 
-fn score_value(score: MetricValue, label: &str) -> f64 {
+fn score_value(score: MetricValue, label: &str) -> Ppm {
     match score.as_option() {
         Some(value) => value,
         None => panic!("{label} score should be present"),
@@ -225,10 +226,10 @@ fn local_scorecard_renormalizes_when_incidents_are_unavailable() {
         scorecard.incident_correlation.score,
         MetricValue::Unknown
     ));
-    assert!(matches!(scorecard.composite_score, MetricValue::Known(value) if value > 0.0));
-    assert!(scorecard.effective_weight_sum < 1.0);
+    assert!(matches!(scorecard.composite_score, MetricValue::Known(value) if value > Ppm::ZERO));
+    assert!(scorecard.effective_weight_sum_ppm < Ppm::ONE);
     assert!(
-        matches!(scorecard.boundary_pressure.deny_ratio, MetricValue::Known(value) if value > 0.0)
+        matches!(scorecard.boundary_pressure.deny_ratio, MetricValue::Known(value) if value > Ppm::ZERO)
     );
 }
 
@@ -354,11 +355,11 @@ fn structural_delegation_hygiene_scores_attenuating_delegator_above_passthrough(
     assert_eq!(scorecard.delegation_hygiene.delegations_observed, 2);
     assert!(matches!(
         scorecard.delegation_hygiene.score,
-        MetricValue::Known(value) if value > 0.45 && value < 0.85
+        MetricValue::Known(value) if value.get() > 450_000 && value.get() < 850_000
     ));
     assert!(matches!(
         scorecard.delegation_hygiene.scope_reduction_rate,
-        MetricValue::Known(value) if value > 0.0 && value < 1.0
+        MetricValue::Known(value) if value > Ppm::ZERO && value < Ppm::ONE
     ));
 }
 
@@ -412,15 +413,15 @@ fn expanded_child_grants_do_not_score_as_reductions() {
     assert_eq!(scorecard.delegation_hygiene.delegations_observed, 1);
     assert_eq!(
         scorecard.delegation_hygiene.scope_reduction_rate,
-        MetricValue::Known(0.0)
+        MetricValue::Known(Ppm::ZERO)
     );
     assert_eq!(
         scorecard.delegation_hygiene.budget_reduction_rate,
-        MetricValue::Known(0.0)
+        MetricValue::Known(Ppm::ZERO)
     );
     assert_eq!(
         scorecard.delegation_hygiene.ttl_reduction_rate,
-        MetricValue::Known(1.0)
+        MetricValue::Known(Ppm::ONE)
     );
 }
 
@@ -670,8 +671,8 @@ fn mature_agent_scores_above_concerning_agent() {
     let concerning_value = score_value(concerning_score.composite_score, "concerning");
 
     assert!(mature_value > concerning_value);
-    assert!(mature_value > 0.6);
-    assert!(concerning_value < 0.5);
+    assert!(mature_value.get() > 600_000);
+    assert!(concerning_value.get() < 500_000);
 }
 
 fn scoring_corpus(seed: u8) -> LocalReputationCorpus {

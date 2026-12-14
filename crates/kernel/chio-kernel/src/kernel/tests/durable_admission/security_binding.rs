@@ -1,6 +1,7 @@
 //! Stable trusted identity must be checked before durable terminal recovery.
 
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -18,6 +19,17 @@ pub(super) fn matching(request: &ToolCallRequest) -> Result<Vec<MatchingGrant<'_
         request.model_metadata.as_ref(),
     )
     .map_err(|error| KernelError::Internal(error.to_string()))
+}
+
+pub(super) fn verified(
+    kernel: &ChioKernel,
+    snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+    request: &ToolCallRequest,
+    now_ms: u64,
+) -> Result<chio_kernel_core::VerifiedCapability, KernelError> {
+    kernel
+        .verify_capability_full_pre_admit(snapshot, &request.capability, None, now_ms / 1000)
+        .map_err(KernelError::Internal)
 }
 
 pub(super) fn context(
@@ -85,6 +97,7 @@ fn evaluate(
 ) -> Result<ToolCallResponse, KernelError> {
     if let Some(parent) = parent {
         kernel.evaluate_tool_call_with_nested_flow_client_and_security_context(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             parent,
             request,
             &mut NoopNestedFlowClient,
@@ -241,7 +254,7 @@ fn security_bound_oversized_request_is_refused_before_admission() -> TestResult 
         Some("durable admission failed: admission operation invariant failed: retained request exceeds its artifact bound")
     );
     assert!(response.output.is_none());
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(
         response
             .receipt
@@ -268,9 +281,11 @@ fn changed_security_identity_is_rejected_before_dispatch_capture() -> TestResult
     let original = context(&request, 1)?;
     let changed = context(&request, 2)?;
     let snapshot = kernel.authority_snapshot();
+    let verified = verified(&kernel, &snapshot, &request, now)?;
     let mut admission = kernel
         .begin_durable_tool_admission_for_transport(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
                 original.as_v1().tenant_id().as_str(),
             ),
@@ -298,6 +313,8 @@ fn changed_security_identity_is_rejected_before_dispatch_capture() -> TestResult
     kernel.mark_durable_capture_pending(&snapshot, &mut admission, now)?;
     let operation = store.operation();
     let result = kernel.freeze_and_commit_durable_dispatch(
+        &snapshot,
+        &verified,
         &mut admission,
         &request.capability,
         &mut budget,

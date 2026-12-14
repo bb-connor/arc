@@ -10,7 +10,8 @@ fn compliance_certificate_rejects_empty_invalid_and_non_compliant_receipts() {
         required_guards: vec!["fs_guard".to_string()],
         authorized_scopes: vec!["fs/".to_string()],
         expected_tenant_id: None,
-        trusted_kernel_keys: std::collections::BTreeSet::from([signer.public_key().to_hex()]),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
+        trusted_checkpoint_keys: None,
     };
 
     let empty = generate_compliance_certificate(
@@ -199,9 +200,9 @@ fn compliance_certificate_rejects_mixed_kernel_keys() {
     let signer_b = Keypair::generate();
     assert_ne!(signer_a.public_key(), signer_b.public_key());
     let config = ComplianceConfig {
-        trusted_kernel_keys: std::collections::BTreeSet::from([
-            signer_a.public_key().to_hex(),
-            signer_b.public_key().to_hex(),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[
+            signer_a.public_key(),
+            signer_b.public_key(),
         ]),
         ..ComplianceConfig::default()
     };
@@ -299,7 +300,8 @@ fn compliance_certificate_round_trips_and_detects_full_bundle_tampering() {
         required_guards: vec!["fs_guard".to_string()],
         authorized_scopes: vec!["fs/".to_string()],
         expected_tenant_id: None,
-        trusted_kernel_keys: std::collections::BTreeSet::from([signer.public_key().to_hex()]),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
+        trusted_checkpoint_keys: None,
     };
 
     let cert = generate_compliance_certificate(
@@ -325,7 +327,7 @@ fn compliance_certificate_round_trips_and_detects_full_bundle_tampering() {
     assert!(lightweight.summary.contains("not reverified"));
 
     let untrusted_config = ComplianceConfig {
-        trusted_kernel_keys: std::collections::BTreeSet::new(),
+        trusted_kernel_keys: None,
         ..config.clone()
     };
     let untrusted = verify_compliance_certificate(
@@ -414,10 +416,11 @@ fn compliance_verification_signer_mismatch_omits_redundant_body_reason() {
         required_guards: vec!["fs_guard".to_string()],
         authorized_scopes: vec!["fs/".to_string()],
         expected_tenant_id: None,
-        trusted_kernel_keys: std::collections::BTreeSet::from([
-            receipt_signer.public_key().to_hex(),
-            certificate_signer.public_key().to_hex(),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[
+            receipt_signer.public_key(),
+            certificate_signer.public_key(),
         ]),
+        trusted_checkpoint_keys: None,
     };
 
     let mut cert = generate_compliance_certificate(
@@ -430,7 +433,7 @@ fn compliance_verification_signer_mismatch_omits_redundant_body_reason() {
     .expect("certificate should generate");
     let body_bytes = chio_core::canonical::CanonicalBytes::from_serializable(&cert.body)
         .expect("certificate body should serialize");
-    cert.signer_key = certificate_signer.public_key();
+    cert.signer = certificate_signer.public_key().id();
     cert.signature = certificate_signer
         .sign_wrapped(COMPLIANCE_CERTIFICATE_SCHEMA, &body_bytes)
         .expect("certificate body should sign");
@@ -442,7 +445,7 @@ fn compliance_verification_signer_mismatch_omits_redundant_body_reason() {
     assert!(
         result
             .summary
-            .contains("certificate signer does not match body kernel key"),
+            .contains("certificate signer does not match body receipt signer"),
         "summary must name signer mismatch: {}",
         result.summary
     );
@@ -480,7 +483,8 @@ fn compliance_certificate_serializes_snake_case() {
         required_guards: vec!["fs_guard".to_string()],
         authorized_scopes: vec!["fs/".to_string()],
         expected_tenant_id: None,
-        trusted_kernel_keys: std::collections::BTreeSet::from([signer.public_key().to_hex()]),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
+        trusted_checkpoint_keys: None,
     };
 
     let cert = generate_compliance_certificate(
@@ -493,7 +497,7 @@ fn compliance_certificate_serializes_snake_case() {
     .expect("certificate should generate");
 
     let json = serde_json::to_value(&cert).expect("certificate should serialize");
-    assert!(json.get("signer_key").is_some());
+    assert!(json.get("signer").is_some());
     assert!(json.get("signerKey").is_none());
     let body = json
         .get("body")
@@ -501,7 +505,7 @@ fn compliance_certificate_serializes_snake_case() {
         .expect("body should be an object");
     assert!(body.get("session_id").is_some());
     assert!(body.get("receipt_count").is_some());
-    assert!(body.get("kernel_key").is_some());
+    assert!(body.get("receipt_signer").is_some());
     assert!(body.get("sessionId").is_none());
 }
 
@@ -510,7 +514,7 @@ fn compliance_diagnostic_categories_match_actual_refusals() {
     let signer = Keypair::from_seed(&[87; 32]);
     let config = ComplianceConfig {
         budget_limit: 1,
-        trusted_kernel_keys: std::collections::BTreeSet::from([signer.public_key().to_hex()]),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
         ..ComplianceConfig::default()
     };
     let empty = generate_compliance_certificate(

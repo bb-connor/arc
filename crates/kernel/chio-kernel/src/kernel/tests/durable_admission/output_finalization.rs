@@ -1,8 +1,6 @@
 use super::*;
 use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
-use crate::kernel::receipt_identity::ReceiptTenant;
-use crate::kernel::OriginalEvaluationAuthority;
 use crate::post_invocation::PostInvocationHookIdentity;
 use chio_core_types::crypto::AuthorityRole;
 
@@ -112,19 +110,6 @@ fn output_fixture(
     }
 }
 
-fn original<'a>(
-    kernel: &'a ChioKernel,
-    snapshot: &'a Arc<KernelAuthoritySnapshot>,
-    request: &'a ToolCallRequest,
-) -> OriginalEvaluationAuthority<'a> {
-    OriginalEvaluationAuthority::for_test_evaluation(
-        kernel,
-        snapshot,
-        request,
-        ReceiptTenant::LocalSystem,
-    )
-    .expect("preselect exact local evaluation")
-}
 
 fn assert_terminal_identity(
     response: &ToolCallResponse,
@@ -149,7 +134,6 @@ fn assert_terminal_identity(
 fn durable_post_invocation_identity_binds_transformed_output_and_replay() {
     let OutputFixture {
         kernel,
-        snapshot,
         request,
         store,
         invocations,
@@ -163,11 +147,9 @@ fn durable_post_invocation_identity_binds_transformed_output_and_replay() {
             }));
         },
     );
-    let initial = original(&kernel, &snapshot, &request);
-    let retry = original(&kernel, &snapshot, &request);
 
     let response = kernel
-        .evaluate_tool_call_blocking(initial, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("versioned post hook dispatch");
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(
@@ -184,7 +166,7 @@ fn durable_post_invocation_identity_binds_transformed_output_and_replay() {
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 
     let replay = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("versioned post hook replay");
     assert_eq!(replay.output, response.output);
     assert_eq!(replay.receipt.id, response.receipt.id);
@@ -213,11 +195,9 @@ fn durable_redaction_cannot_upgrade_incomplete_transport_and_replay_is_exactly_o
             }));
         },
     );
-    let initial = original(&kernel, &snapshot, &request);
-    let retry = original(&kernel, &snapshot, &request);
 
     let response = kernel
-        .evaluate_tool_call_blocking(initial, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("durable incomplete stream finalization");
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -245,7 +225,7 @@ fn durable_redaction_cannot_upgrade_incomplete_transport_and_replay_is_exactly_o
     assert_terminal_identity(&response, &store.operation(), &snapshot);
 
     let replay = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("durable incomplete stream replay");
     assert_eq!(replay.output, response.output);
     assert_eq!(replay.receipt.id, response.receipt.id);
@@ -301,13 +281,10 @@ fn durable_redaction_recovery_uses_the_recorded_stream_limits() {
         store: store.clone(),
     }));
 
-    let recovered_snapshot = recovered_kernel.authority_snapshot();
-    let initial = original(&kernel, &snapshot, &request);
-    let retry = original(&recovered_kernel, &recovered_snapshot, &request);
     store.fail_next_evaluation_begin();
 
     kernel
-        .evaluate_tool_call_blocking(initial, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("injected finalization crash");
     assert_eq!(
         store.operation().state(),
@@ -316,7 +293,7 @@ fn durable_redaction_recovery_uses_the_recorded_stream_limits() {
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 
     let recovered = recovered_kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("recover redacted stream with recorded limits");
     assert_eq!(recovered.verdict, Verdict::Deny);
     assert_terminal_identity(&recovered, &store.operation(), &snapshot);
@@ -335,7 +312,7 @@ fn durable_redaction_recovery_uses_the_recorded_stream_limits() {
 fn durable_post_invocation_identity_change_cannot_replace_recovered_finalization() {
     let OutputFixture {
         kernel,
-        snapshot,
+        snapshot: _,
         request,
         store,
         invocations,
@@ -375,12 +352,9 @@ fn durable_post_invocation_identity_change_cannot_replace_recovered_finalization
         store: store.clone(),
     }));
 
-    let recovered_snapshot = recovered_kernel.authority_snapshot();
-    let initial = original(&kernel, &snapshot, &request);
-    let retry = original(&recovered_kernel, &recovered_snapshot, &request);
     store.fail_next_evaluation_begin();
     kernel
-        .evaluate_tool_call_blocking(initial, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("injected finalization crash");
     assert_eq!(
         store.operation().state(),
@@ -394,7 +368,7 @@ fn durable_post_invocation_identity_change_cannot_replace_recovered_finalization
     store.rotate_fence(rotated_fence);
     let retained = store.operation();
     let error = recovered_kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("identity substitution must preserve the original finalization");
 
     // Changing the plan changes the immutable binding. Fresh lookup now

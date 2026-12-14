@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
 
-use chio_core_types::canonical_json_bytes;
-use chio_core_types::crypto::{KeyId, PublicKey};
-use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
+use chio_core_types::crypto::KeyId;
 
 use super::*;
 
@@ -27,63 +25,6 @@ const DPOP_SWEEP_INTERVAL_SECS: i64 = 3_600;
 /// idempotency keys as its proof slots expire.
 const RETAINED_BINDINGS_PER_NONCE_SLOT: i64 = 64;
 
-pub const HOSTED_PRINCIPAL_LIFECYCLE_SCHEMA: &str = "chio.finding.hosted-principal-lifecycle.v1";
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum HostedPrincipalLifecycleOperation {
-    Provision,
-    Disable,
-    RoleChange,
-    KeyRotation,
-    EmergencyRevoke,
-}
-
-impl HostedPrincipalLifecycleOperation {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Provision => "provision",
-            Self::Disable => "disable",
-            Self::RoleChange => "role_change",
-            Self::KeyRotation => "key_rotation",
-            Self::EmergencyRevoke => "emergency_revoke",
-        }
-    }
-
-    pub(crate) fn parse(value: &str) -> Result<Self, HostedMarketStoreError> {
-        match value {
-            "provision" => Ok(Self::Provision),
-            "disable" => Ok(Self::Disable),
-            "role_change" => Ok(Self::RoleChange),
-            "key_rotation" => Ok(Self::KeyRotation),
-            "emergency_revoke" => Ok(Self::EmergencyRevoke),
-            _ => Err(HostedMarketStoreError::Decode(
-                "principal lifecycle operation label",
-            )),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct HostedPrincipalLifecycleBody {
-    pub schema: String,
-    pub tenant_id: String,
-    pub principal_id: String,
-    pub operation: HostedPrincipalLifecycleOperation,
-    pub role: HostedPrincipalRole,
-    pub capability_public_key_hex: Option<String>,
-    pub overlap_expires_at: Option<u64>,
-    pub previous_event_sha256: Option<String>,
-    pub created_at: u64,
-}
-
-pub type SignedHostedPrincipalLifecycleEvent = SignedExportEnvelope<HostedPrincipalLifecycleBody>;
-
-impl SignedExportPayload for HostedPrincipalLifecycleBody {
-    const SCHEMA_ID: &'static str = HOSTED_PRINCIPAL_LIFECYCLE_SCHEMA;
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostedSecurityEventOutcome {
     Inserted,
@@ -91,49 +32,6 @@ pub enum HostedSecurityEventOutcome {
 }
 
 impl PostgresFindingMarketStore {
-    pub async fn apply_principal_lifecycle(
-        &self,
-        tenant: &HostedTenantId,
-        expected_signer: &PublicKey,
-        event: &SignedHostedPrincipalLifecycleEvent,
-    ) -> Result<HostedJobWriteOutcome, HostedMarketStoreError> {
-        let body = &event.body;
-        let envelope = validate_principal_lifecycle_event(tenant, expected_signer, event)?;
-        let event_sha256 = sha256_hex(&envelope);
-        let mut transaction = self.begin_tenant(tenant).await?;
-        let outcome: i16 = sqlx::query_scalar(
-            r#"SELECT chio_finding_market_apply_principal_event(
-                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
-            )"#,
-        )
-        .bind(tenant.as_str())
-        .bind(event_sha256)
-        .bind(&body.principal_id)
-        .bind(body.operation.as_str())
-        .bind(body.role.as_str())
-        .bind(body.capability_public_key_hex.as_deref())
-        .bind(
-            body.overlap_expires_at
-                .map(|value| checked_i64(value, "principal key overlap"))
-                .transpose()?,
-        )
-        .bind(body.previous_event_sha256.as_deref())
-        .bind(event.signer_key.to_hex())
-        .bind(envelope)
-        .bind(checked_i64(body.created_at, "principal lifecycle time")?)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(unavailable)?;
-        let outcome = match outcome {
-            0 => HostedJobWriteOutcome::Inserted,
-            1 => HostedJobWriteOutcome::ExactReplay,
-            2 => return Err(HostedMarketStoreError::Conflict),
-            _ => return Err(HostedMarketStoreError::Unavailable),
-        };
-        transaction.commit().await.map_err(unavailable)?;
-        Ok(outcome)
-    }
-
     pub async fn get_principal(
         &self,
         tenant: &HostedTenantId,
@@ -174,7 +72,7 @@ impl PostgresFindingMarketStore {
                      principal.capability_key_id = $2
                      OR EXISTS (
                          SELECT 1
-                         FROM chio_finding_market_principal_key_id_overlaps AS overlap
+                         FROM chio_finding_market_principal_key_overlaps AS overlap
                          WHERE overlap.tenant_id = principal.tenant_id
                            AND overlap.principal_id = principal.principal_id
                            AND overlap.capability_key_id = $2
@@ -665,68 +563,6 @@ impl PostgresFindingMarketStore {
         transaction.commit().await.map_err(unavailable)?;
         Ok(key_outcome)
     }
-}
-
-pub(crate) fn validate_principal_lifecycle_event(
-    tenant: &HostedTenantId,
-    expected_signer: &PublicKey,
-    event: &SignedHostedPrincipalLifecycleEvent,
-) -> Result<Vec<u8>, HostedMarketStoreError> {
-    let body = &event.body;
-    if body.schema != HOSTED_PRINCIPAL_LIFECYCLE_SCHEMA
-        || body.tenant_id != tenant.as_str()
-        || event.signer_key != *expected_signer
-        || expected_signer.is_weak_ed25519()
-        || !matches!(event.verify_signature(expected_signer), Ok(true))
-        || body.created_at == 0
-    {
-        return Err(HostedMarketStoreError::Invalid("principal lifecycle"));
-    }
-    validate_identifier(&body.principal_id, MAX_PRINCIPAL_ID_BYTES)
-        .map_err(|_| HostedMarketStoreError::Invalid("principal_id"))?;
-    if let Some(key) = body.capability_public_key_hex.as_deref() {
-        let parsed = chio_core_types::PublicKey::from_hex(key)
-            .map_err(|_| HostedMarketStoreError::Invalid("capability_public_key"))?;
-        if parsed.is_weak_ed25519() || parsed.to_hex() != key {
-            return Err(HostedMarketStoreError::Invalid("capability_public_key"));
-        }
-    }
-    if let Some(previous) = body.previous_event_sha256.as_deref() {
-        validate_digest(previous, "principal lifecycle predecessor")?;
-    }
-    match body.operation {
-        HostedPrincipalLifecycleOperation::Provision
-            if body.previous_event_sha256.is_some() || body.overlap_expires_at.is_some() =>
-        {
-            return Err(HostedMarketStoreError::Invalid("principal lifecycle"));
-        }
-        HostedPrincipalLifecycleOperation::KeyRotation => {
-            let overlap = body
-                .overlap_expires_at
-                .ok_or(HostedMarketStoreError::Invalid("principal key overlap"))?;
-            if body.previous_event_sha256.is_none()
-                || body.capability_public_key_hex.is_none()
-                || overlap <= body.created_at
-                || overlap > body.created_at.saturating_add(86_400)
-            {
-                return Err(HostedMarketStoreError::Invalid("principal key overlap"));
-            }
-        }
-        HostedPrincipalLifecycleOperation::Disable
-        | HostedPrincipalLifecycleOperation::RoleChange
-        | HostedPrincipalLifecycleOperation::EmergencyRevoke
-            if body.previous_event_sha256.is_none() || body.overlap_expires_at.is_some() =>
-        {
-            return Err(HostedMarketStoreError::Invalid("principal lifecycle"));
-        }
-        _ => {}
-    }
-    let envelope = canonical_json_bytes(event)
-        .map_err(|_| HostedMarketStoreError::Invalid("principal lifecycle"))?;
-    if envelope.is_empty() || envelope.len() > MAX_SECURITY_EVENT_BYTES {
-        return Err(HostedMarketStoreError::Invalid("principal lifecycle"));
-    }
-    Ok(envelope)
 }
 
 #[allow(clippy::too_many_arguments)]

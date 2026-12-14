@@ -4,7 +4,7 @@ use chio_adversarial_suite::{bundled_cases, AttackClass, CaseError, ExpectedVerd
 
 const ATTEST_CLASSES: &[AttackClass] = &[
     AttackClass::AnchorGrafted,
-    AttackClass::SigstoreBundlePayloadMismatch,
+    AttackClass::SignedArtifactPayloadMismatch,
 ];
 
 #[test]

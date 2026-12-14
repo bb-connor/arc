@@ -4,11 +4,14 @@ use chio_kernel::ReceiptStore;
 
 use crate::receipt_store::SqliteReceiptStore;
 
-use super::support::{make_receipt, make_receipt_with_currency, temp_sqlite_path, ReceiptCost};
+use super::support::{
+    make_receipt, make_receipt_with_currency, open_store, receipt_trust, temp_sqlite_path, with_issuer,
+    ReceiptCost,
+};
 #[test]
 fn test_query_no_filters() {
     let (_path_dir, path) = temp_sqlite_path("rq-no-filters");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     for i in 0..5usize {
         let r = make_receipt(
@@ -45,7 +48,7 @@ fn test_query_no_filters() {
 #[test]
 fn test_query_filter_capability_id() {
     let (_path_dir, path) = temp_sqlite_path("rq-cap-id");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     store
         .append_chio_receipt(&make_receipt(
@@ -102,7 +105,7 @@ fn test_query_filter_capability_id() {
 #[test]
 fn test_query_filter_tool_server() {
     let (_path_dir, path) = temp_sqlite_path("rq-tool-server");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     store
         .append_chio_receipt(&make_receipt(
@@ -159,7 +162,7 @@ fn test_query_filter_tool_server() {
 #[test]
 fn test_query_filter_tool_name() {
     let (_path_dir, path) = temp_sqlite_path("rq-tool-name");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     store
         .append_chio_receipt(&make_receipt(
@@ -216,7 +219,7 @@ fn test_query_filter_tool_name() {
 #[test]
 fn test_query_filter_outcome() {
     let (_path_dir, path) = temp_sqlite_path("rq-outcome");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     store
         .append_chio_receipt(&make_receipt(
@@ -276,7 +279,7 @@ fn test_query_filter_outcome() {
 #[test]
 fn test_query_filter_time_range_since() {
     let (_path_dir, path) = temp_sqlite_path("rq-since");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     store
         .append_chio_receipt(&make_receipt(
@@ -337,7 +340,7 @@ fn test_query_filter_time_range_since() {
 #[test]
 fn test_query_filter_time_range_until() {
     let (_path_dir, path) = temp_sqlite_path("rq-until");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     store
         .append_chio_receipt(&make_receipt(
@@ -398,7 +401,7 @@ fn test_query_filter_time_range_until() {
 #[test]
 fn test_query_filter_time_range_both() {
     let (_path_dir, path) = temp_sqlite_path("rq-time-both");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     store
         .append_chio_receipt(&make_receipt(
@@ -467,7 +470,7 @@ fn test_query_filter_time_range_both() {
 #[test]
 fn test_query_filter_cost_range_min() {
     let (_path_dir, path) = temp_sqlite_path("rq-min-cost");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     // No cost (no financial metadata).
     store
@@ -530,7 +533,7 @@ fn test_query_filter_cost_range_min() {
 #[test]
 fn test_query_filter_cost_range_max() {
     let (_path_dir, path) = temp_sqlite_path("rq-max-cost");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     // No cost (no financial metadata).
     store
@@ -593,7 +596,7 @@ fn test_query_filter_cost_range_max() {
 #[test]
 fn test_query_filter_cost_range_both() {
     let (_path_dir, path) = temp_sqlite_path("rq-cost-both");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     store
         .append_chio_receipt(&make_receipt(
@@ -665,7 +668,7 @@ fn test_query_filter_cost_range_both() {
 #[test]
 fn cost_filters_preserve_full_u64_order() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("rq-cost-u64-order");
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = open_store(&path)?;
     let signed_max = u64::try_from(i64::MAX)?;
     let costs = [0, signed_max, signed_max + 1, u64::MAX];
     for (index, cost) in costs.into_iter().enumerate() {
@@ -753,7 +756,12 @@ fn cost_filters_preserve_full_u64_order() -> Result<(), Box<dyn std::error::Erro
 #[test]
 fn cost_query_uses_one_reader_for_page_and_count() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("rq-cost-one-reader");
-    let store = SqliteReceiptStore::open_with_pool_sizes(&path, 1, 1)?;
+    let store = with_issuer(SqliteReceiptStore::open_with_pool_sizes(
+        &path,
+        1,
+        1,
+        receipt_trust()?,
+    )?)?;
     store.append_chio_receipt(&make_receipt(
         "one-reader",
         "cap-1",
@@ -784,7 +792,7 @@ fn cost_query_uses_one_reader_for_page_and_count() -> Result<(), Box<dyn std::er
 #[test]
 fn cost_filters_require_one_valid_currency() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("rq-cost-currency");
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = open_store(&path)?;
     for (id, currency) in [("usd", "USD"), ("eur", "EUR")] {
         store.append_chio_receipt(&make_receipt_with_currency(
             id,
@@ -856,7 +864,7 @@ fn cost_filters_require_one_valid_currency() -> Result<(), Box<dyn std::error::E
 #[test]
 fn test_query_combined_filters() {
     let (_path_dir, path) = temp_sqlite_path("rq-combined");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     // cap-A, allow, ts=200
     store

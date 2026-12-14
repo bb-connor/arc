@@ -135,18 +135,14 @@ fn runtime_loopback_receipt_metadata(
     }))
 }
 
-type RuntimeLoopbackPolicyInputs = (
+type RuntimeLoopbackTrustInputs = (
     chio_runtime_core::SignedRuntimeVerifierTrustBundle,
     Vec<chio_runtime_core::RuntimeTrustedVerifierKey>,
-    chio_runtime_core::SignedRuntimePheromoneQueryReport,
-    chio_runtime_core::SignedRuntimePheromonePolicy,
-    chio_runtime_core::SignedRuntimePeerWeights,
 );
 
-pub(crate) fn runtime_loopback_policy_inputs(
+pub(crate) fn runtime_loopback_trust_inputs(
     step: &RuntimeLoopbackStep,
-    evaluation_now_unix_ms: u64,
-) -> Result<RuntimeLoopbackPolicyInputs, RuntimeLoopbackError> {
+) -> Result<RuntimeLoopbackTrustInputs, RuntimeLoopbackError> {
     let verifier_key = chio_core::Keypair::from_seed(&[1_u8; 32]);
     let verifier_id = step.admission_profile.verifier_id.clone();
     let key_id = "verifier-key-1".to_string();
@@ -180,90 +176,7 @@ pub(crate) fn runtime_loopback_policy_inputs(
                     "Chio runtime loopback trust signing: {error}"
                 ))
             })?;
-    let weights_body = chio_runtime_core::RuntimePeerWeights {
-        schema: chio_runtime_core::CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA.to_string(),
-        verifier_id: verifier_id.clone(),
-        key_id: key_id.clone(),
-        reputation_epoch: 7,
-        issued_at_unix_ms,
-        expires_at_unix_ms,
-        weights: vec![chio_runtime_core::RuntimePeerWeight {
-            peer_kernel_id: step.request.host_kernel_id.clone(),
-            weight: 1.0,
-        }],
-    };
-    let peer_weights_sha256 = chio_runtime_core::runtime_peer_weights_sha256(&weights_body)
-        .map_err(|error| {
-            RuntimeLoopbackError::message(format!(
-                "Chio runtime loopback peer weights hash: {error}"
-            ))
-        })?;
-    let policy_body = chio_runtime_core::RuntimePheromonePolicy {
-        schema: chio_runtime_core::CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA.to_string(),
-        policy_id: "policy-runtime-loopback-risk".to_string(),
-        verifier_id: verifier_id.clone(),
-        key_id: key_id.clone(),
-        policy_version: 1,
-        mode: "enforce".to_string(),
-        issued_at_unix_ms,
-        expires_at_unix_ms,
-        allowed_reputation_epochs: vec![7],
-        max_query_report_age_ms: 60_000,
-        min_distinct_origin_pairs: 1,
-        runtime_trust_bundle_sha256: step.admission_bundle.trust_bundle_sha256.clone(),
-        peer_weights_sha256,
-        rules: vec![chio_runtime_core::RuntimePheromonePolicyRule {
-            rule_id: "review-high-runtime-risk".to_string(),
-            subject_class: "workflow.destructive_step".to_string(),
-            subject_class_namespace: "chio.runtime".to_string(),
-            action_class_id: "*".to_string(),
-            direction: "deny_if_at_or_above".to_string(),
-            threshold_total_strength: 0.9,
-            effect: "require_review".to_string(),
-        }],
-    };
-    let signed_policy =
-        chio_core::receipt::lineage::SignedExportEnvelope::sign(policy_body, &verifier_key)
-            .map_err(|error| {
-                RuntimeLoopbackError::message(format!(
-                    "Chio runtime loopback policy signing: {error}"
-                ))
-            })?;
-    let signed_weights =
-        chio_core::receipt::lineage::SignedExportEnvelope::sign(weights_body, &verifier_key)
-            .map_err(|error| {
-                RuntimeLoopbackError::message(format!(
-                    "Chio runtime loopback peer weights signing: {error}"
-                ))
-            })?;
-    let query_report_body = serde_json::json!({
-        "schema": "chio.pheromone.query-report.v1",
-        "accepted": true,
-        "concentration": {
-            "subjectClass": "workflow.destructive_step",
-            "subjectClassNamespace": "chio.runtime",
-            "totalStrength": 0.1,
-            "distinctOriginPairs": 1,
-            "reputationEpoch": 7,
-            "evaluatedAtUnixMs": evaluation_now_unix_ms.saturating_sub(2_000)
-        }
-    });
-    let signed_query_report = chio_core::receipt::lineage::SignedExportEnvelope::sign(
-        chio_runtime_core::RuntimePheromoneQueryReport(query_report_body),
-        &verifier_key,
-    )
-    .map_err(|error| {
-        RuntimeLoopbackError::message(format!(
-            "Chio runtime loopback pheromone query report signing: {error}"
-        ))
-    })?;
-    Ok((
-        signed_trust,
-        trusted_keys,
-        signed_query_report,
-        signed_policy,
-        signed_weights,
-    ))
+    Ok((signed_trust, trusted_keys))
 }
 
 pub(crate) fn execute_runtime_loopback_step(
@@ -456,17 +369,14 @@ pub(crate) fn execute_runtime_loopback_step(
     } else {
         None
     };
-    let (signed_trust, trusted_keys, query_report, signed_policy, signed_weights) =
-        runtime_loopback_policy_inputs(step, now_unix_ms)?;
+    let (signed_trust, trusted_keys) = runtime_loopback_trust_inputs(step)?;
     kernel.set_runtime_admission_hook(std::sync::Arc::new(
         chio_runtime_core::ChioRuntimeAdmissionHook::new(
             step.admission_profile.clone(),
             hook_store,
             binding,
         )
-        .with_runtime_trust_input(signed_trust, trusted_keys)
-        .with_pheromone_query_report(query_report)
-        .with_runtime_pheromone_policy(signed_policy, signed_weights),
+        .with_runtime_trust_input(signed_trust, trusted_keys),
     ));
     kernel.register_tool_server(Box::new(RuntimeLoopbackToolServer {
         id: step.request.server_id.clone(),
@@ -572,7 +482,7 @@ fn runtime_loopback_agent_keypair(step_index: usize) -> chio_core::Keypair {
 
 #[cfg(test)]
 mod tests {
-    use super::{runtime_loopback_policy_inputs, runtime_loopback_receipt_metadata};
+    use super::{runtime_loopback_receipt_metadata, runtime_loopback_trust_inputs};
     use crate::scenario::RuntimeLoopbackStep;
 
     fn fixed_hash(ch: char) -> String {
@@ -617,24 +527,15 @@ mod tests {
     }
 
     #[test]
-    fn runtime_loopback_policy_inputs_emit_chio_runtime_schemas(
+    fn runtime_loopback_trust_inputs_emit_chio_runtime_schemas(
     ) -> Result<(), crate::RuntimeLoopbackError> {
         let step = runtime_loopback_step();
 
-        let (signed_trust, _trusted_keys, _query_report, signed_policy, signed_weights) =
-            runtime_loopback_policy_inputs(&step, 1_800_000_010_000)?;
+        let (signed_trust, _trusted_keys) = runtime_loopback_trust_inputs(&step)?;
 
         assert_eq!(
             signed_trust.body.schema,
             chio_runtime_core::CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA
-        );
-        assert_eq!(
-            signed_weights.body.schema,
-            chio_runtime_core::CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA
-        );
-        assert_eq!(
-            signed_policy.body.schema,
-            chio_runtime_core::CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA
         );
         Ok(())
     }

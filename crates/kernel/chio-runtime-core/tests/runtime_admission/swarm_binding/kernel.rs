@@ -16,7 +16,7 @@ fn required_swarm_kernel_dispatches_verified_capability_and_signs_binding() -> T
         "{response:#?}"
     );
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::verify_kernel_receipt(&kernel, &response.receipt)?);
     let metadata = response
         .receipt
         .metadata
@@ -41,7 +41,13 @@ fn required_swarm_kernel_denies_omission_or_capability_substitution_before_tool(
         let expected = if substitution {
             let mut body = request.capability.body();
             body.expires_at -= 1;
-            request.capability = CapabilityToken::sign(body, &swarm_witness_keypair())?;
+            request.capability = CapabilityToken::sign(
+                body,
+                &chio_core_types::crypto::RoleSigner::new(
+                    chio_core_types::crypto::AuthorityRole::Capability,
+                    std::sync::Arc::new(swarm_witness_keypair()),
+                ),
+            )?;
             "chio_swarm_authority_rejected"
         } else {
             request.governed_intent = None;
@@ -55,7 +61,7 @@ fn required_swarm_kernel_denies_omission_or_capability_substitution_before_tool(
             "{response:#?}"
         );
         assert_eq!(invocations.load(Ordering::SeqCst), 0);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(crate::verify_kernel_receipt(&kernel, &response.receipt)?);
         assert_eq!(
             response
                 .receipt

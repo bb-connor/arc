@@ -5,14 +5,59 @@ use chio_kernel::admission_operation::runtime_participant::{
     RuntimeParticipantAuthorityBindingV1, RuntimeParticipantDisposition,
 };
 use chio_kernel::admission_operation::{AdmissionIdentifier, RuntimeSourcePort};
-use chio_kernel::{ChioKernel, KernelConfig, Verdict};
+use chio_core_types::crypto::{AuthorityRole, KeySet, RoleSigner};
+use chio_kernel::{
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, Verdict,
+};
 use chio_store_sqlite::SqliteAuthorityStore;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const NOW: u64 = 1_800_000_001_000;
+
+/// Kernel signing slots with `receipt` under Receipt and a fresh key for
+/// every other role.
+pub(super) fn test_kernel_authorities(receipt: Keypair) -> TestResult<Arc<KernelAuthorities>> {
+    kernel_authorities(receipt, None)
+}
+
+/// As [`test_kernel_authorities`], with `dsse` under ExemptDsse for
+/// bilateral co-signing.
+pub(super) fn test_federated_kernel_authorities(
+    receipt: Keypair,
+    dsse: Keypair,
+) -> TestResult<Arc<KernelAuthorities>> {
+    kernel_authorities(
+        receipt,
+        Some(RoleSigner::new(AuthorityRole::ExemptDsse, Arc::new(dsse))),
+    )
+}
+
+fn kernel_authorities(
+    receipt: Keypair,
+    exempt_dsse: Option<RoleSigner>,
+) -> TestResult<Arc<KernelAuthorities>> {
+    let fresh = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let profile = if exempt_dsse.is_some() {
+        AuthorityProfile::CheckpointingFederated
+    } else {
+        AuthorityProfile::Checkpointing
+    };
+    Ok(Arc::new(KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt)),
+            dispatch: fresh(AuthorityRole::Dispatch),
+            capability: fresh(AuthorityRole::Capability),
+            checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse,
+        },
+        profile,
+    )?))
+}
 
 #[path = "operation_owned/faults.rs"]
 mod faults;
@@ -198,14 +243,14 @@ impl Fixture {
     pub(super) fn hook(
         &self,
     ) -> TestResult<ChioRuntimeAdmissionHook<SqliteRuntimeOrchestrationStore>> {
-        self.hook_with_inputs(signed_policy_inputs(0.1)?)
+        self.hook_with_inputs(signed_trust_inputs()?)
     }
 
     fn hook_with_inputs(
         &self,
-        inputs: SignedPolicyInputs,
+        inputs: SignedTrustInputs,
     ) -> TestResult<ChioRuntimeAdmissionHook<SqliteRuntimeOrchestrationStore>> {
-        let (trust, keys, report, policy, weights) = inputs;
+        let (trust, keys) = inputs;
         Ok(ChioRuntimeAdmissionHook::new(
             profile(),
             SqliteRuntimeOrchestrationStore::open_with_clock(
@@ -215,8 +260,6 @@ impl Fixture {
             self.binding.clone(),
         )
         .with_runtime_trust_input(trust, keys)
-        .with_pheromone_query_report(report)
-        .with_runtime_pheromone_policy(policy, weights)
         .with_swarm_graph_source(Arc::new(IssuedGraphs(self.authority.work_graph_store()))))
     }
 
@@ -226,20 +269,33 @@ impl Fixture {
         durable: bool,
         read_only: bool,
     ) -> TestResult<ChioKernel> {
-        self.kernel_with_key(hook, durable, read_only, Keypair::generate())
+        self.kernel_with_authorities(
+            hook,
+            durable,
+            read_only,
+            test_kernel_authorities(Keypair::generate())?,
+        )
     }
 
-    fn kernel_with_key(
+    /// A kernel over `authorities`, so a restarted kernel can keep its keys.
+    /// It pins the two test capability issuers.
+    fn kernel_with_authorities(
         &self,
         hook: impl RuntimeAdmissionHook + 'static,
         durable: bool,
         read_only: bool,
-        keypair: Keypair,
+        authorities: Arc<KernelAuthorities>,
     ) -> TestResult<ChioKernel> {
+        let capability_issuers = KeySet::from_untrusted_keys([
+            capability_issuer().public_key(),
+            swarm_witness_keypair().public_key(),
+        ])?;
         let mut kernel = ChioKernel::new_with_clock(
             KernelConfig {
-                keypair,
-                ca_public_keys: vec![self.request.capability.issuer.clone()],
+                authorities,
+                verify_only_keys: BTreeMap::new(),
+                capability_issuers,
+                capability_trust_roots: BTreeMap::new(),
                 max_delegation_depth: 5,
                 policy_hash: sha256_hex(b"live-runtime-custody-test"),
                 allow_sampling: false,
@@ -256,7 +312,7 @@ impl Fixture {
                 deadlines: chio_kernel::HotPathDeadlineConfig::default(),
             },
             chio_test_support::clock::clock(),
-        );
+        )?;
         if durable {
             kernel.set_durable_admission_store(
                 Arc::new(self.authority.admission_operation_store()),
@@ -283,7 +339,7 @@ fn live_owned_runtime_dispatch_retains_claim_and_real_trust_floor() -> TestResul
     let response = kernel.evaluate_tool_call_blocking(&fixture.request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::verify_kernel_receipt(&kernel, &response.receipt)?);
     let metadata = response
         .receipt
         .metadata

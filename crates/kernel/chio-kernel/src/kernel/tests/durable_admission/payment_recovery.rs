@@ -98,20 +98,6 @@ impl PaymentOrigin {
         )?;
         Ok(verified)
     }
-
-    fn paid_evaluation<'a>(
-        &'a self,
-        kernel: &'a ChioKernel,
-        request: &'a ToolCallRequest,
-    ) -> Result<crate::OriginalEvaluationAuthority<'a>, KernelError> {
-        crate::OriginalEvaluationAuthority::for_test_budgeted_evaluation(
-            kernel,
-            &self.snapshot,
-            request,
-            &self.policy,
-            &self.enrollment,
-        )
-    }
 }
 
 struct RetainedRail {
@@ -311,7 +297,7 @@ fn assert_cost_terminal(
             serde_json::json!({"paid_output": true})
         ))
     );
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(kernel))?);
     assert_eq!(
         store.operation().state(),
         AdmissionOperationState::Completed
@@ -486,15 +472,9 @@ fn review_payment_startup_isolates_an_unrecoverable_operation() -> TestResult {
         &verified,
         &origin.subject,
     )?;
-    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel,
-        &origin.snapshot,
-        &request,
-        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-    )?;
     store.fail_next_evaluation_begin();
     let error = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .err()
         .ok_or("injected evaluation begin failure was accepted")?;
     assert!(matches!(error, KernelError::AdmissionRecovery(failure)
@@ -537,7 +517,7 @@ fn review_payment_live_prepaid_refusal_signs_deny_after_confirmed_refund() -> Te
     kernel.add_post_invocation_hook(Box::new(PrepaymentRefusalHook(store.clone())));
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(
         store.operation().state(),
         AdmissionOperationState::CompensatedBeforeDispatch

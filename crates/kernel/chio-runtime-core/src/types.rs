@@ -6,11 +6,7 @@ use chio_core_types::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::schema::{
-    CHIO_PHEROMONE_QUERY_REPORT_SCHEMA, CHIO_RUNTIME_ADMISSION_REPORT_SCHEMA,
-    CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA, CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA,
-    CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA,
-};
+use crate::schema::CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -63,84 +59,6 @@ impl SignedExportPayload for RuntimeVerifierTrustBundle {
 }
 
 pub type SignedRuntimeVerifierTrustBundle = SignedExportEnvelope<RuntimeVerifierTrustBundle>;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RuntimePeerWeight {
-    pub peer_kernel_id: String,
-    pub weight: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RuntimePeerWeights {
-    pub schema: String,
-    pub verifier_id: String,
-    pub key_id: String,
-    pub reputation_epoch: u64,
-    pub issued_at_unix_ms: u64,
-    pub expires_at_unix_ms: u64,
-    pub weights: Vec<RuntimePeerWeight>,
-}
-
-impl SignedExportPayload for RuntimePeerWeights {
-    const SCHEMA_ID: &'static str = CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA;
-}
-
-pub type SignedRuntimePeerWeights = SignedExportEnvelope<RuntimePeerWeights>;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RuntimePheromonePolicyRule {
-    pub rule_id: String,
-    pub subject_class: String,
-    pub subject_class_namespace: String,
-    pub action_class_id: String,
-    pub direction: String,
-    pub threshold_total_strength: f64,
-    pub effect: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RuntimePheromonePolicy {
-    pub schema: String,
-    pub policy_id: String,
-    pub verifier_id: String,
-    pub key_id: String,
-    pub policy_version: u64,
-    pub mode: String,
-    pub issued_at_unix_ms: u64,
-    pub expires_at_unix_ms: u64,
-    pub allowed_reputation_epochs: Vec<u64>,
-    pub max_query_report_age_ms: u64,
-    pub min_distinct_origin_pairs: u64,
-    pub runtime_trust_bundle_sha256: String,
-    pub peer_weights_sha256: String,
-    pub rules: Vec<RuntimePheromonePolicyRule>,
-}
-
-impl SignedExportPayload for RuntimePheromonePolicy {
-    const SCHEMA_ID: &'static str = CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA;
-}
-
-pub type SignedRuntimePheromonePolicy = SignedExportEnvelope<RuntimePheromonePolicy>;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RuntimePheromonePolicyDecision {
-    pub schema: String,
-    pub enforced: bool,
-    pub decision: String,
-    pub policy_id: String,
-    pub policy_sha256: String,
-    pub query_report_sha256: String,
-    pub peer_weights_sha256: String,
-    pub reputation_epoch: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub matched_rule_id: Option<String>,
-    pub reason_code: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -414,6 +332,9 @@ pub struct BuyerAttestationReviewSource {
 pub struct BuyerAttestationReviewTrustContext<'a> {
     pub verifier_trust_bundle: &'a serde_json::Value,
     pub verification_context: &'a serde_json::Value,
+    /// The buyer's independently configured Receipt keys. Packaged receipts
+    /// verify only under these pins, never under a key the package carries.
+    pub trusted_receipt_keys: &'a chio_kernel::receipt_store::TrustedKernelKeys,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -487,44 +408,8 @@ pub struct RuntimeAdmissionReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_code: Option<String>,
     pub checks: Vec<RuntimeAdmissionCheck>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pheromone_advisory: Option<RuntimePheromoneAdvisory>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pheromone_policy_decision: Option<RuntimePheromonePolicyDecision>,
     pub receipt_metadata: serde_json::Value,
 }
-
-impl SignedExportPayload for RuntimeAdmissionReport {
-    const SCHEMA_ID: &'static str = CHIO_RUNTIME_ADMISSION_REPORT_SCHEMA;
-}
-
-pub type SignedRuntimeAdmissionReport = SignedExportEnvelope<RuntimeAdmissionReport>;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RuntimePheromoneAdvisory {
-    pub source_report_sha256: String,
-    pub accepted: bool,
-    pub subject_class: String,
-    pub subject_class_namespace: String,
-    pub total_strength: f64,
-    #[serde(default)]
-    pub distinct_origin_pairs: u64,
-    pub reputation_epoch: u64,
-    pub evaluated_at_unix_ms: u64,
-    pub observe_only: bool,
-}
-
-/// A pheromone query report exactly as the pheromone runtime emits it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct RuntimePheromoneQueryReport(pub serde_json::Value);
-
-impl SignedExportPayload for RuntimePheromoneQueryReport {
-    const SCHEMA_ID: &'static str = CHIO_PHEROMONE_QUERY_REPORT_SCHEMA;
-}
-
-pub type SignedRuntimePheromoneQueryReport = SignedExportEnvelope<RuntimePheromoneQueryReport>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -1,6 +1,8 @@
 use chio_core::capability::scope::ChioScope;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::root_authority::Sha256Digest;
 use chio_core::tenant_index::KeyedIndexValue;
 use serde_json::{json, Value};
@@ -25,15 +27,15 @@ fn local_as_row(edit: impl FnOnce(&mut Value)) -> TestResult<RootRow> {
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-1".into(),
-            issuer: exchange.public_key(),
-            subject: Keypair::from_seed(&[3; 32]).public_key(),
+            issuer: exchange.public_key().id(),
+            subject: Keypair::from_seed(&[3; 32]).public_key().id(),
             scope: scope.clone(),
             issued_at: 995,
             expires_at: 1_300,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &exchange,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(exchange.clone())),
     )?;
     let mut context = json!({
         "schema": "chio.delegation-context.v1",

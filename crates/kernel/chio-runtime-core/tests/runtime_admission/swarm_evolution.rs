@@ -28,7 +28,7 @@ fn versions_with_headroom(
         chain.hops[0].scope_subset_proof =
             compute_attenuation_witness(&runtime_swarm_scope(3), &scope)?;
         chain.hops[0].witness_signature =
-            sign_swarm_delegation_witness_hop(chain, &chain.hops[0], &swarm_witness_keypair())?;
+            sign_swarm_delegation_witness_hop(chain, &chain.hops[0], &swarm_witness_signer())?;
     }
     next.join_receipts.clear();
     next.terminal_receipts.clear();
@@ -80,15 +80,18 @@ pub(super) fn capability(task: &str) -> TestResult<CapabilityToken> {
             delegation_chain: old.delegation_chain,
             aggregate_invocation_budget: None,
         },
-        &swarm_witness_keypair(),
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(swarm_witness_keypair()),
+        ),
     )?)
 }
 
 fn resign_graph(bundle: &mut SwarmAuthorityBundle) -> TestResult {
     bundle.task_graph.signature =
-        sign_swarm_task_graph(&bundle.task_graph, &swarm_witness_keypair())?;
+        sign_swarm_task_graph(&bundle.task_graph, &swarm_witness_signer())?;
     for token in &mut bundle.continuation_tokens {
-        token.graph_sha256 = canonical_test_hash(&bundle.task_graph)?;
+        token.graph_sha256 = swarm_task_graph_ref(&bundle.task_graph)?;
         if let Some(id) = &token.witness_chain_ref {
             let chain = bundle
                 .witness_chains
@@ -97,7 +100,7 @@ fn resign_graph(bundle: &mut SwarmAuthorityBundle) -> TestResult {
                 .ok_or("witness")?;
             token.witness_chain_sha256 = Some(canonical_test_hash(chain)?);
         }
-        token.signature = sign_swarm_continuation_token(token, &swarm_witness_keypair())?;
+        token.signature = sign_swarm_continuation_token(token, &swarm_witness_signer())?;
     }
     Ok(())
 }
@@ -137,7 +140,7 @@ fn issued_versions_resolve_exactly_across_restart() -> TestResult {
     authority.work_graph_store().advance(
         &canonical_test_hash(&prior)?,
         next.clone(),
-        &trusted_swarm_witness_keys(),
+        &swarm_witness_pins()?,
         &authority.mutation_fence(),
         NOW,
     )?;

@@ -235,15 +235,8 @@ impl LocalEchoSelection {
         assert_eq!(request.tool_name, "read_file");
         assert_eq!(request.agent_id, self.subject.to_hex());
         assert_eq!(request.capability.subject, self.subject);
-        let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-            kernel,
-            &self.snapshot,
-            request,
-            self.tenant,
-        )
-        .expect("verify the original local echo request");
         let response = kernel
-            .evaluate_tool_call_blocking(original, request)
+            .evaluate_tool_call_blocking(request)
             .unwrap();
         assert!(response
             .receipt
@@ -1969,7 +1962,7 @@ impl ReceiptStore for CheckpointCapableWithBackgroundStore {
 
     fn enable_background_checkpoints(
         &self,
-        _keypair: Keypair,
+        _signer: RoleSigner,
         _max_batch: u64,
     ) -> Result<bool, ReceiptStoreError> {
         // Genuinely installs a signer.

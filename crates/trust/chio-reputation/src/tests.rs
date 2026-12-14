@@ -272,8 +272,21 @@ mod tests {
 
     #[test]
     fn metric_value_clamps_inputs() {
-        assert_eq!(MetricValue::known(-1.0), MetricValue::Known(0.0));
-        assert_eq!(MetricValue::known(2.0), MetricValue::Known(1.0));
+        assert_eq!(MetricValue::known(-1.0), MetricValue::Known(Ppm::ZERO));
+        assert_eq!(MetricValue::known(2.0), MetricValue::Known(Ppm::ONE));
+        assert_eq!(MetricValue::known(f64::NAN), MetricValue::Unknown);
+        assert_eq!(MetricValue::known(f64::INFINITY), MetricValue::Unknown);
+    }
+
+    #[test]
+    fn metric_value_decodes_only_integer_ppm() {
+        let known: MetricValue = serde_json::from_str(r#"{"state":"known","value_ppm":250000}"#)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(known, MetricValue::Known(Ppm::from_const(250_000)));
+        let float_ppm = r#"{"state":"known","value_ppm":0.25}"#;
+        assert!(serde_json::from_str::<MetricValue>(float_ppm).is_err());
+        let float_value = r#"{"state":"known","value":0.25}"#;
+        assert!(serde_json::from_str::<MetricValue>(float_value).is_err());
     }
 
     #[test]

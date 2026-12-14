@@ -393,11 +393,10 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         outcome_recorded_at_unix_ms: 1_700,
         terminalized_at_unix_ms: 1_750,
     };
-    let terminal_outcome = SignedChannelTerminalOutcomeCommitmentV1 {
-        kernel_signature: terminal_outcome_body.sign(&authority_key)?,
-        kernel_key: authority_key.public_key(),
-        body: terminal_outcome_body,
-    };
+    let terminal_outcome = SignedChannelTerminalOutcomeCommitmentV1::sign(
+        terminal_outcome_body,
+        &role_signer(AuthorityRole::Receipt, &authority_key),
+    )?;
     Ok(vec![
         ("channel-close.v1.json", serde_json::to_value(close)?),
         ("channel-dispute.v1.json", serde_json::to_value(dispute)?),
@@ -487,6 +486,9 @@ fn replay_schema_fixture(artifacts: &[(&'static str, Value)]) -> Result<Value, s
         .as_str()
         .ok_or_else(|| std::io::Error::other("missing reservation operation id"))?
         .to_owned();
+    // The schema checks the sig1. text form only, so any well-formed
+    // signature stands in for the anchor signature here.
+    let anchor_signature = funding["authoritySignature"]["signature"].clone();
     let checkpoint_digest = digest("schema-replay-checkpoint");
     let anchor_view = serde_json::json!({
         "schema": "chio.economy.anchor-view.v1",
@@ -503,7 +505,7 @@ fn replay_schema_fixture(artifacts: &[(&'static str, Value)]) -> Result<Value, s
         "observedAt": 1_700,
         "signerKeyId": "schema-anchor-key",
         "signerKeyEpoch": 1,
-        "anchorSignature": "00".repeat(64)
+        "anchorSignature": anchor_signature
     });
     Ok(serde_json::json!({
         "format": CHANNEL_TRANSITION_REPLAY_FORMAT,
@@ -513,13 +515,12 @@ fn replay_schema_fixture(artifacts: &[(&'static str, Value)]) -> Result<Value, s
                 "openTrust": {},
                 "fundingAuthority": {},
                 "reservationAuthority": {},
-                "trustedKernelKey": "11".repeat(32),
+                "trustedKernelKeyId": Keypair::from_seed(&[36; 32]).public_key().id(),
                 "anchor": {
                     "anchorId": "schema-anchor",
                     "namespace": "schema-namespace",
-                    "signerKeyId": "schema-anchor-key",
-                    "signerKeyEpoch": 1,
-                    "signerPublicKey": "22".repeat(32)
+                    "signerKeyId": Keypair::from_seed(&[37; 32]).public_key().id(),
+                    "signerKeyEpoch": 1
                 }
             },
             "authorityPinsDigest": digest("schema-replay-authorities"),
@@ -678,7 +679,7 @@ fn signed_channel_artifacts_require_canonical_crypto_strings() -> TestResult {
     ];
     for (mutations, fragment) in [
         (key_id_mutations.to_vec(), "invalid key id"),
-        (signature_mutations.to_vec(), "noncanonical"),
+        (signature_mutations.to_vec(), "signature text"),
     ] {
         for mutation in mutations {
             assert_schema_violation(
@@ -706,19 +707,31 @@ fn terminal_outcome_schema_and_wire_reject_noncanonical_or_unknown_fields() -> T
     assert_eq!(serde_json::to_value(decoded)?, artifact);
 
     let crypto_mutations = [
-        mutate_string(&artifact, "/kernelKey", str::to_ascii_uppercase)?,
-        mutate_string(&artifact, "/kernelKey", |value| format!("0x{value}"))?,
-        mutate_string(&artifact, "/kernelSignature", str::to_ascii_uppercase)?,
-        mutate_string(&artifact, "/kernelSignature", |value| format!("0x{value}"))?,
+        (
+            mutate_string(&artifact, "/signer", str::to_ascii_uppercase)?,
+            "invalid key id",
+        ),
+        (
+            mutate_string(&artifact, "/signer", |value| format!("0x{value}"))?,
+            "invalid key id",
+        ),
+        (
+            mutate_string(&artifact, "/kernelSignature", str::to_ascii_uppercase)?,
+            "signature text",
+        ),
+        (
+            mutate_string(&artifact, "/kernelSignature", |value| format!("0x{value}"))?,
+            "signature text",
+        ),
     ];
-    for mutation in crypto_mutations {
+    for (mutation, fragment) in crypto_mutations {
         assert_schema_violation(
             validate_schema("channel-terminal-outcome-commitment.v1.json", &mutation),
             "does not match",
         );
         assert_json_error(
             serde_json::from_value::<SignedChannelTerminalOutcomeCommitmentV1>(mutation),
-            "noncanonical",
+            fragment,
         );
     }
 

@@ -24,15 +24,19 @@ use chio_keyring::{
 use chio_test_support::prelude::*;
 
 use chio_core_types::crypto::SignedSealDelegation;
-use chio_keyring::test_support::{delegate_seal_key, seal_key_log_head, TestSealKey};
-use chio_keyring::{LogPosition, SealEvidence};
+use chio_keyring::test_support::{
+    delegate_seal_key, enrolled_genesis_policy, seal_key_log_head, TestSealKey, UNDERIVED_LOG_ID,
+};
+use chio_keyring::{genesis_derived_log_id, LogPosition, SealEvidence};
 
 use crate::support::{cold_root, cold_root_key, keypair, role_signer, LOG_ROLE};
 
 pub const TIME_ANCHOR_SEED: u8 = 70;
 pub const ANCHOR_ID: &str = "timestamp.service.v1";
-/// A checkpoint-seal delegation names its log as `0x` and 64 hex digits.
-pub const LOG_ID: &str = "0x7265766f636174696f6e2e746573742e6c6f672e69642e763100000000000000";
+/// The fixture log's id: derived from its Genesis for [`LOG_ROLE`].
+pub fn log_id() -> LogId {
+    LogFixture::new().policy().log_id().clone()
+}
 pub const AUTHORITY_ID: &str = "authority.revocation.test";
 pub const ROSTER_ID: &str = "roster.revocation.v1";
 pub const RECOVERY_POLICY_ID: &str = "recovery.revocation.v1";
@@ -88,7 +92,7 @@ impl LogFixture {
         KeyLogPolicyConfig {
             role,
             cold_root: cold_root(),
-            log_id: LogId::new(LOG_ID).test_unwrap(),
+            log_id: genesis_derived_log_id(&self.genesis_body_for_role(role)).test_unwrap(),
             authority_id: AuthorityId::new(AUTHORITY_ID).test_unwrap(),
             bootstrap_key: self.bootstrap.public_key(),
             operator_key: role_key(&self.operator),
@@ -115,7 +119,8 @@ impl LogFixture {
     }
 
     pub fn policy_for_role(&self, role: AuthorityRole) -> KeyLogPolicy {
-        KeyLogPolicy::new(self.policy_config(role))
+        let mut genesis = self.genesis_body_for_role(role);
+        enrolled_genesis_policy(self.policy_config(role), &mut genesis)
             .test_unwrap()
             .with_artifact_time_roots(BTreeMap::from([(
                 AnchorId::new(ANCHOR_ID).test_unwrap(),
@@ -162,26 +167,33 @@ impl LogFixture {
     /// The genesis of the fixture log for `role`: the same keys and name,
     /// under the log id of `role`'s policy.
     pub fn genesis_for_role(&self, role: AuthorityRole) -> SignedKeyLogEvent {
-        let body = KeyLogEventBody {
+        let mut body = self.genesis_body_for_role(role);
+        body.log_id = genesis_derived_log_id(&body).test_unwrap();
+        SignedKeyLogEvent {
+            authorizations: KeyLogAuthorizations::bootstrap(
+                BootstrapAuthorization::sign(&body, &*self.bootstrap).test_unwrap(),
+            ),
+            body,
+        }
+    }
+
+    /// The unsigned Genesis of the fixture log for `role`, before its log id
+    /// is derived.
+    pub fn genesis_body_for_role(&self, role: AuthorityRole) -> KeyLogEventBody {
+        KeyLogEventBody {
             schema: KEY_LOG_EVENT_SCHEMA.to_string(),
-            log_id: self.policy_for_role(role).log_id().clone(),
+            log_id: LogId::new(UNDERIVED_LOG_ID).test_unwrap(),
             sequence: 0,
             event_id: EventId::new("event.genesis").test_unwrap(),
             previous_event_hash: None,
             authority_id: AuthorityId::new(AUTHORITY_ID).test_unwrap(),
             key_id: self.old.public_key().id(),
             public_key: self.old.public_key(),
-            operation: KeyLogOperation::Genesis,
+            operation: KeyLogOperation::Genesis { role },
             effective_at: 1_000,
             verify_until: None,
             reason: Some(EventReason::new("initial authority key").test_unwrap()),
             issued_at: 1_000,
-        };
-        SignedKeyLogEvent {
-            authorizations: KeyLogAuthorizations::bootstrap(
-                BootstrapAuthorization::sign(&body, &*self.bootstrap).test_unwrap(),
-            ),
-            body,
         }
     }
 
@@ -494,13 +506,13 @@ impl LogFixture {
     }
 }
 
-/// The checkpoint-seal key the cold root delegates for [`LOG_ID`].
+/// The checkpoint-seal key the cold root delegates for [`log_id`].
 pub fn seal_key() -> &'static TestSealKey {
     static KEY: OnceLock<TestSealKey> = OnceLock::new();
     KEY.get_or_init(|| TestSealKey::from_seed(0xc1).test_unwrap())
 }
 
-/// The cold root's grant of [`seal_key`] for [`LOG_ID`] from position 1,
+/// The cold root's grant of [`seal_key`] for [`log_id`] from position 1,
 /// made once per test binary.
 pub fn seal_grant() -> &'static SignedSealDelegation {
     static GRANT: OnceLock<SignedSealDelegation> = OnceLock::new();
@@ -508,7 +520,7 @@ pub fn seal_grant() -> &'static SignedSealDelegation {
         delegate_seal_key(
             cold_root_key(),
             seal_key().public_key(),
-            &LogId::new(LOG_ID).test_unwrap(),
+            &log_id(),
             LogPosition::from_tree_size(1),
         )
         .test_unwrap()

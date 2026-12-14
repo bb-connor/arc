@@ -5,6 +5,8 @@ use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_kernel::{
     ChioKernel, KernelConfig, NestedFlowBridge, ToolCallRequest, ToolServerConnection, Verdict,
 };
+use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_kernel::test_support::RetainedTestOrigins;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[path = "kernel_routes/authenticated_caller.rs"]
@@ -45,11 +47,39 @@ impl ToolServerConnection for Server {
     }
 }
 
-fn kernel(fixture: &Fixture, signer: Keypair) -> AnchoredTestResult<ChioKernel> {
+/// The kernel's fixed Capability-role key. Tests that edit an issued
+/// capability re-sign it with this same key.
+fn capability_signer() -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Capability,
+        Arc::new(Keypair::from_seed(&[0x63; 32])),
+    )
+}
+
+/// `origins` is the host custody of retained tool originals. Pass the same
+/// instance to every kernel that reopens one serving store.
+fn kernel(
+    fixture: &Fixture,
+    signer: Keypair,
+    origins: &Arc<RetainedTestOrigins>,
+) -> AnchoredTestResult<ChioKernel> {
+    let authorities = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(signer)),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
+            capability: capability_signer(),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Local,
+    )?;
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: signer,
-            ca_public_keys: vec![],
+            authorities: Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash: super::super::retained_request::original_policy_hash(),
             allow_sampling: false,
@@ -66,11 +96,13 @@ fn kernel(fixture: &Fixture, signer: Keypair) -> AnchoredTestResult<ChioKernel> 
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         chio_test_support::clock::clock(),
-    );
+    )?;
     kernel.set_durable_admission_store(
         Arc::new(fixture.store.clone()),
         Arc::new(fixture.authority.tool_outcome_store()),
         fixture.fence.clone(),
+        origins.clone(),
+        origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(fixture.authority.budget_store()));
     Ok(kernel)
@@ -83,6 +115,7 @@ struct Route {
     agent: Keypair,
     kernel: ChioKernel,
     calls: Arc<AtomicUsize>,
+    origins: Arc<RetainedTestOrigins>,
 }
 impl Route {
     fn new() -> AnchoredTestResult<Self> {
@@ -91,7 +124,8 @@ impl Route {
         let domain = activate(&fixture, &source)?;
         drop(source);
         let signer = Keypair::generate();
-        let mut kernel = kernel(&fixture, signer.clone())?;
+        let origins = RetainedTestOrigins::new();
+        let mut kernel = kernel(&fixture, signer.clone(), &origins)?;
         kernel.set_operation_owned_dpop_authority(domain.clone())?;
         let calls = Arc::new(AtomicUsize::new(0));
         kernel.register_tool_server(Box::new(Server(calls.clone())));
@@ -102,6 +136,7 @@ impl Route {
             agent: Keypair::generate(),
             kernel,
             calls,
+            origins,
         })
     }
 
@@ -171,7 +206,7 @@ impl Route {
             lock_root,
             _clock: None,
         };
-        let mut kernel = kernel(&fixture, self.signer.clone())?;
+        let mut kernel = kernel(&fixture, self.signer.clone(), &self.origins)?;
         kernel.set_operation_owned_dpop_authority(self.domain.clone())?;
         kernel.register_tool_server(Box::new(Server(self.calls.clone())));
         Ok(Self {
@@ -181,6 +216,7 @@ impl Route {
             agent: self.agent,
             kernel,
             calls: self.calls,
+            origins: self.origins,
         })
     }
 

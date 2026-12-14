@@ -1,10 +1,14 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::capability::attenuation::scope_hash;
+use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_core::Keypair;
 use chio_kernel::{
-    ChioKernel, Guard, GuardContext, GuardDecision, GuardEvidenceDeclaration, KernelConfig,
+    AuthorityProfile, ChioKernel, Guard, GuardContext, GuardDecision, GuardEvidenceDeclaration,
+    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
     KernelError, MemoryBudgetConfig, NestedFlowBridge, SecurityInvocationContext,
     SecurityInvocationContextV1, ToolCallRequest, ToolCallResponse, ToolServerConnection, Verdict,
     DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
@@ -194,20 +198,28 @@ fn scope() -> ChioScope {
     }
 }
 
+/// The external capability issuer the test kernels pin.
+fn issuer() -> Keypair {
+    Keypair::from_seed(&[42; 32])
+}
+
 fn request() -> ToolCallRequest {
-    let keypair = Keypair::generate();
+    let keypair = issuer();
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-a".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: keypair.public_key().id(),
+            subject: keypair.public_key().id(),
             scope: scope(),
             issued_at: 1,
             expires_at: 60,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            Arc::new(keypair.clone()),
+        ),
     )
     .unwrap_or_else(|error| panic!("sign capability: {error}"));
     ToolCallRequest {
@@ -308,10 +320,28 @@ fn respond_recording_attempts(
     security: Option<&SecurityInvocationContext>,
     attempts: &Arc<Mutex<Vec<String>>>,
 ) -> ToolCallResponse {
+    let role_signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role_signer(AuthorityRole::Receipt),
+            dispatch: role_signer(AuthorityRole::Dispatch),
+            capability: role_signer(AuthorityRole::Capability),
+            checkpoint: Some(role_signer(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .unwrap_or_else(|error| panic!("kernel authorities: {error:?}"));
+    let issuer = issuer().public_key();
+    let root = scope_hash(&scope()).unwrap_or_else(|error| panic!("scope hash: {error:?}"));
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: Keypair::generate(),
-            ca_public_keys: vec![request.capability.issuer.clone()],
+            authorities: Arc::new(authorities),
+            verify_only_keys: BTreeMap::new(),
+            capability_trust_roots: BTreeMap::from([(issuer.id(), root)]),
+            capability_issuers: KeySet::from_untrusted_keys([issuer])
+                .unwrap_or_else(|error| panic!("issuer set: {error:?}")),
             max_delegation_depth: 5,
             policy_hash: "throttle-guard-test-policy".to_owned(),
             allow_sampling: false,
@@ -328,7 +358,8 @@ fn respond_recording_attempts(
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         Arc::new(chio_security_types::clock::FixedClock::from_millis(10_500)),
-    );
+    )
+    .unwrap_or_else(|error| panic!("kernel: {error:?}"));
     kernel.register_tool_server(Box::new(ReadServer));
     kernel.add_guard(Box::new(SharedGuard {
         guard: guard.clone(),

@@ -184,10 +184,6 @@ impl HostedMarketDomainEvent {
         )?
         .validated(context)
     }
-
-    pub(crate) fn payload_json(&self) -> &[u8] {
-        &self.0.payload_json
-    }
 }
 
 impl DomainInput {
@@ -1540,13 +1536,13 @@ mod tests {
             .verify(context(&tenant, Some(&policy), HostedDomainUse::Fresh))
             .is_err());
         policy.0.scope.usage = HostedDomainUse::Retained;
-        policy.0.payload_sha256 = Some(sha256_hex(event.payload_json()));
+        policy.0.payload_sha256 = Some(sha256_hex(&event.0.payload_json));
         assert!(validate_persisted_domain_payload(
             context(&tenant, Some(&policy), HostedDomainUse::Retained),
             kind,
             &id,
             "submit",
-            event.payload_json(),
+            &event.0.payload_json,
         )
         .is_err());
     }
@@ -1933,13 +1929,13 @@ mod tests {
             }
             .test_unwrap();
             policy.0.scope.usage = HostedDomainUse::Retained;
-            policy.0.payload_sha256 = Some(sha256_hex(event.payload_json()));
+            policy.0.payload_sha256 = Some(sha256_hex(&event.0.payload_json));
             validate_persisted_domain_payload(
                 context(&tenant, Some(&policy), HostedDomainUse::Retained),
                 artifact.event_kind(),
                 aggregate_id,
                 &event_id,
-                event.payload_json(),
+                &event.0.payload_json,
             )
             .test_unwrap();
         }

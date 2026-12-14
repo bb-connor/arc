@@ -24,7 +24,6 @@ use chio_core_types::crypto::{
 };
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_core_types::receipt::{body::ChioReceipt, body::ChioReceiptBody};
-use chio_core_types::signed_artifact::CHIO_CHANNEL_TERMINAL_OUTCOME_COMMITMENT_V1_SCHEMA;
 
 mod admission;
 #[cfg(test)]
@@ -54,6 +53,9 @@ const ADMISSION_TERMINAL_PROJECTION_SCHEMA: &str = "chio.signed-admission-termin
 /// `ASSUME-ROLE-SIGNER-REFUSAL`).
 #[derive(Clone, Copy)]
 pub struct ReceiptSigner<'a> {
+    #[cfg(not(kani))]
+    signer: &'a RoleSigner,
+    #[cfg(kani)]
     signer: &'a dyn Signer,
 }
 
@@ -109,20 +111,12 @@ impl<'a> ReceiptSigner<'a> {
         self.sign_terminal_statement(ADMISSION_TERMINAL_PROJECTION_SCHEMA, body)
     }
 
-    /// Sign a host-validated channel terminal outcome commitment. The host
-    /// checks the operation's fresh authority and original Receipt key before
-    /// signing and checks the outcome against that same key before use.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ReceiptSigningError::SignerKeyMismatch`] on a key change, or
-    /// [`ReceiptSigningError::SigningFailed`] on role, key, signing or
-    /// verification failure.
-    pub fn sign_channel_terminal_outcome_commitment(
-        &self,
-        body: &CanonicalBytes<CanonicalJsonWitness>,
-    ) -> Result<SigningOutcome, ReceiptSigningError> {
-        self.sign_terminal_statement(CHIO_CHANNEL_TERMINAL_OUTCOME_COMMITMENT_V1_SCHEMA, body)
+    /// The `Receipt`-role signer, for artifacts whose own crate signs under
+    /// a Receipt schema (such as the channel terminal outcome commitment).
+    #[cfg(not(kani))]
+    #[must_use]
+    pub fn role_signer(&self) -> &'a RoleSigner {
+        self.signer
     }
 
     fn sign_terminal_statement(

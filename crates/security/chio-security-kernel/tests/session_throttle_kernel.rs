@@ -1,12 +1,16 @@
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::session::{OperationContext, SessionOperation, ToolCallOperation};
+use chio_core::capability::attenuation::scope_hash;
+use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_core::{canonical_json_bytes, sha256, Keypair};
 use chio_kernel::{
-    ChioKernel, Guard, GuardContext, GuardDecision, GuardEvidenceDeclaration, KernelConfig,
+    AuthorityProfile, ChioKernel, Guard, GuardContext, GuardDecision, GuardEvidenceDeclaration,
+    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
     KernelError, MemoryBudgetConfig, NestedFlowBridge, SecurityInvocationContext,
     SecurityInvocationContextAuthority, SecurityInvocationContextV1, ToolCallRequest,
     ToolServerConnection, Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
@@ -177,6 +181,7 @@ fn install_one_invocation_throttle(store: &SqliteSecurityStateStore, key: &Sessi
 
 struct Fixture {
     kernel: ChioKernel,
+    authorities: Arc<KernelAuthorities>,
     request: ToolCallRequest,
     security: SecurityInvocationContext,
     invocations: Arc<AtomicUsize>,
@@ -184,10 +189,34 @@ struct Fixture {
     _directory: tempfile::TempDir,
 }
 
-fn kernel_config(trusted_issuers: Vec<chio_core::PublicKey>) -> KernelConfig {
+fn kernel_authorities() -> Arc<KernelAuthorities> {
+    let role_signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    Arc::new(
+        KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: role_signer(AuthorityRole::Receipt),
+                dispatch: role_signer(AuthorityRole::Dispatch),
+                capability: role_signer(AuthorityRole::Capability),
+                checkpoint: Some(role_signer(AuthorityRole::Checkpoint)),
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Checkpointing,
+        )
+        .test_unwrap(),
+    )
+}
+
+/// A kernel over `authorities` whose Capability issuer roots `scope`.
+fn kernel_config(authorities: Arc<KernelAuthorities>, scope: &ChioScope) -> KernelConfig {
+    let issuer = authorities
+        .key_id(AuthorityRole::Capability)
+        .test_unwrap();
     KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: trusted_issuers,
+        authorities,
+        verify_only_keys: BTreeMap::new(),
+        capability_issuers: KeySet::default(),
+        capability_trust_roots: BTreeMap::from([(issuer, scope_hash(scope).test_unwrap())]),
         max_delegation_depth: 5,
         policy_hash: "throttle-test-policy".to_owned(),
         allow_sampling: false,
@@ -220,19 +249,6 @@ fn fixture(alternative_grants: bool) -> Fixture {
         session_id: SessionId::new("throttle-session").test_unwrap(),
     };
     install_one_invocation_throttle(&store, &key);
-    let mut kernel = ChioKernel::new_with_clock(kernel_config(Vec::new()), clock.clone());
-    let invocations = Arc::new(AtomicUsize::new(0));
-    kernel.register_tool_server(Box::new(CountingReadServer {
-        invocations: invocations.clone(),
-    }));
-    kernel.add_guard(Box::new(SessionThrottleGuard::new(
-        store.clone(),
-        clock,
-        MissingContextPolicy::Deny,
-    )));
-    if alternative_grants {
-        kernel.add_guard(Box::new(DenyFirstMatchingGrant));
-    }
     let grant = ToolGrant {
         server_id: SERVER.to_owned(),
         tool_name: TOOL.to_owned(),
@@ -248,16 +264,31 @@ fn fixture(alternative_grants: bool) -> Fixture {
     } else {
         vec![grant]
     };
+    let scope = ChioScope {
+        grants,
+        ..ChioScope::default()
+    };
+    let authorities = kernel_authorities();
+    let mut kernel = ChioKernel::new_with_clock(
+        kernel_config(Arc::clone(&authorities), &scope),
+        clock.clone(),
+    )
+    .test_unwrap();
+    let invocations = Arc::new(AtomicUsize::new(0));
+    kernel.register_tool_server(Box::new(CountingReadServer {
+        invocations: invocations.clone(),
+    }));
+    kernel.add_guard(Box::new(SessionThrottleGuard::new(
+        store.clone(),
+        clock,
+        MissingContextPolicy::Deny,
+    )));
+    if alternative_grants {
+        kernel.add_guard(Box::new(DenyFirstMatchingGrant));
+    }
     let subject = Keypair::generate();
     let capability = kernel
-        .issue_capability(
-            &subject.public_key(),
-            ChioScope {
-                grants,
-                ..ChioScope::default()
-            },
-            300,
-        )
+        .issue_capability(&subject.public_key(), scope, 300)
         .test_unwrap();
     let security = SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
         key.tenant_id,
@@ -287,6 +318,7 @@ fn fixture(alternative_grants: bool) -> Fixture {
     };
     Fixture {
         kernel,
+        authorities,
         request,
         security,
         invocations,
@@ -402,12 +434,22 @@ fn public_manifest_registry() -> VerifiedManifestRegistry {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
+    let registered_key = signer.public_key();
+    let signer = chio_core::RoleSigner::new(
+        chio_core::AuthorityRole::Manifest,
+        std::sync::Arc::new(signer),
+    );
     let signed = sign_manifest(&manifest, &signer).test_unwrap();
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::local())
+        .register_public_only(
+            signed,
+            &manifest.server_id,
+            &registered_key,
+            RuntimeToolTopology::local(),
+        )
         .test_unwrap();
     assert!(!registry.requires_flow_runtime());
     registry
@@ -579,9 +621,13 @@ fn fresh_kernel_reusing_session_and_request_names_consumes_a_new_throttle_attemp
 
     let clock = Arc::new(FixedClock::from_millis(NOW_UNIX_MS));
     let mut recreated = ChioKernel::new_with_clock(
-        kernel_config(vec![fixture.request.capability.issuer.clone()]),
+        kernel_config(
+            Arc::clone(&fixture.authorities),
+            &fixture.request.capability.scope,
+        ),
         clock.clone(),
-    );
+    )
+    .test_unwrap();
     recreated.register_tool_server(Box::new(CountingReadServer {
         invocations: fixture.invocations.clone(),
     }));

@@ -72,6 +72,7 @@ mod encoding;
 pub mod kat;
 mod key_id;
 mod key_set;
+mod operator_enrolment;
 mod role;
 mod seal;
 mod seal_delegation;
@@ -87,6 +88,10 @@ use backend_portable as backend;
 pub use crate::signed_artifact::registered_wrapper_schema_role;
 pub use key_id::KeyId;
 pub use key_set::{KeyResolver, KeySet};
+pub use operator_enrolment::{
+    OperatorEnrolmentAction, OperatorEnrolmentBody, SignedOperatorEnrolment,
+    VerifiedOperatorEnrolment, CHIO_SEAL_OPERATOR_ENROLMENT_SCHEMA,
+};
 pub use role::{
     ensure_own_custody_statement, ensure_schema_role, AuthorityRole, DisjointRoleKeys,
     RoleKeyResolver, RoleSigner,

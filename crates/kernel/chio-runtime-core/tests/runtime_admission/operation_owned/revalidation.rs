@@ -32,12 +32,12 @@ fn revalidate(
 fn qualified_kernel_receipt_binds_admission_and_revalidates_original_trust() -> TestResult {
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new(true)?;
-    let inputs = signed_policy_inputs(0.1)?;
+    let inputs = signed_trust_inputs()?;
     let hook = fixture.hook_with_inputs(inputs.clone())?;
     let kernel = fixture.kernel(fixture.hook_with_inputs(inputs)?, true, false)?;
     let response = kernel.evaluate_tool_call_blocking(&fixture.request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{response:?}");
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::verify_kernel_receipt(&kernel, &response.receipt)?);
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
     let metadata = response.receipt.metadata.ok_or("signed runtime metadata")?;
     assert_eq!(metadata["chio_runtime"]["admission_id"], "adm-live-1");
@@ -50,12 +50,12 @@ fn qualified_kernel_receipt_binds_admission_and_revalidates_original_trust() -> 
 fn qualified_dispatch_revalidation_refuses_advanced_trust_floor() -> TestResult {
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new(true)?;
-    let inputs = signed_policy_inputs(0.1)?;
+    let inputs = signed_trust_inputs()?;
     let hook = fixture.hook_with_inputs(inputs.clone())?;
     let kernel = fixture.kernel(fixture.hook_with_inputs(inputs)?, true, false)?;
     let response = kernel.evaluate_tool_call_blocking(&fixture.request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{response:?}");
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::verify_kernel_receipt(&kernel, &response.receipt)?);
     let metadata = response.receipt.metadata.ok_or("signed runtime metadata")?;
     revalidate(&fixture, &hook, &metadata)?;
     let current = fixture

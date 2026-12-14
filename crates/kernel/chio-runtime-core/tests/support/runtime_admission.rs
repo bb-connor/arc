@@ -25,28 +25,26 @@ pub(super) use chio_kernel::{RuntimeAdmissionContext, ToolCallRequest};
 pub(super) use chio_swarm_authority::{
     sign_swarm_continuation_token, sign_swarm_delegation_witness_hop, sign_swarm_join_receipt,
     sign_swarm_revocation_epoch, sign_swarm_route_plan_receipt, sign_swarm_task_graph,
-    sign_swarm_terminal_graph_receipt, verify_swarm_authority_bundle, SwarmAuthorityBundle,
-    SwarmBudgetAllocation, SwarmBudgetAllocationState, SwarmBudgetPool, SwarmContinuationMode,
-    SwarmContinuationToken, SwarmDelegationWitnessChain, SwarmDelegationWitnessHop, SwarmGraphEdge,
-    SwarmGraphJoin, SwarmGraphNode, SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmRevocationEpoch,
-    SwarmRoutePlanReceipt, SwarmTaskGraph, SwarmTerminalBudgetRollup, SwarmTerminalGraphReceipt,
+    sign_swarm_terminal_graph_receipt, swarm_task_graph_ref, verify_swarm_authority_bundle,
+    SwarmAuthorityBundle, SwarmBudgetAllocation, SwarmBudgetAllocationState, SwarmBudgetPool,
+    SwarmContinuationMode, SwarmContinuationToken, SwarmDelegationWitnessChain,
+    SwarmDelegationWitnessHop, SwarmGraphEdge, SwarmGraphJoin, SwarmGraphNode,
+    SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmRevocationEpoch, SwarmRoutePlanReceipt,
+    SwarmTaskGraph, SwarmTerminalBudgetRollup, SwarmTerminalGraphReceipt,
     CHIO_SWARM_BUDGET_POOL_SCHEMA, CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA,
     CHIO_SWARM_DELEGATION_WITNESS_CHAIN_SCHEMA, CHIO_SWARM_JOIN_RECEIPT_SCHEMA,
     CHIO_SWARM_REVOCATION_EPOCH_SCHEMA, CHIO_SWARM_ROUTE_PLAN_RECEIPT_SCHEMA,
     CHIO_SWARM_TASK_GRAPH_SCHEMA, CHIO_SWARM_TERMINAL_GRAPH_RECEIPT_SCHEMA,
 };
 pub(super) use runtime_api::{
-    compute_ladder_intersection, runtime_admission_bundle_sha256, runtime_peer_weights_sha256,
-    tool_args_sha256, BilateralInvocation, ChioRuntimeAdmissionHook, CrossKernelContinuation,
-    ReceiptLineageBundle, ReceiptLineageStatement, RuntimeAdmissionBundle, RuntimeAdmissionProfile,
-    RuntimeAdmissionStore, RuntimePeerWeight, RuntimePeerWeights, RuntimePheromoneAdvisory,
-    RuntimePheromonePolicy, RuntimePheromonePolicyRule, RuntimeRequestBinding,
-    RuntimeTrustFloorEntry, RuntimeTrustedVerifierKey, RuntimeVerifierTrustBundle,
-    SignedRuntimePheromoneQueryReport, SqliteRuntimeOrchestrationStore, TreatyScope,
-    CHIO_BILATERAL_INVOCATION_SCHEMA, CHIO_CROSS_KERNEL_CONTINUATION_SCHEMA,
+    compute_ladder_intersection, runtime_admission_bundle_sha256, tool_args_sha256,
+    BilateralInvocation, ChioRuntimeAdmissionHook, CrossKernelContinuation, ReceiptLineageBundle,
+    ReceiptLineageStatement, RuntimeAdmissionBundle, RuntimeAdmissionProfile,
+    RuntimeAdmissionStore, RuntimeRequestBinding, RuntimeTrustFloorEntry,
+    RuntimeTrustedVerifierKey, RuntimeVerifierTrustBundle, SqliteRuntimeOrchestrationStore,
+    TreatyScope, CHIO_BILATERAL_INVOCATION_SCHEMA, CHIO_CROSS_KERNEL_CONTINUATION_SCHEMA,
     CHIO_RECEIPT_LINEAGE_BUNDLE_SCHEMA, CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA,
     CHIO_RUNTIME_ADMISSION_BUNDLE_SCHEMA, CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA,
-    CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA, CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA,
     CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA,
 };
 pub(super) use std::io;
@@ -67,8 +65,8 @@ pub(super) use swarm_fixtures::{
     canonical_test_hash, issue_root, runtime_swarm_continuation,
     runtime_swarm_join_parent_set_hash, runtime_swarm_revocation_root,
     runtime_swarm_route_plan_receipt, runtime_swarm_scope, runtime_swarm_terminal_graph_receipt,
-    runtime_swarm_witness_chain, swarm_witness_issuer, swarm_witness_keypair,
-    trusted_swarm_witness_keys, IssuedGraphs,
+    runtime_swarm_witness_chain, swarm_witness_issuer, swarm_witness_keypair, swarm_witness_pins,
+    swarm_witness_signer, trusted_swarm_witness_keys, IssuedGraphs,
 };
 
 pub(super) fn profile() -> RuntimeAdmissionProfile {
@@ -82,16 +80,21 @@ pub(super) fn profile() -> RuntimeAdmissionProfile {
     }
 }
 
+/// The external capability issuer the test kernels pin.
+pub(super) fn capability_issuer() -> Keypair {
+    Keypair::from_seed(&[73; 32])
+}
+
 pub(super) fn capability(
     capability_id: &str,
 ) -> Result<CapabilityToken, Box<dyn std::error::Error>> {
-    let issuer = Keypair::generate();
+    let issuer = capability_issuer();
     let subject = Keypair::generate();
     Ok(CapabilityToken::sign(
         CapabilityTokenBody {
             id: capability_id.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "vendor-ledger".to_string(),
@@ -111,7 +114,10 @@ pub(super) fn capability(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     )?)
 }
 
@@ -135,7 +141,7 @@ pub(super) fn bundle() -> RuntimeAdmissionBundle {
         workflow_id: "wf-live-1".to_string(),
         workflow_grant_id: "grant-live-1".to_string(),
         step_index: 1,
-        destructive: true,
+        destructive: false,
         lease_id: Some("lease-live-1".to_string()),
         governance_receipt_id: Some("gov-live-1".to_string()),
         trust_bundle_sha256: "b".repeat(64),
@@ -173,112 +179,22 @@ pub(super) fn trust_body(
     }
 }
 
-pub(super) fn advisory(strength: f64) -> RuntimePheromoneAdvisory {
-    RuntimePheromoneAdvisory {
-        source_report_sha256: "1".repeat(64),
-        accepted: true,
-        subject_class: "workflow.destructive_step".to_string(),
-        subject_class_namespace: "chio.runtime".to_string(),
-        total_strength: strength,
-        distinct_origin_pairs: 1,
-        reputation_epoch: 7,
-        evaluated_at_unix_ms: 1_800_000_001_000,
-        observe_only: true,
-    }
-}
-
-pub(super) fn policy(peer_weights_sha256: String) -> RuntimePheromonePolicy {
-    RuntimePheromonePolicy {
-        schema: CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA.to_string(),
-        policy_id: "policy-runtime-risk".to_string(),
-        verifier_id: "did:chio:buyer-verifier".to_string(),
-        key_id: "verifier-key-1".to_string(),
-        policy_version: 1,
-        mode: "enforce".to_string(),
-        issued_at_unix_ms: 1_800_000_000_000,
-        expires_at_unix_ms: 1_800_003_600_000,
-        allowed_reputation_epochs: vec![7],
-        max_query_report_age_ms: 60_000,
-        min_distinct_origin_pairs: 1,
-        runtime_trust_bundle_sha256: "b".repeat(64),
-        peer_weights_sha256,
-        rules: vec![RuntimePheromonePolicyRule {
-            rule_id: "deny-high-runtime-risk".to_string(),
-            subject_class: "workflow.destructive_step".to_string(),
-            subject_class_namespace: "chio.runtime".to_string(),
-            action_class_id: "*".to_string(),
-            direction: "deny_if_at_or_above".to_string(),
-            threshold_total_strength: 0.75,
-            effect: "deny".to_string(),
-        }],
-    }
-}
-
-pub(super) fn peer_weights() -> RuntimePeerWeights {
-    RuntimePeerWeights {
-        schema: CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA.to_string(),
-        verifier_id: "did:chio:buyer-verifier".to_string(),
-        key_id: "verifier-key-1".to_string(),
-        reputation_epoch: 7,
-        issued_at_unix_ms: 1_800_000_000_000,
-        expires_at_unix_ms: 1_800_003_600_000,
-        weights: vec![RuntimePeerWeight {
-            peer_kernel_id: "kernel.vendor-b".to_string(),
-            weight: 1.0,
-        }],
-    }
-}
-
-pub(super) type SignedPolicyInputs = (
+pub(super) type SignedTrustInputs = (
     SignedExportEnvelope<RuntimeVerifierTrustBundle>,
     Vec<RuntimeTrustedVerifierKey>,
-    SignedRuntimePheromoneQueryReport,
-    SignedExportEnvelope<RuntimePheromonePolicy>,
-    SignedExportEnvelope<RuntimePeerWeights>,
 );
 
-pub(super) fn query_report_body(advisory: RuntimePheromoneAdvisory) -> serde_json::Value {
-    serde_json::json!({
-        "schema": "chio.pheromone.query-report.v1",
-        "accepted": advisory.accepted,
-        "concentration": {
-            "subjectClass": advisory.subject_class,
-            "subjectClassNamespace": advisory.subject_class_namespace,
-            "totalStrength": advisory.total_strength,
-            "distinctOriginPairs": advisory.distinct_origin_pairs,
-            "reputationEpoch": advisory.reputation_epoch,
-            "evaluatedAtUnixMs": advisory.evaluated_at_unix_ms
-        }
-    })
+pub(crate) fn operator_signer(key: &Keypair) -> chio_core_types::crypto::RoleSigner {
+    chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::OperatorConfig,
+        std::sync::Arc::new(key.clone()),
+    )
 }
 
-pub(super) fn signed_query_report(
-    advisory: RuntimePheromoneAdvisory,
-    verifier: &Keypair,
-) -> Result<SignedRuntimePheromoneQueryReport, Box<dyn std::error::Error>> {
-    Ok(SignedExportEnvelope::sign(
-        runtime_api::RuntimePheromoneQueryReport(query_report_body(advisory)),
-        verifier,
-    )?)
-}
-
-pub(super) fn signed_policy_inputs(
-    strength: f64,
-) -> Result<SignedPolicyInputs, Box<dyn std::error::Error>> {
+pub(super) fn signed_trust_inputs() -> Result<SignedTrustInputs, Box<dyn std::error::Error>> {
     let verifier = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
-    let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
-    let signed_query_report = signed_query_report(advisory(strength), &verifier)?;
-    Ok((
-        signed_trust,
-        trusted_keys(&verifier),
-        signed_query_report,
-        signed_policy,
-        signed_weights,
-    ))
+    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
+    Ok((signed_trust, trusted_keys(&verifier)))
 }
 
 #[derive(Clone)]
@@ -349,8 +265,8 @@ pub(super) fn treaty_runtime_fixture_with_signers(
         runtime_api::governance_ladder_manifest_sha256(&vendor)?,
     ];
     let epoch_key = Keypair::generate();
-    let epoch_backend = chio_core_types::crypto::Ed25519Backend::new(epoch_key.clone());
-    let epoch_authority = chio_core_types::crypto::SigningBackend::public_key(&epoch_backend)?;
+    let epoch_backend = operator_signer(&epoch_key);
+    let epoch_authority = epoch_key.public_key();
     let epoch_update = runtime_api::treaty_epoch::sign_treaty_epoch_record(
         runtime_api::treaty_epoch::TreatyEpochRecordV1 {
             schema: runtime_api::treaty_epoch::CHIO_TREATY_EPOCH_SCHEMA.into(),
@@ -438,6 +354,9 @@ pub(super) fn treaty_runtime_fixture_with_signers(
         remote_receipt_sha256: String::new(),
         signer_kernel_ids: vec!["kernel.buyer".to_string(), "kernel.vendor-b".to_string()],
     };
+    // The vendor tool host signs its receipt under a Receipt key independent
+    // of both participants' DSSE keys.
+    let receipt_signer = Keypair::generate();
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: bilateral_invocation.invocation_id.clone(),
@@ -465,10 +384,10 @@ pub(super) fn treaty_runtime_fixture_with_signers(
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: signer_b.public_key(),
-            bbs_projection_version: None,
+            signer: receipt_signer.public_key().id(),
+            subject: None,
         },
-        &signer_b,
+        &receipt_signer,
     )?;
     bilateral_invocation.remote_receipt_sha256 = chio_core_types::crypto::sha256_hex(
         &chio_core_types::crypto::canonical_json_bytes(&receipt)?,
@@ -510,10 +429,19 @@ pub(super) fn treaty_runtime_fixture_with_signers(
     let dsse_consistency_model =
         runtime_api::bilateral_dsse_consistency_model(&bilateral_invocation.consistency_model)?
             .to_string();
+    let dsse_signer = |key: &Keypair| {
+        chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::ExemptDsse,
+            std::sync::Arc::new(key.clone()),
+        )
+    };
     let bilateral_dsse = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &signer_a,
-        &signer_b,
+        &dsse_signer(&signer_a),
+        chio_federation::bilateral_dsse::ToolHostSigningKeys {
+            dsse: &dsse_signer(&signer_b),
+            receipt: &receipt_signer.public_key(),
+        },
         &bilateral_invocation.signer_kernel_ids[0],
         &bilateral_invocation.signer_kernel_ids[1],
         "close_account",
@@ -771,8 +699,8 @@ pub(super) fn runtime_swarm_bundle(
         revocation_epoch_ref: "revocation-epoch-runtime".to_string(),
         route_plan_refs: vec!["route-child-a".to_string(), "route-child-b".to_string()],
     };
-    task_graph.signature = sign_swarm_task_graph(&task_graph, &swarm_witness_keypair())?;
-    let graph_sha256 = canonical_test_hash(&task_graph)?;
+    task_graph.signature = sign_swarm_task_graph(&task_graph, &swarm_witness_signer())?;
+    let graph_sha256 = swarm_task_graph_ref(&task_graph)?;
     let mut continuation_a = runtime_swarm_continuation(
         "continuation-child-a",
         "task-child-a",
@@ -793,13 +721,13 @@ pub(super) fn runtime_swarm_bundle(
     )?;
     task_graph.nodes[1].continuation_token_ref = Some(continuation_a.token_id.clone());
     task_graph.nodes[2].continuation_token_ref = Some(continuation_b.token_id.clone());
-    task_graph.signature = sign_swarm_task_graph(&task_graph, &swarm_witness_keypair())?;
-    continuation_a.graph_sha256 = canonical_test_hash(&task_graph)?;
+    task_graph.signature = sign_swarm_task_graph(&task_graph, &swarm_witness_signer())?;
+    continuation_a.graph_sha256 = swarm_task_graph_ref(&task_graph)?;
     continuation_a.signature =
-        sign_swarm_continuation_token(&continuation_a, &swarm_witness_keypair())?;
-    continuation_b.graph_sha256 = canonical_test_hash(&task_graph)?;
+        sign_swarm_continuation_token(&continuation_a, &swarm_witness_signer())?;
+    continuation_b.graph_sha256 = swarm_task_graph_ref(&task_graph)?;
     continuation_b.signature =
-        sign_swarm_continuation_token(&continuation_b, &swarm_witness_keypair())?;
+        sign_swarm_continuation_token(&continuation_b, &swarm_witness_signer())?;
 
     let witness_chain_a = runtime_swarm_witness_chain(
         "witness-child-a",
@@ -818,11 +746,11 @@ pub(super) fn runtime_swarm_bundle(
     continuation_a.witness_chain_ref = Some(witness_chain_a.chain_id.clone());
     continuation_a.witness_chain_sha256 = Some(canonical_test_hash(&witness_chain_a)?);
     continuation_a.signature =
-        sign_swarm_continuation_token(&continuation_a, &swarm_witness_keypair())?;
+        sign_swarm_continuation_token(&continuation_a, &swarm_witness_signer())?;
     continuation_b.witness_chain_ref = Some(witness_chain_b.chain_id.clone());
     continuation_b.witness_chain_sha256 = Some(canonical_test_hash(&witness_chain_b)?);
     continuation_b.signature =
-        sign_swarm_continuation_token(&continuation_b, &swarm_witness_keypair())?;
+        sign_swarm_continuation_token(&continuation_b, &swarm_witness_signer())?;
 
     let mut join_receipt = SwarmJoinReceipt {
         schema: CHIO_SWARM_JOIN_RECEIPT_SCHEMA.to_string(),
@@ -859,7 +787,7 @@ pub(super) fn runtime_swarm_bundle(
         issuer: swarm_witness_issuer(),
         signature: String::new(),
     };
-    join_receipt.signature = sign_swarm_join_receipt(&join_receipt, &swarm_witness_keypair())?;
+    join_receipt.signature = sign_swarm_join_receipt(&join_receipt, &swarm_witness_signer())?;
 
     let mut revocation_epoch = SwarmRevocationEpoch {
         schema: CHIO_SWARM_REVOCATION_EPOCH_SCHEMA.to_string(),
@@ -873,7 +801,7 @@ pub(super) fn runtime_swarm_bundle(
         signature: String::new(),
     };
     revocation_epoch.signature =
-        sign_swarm_revocation_epoch(&revocation_epoch, &swarm_witness_keypair())?;
+        sign_swarm_revocation_epoch(&revocation_epoch, &swarm_witness_signer())?;
 
     let bundle = SwarmAuthorityBundle {
         task_graph,
@@ -935,7 +863,7 @@ pub(super) fn runtime_swarm_bundle(
     };
 
     if !stale_continuation {
-        verify_swarm_authority_bundle(&bundle, &trusted_swarm_witness_keys()).map_err(|error| {
+        verify_swarm_authority_bundle(&bundle, &swarm_witness_pins()?).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("runtime swarm fixture invalid: {}", error.runtime_detail()),

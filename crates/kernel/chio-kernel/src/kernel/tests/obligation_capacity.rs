@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use crate::receipt_store::RetainedReceiptCommitment;
 use std::num::NonZeroUsize;
 use tokio::sync::Semaphore;
@@ -54,13 +55,11 @@ async fn defaults_admit_more_than_256_real_pending_nondurable_calls() {
     }));
     let scope = make_scope(vec![make_grant("ordinary-pending-server", "pending")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
-    let snapshot = kernel.authority_snapshot();
     let capability = make_capability(&kernel, &make_keypair(), scope, 300);
     let kernel = Arc::new(kernel);
     let mut calls = tokio::task::JoinSet::new();
     for index in 0..CALLS {
         let kernel = Arc::clone(&kernel);
-        let snapshot = Arc::clone(&snapshot);
         let request = make_request(
             &format!("ordinary-pending-{index}"),
             &capability,
@@ -68,13 +67,7 @@ async fn defaults_admit_more_than_256_real_pending_nondurable_calls() {
             "ordinary-pending-server",
         );
         calls.spawn(async move {
-            let original = crate::kernel::OriginalEvaluationAuthority::for_test_evaluation(
-                &kernel,
-                &snapshot,
-                &request,
-                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-            )?;
-            kernel.evaluate_tool_call(original, &request).await
+            kernel.evaluate_tool_call(&request).await
         });
     }
     let admitted = tokio::time::timeout(
@@ -183,7 +176,7 @@ struct ReceiptState {
     children: Mutex<Vec<ChildRequestReceipt>>,
 }
 
-struct LatchingStore(Arc<ReceiptState>);
+struct LatchingStore(Arc<ReceiptState>, PublicKey);
 
 impl ReceiptStore for LatchingStore {
     fn opening_status(
@@ -273,7 +266,7 @@ impl ReceiptStore for LatchingStore {
                         &chio_core::canonical::canonical_json_bytes(&receipt)
                             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?,
                     ),
-                    kernel_key: receipt.kernel_key,
+                    kernel_key: self.1.clone(),
                 })
             })
             .transpose()
@@ -410,7 +403,10 @@ fn durable_child_after_latch(host_slots: usize, expected_children: u64) {
         super::durable_admission::durable_admission_fixture("child-after-unrelated-latch");
     let receipt_state = Arc::new(ReceiptState::default());
     kernel
-        .set_receipt_store(Box::new(LatchingStore(Arc::clone(&receipt_state))))
+        .set_receipt_store(Box::new(LatchingStore(
+            Arc::clone(&receipt_state),
+            kernel_receipt_key(&kernel),
+        )))
         .expect("latching store");
     kernel
         .set_post_effect_evidence_budget(Arc::new(
@@ -427,7 +423,7 @@ fn durable_child_after_latch(host_slots: usize, expected_children: u64) {
     }));
     let read_invocations = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(ReadOnlyServer(Arc::clone(&read_invocations))));
-    let agent_id = request.capability.subject.id().to_hex();
+    let agent_id = request.capability.subject.to_hex();
     let session = kernel
         .open_session(agent_id.clone(), vec![request.capability.clone()])
         .expect("parent session");
@@ -477,6 +473,7 @@ fn durable_child_after_latch(host_slots: usize, expected_children: u64) {
     let call = std::thread::spawn(move || {
         let mut client = RootsClient(children);
         parent_kernel.evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&parent_kernel.authority_snapshot()),
             &parent,
             &request,
             &mut client,

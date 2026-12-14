@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey};
+use chio_kernel::receipt_store::TrustedKernelKeys;
 use chio_trace_validate::{
     validate_file, write_report, TraceError, ValidationOptions, ValidationStatus,
 };
@@ -17,8 +18,9 @@ struct Args {
     #[arg(long)]
     log: PathBuf,
 
-    #[arg(long = "trusted-key", required = true)]
-    trusted_keys: Vec<String>,
+    /// A `pk1.` Receipt key the operator enrolled for the traced kernel.
+    #[arg(long = "trusted-receipt-key", required = true)]
+    trusted_receipt_keys: Vec<String>,
 
     #[arg(long, value_enum, default_value_t = TraceSpec::RevocationPropagation)]
     spec: TraceSpec,
@@ -55,14 +57,22 @@ fn main() {
 fn run() -> Result<(), TraceError> {
     let args = Args::parse();
     let _spec = args.spec;
-    let trusted_observer_keys = args
-        .trusted_keys
+    let receipt_keys = args
+        .trusted_receipt_keys
         .iter()
-        .map(|key| PublicKey::from_hex(key).map_err(TraceError::from))
+        .map(|key| PublicKey::from_text(key).map_err(TraceError::from))
         .collect::<Result<Vec<_>, _>>()?;
+    let enrolled = DisjointRoleKeys::from_pins(
+        receipt_keys
+            .iter()
+            .cloned()
+            .map(|key| (AuthorityRole::Receipt, key)),
+    )?;
+    let trusted_receipt_keys = TrustedKernelKeys::new(receipt_keys, &enrolled)
+        .map_err(|error| TraceError::InvalidInput(error.to_string()))?;
     let report = validate_file(&ValidationOptions {
         log_path: args.log,
-        trusted_observer_keys,
+        trusted_receipt_keys,
         apalache_bin: args.apalache_bin,
         timeout_secs: args.timeout_secs,
         itf_output: args.itf_output,

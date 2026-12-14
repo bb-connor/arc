@@ -1,4 +1,3 @@
-mod pheromone_policy;
 mod trust;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,71 +9,13 @@ use crate::store::RuntimeAdmissionStore;
 use crate::InMemoryRuntimeAdmissionStore;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-type SignedPreparationPolicy = (
-    SignedRuntimePheromonePolicy,
-    SignedRuntimePeerWeights,
-    SignedRuntimePheromoneQueryReport,
-);
 
-fn signed_preparation_policy(
-    signer: &Keypair,
-    trust: &RuntimeVerifierTrustBundle,
-) -> TestResult<SignedPreparationPolicy> {
-    let weights = RuntimePeerWeights {
-        schema: CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA.to_owned(),
-        verifier_id: trust.verifier_id.clone(),
-        key_id: trust.key_id.clone(),
-        reputation_epoch: 7,
-        issued_at_unix_ms: trust.issued_at_unix_ms,
-        expires_at_unix_ms: trust.expires_at_unix_ms,
-        weights: vec![RuntimePeerWeight {
-            peer_kernel_id: "kernel-local".to_owned(),
-            weight: 1.0,
-        }],
-    };
-    let policy = RuntimePheromonePolicy {
-        schema: CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA.to_owned(),
-        policy_id: "policy-preparation".to_owned(),
-        verifier_id: trust.verifier_id.clone(),
-        key_id: trust.key_id.clone(),
-        policy_version: 1,
-        mode: "enforce".to_owned(),
-        issued_at_unix_ms: trust.issued_at_unix_ms,
-        expires_at_unix_ms: trust.expires_at_unix_ms,
-        allowed_reputation_epochs: vec![7],
-        max_query_report_age_ms: 1_000,
-        min_distinct_origin_pairs: 1,
-        runtime_trust_bundle_sha256: trust.trust_bundle_sha256.clone(),
-        peer_weights_sha256: crate::runtime_peer_weights_sha256(&weights)?,
-        rules: vec![RuntimePheromonePolicyRule {
-            rule_id: "deny-high-destructive-risk".to_owned(),
-            subject_class: "workflow.destructive_step".to_owned(),
-            subject_class_namespace: "chio.runtime".to_owned(),
-            action_class_id: "*".to_owned(),
-            direction: "deny_if_at_or_above".to_owned(),
-            threshold_total_strength: 0.75,
-            effect: "deny".to_owned(),
-        }],
-    };
-    let query_report = serde_json::json!({
-        "schema": "chio.pheromone.query-report.v1",
-        "accepted": true,
-        "concentration": {
-            "subjectClass": "workflow.destructive_step",
-            "subjectClassNamespace": "chio.runtime",
-            "totalStrength": 0.10,
-            "distinctOriginPairs": 1,
-            "reputationEpoch": 7,
-            "evaluatedAtUnixMs": 2_000
-        }
-    });
-    Ok((
-        SignedExportEnvelope::sign(policy, signer)?,
-        SignedExportEnvelope::sign(weights, signer)?,
-        SignedExportEnvelope::sign(crate::RuntimePheromoneQueryReport(query_report), signer)?,
-    ))
+fn operator_signer(key: &Keypair) -> chio_core_types::crypto::RoleSigner {
+    chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::OperatorConfig,
+        std::sync::Arc::new(key.clone()),
+    )
 }
-
 #[derive(Default)]
 struct CallbackCountingStore {
     inner: InMemoryRuntimeAdmissionStore,
@@ -139,13 +80,18 @@ impl RuntimeAdmissionStore for CallbackCountingStore {
 }
 
 fn prepare_owned(store: &dyn RuntimeAdmissionStore) -> TestResult<PreparedRuntimeAdmission> {
-    prepare_owned_with_destructive(store, false)
+    match prepare(store, false)? {
+        RuntimeAdmissionPreparation::Prepared(prepared) => Ok(prepared),
+        RuntimeAdmissionPreparation::Rejected(report) => {
+            Err(std::io::Error::other(format!("preparation rejected: {report:?}")).into())
+        }
+    }
 }
 
-fn prepare_owned_with_destructive(
+fn prepare(
     store: &dyn RuntimeAdmissionStore,
     destructive: bool,
-) -> TestResult<PreparedRuntimeAdmission> {
+) -> TestResult<RuntimeAdmissionPreparation> {
     let signer = Keypair::generate();
     let profile = RuntimeAdmissionProfile {
         schema: CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA.to_string(),
@@ -191,7 +137,7 @@ fn prepare_owned_with_destructive(
             issued_at_unix_ms: profile.issued_at_unix_ms,
             expires_at_unix_ms: profile.expires_at_unix_ms,
         },
-        &signer,
+        &operator_signer(&signer),
     )?;
     let keys = [RuntimeTrustedVerifierKey {
         verifier_id: profile.verifier_id.clone(),
@@ -201,10 +147,7 @@ fn prepare_owned_with_destructive(
         valid_until_unix_ms: profile.expires_at_unix_ms,
         status: "active".to_string(),
     }];
-    let policy = destructive
-        .then(|| signed_preparation_policy(&signer, &trust.body))
-        .transpose()?;
-    match prepare_runtime_admission_from_bundle(
+    Ok(prepare_runtime_admission_from_bundle(
         RuntimeAdmissionInput {
             profile: &profile,
             store,
@@ -213,18 +156,10 @@ fn prepare_owned_with_destructive(
             action_class_id: None,
             runtime_trust_input: Some(&trust),
             trusted_verifier_keys: &keys,
-            pheromone_query_report: policy.as_ref().map(|inputs| &inputs.2),
-            runtime_pheromone_policy: policy.as_ref().map(|inputs| &inputs.0),
-            runtime_peer_weights: policy.as_ref().map(|inputs| &inputs.1),
             now_unix_ms: 2_000,
         },
         Some(bundle),
-    )? {
-        RuntimeAdmissionPreparation::Prepared(prepared) => Ok(prepared),
-        RuntimeAdmissionPreparation::Rejected(report) => {
-            Err(std::io::Error::other(format!("preparation rejected: {report:?}")).into())
-        }
-    }
+    )?)
 }
 
 #[test]
@@ -246,32 +181,20 @@ fn supplied_bundle_preparation_and_drop_do_not_call_store() -> TestResult {
 }
 
 #[test]
-fn destructive_preparation_and_drop_never_reserve_or_claim_the_lease() -> TestResult {
+fn destructive_admission_without_a_gate_is_refused() -> TestResult {
     let store = CallbackCountingStore::default();
-    let prepared = prepare_owned_with_destructive(&store, true)?;
-    assert!(prepared.bundle.destructive);
-    assert!(prepared
-        .policy_decision
-        .as_ref()
-        .is_some_and(|decision| decision.enforced && decision.decision == "allow"));
-    for code in [
-        "runtime_policy.signature",
-        "runtime_pheromone_query_report.signature",
-        "runtime_peer_weights.signature",
-        "runtime_policy.bindings",
-    ] {
-        assert!(prepared.checks.iter().any(|check| check.code == code));
-    }
+    let RuntimeAdmissionPreparation::Rejected(report) = prepare(&store, true)? else {
+        return Err(std::io::Error::other("destructive admission was prepared").into());
+    };
+    assert!(!report.accepted);
     assert_eq!(
-        prepared.bundle.lease_id.as_deref(),
-        Some("lease-preparation")
+        report.failure_code.as_deref(),
+        Some("destructive_admission_gate_unavailable")
     );
-    assert!(prepared.trust_floor_update.is_some());
-    assert!(prepared.checks.iter().all(|check| {
-        check.code != "destructive.lease_reserved" && check.code != "runtime_trust.floor"
-    }));
-    assert_eq!(store.calls.load(Ordering::SeqCst), 0);
-    drop(prepared);
+    assert_eq!(
+        report.receipt_metadata["chio_runtime"]["failure_code"],
+        "destructive_admission_gate_unavailable"
+    );
     assert_eq!(store.calls.load(Ordering::SeqCst), 0);
     assert!(store
         .inner
@@ -317,43 +240,6 @@ fn commit_rechecks_trust_floor_advanced_after_preparation() -> TestResult {
         report.failure_code.as_deref(),
         Some("runtime_trust_rollback")
     );
-    assert_eq!(store.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        store
-            .inner
-            .runtime_trust_floor("verifier-preparation", "key-preparation")?,
-        Some(advanced)
-    );
-    Ok(())
-}
-
-#[test]
-fn destructive_commit_refuses_when_trust_floor_advanced_after_preparation() -> TestResult {
-    let store = CallbackCountingStore::default();
-    let prepared = prepare_owned_with_destructive(&store, true)?;
-    let mut advanced = prepared
-        .trust_floor_update
-        .as_ref()
-        .ok_or_else(|| std::io::Error::other("prepared trust floor missing"))?
-        .0
-        .clone();
-    advanced.highest_version = 2;
-    advanced.latest_bundle_sha256 = "e".repeat(64);
-    store.inner.record_runtime_trust_floor(advanced.clone())?;
-    assert_eq!(store.calls.load(Ordering::SeqCst), 0);
-
-    let report = prepared.commit_operation_owned(&store, None)?;
-    assert!(!report.accepted);
-    assert_eq!(
-        report.failure_code.as_deref(),
-        Some("runtime_trust_rollback")
-    );
-    assert!(report.receipt_metadata["chio_runtime"]
-        .get("reserved_destructive_lease_id")
-        .is_none());
-    assert!(report.receipt_metadata["chio_runtime"]
-        .get("reservation_release_failed")
-        .is_none());
     assert_eq!(store.calls.load(Ordering::SeqCst), 1);
     assert_eq!(
         store

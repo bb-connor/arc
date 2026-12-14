@@ -36,7 +36,7 @@ pub(crate) fn runtime_swarm_continuation(
         issuer: swarm_witness_issuer(),
         signature: String::new(),
     };
-    token.signature = sign_swarm_continuation_token(&token, &swarm_witness_keypair())?;
+    token.signature = sign_swarm_continuation_token(&token, &swarm_witness_signer())?;
     Ok(token)
 }
 
@@ -69,7 +69,7 @@ pub(crate) fn runtime_swarm_witness_chain(
         }],
     };
     chain.hops[0].witness_signature =
-        sign_swarm_delegation_witness_hop(&chain, &chain.hops[0], &swarm_witness_keypair())?;
+        sign_swarm_delegation_witness_hop(&chain, &chain.hops[0], &swarm_witness_signer())?;
     Ok(chain)
 }
 
@@ -104,15 +104,18 @@ pub(crate) fn runtime_swarm_capability(
     Ok(CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: Keypair::from_seed(&[seed; 32]).public_key(),
+            issuer: issuer.public_key().id(),
+            subject: Keypair::from_seed(&[seed; 32]).public_key().id(),
             scope: runtime_swarm_scope(limit),
             issued_at: 1_800_000_000,
             expires_at: 1_800_003_600,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     )?)
 }
 
@@ -120,12 +123,32 @@ pub(crate) fn swarm_witness_keypair() -> Keypair {
     Keypair::from_seed(&[31u8; 32])
 }
 
+/// The witness key as the Swarm-role signer the swarm artifacts require.
+pub(crate) fn swarm_witness_signer() -> chio_core_types::crypto::RoleSigner {
+    chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::Swarm,
+        std::sync::Arc::new(swarm_witness_keypair()),
+    )
+}
+
 pub(crate) fn trusted_swarm_witness_keys() -> Vec<PublicKey> {
     vec![swarm_witness_keypair().public_key()]
 }
 
+/// The witness key pinned under the Swarm role for direct verifier calls.
+pub(crate) fn swarm_witness_pins(
+) -> Result<chio_core_types::crypto::DisjointRoleKeys, chio_core_types::Error> {
+    chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        chio_core_types::crypto::AuthorityRole::Swarm,
+        swarm_witness_keypair().public_key(),
+    )])
+}
+
 pub(crate) fn swarm_witness_issuer() -> String {
-    format!("did:chio:{}", swarm_witness_keypair().public_key().to_hex())
+    format!(
+        "did:chio:{}",
+        swarm_witness_keypair().public_key().id().to_hex()
+    )
 }
 
 pub(crate) fn runtime_swarm_join_parent_set_hash(
@@ -166,7 +189,7 @@ pub(crate) fn runtime_swarm_route_plan_receipt(
         issuer: swarm_witness_issuer(),
         signature: String::new(),
     };
-    receipt.signature = sign_swarm_route_plan_receipt(&receipt, &swarm_witness_keypair())?;
+    receipt.signature = sign_swarm_route_plan_receipt(&receipt, &swarm_witness_signer())?;
     Ok(receipt)
 }
 
@@ -201,7 +224,7 @@ pub(crate) fn runtime_swarm_terminal_graph_receipt(
         issuer: swarm_witness_issuer(),
         signature: String::new(),
     };
-    receipt.signature = sign_swarm_terminal_graph_receipt(&receipt, &swarm_witness_keypair())?;
+    receipt.signature = sign_swarm_terminal_graph_receipt(&receipt, &swarm_witness_signer())?;
     Ok(receipt)
 }
 
@@ -258,7 +281,7 @@ pub(crate) fn issue_root(
 ) -> Result<(), Box<dyn std::error::Error>> {
     authority.work_graph_store().provision_root(
         swarm.clone(),
-        &trusted_swarm_witness_keys(),
+        &swarm_witness_pins()?,
         &authority.mutation_fence(),
         1_800_000_001_000,
     )?;

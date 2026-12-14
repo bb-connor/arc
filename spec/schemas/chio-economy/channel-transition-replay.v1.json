@@ -58,7 +58,7 @@
     "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "identifier": { "type": "string", "minLength": 1, "maxLength": 2048 },
     "positiveInteger": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-    "publicKey": { "type": "string", "minLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$", "maxLength": 3460 },
+    "keyId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "resourceKey": {
       "type": "object",
       "additionalProperties": false,
@@ -91,13 +91,12 @@
     "anchorPins": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["anchorId", "namespace", "signerKeyId", "signerKeyEpoch", "signerPublicKey"],
+      "required": ["anchorId", "namespace", "signerKeyId", "signerKeyEpoch"],
       "properties": {
         "anchorId": { "$ref": "#/$defs/identifier" },
         "namespace": { "$ref": "#/$defs/identifier" },
-        "signerKeyId": { "$ref": "#/$defs/identifier" },
-        "signerKeyEpoch": { "$ref": "#/$defs/positiveInteger" },
-        "signerPublicKey": { "$ref": "#/$defs/publicKey" }
+        "signerKeyId": { "$ref": "#/$defs/keyId" },
+        "signerKeyEpoch": { "$ref": "#/$defs/positiveInteger" }
       }
     },
     "authorityPins": {
@@ -108,7 +107,7 @@
         "openTrust": { "type": "object" },
         "fundingAuthority": { "type": "object" },
         "reservationAuthority": { "type": "object" },
-        "trustedKernelKey": { "$ref": "#/$defs/publicKey" },
+        "trustedKernelKeyId": { "$ref": "#/$defs/keyId" },
         "anchor": { "$ref": "#/$defs/anchorPins" }
       }
     },

@@ -2,14 +2,17 @@ use std::fs;
 
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::Keypair;
-use chio_core::receipt::lineage::SignedExportEnvelope;
+use std::sync::Arc;
+
+use chio_core::crypto::{registered_wrapper_schema_role, Keypair, RoleSigner};
+use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_finding::{
     compute_admission_id, compute_allocation_id, FindingAdmission, FindingAuthorityKeyPolicy,
     FindingBondBacking, FindingBondClass, FindingCollateralVault, FindingFeeEvent,
     FindingFeeTerminalBinding, FindingPoolBinding, FINDING_ADMISSION_SCHEMA_V1,
     FINDING_BOND_BACKING_SCHEMA_V1,
 };
+use chio_test_support::ctx::TestUnwrap;
 use tempfile::TempDir;
 
 use super::*;
@@ -64,6 +67,18 @@ fn hex64(character: char) -> String {
     character.to_string().repeat(64)
 }
 
+/// A body ref spelled by 64 hex characters, for statements the store binds
+/// without resolving.
+fn body_ref(hex: &str) -> SignedBodyRef {
+    SignedBodyRef::from_hex(hex).test_unwrap("body ref hex")
+}
+
+/// The ref a test binds for finding artifact bytes, standing in for the
+/// ref `verify_finding` returns.
+fn artifact_ref(artifact: &str) -> SignedBodyRef {
+    body_ref(&chio_core::sha256_hex(artifact.as_bytes()))
+}
+
 fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
 }
@@ -78,7 +93,7 @@ fn usd(units: u64) -> MonetaryAmount {
 fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: keypair(seed).public_key(),
+        key: keypair(seed).public_key().id(),
         key_epoch: 1,
         valid_from: 1_700_000_000,
         valid_until: 1_900_000_000,
@@ -91,7 +106,9 @@ fn envelope_string<T: chio_core::receipt::lineage::SignedExportPayload + Clone>(
     body: &T,
     signer: &Keypair,
 ) -> String {
-    let signed = SignedExportEnvelope::sign(body.clone(), signer).expect("sign envelope");
+    let role = registered_wrapper_schema_role(T::SCHEMA_ID).test_unwrap("export schema role");
+    let role_signer = RoleSigner::new(role, Arc::new(signer.clone()));
+    let signed = SignedExportEnvelope::sign(body.clone(), &role_signer).test_unwrap("sign envelope");
     String::from_utf8(canonical_json_bytes(&signed).expect("canonical envelope"))
         .expect("utf8 envelope")
 }
@@ -110,6 +127,7 @@ fn publish_finding(
             &FindingRecordInput {
                 finding_id,
                 artifact_json: &artifact,
+                artifact_ref: artifact_ref(&artifact),
                 topic,
                 context_sha256,
                 issued_at,
@@ -126,15 +144,15 @@ fn backing_body(finding_id: &str, ledger_account: &str) -> FindingBondBacking {
     let mut backing = FindingBondBacking {
         schema: FINDING_BOND_BACKING_SCHEMA_V1.to_string(),
         allocation_id: String::new(),
-        collateral_authority: keypair(21).public_key(),
-        seller: keypair(22).public_key(),
-        authorization_envelope_sha256: hex64('1'),
+        collateral_authority: keypair(21).public_key().id(),
+        seller: keypair(22).public_key().id(),
+        authorization_ref: body_ref(&hex64('1')),
         finding_id: finding_id.to_string(),
         listing_id: LISTING_ID.to_string(),
-        terms_envelope_sha256: hex64('2'),
-        profile_envelope_sha256: hex64('3'),
+        terms_ref: body_ref(&hex64('2')),
+        profile_ref: body_ref(&hex64('3')),
         fee_requirement_sha256: hex64('4'),
-        fee_schedule_envelope_sha256: hex64('5'),
+        fee_schedule_ref: body_ref(&hex64('5')),
         bond_class: FindingBondClass::Listing,
         locked_amount: usd(500),
         maximum_sale_exposure: usd(450),
@@ -160,7 +178,7 @@ fn fee_terminal(
     observation: &str,
 ) -> FindingFeeTerminalBinding {
     FindingFeeTerminalBinding {
-        fee_schedule_envelope_sha256: hex64('5'),
+        fee_schedule_ref: body_ref(&hex64('5')),
         event,
         payer: "seller-42".to_string(),
         amount: usd(amount_units),
@@ -175,29 +193,35 @@ fn admission_body(
     finding_id: &str,
     finding_artifact_sha256: &str,
     backing: &FindingBondBacking,
-    backing_envelope_sha256: &str,
+    backing_envelope: &str,
 ) -> FindingAdmission {
+    let backing_ref = serde_json::from_str::<SignedExportEnvelope<FindingBondBacking>>(
+        backing_envelope,
+    )
+    .test_unwrap("backing envelope")
+    .body_ref()
+    .test_unwrap("backing ref");
     let mut admission = FindingAdmission {
         schema: FINDING_ADMISSION_SCHEMA_V1.to_string(),
         admission_id: String::new(),
-        venue: keypair(31).public_key(),
+        venue: keypair(31).public_key().id(),
         venue_id: "venue-wedge".to_string(),
         finding_id: finding_id.to_string(),
-        finding_artifact_sha256: finding_artifact_sha256.to_string(),
-        seller_authorization_envelope_sha256: hex64('1'),
+        finding_artifact_ref: body_ref(finding_artifact_sha256),
+        seller_authorization_ref: body_ref(&hex64('1')),
         listing_id: LISTING_ID.to_string(),
-        listing_envelope_sha256: hex64('2'),
+        listing_ref: body_ref(&hex64('2')),
         server_id: "finding-server".to_string(),
         metadata_url: format!("https://venue.example/v1/findings/{finding_id}"),
-        pricing_hint_envelope_sha256: hex64('3'),
+        pricing_hint_ref: body_ref(&hex64('3')),
         capability_scope: format!("finding:{finding_id}"),
         publisher_operator_id: "venue-operator".to_string(),
         payee_destination: "rail:venue-ledger:seller-42".to_string(),
-        fee_schedule_envelope_sha256: hex64('5'),
+        fee_schedule_ref: body_ref(&hex64('5')),
         verifier_report_id: hex64('4'),
-        verifier_report_envelope_sha256: hex64('4'),
-        terms_envelope_sha256: hex64('2'),
-        profile_envelope_sha256: hex64('3'),
+        verifier_report_ref: body_ref(&hex64('4')),
+        terms_ref: body_ref(&hex64('2')),
+        profile_ref: body_ref(&hex64('3')),
         fee_terminals: vec![
             fee_terminal(FindingFeeEvent::Publication, 5, &hex64('6'), &hex64('7')),
             fee_terminal(
@@ -208,7 +232,7 @@ fn admission_body(
             ),
         ],
         backing_allocation_id: backing.allocation_id.clone(),
-        backing_envelope_sha256: backing_envelope_sha256.to_string(),
+        backing_ref,
         audit_pool: FindingPoolBinding {
             principal_id: "pool:audit".to_string(),
             rail_destination: "rail:venue-ledger:audit-pool".to_string(),
@@ -223,6 +247,7 @@ fn admission_body(
         },
         community_fund_destination: "0xcccccccccccccccccccccccccccccccccccccccc".to_string(),
         status_feed_operator_ref: "status-feed/venue-wedge".to_string(),
+        reservation_authority: key_policy(18, "reservation"),
         purchase_authority: key_policy(16, "purchase"),
         failed_delivery_authority: key_policy(17, "failed-delivery"),
         issued_at: 1_700_000_000,
@@ -340,6 +365,7 @@ fn put_finding_round_trips_exact_bytes_and_replays_idempotently() {
             &FindingRecordInput {
                 finding_id: &finding_id,
                 artifact_json: &artifact,
+                artifact_ref: artifact_ref(&artifact),
                 topic: "regression/topic",
                 context_sha256: &hex64('c'),
                 issued_at: 1_700_000_000,
@@ -367,6 +393,7 @@ fn put_finding_rejects_conflicting_bytes_for_same_id() {
         &FindingRecordInput {
             finding_id: &finding_id,
             artifact_json: "{\"finding_id\":\"other bytes\"}",
+            artifact_ref: artifact_ref("{\"finding_id\":\"other bytes\"}"),
             topic: "regression/topic",
             context_sha256: &hex64('c'),
             issued_at: 1_700_000_000,
@@ -835,7 +862,6 @@ fn activate_listing_is_atomic_idempotent_and_supersedes() {
     let venue = keypair(31);
     let backing = backing_body(&finding_id, "vault:finding-collateral");
     let backing_envelope = envelope_string(&backing, &collateral);
-    let backing_envelope_sha256 = chio_core::sha256_hex(backing_envelope.as_bytes());
     fixture
         .store
         .register_allocation(&backing_envelope, &backing, NOW)
@@ -861,7 +887,7 @@ fn activate_listing_is_atomic_idempotent_and_supersedes() {
         &finding_id,
         &artifact_sha256,
         &backing,
-        &backing_envelope_sha256,
+        &backing_envelope,
     );
     let admission_envelope = envelope_string(&admission, &venue);
 
@@ -959,7 +985,6 @@ fn activate_listing_is_atomic_idempotent_and_supersedes() {
     // second allocation while the first prepare is pending.
     let second_backing = backing_body(&finding_id, "vault:finding-collateral-2");
     let second_backing_envelope = envelope_string(&second_backing, &collateral);
-    let second_backing_sha256 = chio_core::sha256_hex(second_backing_envelope.as_bytes());
     fixture
         .store
         .register_allocation(&second_backing_envelope, &second_backing, NOW + 10)
@@ -968,7 +993,7 @@ fn activate_listing_is_atomic_idempotent_and_supersedes() {
         &finding_id,
         &artifact_sha256,
         &second_backing,
-        &second_backing_sha256,
+        &second_backing_envelope,
     );
     assert_ne!(second_admission.admission_id, admission.admission_id);
     let second_envelope = envelope_string(&second_admission, &venue);
@@ -1142,7 +1167,6 @@ fn activate_listing_is_atomic_idempotent_and_supersedes() {
     // consume its collateral or replace the active admission.
     let third_backing = backing_body(&finding_id, "vault:finding-collateral-3");
     let third_backing_envelope = envelope_string(&third_backing, &collateral);
-    let third_backing_sha256 = chio_core::sha256_hex(third_backing_envelope.as_bytes());
     fixture
         .store
         .register_allocation(&third_backing_envelope, &third_backing, NOW + 22)
@@ -1151,7 +1175,7 @@ fn activate_listing_is_atomic_idempotent_and_supersedes() {
         &finding_id,
         &artifact_sha256,
         &third_backing,
-        &third_backing_sha256,
+        &third_backing_envelope,
     );
     let third_envelope = envelope_string(&third_admission, &venue);
     assert!(
@@ -1203,7 +1227,6 @@ fn retracted_status_atomically_blocks_activation_and_participation_intents() {
     );
     let backing = backing_body(&finding_id, "vault:status-gate");
     let backing_envelope = envelope_string(&backing, &keypair(21));
-    let backing_sha256 = chio_core::sha256_hex(backing_envelope.as_bytes());
     fixture
         .store
         .register_allocation(&backing_envelope, &backing, NOW)
@@ -1212,7 +1235,7 @@ fn retracted_status_atomically_blocks_activation_and_participation_intents() {
         &finding_id,
         &chio_core::sha256_hex(artifact.as_bytes()),
         &backing,
-        &backing_sha256,
+        &backing_envelope,
     );
     let admission_envelope = envelope_string(&admission, &keypair(31));
     install_status(&fixture, &finding_id, FindingStatusProofKind::Inclusion);
@@ -1302,7 +1325,6 @@ fn stale_status_epoch_atomically_blocks_activation_and_participation_intents() {
     );
     let backing = backing_body(&finding_id, "vault:stale-status-gate");
     let backing_envelope = envelope_string(&backing, &keypair(21));
-    let backing_sha256 = chio_core::sha256_hex(backing_envelope.as_bytes());
     fixture
         .store
         .register_allocation(&backing_envelope, &backing, NOW)
@@ -1311,7 +1333,7 @@ fn stale_status_epoch_atomically_blocks_activation_and_participation_intents() {
         &finding_id,
         &chio_core::sha256_hex(artifact.as_bytes()),
         &backing,
-        &backing_sha256,
+        &backing_envelope,
     );
     let admission_envelope = envelope_string(&admission, &keypair(31));
     install_status(&fixture, &finding_id, FindingStatusProofKind::NonInclusion);
@@ -1515,7 +1537,6 @@ fn prepared_activation_replay_reuses_its_retained_live_status_decision() {
     );
     let backing = backing_body(&finding_id, "vault:status-replay");
     let backing_envelope = envelope_string(&backing, &keypair(21));
-    let backing_sha256 = chio_core::sha256_hex(backing_envelope.as_bytes());
     fixture
         .store
         .register_allocation(&backing_envelope, &backing, NOW)
@@ -1524,7 +1545,7 @@ fn prepared_activation_replay_reuses_its_retained_live_status_decision() {
         &finding_id,
         &chio_core::sha256_hex(artifact.as_bytes()),
         &backing,
-        &backing_sha256,
+        &backing_envelope,
     );
     let admission_envelope = envelope_string(&admission, &keypair(31));
     install_status(&fixture, &finding_id, FindingStatusProofKind::NonInclusion);
@@ -1584,7 +1605,6 @@ fn expired_prepared_activation_releases_collateral_and_retains_fee_credit() {
     );
     let backing = backing_body(&finding_id, "vault:expired-prepare");
     let backing_envelope = envelope_string(&backing, &keypair(21));
-    let backing_sha256 = chio_core::sha256_hex(backing_envelope.as_bytes());
     fixture
         .store
         .register_allocation(&backing_envelope, &backing, NOW)
@@ -1616,7 +1636,7 @@ fn expired_prepared_activation_releases_collateral_and_retains_fee_credit() {
         &finding_id,
         &chio_core::sha256_hex(artifact.as_bytes()),
         &backing,
-        &backing_sha256,
+        &backing_envelope,
     );
     let admission_envelope = envelope_string(&admission, &keypair(31));
     assert_eq!(

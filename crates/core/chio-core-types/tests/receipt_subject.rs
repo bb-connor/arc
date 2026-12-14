@@ -5,10 +5,13 @@ use std::sync::Arc;
 
 use chio_core_types::crypto::{sign_wrapped, verify_wrapped};
 use chio_core_types::receipt::{
-    body::{chio_receipt_id, ChioReceipt, ChioReceiptBody, ChioReceiptIdInput},
+    body::{
+        chio_receipt_id, ChioReceipt, ChioReceiptBody, ChioReceiptIdInput,
+        CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA,
+    },
     decision::{Decision, ToolCallAction},
     kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
-    signing::ChioReceiptSigningBody,
+    signing::{ChioReceiptSigningBody, ReceiptSigningHandle},
 };
 use chio_core_types::{
     canonical_json_bytes, sha256_hex, AuthorityRole, Error, KeyId, Keypair, PublicKey, Result,
@@ -227,5 +230,46 @@ fn reject_null_subject<T: serde::Serialize + serde::de::DeserializeOwned>(value:
         error.as_deref(),
         Some("invalid type: null, expected a 64-character lowercase hex key id")
     );
+    Ok(())
+}
+
+/// CR-6: a finding-pool mutation receipt is the receipt body under its own
+/// FindingPool wrapper id. It never verifies as an ordinary receipt, and a
+/// Receipt-role signer cannot produce it.
+#[test]
+fn finding_pool_mutation_receipt_signs_only_under_its_own_schema() -> Result<()> {
+    let key = Keypair::from_seed(&[34; 32]);
+    let pin = key.public_key();
+    let shared: Arc<Keypair> = Arc::new(key);
+    let pool = RoleSigner::new(AuthorityRole::FindingPool, shared.clone());
+    let content = || ReceiptSigningHandle::from_content_preimage(br#"{"ok":true}"#.to_vec());
+
+    let receipt = ChioReceipt::sign_finding_pool_mutation_with_handle(
+        operation(&pin, None, "pool", None)?,
+        &pool,
+        content(),
+    )?;
+    let body = receipt.body();
+    verify_wrapped(
+        &pin,
+        CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA,
+        &ChioReceiptSigningBody::from(&body),
+        &receipt.signature,
+    )?;
+    assert!(!matches!(receipt.verify_signature(&pin), Ok(true)));
+
+    let receipt_role = RoleSigner::new(AuthorityRole::Receipt, shared);
+    assert!(matches!(
+        ChioReceipt::sign_finding_pool_mutation_with_handle(
+            operation(&pin, None, "pool", None)?,
+            &receipt_role,
+            content(),
+        ),
+        Err(Error::RoleRefusedSchema { .. })
+    ));
+    assert!(matches!(
+        ChioReceipt::sign_with_handle(operation(&pin, None, "pool", None)?, &pool, content()),
+        Err(Error::RoleRefusedSchema { .. })
+    ));
     Ok(())
 }

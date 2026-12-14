@@ -1,9 +1,11 @@
+use std::sync::Arc;
+
 use chio_core::capability::{
-    attenuation::{DelegationLink, DelegationLinkBody},
+    attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
@@ -15,17 +17,45 @@ use chio_test_support::prelude::*;
 
 use chio_test_support::temp_sqlite_path;
 
+#[path = "support/receipt_trust.rs"]
+mod receipt_trust;
+
+fn kernel_keypair() -> Keypair {
+    Keypair::from_seed(&[0x52; 32])
+}
+
+fn issuer_keypair() -> Keypair {
+    Keypair::from_seed(&[0x61; 32])
+}
+
+fn issuer_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer_keypair()))
+}
+
+/// Receipt trust pins the kernel key; capability lineage resolves the
+/// independently pinned issuer.
+fn open_store(path: &std::path::Path) -> SqliteReceiptStore {
+    let issuers =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer_keypair().public_key())])
+            .test_unwrap();
+    SqliteReceiptStore::open(
+        path,
+        receipt_trust::receipt_trust(&kernel_keypair()).test_unwrap(),
+    )
+    .test_unwrap()
+    .with_export_signer_keys(Arc::new(issuers))
+}
+
 fn capability(id: &str, subject: &Keypair) -> CapabilityToken {
-    let issuer = Keypair::generate();
     let body = CapabilityTokenBody {
         id: id.to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer_keypair().public_key().id(),
+        subject: subject.public_key().id(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "srv".to_string(),
                 tool_name: "read".to_string(),
-                operations: vec![Operation::Invoke],
+                operations: vec![Operation::Invoke, Operation::Delegate],
                 constraints: vec![],
                 max_invocations: None,
                 max_cost_per_invocation: None,
@@ -39,7 +69,7 @@ fn capability(id: &str, subject: &Keypair) -> CapabilityToken {
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, &issuer).test_unwrap()
+    CapabilityToken::sign(body, &issuer_signer()).test_unwrap()
 }
 
 fn delegated_capability(
@@ -50,30 +80,34 @@ fn delegated_capability(
 ) -> CapabilityToken {
     let mut body = parent.body();
     body.id = id.to_string();
-    body.issuer = delegator.public_key();
-    body.subject = subject.public_key();
+    body.subject = subject.public_key().id();
     body.issued_at = body.issued_at.saturating_add(1);
     body.delegation_chain.push(
         DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: parent.id.clone(),
-                delegator: delegator.public_key(),
-                delegatee: subject.public_key(),
+                delegator: delegator.public_key().id(),
+                delegatee: subject.public_key().id(),
                 attenuations: Vec::new(),
                 timestamp: body.issued_at,
-                scope_hash: None,
+                scope_hash: scope_hash(&body.scope).test_unwrap(),
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            delegator,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(delegator.clone())),
         )
         .test_unwrap(),
     );
-    CapabilityToken::sign(body, delegator).test_unwrap()
+    CapabilityToken::sign_with_keys(
+        body,
+        KeySet::from_untrusted_keys([delegator.public_key()]).test_unwrap(),
+        &issuer_signer(),
+    )
+    .test_unwrap()
 }
 
 fn receipt(id: &str, capability_id: &str) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = kernel_keypair();
     ChioReceipt::sign(
         ChioReceiptBody {
             id: id.to_string(),
@@ -96,10 +130,10 @@ fn receipt(id: &str, capability_id: &str) -> ChioReceipt {
             metadata: None,
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair)),
     )
     .test_unwrap()
 }
@@ -174,19 +208,19 @@ fn sqlite_budget_projection_idempotent_retry_does_not_double_charge() {
 #[test]
 fn sqlite_receipt_projection_persists_signed_receipts() {
     let (_path_dir, path) = temp_sqlite_path("formal-receipt-projection");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open_store(&path);
     let receipt = receipt("rcpt-projection", "cap-projection");
 
     store.append_chio_receipt(&receipt).test_unwrap();
 
-    let reopened = SqliteReceiptStore::open(&path).test_unwrap();
+    let reopened = open_store(&path);
     assert_eq!(reopened.tool_receipt_count().test_unwrap(), 1);
 }
 
 #[test]
 fn sqlite_lineage_projection_preserves_root_first_chain() {
     let (_path_dir, path) = temp_sqlite_path("formal-lineage-projection");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = open_store(&path);
     let subject = Keypair::generate();
     let root = capability("cap-root", &subject);
     let child = delegated_capability("cap-child", &subject, &subject, &root);

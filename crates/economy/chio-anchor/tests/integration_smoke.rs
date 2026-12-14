@@ -1,22 +1,31 @@
 #![cfg(feature = "web3")]
 
+use std::sync::Arc;
+
 use chio_anchor::{
     assess_functions_verification, build_anchor_discovery_artifact_with_runtime,
-    checkpoint_statement_from_kernel, kernel_checkpoint_from_statement, AnchorDiscoveryChain,
+    ensure_checkpoint_statement_matches_kernel, AnchorDiscoveryChain,
     AnchorDiscoveryFreshnessStatus, AnchorDiscoveryServiceEndpoint, AnchorEmergencyControls,
     AnchorEmergencyMode, AnchorLaneHealthStatus, AnchorLaneKind, AnchorLaneRuntimeStatus,
     AnchorRuntimeReport, AnchorServiceConfig, ChainlinkFunctionsTarget, FunctionsFallbackStatus,
     FunctionsVerificationPolicy, FunctionsVerificationPurpose, FunctionsVerificationResponse,
     PreparedFunctionsVerificationRequest, CHIO_ANCHOR_DISCOVERY_SCHEMA,
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{sign_wrapped, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::hashing::{sha256, Hash};
+use chio_core::web3::anchors::{
+    checkpoint_statement_body, verify_checkpoint_statement, Web3CheckpointStatement,
+    CHIO_CHECKPOINT_STATEMENT_SCHEMA,
+};
 use chio_core::web3::identity::{
     SignedWeb3IdentityBinding, Web3IdentityBindingCertificate, Web3KeyBindingPurpose,
     CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
 };
-use chio_kernel::checkpoint::build_checkpoint;
-use chio_kernel_core::evidence_verify::CheckpointError;
+use chio_kernel_core::evidence_verify::{
+    build_checkpoint_with_previous_at, validate_checkpoint, CheckpointSigner,
+    CheckpointSigningContext,
+};
+use chio_security_types::clock::UnixMillis;
 
 use chio_test_support::prelude::*;
 
@@ -26,9 +35,8 @@ fn anchor_public_types_capture_discovery_shape() {
         chains: vec![AnchorDiscoveryChain {
             chain_id: "eip155:8453".to_string(),
             contract_address: "0x1000000000000000000000000000000000000001".to_string(),
-            operator_address: "0x1000000000000000000000000000000000000002".to_string(),
+            operator_key_id: Keypair::from_seed(&[7; 32]).public_key().id(),
             publisher_address: "0x1000000000000000000000000000000000000002".to_string(),
-            requires_delegate_authorization: false,
         }],
         bitcoin_anchor_method: Some("opentimestamps".to_string()),
         ots_calendars: vec!["https://calendar.example".to_string()],
@@ -46,11 +54,12 @@ fn anchor_public_types_capture_discovery_shape() {
 
 #[test]
 fn anchor_discovery_reports_publication_policy_and_current_freshness_state() {
-    let keypair = Keypair::generate();
+    let keypair = Keypair::from_seed(&[7; 32]);
+    let key_id = keypair.public_key().id();
     let certificate = Web3IdentityBindingCertificate {
         schema: CHIO_KEY_BINDING_CERTIFICATE_SCHEMA.to_string(),
-        chio_identity: "did:chio:operator-1".to_string(),
-        chio_public_key: keypair.public_key(),
+        chio_identity: format!("did:chio:{key_id}"),
+        chio_key: key_id,
         chain_scope: vec!["eip155:8453".to_string()],
         purpose: vec![Web3KeyBindingPurpose::Anchor],
         settlement_address: "0x1000000000000000000000000000000000000002".to_string(),
@@ -58,24 +67,21 @@ fn anchor_discovery_reports_publication_policy_and_current_freshness_state() {
         expires_at: 1_775_200_000,
         nonce: "bind-001".to_string(),
     };
-    let signature = chio_core::canonical::CanonicalBytes::from_serializable(&certificate)
-        .and_then(|canonical| {
-            keypair.sign_wrapped(
-                chio_core::web3::identity::CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
-                &canonical,
-            )
-        })
+    let subject = RoleSigner::new(AuthorityRole::Subject, Arc::new(keypair.clone()));
+    let (outcome, _) = sign_wrapped(&subject, CHIO_KEY_BINDING_CERTIFICATE_SCHEMA, &certificate)
         .test_expect("binding signature");
     let binding = SignedWeb3IdentityBinding {
         certificate,
-        signature,
+        signature: outcome.signature,
     };
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, keypair.public_key())])
+        .test_expect("pinned subject key");
     let config = AnchorServiceConfig {
         evm_targets: vec![chio_anchor::EvmAnchorTarget {
             chain_id: "eip155:8453".to_string(),
             rpc_url: "https://rpc.example".to_string(),
             contract_address: "0x1000000000000000000000000000000000000001".to_string(),
-            operator_address: "0x1000000000000000000000000000000000000002".to_string(),
+            operator_key_id: key_id,
             publisher_address: "0x1000000000000000000000000000000000000003".to_string(),
         }],
         ots_calendars: vec!["https://calendar.example".to_string()],
@@ -100,8 +106,10 @@ fn anchor_discovery_reports_publication_policy_and_current_freshness_state() {
         incidents: Vec::new(),
     };
 
-    let artifact = build_anchor_discovery_artifact_with_runtime(&config, &binding, &report, 120)
-        .test_expect("discovery artifact");
+    let artifact = build_anchor_discovery_artifact_with_runtime(
+        &config, &binding, &key_id, &keys, &report, 120,
+    )
+    .test_expect("discovery artifact");
 
     let endpoint = artifact.service.service_endpoint;
     let policy = endpoint
@@ -112,15 +120,17 @@ fn anchor_discovery_reports_publication_policy_and_current_freshness_state() {
     assert!(policy.secondary_lanes.contains(&AnchorLaneKind::SolanaMemo));
     assert!(policy.requires_trust_anchor_binding);
     assert!(policy.requires_witness_or_immutable_anchor_reference);
-    assert!(policy.delegate_publication_allowed);
     assert_eq!(policy.emergency_mode, AnchorEmergencyMode::Normal);
     assert_eq!(endpoint.chains.len(), 1);
-    assert!(endpoint.chains[0].requires_delegate_authorization);
+    assert_eq!(endpoint.chains[0].operator_key_id, key_id);
     assert_eq!(artifact.root_publication_ownership.len(), 1);
-    assert!(artifact.root_publication_ownership[0].delegate_publication_allowed);
+    assert_eq!(
+        artifact.root_publication_ownership[0].operator_key_id,
+        key_id
+    );
     assert_eq!(
         artifact.root_publication_ownership[0].ownership_rule,
-        "operator-owned-root delegate-published-via-root-registry-authorization"
+        "operator-signed-checkpoint permissionless-anchor"
     );
 
     let freshness = endpoint.current_freshness.test_expect("freshness state");
@@ -141,9 +151,10 @@ fn anchor_discovery_reports_publication_policy_and_current_freshness_state() {
 }
 
 #[test]
-fn checkpoint_statement_round_trips_kernel_checkpoint_fields() -> Result<(), CheckpointError> {
-    let keypair = Keypair::generate();
-    let checkpoint = build_checkpoint(
+fn checkpoint_statement_covers_kernel_checkpoint_fields_under_the_pinned_key() {
+    let keypair = Keypair::from_seed(&[19; 32]);
+    let signer = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(keypair.clone()));
+    let checkpoint = build_checkpoint_with_previous_at(
         7,
         40,
         42,
@@ -152,42 +163,58 @@ fn checkpoint_statement_round_trips_kernel_checkpoint_fields() -> Result<(), Che
             b"receipt-41".to_vec(),
             b"receipt-42".to_vec(),
         ],
-        &keypair,
-    )?;
+        CheckpointSigningContext {
+            signer: CheckpointSigner::new(&signer).test_expect("checkpoint signer"),
+            issued_at: UnixMillis::new(1_775_137_800_000),
+        },
+        None,
+        &[],
+    )
+    .test_expect("checkpoint");
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Checkpoint, keypair.public_key())])
+        .test_expect("pinned checkpoint key");
+    validate_checkpoint(&checkpoint, &keys).test_expect("kernel checkpoint verifies");
 
-    let statement = checkpoint_statement_from_kernel(&checkpoint);
-    assert_eq!(statement.checkpoint_seq, 7);
-    assert_eq!(statement.batch_start_seq, 40);
-    assert_eq!(statement.batch_end_seq, 42);
-    assert_eq!(statement.tree_size, 3);
-    assert_eq!(statement.merkle_root, checkpoint.body.merkle_root);
-    assert_eq!(statement.issued_at, checkpoint.body.issued_at);
-    assert_eq!(
-        statement.previous_checkpoint_sha256,
-        checkpoint.body.previous_checkpoint_sha256
-    );
-    assert_eq!(statement.kernel_key, checkpoint.body.kernel_key);
-    assert_eq!(statement.signature, checkpoint.signature);
+    let body = &checkpoint.body;
+    let mut statement = Web3CheckpointStatement {
+        schema: CHIO_CHECKPOINT_STATEMENT_SCHEMA.to_string(),
+        checkpoint_seq: body.checkpoint_seq,
+        batch_start_seq: body.batch_start_seq,
+        batch_end_seq: body.batch_end_seq,
+        tree_size: body.tree_size as u64,
+        merkle_root: body.merkle_root,
+        issued_at: body.issued_at,
+        previous_checkpoint_sha256: body.previous_checkpoint_sha256.clone(),
+        chain_root: body.chain_root,
+        signer: keypair.public_key().id(),
+        signature: checkpoint.signature.clone(),
+    };
+    let (outcome, _) = sign_wrapped(
+        &signer,
+        CHIO_CHECKPOINT_STATEMENT_SCHEMA,
+        &checkpoint_statement_body(&statement),
+    )
+    .test_expect("statement signature");
+    statement.signature = outcome.signature;
 
-    let restored = kernel_checkpoint_from_statement(&statement);
-    assert_eq!(restored.body.schema, statement.schema);
-    assert_eq!(restored.body.checkpoint_seq, checkpoint.body.checkpoint_seq);
-    assert_eq!(
-        restored.body.batch_start_seq,
-        checkpoint.body.batch_start_seq
-    );
-    assert_eq!(restored.body.batch_end_seq, checkpoint.body.batch_end_seq);
-    assert_eq!(restored.body.tree_size, checkpoint.body.tree_size);
-    assert_eq!(restored.body.merkle_root, checkpoint.body.merkle_root);
-    assert_eq!(restored.body.issued_at, checkpoint.body.issued_at);
-    assert_eq!(
-        restored.body.previous_checkpoint_sha256,
-        checkpoint.body.previous_checkpoint_sha256
-    );
-    assert_eq!(restored.body.kernel_key, checkpoint.body.kernel_key);
-    assert_eq!(restored.signature, checkpoint.signature);
+    verify_checkpoint_statement(&statement, &keypair.public_key().id(), &keys)
+        .test_expect("statement verifies under the pinned Checkpoint key");
+    ensure_checkpoint_statement_matches_kernel(&statement, &checkpoint)
+        .test_expect("statement covers every signed kernel field");
 
-    Ok(())
+    let mut moved = statement.clone();
+    moved.tree_size += 1;
+    assert!(ensure_checkpoint_statement_matches_kernel(&moved, &checkpoint).is_err());
+
+    // The kernel body and the Web3 statement now sign the same preimage, so
+    // the kernel signature also verifies as the statement's, and only for
+    // the fields it covers.
+    let mut borrowed = statement;
+    borrowed.signature = checkpoint.signature.clone();
+    verify_checkpoint_statement(&borrowed, &keypair.public_key().id(), &keys)
+        .test_expect("kernel signature covers the statement preimage");
+    borrowed.tree_size += 1;
+    assert!(verify_checkpoint_statement(&borrowed, &keypair.public_key().id(), &keys).is_err());
 }
 
 #[test]
@@ -243,7 +270,6 @@ fn sample_functions_request() -> PreparedFunctionsVerificationRequest {
         purpose: FunctionsVerificationPurpose::AnchorAuditBatch,
         receipt_count: 2,
         request_size_bytes: 256,
-        source_code_sha256: sha256(b"functions-source"),
         receipt_batch_root,
         batch_items: Vec::new(),
         request_payload_sha256,

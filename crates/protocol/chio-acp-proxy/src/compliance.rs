@@ -54,7 +54,7 @@ pub enum ComplianceCertificateError {
     #[error("urn:chio:error:attest:provenance-missing")]
     EmptySession(String),
 
-    /// A receipt's Ed25519 signature is invalid.
+    /// A receipt's signature is invalid.
     #[error("urn:chio:error:attest:receipt-verification-failed")]
     InvalidReceiptSignature {
         /// The receipt ID whose signature failed.
@@ -105,7 +105,7 @@ pub enum ComplianceCertificateError {
     UntrustedKernelKey {
         /// The receipt ID whose signer was not trusted.
         receipt_id: String,
-        /// The untrusted kernel key.
+        /// The untrusted receipt signer id.
         kernel_key: String,
     },
 
@@ -230,16 +230,19 @@ pub struct ComplianceConfig {
     /// Expected tenant for all receipts. None leaves that profile check unevaluated.
     /// Every committed set must still contain one consistent tenant identity.
     pub expected_tenant_id: Option<String>,
-    /// Trusted kernel keys allowed to sign receipts and certificates.
+    /// Receipt keys allowed to sign receipts and certificates.
     ///
-    /// MUST be populated by the operator with the kernel public keys
-    /// that are authorized to sign receipts in this deployment. An
-    /// empty set is a misconfiguration: every receipt will be rejected
-    /// with `UntrustedKernelKey`, blocking both generation and
-    /// verification of compliance certificates. The first observed
-    /// empty-set evaluation logs a one-shot tracing warning to make
+    /// MUST be populated by the operator with the Receipt keys enrolled
+    /// for this deployment. `None` is a misconfiguration: every receipt
+    /// will be rejected with `UntrustedKernelKey`, blocking both generation
+    /// and verification of compliance certificates. The first observed
+    /// unconfigured evaluation logs a one-shot tracing warning to make
     /// this contract visible to operators.
-    pub trusted_kernel_keys: std::collections::BTreeSet<String>,
+    pub trusted_kernel_keys: Option<chio_kernel::receipt_store::TrustedKernelKeys>,
+    /// Operator-pinned Checkpoint keys for retained snapshot coverage.
+    /// They must share no key with `trusted_kernel_keys`. `None` refuses
+    /// every retained snapshot reference.
+    pub trusted_checkpoint_keys: Option<chio_core::crypto::KeySet>,
 }
 
 /// The body of a compliance certificate (unsigned).
@@ -270,8 +273,8 @@ pub struct ComplianceCertificateBody {
     pub guards_compliant: bool,
     /// Integrity anomalies. Unconfigured check applicability is reported separately.
     pub anomalies: Vec<String>,
-    /// The kernel public key that signed the session receipts.
-    pub kernel_key: PublicKey,
+    /// The Receipt key id that signed the session receipts.
+    pub receipt_signer: KeyId,
     /// Ordered, domain-separated commitment to every supplied signed receipt.
     pub receipt_set_digest: String,
     /// Commitment to the exact configured checks, independent of signing pins.
@@ -290,9 +293,9 @@ pub struct ComplianceCertificateBody {
 pub struct ComplianceCertificate {
     /// The unsigned body.
     pub body: ComplianceCertificateBody,
-    /// Public key that signed the certificate.
-    pub signer_key: PublicKey,
-    /// Ed25519 signature over canonical JSON of `body`.
+    /// Id of the Receipt key that signed the certificate.
+    pub signer: KeyId,
+    /// Signature over the signing wrapper of the canonical `body`.
     pub signature: Signature,
 }
 
@@ -334,6 +337,19 @@ pub struct CertificateVerificationResult {
     pub passed: bool,
     /// Human-readable summary.
     pub summary: String,
+}
+
+/// Test-only Receipt pins enrolled under the Receipt role.
+#[cfg(test)]
+pub(crate) fn test_trusted_receipt_keys(
+    keys: &[chio_core::crypto::PublicKey],
+) -> Option<chio_kernel::receipt_store::TrustedKernelKeys> {
+    let enrolled = chio_core::crypto::DisjointRoleKeys::from_pins(
+        keys.iter()
+            .map(|key| (chio_core::crypto::AuthorityRole::Receipt, key.clone())),
+    )
+    .ok()?;
+    chio_kernel::receipt_store::TrustedKernelKeys::new(keys.iter().cloned(), &enrolled).ok()
 }
 
 pub const COMPLIANCE_CERTIFICATE_SCHEMA: &str = "chio.compliance.certificate.v1";
@@ -381,13 +397,34 @@ fn validate_compliance_receipt(
     config: &ComplianceConfig,
 ) -> Result<(), ComplianceCertificateError> {
     let receipt = &entry.receipt;
-    let sig_ok = receipt
-        .verify_integrity_embedded_key()
-        .map_err(ComplianceCertificateError::Canonical)?;
-    if !sig_ok {
-        return Err(ComplianceCertificateError::InvalidReceiptSignature {
+    let Some(trusted) = config.trusted_kernel_keys.as_ref() else {
+        // Operator contract: the trust set must be populated. Emit a
+        // one-shot warning so the misconfiguration is visible, then
+        // refuse the receipt before any signature check.
+        warn_empty_compliance_trusted_keys_once();
+        return Err(ComplianceCertificateError::UntrustedKernelKey {
             receipt_id: receipt.id.clone(),
+            kernel_key: receipt.signer.to_hex(),
         });
+    };
+    match trusted.verify_tool_receipt(receipt) {
+        Ok(()) => {}
+        Err(chio_kernel::receipt_store::ReceiptTrustError::UnenrolledKernelKey { .. }) => {
+            return Err(ComplianceCertificateError::UntrustedKernelKey {
+                receipt_id: receipt.id.clone(),
+                kernel_key: receipt.signer.to_hex(),
+            });
+        }
+        Err(chio_kernel::receipt_store::ReceiptTrustError::InvalidActionHash { .. }) => {
+            return Err(ComplianceCertificateError::InvalidActionHash {
+                receipt_id: receipt.id.clone(),
+            });
+        }
+        Err(_) => {
+            return Err(ComplianceCertificateError::InvalidReceiptSignature {
+                receipt_id: receipt.id.clone(),
+            });
+        }
     }
     let id_ok = chio_receipt_id(&receipt.body()).map(|expected| expected == receipt.id)?;
     if !id_ok {
@@ -399,21 +436,6 @@ fn validate_compliance_receipt(
     if !action_hash_ok {
         return Err(ComplianceCertificateError::InvalidActionHash {
             receipt_id: receipt.id.clone(),
-        });
-    }
-    let kernel_key_hex = receipt.kernel_key.to_hex();
-    if config.trusted_kernel_keys.is_empty() {
-        // Operator contract: the trust set must be populated. Emit a
-        // one-shot warning so the misconfiguration is visible, then
-        // fall through to the standard untrusted-key rejection (an
-        // empty trust set contains nothing, so every receipt fails the
-        // membership check that follows).
-        warn_empty_compliance_trusted_keys_once();
-    }
-    if !config.trusted_kernel_keys.contains(&kernel_key_hex) {
-        return Err(ComplianceCertificateError::UntrustedKernelKey {
-            receipt_id: receipt.id.clone(),
-            kernel_key: kernel_key_hex,
         });
     }
     if receipt_session_id(receipt) != Some(session_id) {
@@ -483,7 +505,7 @@ pub fn generate_compliance_certificate_with_coverage(
     }
     let now = clock.seconds()?;
     let summary = compliance_bundle::validate_set(session_id, receipts, config, now, &coverage)?;
-    if keypair.public_key() != summary.kernel_key {
+    if keypair.public_key().id() != summary.receipt_signer {
         return Err(ComplianceCertificateError::SelfVerification);
     }
     let body = ComplianceCertificateBody {
@@ -501,7 +523,7 @@ pub fn generate_compliance_certificate_with_coverage(
             == ComplianceCheckStatus::Passed,
         guards_compliant: summary.checks.required_guards == ComplianceCheckStatus::Passed,
         anomalies: Vec::new(),
-        kernel_key: summary.kernel_key,
+        receipt_signer: summary.receipt_signer,
         receipt_set_digest: summary.receipt_set_digest,
         compliance_profile_digest: summary.profile_digest,
         invocation_count: summary.invocation_count,
@@ -509,14 +531,15 @@ pub fn generate_compliance_certificate_with_coverage(
         coverage,
     };
     compliance_bundle::preflight_body(&body)?;
-    let signature = keypair.sign_wrapped(
+    let outcome = chio_core::crypto::sign_wrapped_bytes(
+        keypair,
         COMPLIANCE_CERTIFICATE_SCHEMA,
         &chio_core::canonical::CanonicalBytes::from_serializable(&body)?,
     )?;
     let certificate = ComplianceCertificate {
         body,
-        signer_key: keypair.public_key(),
-        signature,
+        signer: outcome.public_key.id(),
+        signature: outcome.signature,
     };
     if !verify_compliance_certificate_at_time(
         &certificate,
@@ -596,18 +619,24 @@ fn verify_compliance_certificate_at_time(
             }
         }
     };
-    let sig_valid = chio_core::crypto::verify_wrapped_bytes(
-        &cert.signer_key,
-        COMPLIANCE_CERTIFICATE_SCHEMA,
-        &body_bytes,
-        &cert.signature,
-    )
-    .is_ok();
-    let signer_trusted = config
+    // Resolve the certificate signer among the configured Receipt keys
+    // before any signature check; an unresolved signer skips the verifier.
+    let pinned = config
         .trusted_kernel_keys
-        .contains(&cert.signer_key.to_hex());
-    let signer_matches_body = cert.signer_key == cert.body.kernel_key;
-    let body_ok_excluding_signer_match = certificate_body_consistent(cert, now);
+        .as_ref()
+        .and_then(|trusted| trusted.keys().find(|key| key.id() == cert.signer));
+    let signer_trusted = pinned.is_some();
+    let sig_valid = pinned.is_some_and(|key| {
+        chio_core::crypto::verify_wrapped_bytes(
+            key,
+            COMPLIANCE_CERTIFICATE_SCHEMA,
+            &body_bytes,
+            &cert.signature,
+        )
+        .is_ok()
+    });
+    let signer_matches_body = cert.signer == cert.body.receipt_signer;
+    let body_ok_excluding_signer_match = certificate_body_consistent(cert, config, now);
     let body_ok = body_ok_excluding_signer_match && signer_matches_body;
     if mode == VerificationMode::Lightweight {
         let passed = sig_valid && signer_trusted && body_ok;
@@ -667,27 +696,27 @@ fn verify_compliance_certificate_at_time(
         &mut report,
     )
     .and_then(|summary| {
-            if cert.body.receipt_count != summary.receipt_count
-                || cert.body.invocation_count != summary.invocation_count
-            {
-                return Err(ComplianceBundleError::CountMismatch.into());
-            }
-            if cert.body.receipt_set_digest != summary.receipt_set_digest {
-                return Err(ComplianceBundleError::MissingCommitment.into());
-            }
-            if cert.body.compliance_profile_digest != summary.profile_digest
-                || cert.body.checks != summary.checks
-            {
-                return Err(ComplianceBundleError::ProfileMismatch.into());
-            }
-            if cert.body.kernel_key != summary.kernel_key
-                || cert.body.first_receipt_at != summary.first_receipt_at
-                || cert.body.last_receipt_at != summary.last_receipt_at
-            {
-                return Err(ComplianceBundleError::TimeMismatch.into());
-            }
-            Ok(())
-        });
+        if cert.body.receipt_count != summary.receipt_count
+            || cert.body.invocation_count != summary.invocation_count
+        {
+            return Err(ComplianceBundleError::CountMismatch.into());
+        }
+        if cert.body.receipt_set_digest != summary.receipt_set_digest {
+            return Err(ComplianceBundleError::MissingCommitment.into());
+        }
+        if cert.body.compliance_profile_digest != summary.profile_digest
+            || cert.body.checks != summary.checks
+        {
+            return Err(ComplianceBundleError::ProfileMismatch.into());
+        }
+        if cert.body.receipt_signer != summary.receipt_signer
+            || cert.body.first_receipt_at != summary.first_receipt_at
+            || cert.body.last_receipt_at != summary.last_receipt_at
+        {
+            return Err(ComplianceBundleError::TimeMismatch.into());
+        }
+        Ok(())
+    });
     let reverified = report.reverified;
     let failures = report.failures;
     let passed = sig_valid && signer_trusted && body_ok && failures == 0 && validation.is_ok();
@@ -726,7 +755,11 @@ fn verify_compliance_certificate_at_time(
     }
 }
 
-fn certificate_body_consistent(cert: &ComplianceCertificate, now: u64) -> bool {
+fn certificate_body_consistent(
+    cert: &ComplianceCertificate,
+    config: &ComplianceConfig,
+    now: u64,
+) -> bool {
     let body = &cert.body;
     if !body.all_signatures_valid
         || !body.chain_continuous
@@ -747,12 +780,19 @@ fn certificate_body_consistent(cert: &ComplianceCertificate, now: u64) -> bool {
     }
     let checks = &body.checks;
     let coverage = &body.coverage;
+    let Some(receipt_key) = config
+        .trusted_kernel_keys
+        .as_ref()
+        .and_then(|trusted| trusted.keys().find(|key| key.id() == body.receipt_signer))
+    else {
+        return false;
+    };
     body.scope_compliant == (checks.tool_targets == ComplianceCheckStatus::Passed)
         && body.guards_compliant == (checks.required_guards == ComplianceCheckStatus::Passed)
         && body.budget_compliant
             == (checks.allowed_mediated_receipt_limit == ComplianceCheckStatus::Passed)
         && coverage
-            .validate(&body.session_id, &[], &body.kernel_key, body.issued_at)
+            .validate(&body.session_id, &[], receipt_key, body.issued_at)
             .is_ok()
 }
 
@@ -779,7 +819,7 @@ fn verification_failure_summary(
         reasons.push("certificate signer is not trusted".to_string());
     }
     if !signer_matches_body {
-        reasons.push("certificate signer does not match body kernel key".to_string());
+        reasons.push("certificate signer does not match body receipt signer".to_string());
     }
     if !body_ok_excluding_signer_match {
         reasons.push("body consistency check failed".to_string());

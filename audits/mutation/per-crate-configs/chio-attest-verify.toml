@@ -17,7 +17,11 @@ minimum_test_timeout = 60
 
 examine_globs = [
     "crates/trust/chio-attest-verify/src/lib.rs",
-    "crates/trust/chio-attest-verify/src/sigstore/*.rs",
+    "crates/trust/chio-attest-verify/src/quote.rs",
+    "crates/trust/chio-attest-verify/src/tdx.rs",
+    "crates/trust/chio-attest-verify/src/sev_snp.rs",
+    "crates/trust/chio-attest-verify/src/nitro.rs",
+    "crates/trust/chio-attest-verify/src/tee_signature.rs",
 ]
 
 exclude_globs = [

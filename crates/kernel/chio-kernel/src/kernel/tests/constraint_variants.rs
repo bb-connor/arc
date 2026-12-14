@@ -500,7 +500,6 @@ fn kernel_allows_tool_call_without_model_metadata_when_grant_has_no_model_constr
         ..ChioScope::default()
     };
     set_capability_trust_root_for_scope(&kernel, &scope);
-    let snapshot = kernel.authority_snapshot();
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let request = make_request_with_arguments(
@@ -512,17 +511,10 @@ fn kernel_allows_tool_call_without_model_metadata_when_grant_has_no_model_constr
     );
     assert!(request.model_metadata.is_none());
     assert_eq!(request.agent_id, agent_kp.public_key().id().to_hex());
-    let original = crate::kernel::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel,
-        &snapshot,
-        &request,
-        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-    )
-    .expect("bind the original local invocation without model metadata");
 
     assert_eq!(
         kernel
-            .evaluate_tool_call_blocking(original, &request)
+            .evaluate_tool_call_blocking(&request)
             .unwrap()
             .verdict,
         Verdict::Allow,

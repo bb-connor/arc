@@ -132,7 +132,10 @@ fn permission_preview_refuses_untrusted_self_signed_issuer() {
     let kernel = ChioKernel::new(test_kernel_config());
     let issuer = Keypair::generate();
     let execution = self_signed_read_file_execution(&issuer);
-    assert!(matches!(execution.capability.verify_integrity_embedded_key(), Ok(true)));
+    assert!(matches!(
+        execution.capability.verify_signature(&issuer.public_key()),
+        Ok(true)
+    ));
     assert!(!kernel.capability_issuer_is_trusted(&issuer.public_key()));
     let request = PermissionRequest {
         capability_id: "read_file".to_string(),

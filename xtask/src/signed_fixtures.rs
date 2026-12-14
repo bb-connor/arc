@@ -78,8 +78,6 @@ pub(crate) enum ClosedKind {
         wrapper_signed: bool,
         pin: &'static str,
     },
-    /// Bytes fixed by an upstream standard or authority at `source`.
-    External { source: &'static str },
     /// Captured from a host run the workspace cannot reproduce, signed under
     /// `wrapper_id`; the reading tests fail, never skip, when stale.
     ManualRecapture {
@@ -409,22 +407,6 @@ pub(crate) const STEPS: &[Step] = &[
         regenerate: Invocation::Internal(InternalGenerator::CageVectors),
         check: Invocation::Internal(InternalGenerator::CageVectors),
         owns: &["tests/bindings/vectors/security/cage/**"],
-    },
-    Step {
-        name: "watermark conformance vector",
-        regenerate: cargo(&[
-            "test",
-            "-p",
-            "chio-decoy",
-            "--test",
-            "watermark_vectors",
-            "--",
-            "--ignored",
-            "--exact",
-            "regenerate_watermark_vectors",
-        ]),
-        check: cargo(&["test", "-p", "chio-decoy", "--test", "watermark_vectors"]),
-        owns: &["crates/tooling/chio-conformance/vectors/security/watermark/**"],
     },
     Step {
         name: "recovery authority vectors",
@@ -787,15 +769,12 @@ pub(crate) const STEPS: &[Step] = &[
         ],
     },
     Step {
-        name: "three-vendor, attestation loopback and pheromone relay fixtures",
+        name: "three-vendor and attestation loopback fixtures",
         regenerate: Invocation::Internal(InternalGenerator::ThreeVendorFixtures),
         check: Invocation::Internal(InternalGenerator::ThreeVendorFixtures),
         owns: &[
             "crates/trust/chio-attest-loopback/fixtures/**",
             "examples/chio-3vendor/fixtures/*.json",
-            "examples/chio-3vendor/fixtures/pheromone/*.json",
-            "examples/chio-3vendor/fixtures/pheromone/relay/alert-assurance/export-bundle/**",
-            "examples/chio-3vendor/fixtures/pheromone/relay/peer-directory*.json",
         ],
     },
     Step {
@@ -926,13 +905,6 @@ pub(crate) const CLOSED_SETS: &[ClosedEntry] = &[
         pattern: "docs/papers/programmable-sovereignty/bench/**",
         kind: ClosedKind::Descriptive,
         reason: "benchmark results whose `signatures` member names the scheme in prose",
-    },
-    ClosedEntry {
-        pattern: "crates/trust/chio-attest-verify/sigstore-root/**",
-        kind: ClosedKind::External {
-            source: "Sigstore public-good TUF trusted_root.json",
-        },
-        reason: "upstream trust root, not Chio-signed",
     },
     ClosedEntry {
         pattern: "crates/products/chio-cli/tests/replay_traffic/fixtures/**",
@@ -1439,7 +1411,6 @@ mod tests {
                     assert!(!wrapper_signed, "{}", entry.pattern);
                     vec![pin]
                 }
-                ClosedKind::External { source } => vec![source],
                 ClosedKind::ManualRecapture {
                     procedure,
                     wrapper_id,

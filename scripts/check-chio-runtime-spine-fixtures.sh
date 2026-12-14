@@ -6,7 +6,6 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 
 FIXTURE_DIR="$ROOT/examples/chio-3vendor/fixtures/runtime-spine"
 SCHEMA_DIR="$ROOT/spec/schemas/chio-runtime/v1"
-PHEROMONE_SCHEMA_DIR="$ROOT/spec/schemas/chio-pheromone/v1"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 
@@ -42,8 +41,6 @@ def write_json(name, value):
 
 def signed_body(name, output_name):
     body = load(name)
-    if body.get("peerWeightsSha256") == "PEER_WEIGHTS_SHA256":
-        body["peerWeightsSha256"] = "e" * 64
     write_json(
         output_name,
         {
@@ -55,8 +52,6 @@ def signed_body(name, output_name):
 
 
 signed_body("runtime-trust-body.json", "runtime-trust-body.signed.json")
-signed_body("runtime-peer-weights-body.json", "runtime-peer-weights-body.signed.json")
-signed_body("runtime-policy-body.json", "runtime-policy-body.signed.json")
 
 scenario = load("scenario.json")
 for index, step in enumerate(scenario.get("steps", [])):
@@ -78,12 +73,6 @@ validate_schema "$SCHEMA_DIR/trusted-verifiers.schema.json" \
   "$FIXTURE_DIR/trusted-verifiers-schema-only.json"
 validate_schema "$SCHEMA_DIR/verifier-trust-bundle.schema.json" \
   "$tmpdir/runtime-trust-body.signed.json"
-validate_schema "$SCHEMA_DIR/peer-weights.schema.json" \
-  "$tmpdir/runtime-peer-weights-body.signed.json"
-validate_schema "$SCHEMA_DIR/pheromone-policy.schema.json" \
-  "$tmpdir/runtime-policy-body.signed.json"
-validate_schema "$PHEROMONE_SCHEMA_DIR/query-report.schema.json" \
-  "$FIXTURE_DIR/pheromone-query-report.json"
 validate_schema "$SCHEMA_DIR/step-evidence.schema.json" \
   "$FIXTURE_DIR/runtime-step-evidence.json"
 validate_schema "$SCHEMA_DIR/evidence-manifest.schema.json" \

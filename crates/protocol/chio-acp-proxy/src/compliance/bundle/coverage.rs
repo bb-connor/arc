@@ -1,7 +1,7 @@
 //! The certificate describes a supplied set or a signed retained snapshot reference.
 
 use super::{ComplianceBundleError, ComplianceReceiptEntry};
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::RoleKeyResolver;
 use serde::{Deserialize, Serialize};
 
 /// A signed scope statement. Snapshot metadata alone does not authenticate a corpus or session closure.
@@ -24,7 +24,7 @@ impl ComplianceCoverage {
         &self,
         session_id: &str,
         entries: &[ComplianceReceiptEntry],
-        kernel_key: &PublicKey,
+        keys: &dyn RoleKeyResolver,
         issued_at: u64,
     ) -> Result<(), ComplianceBundleError> {
         let Self::RetainedSnapshotReference {
@@ -37,11 +37,9 @@ impl ComplianceCoverage {
         else {
             return Ok(());
         };
-        let checkpoint = chio_kernel_core::evidence_verify::validate_checkpoint(
-            checkpoint,
-            std::slice::from_ref(kernel_key),
-        )
-            .map_err(|_| ComplianceBundleError::CoverageMismatch)?;
+        // The retained checkpoint validates under Checkpoint only.
+        let checkpoint = chio_kernel_core::evidence_verify::validate_checkpoint(checkpoint, keys)
+        .map_err(|_| ComplianceBundleError::CoverageMismatch)?;
         if covered_session != session_id
             || *snapshot_end_entry_seq == 0
             || archived_through_entry_seq > snapshot_end_entry_seq

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use chio_core::crypto::RoleKeyResolver;
 use chio_core::receipt::checkpoint::is_supported_checkpoint_schema;
 use chio_core::receipt::checkpoint::{CheckpointTransparencySummary, KernelCheckpoint};
 use chio_core::receipt::evidence::ReceiptReadBoundary;
@@ -12,13 +13,13 @@ use chio_core::receipt::{
     kinds::{ReceiptKind, TrustLevel},
 };
 use chio_core::{canonical_json_bytes, sha256_hex};
+use chio_kernel::receipt_store::{ReceiptTrustError, TrustedKernelKeys};
 use chio_kernel_core::evidence_verify::build_evidence_transparency_claims;
 use chio_kernel_core::evidence_verify::{
     validate_checkpoint_transparency, verify_checkpoint_transparency_records,
-    verify_integrity_embedded_key_set,
 };
 use chio_kernel_core::evidence_verify::{
-    verify_checkpoint_signature, CheckpointError, VerifiedCheckpoint,
+    verify_checkpoint_signature, CheckpointError, SignatureVerifiedCheckpoint,
 };
 use serde::{Deserialize, Serialize};
 
@@ -174,6 +175,7 @@ impl MercuryProofPackage {
         publication_profile: MercuryPublicationProfile,
         checkpoint_transparency: Option<CheckpointTransparencySummary>,
         bundle_manifests: Vec<MercuryBundleManifest>,
+        checkpoint_keys: &dyn RoleKeyResolver,
     ) -> Result<Self, MercuryContractError> {
         if chio_bundle.tool_receipts.is_empty() {
             return Err(MercuryContractError::MissingField(
@@ -231,6 +233,7 @@ impl MercuryProofPackage {
                 &chio_bundle,
                 &publication_profile,
                 checkpoint_transparency.as_ref(),
+                checkpoint_keys,
             )?;
 
         let mut package = Self {
@@ -294,12 +297,6 @@ impl MercuryProofPackage {
                 "publication_profile.completeness_mode must be {expected_completeness_mode} for the Chio bundle checkpoint coverage"
             )));
         }
-        let (derived_checkpoint_transparency, derived_publication_claim_boundary) =
-            derive_publication_materials_with_summary(
-                &self.chio_bundle,
-                &self.publication_profile,
-                self.checkpoint_transparency.as_ref(),
-            )?;
         if self.publication_profile.checkpoint_continuity == CHECKPOINT_CONTINUITY_APPEND_ONLY
             && self.checkpoint_transparency.is_none()
         {
@@ -312,22 +309,11 @@ impl MercuryProofPackage {
             publication_claim_boundary
                 .validate()
                 .map_err(MercuryContractError::Validation)?;
-            if publication_claim_boundary != &derived_publication_claim_boundary {
-                return Err(MercuryContractError::Validation(
-                    "publication_claim_boundary does not match the Chio bundle and publication_profile".to_string(),
-                ));
-            }
         } else if self.publication_profile.checkpoint_continuity
             == CHECKPOINT_CONTINUITY_APPEND_ONLY
         {
             return Err(MercuryContractError::Validation(
                 "append_only proof packages must carry publication_claim_boundary".to_string(),
-            ));
-        }
-        if self.checkpoint_transparency.as_ref() != derived_checkpoint_transparency.as_ref() {
-            return Err(MercuryContractError::Validation(
-                "checkpoint_transparency does not match the Chio bundle and publication_profile"
-                    .to_string(),
             ));
         }
         if self.receipt_records.is_empty() {
@@ -421,10 +407,41 @@ impl MercuryProofPackage {
         Ok(())
     }
 
-    /// Integrity-only check: package contract, receipt and checkpoint
-    /// self-signatures and inclusion proofs. No signer is checked against a
-    /// trusted kernel key, so the report scope is `integrity_only`; use
-    /// `verify_with_trusted_kernel_keys` for a verdict.
+    /// Re-derive the carried transparency summary and publication claim
+    /// boundary from checkpoints verified under the pinned Checkpoint keys.
+    fn verify_publication_materials(
+        &self,
+        checkpoint_keys: &dyn RoleKeyResolver,
+    ) -> Result<(), MercuryContractError> {
+        let (derived_checkpoint_transparency, derived_publication_claim_boundary) =
+            derive_publication_materials_with_summary(
+                &self.chio_bundle,
+                &self.publication_profile,
+                self.checkpoint_transparency.as_ref(),
+                checkpoint_keys,
+            )?;
+        if let Some(publication_claim_boundary) = self.publication_claim_boundary.as_ref() {
+            if publication_claim_boundary != &derived_publication_claim_boundary {
+                return Err(MercuryContractError::Validation(
+                    "publication_claim_boundary does not match the Chio bundle and publication_profile".to_string(),
+                ));
+            }
+        }
+        if self.checkpoint_transparency.as_ref() != derived_checkpoint_transparency.as_ref() {
+            return Err(MercuryContractError::Validation(
+                "checkpoint_transparency does not match the Chio bundle and publication_profile"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Integrity-only check: package contract, receipt action hashes, Merkle
+    /// inclusion proofs and sequence bindings. No signature is verified and
+    /// no publication claim is evaluated, because receipts and checkpoints
+    /// carry no trusted key. The report scope is `integrity_only` with
+    /// `verifier_equivalent=false`; use `verify_with_trusted_kernel_keys` for
+    /// a verdict.
     pub fn verify_integrity_only(
         &self,
         verified_at: u64,
@@ -433,7 +450,7 @@ impl MercuryProofPackage {
         verify_chio_bundle(
             &self.chio_bundle,
             &self.publication_profile,
-            self.checkpoint_transparency.as_ref(),
+            BundleKeys::IntegrityOnly,
         )?;
         Ok(MercuryVerificationReport {
             schema: self.schema.clone(),
@@ -453,20 +470,24 @@ impl MercuryProofPackage {
                 },
                 MercuryVerificationStep {
                     name: "chio_bundle_integrity".to_string(),
-                    detail: "tool and child receipt self-signatures, checkpoint signatures, inclusion proofs, and unsigned capability-lineage ID uniqueness checks passed".to_string(),
+                    detail: "receipt action hashes, inclusion proofs, checkpoint sequence bindings, and unsigned capability-lineage ID uniqueness checks passed; no receipt or checkpoint signature was verified".to_string(),
                 },
                 MercuryVerificationStep {
                     name: "kernel_authority".to_string(),
-                    detail: "kernel signer authority was not evaluated against a trusted Mercury key set".to_string(),
+                    detail: "no signature, signer authority, or publication claim was evaluated without pinned Receipt and Checkpoint keys".to_string(),
                 },
             ],
         })
     }
 
+    /// Verify every tool and child receipt under the independently pinned
+    /// Receipt keys and every checkpoint under the pinned Checkpoint keys,
+    /// before any coverage or publication claim is derived.
     pub fn verify_with_trusted_kernel_keys(
         &self,
         verified_at: u64,
-        trusted_kernel_keys: &BTreeSet<String>,
+        trusted_receipt_keys: &TrustedKernelKeys,
+        checkpoint_keys: &dyn RoleKeyResolver,
     ) -> Result<MercuryVerificationReport, MercuryContractError> {
         self.validate()?;
         let bundled_checkpoint_prefix_covered =
@@ -474,9 +495,12 @@ impl MercuryProofPackage {
         verify_chio_bundle(
             &self.chio_bundle,
             &self.publication_profile,
-            self.checkpoint_transparency.as_ref(),
+            BundleKeys::Pinned {
+                receipts: trusted_receipt_keys,
+                checkpoints: checkpoint_keys,
+            },
         )?;
-        verify_mercury_kernel_authority(&self.chio_bundle, trusted_kernel_keys)?;
+        self.verify_publication_materials(checkpoint_keys)?;
         verify_signed_bundle_manifest_coverage(&self.receipt_records, &self.bundle_manifests)?;
         Ok(MercuryVerificationReport {
             schema: self.schema.clone(),
@@ -495,14 +519,14 @@ impl MercuryProofPackage {
                 MercuryVerificationStep {
                     name: "chio_bundle_integrity".to_string(),
                     detail: if bundled_checkpoint_prefix_covered {
-                        "tool and child receipt self-signatures, checkpoint signatures, and exactly one verified packaged tool receipt for every leaf in the bundled checkpoint prefix passed; this bundled-prefix result does not establish the current source log tip or exclude a later uncheckpointed suffix".to_string()
+                        "tool and child receipt signatures under pinned Receipt keys, checkpoint signatures under pinned Checkpoint keys, and exactly one verified packaged tool receipt for every leaf in the bundled checkpoint prefix passed; this bundled-prefix result does not establish the current source log tip or exclude a later uncheckpointed suffix".to_string()
                     } else {
-                        "tool and child receipt self-signatures and checkpoint signatures passed; exactly one verified proof covers every selected packaged tool receipt; zero-proof checkpoint-prefix context is permitted, so source-population completeness and verifier equivalence were not established".to_string()
+                        "tool and child receipt signatures under pinned Receipt keys and checkpoint signatures under pinned Checkpoint keys passed; exactly one verified proof covers every selected packaged tool receipt; zero-proof checkpoint-prefix context is permitted, so source-population completeness and verifier equivalence were not established".to_string()
                     },
                 },
                 MercuryVerificationStep {
                     name: "kernel_authority".to_string(),
-                    detail: "every tool receipt, child receipt, and checkpoint signer is present in the trusted Mercury kernel-key set".to_string(),
+                    detail: "every tool and child receipt signer resolved to a pinned Receipt key and every checkpoint signer to a pinned Checkpoint key".to_string(),
                 },
                 MercuryVerificationStep {
                     name: "portable_export_boundary".to_string(),
@@ -651,10 +675,9 @@ impl MercuryInquiryPackage {
         Ok(())
     }
 
-    /// Integrity-only check: package contract, receipt and checkpoint
-    /// self-signatures and inclusion proofs. No signer is checked against a
-    /// trusted kernel key, so the report scope is `integrity_only`; use
-    /// `verify_with_trusted_kernel_keys` for a verdict.
+    /// Integrity-only check of the inquiry contract and its proof package. No
+    /// signature or publication claim is evaluated, so the report scope is
+    /// `integrity_only`; use `verify_with_trusted_kernel_keys` for a verdict.
     pub fn verify_integrity_only(
         &self,
         verified_at: u64,
@@ -686,12 +709,15 @@ impl MercuryInquiryPackage {
     pub fn verify_with_trusted_kernel_keys(
         &self,
         verified_at: u64,
-        trusted_kernel_keys: &BTreeSet<String>,
+        trusted_receipt_keys: &TrustedKernelKeys,
+        checkpoint_keys: &dyn RoleKeyResolver,
     ) -> Result<MercuryVerificationReport, MercuryContractError> {
         self.validate()?;
-        let proof_report = self
-            .proof_package
-            .verify_with_trusted_kernel_keys(verified_at, trusted_kernel_keys)?;
+        let proof_report = self.proof_package.verify_with_trusted_kernel_keys(
+            verified_at,
+            trusted_receipt_keys,
+            checkpoint_keys,
+        )?;
         Ok(MercuryVerificationReport {
             schema: self.schema.clone(),
             package_kind: MercuryPackageKind::Inquiry,
@@ -704,7 +730,7 @@ impl MercuryInquiryPackage {
             steps: vec![
                 MercuryVerificationStep {
                     name: "proof_package".to_string(),
-                    detail: "underlying proof package verified against trusted Mercury kernel keys"
+                    detail: "underlying proof package verified under pinned Receipt and Checkpoint keys"
                         .to_string(),
                 },
                 MercuryVerificationStep {
@@ -901,10 +927,11 @@ fn authenticate_authoritative_receipt_order(
             record.seq
         )
     };
+    // Structural binding only: the checkpoint signature is verified under the
+    // pinned Checkpoint keys by `verify_with_trusted_kernel_keys`.
     if !is_supported_checkpoint_schema(&checkpoint.body.schema) {
         return Err(MercuryContractError::Validation(unbound()));
     }
-    let checkpoint = verified_checkpoint(checkpoint, unbound)?;
     if proof.merkle_root != checkpoint.body.merkle_root
         || proof.leaf_index != proof.proof.leaf_index
     {
@@ -1240,40 +1267,6 @@ fn derived_completeness_mode(bundle: &EvidenceExportBundle) -> &'static str {
     }
 }
 
-fn verify_mercury_kernel_authority(
-    bundle: &EvidenceExportBundle,
-    trusted_kernel_keys: &BTreeSet<String>,
-) -> Result<(), MercuryContractError> {
-    for record in &bundle.tool_receipts {
-        let kernel_key = record.receipt.kernel_key.to_hex();
-        if !trusted_kernel_keys.contains(&kernel_key) {
-            return Err(MercuryContractError::UntrustedKernelKey(format!(
-                "tool receipt {}",
-                record.receipt.id
-            )));
-        }
-    }
-    for record in &bundle.child_receipts {
-        let kernel_key = record.receipt.kernel_key.to_hex();
-        if !trusted_kernel_keys.contains(&kernel_key) {
-            return Err(MercuryContractError::UntrustedKernelKey(format!(
-                "child receipt {}",
-                record.receipt.id
-            )));
-        }
-    }
-    for checkpoint in &bundle.checkpoints {
-        let kernel_key = checkpoint.body.kernel_key.to_hex();
-        if !trusted_kernel_keys.contains(&kernel_key) {
-            return Err(MercuryContractError::UntrustedKernelKey(format!(
-                "checkpoint {}",
-                checkpoint.body.checkpoint_seq
-            )));
-        }
-    }
-    Ok(())
-}
-
 fn verify_trusted_checkpoint_requirements(
     bundle: &EvidenceExportBundle,
     publication_profile: &MercuryPublicationProfile,
@@ -1316,29 +1309,53 @@ fn verify_trusted_checkpoint_requirements(
             "trusted Mercury verification requires inclusion_proofs_required=true".to_string(),
         ));
     }
-    for checkpoint in &bundle.checkpoints {
-        verified_checkpoint(checkpoint, || {
-            format!(
-                "checkpoint signature verification failed: {}",
-                checkpoint.body.checkpoint_seq
-            )
-        })?;
-    }
     Ok(bundled_checkpoint_prefix_covered)
 }
 
-fn verified_checkpoint(
-    checkpoint: &KernelCheckpoint,
-    refusal: impl FnOnce() -> String,
-) -> Result<VerifiedCheckpoint<'_>, MercuryContractError> {
-    verify_checkpoint_signature(
-        checkpoint,
-        std::slice::from_ref(&checkpoint.body.kernel_key),
-    )
-    .map_err(|error| match error {
-        CheckpointError::InvalidSignature => MercuryContractError::Validation(refusal()),
+/// Verification material for one bundle check. Integrity-only inspection
+/// verifies no signature; the pinned form resolves Receipt and Checkpoint
+/// keys separately from operator configuration.
+enum BundleKeys<'a> {
+    IntegrityOnly,
+    Pinned {
+        receipts: &'a TrustedKernelKeys,
+        checkpoints: &'a dyn RoleKeyResolver,
+    },
+}
+
+fn verified_checkpoint<'a>(
+    checkpoint: &'a KernelCheckpoint,
+    checkpoint_keys: &dyn RoleKeyResolver,
+) -> Result<SignatureVerifiedCheckpoint<'a>, MercuryContractError> {
+    verify_checkpoint_signature(checkpoint, checkpoint_keys).map_err(|error| match error {
+        CheckpointError::UntrustedSigner => MercuryContractError::UntrustedKernelKey(format!(
+            "checkpoint {}",
+            checkpoint.body.checkpoint_seq
+        )),
+        CheckpointError::InvalidSignature => MercuryContractError::Validation(format!(
+            "checkpoint signature verification failed: {}",
+            checkpoint.body.checkpoint_seq
+        )),
         error => MercuryContractError::Validation(error.to_string()),
     })
+}
+
+fn receipt_trust_error(
+    kind: &str,
+    receipt_id: &str,
+    error: ReceiptTrustError,
+) -> MercuryContractError {
+    match error {
+        ReceiptTrustError::UnenrolledKernelKey { .. } => {
+            MercuryContractError::UntrustedKernelKey(format!("{kind} receipt {receipt_id}"))
+        }
+        ReceiptTrustError::InvalidActionHash { .. } => MercuryContractError::Validation(format!(
+            "{kind} receipt action hash verification failed: {receipt_id}"
+        )),
+        _ => MercuryContractError::Validation(format!(
+            "{kind} receipt signature verification failed: {receipt_id}"
+        )),
+    }
 }
 
 fn verify_signed_bundle_manifest_coverage(
@@ -1454,7 +1471,7 @@ fn validate_checkpoint_receipt_sequence_bindings(
 fn verify_chio_bundle(
     bundle: &EvidenceExportBundle,
     publication_profile: &MercuryPublicationProfile,
-    checkpoint_transparency: Option<&CheckpointTransparencySummary>,
+    keys: BundleKeys<'_>,
 ) -> Result<(), MercuryContractError> {
     let mut tool_receipts_by_seq = BTreeMap::new();
     for record in &bundle.tool_receipts {
@@ -1467,15 +1484,10 @@ fn verify_chio_bundle(
                 record.seq
             )));
         }
-        if !record
-            .receipt
-            .verify_integrity_embedded_key()
-            .map_err(|error| MercuryContractError::Validation(error.to_string()))?
-        {
-            return Err(MercuryContractError::Validation(format!(
-                "tool receipt signature verification failed: {}",
-                record.receipt.id
-            )));
+        if let BundleKeys::Pinned { receipts, .. } = &keys {
+            receipts
+                .verify_tool_receipt(&record.receipt)
+                .map_err(|error| receipt_trust_error("tool", &record.receipt.id, error))?;
         }
         if !record
             .receipt
@@ -1498,15 +1510,10 @@ fn verify_chio_bundle(
                 record.seq
             )));
         }
-        if !record
-            .receipt
-            .verify_integrity_embedded_key()
-            .map_err(|error| MercuryContractError::Validation(error.to_string()))?
-        {
-            return Err(MercuryContractError::Validation(format!(
-                "child receipt signature verification failed: {}",
-                record.receipt.id
-            )));
+        if let BundleKeys::Pinned { receipts, .. } = &keys {
+            receipts
+                .verify_child_receipt(&record.receipt)
+                .map_err(|error| receipt_trust_error("child", &record.receipt.id, error))?;
         }
     }
 
@@ -1518,12 +1525,9 @@ fn verify_chio_bundle(
                 checkpoint.body.schema
             )));
         }
-        let checkpoint = verified_checkpoint(checkpoint, || {
-            format!(
-                "checkpoint signature verification failed: {}",
-                checkpoint.body.checkpoint_seq
-            )
-        })?;
+        if let BundleKeys::Pinned { checkpoints, .. } = &keys {
+            verified_checkpoint(checkpoint, *checkpoints)?;
+        }
         if checkpoints_by_seq
             .insert(checkpoint.body.checkpoint_seq, checkpoint)
             .is_some()
@@ -1534,11 +1538,6 @@ fn verify_chio_bundle(
             )));
         }
     }
-    let _ = derive_publication_materials_with_summary(
-        bundle,
-        publication_profile,
-        checkpoint_transparency,
-    )?;
 
     let mut lineage_ids = BTreeSet::new();
     for snapshot in &bundle.capability_lineage {
@@ -1697,6 +1696,7 @@ fn derive_publication_materials_with_summary(
     bundle: &EvidenceExportBundle,
     publication_profile: &MercuryPublicationProfile,
     checkpoint_transparency: Option<&CheckpointTransparencySummary>,
+    checkpoint_keys: &dyn RoleKeyResolver,
 ) -> Result<
     (
         Option<CheckpointTransparencySummary>,
@@ -1704,20 +1704,10 @@ fn derive_publication_materials_with_summary(
     ),
     MercuryContractError,
 > {
-    let carried_kernel_keys =
-        verify_integrity_embedded_key_set(&bundle.checkpoints).map_err(|error| {
-            MercuryContractError::Validation(format!(
-                "checkpoint transparency verification failed: {error}"
-            ))
-        })?;
     let normalized_transparency = match checkpoint_transparency {
         Some(summary) => Some(
-            verify_checkpoint_transparency_records(
-                &bundle.checkpoints,
-                summary,
-                &carried_kernel_keys,
-            )
-            .map_err(|error| {
+            verify_checkpoint_transparency_records(&bundle.checkpoints, summary, checkpoint_keys)
+                .map_err(|error| {
                 MercuryContractError::Validation(format!(
                     "checkpoint transparency verification failed: {error}"
                 ))
@@ -1727,12 +1717,13 @@ fn derive_publication_materials_with_summary(
     };
     let transparency = match normalized_transparency.as_ref() {
         Some(summary) => summary.clone(),
-        None => validate_checkpoint_transparency(&bundle.checkpoints, &carried_kernel_keys)
-            .map_err(|error| {
+        None => validate_checkpoint_transparency(&bundle.checkpoints, checkpoint_keys).map_err(
+            |error| {
                 MercuryContractError::Validation(format!(
                     "checkpoint transparency verification failed: {error}"
                 ))
-            })?,
+            },
+        )?,
     };
     let claim_boundary = build_evidence_transparency_claims(
         bundle,

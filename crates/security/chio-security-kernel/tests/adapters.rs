@@ -8,9 +8,9 @@ use chio_core::capability::caveat::{
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core::receipt::security::ActiveDefenseReceiptBody;
-use chio_core::{
-    canonical_json_bytes, sha256, Ed25519Backend, Keypair, PublicKey, Signature, SigningBackend,
-};
+use chio_core::capability::attenuation::scope_hash;
+use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
+use chio_core::{canonical_json_bytes, sha256, Keypair, PublicKey, Signer};
 use chio_core_types::{SignedDeclassificationGrant, SignedSecurityEvent};
 use chio_flow::{
     canonical_request_hash, information_label_hash, verify_declassification,
@@ -18,8 +18,8 @@ use chio_flow::{
     PostInvocationFlow, ResolvedFlowRequest,
 };
 use chio_kernel::{
-    CapabilityAuthority, CapabilityAuthorityWorkloadBinding, ChioKernel, Guard, GuardContext,
-    GuardEvidenceDeclaration, KernelConfig, MemoryBudgetConfig, NestedFlowBridge,
+    AuthorityProfile, CapabilityAuthority, CapabilityAuthorityWorkloadBinding, ChioKernel, Guard, GuardContext,
+    GuardEvidenceDeclaration, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, MemoryBudgetConfig, NestedFlowBridge,
     PostInvocationContext, PostInvocationHook, PostInvocationPipeline, PostInvocationVerdict,
     SecurityInvocationContext, SecurityInvocationContextV1, SecurityPreDispatchContext,
     SecurityPreDispatchHook, SecurityPreDispatchPolicy, SecurityRequestLifecyclePermit,
@@ -31,7 +31,7 @@ use chio_security_kernel::{
     FlowDispatchOutcomeRecorder, FlowPostInvocationHook, FlowPostInvocationInput,
     FlowPostInvocationPort, FlowPostInvocationResolver, FlowPreDispatchHook, FlowPreDispatchInput,
     FlowPreDispatchPort, FlowPreInvocationGuard, FlowPreInvocationInput, FlowPreInvocationPort,
-    FlowPreInvocationResolver, MissingContextPolicy, RawOutputTripwireHook, SecurityEventIngress,
+    FlowPreInvocationResolver, MissingContextPolicy, SecurityEventIngress,
     TripwireEventPublisher, TripwireGuard,
 };
 use chio_security_types::flow::{DeclassificationPurpose, ToolFlowDeclaration};
@@ -59,8 +59,6 @@ mod security_callbacks;
 #[path = "adapters/tripwire_arguments.rs"]
 mod tripwire_arguments;
 
-#[path = "adapters/post_output_watermark.rs"]
-mod post_output_watermark;
 
 const FLOW_DENIALS: [FlowDenial; 19] = [
     FlowDenial::StateOverflow,
@@ -88,7 +86,6 @@ const FLOW_DENIALS: [FlowDenial; 19] = [
 enum DetectorBehavior {
     Clear,
     Match(Digest32, Digest32),
-    ContentBoundMatch,
     Fail,
 }
 
@@ -97,7 +94,7 @@ struct FakeDetector {
 }
 
 impl TripwireDetectorPort for FakeDetector {
-    fn detect(&self, input: &TripwireInput) -> PortResult<TripwireDecision> {
+    fn detect(&self, _input: &TripwireInput) -> PortResult<TripwireDecision> {
         match self.behavior {
             DetectorBehavior::Clear => Ok(TripwireDecision::Clear),
             DetectorBehavior::Match(artifact_id_hash, artifact_version_hash) => {
@@ -106,10 +103,6 @@ impl TripwireDetectorPort for FakeDetector {
                     artifact_version_hash,
                 })
             }
-            DetectorBehavior::ContentBoundMatch => Ok(TripwireDecision::Match {
-                artifact_id_hash: input.content_digest,
-                artifact_version_hash: input.canonical_context_digest,
-            }),
             DetectorBehavior::Fail => Err(PortError::unavailable()),
         }
     }
@@ -246,15 +239,15 @@ struct FailingSigner {
     key: Keypair,
 }
 
-impl SigningBackend for FailingSigner {
+impl Signer for FailingSigner {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
         Ok(self.key.public_key())
     }
 
-    fn sign_bytes(
+    fn sign(
         &self,
         _: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<Signature, chio_core::Error> {
+    ) -> chio_core::error::Result<chio_core::crypto::SigningOutcome> {
         Err(chio_core::Error::InvalidSignature(
             "injected tripwire signing failure".to_string(),
         ))
@@ -669,8 +662,8 @@ struct PinnedWorkloadAuthority {
 }
 
 impl CapabilityAuthority for PinnedWorkloadAuthority {
-    fn authority_public_key(&self) -> Result<PublicKey, chio_kernel::KernelError> {
-        Ok(self.issuer.public_key())
+    fn authority_key_id(&self) -> Result<chio_core::KeyId, chio_kernel::KernelError> {
+        Ok(self.issuer.public_key().id())
     }
 
     fn workload_binding(&self) -> Option<CapabilityAuthorityWorkloadBinding> {
@@ -686,15 +679,18 @@ impl CapabilityAuthority for PinnedWorkloadAuthority {
         CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "unused-pinned-workload-capability".to_string(),
-                issuer: self.issuer.public_key(),
-                subject: subject.clone(),
+                issuer: self.issuer.public_key().id(),
+                subject: subject.id(),
                 scope,
                 issued_at: 1,
                 expires_at: 1_u64.saturating_add(ttl_seconds),
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &self.issuer,
+            &chio_core::crypto::RoleSigner::new(
+                chio_core::crypto::AuthorityRole::Capability,
+                Arc::new(self.issuer.clone()),
+            ),
         )
         .map_err(|error| chio_kernel::KernelError::CapabilityIssuanceFailed(error.to_string()))
     }
@@ -787,15 +783,18 @@ fn request() -> ToolCallRequest {
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-a".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: keypair.public_key().id(),
+            subject: keypair.public_key().id(),
             scope: scope(),
             issued_at: 1,
             expires_at: u64::MAX,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            Arc::new(keypair.clone()),
+        ),
     )
     .test_unwrap();
     ToolCallRequest {
@@ -836,10 +835,30 @@ fn security_context(request: &ToolCallRequest) -> SecurityInvocationContext {
     ))
 }
 
+fn role_signer(role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(Keypair::generate()))
+}
+
 fn kernel_with_server() -> (ChioKernel, ToolCallRequest, Arc<AtomicUsize>) {
+    let issuer = role_signer(AuthorityRole::Capability);
+    let issuer_id = issuer.public_key().test_unwrap().id();
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role_signer(AuthorityRole::Receipt),
+            dispatch: role_signer(AuthorityRole::Dispatch),
+            capability: issuer,
+            checkpoint: Some(role_signer(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .test_unwrap();
     let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: Vec::new(),
+        authorities: Arc::new(authorities),
+        verify_only_keys: BTreeMap::new(),
+        capability_issuers: KeySet::default(),
+        capability_trust_roots: BTreeMap::from([(issuer_id, scope_hash(&scope()).test_unwrap())]),
         max_delegation_depth: 5,
         policy_hash: "policy-a".to_string(),
         allow_sampling: false,
@@ -854,7 +873,8 @@ fn kernel_with_server() -> (ChioKernel, ToolCallRequest, Arc<AtomicUsize>) {
         retention_config: None,
         memory_budget: MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    })
+    .test_unwrap();
     let invocations = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(CountingServer {
         invocations: Arc::clone(&invocations),
@@ -897,7 +917,7 @@ fn tripwire_publisher(events: Arc<FakeEvents>) -> Arc<TripwireEventPublisher> {
         TripwireEventPublisher::new(
             events,
             Arc::new(FixedClock(100)),
-            Arc::new(Ed25519Backend::new(tripwire_keypair())),
+            Arc::new(tripwire_keypair()),
             producer(),
             RecordId::new("security-kernel-test-key-v1").test_unwrap(),
             RecordId::new("security-kernel-test-policy-v1").test_unwrap(),
@@ -919,7 +939,7 @@ fn tripwire_publisher_with_receipts(
         TripwireEventPublisher::new(
             events,
             Arc::new(FixedClock(100)),
-            Arc::new(Ed25519Backend::new(tripwire_keypair())),
+            Arc::new(tripwire_keypair()),
             producer(),
             RecordId::new("security-kernel-test-key-v1").test_unwrap(),
             RecordId::new("security-kernel-test-policy-v1").test_unwrap(),
@@ -939,7 +959,6 @@ fn trait_conformance_compiles_against_kernel_hooks() {
     guard::<TripwireGuard>();
     guard::<ContainmentGuard>();
     hook::<FlowPostInvocationHook>();
-    hook::<RawOutputTripwireHook>();
     pre_dispatch_hook::<FlowPreDispatchHook>();
 
     let pre = EngineFlowPreInvocationPort::new(Arc::new(CompilePreResolver));
@@ -1080,13 +1099,13 @@ fn pinned_workload_capability_requires_exact_signed_live_context() {
         context_generation: 7,
         workload_id: workload.workload_id.clone(),
         server_id: workload.server_id.clone(),
-        workload_signer_public_key: workload.signer_public_key.to_hex(),
+        workload_signer_public_key: workload.signer_public_key.to_text(),
     };
     request.capability = CapabilityToken::sign_with_security_binding(
         CapabilityTokenBody {
             id: capability_id.to_string(),
-            issuer: issuer.public_key(),
-            subject: request.capability.subject.clone(),
+            issuer: issuer.public_key().id(),
+            subject: request.capability.subject,
             scope: scope(),
             issued_at: 1,
             expires_at: u64::MAX,
@@ -1094,7 +1113,10 @@ fn pinned_workload_capability_requires_exact_signed_live_context() {
             aggregate_invocation_budget: None,
         },
         binding,
-        &issuer,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            Arc::new(issuer.clone()),
+        ),
     )
     .test_unwrap();
     kernel.set_capability_authority(Box::new(PinnedWorkloadAuthority { issuer, workload }));
@@ -1352,7 +1374,7 @@ fn tripwire_receipt_outage_is_explicit_and_never_allows_dispatch() {
         TripwireEventPublisher::new(
             events.clone(),
             Arc::new(FixedClock(100)),
-            Arc::new(Ed25519Backend::new(tripwire_keypair())),
+            Arc::new(tripwire_keypair()),
             producer(),
             RecordId::new("security-kernel-test-key-v1").test_unwrap(),
             RecordId::new("security-kernel-test-policy-v1").test_unwrap(),
@@ -1514,83 +1536,6 @@ fn tripwire_emits_canonical_event_with_existing_observation_receipt_lineage() {
 }
 
 #[test]
-fn tripwire_content_digest_separates_identity_and_replays_exactly() {
-    let events = Arc::new(FakeEvents::new(false));
-    let receipts = Arc::new(FakeSecurityReceipts::new(false));
-    let hook = RawOutputTripwireHook::new(
-        Arc::new(FakeDetector {
-            behavior: DetectorBehavior::Match(Digest32::new([25; 32]), Digest32::new([26; 32])),
-        }),
-        tripwire_publisher_with_receipts(events.clone(), receipts.clone()),
-        MissingContextPolicy::Deny,
-    );
-    let request = request();
-    let security = security_context(&request);
-    let context = PostInvocationContext::from_request_with_security_context(
-        &request,
-        Some(0),
-        Some(&security),
-    );
-
-    for response in [
-        serde_json::json!({"marker": "first"}),
-        serde_json::json!({"marker": "second"}),
-        serde_json::json!({"marker": "first"}),
-    ] {
-        let inspection = hook.inspect_with_evidence(&context, &response);
-        assert!(matches!(
-            inspection.verdict,
-            PostInvocationVerdict::Block(_)
-        ));
-    }
-
-    let event_bodies = events
-        .events()
-        .into_iter()
-        .map(|event| {
-            serde_json::from_slice::<SecurityEventBody>(event.canonical_body.as_bytes())
-                .unwrap_or_else(|error| panic!("tripwire event body: {error}"))
-        })
-        .collect::<Vec<_>>();
-    let receipt_bodies = receipts.bodies();
-    assert_eq!(event_bodies.len(), 3);
-    assert_eq!(receipt_bodies.len(), 3);
-    assert_ne!(event_bodies[0].event_id, event_bodies[1].event_id);
-    assert_eq!(event_bodies[0].event_id, event_bodies[2].event_id);
-    assert_eq!(event_bodies[0], event_bodies[2]);
-
-    let observations = receipt_bodies
-        .iter()
-        .map(|body| {
-            let ActiveDefenseReceiptBody::TripwireObservation(observation) = body else {
-                panic!("tripwire match must emit a tripwire-observation receipt");
-            };
-            observation
-        })
-        .collect::<Vec<_>>();
-    assert_ne!(
-        observations[0].observation_hash,
-        observations[1].observation_hash
-    );
-    assert_eq!(
-        observations[0].observation_hash,
-        observations[2].observation_hash
-    );
-    assert_ne!(
-        receipt_bodies[0].evidence_id().test_unwrap(),
-        receipt_bodies[1].evidence_id().test_unwrap()
-    );
-    assert_eq!(
-        receipt_bodies[0].evidence_id().test_unwrap(),
-        receipt_bodies[2].evidence_id().test_unwrap()
-    );
-    assert_eq!(receipt_bodies[0], receipt_bodies[2]);
-    for (event, receipt) in event_bodies.iter().zip(receipt_bodies.iter()) {
-        assert_eq!(event.source_receipt_id, receipt.evidence_id().test_unwrap());
-    }
-}
-
-#[test]
 fn containment_active_and_store_error_both_prevent_dispatch() {
     for behavior in [OverlayBehavior::Active, OverlayBehavior::Fail] {
         let (mut kernel, request, invocations) = kernel_with_server();
@@ -1610,29 +1555,147 @@ fn containment_active_and_store_error_both_prevent_dispatch() {
     }
 }
 
+/// The signed watermark post-output scan is deleted (role table D1). Active
+/// defense keeps its pre-invocation tripwire: with an empty post-invocation
+/// pipeline a registered decoy still denies before the server runs.
 #[test]
-fn post_output_match_blocks_delivery_after_server_execution() {
+fn pre_invocation_tripwire_fires_with_an_empty_post_invocation_pipeline() {
     let (mut kernel, request, invocations) = kernel_with_server();
     let events = Arc::new(FakeEvents::new(false));
-    kernel.add_post_invocation_hook(Box::new(RawOutputTripwireHook::new(
+    kernel.add_guard(Box::new(TripwireGuard::new(
         Arc::new(FakeDetector {
             behavior: DetectorBehavior::Match(Digest32::new([7; 32]), Digest32::new([8; 32])),
         }),
         tripwire_publisher(events.clone()),
         MissingContextPolicy::Deny,
     )));
+    assert!(kernel.post_invocation_hook_names().is_empty());
     let response = kernel
         .evaluate_tool_call_blocking_with_security_context(&request, &security_context(&request))
         .test_unwrap();
-    assert_eq!(invocations.load(Ordering::SeqCst), 1);
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(response.output, None);
+    assert_eq!(invocations.load(Ordering::SeqCst), 0);
     assert_eq!(events.appends.load(Ordering::SeqCst), 1);
     assert!(response
         .receipt
         .evidence
         .iter()
-        .any(|evidence| evidence.guard_name == "chio-watermark-tripwire"));
+        .any(|evidence| evidence.guard_name == "chio-tripwire-pre-invocation"));
+}
+
+/// Retargeted from the deleted post-output scan: the pre-invocation tripwire
+/// derives its event and receipt identity from the presented content and the
+/// request, so distinct arguments separate and an identical call replays
+/// exactly.
+#[test]
+fn tripwire_content_digest_separates_identity_and_replays_exactly() {
+    let events = Arc::new(FakeEvents::new(false));
+    let receipts = Arc::new(FakeSecurityReceipts::new(false));
+    let guard = TripwireGuard::new(
+        Arc::new(FakeDetector {
+            behavior: DetectorBehavior::Match(Digest32::new([25; 32]), Digest32::new([26; 32])),
+        }),
+        tripwire_publisher_with_receipts(events.clone(), receipts.clone()),
+        MissingContextPolicy::Deny,
+    );
+    let base = request();
+    for marker in ["value-first", "value-second", "value-first"] {
+        let mut request = base.clone();
+        request.arguments = serde_json::json!({ "note": marker });
+        let security = security_context(&request);
+        let context = GuardContext::new(&request, &request.capability.scope)
+            .with_security_context(Some(&security));
+        assert_eq!(
+            guard.evaluate(&context).test_unwrap().verdict,
+            Verdict::Deny
+        );
+    }
+
+    let event_bodies = events
+        .events()
+        .into_iter()
+        .map(|event| {
+            serde_json::from_slice::<SecurityEventBody>(event.canonical_body.as_bytes())
+                .unwrap_or_else(|error| panic!("tripwire event body: {error}"))
+        })
+        .collect::<Vec<_>>();
+    let receipt_bodies = receipts.bodies();
+    assert_eq!(event_bodies.len(), 3);
+    assert_eq!(receipt_bodies.len(), 3);
+    assert_ne!(event_bodies[0].event_id, event_bodies[1].event_id);
+    assert_eq!(event_bodies[0], event_bodies[2]);
+    assert_ne!(
+        receipt_bodies[0].evidence_id().test_unwrap(),
+        receipt_bodies[1].evidence_id().test_unwrap()
+    );
+    assert_eq!(receipt_bodies[0], receipt_bodies[2]);
+    for (event, receipt) in event_bodies.iter().zip(receipt_bodies.iter()) {
+        assert_eq!(event.source_receipt_id, receipt.evidence_id().test_unwrap());
+    }
+}
+
+/// Denies odd-numbered responses with one flow denial and even-numbered ones
+/// with another, so each verdict's evidence names its own response.
+struct ParityPostFlow;
+
+impl FlowPostInvocationPort for ParityPostFlow {
+    fn evaluate(&self, input: &FlowPostInvocationInput<'_>) -> Result<(), FlowDenial> {
+        match input.response.get("call").and_then(serde_json::Value::as_u64) {
+            Some(call) if call % 2 == 1 => Err(FlowDenial::PolicyFlowViolation),
+            Some(_) => Err(FlowDenial::ManifestFlowViolation),
+            None => Err(FlowDenial::StateChanged),
+        }
+    }
+}
+
+/// Retargeted from the deleted post-output scan to the surviving flow
+/// post-invocation hook: under concurrency each response keeps its own
+/// verdict and evidence.
+#[test]
+fn atomic_post_evidence_remains_bound_to_each_concurrent_response() {
+    let mut pipeline = PostInvocationPipeline::new();
+    pipeline.add(Box::new(FlowPostInvocationHook::new(
+        Arc::new(ParityPostFlow),
+        MissingContextPolicy::Deny,
+    )));
+    let pipeline = Arc::new(pipeline);
+    let mut workers = Vec::new();
+    for index in 0..16_u64 {
+        let pipeline = Arc::clone(&pipeline);
+        workers.push(std::thread::spawn(move || {
+            let request = request();
+            let security = security_context(&request);
+            let response = serde_json::json!({ "call": index });
+            let context = PostInvocationContext::from_request_with_security_context(
+                &request,
+                Some(0),
+                Some(&security),
+            );
+            let outcome = pipeline.evaluate_with_context_and_evidence(&context, &response);
+            let expected = if index % 2 == 1 {
+                FlowDenial::PolicyFlowViolation
+            } else {
+                FlowDenial::ManifestFlowViolation
+            };
+            let reason = format!("flow blocked: {expected}");
+            assert!(
+                matches!(&outcome.verdict, PostInvocationVerdict::Block(actual) if *actual == reason),
+                "call {index}: {:?}",
+                outcome.verdict
+            );
+            let evidence = outcome.evidence.first().test_unwrap();
+            assert_eq!(outcome.evidence.len(), 1);
+            assert_eq!(evidence.guard_name, "chio-flow-post-invocation");
+            assert_eq!(evidence.details.as_deref(), Some(reason.as_str()));
+        }));
+    }
+    for worker in workers {
+        match worker.join() {
+            Ok(()) => {}
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
 }
 
 #[test]
@@ -1653,51 +1716,6 @@ fn detector_failure_is_fail_closed() {
         guard.evaluate(&context).test_unwrap().verdict,
         Verdict::Deny
     );
-}
-
-#[test]
-fn atomic_post_evidence_remains_bound_to_each_concurrent_response() {
-    let events = Arc::new(FakeEvents::new(false));
-    let mut pipeline = PostInvocationPipeline::new();
-    pipeline.add(Box::new(RawOutputTripwireHook::new(
-        Arc::new(FakeDetector {
-            behavior: DetectorBehavior::ContentBoundMatch,
-        }),
-        tripwire_publisher(events),
-        MissingContextPolicy::Deny,
-    )));
-    let pipeline = Arc::new(pipeline);
-    let mut workers = Vec::new();
-    for index in 0..16_u8 {
-        let pipeline = Arc::clone(&pipeline);
-        workers.push(std::thread::spawn(move || {
-            let request = request();
-            let security = security_context(&request);
-            let response = serde_json::json!({"marker": index});
-            let canonical = canonical_json_bytes(&response).test_unwrap();
-            let expected = Digest32::new(*sha256(&canonical).as_bytes());
-            let context = PostInvocationContext::from_request_with_security_context(
-                &request,
-                Some(0),
-                Some(&security),
-            );
-            let outcome = pipeline.evaluate_with_context_and_evidence(&context, &response);
-            assert!(matches!(outcome.verdict, PostInvocationVerdict::Block(_)));
-            let evidence = outcome.evidence.first().test_unwrap();
-            let details: serde_json::Value =
-                serde_json::from_str(evidence.details.as_deref().test_unwrap()).test_unwrap();
-            assert_eq!(
-                details.get("artifact_id_hash"),
-                Some(&serde_json::to_value(expected).test_unwrap())
-            );
-        }));
-    }
-    for worker in workers {
-        match worker.join() {
-            Ok(()) => {}
-            Err(payload) => std::panic::resume_unwind(payload),
-        }
-    }
 }
 
 #[test]

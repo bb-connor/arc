@@ -1,7 +1,9 @@
 //! Crash-test victim for the SIGKILL-mid-append chaos scenario.
 //!
-//! Protocol: `chaos_victim <db_path> <ack_path> <max_receipts> <run_nonce>`.
-//! Opens the receipt store, then loops: append one receipt,
+//! Protocol: `chaos_victim <db_path> <ack_path> <max_receipts> <run_nonce>`,
+//! with the run's benchmark Receipt seed as one line of 64 lowercase hex on
+//! stdin (never argv or the environment). Opens the receipt store trusting only
+//! that key, then loops: append one receipt,
 //! `flush_receipt_writes()` as the durability barrier, and only after a
 //! successful flush append an `ack <seq>` line to the ack file (opened
 //! O_APPEND, `sync_data` after each line). The ack file is the ground truth of
@@ -19,11 +21,12 @@
 #![forbid(unsafe_code)]
 
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use chio_chaos::{ack_line, chaos_receipt};
+use chio_chaos::{ack_line, chaos_receipt, chaos_receipt_trust, chaos_signer};
+use chio_core_types::crypto::{Keypair, Signer};
 use chio_store_sqlite::SqliteReceiptStore;
 
 fn main() -> ExitCode {
@@ -55,7 +58,20 @@ fn run() -> Result<(), String> {
         .next()
         .ok_or_else(|| "missing <run_nonce> argument".to_string())?;
 
-    let store = SqliteReceiptStore::open(&db_path)
+    let mut seed_line = String::new();
+    std::io::stdin()
+        .take(65)
+        .read_to_string(&mut seed_line)
+        .map_err(|error| format!("read receipt seed from stdin: {error}"))?;
+    let keypair = Keypair::from_seed_hex(seed_line.trim_end_matches('\n'))
+        .map_err(|error| format!("invalid receipt seed on stdin: {error}"))?;
+    let signer = chaos_signer(keypair);
+    let pinned = signer
+        .public_key()
+        .map_err(|error| format!("receipt signer key: {error}"))?;
+    let trust = chaos_receipt_trust(&pinned).map_err(|error| error.to_string())?;
+
+    let store = SqliteReceiptStore::open(&db_path, trust)
         .map_err(|error| format!("open receipt store {}: {error}", db_path.display()))?;
     // O_APPEND so every write lands atomically at end-of-file even as the parent
     // races a kill; a small line write is not torn by SIGKILL.
@@ -68,7 +84,7 @@ fn run() -> Result<(), String> {
     let pid = std::process::id();
     for i in 0..max_receipts {
         let unique = format!("{run_nonce}-{pid}-{i}");
-        let receipt = chaos_receipt(&unique, i + 1).map_err(|error| error.to_string())?;
+        let receipt = chaos_receipt(&unique, i + 1, &signer).map_err(|error| error.to_string())?;
         let seq = store
             .append_chio_receipt_returning_seq(&receipt)
             .map_err(|error| format!("append receipt: {error}"))?;

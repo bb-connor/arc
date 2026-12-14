@@ -234,7 +234,8 @@ fn chio_runtime_release_failure_surfaces_cleanup_failure_on_pending_approval() {
             approval_budget_epoch: 7,
             cumulative_approval_root_binding: None,
         });
-    request.capability = CapabilityToken::sign(body, &kernel.config.keypair)
+    request.capability =
+        CapabilityToken::sign(body, kernel.authority_snapshot().authorities().capability())
         .expect("cumulative capability must sign");
     request.governed_intent = Some(GovernedTransactionIntent {
         id: "cumulative-approval-release-intent".to_owned(),
@@ -330,7 +331,8 @@ fn nested_runtime_release_failure_denies_pending_approval() {
             approval_budget_epoch: 7,
             cumulative_approval_root_binding: None,
         });
-    request.capability = CapabilityToken::sign(body, &kernel.config.keypair)
+    request.capability =
+        CapabilityToken::sign(body, kernel.authority_snapshot().authorities().capability())
         .expect("cumulative capability must sign");
     request.governed_intent = Some(GovernedTransactionIntent {
         id: "cumulative-approval-nested-release-intent".to_owned(),

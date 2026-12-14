@@ -27,7 +27,8 @@ impl McpTransport for Echo {
 }
 let adapter = McpAdapter::new(McpAdapterConfig {
     server_id: "echo".into(), server_name: "Echo".into(),
-    server_version: "1".into(), public_key: "00".repeat(32),
+    server_version: "1".into(),
+    signer: chio_core::Keypair::generate().public_key().id(),
 }, Box::new(Echo));
 let result = adapter.invoke("echo", json!({"message": "hello"}))?;
 assert_eq!(result["structuredContent"]["message"], "hello");

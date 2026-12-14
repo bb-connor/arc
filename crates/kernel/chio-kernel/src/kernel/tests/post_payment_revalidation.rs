@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 struct MutatingPaymentAdapter {
     mutable_state: std::sync::Arc<AtomicBool>,
     authorizations: std::sync::Arc<AtomicU64>,
@@ -42,6 +43,7 @@ async fn post_payment_without_dispatch_credentials(
         kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
         kernel
             .evaluate_tool_call_with_nested_flow_client_async(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
                 &parent,
                 &request,
                 &mut NoopNestedFlowClient,
@@ -58,7 +60,9 @@ async fn post_payment_without_dispatch_credentials(
         "payment-invalidated authority reached the tool"
     );
     assert_eq!(response.verdict, Verdict::Deny, "{response:?}");
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(revalidations.load(Ordering::SeqCst), 1);
     assert_eq!(releases.load(Ordering::SeqCst), 1);
     Ok(())
@@ -243,10 +247,13 @@ fn make_post_payment_mutation_fixture(
 }
 
 fn assert_clean_payment_unwind_receipt(
+    kernel: &ChioKernel,
     response: &ToolCallResponse,
     expected_credential_disposition: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))?);
     let metadata = response
         .receipt
         .metadata
@@ -307,7 +314,7 @@ async fn async_payment_mutation_is_revalidated_by_guard_before_dispatch(
     ));
     assert_eq!(releases.load(Ordering::SeqCst), 1);
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
-    assert_clean_payment_unwind_receipt(&response, "retained_after_authorization")?;
+    assert_clean_payment_unwind_receipt(&kernel, &response, "retained_after_authorization")?;
     Ok(())
 }
 
@@ -355,6 +362,7 @@ async fn nested_payment_mutation_is_revalidated_by_runtime_hook_before_dispatch(
 
     let response = kernel
         .evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent_context,
             &request,
             &mut client,
@@ -370,6 +378,6 @@ async fn nested_payment_mutation_is_revalidated_by_runtime_hook_before_dispatch(
     assert_eq!(evaluations.load(Ordering::SeqCst), 1);
     assert_eq!(releases.load(Ordering::SeqCst), 1);
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
-    assert_clean_payment_unwind_receipt(&response, "retained_after_authorization")?;
+    assert_clean_payment_unwind_receipt(&kernel, &response, "retained_after_authorization")?;
     Ok(())
 }

@@ -7,7 +7,10 @@ use chio_core::session::{
     CreateElicitationOperation, CreateElicitationResult, CreateMessageOperation,
     CreateMessageResult, OperationContext, RequestId, RootDefinition, ToolCallOperation,
 };
+use chio_core::capability::attenuation::scope_hash;
+use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner, Signer};
 use chio_core::Keypair;
+use std::collections::BTreeMap;
 use chio_kernel::*;
 use chio_security_types::ports::*;
 use chio_security_types::PrincipalId;
@@ -261,10 +264,40 @@ pub(super) fn run(
     let clock = Arc::new(chio_security_types::clock::FixedClock::from_millis(
         1_800_000_000_000,
     ));
+    let scope = ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "overlay-server".into(),
+            tool_name: "read".into(),
+            operations: vec![Operation::Invoke],
+            constraints: Vec::new(),
+            max_invocations: Some(1),
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    };
+    let role_signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let issuer = role_signer(AuthorityRole::Capability);
+    let issuer_id = issuer.public_key().test_unwrap().id();
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role_signer(AuthorityRole::Receipt),
+            dispatch: role_signer(AuthorityRole::Dispatch),
+            capability: issuer,
+            checkpoint: Some(role_signer(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .test_unwrap();
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: Keypair::generate(),
-            ca_public_keys: Vec::new(),
+            authorities: Arc::new(authorities),
+            verify_only_keys: BTreeMap::new(),
+            capability_issuers: KeySet::default(),
+            capability_trust_roots: BTreeMap::from([(issuer_id, scope_hash(&scope).test_unwrap())]),
             max_delegation_depth: 5,
             policy_hash: "overlay-revalidation-policy".into(),
             allow_sampling: false,
@@ -281,7 +314,8 @@ pub(super) fn run(
             deadlines: HotPathDeadlineConfig::default(),
         },
         clock,
-    );
+    )
+    .test_unwrap();
     let invocations = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(Server(invocations.clone())));
     kernel.add_guard(guard);
@@ -293,35 +327,19 @@ pub(super) fn run(
     }));
     let subject = Keypair::generate();
     let capability = kernel
-        .issue_capability(
-            &subject.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "overlay-server".into(),
-                    tool_name: "read".into(),
-                    operations: vec![Operation::Invoke],
-                    constraints: Vec::new(),
-                    max_invocations: Some(1),
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                ..ChioScope::default()
-            },
-            300,
-        )
+        .issue_capability(&subject.public_key(), scope, 300)
         .test_unwrap();
     let security = SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
         TenantId::new("overlay-tenant").test_unwrap(),
         chio_security_types::ports::SessionId::new("overlay-session").test_unwrap(),
-        PrincipalId::new(subject.public_key().to_hex()).test_unwrap(),
+        PrincipalId::new(subject.public_key().id().to_hex()).test_unwrap(),
         IsolationEpochId::new("overlay-epoch").test_unwrap(),
         LineageId::new(capability.id.clone()).test_unwrap(),
         1,
     ));
     let request = ToolCallRequest {
         request_id: "overlay-request".into(),
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         capability,
         tool_name: "read".into(),
         server_id: "overlay-server".into(),

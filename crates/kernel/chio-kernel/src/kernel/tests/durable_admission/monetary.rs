@@ -2,6 +2,7 @@ use super::*;
 
 use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::evaluation::EvaluationAuthority;
 use chio_core_types::crypto::AuthorityRole;
 use chio_kernel_core::VerifiedCapability;
 
@@ -89,21 +90,6 @@ impl BudgetedFixture {
             .expect("enroll exact budgeted admission");
         verified
     }
-
-    fn original<'a>(
-        &'a self,
-        kernel: &'a ChioKernel,
-        request: &'a ToolCallRequest,
-    ) -> crate::OriginalEvaluationAuthority<'a> {
-        crate::OriginalEvaluationAuthority::for_test_budgeted_evaluation(
-            kernel,
-            &self.snapshot,
-            request,
-            &self.policy,
-            &self.enrollment,
-        )
-        .expect("bind original local evaluation")
-    }
 }
 
 #[test]
@@ -113,7 +99,7 @@ fn budget_backend_error_compensates_durable_admission_before_dispatch() {
         request,
         store,
         calls: invocations,
-        original,
+        original: _,
     } = recovery::enrolled(
         "durable-budget-authorization-error",
         make_config(),
@@ -121,12 +107,10 @@ fn budget_backend_error_compensates_durable_admission_before_dispatch() {
         recovery::checking_server,
     )
     .expect("enroll the one-invocation budget");
-    let authority = recovery::evaluation(&kernel, &original.snapshot, &request)
-        .expect("original budget evaluation");
     store.fail_next_budget_authorization();
 
     let response = kernel
-        .evaluate_tool_call_blocking(authority, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("budget backend failure should produce a deny receipt");
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -197,10 +181,9 @@ fn durable_monetary_guard_denial_closes_unstarted_payment() {
         "durable-server",
     );
     let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
-    let original = fixture.original(&kernel, &request);
 
     let response = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("terminal durable monetary guard denial");
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -338,15 +321,13 @@ fn unsupported_durable_participants_fail_before_dispatch() {
         request,
         store,
         calls: invocations,
-        original,
+        original: _,
     } = recovery::plain("durable-versionless-post-hook")
         .expect("enroll the original plain request");
     kernel.add_post_invocation_hook(Box::new(VersionlessPostInvocationHook));
-    let authority = recovery::evaluation(&kernel, &original.snapshot, &request)
-        .expect("original hook evaluation");
 
     let response = kernel
-        .evaluate_tool_call_blocking(authority, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("versionless post hook denial");
     assert_eq!(response.verdict, Verdict::Deny);
     assert!(response
@@ -463,10 +444,9 @@ fn durable_monetary_selection_skips_a_cumulative_only_grant() {
         "durable-server",
     );
     let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
-    let original = fixture.original(&kernel, &request);
 
     let response = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("per-invocation fallback durable dispatch");
 
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
@@ -523,7 +503,6 @@ fn durable_monetary_lifecycle_uses_the_qualified_projection_store() {
         "durable-server",
     );
     let verified = fixture.enroll(&kernel, &request, &agent.public_key());
-    let original = fixture.original(&kernel, &request);
     let matching = resolve_required_matching_grants(
         &capability,
         &request.tool_name,
@@ -658,7 +637,7 @@ fn durable_monetary_lifecycle_uses_the_qualified_projection_store() {
     drop(resumed);
 
     let response = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("complete durable monetary dispatch");
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
@@ -721,12 +700,10 @@ fn durable_recovery_captures_after_tool_return_and_never_releases_from_authorize
         "durable-server",
     );
     let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
-    let original = fixture.original(&kernel, &request);
-    let retry = fixture.original(&kernel, &request);
     store.fail_next_payment_settlement_intent();
 
     let error = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("settlement intent crash must fail closed");
     assert_eq!(error.report().code, "CHIO-KERNEL-DURABLE-ADMISSION");
     let KernelError::AdmissionRecovery(retained) = &error else {
@@ -759,7 +736,7 @@ fn durable_recovery_captures_after_tool_return_and_never_releases_from_authorize
         .is_empty());
 
     let replay = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("recover captured payment from durable outcome");
     assert_eq!(replay.verdict, Verdict::Allow);
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
@@ -809,10 +786,9 @@ fn durable_zero_charge_commits_release_evidence_before_releasing_payment() {
         "durable-zero-server",
     );
     let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
-    let original = fixture.original(&kernel, &request);
 
     let response = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("complete zero-charge durable dispatch");
 
     assert_eq!(response.verdict, Verdict::Allow);
@@ -878,13 +854,12 @@ fn durable_admission_binds_the_first_budget_eligible_matching_grant() {
         "durable-server",
     );
     let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
-    let original = fixture.original(&kernel, &request);
     assert!(kernel
         .with_budget_store(|budget| Ok(budget.try_increment(&capability.id, 0, Some(1))?))
         .expect("exhaust first matching grant"));
 
     let response = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("fallback grant dispatch");
 
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
@@ -920,6 +895,7 @@ fn nested_durable_admission_commits_before_dispatch_and_blocks_replay() {
             let mut client = NoopNestedFlowClient;
             kernel
                 .evaluate_tool_call_with_nested_flow_client_async(
+                    EvaluationAuthority::local(&kernel.authority_snapshot()),
                     &context,
                     request,
                     &mut client,

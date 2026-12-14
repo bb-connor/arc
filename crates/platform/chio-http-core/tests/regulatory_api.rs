@@ -1,21 +1,22 @@
 //! HTTP integration tests for `GET /regulatory/receipts`.
 //!
 //! Exercise the wire contract:
-//!   1. Returned envelope verifies against the kernel public key.
+//!   1. An authorized query returns the matching receipts.
 //!   2. Stale / inverted time windows are rejected with 400.
 //!   3. Unauthorized callers are rejected with 401.
-//!   4. Tampered envelopes fail verification.
+//!
+//! The signed export envelope and its verification tests are deleted with
+//! the export itself (role table D1, #2054).
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use chio_core::crypto::Keypair;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
 };
+use chio_core_types::crypto::Keypair;
 use chio_http_core::{
-    handle_regulatory_receipts_signed, verify_regulatory_export, RegulatorIdentity,
-    RegulatoryApiError, RegulatoryReceiptQueryResult, RegulatoryReceiptSource,
-    RegulatoryReceiptsQuery, REGULATORY_RECEIPT_EXPORT_SCHEMA,
+    handle_regulatory_receipts, RegulatorIdentity, RegulatoryApiError,
+    RegulatoryReceiptQueryResult, RegulatoryReceiptSource, RegulatoryReceiptsQuery,
 };
 
 fn make_receipt(keypair: &Keypair, id: &str, timestamp: u64) -> ChioReceipt {
@@ -41,9 +42,9 @@ fn make_receipt(keypair: &Keypair, id: &str, timestamp: u64) -> ChioReceipt {
             evidence: Vec::new(),
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
             tenant_id: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         keypair,
     )
@@ -68,7 +69,7 @@ impl RegulatoryReceiptSource for FixedSource {
 }
 
 #[test]
-fn signed_envelope_verifies_against_kernel_public_key() {
+fn authorized_query_returns_matching_receipts() {
     let kernel_keypair = Keypair::generate();
     let source = FixedSource {
         receipts: vec![
@@ -80,7 +81,7 @@ fn signed_envelope_verifies_against_kernel_public_key() {
         id: "regulator-a".to_string(),
     };
 
-    let envelope = handle_regulatory_receipts_signed(
+    let result = handle_regulatory_receipts(
         &source,
         Some(&identity),
         &RegulatoryReceiptsQuery {
@@ -89,65 +90,29 @@ fn signed_envelope_verifies_against_kernel_public_key() {
             before: Some(2_000),
             ..Default::default()
         },
-        &kernel_keypair,
-        42,
     )
     .unwrap();
 
-    assert_eq!(envelope.body.schema, REGULATORY_RECEIPT_EXPORT_SCHEMA);
-    assert_eq!(envelope.body.matching_receipts, 2);
-    assert_eq!(envelope.body.generated_at, 42);
-    assert_eq!(envelope.body.receipts.len(), 2);
-
-    let verified = verify_regulatory_export(&envelope, &kernel_keypair.public_key()).unwrap();
-    assert!(verified, "envelope must verify against kernel public key");
-}
-
-#[test]
-fn wrong_signer_key_fails_verification() {
-    let kernel_keypair = Keypair::generate();
-    let other_keypair = Keypair::generate();
-    let source = FixedSource { receipts: vec![] };
-    let identity = RegulatorIdentity {
-        id: "regulator-b".to_string(),
-    };
-
-    let envelope = handle_regulatory_receipts_signed(
-        &source,
-        Some(&identity),
-        &RegulatoryReceiptsQuery::default(),
-        &kernel_keypair,
-        0,
-    )
-    .unwrap();
-
-    let verified = verify_regulatory_export(&envelope, &other_keypair.public_key()).unwrap();
-    assert!(!verified, "verification must fail for a different key");
+    assert_eq!(result.matching_receipts, 2);
+    assert_eq!(result.receipts.len(), 2);
+    assert_eq!(result.receipts[0].body().id, "r-1");
 }
 
 #[test]
 fn unauthorized_caller_rejected_with_401() {
-    let keypair = Keypair::generate();
     let source = FixedSource { receipts: vec![] };
-    let err = handle_regulatory_receipts_signed(
-        &source,
-        None,
-        &RegulatoryReceiptsQuery::default(),
-        &keypair,
-        0,
-    )
-    .unwrap_err();
+    let err =
+        handle_regulatory_receipts(&source, None, &RegulatoryReceiptsQuery::default()).unwrap_err();
     assert_eq!(err.status(), 401);
 }
 
 #[test]
 fn inverted_time_window_rejected_with_400() {
-    let keypair = Keypair::generate();
     let source = FixedSource { receipts: vec![] };
     let identity = RegulatorIdentity {
         id: "r".to_string(),
     };
-    let err = handle_regulatory_receipts_signed(
+    let err = handle_regulatory_receipts(
         &source,
         Some(&identity),
         &RegulatoryReceiptsQuery {
@@ -155,8 +120,6 @@ fn inverted_time_window_rejected_with_400() {
             before: Some(100),
             ..Default::default()
         },
-        &keypair,
-        0,
     )
     .unwrap_err();
     assert_eq!(err.status(), 400);

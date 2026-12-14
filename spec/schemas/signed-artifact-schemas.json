@@ -30,13 +30,6 @@
       "title": "Chio active response submission signed body"
     },
     {
-      "schema": "chio.ag-ui-receipt.v1",
-      "artifactKind": "ag_ui_receipt",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/receipt/ag-ui-receipt.schema.json",
-      "title": "Chio ag ui receipt signed body"
-    },
-    {
       "schema": "chio.agent-passport-presentation-response.v1",
       "artifactKind": "agent_passport_presentation_response",
       "introducedBy": "signing-wrapper-v1",
@@ -175,13 +168,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/kernel/budget-snapshot-anchor-commitment.schema.json",
       "title": "Chio budget snapshot anchor commitment signed body"
-    },
-    {
-      "schema": "chio.call_chain_continuation.v1",
-      "artifactKind": "call_chain_continuation",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/capability/call-chain-continuation.schema.json",
-      "title": "Chio call chain continuation signed body"
     },
     {
       "schema": "chio.caller-delivery-report.v1",
@@ -877,13 +863,6 @@
       "title": "Chio federated delegation policy signed body"
     },
     {
-      "schema": "chio.federation-activation-exchange.v1",
-      "artifactKind": "federation_activation_exchange",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-activation-exchange.schema.json",
-      "title": "Chio federation activation exchange signed body"
-    },
-    {
       "schema": "chio.federation-kernel-handshake.v1",
       "artifactKind": "federation_kernel_handshake",
       "introducedBy": "signing-wrapper-v1",
@@ -903,42 +882,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-policy.schema.json",
       "title": "Chio federation policy signed body"
-    },
-    {
-      "schema": "chio.federation-qualification-matrix.v1",
-      "artifactKind": "federation_qualification_matrix",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-qualification-matrix.schema.json",
-      "title": "Chio federation qualification matrix signed body"
-    },
-    {
-      "schema": "chio.federation-quorum-report.v1",
-      "artifactKind": "federation_quorum_report",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-quorum-report.schema.json",
-      "title": "Chio federation quorum report signed body"
-    },
-    {
-      "schema": "chio.federation-reputation-clearing.v1",
-      "artifactKind": "federation_reputation_clearing",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-reputation-clearing.schema.json",
-      "title": "Chio federation reputation clearing signed body",
-      "overrides": {
-        "/rejectedInputIds": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    {
-      "schema": "chio.federation.transport.iroh.peer-directory-bundle.v1",
-      "artifactKind": "federation_transport_iroh_peer_directory_bundle",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/transport-iroh-peer-directory-bundle.schema.json",
-      "title": "Chio federation transport iroh peer directory bundle signed body"
     },
     {
       "schema": "chio.financial-agent-passport-presentation-challenge.v1",
@@ -2130,13 +2073,6 @@
       "envelopeSchemaFile": "spec/schemas/chio-wire/v1/capability/governed-approval-token.schema.json"
     },
     {
-      "schema": "chio.governed-upstream-call-chain-proof.v1",
-      "artifactKind": "governed_upstream_call_chain_proof",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/capability/governed-upstream-call-chain-proof.schema.json",
-      "title": "Chio governed upstream call chain proof signed body"
-    },
-    {
       "schema": "chio.guard.decision.v1",
       "artifactKind": "guard_decision",
       "introducedBy": "transaction-passport-v1",
@@ -2158,20 +2094,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot-body.schema.json",
       "title": "chio.idp-key-snapshot.v1 signed body",
       "envelopeSchemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot.schema.json"
-    },
-    {
-      "schema": "chio.iroh.revocation-signer-endorsement.v1",
-      "artifactKind": "iroh_revocation_signer_endorsement",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/iroh/revocation-signer-endorsement.schema.json",
-      "title": "Chio iroh revocation signer endorsement signed body"
-    },
-    {
-      "schema": "chio.iroh.transport-endorsement.v1",
-      "artifactKind": "iroh_transport_endorsement",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/iroh/transport-endorsement.schema.json",
-      "title": "Chio iroh transport endorsement signed body"
     },
     {
       "schema": "chio.key-binding-certificate.v1",
@@ -3150,14 +3072,6 @@
       "envelopeSchemaFile": "spec/schemas/chio-pheromone/v1/peer-directory-bundle.schema.json"
     },
     {
-      "schema": "chio.pheromone.query-report.v1",
-      "artifactKind": "chio_pheromone_query_report",
-      "introducedBy": "chio-pheromone-runtime/v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/pheromone/pheromone-query-report-body.schema.json",
-      "title": "chio.pheromone.query-report.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-pheromone/v1/query-report.schema.json"
-    },
-    {
       "schema": "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1",
       "artifactKind": "chio_pheromone_relay_alert_assurance_archive_package_manifest",
       "introducedBy": "chio-pheromone-relay-alert-assurance-archive-package/v1",
@@ -3238,13 +3152,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/proof-room/proof-first-run-trust-roots-body.schema.json",
       "title": "chio.proof.first-run.trust-roots.v1 signed body",
       "envelopeSchemaFile": "spec/schemas/chio-proof-room/v1/first-run-trust-roots.schema.json"
-    },
-    {
-      "schema": "chio.provenance-stamp.v1",
-      "artifactKind": "provenance_stamp",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/provenance/provenance-stamp.schema.json",
-      "title": "Chio provenance stamp signed body"
     },
     {
       "schema": "chio.public-discovery-transparency.v1",
@@ -3463,13 +3370,6 @@
       "title": "Chio reputation credential signed body"
     },
     {
-      "schema": "chio.request_lineage_record.v1",
-      "artifactKind": "request_lineage_record",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/kernel/request-lineage-record.schema.json",
-      "title": "Chio request lineage record signed body"
-    },
-    {
       "schema": "chio.revocation-request.v1",
       "artifactKind": "revocation_request",
       "introducedBy": "root-authority-v1",
@@ -3589,22 +3489,6 @@
       "title": "Chio runtime execution lease signature signed body"
     },
     {
-      "schema": "chio.runtime.peer-weights.v1",
-      "artifactKind": "chio_runtime_peer_weights",
-      "introducedBy": "chio-runtime-policy-schema-cutover/v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/runtime/runtime-peer-weights-body.schema.json",
-      "title": "chio.runtime.peer-weights.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-runtime/v1/peer-weights.schema.json"
-    },
-    {
-      "schema": "chio.runtime.pheromone-policy.v1",
-      "artifactKind": "chio_runtime_pheromone_policy",
-      "introducedBy": "chio-runtime-policy-schema-cutover/v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/runtime/runtime-pheromone-policy-body.schema.json",
-      "title": "chio.runtime.pheromone-policy.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-runtime/v1/pheromone-policy.schema.json"
-    },
-    {
       "schema": "chio.runtime.revocation-freshness-proof-signature.v1",
       "artifactKind": "runtime_revocation_freshness_proof_signature",
       "introducedBy": "signing-wrapper-v1",
@@ -3675,13 +3559,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/kernel/signed-admission-terminal-projection.schema.json",
       "title": "Chio signed admission terminal projection signed body"
-    },
-    {
-      "schema": "chio.signed-watermark-envelope.v1",
-      "artifactKind": "signed_watermark_envelope",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/security/signed-watermark-envelope.schema.json",
-      "title": "Chio signed watermark envelope signed body"
     },
     {
       "schema": "chio.signer-readiness-probe.v1",
@@ -3877,22 +3754,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/runtime/wasm-module.schema.json",
       "title": "Chio wasm module signed body"
-    },
-    {
-      "schema": "chio.web3-settlement-proof-bundle.v1",
-      "artifactKind": "web3_settlement_proof_bundle",
-      "introducedBy": "public-settlement-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/web3/web3-settlement-proof-bundle-body.schema.json",
-      "title": "chio.web3-settlement-proof-bundle.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-web3/v1/settlement-proof-bundle.schema.json",
-      "overrides": {
-        "/settlement_receipt/reconciled_anchor_proof/receipt_inclusion/proof/audit_path": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        }
-      }
     },
     {
       "schema": "chio.work-dispatch-permit.v1",

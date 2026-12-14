@@ -2,7 +2,7 @@
 
 use crate::{AcpAuditError, ComplianceCertificateError, ComplianceConfig, ComplianceReceiptEntry};
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::KeyId;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -64,7 +64,11 @@ pub struct ComplianceProfile {
 }
 
 impl ComplianceProfile {
-    pub fn into_config(self, trusted_kernel_keys: BTreeSet<String>) -> ComplianceConfig {
+    pub fn into_config(
+        self,
+        trusted_kernel_keys: Option<chio_kernel::receipt_store::TrustedKernelKeys>,
+        trusted_checkpoint_keys: Option<chio_core::crypto::KeySet>,
+    ) -> ComplianceConfig {
         ComplianceConfig {
             budget_limit: self.budget_limit,
             required_guards: self.required_guards,
@@ -72,6 +76,7 @@ impl ComplianceProfile {
             authorized_scopes: self.authorized_tool_prefixes,
             expected_tenant_id: self.expected_tenant_id,
             trusted_kernel_keys,
+            trusted_checkpoint_keys,
         }
     }
 }
@@ -167,7 +172,7 @@ pub(crate) struct BundleSummary {
     pub invocation_count: u64,
     pub first_receipt_at: u64,
     pub last_receipt_at: u64,
-    pub kernel_key: PublicKey,
+    pub receipt_signer: KeyId,
     pub receipt_set_digest: String,
     pub profile_digest: String,
     pub checks: ComplianceChecks,
@@ -235,7 +240,7 @@ pub(crate) fn validate_set_with_report(
     digest.update(b"chio.acp.compliance-receipt-set.v1\0");
     digest.update(receipt_count.to_be_bytes());
     for entry in entries {
-        if entry.receipt.kernel_key != first.receipt.kernel_key {
+        if entry.receipt.signer != first.receipt.signer {
             return Err(ComplianceCertificateError::KernelKeyMismatch {
                 receipt_id: entry.receipt.id.clone(),
             });
@@ -307,7 +312,30 @@ pub(crate) fn validate_set_with_report(
             limit: config.budget_limit,
         });
     }
-    coverage.validate(session_id, entries, &first.receipt.kernel_key, issued_at)?;
+    // Receipt verification above resolved the receipt signers among the
+    // configured Receipt keys. The retained checkpoint validates under the
+    // separately pinned Checkpoint keys, which may share no key with them.
+    let receipt_keys = config
+        .trusted_kernel_keys
+        .as_ref()
+        .ok_or(ComplianceBundleError::CoverageMismatch)?;
+    let checkpoint_keys = config
+        .trusted_checkpoint_keys
+        .as_ref()
+        .map(|keys| keys.iter().map(|(_, key)| key))
+        .into_iter()
+        .flatten();
+    let keys = chio_core::crypto::DisjointRoleKeys::from_pins(
+        receipt_keys
+            .keys()
+            .map(|key| (chio_core::crypto::AuthorityRole::Receipt, key.clone()))
+            .chain(
+                checkpoint_keys
+                    .map(|key| (chio_core::crypto::AuthorityRole::Checkpoint, key.clone())),
+            ),
+    )
+    .map_err(|_| ComplianceBundleError::CoverageMismatch)?;
+    coverage.validate(session_id, entries, &keys, issued_at)?;
     let applicable_status = |configured: bool| {
         if !configured {
             ComplianceCheckStatus::NotEvaluated
@@ -324,7 +352,7 @@ pub(crate) fn validate_set_with_report(
         last_receipt_at: entries
             .last()
             .map_or(first.receipt.timestamp, |entry| entry.receipt.timestamp),
-        kernel_key: first.receipt.kernel_key.clone(),
+        receipt_signer: first.receipt.signer,
         receipt_set_digest: format!("{:x}", digest.finalize()),
         profile_digest,
         checks: ComplianceChecks {

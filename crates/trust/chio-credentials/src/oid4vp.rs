@@ -825,16 +825,28 @@ pub fn inspect_chio_passport_sd_jwt_vc_unverified(
 }
 
 /// Answer a request as the holder. `holder` signs under the `ExemptJws` role
-/// with the key the credential binds as `cnf.jwk`.
+/// with the key the credential binds as `cnf.jwk`. The credential must
+/// verify under the issuer key `issuer_keys` pins and with `holder_binding`,
+/// which ties that key to the credential's native subject and passport
+/// under the pins in `keys`; the holder never presents an unbound key.
 pub fn respond_to_oid4vp_request(
     holder: &RoleSigner,
     portable_credential: &str,
     request: &Oid4vpRequestObject,
+    holder_binding: &SignedHolderKeyBinding,
+    issuer_keys: &KeySet,
+    keys: &dyn RoleKeyResolver,
     now: u64,
 ) -> Result<String, CredentialError> {
     request.validate(now)?;
     let requested = &request.dcql_query.credentials[0];
-    let inspected = inspect_chio_passport_sd_jwt_vc_unverified(portable_credential)?;
+    let inspected = verify_chio_passport_sd_jwt_vc(
+        portable_credential,
+        issuer_keys,
+        holder_binding,
+        keys,
+        now,
+    )?;
     let holder_thumbprint = PortableAkpJwk::for_public_key(&holder.public_key()?).thumbprint()?;
     if holder_thumbprint != inspected.subject_thumbprint {
         return Err(CredentialError::InvalidOid4vpResponse(

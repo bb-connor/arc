@@ -58,6 +58,7 @@ fn clock_faults_and_restart_preserve_authorization_custody() {
     clock.read().unwrap();
     let signer = KernelReceiptSigner::new(
         key.clone(),
+        test_checkpoint_signer(),
         "proxy-server",
         Box::new(MockReceiptStore {
             state: shared.clone(),
@@ -65,7 +66,8 @@ fn clock_faults_and_restart_preserve_authorization_custody() {
         }),
         0,
         clock,
-    );
+    )
+    .expect("distinct checkpoint signer");
     for reading in [
         Err(ClockError::Unavailable),
         Ok(audit_reading(timestamp - 1, 3)),
@@ -82,6 +84,7 @@ fn clock_faults_and_restart_preserve_authorization_custody() {
         AuditTestClock(Arc::new(Mutex::new(Ok(audit_reading(timestamp - 1, 1)))));
     let restarted = KernelReceiptSigner::new(
         key,
+        test_checkpoint_signer(),
         "proxy-server",
         Box::new(MockReceiptStore {
             state: shared.clone(),
@@ -89,7 +92,8 @@ fn clock_faults_and_restart_preserve_authorization_custody() {
         }),
         0,
         AcpClock::new(Arc::new(restarted_source)),
-    );
+    )
+    .expect("distinct checkpoint signer");
     assert!(matches!(
         restarted.sign_acp_receipt(&request),
         Err(ReceiptSignError::Audit(AcpAuditError::Clock(
@@ -127,7 +131,7 @@ fn certificate_time_and_sequence_fail_closed() {
         entry_seq: None,
     }];
     let config = ComplianceConfig {
-        trusted_kernel_keys: std::collections::BTreeSet::from([key.public_key().to_hex()]),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[key.public_key()]),
         ..ComplianceConfig::default()
     };
     let source = AuditTestClock(Arc::new(Mutex::new(Ok(audit_reading(3, 2)))));

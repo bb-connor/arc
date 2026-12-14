@@ -5,6 +5,39 @@ use chio_kernel::admission_operation::{
 };
 use chio_kernel::ReceiptStore;
 
+/// The original authority a standalone refusal receipt signed by `signer`
+/// verifies under.
+fn original_authority(
+    operation: &AdmissionOperationV1,
+    signer: &chio_core::crypto::Keypair,
+) -> Result<chio_kernel::admission_operation::OriginalAdmissionAuthority, Box<dyn std::error::Error>>
+{
+    use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+    let roles = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(signer.clone())),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate())),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Local,
+    )?;
+    let snapshot = chio_kernel::KernelAuthoritySnapshot::new(
+        Arc::new(roles),
+        &std::collections::BTreeMap::new(),
+        &chio_core::crypto::KeySet::default(),
+    )?;
+    Ok(
+        chio_kernel::admission_operation::OriginalAdmissionAuthority::for_test(
+            operation.binding(),
+            Arc::new(snapshot),
+            chio_kernel::admission_operation::AdmissionAuthorityUse::Fresh,
+        )?,
+    )
+}
+
 #[test]
 fn original_dispatch_incident_and_tool_return_mutually_refuse_the_losing_write() {
     for incident_first in [false, true] {
@@ -30,17 +63,20 @@ fn original_dispatch_incident_and_tool_return_mutually_refuse_the_losing_write()
             coordinator_lease_epoch: lease.coordinator_lease_epoch(),
             store_fence: fixture.fence.clone(),
         };
+        let signer = chio_core::crypto::Keypair::generate();
         let receipt = crate::admission_operation_store::refusal_receipt(
             &operation,
             &context,
             AdmissionOperationState::OutcomeUnknownAfterDispatch,
-            &chio_core::crypto::Keypair::generate(),
+            &signer,
             &serde_json::json!({}),
         )
         .expect("bound refusal receipt");
-        let incident =
-            verified_outcome_unknown_after_dispatch_projection(&operation, context, receipt)
-                .expect("verified original-dispatch incident");
+        let authority = original_authority(&operation, &signer).expect("original authority");
+        let incident = verified_outcome_unknown_after_dispatch_projection(
+            &operation, context, receipt, &authority,
+        )
+        .expect("verified original-dispatch incident");
         assert_eq!(
             incident.context().expected_operation_version,
             operation.version()

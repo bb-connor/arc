@@ -36,8 +36,8 @@ fn signed_entry(
             ),
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: signer.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key().id(),
+            subject: None,
         },
         signer,
     )?;
@@ -53,7 +53,7 @@ fn valid_fixture() -> Result<(ComplianceCertificate, ComplianceConfig), Box<dyn 
     let signer = Keypair::from_seed(&[71; 32]);
     let entries = [signed_entry(&signer, 1)?];
     let config = ComplianceConfig {
-        trusted_kernel_keys: std::collections::BTreeSet::from([signer.public_key().to_hex()]),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
         ..ComplianceConfig::default()
     };
     let certificate = generate_compliance_certificate(
@@ -120,7 +120,7 @@ fn signed_fixture(sequences: &[u64]) -> Result<SignedFixture, Box<dyn std::error
         .map(|seq| signed_entry(&signer, *seq))
         .collect::<Result<Vec<_>, _>>()?;
     let config = ComplianceConfig {
-        trusted_kernel_keys: std::collections::BTreeSet::from([signer.public_key().to_hex()]),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
         ..ComplianceConfig::default()
     };
     let certificate = generate_compliance_certificate(
@@ -406,7 +406,9 @@ fn compliance_certificate_without_commitments_is_refused() -> TestResult {
             .err()
             .ok_or("certificate without commitment decoded")?;
         assert!(
-            error.to_string().contains(&format!("missing field `{field}`")),
+            error
+                .to_string()
+                .contains(&format!("missing field `{field}`")),
             "{field}: {error}"
         );
     }
@@ -424,7 +426,7 @@ fn compliance_bundle_preserves_source_identity_in_authenticated_claim_order() ->
     second.entry_seq = Some(40);
     let entries = [first, second];
     let config = ComplianceConfig {
-        trusted_kernel_keys: std::collections::BTreeSet::from([signer.public_key().to_hex()]),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
         ..ComplianceConfig::default()
     };
     let certificate = generate_compliance_certificate(
@@ -462,7 +464,7 @@ fn compliance_bundle_refuses_wrong_session_tenant_or_signing_pin() -> TestResult
     );
     config.expected_tenant_id = None;
     config.trusted_kernel_keys =
-        std::collections::BTreeSet::from([Keypair::from_seed(&[72; 32]).public_key().to_hex()]);
+        crate::test_trusted_receipt_keys(&[Keypair::from_seed(&[72; 32]).public_key()]);
     assert!(
         !verify_compliance_certificate(
             &certificate,
@@ -472,7 +474,7 @@ fn compliance_bundle_refuses_wrong_session_tenant_or_signing_pin() -> TestResult
         )
         .passed
     );
-    config.trusted_kernel_keys = std::collections::BTreeSet::from([signer.public_key().to_hex()]);
+    config.trusted_kernel_keys = crate::test_trusted_receipt_keys(&[signer.public_key()]);
     let mut wrong = entries.clone();
     let mut body = wrong[0].receipt.body();
     body.id.clear();
@@ -729,48 +731,6 @@ fn compliance_bundle_refuses_oversized_signature_material_before_receipt_work() 
 }
 
 #[test]
-fn compliance_bundle_lightweight_refuses_weak_test_anchor() -> TestResult {
-    let (_, _, config, mut certificate) = signed_fixture(&[1])?;
-    let healthy =
-        verify_compliance_certificate(&certificate, VerificationMode::Lightweight, None, &config);
-    assert!(healthy.passed && healthy.certificate_signature_valid);
-    // Existing core crypto validation vectors, applied only to this offline fixture.
-    let mut anchor_bytes = [0; 32];
-    anchor_bytes[0] = 1;
-    let anchor = chio_core::crypto::PublicKey::from_bytes(&anchor_bytes)?;
-    assert!(anchor.is_weak_ed25519());
-    let mut signature_bytes = [0; 64];
-    signature_bytes[0] = 1;
-    certificate.signer_key = anchor.clone();
-    certificate.body.kernel_key = anchor.clone();
-    certificate.signature = chio_core::crypto::Signature::from_bytes(&signature_bytes);
-    let weak_config = ComplianceConfig {
-        trusted_kernel_keys: std::collections::BTreeSet::from([anchor.to_hex()]),
-        ..ComplianceConfig::default()
-    };
-    let result = verify_compliance_certificate(
-        &certificate,
-        VerificationMode::Lightweight,
-        None,
-        &weak_config,
-    );
-    assert!(
-        result.body_consistent,
-        "control body must remain consistent"
-    );
-    assert!(
-        !result.passed,
-        "weak test anchor passed envelope verification"
-    );
-    assert!(!result.certificate_signature_valid);
-    assert_eq!(
-        result.verification_scope,
-        CertificateVerificationScope::Unverified
-    );
-    Ok(())
-}
-
-#[test]
 fn verification_result_refuses_camel_case_keys() -> TestResult {
     let error = serde_json::from_value::<CertificateVerificationResult>(serde_json::json!({
         "verification_scope": "signature_and_body_only",
@@ -825,12 +785,10 @@ fn with_session_metadata(
 fn compliance_receipt_session_requires_the_three_session_blocks_to_agree() -> TestResult {
     let signer = Keypair::from_seed(&[71; 32]);
     let config = ComplianceConfig {
-        trusted_kernel_keys: std::collections::BTreeSet::from([signer.public_key().to_hex()]),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
         ..ComplianceConfig::default()
     };
-    let refusal = |session: &str| {
-        serde_json::json!({ "schema": "chio.session.protocol-refusal.v1", "session_id": session })
-    };
+    let refusal = |session: &str| serde_json::json!({ "schema": "chio.session.protocol-refusal.v1", "session_id": session });
     let agreeing = with_session_metadata(
         &signer,
         serde_json::json!({

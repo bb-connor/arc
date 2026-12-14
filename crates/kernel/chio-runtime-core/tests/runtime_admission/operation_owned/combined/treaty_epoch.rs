@@ -1,16 +1,16 @@
 use super::*;
-use chio_core_types::crypto::Ed25519Backend;
+use chio_core_types::crypto::RoleSigner;
 use chio_kernel::admission_operation::runtime_participant::RuntimeParticipantPhase;
 use chio_kernel::execution_nonce::{ExecutionNonceConfig, InMemoryExecutionNonceStore};
 use chio_runtime_core::treaty_epoch::{
     sign_treaty_epoch_record, TreatyEpochStatusV1, VerifiedTreatyEpochUpdate,
 };
 
-fn revocable_fixture() -> TestResult<(CombinedFixture, Ed25519Backend, VerifiedTreatyEpochUpdate)> {
+fn revocable_fixture() -> TestResult<(CombinedFixture, RoleSigner, VerifiedTreatyEpochUpdate)> {
     let mut authority = None;
     let fixture = CombinedFixture::with_treaty_input(|treaty, _, _| {
         authority = Some((
-            Ed25519Backend::new(treaty.epoch_key.clone()),
+            operator_signer(&treaty.epoch_key),
             treaty.epoch_update.clone(),
         ));
         Ok(())
@@ -21,7 +21,7 @@ fn revocable_fixture() -> TestResult<(CombinedFixture, Ed25519Backend, VerifiedT
 
 fn revoke(
     fixture: &CombinedFixture,
-    backend: &Ed25519Backend,
+    backend: &RoleSigner,
     active: &VerifiedTreatyEpochUpdate,
 ) -> TestResult {
     let mut body = active.body().clone();
@@ -58,7 +58,7 @@ fn revoked_epoch_after_nonce_preflight_refuses_fresh_dispatch_and_releases_claim
         Some(swarm_route_metadata()),
     )?;
     assert_eq!(preflight.verdict, Verdict::Allow, "{preflight:#?}");
-    assert!(preflight.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::verify_kernel_receipt(&kernel, &preflight.receipt)?);
     assert_eq!(fixture.inner.invocations.load(Ordering::SeqCst), 0);
     let before = faults::history(&fixture.inner)?;
     assert_eq!(before.len(), 1);
@@ -78,7 +78,7 @@ fn revoked_epoch_after_nonce_preflight_refuses_fresh_dispatch_and_releases_claim
     let denied = kernel
         .evaluate_tool_call_blocking_with_metadata(&execution, Some(swarm_route_metadata()))?;
     assert_eq!(denied.verdict, Verdict::Deny, "{denied:#?}");
-    assert!(denied.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::verify_kernel_receipt(&kernel, &denied.receipt)?);
     let metadata = denied
         .receipt
         .metadata
@@ -113,7 +113,7 @@ fn completed_treaty_replay_after_revocation_keeps_original_authorization() -> Te
         Some(swarm_route_metadata()),
     )?;
     assert_eq!(completed.verdict, Verdict::Allow, "{completed:#?}");
-    assert!(completed.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::verify_kernel_receipt(&kernel, &completed.receipt)?);
     assert_eq!(fixture.inner.invocations.load(Ordering::SeqCst), 1);
     let history = faults::history(&fixture.inner)?;
     assert_eq!(history.len(), 1);
@@ -127,7 +127,7 @@ fn completed_treaty_replay_after_revocation_keeps_original_authorization() -> Te
         Some(swarm_route_metadata()),
     )?;
     assert_eq!(replay.verdict, Verdict::Allow, "{replay:#?}");
-    assert!(replay.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::verify_kernel_receipt(&kernel, &replay.receipt)?);
     assert_eq!(fixture.inner.invocations.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.history(&history[0].reference)?, before);
     Ok(())

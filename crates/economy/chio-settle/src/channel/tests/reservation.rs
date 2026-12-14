@@ -881,7 +881,7 @@ fn cancellation_composer_rejects_source_head_and_service_substitution() -> Resul
 #[test]
 fn channel_transition_replay_round_trips_all_transition_kinds() -> Result<(), ChannelError> {
     let fixture = terminal_advance_fixture()?;
-    let pre_anchor = prepared_reservation_fixture()?;
+    let pre_anchor = prepared_reservation_fixture_from(&fixture)?;
     let pre_anchor_prepared = verified_prepared_reservation(&pre_anchor)?;
     assert_eq!(
         pre_anchor.proposal.artifact(),
@@ -891,7 +891,7 @@ fn channel_transition_replay_round_trips_all_transition_kinds() -> Result<(), Ch
         pre_anchor.open_trust.clone(),
         pre_anchor.funding_authority.clone(),
         pre_anchor.reservation_authority.clone(),
-        Some(pre_anchor.trusted_kernel_key.clone()),
+        Some(pre_anchor.trusted_kernel_key),
         &channel_anchor_pins(),
         &channel_keys(),
     )?;
@@ -1052,7 +1052,7 @@ fn channel_reservation_replay_context_is_constructible_before_anchor_commit(
         fixture.open_trust.clone(),
         fixture.funding_authority.clone(),
         fixture.reservation_authority.clone(),
-        Some(fixture.trusted_kernel_key.clone()),
+        Some(fixture.trusted_kernel_key),
         &channel_anchor_pins(),
         &channel_keys(),
     )?;
@@ -1126,7 +1126,7 @@ fn channel_terminal_replay_allows_completion_after_reservation_expiry() -> Resul
         fixture.open_trust.clone(),
         fixture.funding_authority.clone(),
         fixture.reservation_authority.clone(),
-        Some(fixture.trusted_kernel_key.clone()),
+        Some(fixture.trusted_kernel_key),
         &channel_anchor_pins(),
         &channel_keys(),
     )?;
@@ -1181,13 +1181,14 @@ fn channel_terminal_outcome_commitment_rejects_result_substitution() -> Result<(
         terminal_result.clone(),
         fixture.advance.batch().issued_at,
         fixture.advance.batch().issued_at,
-        &Keypair::from_seed(&[36; 32]),
+        &role_signer(AuthorityRole::Receipt, &Keypair::from_seed(&[36; 32])),
     )?;
     verify_channel_terminal_outcome_commitment(
         &signed,
         &fixture.trusted_kernel_key,
         &fixture.reservation,
         &fixture.signed_receipt,
+        &channel_keys(),
     )?;
 
     let wrong_signer = SignedChannelTerminalOutcomeCommitmentV1::sign_for_test(
@@ -1196,7 +1197,7 @@ fn channel_terminal_outcome_commitment_rejects_result_substitution() -> Result<(
         terminal_result,
         fixture.advance.batch().issued_at,
         fixture.advance.batch().issued_at,
-        &Keypair::from_seed(&[37; 32]),
+        &role_signer(AuthorityRole::Receipt, &Keypair::from_seed(&[37; 32])),
     )?;
     assert_eq!(
         verify_channel_terminal_outcome_commitment(
@@ -1204,6 +1205,7 @@ fn channel_terminal_outcome_commitment_rejects_result_substitution() -> Result<(
             &fixture.trusted_kernel_key,
             &fixture.reservation,
             &fixture.signed_receipt,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -1217,6 +1219,7 @@ fn channel_terminal_outcome_commitment_rejects_result_substitution() -> Result<(
             &fixture.trusted_kernel_key,
             &fixture.reservation,
             &fixture.signed_receipt,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -1230,6 +1233,7 @@ fn channel_terminal_outcome_commitment_rejects_result_substitution() -> Result<(
             &fixture.trusted_kernel_key,
             &fixture.reservation,
             &fixture.signed_receipt,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -1243,6 +1247,7 @@ fn channel_terminal_outcome_commitment_rejects_result_substitution() -> Result<(
             &fixture.trusted_kernel_key,
             &fixture.reservation,
             &fixture.signed_receipt,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -1256,6 +1261,7 @@ fn channel_terminal_outcome_commitment_rejects_result_substitution() -> Result<(
             &fixture.trusted_kernel_key,
             &fixture.reservation,
             &fixture.signed_receipt,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -1269,6 +1275,7 @@ fn channel_terminal_outcome_commitment_rejects_result_substitution() -> Result<(
             &fixture.trusted_kernel_key,
             &fixture.reservation,
             &fixture.signed_receipt,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -1284,10 +1291,59 @@ fn channel_terminal_outcome_commitment_rejects_result_substitution() -> Result<(
             &fixture.trusted_kernel_key,
             &fixture.reservation,
             &fixture.signed_receipt,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
     );
+    Ok(())
+}
+
+#[test]
+fn channel_terminal_outcome_commitment_requires_a_receipt_role_kernel_key(
+) -> Result<(), ChannelError> {
+    let fixture = terminal_advance_fixture()?;
+    let kernel = Keypair::from_seed(&[36; 32]);
+    let verify = |keys: &DisjointRoleKeys| {
+        verify_channel_terminal_outcome_commitment(
+            &fixture.signed_terminal_outcome,
+            &fixture.trusted_kernel_key,
+            &fixture.reservation,
+            &fixture.signed_receipt,
+            keys,
+        )
+        .map(|_| ())
+    };
+    verify(&channel_keys())?;
+
+    // A kernel key the resolver does not hold is refused before any
+    // signature work.
+    let without_kernel =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, Keypair::from_seed(&[21; 32]).public_key())])
+            .map_err(|_| ChannelError::AuthorityVerification)?;
+    assert_eq!(
+        verify(&without_kernel),
+        Err(ChannelError::UnresolvedSigner {
+            role: AuthorityRole::Receipt
+        })
+    );
+
+    // The same key enrolled under another role does not resolve as Receipt.
+    let wrong_role = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, kernel.public_key())])
+        .map_err(|_| ChannelError::AuthorityVerification)?;
+    assert_eq!(
+        verify(&wrong_role),
+        Err(ChannelError::UnresolvedSigner {
+            role: AuthorityRole::Receipt
+        })
+    );
+
+    // A kernel signer outside the Receipt role cannot sign the commitment.
+    assert!(SignedChannelTerminalOutcomeCommitmentV1::sign(
+        fixture.signed_terminal_outcome.body.clone(),
+        &role_signer(AuthorityRole::Subject, &kernel),
+    )
+    .is_err());
     Ok(())
 }
 
@@ -1319,13 +1375,14 @@ fn channel_terminal_outcome_orders_recording_terminalization_and_receipt_time(
         terminal_result.clone(),
         1_000,
         2_000,
-        &kernel,
+        &role_signer(AuthorityRole::Receipt, &kernel),
     )?;
     verify_channel_terminal_outcome_commitment(
         &signed,
         &fixture.trusted_kernel_key,
         &fixture.reservation,
         &receipt,
+        &channel_keys(),
     )?;
 
     assert_eq!(
@@ -1335,7 +1392,7 @@ fn channel_terminal_outcome_orders_recording_terminalization_and_receipt_time(
             terminal_result,
             2_001,
             2_000,
-            &kernel,
+            &role_signer(AuthorityRole::Receipt, &kernel),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -1349,6 +1406,7 @@ fn channel_terminal_outcome_orders_recording_terminalization_and_receipt_time(
             &fixture.trusted_kernel_key,
             &fixture.reservation,
             &receipt,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -1378,13 +1436,14 @@ fn channel_terminal_rejects_same_second_obligation_before_exact_terminalization(
         },
         1_600,
         1_699,
-        &Keypair::from_seed(&[36; 32]),
+        &role_signer(AuthorityRole::Receipt, &Keypair::from_seed(&[36; 32])),
     )?;
     let outcome = verify_channel_terminal_outcome_commitment(
         &signed,
         &fixture.trusted_kernel_key,
         &fixture.reservation,
         &fixture.signed_receipt,
+        &channel_keys(),
     )?;
     let atom = fixture
         .obligation
@@ -1437,7 +1496,7 @@ fn channel_cancellation_replay_uses_retained_ready_view_after_expiry() -> Result
         fixture.open_trust.clone(),
         fixture.funding_authority.clone(),
         fixture.reservation_authority.clone(),
-        Some(fixture.trusted_kernel_key.clone()),
+        Some(fixture.trusted_kernel_key),
         &channel_anchor_pins(),
         &channel_keys(),
     )?;

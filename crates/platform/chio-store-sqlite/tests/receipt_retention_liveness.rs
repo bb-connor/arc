@@ -9,6 +9,8 @@
 //! workload.
 #![cfg(unix)]
 
+#[path = "support/receipt_trust.rs"]
+mod receipt_trust;
 #[path = "receipt_retention_liveness/sync_shim.rs"]
 mod sync_shim;
 #[path = "receipt_retention_liveness/workload.rs"]
@@ -20,14 +22,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use chio_kernel::ReceiptWriterLiveness;
-use chio_store_sqlite::SqliteReceiptStore;
 use chio_test_support::prelude::*;
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 
 use sync_shim::{FileKind, GateSpec, SyncShim};
 use workload::{
-    describe_threads, keypair, op_strategy, receipt_ids, signer, thread_name, tool_receipt,
+    describe_threads, keypair, op_strategy, open_store, receipt_ids, signer, thread_name,
+    tool_receipt,
     CaseFiles, CaseReport, Op, Watchdog, ROTATION_CUTOFF_UNIX_SECS,
 };
 
@@ -216,9 +218,9 @@ fn rotation_waits_behind_the_writer_commit_it_cannot_preempt() {
         .test_expect("archive path is UTF-8")
         .to_owned();
     let keypair = keypair();
-    let store = Arc::new(SqliteReceiptStore::open(&files.live).test_expect("open live store"));
+    let store = Arc::new(open_store(&files.live).test_expect("open live store"));
     store
-        .enable_background_checkpoints(signer(&keypair))
+        .enable_background_checkpoints(signer())
         .test_expect("install signer");
     for seq in 1..=2u64 {
         store
@@ -398,9 +400,9 @@ fn appends_wait_behind_the_rotation_holding_the_archive_sync() {
     let archive_prefix = files.archive.to_string_lossy().into_owned();
     let archive_path = archive_prefix.clone();
     let keypair = keypair();
-    let store = Arc::new(SqliteReceiptStore::open(&files.live).test_expect("open live store"));
+    let store = Arc::new(open_store(&files.live).test_expect("open live store"));
     store
-        .enable_background_checkpoints(signer(&keypair))
+        .enable_background_checkpoints(signer())
         .test_expect("install signer");
     for seq in 1..=2u64 {
         store

@@ -6,7 +6,7 @@ use super::*;
 use crate::budget_store::BudgetHoldDispositionView;
 use crate::kernel::{
     admission_coordinator::TestAdmissionEnrollment, authorities::KernelAuthoritySnapshot,
-    evaluation::EvaluationAuthority, receipt_identity::ReceiptTenant, OriginalEvaluationAuthority,
+    evaluation::EvaluationAuthority, receipt_identity::ReceiptTenant,
 };
 use chio_core_types::crypto::{AuthorityRole, PublicKey};
 
@@ -459,12 +459,12 @@ fn arrange(site: Site, entry: Entry, boundary: Boundary) -> CaptureResult<Case> 
 }
 
 enum CaptureEntry<'a> {
-    Ordinary(OriginalEvaluationAuthority<'a>),
+    Ordinary,
     Nested(EvaluationAuthority<'a>, &'a OperationContext),
 }
 
 impl<H> CaptureCase<H> {
-    // Select both one-use evaluation inputs before the first capture attempt.
+    // Select both evaluation inputs before the first capture attempt.
     // These fixtures explicitly choose the local receipt namespace. The
     // security context's isolation tenant is a separate input.
     fn evaluations(&self) -> CaptureResult<[CaptureEntry<'_>; 2]> {
@@ -483,26 +483,14 @@ impl<H> CaptureCase<H> {
                 CaptureEntry::Nested(authority, parent),
             ]);
         }
-        let select = || {
-            OriginalEvaluationAuthority::for_test_evaluation(
-                &self.kernel,
-                &self.snapshot,
-                &self.request,
-                tenant,
-            )
-        };
-        Ok([
-            CaptureEntry::Ordinary(select()?),
-            CaptureEntry::Ordinary(select()?),
-        ])
+        Ok([CaptureEntry::Ordinary, CaptureEntry::Ordinary])
     }
 
     fn evaluate(&self, entry: CaptureEntry<'_>) -> Result<ToolCallResponse, KernelError> {
         match entry {
-            CaptureEntry::Ordinary(original) => self
+            CaptureEntry::Ordinary => self
                 .kernel
                 .evaluate_tool_call_blocking_with_security_context(
-                    original,
                     &self.request,
                     &self.context,
                 ),

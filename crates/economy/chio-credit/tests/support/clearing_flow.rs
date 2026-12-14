@@ -159,7 +159,7 @@ pub fn signed_projection_batch(
         request_replays: projection.request_replays().to_vec(),
         operation_id: projection.operation_id().map(str::to_owned),
         issued_at: current.observed_at + 1,
-        signer_key_id: current.signer_key_id.clone(),
+        signer_key_id: current.signer_key_id,
         signer_key_epoch: current.signer_key_epoch,
         anchor_signature: String::new(),
     };

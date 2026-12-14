@@ -1,6 +1,6 @@
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sha256_hex, KeyId, PublicKey, RoleKeyResolver};
+use chio_core::crypto::{sha256_hex, AuthorityRole, KeyId, RoleKeyResolver};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::economics::{
     ChannelSettlementModeV1, SettlementStatus, CHIO_CHANNEL_RECEIPT_METADATA_SCHEMA,
@@ -321,9 +321,9 @@ impl VerifiedChannelReceiptBindingV1 {
 }
 
 pub fn derive_channel_receipt_authority_digest(
-    kernel_key: &PublicKey,
+    kernel_key_id: &KeyId,
 ) -> Result<String, ChannelError> {
-    digest(b"chio.channel.receipt-authority.digest.v1\0", kernel_key)
+    digest(b"chio.channel.receipt-authority.digest.v1\0", kernel_key_id)
 }
 
 pub fn derive_channel_payee_binding_digest(
@@ -339,13 +339,18 @@ pub fn derive_channel_payee_binding_digest(
         .map_err(|_| ChannelError::AuthorityVerification)
 }
 
+/// Verify the receipt against the pinned kernel `KeyId`, resolved under the
+/// Receipt role, and bind it to the reservation and open.
 pub fn verify_channel_receipt_binding(
     receipt: &ChioReceipt,
-    trusted_kernel_key: &PublicKey,
+    trusted_kernel_key_id: &KeyId,
     reservation: &VerifiedAdmittedChannelReservationV1,
     open: &VerifiedChannelOpenConsentV1,
     obligation: Option<&ObligationAtomV1>,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedChannelReceiptBindingV1, ChannelError> {
+    let trusted_kernel_key =
+        super::signed::resolve_signer(AuthorityRole::Receipt, trusted_kernel_key_id, keys)?;
     let reservation = reservation.artifact();
     let intent = open.intent();
     let open_artifact = open.artifact();
@@ -353,7 +358,7 @@ pub fn verify_channel_receipt_binding(
         &canonical_json_bytes(receipt)
             .map_err(|error| ChannelError::Canonicalization(error.to_string()))?,
     );
-    let receipt_authority_digest = derive_channel_receipt_authority_digest(trusted_kernel_key)?;
+    let receipt_authority_digest = derive_channel_receipt_authority_digest(trusted_kernel_key_id)?;
     let receipt_timestamp_unix_ms = receipt
         .timestamp
         .checked_mul(1_000)
@@ -377,9 +382,9 @@ pub fn verify_channel_receipt_binding(
     validate_currency(&actual_charge.currency)?;
     if !metadata.is_valid()
         || actual_charge.units > I_JSON_MAX_SAFE_INTEGER
-        || receipt.signer != trusted_kernel_key.id()
+        || &receipt.signer != trusted_kernel_key_id
         || !receipt
-            .verify_signature(trusted_kernel_key)
+            .verify_signature(&trusted_kernel_key)
             .map_err(|_| ChannelError::AuthorityVerification)?
         || reservation.body.receipt_authority_digest != receipt_authority_digest
         || reservation.body.channel_id != open_artifact.body.channel_id

@@ -29,10 +29,6 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
         "SlotAnchor role row; signed by WS3's slot anchor",
     ),
     (
-        "chio.federation.transport.peer-auth.v1",
-        "deleted with iroh (lead ruling, 2026-12-12); in IDS_DELETED_PENDING_REMOVAL until wave 4 removes it",
-    ),
-    (
         "chio.release-manifest.v1",
         "ReleaseBuilder role row; signed by WS6's release builder",
     ),
@@ -58,6 +54,14 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
     (
         "chio.holder-key-binding.v1",
         "CR-1 binds the holder's portable JWS key to its native Subject key pending body freeze",
+    ),
+    (
+        "chio.finding.pool-mutation-receipt.v1",
+        "CR-6: the receipt body under its own FindingPool wrapper id, pending body freeze",
+    ),
+    (
+        "chio.seal.operator-enrolment.v1",
+        "cold-root seal statement with no role (f1-seal 5.3, w2a B2); its schema file lands with the freeze",
     ),
 ];
 

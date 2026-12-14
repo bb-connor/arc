@@ -7,19 +7,17 @@ use chio_core::receipt::security::{
     TripwireObservationReceiptBody,
 };
 use chio_core::sha256;
-use chio_core::{canonical_json_bytes, SigningBackend};
+use chio_core::{canonical_json_bytes, Signer};
 use chio_core_types::SignedSecurityEvent;
 use chio_decoy::{
     DecoyDetection, DecoyDetector, DetectionFailure, ObservationClass, TripwireObservation,
-    WatermarkObservationContext, WatermarkScanError, WatermarkScanVerdict, WatermarkVerifier,
 };
 use chio_kernel::{
     Guard, GuardContext, GuardDecision, GuardEvidenceDeclaration, KernelError,
-    PostInvocationContext, PostInvocationInspection, PostInvocationVerdict,
     SecurityInvocationContextV1, ToolCallRequest,
 };
 use chio_security_types::ports::{
-    CanonicalBody, Digest32, EventAppend, EventId, OpaqueReceiptRef, PortError, PortErrorKind,
+    CanonicalBody, Digest32, EventAppend, EventId, OpaqueReceiptRef, PortError,
     PortResult, ProducerId, ProducerTrustClass, ReceiptAppendRequest, RecordId, RequestId,
     SecurityReceiptSink, TripwireDecision, TripwireInput, TripwireKind, UnverifiedSecurityEvent,
 };
@@ -28,15 +26,12 @@ use chio_security_types::{
     SecuritySubject,
 };
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::MissingContextPolicy;
 
 mod arguments;
 
 const PRE_INVOCATION_GUARD_NAME: &str = "chio-tripwire-pre-invocation";
-const POST_INVOCATION_HOOK_NAME: &str = "chio-watermark-tripwire";
-const WATERMARK_SCAN_DOMAIN: &[u8] = b"chio.security.watermark-scan.v1\0";
 
 pub use chio_security_types::clock::{Clock, SystemClock};
 
@@ -51,7 +46,7 @@ pub trait SecurityEventIngress: Send + Sync {
 pub struct TripwireEventPublisher {
     ingress: Arc<dyn SecurityEventIngress>,
     clock: Arc<dyn Clock>,
-    signer: Arc<dyn SigningBackend>,
+    signer: Arc<dyn Signer>,
     producer_id: ProducerId,
     producer_key_id: RecordId,
     policy_version: RecordId,
@@ -67,7 +62,7 @@ impl TripwireEventPublisher {
     pub fn new(
         ingress: Arc<dyn SecurityEventIngress>,
         clock: Arc<dyn Clock>,
-        signer: Arc<dyn SigningBackend>,
+        signer: Arc<dyn Signer>,
         producer_id: ProducerId,
         producer_key_id: RecordId,
         policy_version: RecordId,
@@ -101,45 +96,18 @@ impl TripwireEventPublisher {
 }
 
 pub struct DecoyTripwireDetectorPort {
-    decoy: Option<Arc<DecoyDetector>>,
-    watermark: Option<Arc<WatermarkVerifier>>,
+    decoy: Arc<DecoyDetector>,
     clock: Arc<dyn Clock>,
 }
 
 impl DecoyTripwireDetectorPort {
     #[must_use]
-    pub fn new(
-        decoy: Arc<DecoyDetector>,
-        watermark: Arc<WatermarkVerifier>,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
-        Self {
-            decoy: Some(decoy),
-            watermark: Some(watermark),
-            clock,
-        }
-    }
-
-    #[must_use]
     pub fn decoy_only(decoy: Arc<DecoyDetector>, clock: Arc<dyn Clock>) -> Self {
-        Self {
-            decoy: Some(decoy),
-            watermark: None,
-            clock,
-        }
-    }
-
-    #[must_use]
-    pub fn watermark_only(watermark: Arc<WatermarkVerifier>, clock: Arc<dyn Clock>) -> Self {
-        Self {
-            decoy: None,
-            watermark: Some(watermark),
-            clock,
-        }
+        Self { decoy, clock }
     }
 
     fn detect_decoy(&self, input: &TripwireInput) -> PortResult<TripwireDecision> {
-        let detector = self.decoy.as_ref().ok_or_else(PortError::unavailable)?;
+        let detector = self.decoy.as_ref();
         let surfaces: &[DecoySurface] = match input.kind {
             TripwireKind::CanaryCapability => &[DecoySurface::CanaryCapability],
             TripwireKind::HoneyTool => &[DecoySurface::HoneyTool],
@@ -152,7 +120,6 @@ impl DecoyTripwireDetectorPort {
             TripwireKind::FileMarker => &[DecoySurface::FileMarker],
             TripwireKind::BrowserCookie => &[DecoySurface::BrowserCookie],
             TripwireKind::InternalHostname => &[DecoySurface::InternalHostname],
-            TripwireKind::SignedWatermark => return Err(PortError::invalid_data()),
         };
         let observed_at_unix_ms = self
             .clock
@@ -181,44 +148,6 @@ impl DecoyTripwireDetectorPort {
         }
         Ok(TripwireDecision::Clear)
     }
-
-    fn detect_watermark(&self, input: &TripwireInput) -> PortResult<TripwireDecision> {
-        let verifier = self.watermark.as_ref().ok_or_else(PortError::unavailable)?;
-        let text =
-            std::str::from_utf8(input.content.as_bytes()).map_err(|_| PortError::invalid_data())?;
-        let observed_at_unix_ms = self
-            .clock
-            .unix_millis()
-            .map(chio_security_types::clock::UnixMillis::get)?;
-        let scan_id = watermark_scan_id(input)?;
-        let evidence_ref = RecordId::new(format!(
-            "watermark-evidence-{}",
-            hex_digest(input.canonical_context_digest)
-        ))
-        .map_err(|_| PortError::invalid_data())?;
-        let report = verifier
-            .scan_text(
-                text,
-                &WatermarkObservationContext {
-                    observing_tenant_id: input.tenant_id.clone(),
-                    scan_id,
-                    evidence_ref,
-                    observed_at_unix_ms,
-                },
-            )
-            .map_err(map_watermark_error)?;
-        if report.verdict != WatermarkScanVerdict::ActiveHit {
-            return Ok(TripwireDecision::Clear);
-        }
-        let hit = report
-            .active_hits
-            .first()
-            .ok_or_else(PortError::integrity_failure)?;
-        Ok(TripwireDecision::Match {
-            artifact_id_hash: hit.evidence().artifact_id_hash,
-            artifact_version_hash: hit.evidence().version_hash,
-        })
-    }
 }
 
 impl chio_security_types::ports::TripwireDetectorPort for DecoyTripwireDetectorPort {
@@ -226,10 +155,7 @@ impl chio_security_types::ports::TripwireDetectorPort for DecoyTripwireDetectorP
         if digest(input.content.as_bytes()) != input.content_digest {
             return Err(PortError::integrity_failure());
         }
-        match input.kind {
-            TripwireKind::SignedWatermark => self.detect_watermark(input),
-            _ => self.detect_decoy(input),
-        }
+        self.detect_decoy(input)
     }
 }
 
@@ -385,96 +311,6 @@ impl Guard for TripwireGuard {
             }
         }
         Ok(GuardDecision::allow())
-    }
-}
-
-pub(crate) struct RawOutputTripwireEvaluator {
-    detector: Arc<dyn chio_security_types::ports::TripwireDetectorPort>,
-    publisher: Arc<TripwireEventPublisher>,
-    missing_context: MissingContextPolicy,
-}
-
-impl RawOutputTripwireEvaluator {
-    #[must_use]
-    pub(crate) fn new(
-        detector: Arc<dyn chio_security_types::ports::TripwireDetectorPort>,
-        publisher: Arc<TripwireEventPublisher>,
-        missing_context: MissingContextPolicy,
-    ) -> Self {
-        Self {
-            detector,
-            publisher,
-            missing_context,
-        }
-    }
-
-    pub(crate) fn inspect(
-        &self,
-        post_context: &PostInvocationContext<'_>,
-        response: &Value,
-    ) -> PostInvocationInspection {
-        let Some(security_context) = post_context
-            .security_context()
-            .map(|context| context.as_v1())
-        else {
-            return self.missing_post_context("authoritative security context is missing");
-        };
-        let Some(request) = post_context.request else {
-            return self.missing_post_context("post-invocation request context is missing");
-        };
-        if post_context.agent_id.is_none() || post_context.server_id.is_none() {
-            return self.missing_post_context("post-invocation identity context is missing");
-        }
-        let content = match canonical_json_bytes(response) {
-            Ok(content) => content,
-            Err(error) => {
-                return post_block(&format!("watermark input serialization failed: {error}"));
-            }
-        };
-        let input = match build_input(
-            security_context,
-            request,
-            TripwireKind::SignedWatermark,
-            content,
-        ) {
-            Ok(input) => input,
-            Err(error) => return post_block(&format!("watermark input failed: {error}")),
-        };
-        match self.detector.detect(&input) {
-            Ok(TripwireDecision::Clear) => {
-                PostInvocationInspection::without_evidence(PostInvocationVerdict::Allow)
-            }
-            Ok(decision @ TripwireDecision::Match { .. }) => {
-                let persistence = append_detection_event(
-                    self.publisher.as_ref(),
-                    security_context,
-                    request,
-                    &input,
-                    &decision,
-                    "post_invocation",
-                );
-                PostInvocationInspection::new(
-                    PostInvocationVerdict::Block(
-                        "signed watermark tripwire matched raw output".to_string(),
-                    ),
-                    vec![tripwire_evidence(
-                        POST_INVOCATION_HOOK_NAME,
-                        &input,
-                        &decision,
-                        &persistence,
-                    )],
-                )
-            }
-            Err(error) => post_block(&format!("watermark detector failed: {error}")),
-        }
-    }
-
-    fn missing_post_context(&self, reason: &str) -> PostInvocationInspection {
-        if self.missing_context.denies() {
-            post_block(reason)
-        } else {
-            PostInvocationInspection::without_evidence(PostInvocationVerdict::Allow)
-        }
     }
 }
 
@@ -705,7 +541,6 @@ fn build_detection_event_body(
         source_receipt_id,
         event_kind: match input.kind {
             TripwireKind::CanaryCapability => SecurityEventKind::CanaryInvocation,
-            TripwireKind::SignedWatermark => SecurityEventKind::WatermarkObservation,
             _ => SecurityEventKind::TripwireObservation,
         },
         severity: SecuritySeverity::High,
@@ -734,7 +569,7 @@ fn append_security_event(
 ) -> PortResult<EventAppend> {
     let body_bytes = canonical_json_bytes(&body).map_err(|_| PortError::invalid_data())?;
     let body_hash = digest(&body_bytes);
-    let signed = SignedSecurityEvent::sign_with_backend(body, publisher.signer.as_ref())
+    let signed = SignedSecurityEvent::sign(body, publisher.signer.as_ref())
         .map_err(|_| PortError::integrity_failure())?;
     let source_evidence = canonical_json_bytes(&signed).map_err(|_| PortError::invalid_data())?;
     publisher
@@ -886,17 +721,6 @@ fn denial_evidence(name: &str, reason: &str) -> GuardDecision {
     }])
 }
 
-fn post_block(reason: &str) -> PostInvocationInspection {
-    PostInvocationInspection::new(
-        PostInvocationVerdict::Block(reason.to_string()),
-        vec![GuardEvidence {
-            guard_name: POST_INVOCATION_HOOK_NAME.to_string(),
-            verdict: false,
-            details: Some(reason.to_string()),
-        }],
-    )
-}
-
 fn map_detection_failure(error: DetectionFailure) -> PortError {
     match error {
         DetectionFailure::InvalidObservation => PortError::invalid_data(),
@@ -907,42 +731,8 @@ fn map_detection_failure(error: DetectionFailure) -> PortError {
     }
 }
 
-fn map_watermark_error(error: WatermarkScanError) -> PortError {
-    match error {
-        WatermarkScanError::DetectorUnavailable => PortError::unavailable(),
-        WatermarkScanError::InvalidObservationContext
-        | WatermarkScanError::CandidateLimitExceeded
-        | WatermarkScanError::TextTooLarge => PortError::invalid_data(),
-        WatermarkScanError::ObservationUnrecorded(kind) => match kind {
-            PortErrorKind::Unavailable => PortError::unavailable(),
-            PortErrorKind::Conflict => PortError::conflict(),
-            PortErrorKind::InvalidData => PortError::invalid_data(),
-            PortErrorKind::IntegrityFailure => PortError::integrity_failure(),
-        },
-    }
-}
-
 fn digest(bytes: &[u8]) -> Digest32 {
     Digest32::new(*sha256(bytes).as_bytes())
-}
-
-/// Scopes one scanned output to its observing tenant, observing principal
-/// and request. Every field carries a big-endian u64 length prefix, so
-/// distinct tuples never share a preimage.
-fn watermark_scan_id(input: &TripwireInput) -> PortResult<RecordId> {
-    let fields: [&[u8]; 3] = [
-        input.tenant_id.as_str().as_bytes(),
-        input.principal_id.as_str().as_bytes(),
-        input.request_id.as_str().as_bytes(),
-    ];
-    let mut preimage = WATERMARK_SCAN_DOMAIN.to_vec();
-    for field in fields {
-        let length = u64::try_from(field.len()).map_err(|_| PortError::invalid_data())?;
-        preimage.extend_from_slice(&length.to_be_bytes());
-        preimage.extend_from_slice(field);
-    }
-    RecordId::new(format!("watermark-scan-{}", hex_digest(digest(&preimage))))
-        .map_err(|_| PortError::invalid_data())
 }
 
 fn hex_digest(value: Digest32) -> String {

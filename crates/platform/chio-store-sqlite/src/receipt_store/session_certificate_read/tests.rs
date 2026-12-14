@@ -1,4 +1,9 @@
 use super::*;
+use chio_core::crypto::Keypair;
+use crate::receipt_store::tests::support::{
+    checkpoint_role_signer, checkpoint_signer, receipt_test_keypair, receipt_trust,
+    static_role_keys, with_test_keys,
+};
 use chio_core::receipt::{body::ChioReceiptBody, decision::ToolCallAction};
 use chio_test_support::prelude::*;
 use serde_json::json;
@@ -24,8 +29,8 @@ fn receipt(key: &Keypair, index: u64) -> ChioReceipt {
             evidence: Vec::new(),
             metadata: Some(json!({ "receipt_context": { "session_id": "target" } })),
             trust_level: Default::default(),
-            kernel_key: key.public_key(),
-            bbs_projection_version: None,
+            signer: key.public_key().id(),
+            subject: None,
             tenant_id: Some("tenant-a".into()),
         },
         key,
@@ -43,29 +48,32 @@ fn fixture(
 ) {
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("live.db");
-    let key = Keypair::from_seed(&[42; 32]);
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let key = receipt_test_keypair();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     for index in 1..=count {
         store
             .append_chio_receipt_returning_seq(&receipt(&key, index))
             .test_unwrap();
     }
     store
-        .create_next_receipt_checkpoint(count, &key)
+        .create_next_receipt_checkpoint(count, checkpoint_signer(&checkpoint_role_signer()))
         .test_unwrap();
     (directory, path, store, key)
 }
 
 fn collect(
     path: &Path,
-    key: &Keypair,
     limits: SessionReadLimits,
 ) -> Result<RetainedSessionReceipts, ReceiptStoreError> {
     collect_with_limits(
         path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
+        SessionReadTrust {
+            receipts: &receipt_trust(),
+            checkpoints: &**static_role_keys(),
+            capability_issuers: &**static_role_keys(),
+        },
         limits,
         |_| Ok(()),
     )
@@ -98,7 +106,7 @@ fn session_certificate_production_budgets_accept_exact_limits_and_refuse_one_ove
 
 #[test]
 fn session_certificate_real_store_count_and_original_byte_exhaustion_never_return_a_prefix() {
-    let (_directory, path, _store, key) = fixture(2);
+    let (_directory, path, _store, _key) = fixture(2);
     let connection = Connection::open(&path).test_unwrap();
     let bytes: i64 = connection
         .query_row(
@@ -113,10 +121,9 @@ fn session_certificate_real_store_count_and_original_byte_exhaustion_never_retur
         bytes,
         ..SessionReadLimits::default()
     };
-    assert_eq!(collect(&path, &key, exact).test_unwrap().receipts.len(), 2);
+    assert_eq!(collect(&path, exact).test_unwrap().receipts.len(), 2);
     assert!(collect(
         &path,
-        &key,
         SessionReadLimits {
             receipts: 1,
             ..exact
@@ -127,7 +134,6 @@ fn session_certificate_real_store_count_and_original_byte_exhaustion_never_retur
     .contains("session receipt limit"));
     assert!(collect(
         &path,
-        &key,
         SessionReadLimits {
             bytes: bytes - 1,
             ..exact
@@ -140,7 +146,7 @@ fn session_certificate_real_store_count_and_original_byte_exhaustion_never_retur
 
 #[test]
 fn session_certificate_authentication_row_byte_and_sql_work_limits_refuse() {
-    let (_directory, path, _store, key) = fixture(64);
+    let (_directory, path, _store, _key) = fixture(64);
     for (limits, message) in [
         (
             SessionReadLimits {
@@ -164,7 +170,7 @@ fn session_certificate_authentication_row_byte_and_sql_work_limits_refuse() {
             "SQL work budget",
         ),
     ] {
-        assert!(collect(&path, &key, limits)
+        assert!(collect(&path, limits)
             .test_unwrap_err()
             .to_string()
             .contains(message));
@@ -173,10 +179,10 @@ fn session_certificate_authentication_row_byte_and_sql_work_limits_refuse() {
 
 #[test]
 fn session_certificate_membership_overflow_is_rejected_before_allocation() {
-    let (_directory, path, _store, key) = fixture(1);
+    let (_directory, path, _store, _key) = fixture(1);
     let connection = Connection::open(&path).test_unwrap();
     connection.execute_batch("DROP TRIGGER chio_tool_receipts_reject_update; UPDATE chio_tool_receipts SET raw_json = CAST(zeroblob(16777217) AS TEXT)").test_unwrap();
-    let error = collect(&path, &key, SessionReadLimits::default()).test_unwrap_err();
+    let error = collect(&path, SessionReadLimits::default()).test_unwrap_err();
     assert!(error
         .to_string()
         .contains("authentication source byte limit"));
@@ -184,12 +190,12 @@ fn session_certificate_membership_overflow_is_rejected_before_allocation() {
 
 #[test]
 fn session_certificate_invalid_utf8_retains_the_native_decoding_cause() {
-    let (_directory, path, _store, key) = fixture(1);
+    let (_directory, path, _store, _key) = fixture(1);
     let connection = Connection::open(&path).test_unwrap();
     connection
         .execute_batch("DROP TRIGGER chio_tool_receipts_reject_update; UPDATE chio_tool_receipts SET raw_json = CAST(X'FF' AS TEXT)")
         .test_unwrap();
-    let error = collect(&path, &key, SessionReadLimits::default()).test_unwrap_err();
+    let error = collect(&path, SessionReadLimits::default()).test_unwrap_err();
     assert!(std::error::Error::source(&error)
         .is_some_and(|source| source.downcast_ref::<std::str::Utf8Error>().is_some()));
     assert!(!format!("{error} {error:?}").contains("FF"));
@@ -197,7 +203,7 @@ fn session_certificate_invalid_utf8_retains_the_native_decoding_cause() {
 
 #[test]
 fn session_certificate_dense_membership_is_bounded_before_json_tree_allocation() {
-    let (_directory, path, _store, key) = fixture(1);
+    let (_directory, path, _store, _key) = fixture(1);
     let connection = Connection::open(&path).test_unwrap();
     connection
         .execute_batch("DROP TRIGGER claim_receipt_log_entries_reject_update;")
@@ -210,7 +216,7 @@ fn session_certificate_dense_membership_is_bounded_before_json_tree_allocation()
             [dense],
         )
         .test_unwrap();
-    assert!(collect(&path, &key, SessionReadLimits::default())
+    assert!(collect(&path, SessionReadLimits::default())
         .test_unwrap_err()
         .to_string()
         .contains("membership structure limit"));
@@ -223,18 +229,22 @@ fn session_certificate_later_checkpointed_append_cannot_change_the_pinned_snapsh
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
+        SessionReadTrust {
+            receipts: &receipt_trust(),
+            checkpoints: &**static_role_keys(),
+            capability_issuers: &**static_role_keys(),
+        },
         SessionReadLimits::default(),
         |_| {
             store.append_chio_receipt_returning_seq(&receipt(&key, 2))?;
-            store.create_next_receipt_checkpoint(1, &key)?;
+            store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
             Ok(())
         },
     )
     .test_unwrap();
     assert_eq!(first.receipts.len(), 1);
     assert_eq!(first.coverage.snapshot_end_entry_seq, 1);
-    let next = collect(&path, &key, SessionReadLimits::default()).test_unwrap();
+    let next = collect(&path, SessionReadLimits::default()).test_unwrap();
     assert_eq!(next.receipts.len(), 2);
     assert_eq!(next.coverage.snapshot_end_entry_seq, 2);
     assert_ne!(first.coverage.checkpoint, next.coverage.checkpoint);
@@ -242,7 +252,7 @@ fn session_certificate_later_checkpointed_append_cannot_change_the_pinned_snapsh
 
 #[test]
 fn session_certificate_same_archive_inode_mutation_is_isolated_until_next_read() {
-    let (directory, path, store, key) = fixture(1);
+    let (directory, path, store, _key) = fixture(1);
     let archive = directory.path().join("archive.db");
     store
         .archive_receipts_before(101, archive.to_str().test_unwrap())
@@ -255,7 +265,11 @@ fn session_certificate_same_archive_inode_mutation_is_isolated_until_next_read()
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &key.public_key(),
+        SessionReadTrust {
+            receipts: &receipt_trust(),
+            checkpoints: &**static_role_keys(),
+            capability_issuers: &**static_role_keys(),
+        },
         SessionReadLimits::default(),
         |_| {
             attacker.execute_batch("DROP TABLE chio_tool_receipts")?;
@@ -265,7 +279,7 @@ fn session_certificate_same_archive_inode_mutation_is_isolated_until_next_read()
     .test_unwrap();
     assert_eq!(first.receipts.len(), 1);
     assert_eq!(first.coverage.archived_through_entry_seq, 1);
-    assert!(collect(&path, &key, SessionReadLimits::default()).is_err());
+    assert!(collect(&path, SessionReadLimits::default()).is_err());
 }
 
 #[test]
@@ -297,8 +311,8 @@ fn session_certificate_preserves_source_and_claim_sequences_across_child_interle
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 2))
         .test_unwrap();
-    store.create_next_receipt_checkpoint(2, &key).test_unwrap();
-    let collected = collect(&path, &key, SessionReadLimits::default()).test_unwrap();
+    store.create_next_receipt_checkpoint(2, checkpoint_signer(&checkpoint_role_signer())).test_unwrap();
+    let collected = collect(&path, SessionReadLimits::default()).test_unwrap();
     assert_eq!(
         collected
             .receipts
@@ -329,8 +343,8 @@ fn session_certificate_commits_nonauthorizing_protocol_refusal_rows() {
     store
         .append_chio_receipt_returning_seq(&ChioReceipt::sign(body, &key).test_unwrap())
         .test_unwrap();
-    store.create_next_receipt_checkpoint(1, &key).test_unwrap();
-    let collected = collect(&path, &key, SessionReadLimits::default()).test_unwrap();
+    store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer())).test_unwrap();
+    let collected = collect(&path, SessionReadLimits::default()).test_unwrap();
     assert_eq!(collected.receipts.len(), 2);
     assert_eq!(collected.receipts[1].receipt.decision, None);
     assert_eq!(
@@ -341,7 +355,7 @@ fn session_certificate_commits_nonauthorizing_protocol_refusal_rows() {
 
 #[test]
 fn session_certificate_read_context_is_validated_and_membership_has_no_index_authority() {
-    let (_directory, path, _store, key) = fixture(1);
+    let (_directory, path, _store, _key) = fixture(1);
     for context in [
         ReceiptReadContext::authenticated_tenant("foreign"),
         ReceiptReadContext::authenticated_tenant(" "),
@@ -350,7 +364,11 @@ fn session_certificate_read_context_is_validated_and_membership_has_no_index_aut
             &path,
             "target",
             &context,
-            &key.public_key()
+            SessionReadTrust {
+                receipts: &receipt_trust(),
+                checkpoints: &**static_role_keys(),
+                capability_issuers: &**static_role_keys(),
+            },
         )
         .is_err());
     }

@@ -25,15 +25,11 @@ impl ThresholdApprovalRequirementResolver for FixedThresholdRequirement {
 
 pub(super) type CoreKeypair = Keypair;
 
-fn voter(key: &CoreKeypair) -> RoleSigner {
+pub(super) fn voter(key: &CoreKeypair) -> RoleSigner {
     RoleSigner::new(AuthorityRole::Subject, StdArc::new(key.clone()))
 }
 
-pub(super) fn hitl_make_request() -> ToolCallRequest {
-    hitl_request_for(&CoreKeypair::generate())
-}
-
-fn hitl_request_for(subject_kp: &CoreKeypair) -> ToolCallRequest {
+pub(super) fn hitl_request_for(subject_kp: &CoreKeypair) -> ToolCallRequest {
     let cap_builder_kernel = make_kernel(make_config());
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     let cap = make_capability(&cap_builder_kernel, subject_kp, scope, 300);
@@ -1025,35 +1021,11 @@ fn governed_approval_token_binds_every_authorization_field_and_time_window(
     Ok(())
 }
 
-// Only these two controls can create the input to the public evaluation wrapper.
 // Neither the caller nor a presented vote can choose the owner or the authority.
 mod singular_refusal {
     use super::*;
     use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
-    use crate::kernel::evaluation::OriginalEvaluationAuthority;
     use chio_kernel_core::VerifiedCapability;
-
-    pub(in crate::kernel) struct SingularRefusal<'a> {
-        owner: &'a ChioKernel,
-        snapshot: &'a StdArc<KernelAuthoritySnapshot>,
-        request: &'a ToolCallRequest,
-        admitted: VerifiedCapability,
-    }
-
-    impl<'a> SingularRefusal<'a> {
-        pub(in crate::kernel) fn into_parts(
-            self,
-        ) -> (
-            &'a ChioKernel,
-            &'a StdArc<KernelAuthoritySnapshot>,
-            &'a ToolCallRequest,
-        ) {
-            assert!(self
-                .admitted
-                .matches_verified_token_body(&self.request.capability));
-            (self.owner, self.snapshot, self.request)
-        }
-    }
 
     pub(super) enum Case {
         Unbound,
@@ -1170,7 +1142,7 @@ mod singular_refusal {
                 invocations: invocations.clone(),
             },
         ));
-        let admitted = verify_original(&fixture)?;
+        verify_original(&fixture)?;
 
         // Keep the original request intact and change only the approval under test.
         let mut request = fixture.request.clone();
@@ -1220,22 +1192,14 @@ mod singular_refusal {
             )
             .unwrap_err();
         assert!(error.to_string().contains(expected), "{error}");
-        let original =
-            OriginalEvaluationAuthority::for_test_local_singular_refusal(SingularRefusal {
-                owner: &fixture.kernel,
-                snapshot: &fixture.snapshot,
-                request: &request,
-                admitted,
-            });
         let result = fixture
             .kernel
-            .evaluate_tool_call_blocking(original, &request)?;
+            .evaluate_tool_call_blocking(&request)?;
         assert_eq!(invocations.load(Ordering::SeqCst), 0);
         Ok(result)
     }
 }
 
-pub(in crate::kernel) use singular_refusal::SingularRefusal;
 
 #[test]
 fn ap23_unbound_tool_approval_denies_before_dispatch() -> Result<(), Box<dyn std::error::Error>> {
