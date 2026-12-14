@@ -227,20 +227,19 @@ async fn escrow_release_refuses_unfunded_or_closed_escrow() {
     let max = offer.terms().maxAmount;
 
     for (state, expected) in [
-        (escrow_state(&offer, max - U256::from(1_u8), false, false), "funding"),
+        (
+            escrow_state(&offer, max - U256::from(1_u8), false, false),
+            "funding",
+        ),
         (escrow_state(&offer, max, true, false), "settled"),
         (escrow_state(&offer, max, false, true), "refunded"),
     ] {
         let server = MockJsonRpcServer::spawn(vec![state]);
         let config = sample_config_with_rpc_url(server.base_url());
-        let error = prepare_escrow_release(
-            &config,
-            &released_dispatch(&offer),
-            &offer,
-            &authorization,
-        )
-        .await
-        .test_expect_err("release must not prepare");
+        let error =
+            prepare_escrow_release(&config, &released_dispatch(&offer), &offer, &authorization)
+                .await
+                .test_expect_err("release must not prepare");
         server.join();
         match expected {
             "funding" => assert!(matches!(error, SettlementError::Verification(_))),
@@ -391,7 +390,9 @@ async fn bond_offer_from_wrong_operator_is_refused() {
     let offer_request = bond_offer_request(&config, &request);
 
     let signed = sign_bond_offer(&release_keys, &offer_request);
-    assert!(verify_bond_offer(&issuer_keys(), &other_operator().public_key().id(), &signed).is_err());
+    assert!(
+        verify_bond_offer(&issuer_keys(), &other_operator().public_key().id(), &signed).is_err()
+    );
 
     let foreign = chio_web3_release::issue_bond_offer(
         &role_signer(AuthorityRole::Subject, other_operator()),

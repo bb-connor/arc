@@ -1078,11 +1078,10 @@ mod tests {
         let mut dispatch = sample_dispatch();
         dispatch.settlement_path = Web3SettlementPath::MerkleProof;
         dispatch.support_boundary.anchor_proof_required = true;
-        let anchor_proof =
-            crate::evm::tests::anchor_proof_for(&crate::evm::tests::AnchorContent {
-                execution_receipt_id: "exec-2",
-                settlement_reference: "settlement-2",
-            });
+        let anchor_proof = crate::evm::tests::anchor_proof_for(&crate::evm::tests::AnchorContent {
+            execution_receipt_id: "exec-2",
+            settlement_reference: "settlement-2",
+        });
         let server = MockJsonRpcServer::spawn(vec![
             rpc_result(json!(encode_hex(
                 IChioEscrow::getEscrowCall::abi_encode_returns(&IChioEscrow::getEscrowReturn {

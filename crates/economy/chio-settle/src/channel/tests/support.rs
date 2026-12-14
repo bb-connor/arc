@@ -1,6 +1,5 @@
 use chio_core::capability::scope::MonetaryAmount;
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleSigner};
-use std::sync::Arc;
 use chio_core::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_batch_commit,
     verify_economic_state_view, EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1,
@@ -26,6 +25,7 @@ use chio_core::receipt::kinds::{
 use chio_credit::obligation::{
     ObligationAtomInputV1, ObligationAtomV1, ObligationCreditElectionV1,
 };
+use std::sync::Arc;
 
 use super::super::*;
 use crate::SettlementError;
@@ -270,7 +270,7 @@ fn anchored_channel_view_with_heads(
     view.seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     verify_economic_state_view(view, &channel_anchor_pins())
-    .map_err(|_| ChannelError::AuthorityVerification)
+        .map_err(|_| ChannelError::AuthorityVerification)
 }
 
 fn anchored_channel_successor_view(

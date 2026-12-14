@@ -165,8 +165,7 @@ pub async fn prepare_web3_escrow_dispatch(
     let terms = offer.terms();
     if terms.capabilityId != hash_string_id(&request.capability_id)
         || terms.depositor != parse_address(&request.depositor_address, "depositor_address")?
-        || terms.beneficiary
-            != parse_address(&request.beneficiary_address, "beneficiary_address")?
+        || terms.beneficiary != parse_address(&request.beneficiary_address, "beneficiary_address")?
         || terms.token
             != parse_address(&config.settlement_token_address, "settlement_token_address")?
         || terms.maxAmount != U256::from(amount_minor_units)
@@ -390,8 +389,10 @@ pub async fn prepare_authorized_channel_escrow_release(
         return Ok(None);
     }
     if release.amount.to_string() != release_token_base_units
-        || U256::from(scale_chio_amount_to_token_minor_units(&release_amount, config)?)
-            != release.amount
+        || U256::from(scale_chio_amount_to_token_minor_units(
+            &release_amount,
+            config,
+        )?) != release.amount
     {
         return Err(SettlementError::Verification(
             "release authorization does not match channel release authority".to_owned(),
@@ -549,7 +550,6 @@ pub async fn prepare_bond_lock(
         },
     })
 }
-
 
 /// Read the live bond and compare its complete terms and locked collateral
 /// with the verified offer. Fails closed for a settled or withdrawn bond.

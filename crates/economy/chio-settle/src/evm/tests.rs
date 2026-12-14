@@ -1,7 +1,6 @@
 use super::*;
 use crate::SettlementPolicyConfig;
 use alloy_sol_types::SolValue;
-use chio_web3_release::{VerifiedBondOffer, VerifiedEscrowOffer};
 use chio_core::credit::{
     CapitalBookQuery, CapitalBookSourceKind, CapitalExecutionAuthorityStep,
     CapitalExecutionInstructionArtifact, CapitalExecutionInstructionSupportBoundary,
@@ -23,6 +22,7 @@ use chio_core::web3::identity::{
     Web3IdentityBindingCertificate, CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
 };
 use chio_core::web3::settlement::{Web3SettlementDispatchArtifact, Web3SettlementLifecycleState};
+use chio_web3_release::{VerifiedBondOffer, VerifiedEscrowOffer};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -56,7 +56,9 @@ mod issuer_pins;
 mod offers;
 mod release;
 
-pub(crate) use dispatch_fixture::{anchor_proof_for, sample_dispatch, AnchorContent, ReceiptTrustFixture};
+pub(crate) use dispatch_fixture::{
+    anchor_proof_for, sample_dispatch, AnchorContent, ReceiptTrustFixture,
+};
 use offers::{bond_offer_for, escrow_offer_for, ReleaseKeys};
 
 fn sample_config() -> SettlementChainConfig {
@@ -685,15 +687,18 @@ fn prepares_refund_claim_and_bond_withdraw_and_claim_calls() {
     .test_unwrap();
     assert_eq!(claim.escrow_id, dispatch.escrow_id);
     assert_eq!(claim.call.to_address, config.escrow_contract);
-    assert!(claim
-        .call
-        .data
-        .starts_with(&format!("0x{}", hex::encode(IChioEscrow::claimCall::SELECTOR))));
+    assert!(claim.call.data.starts_with(&format!(
+        "0x{}",
+        hex::encode(IChioEscrow::claimCall::SELECTOR)
+    )));
 
     let vault_id = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let withdraw =
-        prepare_bond_withdraw(&config, vault_id, "0x1000000000000000000000000000000000000009")
-            .test_unwrap();
+    let withdraw = prepare_bond_withdraw(
+        &config,
+        vault_id,
+        "0x1000000000000000000000000000000000000009",
+    )
+    .test_unwrap();
     assert_eq!(withdraw.chain_id, config.chain_id);
     assert_eq!(withdraw.call.to_address, config.bond_vault_contract);
     assert!(withdraw.call.data.starts_with(&format!(
@@ -780,24 +785,24 @@ fn finalize_escrow_dispatch_reads_the_created_id_from_receipt_logs() {
     };
     let observed_id = "0x1111111111111111111111111111111111111111111111111111111111111111";
     let receipt = EvmTransactionReceipt {
-            tx_hash: "0xabc".to_string(),
-            block_number: 1,
-            block_hash: "0x01".to_string(),
-            status: true,
-            from_address: "0x1000000000000000000000000000000000000001".to_string(),
-            to_address: dispatch.escrow_contract.clone(),
-            gas_used: 21_000,
-            observed_at: 1_744_000_000,
-            logs: vec![EvmLogEntry {
-                address: dispatch.escrow_contract.clone(),
-                topics: vec![
-                    event_signature_hash(IChioEscrow::EscrowCreated::SIGNATURE),
-                    observed_id.to_string(),
-                ],
-                data: "0x".to_string(),
-                log_index: Some(0),
-            }],
-        };
+        tx_hash: "0xabc".to_string(),
+        block_number: 1,
+        block_hash: "0x01".to_string(),
+        status: true,
+        from_address: "0x1000000000000000000000000000000000000001".to_string(),
+        to_address: dispatch.escrow_contract.clone(),
+        gas_used: 21_000,
+        observed_at: 1_744_000_000,
+        logs: vec![EvmLogEntry {
+            address: dispatch.escrow_contract.clone(),
+            topics: vec![
+                event_signature_hash(IChioEscrow::EscrowCreated::SIGNATURE),
+                observed_id.to_string(),
+            ],
+            data: "0x".to_string(),
+            log_index: Some(0),
+        }],
+    };
 
     let finalized = finalize_escrow_dispatch(&prepared, &receipt).test_unwrap();
 
@@ -1286,16 +1291,10 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
     };
     let offer = escrow_offer_for(&release_keys, &config, &valid_request);
 
-    let binding_error = prepare_web3_escrow_dispatch(
-        &config,
-        &valid_request,
-        &binding,
-        &keys,
-        &authority,
-        &offer,
-    )
-    .await
-    .test_expect_err("binding without settle purpose should fail");
+    let binding_error =
+        prepare_web3_escrow_dispatch(&config, &valid_request, &binding, &keys, &authority, &offer)
+            .await
+            .test_expect_err("binding without settle purpose should fail");
     assert!(binding_error
         .to_string()
         .contains("binding does not include Settle purpose"));

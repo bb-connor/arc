@@ -30,7 +30,11 @@ fn instruction_key() -> Keypair {
     Keypair::from_seed(&[73; 32])
 }
 
-fn authority_step(role: CapitalExecutionRole, seed: u8, note: &str) -> CapitalExecutionAuthorityStep {
+fn authority_step(
+    role: CapitalExecutionRole,
+    seed: u8,
+    note: &str,
+) -> CapitalExecutionAuthorityStep {
     let principal = Keypair::from_seed(&[seed; 32]).public_key().id();
     CapitalExecutionAuthorityStep::signed(
         role,
@@ -68,7 +72,11 @@ fn instruction_body(capability: Option<String>) -> CapitalExecutionInstructionAr
             currency: "USD".to_owned(),
         }),
         authority_chain: vec![
-            authority_step(CapitalExecutionRole::OperatorTreasury, 74, "governed release"),
+            authority_step(
+                CapitalExecutionRole::OperatorTreasury,
+                74,
+                "governed release",
+            ),
             authority_step(CapitalExecutionRole::Custodian, 75, "official web3 stack"),
         ],
         execution_window: CapitalExecutionWindow {
@@ -98,7 +106,9 @@ fn instruction_body(capability: Option<String>) -> CapitalExecutionInstructionAr
     }
 }
 
-fn sign_instruction(body: CapitalExecutionInstructionArtifact) -> SignedCapitalExecutionInstruction {
+fn sign_instruction(
+    body: CapitalExecutionInstructionArtifact,
+) -> SignedCapitalExecutionInstruction {
     let signed = SignedCapitalExecutionInstruction::sign(
         body,
         &RoleSigner::new(AuthorityRole::Capability, Arc::new(instruction_key())),
