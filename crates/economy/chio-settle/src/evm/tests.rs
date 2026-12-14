@@ -1,6 +1,7 @@
 use super::*;
 use crate::SettlementPolicyConfig;
 use alloy_sol_types::SolValue;
+use chio_web3_release::{VerifiedBondOffer, VerifiedEscrowOffer};
 use chio_core::credit::{
     CapitalBookQuery, CapitalBookSourceKind, CapitalExecutionAuthorityStep,
     CapitalExecutionInstructionArtifact, CapitalExecutionInstructionSupportBoundary,

@@ -113,16 +113,14 @@ fn sign_instruction(body: CapitalExecutionInstructionArtifact) -> SignedCapitalE
 
 pub fn fixture() -> Web3SettlementDispatchArtifact {
     let operator = Keypair::from_seed(&[76; 32]).public_key().id();
-    Web3SettlementDispatchArtifact {
+    let mut dispatch = Web3SettlementDispatchArtifact {
         schema: CHIO_WEB3_SETTLEMENT_DISPATCH_SCHEMA.to_owned(),
         dispatch_id: "dispatch-web3-1".to_owned(),
         issued_at: 1_743_292_800,
         trust_profile_id: "chio.official-web3-stack".to_owned(),
         contract_package_id: "chio.official-web3-contracts".to_owned(),
         chain_id: "eip155:8453".to_owned(),
-        capital_instruction: sign_instruction(instruction_body(Some(
-            "settlement-capability".to_owned(),
-        ))),
+        capital_instruction: sign_instruction(instruction_body(None)),
         bond: None,
         settlement_path: Web3SettlementPath::MerkleProof,
         settlement_amount: MonetaryAmount {
@@ -147,7 +145,9 @@ pub fn fixture() -> Web3SettlementDispatchArtifact {
             "Dispatches one governed escrow release over the official Base-first contract stack."
                 .to_owned(),
         ),
-    }
+    };
+    set_capability(&mut dispatch, Some("settlement-capability".to_owned()));
+    dispatch
 }
 
 pub fn set_capability(dispatch: &mut Web3SettlementDispatchArtifact, capability: Option<String>) {
