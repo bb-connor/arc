@@ -239,6 +239,10 @@ pub struct ComplianceConfig {
     /// unconfigured evaluation logs a one-shot tracing warning to make
     /// this contract visible to operators.
     pub trusted_kernel_keys: Option<chio_kernel::receipt_store::TrustedKernelKeys>,
+    /// Operator-pinned Checkpoint keys for retained snapshot coverage.
+    /// They must share no key with `trusted_kernel_keys`. `None` refuses
+    /// every retained snapshot reference.
+    pub trusted_checkpoint_keys: Option<chio_core::crypto::KeySet>,
 }
 
 /// The body of a compliance certificate (unsigned).

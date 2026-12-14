@@ -56,8 +56,10 @@ pub struct TraceValidationReport {
     pub action_coverage: ActionCoverage,
     pub invariant_witnesses: InvariantWitnessCoverage,
     pub itf_state_count: usize,
-    pub observer_keys: Vec<String>,
-    pub observer_key_set_sha256: String,
+    /// Pinned Receipt KeyIds that verified nested receipts. The trace itself
+    /// is unsigned and makes no origin claim.
+    pub receipt_signers: Vec<String>,
+    pub receipt_signer_set_sha256: String,
     pub log_sha256: String,
     pub model_sha256: String,
     pub trace_check_model_sha256: String,
@@ -162,9 +164,9 @@ impl TraceValidationReport {
             action_coverage: projection.action_coverage,
             invariant_witnesses: projection.invariant_witnesses,
             itf_state_count: projection.states.len(),
-            observer_keys: projection.observer_keys.clone(),
-            observer_key_set_sha256: chio_core_types::sha256_hex(
-                projection.observer_keys.join("\n").as_bytes(),
+            receipt_signers: projection.receipt_signers.clone(),
+            receipt_signer_set_sha256: chio_core_types::sha256_hex(
+                projection.receipt_signers.join("\n").as_bytes(),
             ),
             log_sha256: projection.log_sha256.clone(),
             model_sha256: chio_core_types::sha256_hex(super::apalache::REVOCATION_MODEL.as_bytes()),

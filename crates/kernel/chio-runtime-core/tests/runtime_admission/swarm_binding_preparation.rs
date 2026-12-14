@@ -42,7 +42,7 @@ impl BindingFixture {
     ) -> TestResult<Self> {
         chio_swarm_authority::verify_swarm_authority_for_admission(
             &swarm,
-            &trusted_swarm_witness_keys(),
+            &swarm_witness_pins()?,
         )?;
         let store = InMemoryRuntimeAdmissionStore::new();
         let mut admission = bundle();
@@ -137,7 +137,9 @@ fn swarm_binding_denies_same_id_same_scope_reissued_capability() -> TestResult {
             std::sync::Arc::new(swarm_witness_keypair()),
         ),
     )?;
-    assert!(request.capability.verify_integrity_embedded_key()?);
+    assert!(request
+        .capability
+        .verify_signature(&swarm_witness_keypair().public_key())?);
     assert_eq!(request.capability.id, fixture.request.capability.id);
     assert_eq!(
         scope_hash(&request.capability.scope)?,
@@ -191,9 +193,9 @@ fn swarm_binding_denies_changed_subject_issuer_scope_and_signature() -> TestResu
             request.capability.signature = signer.sign_exempt(
                 chio_core_types::crypto::ExemptFormat::JwsSigningInput,
                 b"unrelated payload",
-            );
+            )?;
         } else {
-            assert!(request.capability.verify_integrity_embedded_key()?);
+            assert!(request.capability.verify_signature(&signer.public_key())?);
         }
         fixture.assert_denied_without_consuming(&request, "chio_swarm_authority_rejected")?;
     }

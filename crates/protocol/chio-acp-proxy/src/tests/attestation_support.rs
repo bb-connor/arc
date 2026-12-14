@@ -8,7 +8,7 @@ use chio_core::capability::{
     scope::{ChioScope, Constraint, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     lineage::ChildRequestReceipt, metadata::GuardEvidence,
@@ -594,7 +594,7 @@ impl ReceiptStore for MockReceiptStore {
     fn create_next_receipt_checkpoint(
         &self,
         max_batch: u64,
-        _keypair: &Keypair,
+        _signer: chio_kernel_core::evidence_verify::CheckpointSigner<'_>,
     ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
         if max_batch == 0 {
             return Err(ReceiptStoreError::Conflict(
@@ -869,3 +869,8 @@ mod signer;
 
 #[path = "attestation_telemetry_transport.rs"]
 mod telemetry_transport;
+
+/// A Checkpoint signer whose key no Receipt keypair in these tests shares.
+pub(super) fn test_checkpoint_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(Keypair::generate()))
+}

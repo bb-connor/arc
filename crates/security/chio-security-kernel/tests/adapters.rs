@@ -8,6 +8,8 @@ use chio_core::capability::caveat::{
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core::receipt::security::ActiveDefenseReceiptBody;
+use chio_core::capability::attenuation::scope_hash;
+use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_core::{canonical_json_bytes, sha256, Keypair, PublicKey, Signer};
 use chio_core_types::{SignedDeclassificationGrant, SignedSecurityEvent};
 use chio_flow::{
@@ -16,8 +18,8 @@ use chio_flow::{
     PostInvocationFlow, ResolvedFlowRequest,
 };
 use chio_kernel::{
-    CapabilityAuthority, CapabilityAuthorityWorkloadBinding, ChioKernel, Guard, GuardContext,
-    GuardEvidenceDeclaration, KernelConfig, MemoryBudgetConfig, NestedFlowBridge,
+    AuthorityProfile, CapabilityAuthority, CapabilityAuthorityWorkloadBinding, ChioKernel, Guard, GuardContext,
+    GuardEvidenceDeclaration, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, MemoryBudgetConfig, NestedFlowBridge,
     PostInvocationContext, PostInvocationHook, PostInvocationPipeline, PostInvocationVerdict,
     SecurityInvocationContext, SecurityInvocationContextV1, SecurityPreDispatchContext,
     SecurityPreDispatchHook, SecurityPreDispatchPolicy, SecurityRequestLifecyclePermit,
@@ -833,10 +835,30 @@ fn security_context(request: &ToolCallRequest) -> SecurityInvocationContext {
     ))
 }
 
+fn role_signer(role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(Keypair::generate()))
+}
+
 fn kernel_with_server() -> (ChioKernel, ToolCallRequest, Arc<AtomicUsize>) {
+    let issuer = role_signer(AuthorityRole::Capability);
+    let issuer_id = issuer.public_key().test_unwrap().id();
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role_signer(AuthorityRole::Receipt),
+            dispatch: role_signer(AuthorityRole::Dispatch),
+            capability: issuer,
+            checkpoint: Some(role_signer(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .test_unwrap();
     let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: Vec::new(),
+        authorities: Arc::new(authorities),
+        verify_only_keys: BTreeMap::new(),
+        capability_issuers: KeySet::default(),
+        capability_trust_roots: BTreeMap::from([(issuer_id, scope_hash(&scope()).test_unwrap())]),
         max_delegation_depth: 5,
         policy_hash: "policy-a".to_string(),
         allow_sampling: false,
@@ -851,7 +873,8 @@ fn kernel_with_server() -> (ChioKernel, ToolCallRequest, Arc<AtomicUsize>) {
         retention_config: None,
         memory_budget: MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    })
+    .test_unwrap();
     let invocations = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(CountingServer {
         invocations: Arc::clone(&invocations),

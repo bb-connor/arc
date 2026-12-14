@@ -1489,8 +1489,8 @@ pub(super) fn test_capability(
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: capability_id.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: server_id.to_string(),
@@ -1509,7 +1509,10 @@ pub(super) fn test_capability(
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            Arc::new(issuer.clone()),
+        ),
     )
     .expect("sign capability")
 }

@@ -21,7 +21,7 @@ impl Store {
             |row| row.get::<_, String>(0),
         )?);
         let signer = Keypair::from_seed_hex(&seed)?;
-        if signer.public_key() != process.capability.subject {
+        if signer.public_key().id() != process.capability.subject {
             return Err(ProcessError::Conflict);
         }
         Ok(sign(&process.capability, &signer))
@@ -34,7 +34,7 @@ impl Store {
         for (id, key) in keys {
             let process =
                 read_process(&tx, id)?.ok_or_else(|| ProcessError::NotFound(id.clone()))?;
-            if key.public_key() != process.capability.subject {
+            if key.public_key().id() != process.capability.subject {
                 return Err(ProcessError::Conflict);
             }
             tx.execute(
@@ -119,13 +119,13 @@ impl Store {
             |r| r.get(0),
         )?;
         let signer = Keypair::from_seed_hex(&seed)?;
-        if signer.public_key() != parent.capability.subject {
+        if signer.public_key().id() != parent.capability.subject {
             return Err(ProcessError::Conflict);
         }
         let subject = Keypair::generate();
         let capability = issue(&parent.capability, &signer, &subject)?;
-        crate::verify_capability(&capability)?;
-        if capability.subject != subject.public_key()
+        crate::verify_capability_links(&capability)?;
+        if capability.subject != subject.public_key().id()
             || capability.budget_share_bps != Some(submission.budget_share_bps)
         {
             return Err(ProcessError::Conflict);

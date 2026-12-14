@@ -1,5 +1,4 @@
-use chio_core_types::canonical::CanonicalBytes;
-use chio_core_types::crypto::{verify_wrapped, Keypair, PublicKey, Signature};
+use chio_core_types::crypto::KeyId;
 use chio_core_types::receipt::body::ChioReceipt;
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +17,9 @@ pub struct ObservationBody {
     pub runtime_event_count: u64,
     pub source_sequence: u64,
     pub delegation_depth_limit: u32,
-    pub authority_key: PublicKey,
+    /// The kernel Receipt signer this trace attributes evaluations to. A
+    /// reference only: nested receipts verify under the caller's pins.
+    pub authority: KeyId,
     pub event: ObservationEvent,
 }
 
@@ -42,12 +43,13 @@ pub enum ObservationEvent {
     },
 }
 
+/// One unsigned trace record: a closed body and nothing else. It carries no
+/// observer key or signature, so a trace never asserts its own origin; the
+/// former signed shape is refused at decode.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SignedObservation {
+pub struct Observation {
     pub body: ObservationBody,
-    pub observer_key: PublicKey,
-    pub signature: Signature,
 }
 
 impl ObservationBody {
@@ -197,47 +199,6 @@ impl ObservationBody {
                     ));
                 }
             }
-        }
-        Ok(())
-    }
-}
-
-impl SignedObservation {
-    pub fn sign(body: ObservationBody, observer: &Keypair) -> Result<Self, TraceError> {
-        body.validate()?;
-        let signature = observer.sign_wrapped(
-            TRACE_OBSERVATION_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?;
-        Ok(Self {
-            body,
-            observer_key: observer.public_key(),
-            signature,
-        })
-    }
-
-    pub fn verify(&self, trusted_observer_keys: &[PublicKey]) -> Result<(), TraceError> {
-        self.body.validate()?;
-        if !trusted_observer_keys
-            .iter()
-            .any(|trusted| trusted == &self.observer_key)
-        {
-            return Err(TraceError::InvalidInput(format!(
-                "observer key is not trusted: {}",
-                self.observer_key.id()
-            )));
-        }
-        if verify_wrapped(
-            &self.observer_key,
-            TRACE_OBSERVATION_SCHEMA,
-            &self.body,
-            &self.signature,
-        )
-        .is_err()
-        {
-            return Err(TraceError::InvalidInput(
-                "observation signature is invalid".to_string(),
-            ));
         }
         Ok(())
     }
