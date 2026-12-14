@@ -17,11 +17,10 @@ use chio_finding_challenge::{
 };
 
 use support::{
-    sign_as,
     buyer_challenge_bound_to_profile, digest_case, evidence_case, evidence_case_with_standing,
     expect_inadmissible, keypair, profile_with_foreign_governance_authority, reissued_profile,
-    replay_case, tampered_finding, venue_digest_case, world, world_with_classes, DenyShape,
-    EvidenceShape, FindingClasses, ReplayShape, StandingShape, TestResult,
+    replay_case, sign_as, tampered_finding, venue_digest_case, world, world_with_classes,
+    DenyShape, EvidenceShape, FindingClasses, ReplayShape, StandingShape, TestResult,
 };
 
 const GUARANTEE_CLASSES: [FindingGuaranteeClass; 3] = [
@@ -118,7 +117,7 @@ fn receipt_signers_must_be_independent_from_checkpoint_signers() -> TestResult {
     let case = digest_case(&world, &DenyShape::seller_origin())?;
     let evidence = case.evidence();
     let mut profile_body = world.profile.body.clone();
-    profile_body.receipt_signers[0].policy.key = profile_body.checkpoint_logs[0].signer.key.clone();
+    profile_body.receipt_signers[0].policy.key = profile_body.checkpoint_logs[0].signer.key;
     profile_body.profile_id = compute_profile_id(&profile_body)?;
     let profile = sign_as(profile_body, &world.governance)?;
     let mut input = world.input(&case.challenge, &evidence);
@@ -525,9 +524,7 @@ fn venue_audit_epoch_must_match_the_admission_fee_schedule() -> TestResult {
 
     expect_inadmissible(
         &evaluate_finding_challenge(&input),
-        &FindingChallengeInadmissible::VenueAuditSelectionNotEstablished(
-            "fee_schedule_ref",
-        ),
+        &FindingChallengeInadmissible::VenueAuditSelectionNotEstablished("fee_schedule_ref"),
     )?;
     Ok(())
 }
@@ -907,10 +904,14 @@ fn resigned_valid_bid_preserves_standing_identity() -> TestResult {
     let before = case.purchase_standing.accepted_bid.body_ref()?;
     // The same buyer signs the same bodies again. The signatures differ, the
     // body references do not, so the purchase key and record still bind.
-    case.purchase_standing.bid_request =
-        sign_as(case.purchase_standing.bid_request.body.clone(), &world.buyer)?;
-    case.purchase_standing.accepted_bid =
-        sign_as(case.purchase_standing.accepted_bid.body.clone(), &world.buyer)?;
+    case.purchase_standing.bid_request = sign_as(
+        case.purchase_standing.bid_request.body.clone(),
+        &world.buyer,
+    )?;
+    case.purchase_standing.accepted_bid = sign_as(
+        case.purchase_standing.accepted_bid.body.clone(),
+        &world.buyer,
+    )?;
     assert_eq!(case.purchase_standing.accepted_bid.body_ref()?, before);
     let proofs = case.revocation_proofs();
     let evidence = case.evidence(&proofs);

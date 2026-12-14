@@ -37,26 +37,26 @@ use chio_finding::{
     derive_audit_seed_commitment, derive_outcome_id, derive_purchase_key, sign_audit_seed_witness,
     sign_finding, verify_finding, verify_outcome_challenge_binding, Finding,
     FindingAffectedDelivery, FindingAuditEpoch, FindingAuditRoundAuthorization,
-    FindingAuthorityKeyPolicy, FindingAuthorityStatus,
-    FindingBuyerSubmission, FindingChallenge, FindingChallengeAuthorization,
-    FindingChallengeEvidence, FindingChallengeOutcome, FindingChallengeStanding,
-    FindingChallengeVerdict, FindingChallengeVerifierProfile, FindingCheckpointLogPolicy,
-    FindingCheckpointRef, FindingClaimedVerdict, FindingDescriptor, FindingDisputeBondClass,
-    FindingDisputeFeeEvent, FindingDisputeFeeTerminal, FindingDisputeLockRef, FindingEvidenceClass,
-    FindingFacetKind, FindingFailedDelivery, FindingGuaranteeClass, FindingHoldReleaseTerminal,
-    FindingKeyRevocation, FindingOutcomeClass, FindingPenaltyCalculation, FindingPredicate,
-    FindingPurchaseRecord, FindingReceiptRef, FindingReceiptRole, FindingReceiptSignerRole,
-    FindingRecipeEnvironment, FindingRecipePhase, FindingRecipePhaseKind, FindingReplayObservation,
-    FindingReplayRecipeInput, FindingReplayReproduction, FindingReplayTerminalResult,
-    FindingResourceCaps, FindingVenueAuditAuthorization, SignedFindingAuditEpoch,
-    SignedFindingAuditRoundAuthorization, SignedFindingAuthorityStatus, SignedFindingChallenge,
-    SignedFindingChallengeVerifierProfile, SignedFindingFailedDelivery, SignedFindingKeyRevocation,
-    SignedFindingPurchaseRecord, FINDING_AUDIT_EPOCH_SCHEMA_V1,
-    FINDING_AUDIT_ROUND_AUTHORIZATION_SCHEMA_V1, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
-    FINDING_CHALLENGE_OUTCOME_SCHEMA_V1, FINDING_CHALLENGE_SCHEMA_V1,
-    FINDING_FAILED_DELIVERY_SCHEMA_V1, FINDING_KEY_REVOCATION_SCHEMA_V1,
-    FINDING_PURCHASE_RECORD_SCHEMA_V1, FINDING_REPLAY_OBSERVATION_SCHEMA_V1,
-    FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SCHEMA_V1, MAX_PUBLISHED_RATE_BPS,
+    FindingAuthorityKeyPolicy, FindingAuthorityStatus, FindingBuyerSubmission, FindingChallenge,
+    FindingChallengeAuthorization, FindingChallengeEvidence, FindingChallengeOutcome,
+    FindingChallengeStanding, FindingChallengeVerdict, FindingChallengeVerifierProfile,
+    FindingCheckpointLogPolicy, FindingCheckpointRef, FindingClaimedVerdict, FindingDescriptor,
+    FindingDisputeBondClass, FindingDisputeFeeEvent, FindingDisputeFeeTerminal,
+    FindingDisputeLockRef, FindingEvidenceClass, FindingFacetKind, FindingFailedDelivery,
+    FindingGuaranteeClass, FindingHoldReleaseTerminal, FindingKeyRevocation, FindingOutcomeClass,
+    FindingPenaltyCalculation, FindingPredicate, FindingPurchaseRecord, FindingReceiptRef,
+    FindingReceiptRole, FindingReceiptSignerRole, FindingRecipeEnvironment, FindingRecipePhase,
+    FindingRecipePhaseKind, FindingReplayObservation, FindingReplayRecipeInput,
+    FindingReplayReproduction, FindingReplayTerminalResult, FindingResourceCaps,
+    FindingVenueAuditAuthorization, SignedFindingAuditEpoch, SignedFindingAuditRoundAuthorization,
+    SignedFindingAuthorityStatus, SignedFindingChallenge, SignedFindingChallengeVerifierProfile,
+    SignedFindingFailedDelivery, SignedFindingKeyRevocation, SignedFindingPurchaseRecord,
+    FINDING_AUDIT_EPOCH_SCHEMA_V1, FINDING_AUDIT_ROUND_AUTHORIZATION_SCHEMA_V1,
+    FINDING_AUTHORITY_STATUS_SCHEMA_V1, FINDING_CHALLENGE_OUTCOME_SCHEMA_V1,
+    FINDING_CHALLENGE_SCHEMA_V1, FINDING_FAILED_DELIVERY_SCHEMA_V1,
+    FINDING_KEY_REVOCATION_SCHEMA_V1, FINDING_PURCHASE_RECORD_SCHEMA_V1,
+    FINDING_REPLAY_OBSERVATION_SCHEMA_V1, FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SCHEMA_V1,
+    MAX_PUBLISHED_RATE_BPS,
 };
 use chio_finding_challenge::{
     FindingChallengeAdjudication, FindingChallengeClassEvidence, FindingChallengeEvaluation,
@@ -67,8 +67,8 @@ use chio_finding_challenge::{
 };
 use chio_finding_verifier::ResolvedReceiptEvidence;
 use chio_kernel_core::evidence_verify::{
-    build_checkpoint_transparency, build_inclusion_proof, checkpoint_body_sha256, checkpoint_log_id,
-    CheckpointSigner,
+    build_checkpoint_transparency, build_inclusion_proof, checkpoint_body_sha256,
+    checkpoint_log_id, CheckpointSigner,
 };
 use chio_open_market::bidding::{
     AcceptedBid, BidRequest, RequestedScope, ReservationReceipt, SignedAcceptedBid,
@@ -246,7 +246,7 @@ fn signed_authority_status(
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: policy.revocation_status_ref.clone(),
             authority_id: policy.authority_id.clone(),
-            key: policy.key.clone(),
+            key: policy.key,
             key_epoch: policy.key_epoch,
             revoked_from,
             observed_at: EVALUATED_AT,
@@ -854,11 +854,11 @@ impl World {
         standing: FindingChallengeStanding,
     ) -> FindingChallengeAuthorization {
         FindingChallengeAuthorization::BuyerSubmission(Box::new(FindingBuyerSubmission {
-            challenger: self.buyer_key.clone(),
+            challenger: self.buyer_key,
             dispute_fee_terminal: FindingDisputeFeeTerminal {
                 fee_schedule_ref: fixed_ref(HEX64),
                 event: FindingDisputeFeeEvent::ChallengeFiling,
-                payer: self.buyer_key.clone(),
+                payer: self.buyer_key,
                 amount: usd(2_500),
                 beneficiary_pool_principal_id: "pool:challenge-administration".to_string(),
                 rail_destination: "rail:venue-ledger:challenge-admin".to_string(),
@@ -992,7 +992,7 @@ impl World {
                 quoted_price: usd(5_000),
                 accepted_at: 1_739_999_500,
                 token_id: "finding-token-42".to_string(),
-                token_subject: bid_agent.clone(),
+                token_subject: bid_agent,
                 token_expires_at: 1_800_000_000,
             },
             &bid_signer,
@@ -1020,7 +1020,7 @@ impl World {
             purchase_key: derive_purchase_key(&accepted_bid_ref, &payment_operation_id),
             purchase_intent_id,
             authoritative_payment_operation_id: payment_operation_id.clone(),
-            buyer: buyer.clone(),
+            buyer: buyer,
             payer: match shape {
                 StandingShape::ForeignPayer => key_id(77),
                 _ => buyer,
@@ -1187,7 +1187,7 @@ impl World {
                     schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
                     status_ref: policy.revocation_status_ref.clone(),
                     authority_id: policy.authority_id.clone(),
-                    key: policy.key.clone(),
+                    key: policy.key,
                     key_epoch: policy.key_epoch,
                     revoked_from: Some(revoked_from),
                     observed_at: 1_740_000_000,
@@ -1409,7 +1409,7 @@ fn digest_case_for(world: &World, shape: &DenyShape, buyer_filing: bool) -> Buil
     let mut terminal = FindingFailedDelivery {
         schema: FINDING_FAILED_DELIVERY_SCHEMA_V1.to_string(),
         failed_delivery_id: String::new(),
-        buyer: world.buyer_key.clone(),
+        buyer: world.buyer_key,
         finding_id: world.finding.finding_id.clone(),
         listing_id: LISTING_ID.to_string(),
         accepted_bid_ref: fixed_ref(HEX64_THIRD),
@@ -1769,8 +1769,12 @@ fn build_evidence_case(
         StandingShape::ForeignAdmission => fixed_ref(HEX64_THIRD),
         _ => fixed_ref(HEX64),
     };
-    let challenge =
-        world.sign_challenge_with_admission(authorization, evidence, affected, venue_admission_ref)?;
+    let challenge = world.sign_challenge_with_admission(
+        authorization,
+        evidence,
+        affected,
+        venue_admission_ref,
+    )?;
 
     // Negative shapes may intentionally carry a checkpoint whose signature
     // cannot produce valid derived transparency. Keep the supplied summary

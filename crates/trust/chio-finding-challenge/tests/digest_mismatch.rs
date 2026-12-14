@@ -6,17 +6,16 @@ mod support;
 use chio_core_types::receipt::decision::Decision;
 use chio_core_types::{DeliveryResult, FindingMediaTypeCheck};
 use chio_finding::{
-    compute_challenge_id, FindingChallengeAuthorization,
-    FindingChallengeEvidence, FindingChallengeStanding, FindingChallengeVerdict,
+    compute_challenge_id, FindingChallengeAuthorization, FindingChallengeEvidence,
+    FindingChallengeStanding, FindingChallengeVerdict,
 };
 use chio_finding_challenge::{
     evaluate_finding_challenge, FindingChallengeInadmissible, FindingChallengeReason,
 };
 
 use support::{
-    fixed_ref, sign_as,
-    digest_case, expect_inadmissible, expect_reason, keypair, outcome_for, venue_digest_case,
-    world, DenyShape, DenySigner, TestResult, EVALUATED_AT, HEX64_THIRD,
+    digest_case, expect_inadmissible, expect_reason, fixed_ref, keypair, outcome_for, sign_as,
+    venue_digest_case, world, DenyShape, DenySigner, TestResult, EVALUATED_AT, HEX64_THIRD,
 };
 
 #[test]
@@ -51,8 +50,7 @@ fn admission_pinned_failed_delivery_rotation_overrides_the_reusable_profile() ->
     admission_policy.key = rotated_authority.public_key().id();
     admission_policy.key_epoch += 1;
 
-    case.failed_delivery =
-        sign_as(case.failed_delivery.body.clone(), &rotated_authority)?;
+    case.failed_delivery = sign_as(case.failed_delivery.body.clone(), &rotated_authority)?;
     let failed_delivery_ref = case.failed_delivery.body_ref()?;
     let FindingChallengeEvidence::DigestMismatch {
         failed_delivery_ref: challenged_digest,
@@ -98,8 +96,7 @@ fn revoked_failed_delivery_authority_cannot_establish_standing() -> TestResult {
     let mut case = digest_case(&world, &DenyShape::seller_origin())?;
     let mut status = case.failed_delivery_authority_status.body.clone();
     status.revoked_from = Some(case.failed_delivery.body.recorded_at);
-    case.failed_delivery_authority_status =
-        sign_as(status, &world.authority_status)?;
+    case.failed_delivery_authority_status = sign_as(status, &world.authority_status)?;
     let evidence = case.evidence();
     let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
 
@@ -115,8 +112,7 @@ fn stale_failed_delivery_status_cannot_establish_standing() -> TestResult {
     let mut case = digest_case(&world, &DenyShape::seller_origin())?;
     let mut status = case.failed_delivery_authority_status.body.clone();
     status.observed_at = EVALUATED_AT - 3_601;
-    case.failed_delivery_authority_status =
-        sign_as(status, &world.authority_status)?;
+    case.failed_delivery_authority_status = sign_as(status, &world.authority_status)?;
     let evidence = case.evidence();
     let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
 

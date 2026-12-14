@@ -40,17 +40,17 @@ use chio_core_types::{canonical_json_bytes, sha256_hex};
 use chio_finding::{
     build_status_non_inclusion_proof_input, compute_allocation_id, compute_finding_id,
     compute_profile_id, compute_status_epoch_id, required_finding_facets, sign_finding,
-    verify_signed_verifier_report, Finding, FindingAuthorityKeyPolicy,
-    FindingAuthorityStatus, FindingBondBacking, FindingBondClass,
-    FindingChallengeVerifierProfile, FindingCheckpointLogPolicy, FindingClaimedVerdict,
-    FindingCollateralVault, FindingDescriptor, FindingEvidenceClass, FindingFacetKind,
-    FindingFacetOutcome, FindingGuaranteeClass, FindingOutcomeClass, FindingPredicate,
-    FindingReceiptRole, FindingReceiptSignerRole, FindingRecipeEnvironment, FindingRecipePhase,
-    FindingRecipePhaseKind, FindingReplayRecipeInput, FindingResourceCaps, FindingStatusEpoch,
-    FindingStatusFreshnessPolicy, FindingStatusOperatorAuthorization, FindingStatusOperatorRole,
-    SignedFindingAuthorityStatus, SignedFindingMarketTerms, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
-    FINDING_BOND_BACKING_SCHEMA_V1, FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
-    FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SCHEMA_V1, FINDING_STATUS_EPOCH_SCHEMA_V1,
+    verify_signed_verifier_report, Finding, FindingAuthorityKeyPolicy, FindingAuthorityStatus,
+    FindingBondBacking, FindingBondClass, FindingChallengeVerifierProfile,
+    FindingCheckpointLogPolicy, FindingClaimedVerdict, FindingCollateralVault, FindingDescriptor,
+    FindingEvidenceClass, FindingFacetKind, FindingFacetOutcome, FindingGuaranteeClass,
+    FindingOutcomeClass, FindingPredicate, FindingReceiptRole, FindingReceiptSignerRole,
+    FindingRecipeEnvironment, FindingRecipePhase, FindingRecipePhaseKind, FindingReplayRecipeInput,
+    FindingResourceCaps, FindingStatusEpoch, FindingStatusFreshnessPolicy,
+    FindingStatusOperatorAuthorization, FindingStatusOperatorRole, SignedFindingAuthorityStatus,
+    SignedFindingMarketTerms, FINDING_AUTHORITY_STATUS_SCHEMA_V1, FINDING_BOND_BACKING_SCHEMA_V1,
+    FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1,
+    FINDING_SCHEMA_V1, FINDING_STATUS_EPOCH_SCHEMA_V1,
 };
 use chio_finding_verifier::{
     sign_finding_verifier_report, validate_supported_finding_verifier_profile,
@@ -470,10 +470,7 @@ fn fixture_with_runtime_assurance(
         None,
     )?;
     let nonce_resolver = TestNonceResolver {
-        nonces: vec![
-            execution_nonce(&first)?,
-            execution_nonce(&second)?,
-        ],
+        nonces: vec![execution_nonce(&first)?, execution_nonce(&second)?],
     };
     let first_bytes = canonical_json_bytes(&first)?;
     let second_bytes = canonical_json_bytes(&second)?;
@@ -579,8 +576,7 @@ fn fixture_with_runtime_assurance(
     let finding = sign_finding(finding, &subject(&issuer))?;
     let raw_finding = String::from_utf8(canonical_json_bytes(&finding)?)?;
 
-    let terms =
-        bond_regressions::fixture_terms(&seller, &finding, profile_ref)?;
+    let terms = bond_regressions::fixture_terms(&seller, &finding, profile_ref)?;
     let terms_ref = terms.body_ref()?;
 
     let (fee_schedule, fee_requirement_sha256) =
@@ -655,7 +651,7 @@ fn fixture_with_runtime_assurance(
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: governance_authority_policy.revocation_status_ref.clone(),
             authority_id: governance_authority_policy.authority_id.clone(),
-            key: governance_authority_policy.key.clone(),
+            key: governance_authority_policy.key,
             key_epoch: governance_authority_policy.key_epoch,
             revoked_from: None,
             observed_at: 1_750_000_010,
@@ -668,7 +664,7 @@ fn fixture_with_runtime_assurance(
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: collateral_authority_policy.revocation_status_ref.clone(),
             authority_id: collateral_authority_policy.authority_id.clone(),
-            key: collateral_authority_policy.key.clone(),
+            key: collateral_authority_policy.key,
             key_epoch: collateral_authority_policy.key_epoch,
             revoked_from: None,
             observed_at: 1_750_000_010,
@@ -739,10 +735,7 @@ struct RuntimeFixture {
     appraisal: SignedRuntimeAttestationAppraisalReport,
 }
 
-fn runtime_authority_policy(
-    key: KeyId,
-    label: &str,
-) -> FindingAuthorityKeyPolicy {
+fn runtime_authority_policy(key: KeyId, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("runtime-{label}"),
         key,
@@ -759,18 +752,18 @@ fn runtime_authority_status(
     status_authority: &Keypair,
     observed_at: u64,
 ) -> Result<SignedFindingAuthorityStatus, Box<dyn Error>> {
-    Ok(sign_as(
+    sign_as(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: policy.revocation_status_ref.clone(),
             authority_id: policy.authority_id.clone(),
-            key: policy.key.clone(),
+            key: policy.key,
             key_epoch: policy.key_epoch,
             revoked_from: None,
             observed_at,
         },
         status_authority,
-    )?)
+    )
 }
 
 fn runtime_fixture(effective_tier: RuntimeAssuranceTier) -> Result<RuntimeFixture, Box<dyn Error>> {
@@ -923,7 +916,7 @@ fn resign_profile(
     mut body: FindingChallengeVerifierProfile,
 ) -> Result<SignedExportEnvelope<FindingChallengeVerifierProfile>, Box<dyn Error>> {
     body.profile_id = compute_profile_id(&body)?;
-    Ok(sign_as(body, &keypair(1))?)
+    sign_as(body, &keypair(1))
 }
 
 fn bundle<'a>(
@@ -1040,7 +1033,7 @@ fn install_status_operator_standing(
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: authorization.operator.revocation_status_ref.clone(),
             authority_id: authorization.operator.authority_id.clone(),
-            key: authorization.operator.key.clone(),
+            key: authorization.operator.key,
             key_epoch: authorization.operator.key_epoch,
             revoked_from: None,
             observed_at,
@@ -1234,8 +1227,12 @@ fn full_evidence_bundle_verifies_the_required_facets() -> TestResult {
         Some(fx.backing.body.allocation_id.as_str())
     );
 
-    let signed =
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.verifier))?;
+    let signed = sign_finding_verifier_report(
+        &draft,
+        &trust,
+        "chio-finding-verifier/0.1",
+        &subject(&fx.verifier),
+    )?;
     verify_signed_verifier_report(&signed, &fx.verifier.public_key().id(), &role_keys()?)?;
     Ok(())
 }
@@ -1399,8 +1396,12 @@ fn post_purchase_delivery_is_finding_bound_and_checkpointed_in_the_report() -> T
         draft.finding_delivery_receipt_id(),
         Some(expected_receipt_id.as_str())
     );
-    let report =
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.verifier))?;
+    let report = sign_finding_verifier_report(
+        &draft,
+        &trust,
+        "chio-finding-verifier/0.1",
+        &subject(&fx.verifier),
+    )?;
     assert_eq!(
         report.body.finding_delivery_receipt_id.as_deref(),
         Some(expected_receipt_id.as_str())
@@ -1572,7 +1573,8 @@ fn production_checkpoints_cannot_postdate_the_finding() -> TestResult {
         trust.trusted_time.saturating_add(1),
         &keypair(23),
     )?;
-    evidence.checkpoint_transparency = build_checkpoint_transparency(&evidence.checkpoints, &checkpoint_keys()?)?;
+    evidence.checkpoint_transparency =
+        build_checkpoint_transparency(&evidence.checkpoints, &checkpoint_keys()?)?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence)?;
     let membership = draft
@@ -1599,7 +1601,8 @@ fn production_receipts_cannot_postdate_their_checkpoint() -> TestResult {
         fx.receipts[0].receipt.timestamp,
         &keypair(23),
     )?;
-    evidence.checkpoint_transparency = build_checkpoint_transparency(&evidence.checkpoints, &checkpoint_keys()?)?;
+    evidence.checkpoint_transparency =
+        build_checkpoint_transparency(&evidence.checkpoints, &checkpoint_keys()?)?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence)?;
     let membership = draft
@@ -1799,10 +1802,7 @@ fn resolved_bundle_commitment_includes_assurance_artifacts_pins_and_policy() -> 
     let mut appraisal_evidence = runtime_bundle(&fx);
     let mut appraisal_body = fx.appraisal.body.clone();
     appraisal_body.generated_at -= 1;
-    appraisal_evidence.runtime_appraisal = Some(sign_as(
-        appraisal_body,
-        &fx.appraisal_authority,
-    )?);
+    appraisal_evidence.runtime_appraisal = Some(sign_as(appraisal_body, &fx.appraisal_authority)?);
     let appraisal_changed =
         verify_finding_evidence(&fx.fixture.raw_finding, &trust, &appraisal_evidence)?;
     assert_eq!(
@@ -1835,8 +1835,7 @@ fn runtime_assurance_rejects_empty_policy_and_unrelated_signed_evidence() -> Tes
     // into the producing receipts.
     let mut replacement_evidence = fx.attestation.body.clone();
     replacement_evidence.evidence_sha256 = "1".repeat(64);
-    let replacement_attestation =
-        sign_as(replacement_evidence, &fx.attestation_authority)?;
+    let replacement_attestation = sign_as(replacement_evidence, &fx.attestation_authority)?;
     let replacement_record = verify_signed_runtime_attestation_record(
         &replacement_attestation,
         &fx.attestation_authority.public_key().id(),
@@ -1888,8 +1887,7 @@ fn appraisal_report_capability_signer_refused() -> TestResult {
     pins.push((AuthorityRole::Capability, capability_key.public_key()));
     let mut trust = runtime_trust_roots(&fx);
     trust.keys = std::sync::Arc::new(DisjointRoleKeys::from_pins(pins)?);
-    let policy =
-        runtime_authority_policy(capability_key.public_key().id(), "capability-appraisal");
+    let policy = runtime_authority_policy(capability_key.public_key().id(), "capability-appraisal");
     let standing = runtime_authority_status(
         &policy,
         &fx.fixture.checkpoint_status_authority,
@@ -1927,8 +1925,12 @@ fn resigned_profile_preserves_report_input_identity() -> TestResult {
     let trust = trust_roots(&fx);
     let draft =
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))?;
-    let report =
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.verifier))?;
+    let report = sign_finding_verifier_report(
+        &draft,
+        &trust,
+        "chio-finding-verifier/0.1",
+        &subject(&fx.verifier),
+    )?;
 
     // Signing the same profile body again yields the same body reference,
     // so the report inputs and the report's profile binding are unchanged.
@@ -1977,14 +1979,9 @@ fn checkpoint_same_size_wrong_log_refused() -> TestResult {
         fx.checkpoint.body.issued_at,
         &foreign_signer,
     )?;
-    assert_eq!(
-        foreign.body.batch_end_seq,
-        fx.checkpoint.body.batch_end_seq
-    );
-    let foreign_keys = DisjointRoleKeys::from_pins([(
-        AuthorityRole::Checkpoint,
-        foreign_signer.public_key(),
-    )])?;
+    assert_eq!(foreign.body.batch_end_seq, fx.checkpoint.body.batch_end_seq);
+    let foreign_keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Checkpoint, foreign_signer.public_key())])?;
     let mut evidence = bundle(&fx, clone_receipts(&fx));
     evidence.checkpoints = vec![foreign.clone()];
     evidence.checkpoint_transparency =
@@ -2023,10 +2020,7 @@ fn runtime_assurance_rejects_invalid_or_stale_signed_artifacts() -> TestResult {
         .ok_or("missing attestation")?
         .body;
     stale_attestation.expires_at = trust.trusted_time;
-    stale.runtime_attestation = Some(sign_as(
-        stale_attestation,
-        &fx.attestation_authority,
-    )?);
+    stale.runtime_attestation = Some(sign_as(stale_attestation, &fx.attestation_authority)?);
     let draft = verify_finding_evidence(&fx.fixture.raw_finding, &trust, &stale)?;
     assert_eq!(
         draft.facet_outcome(FindingFacetKind::RuntimeAssuranceBacking),

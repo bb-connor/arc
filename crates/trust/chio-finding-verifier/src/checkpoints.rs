@@ -396,8 +396,10 @@ mod tests {
     #[test]
     fn checkpoint_signature_requires_an_enrolled_checkpoint_key() -> Result<(), Box<dyn Error>> {
         let signer = Keypair::from_seed(&[7; 32]);
-        let role =
-            RoleSigner::new(AuthorityRole::Checkpoint, std::sync::Arc::new(signer.clone()));
+        let role = RoleSigner::new(
+            AuthorityRole::Checkpoint,
+            std::sync::Arc::new(signer.clone()),
+        );
         let checkpoint = build_checkpoint(
             1,
             1,

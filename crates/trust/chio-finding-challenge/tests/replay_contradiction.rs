@@ -8,9 +8,8 @@ use chio_core_types::crypto::sha256_hex;
 use chio_core_types::receipt::decision::Decision;
 use chio_finding::{
     compute_finding_id, sign_finding, verdict_for_replay_predicate, verify_finding,
-    FindingChallengeVerdict,
-    FindingEvidenceClass, FindingGuaranteeClass, FindingReplayPredicateResult,
-    FindingReplayRecipeInput, FindingReplayTerminalResult,
+    FindingChallengeVerdict, FindingEvidenceClass, FindingGuaranteeClass,
+    FindingReplayPredicateResult, FindingReplayRecipeInput, FindingReplayTerminalResult,
 };
 use chio_finding_challenge::{
     evaluate_finding_challenge, FindingChallengeClassEvidence, FindingChallengeInadmissible,
@@ -18,10 +17,9 @@ use chio_finding_challenge::{
 };
 
 use support::{
-    sign_as, subject,
-    expect_inadmissible, expect_reason, foreign_recipe_preimage, outcome_for, replay_case, world,
-    world_with_classes, FindingClasses, PhaseShape, ReplayShape, TestResult, World, HEX64_ALT,
-    HEX64_THIRD,
+    expect_inadmissible, expect_reason, foreign_recipe_preimage, outcome_for, replay_case, sign_as,
+    subject, world, world_with_classes, FindingClasses, PhaseShape, ReplayShape, TestResult, World,
+    HEX64_ALT, HEX64_THIRD,
 };
 
 fn recommit_recipe(world: &mut World) -> TestResult {
@@ -31,7 +29,8 @@ fn recommit_recipe(world: &mut World) -> TestResult {
     world.finding.finding_id = compute_finding_id(&world.finding)?;
     world.finding = sign_finding(world.finding.clone(), &subject(&world.issuer))?;
     world.raw_finding = canonical_json_string(&world.finding)?;
-    world.finding_artifact_ref = verify_finding(&world.finding, &world.finding.issuer, &world.keys)?;
+    world.finding_artifact_ref =
+        verify_finding(&world.finding, &world.finding.issuer, &world.keys)?;
     Ok(())
 }
 

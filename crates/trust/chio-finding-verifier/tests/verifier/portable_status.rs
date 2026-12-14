@@ -29,8 +29,12 @@ fn portable_status_proof_verifies_and_is_pinned_into_signed_report() -> TestResu
         Some(sha256_hex(&status_bytes).as_str())
     );
 
-    let signed =
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.verifier))?;
+    let signed = sign_finding_verifier_report(
+        &draft,
+        &trust,
+        "chio-finding-verifier/0.1",
+        &subject(&fx.verifier),
+    )?;
     verify_signed_verifier_report(&signed, &fx.verifier.public_key().id(), &role_keys()?)?;
     assert_eq!(
         signed.body.replay_recipe_input_sha256.as_deref(),

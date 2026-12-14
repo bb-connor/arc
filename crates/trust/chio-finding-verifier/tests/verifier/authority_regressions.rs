@@ -10,8 +10,7 @@ fn backing_accepted_at_or_after_evaluation_is_not_verified() -> TestResult {
         .as_mut()
         .ok_or("bond snapshot missing")?;
     snapshot.store_snapshot.body.accepted_at = trust.trusted_time;
-    snapshot.store_snapshot =
-        sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence_bundle)?;
     assert_eq!(
         draft.facet_outcome(FindingFacetKind::BondBacking),
@@ -36,10 +35,8 @@ fn backing_cannot_be_accepted_before_its_signed_issue_time() -> TestResult {
     backing.allocation_id = compute_allocation_id(&backing)?;
     snapshot.backing = sign_as(backing, &keypair(4))?;
     snapshot.store_snapshot.body.allocation_id = snapshot.backing.body.allocation_id.clone();
-    snapshot.store_snapshot.body.backing_ref =
-        snapshot.backing.body_ref()?;
-    snapshot.store_snapshot =
-        sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot.body.backing_ref = snapshot.backing.body_ref()?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence_bundle)?;
     let backing = draft
@@ -107,10 +104,8 @@ fn bond_backing_must_bind_the_evaluated_verifier_profile() -> TestResult {
     backing.allocation_id = compute_allocation_id(&backing)?;
     snapshot.backing = sign_as(backing, &keypair(4))?;
     snapshot.store_snapshot.body.allocation_id = snapshot.backing.body.allocation_id.clone();
-    snapshot.store_snapshot.body.backing_ref =
-        snapshot.backing.body_ref()?;
-    snapshot.store_snapshot =
-        sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot.body.backing_ref = snapshot.backing.body_ref()?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence_bundle)?;
     let backing = draft
@@ -161,7 +156,7 @@ fn revoked_profile_governance_authority_cannot_backdate_a_profile() -> TestResul
                 .revocation_status_ref
                 .clone(),
             authority_id: trust.governance_authority_policy.authority_id.clone(),
-            key: trust.governance_authority_policy.key.clone(),
+            key: trust.governance_authority_policy.key,
             key_epoch: trust.governance_authority_policy.key_epoch,
             revoked_from: Some(1_749_999_999),
             observed_at: trust.trusted_time,
@@ -223,8 +218,7 @@ fn report_signing_key_must_be_distinct_from_governance_and_evidence() -> TestRes
         .first()
         .ok_or("fixture receipt signer is missing")?
         .policy
-        .key
-        .clone();
+        .key;
     assert_eq!(
         validate_supported_finding_verifier_profile(&receipt_aliased).err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -243,8 +237,7 @@ fn report_signing_key_must_be_distinct_from_governance_and_evidence() -> TestRes
         .first()
         .ok_or("fixture checkpoint signer is missing")?
         .signer
-        .key
-        .clone();
+        .key;
     assert_eq!(
         validate_supported_finding_verifier_profile(&checkpoint_aliased).err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -263,8 +256,7 @@ fn report_signing_key_must_be_distinct_from_governance_and_evidence() -> TestRes
         .first()
         .ok_or("fixture receipt signer is missing")?
         .policy
-        .key
-        .clone();
+        .key;
     assert_eq!(
         validate_supported_finding_verifier_profile(&evidence_roles_aliased).err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -276,8 +268,7 @@ fn report_signing_key_must_be_distinct_from_governance_and_evidence() -> TestRes
         .first()
         .ok_or("fixture receipt signer is missing")?
         .policy
-        .key
-        .clone();
+        .key;
     assert_eq!(
         validate_supported_finding_verifier_profile(&purchase_receipt_aliased).err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -291,8 +282,7 @@ fn report_signing_key_must_be_distinct_from_governance_and_evidence() -> TestRes
         .first()
         .ok_or("fixture checkpoint signer is missing")?
         .signer
-        .key
-        .clone();
+        .key;
     assert_eq!(
         validate_supported_finding_verifier_profile(&failed_delivery_checkpoint_aliased).err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -317,7 +307,7 @@ fn runtime_attestation_and_appraisal_authorities_must_be_distinct() -> TestResul
 fn verifier_report_and_collateral_authorities_must_be_distinct() -> TestResult {
     let fx = fixture()?;
     let mut trust = trust_roots(&fx);
-    trust.collateral_authority.key = trust.profile.body.verifier_report_signer.key.clone();
+    trust.collateral_authority.key = trust.profile.body.verifier_report_signer.key;
 
     assert_eq!(
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx))).err(),
@@ -332,7 +322,7 @@ fn fee_schedule_and_collateral_authorities_must_be_distinct() -> TestResult {
     let mut trust = trust_roots(&fx);
     trust
         .fee_schedule_authorities
-        .push(trust.collateral_authority.key.clone());
+        .push(trust.collateral_authority.key);
 
     assert_eq!(
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx))).err(),
@@ -346,7 +336,7 @@ fn verifier_report_and_status_operator_authorities_must_be_distinct() -> TestRes
     let fx = fixture()?;
     let finding: Finding = serde_json::from_str(&fx.raw_finding)?;
     let (_, mut authorization, freshness) = portable_live_status_proof(&finding.finding_id)?;
-    authorization.operator.key = fx.profile.body.verifier_report_signer.key.clone();
+    authorization.operator.key = fx.profile.body.verifier_report_signer.key;
 
     let mut trust = trust_roots(&fx);
     trust.status_operator_authorization = Some(authorization);
@@ -368,7 +358,7 @@ fn verifier_report_and_authority_status_signers_must_be_distinct() -> TestResult
         .as_mut()
         .ok_or("missing authority-status trust")?
         .status_authority
-        .key = trust.profile.body.verifier_report_signer.key.clone();
+        .key = trust.profile.body.verifier_report_signer.key;
 
     assert_eq!(
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx))).err(),
@@ -396,10 +386,7 @@ fn runtime_assurance_requires_live_unrevoked_authority_standing() -> TestResult 
             .find(|status| status.body.authority_id == authority_id)
             .ok_or("runtime authority status missing")?;
         status.body.revoked_from = Some(trusted_time);
-        *status = sign_as(
-            status.body.clone(),
-            &fx.fixture.checkpoint_status_authority,
-        )?;
+        *status = sign_as(status.body.clone(), &fx.fixture.checkpoint_status_authority)?;
 
         let draft = verify_finding_evidence(&fx.fixture.raw_finding, &trust, &runtime_bundle(&fx))?;
         let assurance = draft
@@ -482,15 +469,23 @@ fn report_signing_requires_the_profile_authorized_key() -> TestResult {
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))?;
     let interloper = keypair(9);
     assert_eq!(
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&interloper))
-            .err(),
+        sign_finding_verifier_report(
+            &draft,
+            &trust,
+            "chio-finding-verifier/0.1",
+            &subject(&interloper)
+        )
+        .err(),
         Some(FindingVerifierError::ReportSignerMismatch)
     );
     // The issuer key is also not the report signer.
-    assert!(
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.issuer))
-            .is_err()
-    );
+    assert!(sign_finding_verifier_report(
+        &draft,
+        &trust,
+        "chio-finding-verifier/0.1",
+        &subject(&fx.issuer)
+    )
+    .is_err());
     Ok(())
 }
 
@@ -537,8 +532,13 @@ fn report_signer_policy_must_cover_the_evaluation_time() -> TestResult {
     let draft =
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))?;
     assert_eq!(
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.verifier),)
-            .err(),
+        sign_finding_verifier_report(
+            &draft,
+            &trust,
+            "chio-finding-verifier/0.1",
+            &subject(&fx.verifier),
+        )
+        .err(),
         Some(FindingVerifierError::ReportSignerInactive)
     );
     Ok(())
@@ -626,7 +626,12 @@ fn recipe_must_bind_the_finding_it_is_committed_by() -> TestResult {
     );
 
     // A recipe committing an unadmitted profile fails the same way.
-    let wrong_profile = recipe(HEX64, &fx.finding_payload_sha256, SignedBodyRef::from_hex(HEX64)?, HEX64);
+    let wrong_profile = recipe(
+        HEX64,
+        &fx.finding_payload_sha256,
+        SignedBodyRef::from_hex(HEX64)?,
+        HEX64,
+    );
     let wrong_bytes = canonical_json_bytes(&wrong_profile)?;
     let mut evidence = bundle(&fx, clone_receipts(&fx));
     evidence.recipe_preimage = Some(wrong_bytes.as_slice());

@@ -21,7 +21,8 @@ pub(super) fn fixture_terms(
     finding: &Finding,
     profile_ref: SignedBodyRef,
 ) -> Result<SignedFindingMarketTerms, Box<dyn Error>> {
-    let finding_artifact_ref = chio_finding::verify_finding(finding, &finding.issuer, &role_keys()?)?;
+    let finding_artifact_ref =
+        chio_finding::verify_finding(finding, &finding.issuer, &role_keys()?)?;
     let mut terms = FindingMarketTerms {
         schema: FINDING_MARKET_TERMS_SCHEMA_V1.to_string(),
         terms_id: String::new(),
@@ -51,7 +52,7 @@ pub(super) fn fixture_terms(
         expires_at: 1_900_000_000,
     };
     terms.terms_id = compute_terms_id(&terms)?;
-    Ok(sign_as(terms, seller)?)
+    sign_as(terms, seller)
 }
 
 pub(super) fn fixture_fee_schedule(
@@ -132,10 +133,8 @@ fn rebind_mutated_requirement(
     backing.allocation_id = compute_allocation_id(&backing)?;
     snapshot.backing = sign_as(backing, &keypair(4))?;
     snapshot.store_snapshot.body.allocation_id = snapshot.backing.body.allocation_id.clone();
-    snapshot.store_snapshot.body.backing_ref =
-        snapshot.backing.body_ref()?;
-    snapshot.store_snapshot =
-        sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot.body.backing_ref = snapshot.backing.body_ref()?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
     Ok(())
 }
 
@@ -162,8 +161,7 @@ fn bond_ref_must_resolve_through_the_signed_store_snapshot() -> TestResult {
         .as_mut()
         .ok_or("bond snapshot missing")?;
     snapshot.store_snapshot.body.bond_ref = "bond:different-requirement".to_string();
-    snapshot.store_snapshot =
-        sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence)?;
     let facet = bond_facet(&draft)?;
@@ -213,10 +211,8 @@ fn locked_allocation_must_include_the_base_finding_stake() -> TestResult {
     backing.allocation_id = compute_allocation_id(&backing)?;
     snapshot.backing = sign_as(backing, &keypair(4))?;
     snapshot.store_snapshot.body.allocation_id = snapshot.backing.body.allocation_id.clone();
-    snapshot.store_snapshot.body.backing_ref =
-        snapshot.backing.body_ref()?;
-    snapshot.store_snapshot =
-        sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot.body.backing_ref = snapshot.backing.body_ref()?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
     assert_bond_failure(
         &fx,
         &evidence,
@@ -274,10 +270,8 @@ fn unsupported_collateral_policy_cannot_qualify_bond_backing() -> TestResult {
     backing.allocation_id = compute_allocation_id(&backing)?;
     snapshot.backing = sign_as(backing, &keypair(4))?;
     snapshot.store_snapshot.body.allocation_id = snapshot.backing.body.allocation_id.clone();
-    snapshot.store_snapshot.body.backing_ref =
-        snapshot.backing.body_ref()?;
-    snapshot.store_snapshot =
-        sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot.body.backing_ref = snapshot.backing.body_ref()?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
 
     assert_bond_failure(&fx, &evidence, "backing_requirement.collateral_policy")
 }

@@ -12,10 +12,10 @@ use chio_finding_challenge::{
 };
 
 use support::{
-    role_keys_without, sign_as, PRODUCTION_KERNEL_SEED,
     evidence_case, evidence_case_with_revocations, expect_inadmissible, expect_reason, outcome_for,
-    world, world_with, world_with_classes, EvidenceShape, FindingClasses, ProductionShape,
-    RevocationShape, TestResult, PUBLISHED_AT,
+    role_keys_without, sign_as, world, world_with, world_with_classes, EvidenceShape,
+    FindingClasses, ProductionShape, RevocationShape, TestResult, PRODUCTION_KERNEL_SEED,
+    PUBLISHED_AT,
 };
 
 #[test]
@@ -105,8 +105,7 @@ fn a_backdated_revocation_published_after_governance_withdrawal_cannot_uphold() 
         world.status_for_policy(&world.governance_policy, Some(governance_revoked_from))?;
     let mut late_publication = revoked[0].publication_status.body.clone();
     late_publication.observed_at = governance_revoked_from + 1;
-    revoked[0].publication_status =
-        sign_as(late_publication, &world.authority_status)?;
+    revoked[0].publication_status = sign_as(late_publication, &world.authority_status)?;
     let case = evidence_case_with_revocations(&world, EvidenceShape::Sound, revoked)?;
     let proofs = case.revocation_proofs();
     let evidence = case.evidence(&proofs);

@@ -17,18 +17,18 @@ pub(super) fn receipt_signer_statuses(
             )
         })
         .map(|signer| {
-            Ok(sign_as(
+            sign_as(
                 FindingAuthorityStatus {
                     schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
                     status_ref: signer.policy.revocation_status_ref.clone(),
                     authority_id: signer.policy.authority_id.clone(),
-                    key: signer.policy.key.clone(),
+                    key: signer.policy.key,
                     key_epoch: signer.policy.key_epoch,
                     revoked_from: None,
                     observed_at: 1_750_000_010,
                 },
                 status_authority,
-            )?)
+            )
         })
         .collect()
 }
