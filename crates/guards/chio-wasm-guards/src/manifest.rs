@@ -105,7 +105,7 @@ pub struct GuardManifest {
 /// Only the statement members enter the signature preimage. The sidecar
 /// carries no key, suite or side table; the verifier resolves `signer`
 /// against the host's trusted guard module keys.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignedWasmModule {
     /// SHA-256 of the signed `.wasm` bytes: 64 lowercase hex characters.
@@ -242,10 +242,26 @@ pub fn load_manifest(wasm_path: &str) -> Result<GuardManifest, WasmGuardError> {
             path: manifest_path,
             source,
         })?;
+    parse_manifest(&contents)
+}
+
+/// Parse `guard-manifest.yaml` bytes already held in memory, for example the
+/// guard manifest layer of a registry artifact.
+///
+/// Applies the same strict decode as [`load_manifest`]: duplicate keys,
+/// unknown members and a missing `signer` are refused, and the WIT world
+/// gate runs. Oversized input is refused before decoding.
+pub fn parse_manifest(contents: &[u8]) -> Result<GuardManifest, WasmGuardError> {
+    if contents.len() > crate::input::MAX_DOCUMENT_BYTES {
+        return Err(WasmGuardError::ManifestLoad {
+            path: MANIFEST_FILENAME.to_string(),
+            reason: "guard manifest exceeds byte limit".to_string(),
+        });
+    }
     // Value's Mapping decoder rejects duplicate keys, including config and
     // ignored fields, before the typed manifest can project the document.
     let value: yaml_serde::Value =
-        yaml_serde::from_slice(&contents).map_err(crate::ManifestYamlError::from)?;
+        yaml_serde::from_slice(contents).map_err(crate::ManifestYamlError::from)?;
     let manifest: GuardManifest =
         yaml_serde::from_value(value).map_err(crate::ManifestYamlError::from)?;
     verify_wit_world(manifest.wit_world.as_deref())?;
