@@ -2,10 +2,6 @@ use super::*;
 use chio_core::crypto::{AuthorityRole, PublicKey, RoleKeyResolver};
 use chio_kernel::receipt_store::ReceiptTrustError;
 
-fn same_key(left: &PublicKey, right: &PublicKey) -> bool {
-    left.id() == right.id() && left.as_bytes() == right.as_bytes()
-}
-
 fn unverified(receipt_id: &str) -> ReceiptStoreError {
     ReceiptStoreError::ReceiptTrust(ReceiptTrustError::UnverifiedReceiptInSignedArtifact {
         receipt_id: receipt_id.to_owned(),
@@ -110,7 +106,7 @@ impl<'a> ClaimRow<'a> {
                 }
                 let signer = trusted
                     .resolve(AuthorityRole::Receipt, &receipt.kernel_key.id())
-                    .filter(|key| same_key(key, &receipt.kernel_key))
+                    .filter(|key| *key == receipt.kernel_key)
                     .ok_or_else(refused)?;
                 let bytes =
                     chio_core::canonical::canonical_json_bytes(&receipt).map_err(|_| refused())?;
@@ -225,7 +221,7 @@ fn checkpoint_range(
         "checkpoint signer binding",
         |receipt_kind, entry_seq, key| {
             if let Some(expected_key) = range_signer.as_ref() {
-                if !same_key(expected_key, key) {
+                if expected_key != key {
                     return Err(ReceiptStoreError::Conflict(format!(
                         "checkpoint {} covers mixed receipt signer range: {receipt_kind} entry {entry_seq} uses kernel key {}, expected {}",
                         checkpoint.body.checkpoint_seq,
@@ -239,18 +235,23 @@ fn checkpoint_range(
             Ok(())
         },
     )?;
-    // This legacy equality still refuses separate Checkpoint and Receipt keys.
-    // Replacing it requires the independently verified S-S4 receipt key log.
-    match range_signer {
-        Some(key) if same_key(&key, &checkpoint.body.kernel_key) => Ok(rows),
-        Some(key) => Err(ReceiptStoreError::Conflict(format!(
-            "checkpoint {} kernel key {} does not match receipt signer key {} for claim receipt log range {}..={}",
+    // The checkpoint signer is a `Checkpoint` role key the caller already
+    // verified. A checkpoint signature never establishes receipt authority, so
+    // a signer that also resolves as a trusted `Receipt` key is refused.
+    if trusted
+        .resolve(AuthorityRole::Receipt, &checkpoint.body.signer)
+        .is_some()
+    {
+        return Err(ReceiptStoreError::Conflict(format!(
+            "checkpoint {} signer {} also resolves as a Receipt key for claim receipt log range {}..={}",
             checkpoint.body.checkpoint_seq,
-            checkpoint.body.kernel_key.id(),
-            key.id(),
+            checkpoint.body.signer.to_hex(),
             checkpoint.body.batch_start_seq,
             checkpoint.body.batch_end_seq,
-        ))),
+        )));
+    }
+    match range_signer {
+        Some(_) => Ok(rows),
         None => Err(ReceiptStoreError::Conflict(format!(
             "checkpoint {} covers no receipt signer keys in claim receipt log range {}..={}",
             checkpoint.body.checkpoint_seq,
@@ -423,8 +424,8 @@ mod tests {
         // prove that malformed input fails before the first signature check.
         let pin = PublicKey::from_bytes(&[1; PUBLIC_KEY_LEN])?;
         let other = PublicKey::from_bytes(&[2; PUBLIC_KEY_LEN])?;
-        assert!(same_key(&pin, &pin.clone()));
-        assert!(!same_key(&pin, &other));
+        assert!(pin == pin.clone());
+        assert!(pin != other);
         let roles = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, pin.clone())])?;
         let index = pin.id().to_hex();
         let trusted = TrustedKernelKeys::new([pin], &roles)?;

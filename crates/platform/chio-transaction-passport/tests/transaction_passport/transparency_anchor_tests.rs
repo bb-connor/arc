@@ -100,7 +100,7 @@ fn standalone_minimal_passport_rejects_transparency_anchor_from_untrusted_signer
         transparency_anchored_fixture(|artifact| {
             let rogue = Keypair::from_seed(&[99u8; 32]);
             let mut body = artifact["checkpoint_statement"]["body"].clone();
-            body["kernel_key"] = json!(rogue.public_key().to_hex());
+            body["kernel_key"] = json!(rogue.public_key().to_text());
             let signature = rogue
                 .sign_wrapped(
                     "chio.checkpoint_statement.v1",
@@ -108,7 +108,7 @@ fn standalone_minimal_passport_rejects_transparency_anchor_from_untrusted_signer
                         .test_expect("canonical rogue statement body"),
                 )
                 .test_expect("rogue statement signs")
-                .to_hex();
+                .to_text();
             artifact["checkpoint_statement"] = json!({
                 "body": body,
                 "signature": signature

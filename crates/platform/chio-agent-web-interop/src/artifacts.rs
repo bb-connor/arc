@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use chio_core_types::{
-    canonical_json_bytes, sha256_hex, PublicKey, Signature,
-    CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA,
+    canonical_json_bytes, sha256_hex, CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA,
 };
 use chio_transaction_passport::{TransactionPassport, TransactionPassportError};
 
@@ -54,7 +53,6 @@ pub(super) struct AgentWebProofEnvelope {
     settlement_refs: Vec<String>,
     risk_refs: Vec<String>,
     pub(super) limitations: Vec<String>,
-    signature: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,7 +84,6 @@ pub(super) fn validate_envelope(
     passport: &TransactionPassport,
     passport_scope_sha256: &str,
     envelope: &AgentWebProofEnvelope,
-    trust: &AgentWebVerifierTrust,
 ) -> Result<(), TransactionPassportError> {
     for (field, value) in [
         ("schema", &envelope.schema),
@@ -105,7 +102,6 @@ pub(super) fn validate_envelope(
             "projection_manifest_sha256",
             &envelope.projection_manifest_sha256,
         ),
-        ("signature", &envelope.signature),
     ] {
         require_non_empty(value, field)?;
     }
@@ -125,7 +121,7 @@ pub(super) fn validate_envelope(
         return Err(claim_failed("Agent Web envelope passport scope mismatch"));
     }
     validate_content_addressed_envelope_id(envelope)?;
-    verify_envelope_signature(envelope, trust)?;
+    refuse_retired_envelope_sidecar()?;
     validate_source_protocol(&envelope.source_protocol)?;
     validate_bundle_relative_path(&envelope.external_subject_path).map_err(|_| {
         TransactionPassportError::InvalidAgentWebArtifact {
@@ -196,13 +192,6 @@ struct AgentWebProofEnvelopeIdInput<'a> {
     agent_web_passport_scope_sha256: &'a str,
 }
 
-#[derive(Serialize)]
-struct AgentWebProofEnvelopeSignaturePayload<'a> {
-    envelope_id: &'a str,
-    #[serde(flatten)]
-    id_input: AgentWebProofEnvelopeIdInput<'a>,
-}
-
 fn envelope_id_input(
     envelope: &AgentWebProofEnvelope,
 ) -> AgentWebProofEnvelopeIdInput<'_> {
@@ -227,15 +216,6 @@ fn envelope_id_input(
     }
 }
 
-fn envelope_signature_payload(
-    envelope: &AgentWebProofEnvelope,
-) -> AgentWebProofEnvelopeSignaturePayload<'_> {
-    AgentWebProofEnvelopeSignaturePayload {
-        envelope_id: &envelope.envelope_id,
-        id_input: envelope_id_input(envelope),
-    }
-}
-
 fn validate_content_addressed_envelope_id(
     envelope: &AgentWebProofEnvelope,
 ) -> Result<(), TransactionPassportError> {
@@ -257,43 +237,15 @@ fn content_addressed_envelope_id(
     Ok(sha256_hex(&canonical))
 }
 
-fn verify_envelope_signature(
-    envelope: &AgentWebProofEnvelope,
-    trust: &AgentWebVerifierTrust,
-) -> Result<(), TransactionPassportError> {
-    let Some(signature_ref) = envelope.signature.strip_prefix("sig-ed25519:") else {
-        return Err(signature_invalid("Agent Web envelope signature invalid"));
-    };
-    let mut parts = signature_ref.split(':');
-    let Some(public_key_ref) = parts.next() else {
-        return Err(signature_invalid("Agent Web envelope signature invalid"));
-    };
-    let Some(signature_ref) = parts.next() else {
-        return Err(signature_invalid("Agent Web envelope signature invalid"));
-    };
-    if parts.next().is_some() {
-        return Err(signature_invalid("Agent Web envelope signature invalid"));
-    }
-
-    let public_key = PublicKey::from_hex(public_key_ref)
-        .map_err(|_| signature_invalid("Agent Web envelope signature invalid"))?;
-    if !trust.trusts_envelope_sidecar_key(&public_key) {
-        return Err(claim_failed("Agent Web envelope signer untrusted"));
-    }
-    let signature = Signature::from_hex(signature_ref)
-        .map_err(|_| signature_invalid("Agent Web envelope signature invalid"))?;
-    let payload = envelope_signature_payload(envelope);
-    if chio_core_types::crypto::verify_wrapped(
-        &public_key,
-        "chio.agent-web-proof-envelope.v1",
-        &payload,
-        &signature,
-    )
-    .is_err()
-    {
-        return Err(signature_invalid("Agent Web envelope signature invalid"));
-    }
-    Ok(())
+/// The Chio envelope sidecar signature (`chio.agent-web-proof-envelope.v1`)
+/// is D2: it is on the core deleted-pending-removal list. No key can
+/// authenticate an envelope, and an external protocol signature never
+/// stands in for the missing Chio claim. Profile teardown is held for lead
+/// gate B4.
+fn refuse_retired_envelope_sidecar() -> Result<(), TransactionPassportError> {
+    Err(signature_invalid(format!(
+        "{CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA} is retired signed evidence (D2)"
+    )))
 }
 
 pub(super) fn validate_projection_manifest(

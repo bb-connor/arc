@@ -29,6 +29,7 @@ impl SqliteReceiptStore {
         }
 
         let trusted = self.trusted_kernel_keys()?;
+        let checkpoint_resolver = self.checkpoint_signer_keys();
         let checkpoint = checkpoint.clone();
         let attempt = self
             .writer_handle_with_trust(&trusted)
@@ -37,7 +38,9 @@ impl SqliteReceiptStore {
                 ensure_transparency_projection_guards(tx)?;
                 tx.execute_batch("SAVEPOINT chio_store_checkpoint_candidate")?;
                 let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    store_kernel_checkpoint_validated_tx(tx, &checkpoint, &trusted)
+                    let checkpoints =
+                        CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
+                    store_kernel_checkpoint_validated_tx(tx, &checkpoint, &trusted, &checkpoints)
                 }));
                 match attempt {
                     Ok(Ok(())) => {
@@ -73,17 +76,20 @@ impl SqliteReceiptStore {
         checkpoint_seq: u64,
     ) -> Result<Option<KernelCheckpoint>, ReceiptStoreError> {
         let trusted = self.trusted_kernel_keys()?;
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
         ensure_checkpoint_transparency_guards(&transaction)?;
         let checkpoint = load_persisted_checkpoint_row(&transaction, checkpoint_seq)?
-            .map(parse_persisted_checkpoint_row)
+            .map(|row| parse_persisted_checkpoint_row(row, &checkpoints))
             .transpose()?;
         if let Some(checkpoint) = &checkpoint {
             validate_persisted_checkpoint_against_live_or_archived_claim_log(
                 &transaction,
                 checkpoint,
                 &trusted,
+                &checkpoints,
             )?;
         }
         transaction.commit()?;
@@ -570,6 +576,7 @@ fn ensure_archive_path_matches_ledger(
 fn ensure_committed_prefix_still_backed(
     connection: &rusqlite::Connection,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
     let Some(current) = super::support::retention_watermark(connection)? else {
         return Ok(());
@@ -579,7 +586,13 @@ fn ensure_committed_prefix_still_backed(
     }
     let backed = match super::support::latest_watermark_archive_path(connection)? {
         Some(ledger_path) => {
-            super::support::archive_path_backs_prefix(connection, &ledger_path, current, trusted)?
+            super::support::archive_path_backs_prefix(
+                connection,
+                &ledger_path,
+                current,
+                trusted,
+                checkpoints,
+            )?
         }
         None => false,
     };
@@ -642,6 +655,7 @@ pub(super) fn rotate_on_writer_connection(
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<u64, ReceiptStoreError> {
     if config.tenant_id.is_some() {
         return Err(ReceiptStoreError::RetentionTenantScopeUnsupported);
@@ -658,6 +672,7 @@ pub(super) fn rotate_on_writer_connection(
         rollback_anchor,
         clock,
         trusted,
+        checkpoints,
     )
 }
 
@@ -674,6 +689,7 @@ fn archive_range(
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<u64, ReceiptStoreError> {
     // Eligibility is not monotone: a later checkpoint may contain both ends of
     // a dependency that an earlier checkpoint splits. Bound the candidates
@@ -707,7 +723,7 @@ fn archive_range(
     // `delete_archived_prefix_in_tx`, which is the authoritative check: a
     // concurrent rotation can still commit between here and that locked delete.
     ensure_archive_path_matches_ledger(connection, &archive_path)?;
-    ensure_committed_prefix_still_backed(connection, trusted)?;
+    ensure_committed_prefix_still_backed(connection, trusted, checkpoints)?;
     let escaped_path = archive_path.replace('\'', "''");
     connection.execute_batch(&format!("ATTACH DATABASE '{escaped_path}' AS archive"))?;
 
@@ -723,6 +739,7 @@ fn archive_range(
             rollback_anchor,
             clock,
             trusted,
+            checkpoints,
         )?;
         Ok(archived)
     })();
@@ -1130,6 +1147,7 @@ pub(super) fn delete_archived_prefix_in_tx(
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
     let now = clock.unix_millis()?.as_secs();
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1167,7 +1185,7 @@ pub(super) fn delete_archived_prefix_in_tx(
     // that no longer backs the committed prefix. The rollback on error leaves the
     // prefix intact and re-runnable.
     ensure_archive_path_matches_ledger(&tx, archive_path)?;
-    ensure_committed_prefix_still_backed(&tx, trusted)?;
+    ensure_committed_prefix_still_backed(&tx, trusted, checkpoints)?;
     // A new dependency may have been copied faithfully while invalidating the
     // selected boundary. Check that exact prefix under the destructive lock.
     let selected = sqlite_positive_u64(w, "selected archival watermark")?;
@@ -1176,7 +1194,7 @@ pub(super) fn delete_archived_prefix_in_tx(
             "selected archive prefix is no longer eligible for retention".into(),
         ));
     }
-    archive_signers::verify_prefix(&tx, selected, trusted)?;
+    archive_signers::verify_prefix(&tx, selected, trusted, checkpoints)?;
     tx.execute_batch(&format!(
         r#"
         DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete;
@@ -1274,6 +1292,7 @@ pub(super) fn retention_repair_on_writer(
     archive_path: &str,
     clock: &crate::store_clock::StoreClock,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<u64, ReceiptStoreError> {
     clock.unix_millis()?;
     // 1. extra = claim-log receipt_ids absent from BOTH source tables.
@@ -1444,6 +1463,7 @@ pub(super) fn retention_repair_on_writer(
             archive_path,
             rounded_u64,
             trusted,
+            checkpoints,
         )? {
             return Err(ReceiptStoreError::RetentionArchiveIncomplete {
                 table: "claim_receipt_log_entries",
@@ -1483,7 +1503,12 @@ pub(super) fn retention_repair_on_writer(
         if existing_watermark >= rounded_watermark {
             ensure_archive_path_matches_ledger(&tx, archive_path)?;
         }
-        archive_signers::verify_prefix(&tx, existing_watermark.max(rounded_watermark), trusted)?;
+        archive_signers::verify_prefix(
+            &tx,
+            existing_watermark.max(rounded_watermark),
+            trusted,
+            checkpoints,
+        )?;
         tx.execute_batch("DROP TRIGGER IF EXISTS claim_receipt_log_entries_reject_delete;")?;
         // Tombstone EVERY archived id in the repaired prefix, not just the
         // claim-log rows that survived as extras. A botched rotation may have

@@ -3,7 +3,9 @@ use std::path::{Component, Path};
 
 use chio_core_types::{
     canonical::canonical_json_bytes,
-    crypto::{Keypair, Signature},
+    crypto::{
+        ensure_schema_role, sign_wrapped_for_identity, AuthorityRole, KeyId, Signature, Signer,
+    },
     hashing::Hash,
     merkle::{leaf_hash, MerkleProof},
     PublicKey,
@@ -63,15 +65,9 @@ pub fn verify_minimal_passport_schema_at(
             message: error.to_string(),
         }
     })?;
-    require_non_empty(&passport.signature, "passport.signature").map_err(|error| {
+    passport_issuer_key_id(&passport.issuer).map_err(|error| {
         TransactionPassportError::InvalidPassportField {
-            field: "signature".to_string(),
-            message: error.to_string(),
-        }
-    })?;
-    Signature::from_hex(&passport.signature).map_err(|error| {
-        TransactionPassportError::InvalidPassportField {
-            field: "signature".to_string(),
+            field: "issuer".to_string(),
             message: error.to_string(),
         }
     })?;
@@ -150,23 +146,36 @@ fn optional_passport_timestamp(
         .transpose()
 }
 
+/// Sign `passport` as its issuer under `chio.transaction-passport.v1`.
+///
+/// The issuer is `did:chio:<KeyId>` and must name the key `signer` signs
+/// with. The schema id is fixed here and belongs to `ProofBundleIssuer`.
 pub fn sign_transaction_passport(
     passport: &TransactionPassport,
-    keypair: &Keypair,
-) -> Result<String, TransactionPassportError> {
-    let issuer_key = passport_issuer_public_key(&passport.issuer)?;
-    if issuer_key != keypair.public_key() {
+    signer: &dyn Signer,
+) -> Result<Signature, TransactionPassportError> {
+    ensure_schema_role(TRANSACTION_PASSPORT_SCHEMA_ID, AuthorityRole::ProofBundleIssuer)
+        .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
+    let issuer = passport_issuer_key_id(&passport.issuer)?;
+    let signer_key = signer
+        .public_key()
+        .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
+    if issuer != signer_key.id() {
         return Err(TransactionPassportError::InvalidPassportSignature(
             "signer does not match issuer".to_string(),
         ));
     }
     let body = transaction_passport_signature_body(passport)?;
-    let signature = chio_core_types::CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| keypair.sign_wrapped(TRANSACTION_PASSPORT_SCHEMA_ID, &canonical))
-        .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
-    Ok(signature.to_hex())
+    let (outcome, _) =
+        sign_wrapped_for_identity(signer, &signer_key, TRANSACTION_PASSPORT_SCHEMA_ID, &body)
+            .map_err(|error| {
+                TransactionPassportError::InvalidPassportSignature(error.to_string())
+            })?;
+    Ok(outcome.signature)
 }
 
+/// Verify the passport under the `ProofBundleIssuer` key its issuer
+/// `KeyId` names in `trusted_root_signer_keys`, the caller's pinned set.
 pub fn verify_transaction_passport_signature(
     passport: &TransactionPassport,
     trusted_root_signer_keys: &[PublicKey],
@@ -175,36 +184,27 @@ pub fn verify_transaction_passport_signature(
     if trusted_root_signer_keys.is_empty() {
         return Err(TransactionPassportError::MissingTrustedTransactionRootKeys);
     }
-    let signer_key = passport_issuer_public_key(&passport.issuer)?;
-    if !trusted_root_signer_keys
-        .iter()
-        .any(|trusted_key| trusted_key == &signer_key)
-    {
-        return Err(TransactionPassportError::UntrustedTransactionPassportSigner);
-    }
-    let signature = Signature::from_hex(&passport.signature)
+    ensure_schema_role(TRANSACTION_PASSPORT_SCHEMA_ID, AuthorityRole::ProofBundleIssuer)
         .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
+    let issuer = passport_issuer_key_id(&passport.issuer)?;
+    let signer_key = trusted_root_signer_keys
+        .iter()
+        .find(|trusted_key| trusted_key.id() == issuer)
+        .ok_or(TransactionPassportError::UntrustedTransactionPassportSigner)?;
     let body = transaction_passport_signature_body(passport)?;
-    let verified = match chio_core_types::crypto::verify_wrapped(
-        &signer_key,
+    match chio_core_types::crypto::verify_wrapped(
+        signer_key,
         TRANSACTION_PASSPORT_SCHEMA_ID,
         &body,
-        &signature,
+        &passport.signature,
     ) {
-        Ok(()) => true,
-        Err(chio_core_types::Error::SignatureRejected) => false,
-        Err(error) => {
-            return Err(TransactionPassportError::InvalidPassportSignature(
-                error.to_string(),
-            ))
-        }
-    };
-    if verified {
-        Ok(())
-    } else {
-        Err(TransactionPassportError::InvalidPassportSignature(
-            "verification failed".to_string(),
-        ))
+        Ok(()) => Ok(()),
+        Err(chio_core_types::Error::SignatureRejected) => Err(
+            TransactionPassportError::InvalidPassportSignature("verification failed".to_string()),
+        ),
+        Err(error) => Err(TransactionPassportError::InvalidPassportSignature(
+            error.to_string(),
+        )),
     }
 }
 
@@ -293,22 +293,17 @@ fn transaction_passport_signature_body(
     Ok(body)
 }
 
-fn passport_issuer_public_key(issuer: &str) -> Result<PublicKey, TransactionPassportError> {
-    let public_key_hex = issuer.strip_prefix("did:chio:").unwrap_or(issuer);
-    if public_key_hex.len() != 64 || !public_key_hex.bytes().all(is_lower_hex_byte) {
-        return Err(TransactionPassportError::InvalidPassportSignature(
-            "issuer is not self-certifying".to_string(),
-        ));
-    }
-    PublicKey::from_hex(public_key_hex).map_err(|error| {
-        TransactionPassportError::InvalidPassportSignature(format!(
-            "issuer public key invalid: {error}"
-        ))
-    })
-}
-
-fn is_lower_hex_byte(byte: u8) -> bool {
-    byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')
+/// The signer `KeyId` of a `did:chio:<KeyId>` issuer. The id is resolved
+/// through a pinned set and never decoded as a key.
+fn passport_issuer_key_id(issuer: &str) -> Result<KeyId, TransactionPassportError> {
+    issuer
+        .strip_prefix("did:chio:")
+        .and_then(|key_id| KeyId::from_hex(key_id).ok())
+        .ok_or_else(|| {
+            TransactionPassportError::InvalidPassportSignature(
+                "issuer is not did:chio:<KeyId>".to_string(),
+            )
+        })
 }
 
 pub fn verify_minimal_passport_artifacts(
@@ -491,27 +486,6 @@ pub fn verify_passport_root_and_claim_set_artifacts_with_transparency_anchors(
         verifier_policy_bytes,
         artifacts,
         trust_anchors.checkpoint_signers,
-        externally_verified_claims,
-    )
-}
-
-pub fn verify_passport_root_and_claim_set_artifacts_unchecked_signature_with_external_claims(
-    passport: &TransactionPassport,
-    passport_path: String,
-    evidence_graph_bytes: &[u8],
-    verifier_policy_bytes: &[u8],
-    artifacts: &BTreeMap<String, Vec<u8>>,
-    externally_verified_claims: &[String],
-) -> Result<TransactionVerifierReport, TransactionPassportError> {
-    // No pinned checkpoint keys on this surface, so the anchored transparency
-    // tier is unreachable.
-    verify_passport_root_and_claim_set_artifacts_bound(
-        passport,
-        passport_path,
-        evidence_graph_bytes,
-        verifier_policy_bytes,
-        artifacts,
-        &[],
         externally_verified_claims,
     )
 }
@@ -1114,7 +1088,7 @@ fn transparency_anchor_state(
     let Some(kernel_key) = body
         .get("kernel_key")
         .and_then(Value::as_str)
-        .and_then(|hex| PublicKey::from_hex(hex).ok())
+        .and_then(|text| PublicKey::from_text(text).ok())
     else {
         return invalid("checkpoint statement kernel_key is unreadable");
     };
@@ -1123,18 +1097,18 @@ fn transparency_anchor_state(
     if !trusted_checkpoint_signer_keys.contains(&kernel_key) {
         return TransparencyAnchor::NotEvaluable;
     }
-    let Ok(signature) = Signature::from_hex(&statement.signature) else {
+    let Ok(signature) = Signature::from_text(&statement.signature) else {
         return invalid("checkpoint statement signature is unreadable");
     };
-    if statement.signature != signature.to_hex() {
-        return invalid("checkpoint statement signature uses a noncanonical encoding");
+    if ensure_schema_role(CHECKPOINT_STATEMENT_SCHEMA_ID, AuthorityRole::Checkpoint).is_err() {
+        return invalid("checkpoint statement schema is not a Checkpoint schema");
     }
     let Ok(body_bytes) = chio_core_types::CanonicalBytes::from_serializable(&statement.body) else {
         return invalid("checkpoint statement body is not canonicalizable");
     };
     if chio_core_types::crypto::verify_wrapped_bytes(
         &kernel_key,
-        "chio.checkpoint_statement.v1",
+        CHECKPOINT_STATEMENT_SCHEMA_ID,
         &body_bytes,
         &signature,
     )
@@ -1254,17 +1228,11 @@ fn transparency_anchor_state(
     }
 }
 
-/// Local log identity derived from a checkpoint signing key.
-///
-/// Mirrors the kernel convention: SHA-256 over the raw key bytes for Ed25519
-/// and over the hex encoding for every other algorithm, prefixed with
-/// `local-log-`.
+/// Local log identity of a checkpoint signer: `local-log-` followed by the
+/// signer's `KeyId` in hex, the kernel convention
+/// (`chio_kernel_core::evidence_verify::checkpoint_log_id`).
 fn checkpoint_log_id(kernel_key: &PublicKey) -> String {
-    let log_key_bytes: Vec<u8> = match kernel_key.ed25519_bytes() {
-        Ok(bytes) => bytes.to_vec(),
-        Err(_) => kernel_key.to_hex().into_bytes(),
-    };
-    format!("local-log-{}", super::sha256_hex(&log_key_bytes))
+    format!("local-log-{}", kernel_key.id().to_hex())
 }
 
 fn hash_encoding_is_canonical(encoded: &str, hash: &Hash) -> bool {
@@ -1535,25 +1503,6 @@ pub fn verify_standalone_minimal_passport_artifacts(
     verify_transaction_passport_signature(passport, trusted_root_signer_keys)?;
     // Root signers are not checkpoint signers; see
     // `verify_standalone_minimal_passport_artifacts_with_transparency_anchors`.
-    verify_standalone_minimal_passport_artifacts_bound(
-        passport,
-        passport_path,
-        evidence_graph_bytes,
-        verifier_policy_bytes,
-        artifacts,
-        trusted_root_signer_keys,
-        &[],
-    )
-}
-
-pub fn verify_standalone_minimal_passport_artifacts_unchecked_signature(
-    passport: &TransactionPassport,
-    passport_path: String,
-    evidence_graph_bytes: &[u8],
-    verifier_policy_bytes: &[u8],
-    artifacts: &BTreeMap<String, Vec<u8>>,
-    trusted_root_signer_keys: &[PublicKey],
-) -> Result<TransactionVerifierReport, TransactionPassportError> {
     verify_standalone_minimal_passport_artifacts_bound(
         passport,
         passport_path,

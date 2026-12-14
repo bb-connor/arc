@@ -1,4 +1,4 @@
-use chio_finding::{signed_envelope_sha256, verify_signed_market_terms, FindingBondClass};
+use chio_finding::{verify_signed_market_terms, FindingBondClass};
 use chio_fiscal::fee_schedule::{OpenMarketBondClass, OpenMarketBondRequirement};
 
 use super::*;
@@ -8,6 +8,7 @@ pub(super) fn collateral_authority_failure(
     trust: &FindingVerifierTrustRoots,
 ) -> Option<(FindingFacetResult, Option<String>)> {
     verify_authority_status(
+        &*trust.keys,
         &trust.collateral_authority,
         snapshot.backing.body.issued_at,
         trust.trusted_time,
@@ -29,6 +30,7 @@ pub(super) fn collateral_authority_failure(
 
 pub(super) fn verify_bond_requirement(
     finding: &Finding,
+    finding_artifact_ref: SignedBodyRef,
     snapshot: &FindingBondSnapshot,
     trust: &FindingVerifierTrustRoots,
 ) -> Result<(), String> {
@@ -39,22 +41,21 @@ pub(super) fn verify_bond_requirement(
     if store_snapshot.bond_ref != finding.bond_ref {
         return Err("collateral store snapshot resolves a different Finding bond_ref".to_string());
     }
-    verify_signed_market_terms(terms)
+    // The seller pin comes from the collateral-signed backing, never from
+    // the terms themselves.
+    verify_signed_market_terms(terms, &backing.seller, &*trust.keys)
         .map_err(|error| format!("market terms envelope rejected: {error}"))?;
-    let terms_sha256 = signed_envelope_sha256(terms)
-        .map_err(|error| format!("market terms digest rejected: {error}"))?;
-    if terms_sha256 != backing.terms_envelope_sha256 {
+    let terms_ref = terms
+        .body_ref()
+        .map_err(|error| format!("market terms reference rejected: {error}"))?;
+    if terms_ref != backing.terms_ref {
         return Err("backing allocation names different market terms".to_string());
     }
-    let finding_artifact_sha256 = sha256_hex(
-        &canonical_json_bytes(finding)
-            .map_err(|error| format!("Finding canonicalization failed: {error}"))?,
-    );
     if terms.body.finding_id != finding.finding_id
-        || terms.body.finding_artifact_sha256 != finding_artifact_sha256
+        || terms.body.finding_artifact_ref != finding_artifact_ref
         || terms.body.listing_id != backing.listing_id
         || terms.body.seller != backing.seller
-        || terms.body.verifier_profile_envelope_sha256 != backing.profile_envelope_sha256
+        || terms.body.verifier_profile_ref != backing.profile_ref
     {
         return Err("market terms do not bind the evaluated backing constituents".to_string());
     }
@@ -62,21 +63,25 @@ pub(super) fn verify_bond_requirement(
         return Err("market terms are not active for the backing evaluation".to_string());
     }
     if trust.fee_schedule_authorities.is_empty()
-        || !trust
-            .fee_schedule_authorities
-            .contains(&schedule.signer_key)
+        || !trust.fee_schedule_authorities.contains(&schedule.signer)
     {
         return Err("fee schedule signer is not deployment-pinned".to_string());
     }
-    verify_pinned_envelope(schedule, &schedule.signer_key, "finding_fee_schedule")
-        .map_err(|error| format!("fee schedule envelope rejected: {error}"))?;
+    verify_pinned_envelope(
+        schedule,
+        &schedule.signer,
+        "finding_fee_schedule",
+        &*trust.keys,
+    )
+    .map_err(|error| format!("fee schedule envelope rejected: {error}"))?;
     schedule
         .body
         .validate()
         .map_err(|error| format!("fee schedule body rejected: {error}"))?;
-    let schedule_sha256 = signed_envelope_sha256(schedule)
-        .map_err(|error| format!("fee schedule digest rejected: {error}"))?;
-    if schedule_sha256 != backing.fee_schedule_envelope_sha256 {
+    let schedule_ref = schedule
+        .body_ref()
+        .map_err(|error| format!("fee schedule reference rejected: {error}"))?;
+    if schedule_ref != backing.fee_schedule_ref {
         return Err("backing allocation names a different fee schedule".to_string());
     }
     if schedule.body.issued_at > backing.issued_at

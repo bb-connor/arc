@@ -8,10 +8,12 @@ impl SqliteReceiptStore {
         read: impl FnOnce(&Connection, &TrustedKernelKeys) -> Result<T, ReceiptStoreError>,
     ) -> Result<T, ReceiptStoreError> {
         let trusted = self.trusted_kernel_keys()?;
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
         let mut connection = self.connection()?;
         ensure_checkpoint_transparency_guards(&connection)?;
         let transaction = connection.transaction()?;
-        verify_latest_checkpoint_integrity(&transaction, &trusted)?;
+        verify_latest_checkpoint_integrity(&transaction, &trusted, &checkpoints)?;
         let result = read(&transaction, &trusted)?;
         transaction.commit()?;
         Ok(result)
@@ -62,9 +64,10 @@ pub(super) fn load_archived_security_receipt(
     connection: &Connection,
     receipt_id: &str,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<ChioReceipt, ReceiptStoreError> {
-    let archive =
-        trusted_retention_archive_for_connection(connection, trusted)?.ok_or_else(|| {
+    let archive = trusted_retention_archive_for_connection(connection, trusted, checkpoints)?
+        .ok_or_else(|| {
             ReceiptStoreError::ReadBoundary(
                 "indexed security receipt is missing without an archive".to_string(),
             )

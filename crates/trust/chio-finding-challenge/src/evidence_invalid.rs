@@ -29,6 +29,7 @@
 //! so a positively invalid receipt is not excused by a key-lifecycle gap.
 
 use chio_core_types::receipt::body::chio_receipt_id;
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_finding::{
     FindingAuthorityKeyPolicy, FindingChallengeFacet, FindingCheckpointRef,
     FindingEvidenceInvalidFacet, FindingEvidenceInvalidity, FindingReceiptRef, FindingReceiptRole,
@@ -55,14 +56,10 @@ pub(crate) fn evaluate_evidence_invalid(
     context: &EvaluationContext<'_>,
     challenged_refs: &[FindingReceiptRef],
     challenged_checkpoint_ref: &FindingCheckpointRef,
-    purchase_record_envelope_sha256: &str,
+    purchase_record_ref: SignedBodyRef,
     evidence: &FindingEvidenceInvalidEvidence<'_>,
 ) -> Result<FindingChallengeAdjudication, FindingChallengeInadmissible> {
-    bind_purchase_record(
-        context,
-        &evidence.purchase_standing,
-        purchase_record_envelope_sha256,
-    )?;
+    bind_purchase_record(context, &evidence.purchase_standing, purchase_record_ref)?;
 
     // A challenge may only contest evidence the finding itself named, under
     // the checkpoint the finding itself named. Anything else is a challenge
@@ -139,6 +136,7 @@ pub(crate) fn evaluate_evidence_invalid(
     if !authority_status_establishes_role(
         evidence.checkpoint_authority_status,
         context.pinned_authority_status_key,
+        context.keys,
         checkpoint_policy,
         context.finding.issued_at,
         context.evaluated_at,
@@ -165,6 +163,7 @@ pub(crate) fn evaluate_evidence_invalid(
         evidence.checkpoint_transparency,
         context.profile,
         &challenged_checkpoint_ref.checkpoint_ref,
+        context.keys,
     )
     .is_err()
     {
@@ -172,8 +171,11 @@ pub(crate) fn evaluate_evidence_invalid(
         // leaf establish nothing: anyone holding the finding's receipt can
         // mint them, because the envelope's signature is outside the content
         // address the finding names.
+        let production_policy = role_policy(context.profile, FindingReceiptRole::Production);
         for resolved in evidence.challenged_receipts {
-            if verify_receipt_strict(&resolved.receipt).is_err() {
+            if production_policy.is_none_or(|policy| {
+                verify_receipt_strict(&resolved.receipt, policy, context.keys).is_err()
+            }) {
                 return Ok(adjudication(
                     &challenged_ids,
                     FindingEvidenceInvalidity::InputsUnavailable,
@@ -199,25 +201,36 @@ pub(crate) fn evaluate_evidence_invalid(
     let production_policy = role_policy(context.profile, FindingReceiptRole::Production);
 
     // Pass 3: affirmative invalidity, over bytes the venue's log commits.
+    // A signer the profile does not pin, or one the configured resolver does
+    // not enroll, leaves the signature unknowable rather than invalid; that
+    // is settled in pass 4 with the other unestablished authorities.
+    let mut signer_unestablished = production_policy.is_none();
     for resolved in evidence.challenged_receipts {
-        if let Err(error) = verify_receipt_strict(&resolved.receipt) {
-            return Ok(match error {
-                // The bytes do not recompute to the identifier they claim,
-                // so they are not provably the finding's receipt at all.
-                ReceiptStrictError::ReceiptIdMismatch => adjudication(
+        let strict = match production_policy {
+            Some(policy) => verify_receipt_strict(&resolved.receipt, policy, context.keys),
+            None => Err(ReceiptStrictError::SignerNotPinned),
+        };
+        match strict {
+            Ok(()) => {}
+            // The bytes do not recompute to the identifier they claim, so
+            // they are not provably the finding's receipt at all.
+            Err(ReceiptStrictError::ReceiptIdMismatch) => {
+                return Ok(adjudication(
                     &challenged_ids,
                     FindingEvidenceInvalidity::InputsUnavailable,
                     FindingChallengeReason::EvidenceReceiptNotEstablished,
-                ),
-                ReceiptStrictError::SignatureInvalid
-                | ReceiptStrictError::BbsBindingInvalid
-                | ReceiptStrictError::UnsupportedKeyAlgorithm
-                | ReceiptStrictError::WeakKernelKey => adjudication(
+                ))
+            }
+            Err(ReceiptStrictError::SignatureInvalid) => {
+                return Ok(adjudication(
                     &challenged_ids,
                     FindingEvidenceInvalidity::SignatureInvalid,
                     FindingChallengeReason::EvidenceSignatureInvalid,
-                ),
-            });
+                ))
+            }
+            Err(ReceiptStrictError::SignerNotPinned | ReceiptStrictError::UnresolvedSigner) => {
+                signer_unestablished = true;
+            }
         }
         // The receipt's own action commitment must match the parameters it
         // carries. A receipt that contradicts itself does not bind the claim
@@ -253,7 +266,7 @@ pub(crate) fn evaluate_evidence_invalid(
     }
 
     // Pass 4: inputs the profile does not establish for this evidence.
-    let Some(production_policy) = production_policy else {
+    let Some(production_policy) = production_policy.filter(|_| !signer_unestablished) else {
         return Ok(adjudication(
             &challenged_ids,
             FindingEvidenceInvalidity::InputsUnavailable,
@@ -263,7 +276,7 @@ pub(crate) fn evaluate_evidence_invalid(
     for resolved in evidence.challenged_receipts {
         // A key policy states when the key was an authority, so the instant
         // it is tested at is the one the receipt was signed at.
-        if resolved.receipt.kernel_key != production_policy.key
+        if resolved.receipt.signer != production_policy.key
             || !policy_covers(production_policy, resolved.receipt.timestamp)
         {
             return Ok(adjudication(
@@ -280,6 +293,7 @@ pub(crate) fn evaluate_evidence_invalid(
                 if authority_status_establishes_role(
                     evidence.production_authority_status,
                     context.pinned_authority_status_key,
+                    context.keys,
                     production_policy,
                     context.finding.issued_at,
                     context.evaluated_at,
@@ -323,9 +337,10 @@ fn standing_of(
     revocation_standing(
         evidence.revoked_keys,
         policy,
-        &resolved.receipt.kernel_key,
+        &resolved.receipt.signer,
         context.governance_policy,
         context.pinned_authority_status_key,
+        context.keys,
         context.evaluated_at,
         context.finding.issued_at,
     )

@@ -298,13 +298,16 @@ fn validate_event_authority_receipt(
             "authority receipt kernel trust roots missing".to_string(),
         ));
     }
-    if !trusted_event_authority_receipt_kernel_keys.contains(&receipt.kernel_key) {
+    let Some(pinned) = trusted_event_authority_receipt_kernel_keys
+        .iter()
+        .find(|key| key.id() == receipt.signer)
+    else {
         return Err(CommerceOrderError::ReplayFailed(format!(
             "authority receipt kernel key untrusted: {}",
             event.authority_receipt_ref
         )));
-    }
-    let signature_valid = receipt.verify_integrity_embedded_key().map_err(|error| {
+    };
+    let signature_valid = receipt.verify_signature(pinned).map_err(|error| {
         CommerceOrderError::ReplaySignatureInvalid(format!(
             "authority receipt signature invalid: {}: {error}",
             event.authority_receipt_ref

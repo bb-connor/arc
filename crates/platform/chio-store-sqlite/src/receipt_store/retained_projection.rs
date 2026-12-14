@@ -6,6 +6,7 @@ pub(super) fn validate(
     archive: &Connection,
     watermark: u64,
     trusted: &TrustedKernelKeys,
+    capability_keys: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<(), ReceiptStoreError> {
     let drift = || {
         ReceiptStoreError::Conflict(
@@ -88,7 +89,9 @@ pub(super) fn validate(
                 // the pinned live store only when the signed receipt has no
                 // explicit attribution.
                 crate::receipt_query_snapshot::project::SignedToolProjection::derive(
-                    &receipt, live,
+                    &receipt,
+                    live,
+                    capability_keys,
                 )?
                 .source_matches(&mut tools, source_seq, &raw, true)?
             }

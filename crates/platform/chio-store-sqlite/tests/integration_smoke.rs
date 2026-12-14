@@ -1,8 +1,13 @@
 use std::fs;
+use std::sync::Arc;
 
 use chio_kernel::budget_store::BudgetEventAuthority;
 use chio_kernel::{BudgetStore, RevocationRecord};
-use chio_store_sqlite::{SqliteBudgetStore, SqliteCapabilityAuthority, SqliteRevocationStore};
+use chio_kernel::authority::replication::AuthorityEnvelopeClockPolicy;
+use chio_security_types::clock::FixedClock;
+use chio_store_sqlite::{
+    SqliteBudgetStore, SqliteCapabilityAuthority, SqliteRevocationStore, TestAuthorityHost,
+};
 
 use chio_test_support::prelude::*;
 
@@ -34,55 +39,55 @@ fn authority(authority_id: &str, lease_id: &str, lease_epoch: u64) -> BudgetEven
 
 #[test]
 fn sqlite_capability_authority_rotates_and_applies_newer_snapshot() {
-    let (_primary_directory, primary_path) = private_authority_path("primary.sqlite3");
+    let (_source_directory, source_path) = private_authority_path("source.sqlite3");
     let (_replica_directory, replica_path) = private_authority_path("replica.sqlite3");
-    let primary =
-        SqliteCapabilityAuthority::open(&primary_path).test_expect("open primary authority");
-    let replica =
-        SqliteCapabilityAuthority::open(&replica_path).test_expect("open replica authority");
-    let primary_local_key_before = primary
-        .current_keypair()
-        .test_expect("read primary local signing key")
-        .public_key();
+    let host = TestAuthorityHost::new(31, 100).test_expect("enroll authority host");
+    let clock = || Arc::new(FixedClock::from_millis(101_000));
+    let source = SqliteCapabilityAuthority::provision(
+        &source_path,
+        clock(),
+        AuthorityEnvelopeClockPolicy::default(),
+        host.enrollment(),
+        Some(host.signers()),
+    )
+    .test_expect("provision signing authority");
+    let replica = SqliteCapabilityAuthority::provision(
+        &replica_path,
+        clock(),
+        AuthorityEnvelopeClockPolicy::default(),
+        host.observer(),
+        None,
+    )
+    .test_expect("provision verification-only replica");
 
-    let anchor = replica
-        .initialize_replication("smoke-authority")
+    let anchor = source
+        .initialize_replication(&host.enrollment().anchor().stream_id)
         .test_unwrap();
-    primary.pin_replication_anchor(&anchor).test_unwrap();
-    let rotated = replica.rotate().test_expect("rotate replica authority");
-    let snapshot = replica
+    replica.pin_replication_anchor(&anchor).test_unwrap();
+    let rotated = source
+        .rotate(host.successor().test_expect("lease successor"))
+        .test_expect("rotate signing authority");
+    host.activate_successor(&rotated).test_unwrap();
+    let snapshot = source
         .signed_snapshot()
-        .test_expect("snapshot replica authority");
-    let replaced = primary
+        .test_expect("snapshot signing authority");
+    let replaced = replica
         .apply_signed_snapshot(&snapshot)
-        .test_expect("apply newer replica snapshot");
-    let status = primary.status().test_expect("read primary status");
+        .test_expect("apply newer snapshot");
+    let status = replica.status().test_expect("read replica status");
 
     assert!(replaced);
-    assert_eq!(
-        snapshot.snapshot.public_key_hex,
-        rotated.public_key.to_hex()
-    );
+    assert_eq!(snapshot.snapshot.key_id, rotated.public_key.id());
     assert_eq!(status.generation, rotated.generation);
-    assert_eq!(status.public_key.to_hex(), snapshot.snapshot.public_key_hex);
-    assert_eq!(
-        primary
-            .local_keypair()
-            .test_expect("read primary local signing custody after snapshot")
-            .public_key(),
-        primary_local_key_before
-    );
-    let current_keypair_error = match primary.current_keypair() {
-        Ok(_) => panic!("replicated authority snapshot must fence stale local signing custody"),
-        Err(error) => error,
-    };
-    assert!(current_keypair_error
-        .to_string()
-        .contains("does not match replicated authority public key"));
+    assert_eq!(status.public_key, rotated.public_key);
     assert!(status
         .trusted_public_keys
         .iter()
-        .any(|key| key.to_hex() == snapshot.snapshot.public_key_hex));
+        .any(|key| key.id() == snapshot.snapshot.key_id));
+    // A replica holds no signing custody, so it can never issue or rotate.
+    assert!(replica
+        .rotate(host.successor().test_expect("lease successor"))
+        .is_err());
 }
 
 #[test]

@@ -1,9 +1,7 @@
 use std::path::PathBuf;
 
-use chio_core_types::PublicKey;
 use chio_risk_comptroller::{
-    validate_risk_portfolio_reports, validate_risk_report, validate_signed_risk_report,
-    RiskComptrollerReport,
+    validate_risk_portfolio_reports, validate_risk_report, RiskComptrollerReport,
 };
 use chio_test_support::prelude::*;
 use chio_transaction_passport::TransactionPassport;
@@ -21,18 +19,35 @@ fn read_fixture(relative_path: &str) -> Vec<u8> {
     std::fs::read(workspace_root().join(relative_path)).test_expect("fixture reads")
 }
 
+/// The fixture passport's body. Its classical signature predates the
+/// ML-DSA cutover (wave 8 regenerates the fixtures), and these tests read
+/// only the passport id, so the signature is replaced with a placeholder.
 fn enterprise_passport(case_name: &str) -> TransactionPassport {
     let bytes = read_fixture(&format!(
         "fixtures/proof-room/enterprise-export/{case_name}/transaction-passport.json"
     ));
-    serde_json::from_slice(&bytes).test_expect("passport parses")
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&bytes).test_expect("passport parses");
+    value["signature"] = serde_json::Value::String(
+        chio_core_types::crypto::Signature::from_bytes(&[0; chio_core_types::SIGNATURE_LEN])
+            .test_expect("placeholder signature")
+            .to_text(),
+    );
+    serde_json::from_value(value).test_expect("passport body parses")
 }
 
+/// The fixture report without its retired `sig-ed25519` member: the risk
+/// report is an unsigned body after the D2 removal of its signed path.
 fn enterprise_risk_report_value(case_name: &str) -> serde_json::Value {
     let bytes = read_fixture(&format!(
         "fixtures/proof-room/enterprise-export/{case_name}/risk-comptroller-report.json"
     ));
-    serde_json::from_slice(&bytes).test_expect("risk report parses")
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&bytes).test_expect("risk report parses");
+    if let Some(object) = value.as_object_mut() {
+        object.remove("signature");
+    }
+    value
 }
 
 fn assert_risk_report_schema_accepts(report: &serde_json::Value) {
@@ -50,19 +65,6 @@ fn assert_risk_report_schema_accepts(report: &serde_json::Value) {
         errors.is_empty(),
         "risk comptroller schema rejected verified report:\n{errors}"
     );
-}
-
-fn risk_report_signer_key(report: &serde_json::Value) -> PublicKey {
-    let signature = report["signature"]
-        .as_str()
-        .test_expect("risk report signature");
-    let Some(signature_ref) = signature.strip_prefix("sig-ed25519:") else {
-        panic!("risk report signature uses supported prefix");
-    };
-    let Some((public_key_hex, _)) = signature_ref.split_once(':') else {
-        panic!("risk report signature includes public key");
-    };
-    PublicKey::from_hex(public_key_hex).test_expect("risk report signer key parses")
 }
 
 fn sanction_backed_market_slash_report_value() -> serde_json::Value {
@@ -212,32 +214,18 @@ fn risk_comptroller_valid_fixture_passes() {
     );
 }
 
+// #2054: the signed risk report API is removed (D2, f2-proof-bundles P1),
+// together with its signer-pinning tests. A report that still carries the
+// retired signature member is refused as an unknown member.
 #[test]
-fn signed_risk_report_rejects_untrusted_comptroller_signer() {
-    let passport = enterprise_passport("valid-autonomous-commerce");
-    let report_value = enterprise_risk_report_value("valid-autonomous-commerce");
-    let untrusted_key =
-        PublicKey::from_hex("ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c")
-            .test_expect("untrusted key parses");
+fn risk_report_with_a_retired_signature_member_is_refused() {
+    let mut report_value = enterprise_risk_report_value("valid-autonomous-commerce");
+    report_value["signature"] = serde_json::Value::String("sig-ed25519:00:00".to_string());
 
-    let error = validate_signed_risk_report(&passport, &report_value, &[untrusted_key])
-        .test_expect_err("risk report signer must be pinned externally");
+    let error = serde_json::from_value::<RiskComptrollerReport>(report_value)
+        .test_expect_err("retired signed risk report must be refused");
 
-    assert!(error
-        .to_string()
-        .contains("risk comptroller report signer untrusted"));
-}
-
-#[test]
-fn signed_risk_report_returns_report_after_signature_verification() {
-    let passport = enterprise_passport("valid-autonomous-commerce");
-    let report_value = enterprise_risk_report_value("valid-autonomous-commerce");
-    let trusted_key = risk_report_signer_key(&report_value);
-
-    let report = validate_signed_risk_report(&passport, &report_value, &[trusted_key])
-        .test_expect("signed risk report verifies");
-
-    assert_eq!(report.id, "risk-comptroller-enterprise-valid");
+    assert!(error.to_string().contains("signature"), "{error}");
 }
 
 #[test]

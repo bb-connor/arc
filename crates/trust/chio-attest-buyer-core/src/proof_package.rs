@@ -4,7 +4,6 @@ use chio_core_types::receipt::body::ChioReceipt;
 use chio_federation::bilateral_dsse::DsseEnvelope;
 use chio_governance::authorization::SignedGovernanceReceipt;
 use chio_governance::lease::SignedCapabilityLease;
-use chio_selective_disclosure::SelectiveDisclosureProof;
 use chio_workflow::receipt::WorkflowReceipt;
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +31,6 @@ pub struct ChioProofPackage {
     pub lease_scope_bindings: Vec<LeaseScopeBindingArtifact>,
     pub governance_receipts: Vec<SignedGovernanceReceipt>,
     pub workflow_intersection: WorkflowIntersectionArtifact,
-    pub selective_disclosure_proof: SelectiveDisclosureProof,
 }
 
 pub fn proof_package_from_json(json: &str) -> Result<ChioProofPackage, ChioPackageError> {
@@ -49,19 +47,9 @@ pub fn package_sha256(package: &ChioProofPackage) -> Result<String, ChioPackageE
     Ok(sha256_hex(&bytes))
 }
 pub(crate) fn verify_claims(claims: &ChioProofClaims) -> Result<(), ChioPackageError> {
-    if !claims.bbs_reveal_set {
-        return Err(ChioPackageError::UnsupportedClaim(
-            "bbs reveal-set support must be claimed for this package".to_string(),
-        ));
-    }
     if claims.hidden_range_predicates {
         return Err(ChioPackageError::UnsupportedClaim(
             "hidden range predicates are not supported by this package".to_string(),
-        ));
-    }
-    if claims.vc_data_integrity_bbs {
-        return Err(ChioPackageError::UnsupportedClaim(
-            "VC Data Integrity BBS interop is not supported by this package".to_string(),
         ));
     }
     if claims.zkvm {

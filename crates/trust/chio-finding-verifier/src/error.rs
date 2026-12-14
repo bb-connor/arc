@@ -14,8 +14,8 @@ pub enum FindingVerifierError {
     ProfileInvalid,
     #[error("report evaluation is outside the Finding validity window")]
     FindingInactive,
-    #[error("no admitted kernel keys configured")]
-    NoAdmittedKernelKeys,
+    #[error("dispatch authority is not enrolled for the Dispatch role")]
+    DispatchAuthorityUnresolved,
     #[error("runtime attestation and appraisal authorities must be independent")]
     AliasedRuntimeAssuranceAuthorities,
     #[error("verifier report and collateral authorities must be independent")]

@@ -62,6 +62,7 @@ impl SqliteReceiptStore {
         let agent_subject = operator_query.agent_subject.as_deref();
 
         let trusted = self.trusted_kernel_keys()?;
+        let capability_keys = self.capability_issuer_keys()?;
         let mut connection = self.connection()?;
         let snapshot = connection.transaction()?;
         let mut stmt = snapshot.prepare(&format!(r#"
@@ -170,7 +171,11 @@ impl SqliteReceiptStore {
             }
             let attribution = extract_receipt_attribution(&receipt);
             let lineage = if attribution.subject_key.is_none() || attribution.issuer_key.is_none() {
-                Self::get_combined_lineage_on_connection(&snapshot, &receipt.capability_id)?
+                Self::get_combined_lineage_on_connection(
+                    &snapshot,
+                    &receipt.capability_id,
+                    &*capability_keys,
+                )?
             } else {
                 None
             };

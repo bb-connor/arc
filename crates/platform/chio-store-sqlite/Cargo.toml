@@ -26,6 +26,10 @@ cognition-market-test-support = []
 # Fail-only, owner-connection cutpoints for cross-crate admission tests.
 # Default-off; no arbitrary SQL or fault controls are exposed in production.
 admission-test-support = []
+# A deterministic external authority host (enrollment, signer source and
+# successor publications) for integration tests. Never enabled in
+# production builds.
+authority-test-support = []
 # Exposes the standalone security admission operation store to tests and
 # benches. Default-off; production builds neither compile nor export it.
 security-admission-test-support = []
@@ -43,7 +47,6 @@ chio-agent-web-interop = { workspace = true }
 chio-core = { version = "=0.1.0", package = "chio-core-types", path = "../../core/chio-core-types" }
 chio-credit = { workspace = true }
 chio-federation = { workspace = true }
-chio-federation-authority = { workspace = true }
 chio-finding = { workspace = true }
 chio-fiscal = { workspace = true }
 chio-kernel = { workspace = true, features = ["finding-market"] }
@@ -82,13 +85,13 @@ chio-quarantine = { workspace = true }
 # Benches and integration tests link the regular (non-`cfg(test)`) library;
 # this self edge enables the security admission store under `cargo test` and
 # `cargo bench` only.
-chio-store-sqlite = { workspace = true, features = ["admission-test-support", "security-admission-test-support"] }
+chio-store-sqlite = { workspace = true, features = ["admission-test-support", "authority-test-support", "security-admission-test-support"] }
 chio-test-support = { workspace = true }
+chio-federation = { workspace = true, features = ["test-support"] }
 chio-open-market = { workspace = true }
 criterion = { workspace = true }
 loom = { workspace = true }
 proptest = { workspace = true }
-rand_chacha = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 

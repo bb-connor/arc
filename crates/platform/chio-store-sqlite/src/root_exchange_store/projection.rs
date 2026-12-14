@@ -110,7 +110,7 @@ impl RootRow {
             decode_blob(&self.delegation_context, CONTEXT_BOUND).map_err(|_| tampered())?;
         let scope_hash = Sha256Digest::of_scope(&capability.scope).map_err(|_| tampered())?;
         let agrees = capability.id == self.capability_id
-            && capability.issuer == context.exchange.exchange_key
+            && capability.issuer == context.exchange.exchange_key.id()
             && capability.expires_at == self.expires_at
             && capability.delegation_chain.is_empty()
             && scope_hash == context.effective_root_scope_hash
