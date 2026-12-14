@@ -6,8 +6,8 @@ fn two_issuer_passport() -> AgentPassport {
         .into_iter()
         .map(|seed| {
             issue_reputation_credential(
-                &Keypair::from_seed(&[seed; 32]),
-                sample_scorecard(&subject.public_key().to_hex()),
+                &capability_signer(&Keypair::from_seed(&[seed; 32])),
+                sample_scorecard(&subject.public_key().id().to_string()),
                 sample_evidence(),
                 1_710_000_000,
                 1_710_086_400,
@@ -15,11 +15,7 @@ fn two_issuer_passport() -> AgentPassport {
             .expect("credential")
         })
         .collect();
-    build_agent_passport(
-        &did_from_public_key(subject.public_key()).to_string(),
-        credentials,
-    )
-    .expect("passport")
+    build_agent_passport(&did_for(subject.public_key()).to_string(), credentials).expect("passport")
 }
 
 fn record_with_digests(credential_digests: Vec<String>) -> PassportLifecycleRecord {
@@ -27,8 +23,8 @@ fn record_with_digests(credential_digests: Vec<String>) -> PassportLifecycleReco
     let issuer = Keypair::from_seed(&[35u8; 32]);
     PassportLifecycleRecord {
         passport_id: "sha256:digest-record".to_string(),
-        subject: did_from_public_key(subject.public_key()).to_string(),
-        issuers: vec![did_from_public_key(issuer.public_key()).to_string()],
+        subject: did_for(subject.public_key()).to_string(),
+        issuers: vec![did_for(issuer.public_key()).to_string()],
         issuer_count: 1,
         credential_digests,
         published_at: 1_710_000_000,
@@ -43,14 +39,13 @@ fn record_with_digests(credential_digests: Vec<String>) -> PassportLifecycleReco
 }
 
 #[test]
-fn a_credential_digest_is_the_sha256_of_the_issuer_signed_body() {
+fn a_credential_digest_is_the_domain_separated_sha256_of_the_issuer_signed_body() {
     let passport = two_issuer_passport();
     for credential in &passport.credentials {
         let digest = credential_digest(credential).expect("digest");
-        assert_eq!(
-            digest,
-            sha256_hex(&canonical_json_bytes(&credential.unsigned).expect("canonical body"))
-        );
+        let mut preimage = b"chio.reputation-credential.body-digest.v1\0".to_vec();
+        preimage.extend(canonical_json_bytes(&credential.unsigned).expect("canonical body"));
+        assert_eq!(digest, sha256_hex(&preimage));
         assert_eq!(digest.len(), 64);
     }
     let digests = passport_credential_digests(&passport).expect("digests");
@@ -124,7 +119,10 @@ fn a_credential_digest_ignores_every_proof_field() {
         |proof| proof.proof_type = "AnotherProof".to_string(),
         |proof| proof.proof_purpose = "authentication".to_string(),
         |proof| proof.verification_method = "did:chio:other#key-1".to_string(),
-        |proof| proof.proof_value = "00".repeat(64),
+        |proof| {
+            proof.proof_value = Signature::from_bytes(&[0; chio_core::crypto::SIGNATURE_LEN])
+                .expect("signature bytes")
+        },
     ];
     for mutate in mutations {
         let mut mutated = credential.clone();
@@ -135,7 +133,9 @@ fn a_credential_digest_ignores_every_proof_field() {
 
     let mut retimed = credential.clone();
     retimed.proof.created = "2030-01-01T00:00:00Z".to_string();
-    verify_reputation_credential(&retimed, 1_710_000_100)
+    let issuer = Keypair::from_seed(&[32u8; 32]);
+    let keys = pins(&[&issuer], &[]);
+    verify_reputation_credential(&retimed, &keys, 1_710_000_100)
         .expect("proof.created is outside the signed body");
 
     let mut rebodied = credential.clone();

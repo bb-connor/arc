@@ -71,9 +71,11 @@ impl ChioKernel {
         let evidence = self.verified_terminal_executor(store, &terminal, executor_receipt)?;
         // Explicit metadata only. Session-scoped identity, witnesses or
         // unrelated guard output cannot enter this governed projection.
-        let mut metadata = security_admission_operation_metadata(&terminal);
-        metadata["receipt_context"] = serde_json::json!({ "request_id": terminal.request_id() });
-        metadata["active_response_terminal_evidence"] = evidence.metadata;
+        let mut metadata = security_admission_operation_metadata(&terminal, None);
+        metadata.insert(
+            "active_response_terminal_evidence".to_owned(),
+            evidence.metadata,
+        );
         let body = ChioReceiptBody {
             id: crate::next_receipt_id("rcpt")?,
             timestamp: self.read_authority_time()?.as_secs(),
@@ -91,7 +93,7 @@ impl ChioKernel {
             content_hash: evidence.body_ref,
             policy_hash: terminal.policy_hash().to_owned(),
             evidence: Vec::new(),
-            metadata: Some(metadata),
+            metadata: Some(serde_json::Value::Object(metadata)),
             trust_level: TrustLevel::Mediated,
             tenant_id: Some(tenant.to_owned()),
             signer: kernel_pin.id(),

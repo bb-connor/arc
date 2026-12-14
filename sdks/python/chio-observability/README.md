@@ -44,6 +44,8 @@ async def publish_recent() -> None:
             bridge.publish(receipt)
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 Each Chio receipt becomes one LangSmith `Run`:
 
 * `name = receipt.tool_name`

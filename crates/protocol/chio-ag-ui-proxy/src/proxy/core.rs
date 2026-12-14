@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use chio_core::capability::{attenuation::ScopeHash, token::CapabilityToken};
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId};
 use chio_kernel_core::scope::{resolve_capability_grants, ScopeMatchError};
 use chio_kernel_core::{
     verify_capability_full_with_root, BudgetRegistry, BudgetSplitError, CapabilityFeatureContext,
@@ -10,8 +10,7 @@ use chio_kernel_core::{
 use tracing::{debug, warn};
 
 use crate::event::AgUiEvent;
-use crate::receipt::{AgUiReceipt, AgUiReceiptBody};
-use crate::transport::{Transport, TransportKind};
+use crate::transport::Transport;
 
 use super::budget::{budget_seed_error, build_budget_registry};
 use super::classify::derive_server_classification;
@@ -26,7 +25,10 @@ use super::AG_UI_SERVER_ID;
 /// AG-UI proxy that validates capability tokens for UI-facing events.
 pub struct AgUiProxy {
     config: AgUiProxyConfig,
-    signing_key: Keypair,
+    /// `config.trusted_issuers` pinned to the Capability role. `None` when
+    /// the permissive constructor found the set invalid; every capability is
+    /// then refused.
+    issuer_keys: Option<DisjointRoleKeys>,
     /// Persistent sibling-sum budget registry on the hot path. Hoisted
     /// onto the proxy so siblings on a delegated
     /// chain can be tracked across AG-UI events for the lifetime of
@@ -40,8 +42,8 @@ pub struct AgUiProxy {
 }
 
 impl AgUiProxy {
-    /// Create a new AG-UI proxy with the given config and signing key.
-    pub fn new(config: AgUiProxyConfig, signing_key: Keypair) -> Self {
+    /// Create a new AG-UI proxy with the given config.
+    pub fn new(config: AgUiProxyConfig) -> Self {
         let budget_registry = build_budget_registry(&config.parent_budget_snapshots)
             .unwrap_or_else(|error| {
                 warn!(
@@ -50,19 +52,31 @@ impl AgUiProxy {
                 );
                 InMemoryBudgetRegistry::new()
             });
+        let issuer_keys = match issuer_keys(&config) {
+            Ok(keys) => Some(keys),
+            Err(error) => {
+                warn!(
+                    reason = %error,
+                    "AG-UI proxy refuses every capability: invalid trusted issuer set"
+                );
+                None
+            }
+        };
         Self {
             config,
-            signing_key,
+            issuer_keys,
             budget_registry: Mutex::new(budget_registry),
         }
     }
 
-    /// Create a new AG-UI proxy and reject invalid budget snapshot config.
-    pub fn try_new(config: AgUiProxyConfig, signing_key: Keypair) -> Result<Self, AgUiProxyError> {
+    /// Create a new AG-UI proxy and reject an invalid budget snapshot or
+    /// trusted issuer set.
+    pub fn try_new(config: AgUiProxyConfig) -> Result<Self, AgUiProxyError> {
         let budget_registry = build_budget_registry(&config.parent_budget_snapshots)?;
+        let issuer_keys = issuer_keys(&config)?;
         Ok(Self {
             config,
-            signing_key,
+            issuer_keys: Some(issuer_keys),
             budget_registry: Mutex::new(budget_registry),
         })
     }
@@ -98,15 +112,13 @@ impl AgUiProxy {
             .map_err(|error| budget_seed_error("admitted child budget registration", &error))
     }
 
-    /// Evaluate an event against the proxy policy and produce a receipt.
-    ///
-    /// Returns the decision and a signed receipt.
+    /// Evaluate an event against the proxy policy.
     pub fn evaluate(
         &self,
         event: &AgUiEvent,
         capability: Option<&CapabilityToken>,
         transport: &mut Transport,
-    ) -> Result<(ProxyDecision, AgUiReceipt), AgUiProxyError> {
+    ) -> Result<ProxyDecision, AgUiProxyError> {
         event
             .validate_boundary()
             .map_err(AgUiProxyError::InvalidEvent)?;
@@ -127,8 +139,6 @@ impl AgUiProxy {
             }
             Err(reason) => ProxyDecision::Block { reason },
         };
-        let receipt = self.build_receipt(&server_event, capability, transport.kind, &decision)?;
-
         match &decision {
             ProxyDecision::Forward => {
                 debug!(
@@ -148,7 +158,7 @@ impl AgUiProxy {
             }
         }
 
-        Ok((decision, receipt))
+        Ok(decision)
     }
 
     fn decide(&self, event: &AgUiEvent, capability: Option<&CapabilityToken>) -> ProxyDecision {
@@ -190,13 +200,17 @@ impl AgUiProxy {
             };
         }
 
+        let Some(issuer_keys) = &self.issuer_keys else {
+            return ProxyDecision::Block {
+                reason: "capability verification failed: trusted issuer set is invalid".to_string(),
+            };
+        };
         let clock = SystemClock;
         // Route through `verify_capability_full` so feature validation and
         // chain-binding are enforced before forwarding any AG-UI event.
         let trust_roots = &self.config.capability_trust_roots;
-        let trust_resolver = |issuer: &PublicKey| -> Option<ScopeHash> {
-            trust_roots.get(&issuer.to_hex()).cloned()
-        };
+        let trust_resolver =
+            |issuer: &KeyId| -> Option<ScopeHash> { trust_roots.get(issuer).cloned() };
         let mut verify_only_budgets = NoopBudgetRegistry;
         let direct_root = capability
             .delegation_chain
@@ -204,7 +218,7 @@ impl AgUiProxy {
             .and_then(|link| self.config.capability_family_roots.get(&link.capability_id));
         if let Err(error) = verify_capability_full_with_root(
             capability,
-            &self.config.trusted_issuers,
+            issuer_keys,
             &clock,
             CapabilityFeatureContext {
                 peer: &self.config.peer_capabilities,
@@ -280,49 +294,20 @@ impl AgUiProxy {
         Ok(())
     }
 
-    fn build_receipt(
-        &self,
-        event: &AgUiEvent,
-        capability: Option<&CapabilityToken>,
-        transport_kind: TransportKind,
-        decision: &ProxyDecision,
-    ) -> Result<AgUiReceipt, AgUiProxyError> {
-        let payload_hash = AgUiReceipt::hash_payload(&event.payload)
-            .map_err(|e| AgUiProxyError::ReceiptSigning(e.to_string()))?;
-
-        let (allowed, denial_reason) = match decision {
-            ProxyDecision::Forward => (true, None),
-            ProxyDecision::Block { reason } => (false, Some(reason.clone())),
-        };
-
-        let capability_id = capability
-            .map(|c| c.id.clone())
-            .unwrap_or_else(|| "<none>".to_string());
-
-        let body = AgUiReceiptBody {
-            id: format!("agui-{}", event.event_id),
-            timestamp: event.timestamp,
-            event_id: event.event_id.clone(),
-            agent_id: event.agent_id.clone(),
-            session_id: event.session_id.clone(),
-            capability_id,
-            event_type: event.event_type.clone(),
-            target: event.target.clone(),
-            classification: event.classification.clone(),
-            transport: transport_kind,
-            allowed,
-            denial_reason,
-            payload_hash,
-            kernel_key: self.signing_key.public_key(),
-        };
-
-        AgUiReceipt::sign(body, &self.signing_key)
-            .map_err(|e| AgUiProxyError::ReceiptSigning(e.to_string()))
-    }
-
     /// Return a reference to the proxy configuration.
     #[must_use]
     pub fn config(&self) -> &AgUiProxyConfig {
         &self.config
     }
+}
+
+/// Pin every configured issuer to the Capability role.
+fn issuer_keys(config: &AgUiProxyConfig) -> Result<DisjointRoleKeys, AgUiProxyError> {
+    DisjointRoleKeys::from_pins(
+        config
+            .trusted_issuers
+            .iter()
+            .map(|key| (AuthorityRole::Capability, key.clone())),
+    )
+    .map_err(|error| AgUiProxyError::TrustedIssuers(error.to_string()))
 }

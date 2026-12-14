@@ -42,8 +42,12 @@ impl ChioKernel {
         validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<PreparedResponse, KernelError> {
         let verified = authority.require_verified(request)?;
-        let extra_metadata =
-            self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
+        let extra_metadata = self.prepare_refusal_receipt_metadata(
+            authority.snapshot(),
+            authority.tenant(),
+            &request.request_id,
+            extra_metadata,
+        )?;
         let cap = &request.capability;
         let receipt_content = receipt_content_for_output(None, None)?;
 
@@ -121,8 +125,12 @@ impl ChioKernel {
         validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<PreparedResponse, KernelError> {
         let verified = authority.require_verified(request)?;
-        let extra_metadata =
-            self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
+        let extra_metadata = self.prepare_refusal_receipt_metadata(
+            authority.snapshot(),
+            authority.tenant(),
+            &request.request_id,
+            extra_metadata,
+        )?;
         let cap = &request.capability;
         let receipt_content = receipt_content_for_output(output.as_ref(), None)?;
 

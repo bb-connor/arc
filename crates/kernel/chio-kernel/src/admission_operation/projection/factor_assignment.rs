@@ -1,11 +1,13 @@
-use chio_credit::factor::{VerifiedAssignmentAcknowledgementV1, VerifiedAssignmentNotAppliedV1};
+use chio_credit::factor::{
+    VerifiedAssignmentAcknowledgementEvidenceV1, VerifiedAssignmentNotAppliedEvidenceV1,
+};
 
 use super::*;
 
 pub fn verified_factor_assignment_applied_projection(
     operation: &AdmissionOperationV1,
     context: AdmissionProjectionContext,
-    acknowledgement: &VerifiedAssignmentAcknowledgementV1,
+    acknowledgement: &VerifiedAssignmentAcknowledgementEvidenceV1,
 ) -> Result<AdmissionTerminalProjection, AdmissionOperationError> {
     let body = acknowledgement.body();
     validate_source(
@@ -39,8 +41,8 @@ pub fn verified_factor_assignment_applied_projection(
         &context,
         AdmissionOperationState::EconomicMutationApplied,
         body.acknowledgement_id(),
-        acknowledgement.envelope_digest(),
-        acknowledgement.signature_digest(),
+        acknowledgement.body_digest(),
+        &acknowledgement.body_ref().to_hex(),
         body.authority_id(),
         body.authority_key_epoch(),
         body.obligation_id(),
@@ -55,7 +57,7 @@ pub fn verified_factor_assignment_applied_projection(
         &context,
         AdmissionOperationState::EconomicMutationApplied,
         body.acknowledgement_id(),
-        acknowledgement.envelope_digest(),
+        acknowledgement.body_digest(),
     )?;
     Ok(AdmissionTerminalProjection::EconomicMutationApplied {
         context,
@@ -67,7 +69,7 @@ pub fn verified_factor_assignment_applied_projection(
 pub fn verified_factor_assignment_not_applied_projection(
     operation: &AdmissionOperationV1,
     context: AdmissionProjectionContext,
-    result: &VerifiedAssignmentNotAppliedV1,
+    result: &VerifiedAssignmentNotAppliedEvidenceV1,
 ) -> Result<AdmissionTerminalProjection, AdmissionOperationError> {
     let body = result.body();
     validate_source(
@@ -83,8 +85,8 @@ pub fn verified_factor_assignment_not_applied_projection(
         &context,
         AdmissionOperationState::EconomicMutationNotApplied,
         body.result_id(),
-        result.envelope_digest(),
-        result.signature_digest(),
+        result.body_digest(),
+        &result.body_ref().to_hex(),
         body.authority_id(),
         body.authority_key_epoch(),
         body.obligation_id(),
@@ -99,7 +101,7 @@ pub fn verified_factor_assignment_not_applied_projection(
         &context,
         AdmissionOperationState::EconomicMutationNotApplied,
         body.result_id(),
-        result.envelope_digest(),
+        result.body_digest(),
     )?;
     Ok(AdmissionTerminalProjection::EconomicMutationNotApplied {
         context,
@@ -139,8 +141,8 @@ fn result_binding(
     context: &AdmissionProjectionContext,
     projected_state: AdmissionOperationState,
     record_id: &str,
-    envelope_digest: &str,
-    signature_digest: &str,
+    body_digest: &str,
+    body_ref: &str,
     authority_id: &str,
     authority_key_epoch: u64,
     obligation_id: &str,
@@ -164,7 +166,7 @@ fn result_binding(
         .map_err(invalid)?,
         record_digest: AdmissionDigest::try_new(
             "factor_assignment_result_digest",
-            envelope_digest.to_owned(),
+            body_digest.to_owned(),
         )
         .map_err(invalid)?,
         participant_id: AdmissionIdentifier::try_new(
@@ -193,7 +195,7 @@ fn result_binding(
         immutable_request_digest: operation.binding().request_binding_hash().clone(),
         signature_digest: AdmissionDigest::try_new(
             "factor_assignment_signature_digest",
-            signature_digest.to_owned(),
+            body_ref.to_owned(),
         )
         .map_err(invalid)?,
         status,
@@ -208,7 +210,7 @@ fn audit_event(
     context: &AdmissionProjectionContext,
     projected_state: AdmissionOperationState,
     result_id: &str,
-    envelope_digest: &str,
+    body_digest: &str,
 ) -> Result<GovernedMutationAuditEvent, AdmissionOperationError> {
     let invalid = |_| AdmissionOperationError::InvalidEconomicMutationBinding;
     Ok(GovernedMutationAuditEvent {
@@ -224,7 +226,7 @@ fn audit_event(
         .map_err(invalid)?,
         record_digest: AdmissionDigest::try_new(
             "factor_assignment_audit_digest",
-            envelope_digest.to_owned(),
+            body_digest.to_owned(),
         )
         .map_err(invalid)?,
     })

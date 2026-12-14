@@ -1,3 +1,5 @@
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
 #[path = "dst/support.rs"]
 mod support;
 

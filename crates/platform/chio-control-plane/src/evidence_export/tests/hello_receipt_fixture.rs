@@ -199,7 +199,10 @@ fn committed_hello_receipt_fixture_is_the_generator_output() {
         &Path::new(EXAMPLE_DIR).join("verifier-trust.json"),
     )
     .test_unwrap();
-    assert_eq!(trust.kernel_keys, vec![kernel_keypair().public_key()]);
+    assert_eq!(
+        trust.receipt_keys().collect::<Vec<_>>(),
+        [&kernel_keypair().public_key()]
+    );
     let verified =
         chio_bundle_verify::verify::verify_package(committed_dir, &trust, None).test_unwrap();
     assert_eq!(verified.package.manifest.counts.tool_receipts, 1);

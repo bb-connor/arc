@@ -1,11 +1,13 @@
 use base64::Engine as _;
-use chio_core::Signature;
+use chio_core::{crypto::SIGNATURE_LEN, Signature};
 use serde_json::Value;
 
 use crate::CredentialError;
 
 pub(super) const MAX_JSON_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_ENCODED_JSON_BYTES: usize = MAX_JSON_BYTES.div_ceil(3) * 4;
+/// Unpadded base64url length of one ML-DSA-87 signature: 6170 characters.
+pub(super) const SIGNATURE_B64URL_LEN: usize = (SIGNATURE_LEN * 4).div_ceil(3);
 
 pub(super) fn decode_compact_jwt_without_signature<F>(
     compact: &str,
@@ -25,7 +27,7 @@ where
     for (part, name, max_encoded) in [
         (parts[0], "header", MAX_ENCODED_JSON_BYTES),
         (parts[1], "payload", MAX_ENCODED_JSON_BYTES),
-        (parts[2], "signature", 86),
+        (parts[2], "signature", SIGNATURE_B64URL_LEN),
     ] {
         if part.len() > max_encoded {
             return Err(error_mapper(format!(
@@ -55,14 +57,8 @@ where
                 "{label} JWT signature is not valid base64url: {error}"
             ))
         })?;
-    if signature_bytes.len() != 64 {
-        return Err(error_mapper(format!(
-            "{label} JWT signature must decode to 64 bytes, got {}",
-            signature_bytes.len()
-        )));
-    }
-    let mut signature_array = [0u8; 64];
-    signature_array.copy_from_slice(&signature_bytes);
+    let signature = Signature::from_bytes(&signature_bytes)
+        .map_err(|error| error_mapper(format!("{label} JWT signature is invalid: {error}")))?;
     let header = chio_core::canonical::UntrustedJsonText::from_wire(&header_bytes, MAX_JSON_BYTES)
         .and_then(|input| input.decode_signed())
         .map_err(|error| error_mapper(format!("{label} JWT header is not valid JSON: {error}")))?;
@@ -72,12 +68,7 @@ where
             .map_err(|error| {
                 error_mapper(format!("{label} JWT payload is not valid JSON: {error}"))
             })?;
-    Ok((
-        header,
-        payload,
-        signing_input,
-        Signature::from_bytes(&signature_array),
-    ))
+    Ok((header, payload, signing_input, signature))
 }
 
 #[cfg(test)]
@@ -86,8 +77,12 @@ mod tests {
 
     #[test]
     fn compact_jwt_bounds_segments_before_base64_allocation() {
-        let key = crate::Keypair::from_seed(&[37; 32]);
-        let compact = crate::sign_jwt_value("JWT", &serde_json::json!({"sub": "a"}), &key)
+        let key = chio_core::Keypair::from_seed(&[37; 32]);
+        let signer = chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::ExemptJws,
+            std::sync::Arc::new(key.clone()),
+        );
+        let compact = crate::sign_jwt_value("JWT", &serde_json::json!({"sub": "a"}), &signer)
             .expect("sign valid JWT");
         let decode = |value: &str| {
             decode_compact_jwt_without_signature(
@@ -110,7 +105,7 @@ mod tests {
         for (index, name, max) in [
             (0, "header", MAX_ENCODED_JSON_BYTES),
             (1, "payload", MAX_ENCODED_JSON_BYTES),
-            (2, "signature", 86),
+            (2, "signature", SIGNATURE_B64URL_LEN),
         ] {
             let oversized = "!".repeat(max + 1);
             let mut parts = original.clone();
@@ -120,5 +115,10 @@ mod tests {
                 .to_string()
                 .contains(&format!("{name} exceeds size limit")));
         }
+    }
+
+    #[test]
+    fn signature_segment_bound_is_one_ml_dsa_87_signature() {
+        assert_eq!(SIGNATURE_B64URL_LEN, 6170);
     }
 }

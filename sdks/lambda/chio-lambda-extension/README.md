@@ -25,6 +25,7 @@ to DynamoDB before answering.
 * **Serves** an HTTP evaluator on `127.0.0.1:9090` that accepts JSON tool
   call descriptions and returns the observed allow / deny outcome with an
   observation ID.
+  An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
 * **Writes through** each observation to a configurable DynamoDB table with
   one `PutItem` before the response is sent. Nothing is buffered, so there
   is no capacity limit and nothing to flush on `SHUTDOWN`.

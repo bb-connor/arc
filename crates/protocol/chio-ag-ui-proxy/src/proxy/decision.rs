@@ -10,8 +10,8 @@ pub enum ProxyDecision {
 /// Errors from the AG-UI proxy.
 #[derive(Debug, thiserror::Error)]
 pub enum AgUiProxyError {
-    #[error("receipt signing failed: {0}")]
-    ReceiptSigning(String),
+    #[error("trusted issuer configuration failed: {0}")]
+    TrustedIssuers(String),
 
     #[error("invalid event: {0}")]
     InvalidEvent(String),

@@ -6,6 +6,7 @@ The extension runs in-process alongside the Lambda function handler and
 exposes an evaluator on `http://127.0.0.1:9090`. This package wraps that
 endpoint with a typed synchronous client and a `@chio_tool` decorator so a
 handler can gate every invocation with a capability check.
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
 
 The extension is a detect-only observer: every response carries
 `authorized: false`, `authoritative: false` and `boundary_class: "detect_only"`.

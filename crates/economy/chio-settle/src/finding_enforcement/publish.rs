@@ -580,7 +580,6 @@ mod remote_tests {
             target_contract: "0x1000000000000000000000000000000000000001".to_owned(),
             vault_id: format!("0x{}", "2".repeat(64)),
             evidence_hash: format!("0x{}", "3".repeat(64)),
-            merkle_root: format!("0x{}", "4".repeat(64)),
             amount: MonetaryAmount {
                 units: 10,
                 currency: "USD".to_owned(),

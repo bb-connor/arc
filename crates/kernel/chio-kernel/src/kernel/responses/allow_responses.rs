@@ -712,7 +712,12 @@ impl ChioKernel {
             // provider can mutate memory. The post-return checkpoint then has
             // only this write's receipt to cover, so an oversized prior tail
             // or an unavailable signer denies before the external effect.
-            let report = store.create_next_receipt_checkpoint(u64::MAX, &self.config.keypair)?;
+            let snapshot = self.authority_snapshot();
+            let checkpoint = snapshot
+                .authorities()
+                .require_checkpoint()
+                .map_err(|error| KernelError::Internal(error.to_string()))?;
+            let report = store.create_next_receipt_checkpoint(u64::MAX, checkpoint)?;
             if report.latest_committed_entry_seq != report.latest_checkpointed_entry_seq {
                 return Err(KernelError::Internal(
                     "Finding memory write checkpoint preflight left an unanchored receipt tail"

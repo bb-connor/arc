@@ -397,7 +397,7 @@
   },
   "verifier-trust.empty-kernel-keys.json": {
     "keyword": "minItems",
-    "path": "/kernel_keys"
+    "path": "/kernels"
   },
   "verifier-trust.unknown-member.json": {
     "keyword": "additionalProperties",

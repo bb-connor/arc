@@ -26,6 +26,14 @@ python3 deploy/cognition-market/render.py \
   --output /tmp/chio-cognition-market.yaml
 ```
 
+The proxy image must be built against OpenSSL 3.5 or later. The proxy offers
+only TLS 1.3 with the hybrid groups `X25519MLKEM768` and `SecP384r1MLKEM1024`,
+and an older OpenSSL refuses to start on those group names. The kubelet's HTTPS
+readiness and liveness probes must also offer `X25519MLKEM768`: Go `crypto/tls`
+offers it by default from Go 1.24, unless the `tlsmlkem=0` GODEBUG setting is in
+effect. Confirm that your cluster's kubelet does before you apply the
+Deployment; a kubelet without the group never sees the pod become ready.
+
 Before applying the Deployment:
 
 1. Apply only the rendered migration Job and its migration NetworkPolicy, then

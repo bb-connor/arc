@@ -44,7 +44,7 @@ impl FixtureAttKeyType {
 #[test]
 fn tdx_verifier_accepts_bound_quote_with_current_collateral() -> Result<(), String> {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let quote = fixture_quote(expect_report_data(&kernel, &receipt_root));
     let verifier = TdxDcapVerifier::with_verification_time(collateral(now), 7, now);
@@ -70,7 +70,7 @@ fn tdx_verifier_accepts_bound_quote_with_current_collateral() -> Result<(), Stri
 #[test]
 fn tdx_verifier_accepts_bound_p384_quote_with_current_collateral() -> Result<(), String> {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let quote = fixture_quote_with_att_key(
         expect_report_data(&kernel, &receipt_root),
@@ -101,7 +101,7 @@ fn tdx_verifier_accepts_bound_p384_quote_with_current_collateral() -> Result<(),
 #[test]
 fn tdx_verifier_rejects_mismatched_report_data() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let quote = fixture_quote([0xAA; 64]);
     let verifier = TdxDcapVerifier::with_verification_time(collateral(now), 7, now);
@@ -119,7 +119,7 @@ fn tdx_verifier_rejects_mismatched_report_data() {
 #[test]
 fn tdx_verifier_rejects_missing_collateral_root() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let quote = fixture_quote(expect_report_data(&kernel, &receipt_root));
     let mut collateral = collateral(now);
@@ -139,7 +139,7 @@ fn tdx_verifier_rejects_missing_collateral_root() {
 #[test]
 fn tdx_verifier_rejects_stale_tcb_recovery_event_id() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let quote = fixture_quote(expect_report_data(&kernel, &receipt_root));
     let verifier = TdxDcapVerifier::with_verification_time(collateral(now), 8, now);
@@ -157,7 +157,7 @@ fn tdx_verifier_rejects_stale_tcb_recovery_event_id() {
 #[test]
 fn tdx_verifier_rejects_non_intel_qe_vendor_id() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let mut quote = fixture_quote(expect_report_data(&kernel, &receipt_root));
     // Flip the vendor id to a non-Intel value.
@@ -177,7 +177,7 @@ fn tdx_verifier_rejects_non_intel_qe_vendor_id() {
 #[test]
 fn tdx_verifier_rejects_unsupported_att_key_type() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let quote = fixture_quote_with_att_key(
         expect_report_data(&kernel, &receipt_root),
@@ -198,7 +198,7 @@ fn tdx_verifier_rejects_unsupported_att_key_type() {
 #[test]
 fn tdx_verifier_rejects_signature_mismatch() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let mut quote = fixture_quote(expect_report_data(&kernel, &receipt_root));
     let Some(last) = quote.last_mut() else {
@@ -220,7 +220,7 @@ fn tdx_verifier_rejects_signature_mismatch() {
 #[test]
 fn tdx_verifier_rejects_oversized_signature_data() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let oversized_len = 128 * 1024 + 1;
     let mut quote = vec![0u8; SIGNATURE_BYTES_OFFSET + oversized_len];
@@ -247,7 +247,7 @@ fn tdx_verifier_rejects_oversized_signature_data() {
 #[test]
 fn tdx_verifier_rejects_collateral_chain_consisting_only_of_root() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let quote = fixture_quote(expect_report_data(&kernel, &receipt_root));
     let mut bad = collateral(now);
@@ -269,7 +269,7 @@ fn tdx_verifier_rejects_collateral_chain_consisting_only_of_root() {
 #[test]
 fn tdx_verifier_rejects_collateral_chain_with_empty_link() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let quote = fixture_quote(expect_report_data(&kernel, &receipt_root));
     let mut bad = collateral(now);
@@ -292,7 +292,7 @@ fn tdx_verifier_rejects_collateral_chain_with_empty_link() {
 #[test]
 fn tdx_verifier_rejects_malformed_or_wrong_tee_quote() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[9u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[9u8; 32]).public_key().id();
     let receipt_root = [8u8; 32];
     let verifier = TdxDcapVerifier::with_verification_time(collateral(now), 7, now);
     let mut wrong_tee = fixture_quote(expect_report_data(&kernel, &receipt_root));

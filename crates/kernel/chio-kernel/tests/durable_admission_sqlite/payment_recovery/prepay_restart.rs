@@ -23,7 +23,7 @@ fn sqlite_review_prepay_restart_retains_exact_debit_and_original_receipt_without
         let fence = authority.mutation_fence();
         let operations = Arc::new(authority.admission_operation_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(keypair.clone()),
+            kernel_config(keypair.clone())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(
@@ -107,7 +107,7 @@ fn sqlite_review_prepay_restart_retains_exact_debit_and_original_receipt_without
     let fence = authority.mutation_fence();
     let operations = Arc::new(authority.admission_operation_store());
     let mut kernel = ChioKernel::new_with_clock(
-        kernel_config(keypair.clone()),
+        kernel_config(keypair.clone())?,
         chio_test_support::clock::clock(),
     );
     kernel.set_durable_admission_store(
