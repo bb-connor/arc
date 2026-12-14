@@ -599,7 +599,7 @@ impl VerifiedChannelTerminalProjectionV1 {
         let receipt_digest = receipt_digest(receipt.receipt())?;
         let expected_receipt_authority_digest = AdmissionDigest::try_new(
             "channel_receipt_authority_digest",
-            derive_channel_receipt_authority_digest(authority.receipt_key())
+            derive_channel_receipt_authority_digest(&authority.receipt_key().id())
                 .map_err(|_| mismatch())?,
         )?;
         let financial = receipt
