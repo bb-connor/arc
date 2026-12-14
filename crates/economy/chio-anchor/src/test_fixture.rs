@@ -282,6 +282,17 @@ fn proof_for_receipt(
     (proof, pins, keys)
 }
 
+/// A complete proof for the fixture operator over `receipt`.
+pub(crate) fn primary_proof_for_receipt(receipt: ChioReceipt) -> AnchorInclusionProof {
+    proof_for_receipt(
+        receipt,
+        subject_keypair(),
+        receipt_keypair(),
+        checkpoint_keypair(),
+    )
+    .0
+}
+
 /// A complete proof for the fixture operator over [`sample_receipt`], built
 /// and verified by `build_anchor_inclusion_proof` under the host pins.
 pub(crate) fn sample_primary_proof() -> AnchorInclusionProof {

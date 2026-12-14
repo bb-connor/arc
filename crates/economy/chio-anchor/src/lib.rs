@@ -377,9 +377,10 @@ mod tests {
         prepare_root_publication, prepare_solana_memo_publication, verify_bitcoin_anchor_for_proof,
         verify_checkpoint_publication_records, verify_ots_proof_for_submission,
         verify_proof_bundle, verify_proof_bundle_with_discovery, AnchorEmergencyControls,
-        AnchorEmergencyMode, AnchorLaneHealthStatus, AnchorLaneKind, AnchorLaneRuntimeStatus,
-        AnchorProofBundle, AnchorRuntimeReport, AnchorServiceConfig, EvmAnchorTarget,
-        SolanaMemoAnchorRecord, CHIO_ANCHOR_PROOF_BUNDLE_SCHEMA, CHIO_ANCHOR_RUNTIME_REPORT_SCHEMA,
+        AnchorEmergencyMode, AnchorInclusionProof, AnchorLaneHealthStatus, AnchorLaneKind,
+        AnchorLaneRuntimeStatus, AnchorProofBundle, AnchorRuntimeReport, AnchorServiceConfig,
+        EvmAnchorTarget, SolanaMemoAnchorRecord, CHIO_ANCHOR_PROOF_BUNDLE_SCHEMA,
+        CHIO_ANCHOR_RUNTIME_REPORT_SCHEMA,
     };
 
     use crate::test_fixture::{
@@ -449,8 +450,12 @@ mod tests {
     }
 
     fn sample_bitcoin_bundle() -> AnchorProofBundle {
-        let proof = sample_primary_proof();
-        let checkpoint = sample_checkpoint();
+        bitcoin_bundle_for(sample_primary_proof())
+    }
+
+    /// The Bitcoin bundle over `proof`, whose checkpoint commits its receipt.
+    fn bitcoin_bundle_for(proof: AnchorInclusionProof) -> AnchorProofBundle {
+        let checkpoint = checkpoint_for(&proof.receipt, checkpoint_keypair());
         let submission = prepare_ots_submission(
             std::slice::from_ref(&checkpoint),
             &[String::from(
