@@ -512,7 +512,12 @@ fn a_witness_takes_an_event_past_a_sealed_recover_and_keeps_its_seal() {
     let recover = fixture.recover(&suspend, &fixture.old.public_key(), 3_000);
     let head = fixture.append_witnessed(&store, &recover);
     store.attach_seal(seal_evidence(&head)).test_unwrap();
-    let next = fixture.suspend(&recover, &fixture.new.public_key(), 3_500);
+    let mut next_body = fixture.suspend_body(&recover, &fixture.new.public_key(), 3_500);
+    next_body.event_id = chio_keyring::EventId::new("event.suspend.recovered").test_unwrap();
+    let next = SignedKeyLogEvent {
+        authorizations: KeyLogAuthorizations::recovery(fixture.quorum(&next_body, &[0, 1])),
+        body: next_body,
+    };
     let candidate = store.append_event(&next, &fixture.operator).test_unwrap();
     let response = store.synchronization_response(None).test_unwrap();
     assert_eq!(
