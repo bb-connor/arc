@@ -108,6 +108,7 @@ fn test_config(joint_authority_db_path: PathBuf) -> TrustServiceConfig {
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: None,

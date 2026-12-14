@@ -82,7 +82,7 @@ fn dispatch_after_refresh(
         "sqlite".into(),
         source.status()?,
     );
-    assert_eq!(status.trusted_public_keys, vec![capability.issuer.to_hex()]);
+    assert_eq!(status.trusted_public_keys, vec![source.authority_public_key()?.to_text()]);
     let clock = Arc::new(MutableClock::new());
     let mut kernel = ChioKernel::new_with_clock(config(), clock.clone());
     // The first HTTP status lookup belongs to initial admission. Hold the

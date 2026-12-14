@@ -57,12 +57,19 @@ impl Fixture {
             .map_err(|response| format!("authority fixture refused: {}", response.status()))?;
         assert_eq!(
             status.trusted_public_keys,
-            vec![admitted.public_key().id().to_hex()]
+            vec![admitted.public_key().to_text()]
         );
         state.receipt_store = Some(Arc::new(SqliteReceiptStore::open_with_clock(
             directory.path().join("receipts.sqlite3"),
             Arc::clone(&state.finding_challenge_clock),
         )?));
+        state.config.federation_identity =
+            Some(Arc::new(chio_core::crypto::DisjointRoleKeys::from_pins([
+                (
+                    chio_core::crypto::AuthorityRole::FederationIdentity,
+                    admitted.public_key(),
+                ),
+            ])?));
         let fixture = Self {
             _directory: directory,
             state,
@@ -98,14 +105,19 @@ impl Fixture {
             note: None,
         };
         let mut registry = FederationAdmissionPolicyRegistry::default();
-        registry.upsert(FederationAdmissionPolicyRecord {
-            schema: crate::federation_policy::FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA.to_string(),
-            published_at: self.now,
-            policy: SignedFederatedOpenAdmissionPolicy::sign(artifact, &self.admitted)?,
-            anti_sybil: Default::default(),
-            minimum_reputation_score,
-            note: None,
-        })?;
+        let keys = self.state.config.federation_identity_keys()?;
+        registry.upsert(
+            FederationAdmissionPolicyRecord {
+                schema: crate::federation_policy::FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA
+                    .to_string(),
+                published_at: self.now,
+                policy: SignedFederatedOpenAdmissionPolicy::sign(artifact, &self.admitted)?,
+                anti_sybil: Default::default(),
+                minimum_reputation_score,
+                note: None,
+            },
+            keys,
+        )?;
         registry.save(
             self.state
                 .config

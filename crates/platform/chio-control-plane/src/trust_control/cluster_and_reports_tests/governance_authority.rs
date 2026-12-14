@@ -901,7 +901,7 @@ async fn confirmed_follower_trusts_only_the_admitted_set_and_never_signs_with_it
 
     let admitted = load_authority_status_for_state(&node.state).test_unwrap();
     let current = node.recovered.public_key();
-    assert_eq!(admitted.trusted_public_keys, vec![current.to_hex()]);
+    assert_eq!(admitted.trusted_public_keys, vec![current.to_text()]);
     let signers = admitted_authority_signers(&node.state).test_unwrap();
     assert_eq!(signers.trusted(), [current.clone()].as_slice());
     assert_eq!(signers.head(), &current);
@@ -1051,12 +1051,12 @@ fn keyring_status(head: &PublicKey, witnessed: &[PublicKey]) -> TrustAuthoritySt
     TrustAuthorityStatus {
         configured: true,
         backend: Some("enterprise_keyring".to_string()),
-        public_key: Some(head.to_hex()),
+        public_key: Some(head.to_text()),
         generation: Some(2),
         rotated_at: Some(ISSUED_AT),
         issuer_state: None,
         applies_to_future_sessions_only: true,
-        trusted_public_keys: witnessed.iter().map(PublicKey::to_hex).collect(),
+        trusted_public_keys: witnessed.iter().map(PublicKey::to_text).collect(),
     }
 }
 
