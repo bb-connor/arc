@@ -413,7 +413,7 @@ mod tests {
         scope::ChioScope,
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core_types::crypto::Keypair;
+    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
     use chio_http_core::{
         http_authority_tool_grant, http_status_scope, HttpReceipt, CHIO_HTTP_STATUS_SCOPE_DECISION,
         CHIO_HTTP_STATUS_SCOPE_FINAL, HTTP_AUTHORITY_SERVER_ID, HTTP_AUTHORITY_TOOL_NAME,
@@ -448,7 +448,11 @@ mod tests {
 
     fn make_service() -> (Keypair, ChioEvaluator) {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair.clone(), "test-policy".to_string());
+        let evaluator = ChioEvaluator::new_ephemeral(
+            crate::evaluator::test_signers(&keypair),
+            "test-policy".to_string(),
+        )
+        .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         (keypair, evaluator)
     }
 
@@ -928,7 +932,11 @@ mod tests {
         let keypair = Keypair::generate();
         // `ChioEvaluator::new` attaches no durable store and does not opt into
         // ephemeral receipts, matching a misconfigured production deployment.
-        let evaluator = ChioEvaluator::new(keypair, "fail-closed-policy".to_string());
+        let evaluator = ChioEvaluator::new(
+            crate::evaluator::test_signers(&keypair),
+            "fail-closed-policy".to_string(),
+        )
+        .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
 
         let inner = tower::service_fn(|_req: http::Request<TestBody>| async {
             panic!("inner should not be called for oversized requests");
@@ -1216,11 +1224,14 @@ mod tests {
             reject,
             ..RecordingReceiptStore::default()
         });
-        let evaluator = ChioEvaluator::builder(Keypair::generate(), "durable-policy".to_string())
-            .receipt_store(store.clone())
-            .allow_ephemeral(true)
-            .build()
-            .unwrap_or_else(|e| panic!("build failed: {e}"));
+        let evaluator = ChioEvaluator::builder(
+            crate::evaluator::test_signers(&Keypair::generate()),
+            "durable-policy".to_string(),
+        )
+        .receipt_store(store.clone())
+        .allow_ephemeral(true)
+        .build()
+        .unwrap_or_else(|e| panic!("build failed: {e}"));
         assert!(evaluator.has_durable_receipt_sink());
         (evaluator, store)
     }
@@ -1268,7 +1279,10 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn conversion_failure_prevents_dispatch() {
         let (mut evaluator, store) = durable_service_fixture(None);
-        evaluator.replace_receipt_sink_key_for_test(Keypair::generate());
+        evaluator.replace_receipt_sink_key_for_test(RoleSigner::new(
+            AuthorityRole::Receipt,
+            Arc::new(Keypair::generate()),
+        ));
         let result = call_pets(evaluator, &store).await;
         assert_persistence_error(result, "failed to convert HTTP receipt for durable storage");
         store.assert_steps(&[ReceiptStep::Kernel]);
@@ -1306,10 +1320,13 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn explicit_ephemeral_service_dispatches_once_without_a_sink() {
-        let evaluator = ChioEvaluator::builder(Keypair::generate(), "test-policy".to_string())
-            .allow_ephemeral(true)
-            .build()
-            .unwrap_or_else(|e| panic!("build failed: {e}"));
+        let evaluator = ChioEvaluator::builder(
+            crate::evaluator::test_signers(&Keypair::generate()),
+            "test-policy".to_string(),
+        )
+        .allow_ephemeral(true)
+        .build()
+        .unwrap_or_else(|e| panic!("build failed: {e}"));
         assert!(!evaluator.has_durable_receipt_sink());
         let trace = Arc::new(RecordingReceiptStore::default());
         let response = call_pets(evaluator, &trace)
@@ -1337,7 +1354,10 @@ mod tests {
     async fn service_persists_http_receipt_to_durable_store() {
         let keypair = Keypair::generate();
         let store = std::sync::Arc::new(RecordingReceiptStore::default());
-        let evaluator = ChioEvaluator::builder(keypair.clone(), "durable-policy".to_string())
+        let receipt_signer = || RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone()));
+        let mut signers = crate::evaluator::test_signers(&Keypair::generate());
+        signers.receipt = receipt_signer();
+        let evaluator = ChioEvaluator::builder(signers, "durable-policy".to_string())
             .receipt_store(store.clone())
             .allow_ephemeral(true)
             .build()
@@ -1371,11 +1391,11 @@ mod tests {
             .unwrap_or_else(|| panic!("missing receipt extension"))
             .clone();
 
-        // Converting the signed HTTP receipt with the kernel keypair reproduces
+        // Converting the signed HTTP receipt with the kernel Receipt signer reproduces
         // the exact core receipt the durable sink appended, so its id must be
         // present in the store after the call.
         let expected = http_receipt
-            .to_chio_receipt_with_keypair(&keypair)
+            .to_chio_receipt(&receipt_signer())
             .unwrap_or_else(|e| panic!("convert failed: {e}"));
         let stored_ids = store.stored_ids();
         assert!(
@@ -1458,11 +1478,14 @@ mod tests {
     async fn service_fails_closed_when_durable_http_receipt_append_fails() {
         let keypair = Keypair::generate();
         let store = std::sync::Arc::new(FailAfterFirstAppend::default());
-        let evaluator = ChioEvaluator::builder(keypair, "durable-policy".to_string())
-            .receipt_store(store)
-            .allow_ephemeral(true)
-            .build()
-            .unwrap_or_else(|e| panic!("build failed: {e}"));
+        let evaluator = ChioEvaluator::builder(
+            crate::evaluator::test_signers(&keypair),
+            "durable-policy".to_string(),
+        )
+        .receipt_store(store)
+        .allow_ephemeral(true)
+        .build()
+        .unwrap_or_else(|e| panic!("build failed: {e}"));
 
         let inner = tower::service_fn(|_req: http::Request<TestBody>| async {
             panic!("inner service must not run when the durable HTTP receipt append fails");

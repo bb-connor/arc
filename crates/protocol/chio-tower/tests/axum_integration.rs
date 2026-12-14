@@ -24,6 +24,18 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 use tower_layer::Layer;
 
+/// Fresh Receipt and Dispatch signers; `capability` holds the Capability slot.
+fn signers(capability: &Keypair) -> chio_http_core::HttpAuthoritySigners {
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+    let signer =
+        |role, keypair: &Keypair| RoleSigner::new(role, std::sync::Arc::new(keypair.clone()));
+    chio_http_core::HttpAuthoritySigners {
+        receipt: signer(AuthorityRole::Receipt, &Keypair::generate()),
+        dispatch: signer(AuthorityRole::Dispatch, &Keypair::generate()),
+        capability: signer(AuthorityRole::Capability, capability),
+    }
+}
+
 fn valid_capability_token_json(id: &str, issuer: &Keypair) -> String {
     let now = chrono::Utc::now().timestamp() as u64;
     let token = CapabilityToken::sign(
@@ -56,7 +68,8 @@ struct AxumChioLayer {
 impl AxumChioLayer {
     fn new(keypair: Keypair, policy_hash: String) -> Self {
         Self {
-            evaluator: ChioEvaluator::new_ephemeral(keypair, policy_hash),
+            evaluator: ChioEvaluator::new_ephemeral(signers(&keypair), policy_hash)
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}")),
         }
     }
 }
