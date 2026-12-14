@@ -149,7 +149,7 @@ pub(super) fn validate_deployment(
     let mut principals = BTreeSet::new();
     for actor in profile.actors.as_slice() {
         let permissions = actor.permissions.as_slice();
-        if !subjects.insert(actor.subject.to_hex())
+        if !subjects.insert(actor.subject.id())
             || !principals.insert(actor.principal.clone())
             || permissions.is_empty()
             || permissions
