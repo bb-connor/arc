@@ -634,10 +634,53 @@ impl ChioKernel {
         )))
     }
 
+    /// Fence one exact automatic dispatch against any future commit.
+    ///
+    /// Fencing can only stop a commit, so it needs no original preparation and
+    /// works from any kernel sharing the executor's durable store, including
+    /// after a restart. The installed executor must match the binding's
+    /// executor ID and generation. A dispatch that already committed is
+    /// refused. Governed dispatches use
+    /// [`Self::terminate_never_committed_active_response`].
+    pub fn fence_never_committed_automatic_active_response(
+        &self,
+        response_plan: &ResponsePlan,
+        binding: &PreparedActiveResponseDispatchBinding,
+    ) -> Result<(), KernelError> {
+        if !matches!(binding.approval, ResponseDispatchApproval::Automatic) {
+            return Err(never_committed_denied(
+                "only an automatic dispatch can be fenced without its original preparation",
+            ));
+        }
+        validate_executable_response_plan_value(response_plan)?;
+        let (expected_subject, _) = validate_prepared_binding(response_plan, binding)?;
+        let installed = self.active_response_executor.as_ref().ok_or_else(|| {
+            never_committed_internal("active-response executor authority is not installed")
+        })?;
+        let _dispatch_gate = installed.dispatch_gate.lock().map_err(|_| {
+            never_committed_internal("active-response executor dispatch gate is poisoned")
+        })?;
+        installed
+            .authority
+            .ensure_ready()
+            .map_err(map_executor_lookup_error)?;
+        if !matches_prepared_executor(&installed.identity, expected_subject, binding)
+            || installed.authority.identity() != installed.identity
+        {
+            return Err(never_committed_denied(
+                "installed executor authority does not match the prepared dispatch",
+            ));
+        }
+        fence_automatic_dispatch(installed, response_plan, binding)
+    }
+
     /// Close one exact prepared dispatch only after the installed executor's
     /// tenant-scoped durable store proves that it never committed.
     /// Expiry waives the current request only. The original preparation is
     /// required in both cases, including after a restart.
+    /// Only a governed fresh preparation can mint `original`, and its owner
+    /// check refuses any other kernel. A restarted or second kernel, or an
+    /// automatic binding, therefore has no token and cannot terminate here.
     pub fn terminate_never_committed_active_response(
         &self,
         original: &super::OriginalActiveResponseAuthority<'_>,
@@ -688,23 +731,7 @@ impl ChioKernel {
         }
         match &binding.approval {
             ResponseDispatchApproval::Automatic => {
-                let outcome = installed
-                    .authority
-                    .fence_uncommitted_automatic_dispatch(response_plan, binding)
-                    .map_err(map_automatic_dispatch_fence_error)?;
-                if installed.authority.identity() != installed.identity {
-                    return Err(never_committed_internal(
-                        "executor authority identity changed during durable dispatch fencing",
-                    ));
-                }
-                match outcome {
-                    AutomaticActiveResponseDispatchFenceOutcome::Fenced => Ok(()),
-                    AutomaticActiveResponseDispatchFenceOutcome::DispatchCommitted => {
-                        Err(never_committed_denied(
-                            "durable executor fencing found a committed dispatch",
-                        ))
-                    }
-                }
+                fence_automatic_dispatch(installed, response_plan, binding)
             }
             ResponseDispatchApproval::Governed {
                 admission_operation_id,
@@ -1094,6 +1121,30 @@ fn try_automatic_recovery_gate<'a>(
                 TryLockError::Poisoned(_) => "active-response executor dispatch gate is poisoned",
             })
         }
+    }
+}
+
+/// Fence an automatic dispatch on the installed executor. The caller holds the
+/// dispatch gate and has matched the executor ID and generation.
+fn fence_automatic_dispatch(
+    installed: &super::active_response_executor::InstalledActiveResponseExecutor,
+    response_plan: &ResponsePlan,
+    binding: &PreparedActiveResponseDispatchBinding,
+) -> Result<(), KernelError> {
+    let outcome = installed
+        .authority
+        .fence_uncommitted_automatic_dispatch(response_plan, binding)
+        .map_err(map_automatic_dispatch_fence_error)?;
+    if installed.authority.identity() != installed.identity {
+        return Err(never_committed_internal(
+            "executor authority identity changed during durable dispatch fencing",
+        ));
+    }
+    match outcome {
+        AutomaticActiveResponseDispatchFenceOutcome::Fenced => Ok(()),
+        AutomaticActiveResponseDispatchFenceOutcome::DispatchCommitted => Err(
+            never_committed_denied("durable executor fencing found a committed dispatch"),
+        ),
     }
 }
 
