@@ -750,17 +750,6 @@ struct ProofRoomDsseSignature {
 }
 
 #[derive(Debug, serde::Deserialize)]
-struct ProofRoomTrustRoots {
-    roots: Vec<ProofRoomTrustedRoot>,
-}
-
-#[derive(Debug, serde::Deserialize)]
-struct ProofRoomTrustedRoot {
-    key_id: String,
-    key_digest: String,
-}
-
-#[derive(Debug, serde::Deserialize)]
 struct ProofRoomClaim {
     claim_id: String,
     #[serde(default)]

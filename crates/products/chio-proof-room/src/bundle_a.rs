@@ -873,6 +873,11 @@ pub(crate) fn verify_bundle_signature(
     Ok(())
 }
 
+/// The bundle-manifest DSSE signer ids the bundle's signed first-run trust
+/// roots authorize. The trust roots verify under a pinned
+/// `ProofBundleIssuer` key (`CHIO_TRANSACTION_TRUSTED_ROOT_KEYS`); a key the
+/// artifact carries is never trusted. The caller still resolves each DSSE
+/// signer through its own independent `ExemptDsse` pins.
 pub(crate) fn trusted_bundle_signer_keys(
     bundle_root: &Path,
     manifest: &ProofRoomBundleManifest,
@@ -890,23 +895,12 @@ pub(crate) fn trusted_bundle_signer_keys(
         "signature_trust_roots_ref",
         Some(PROOF_ROOM_FIRST_RUN_TRUST_ROOTS_SCHEMA),
     )?;
-    let trust_roots: ProofRoomTrustRoots = input::decode(&artifact.bytes)?;
-    if trust_roots.roots.is_empty() {
-        return Err(("proof-room.signature.trust-roots-missing".to_string()).into());
-    }
-    let mut trusted = BTreeSet::new();
-    for root in trust_roots.roots {
-        if root.key_id.is_empty() || root.key_digest.is_empty() {
-            return Err(("proof-room.signature.trust-root-field-missing".to_string()).into());
-        }
-        if root.key_digest != sha256_hex(root.key_id.as_bytes()) {
-            return Err(("proof-room.signature.trust-root-digest-mismatch".to_string()).into());
-        }
-        let key_id = chio_core_types::crypto::KeyId::from_hex(&root.key_id)
-            .map_err(|error| format!("proof-room.signature.trust-root-key-invalid: {error}"))?;
-        trusted.insert(key_id);
-    }
-    Ok(trusted)
+    let issuer_keys = crate::transaction_trusted_root_keys_from_env()
+        .map_err(|error| format!("proof-room.signature.trust-roots-untrusted: {error}"))?;
+    let trust_roots =
+        chio_transaction_passport::verify_first_run_trust_roots(&artifact.bytes, &issuer_keys)
+            .map_err(|error| format!("proof-room.signature.trust-roots-invalid: {error}"))?;
+    Ok(trust_roots.dsse_signer_ids.into_iter().collect())
 }
 
 pub(crate) fn dsse_pre_auth_encoding(payload_type: &str, payload: &[u8]) -> Vec<u8> {

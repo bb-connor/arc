@@ -9,10 +9,15 @@ use crate::{
 };
 
 pub(crate) const TEST_SIGNATURE_SEED: [u8; 32] = [7; 32];
+/// The fixture `ProofBundleIssuer` seed that signs first-run trust roots;
+/// `TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS` pins its key.
+pub(crate) const TEST_TRUST_ROOTS_ISSUER_SEED: [u8; 32] = [11; 32];
 pub(crate) const TEST_RECEIPT_SEED: [u8; 32] = [23; 32];
 pub(crate) const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &[u8] = &[31];
 pub(crate) const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
-pub(crate) const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[7, 11];
+/// The `ExemptDsse` seed shipped fixture bundles are signed with (chio-cli
+/// `FIXTURE_BUNDLE_DSSE_SEED`).
+pub(crate) const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[12];
 pub(crate) const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[7, 11, 54];
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS: &[u8] = &[9];
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS: &[u8] = &[7];
@@ -473,21 +478,55 @@ pub(crate) fn write_ui_report_and_rehash_manifest(
     Ok(())
 }
 
+/// Rewrite the bundle's first-run trust roots so they authorize the test
+/// DSSE signer, signed by the fixture `ProofBundleIssuer` key that
+/// `CHIO_TRANSACTION_TRUSTED_ROOT_KEYS` pins.
 fn trust_test_bundle_signer(bundle: &Path) -> Result<String, Box<dyn Error>> {
-    let test_key_id = Keypair::from_seed(&TEST_SIGNATURE_SEED)
-        .public_key()
-        .id()
-        .to_hex();
     let trust_roots_path = bundle.join("artifacts/authority/trust-roots.json");
-    let mut trust_roots: serde_json::Value = serde_json::from_slice(&fs::read(&trust_roots_path)?)?;
-    let root = trust_roots["roots"]
-        .as_array_mut()
-        .and_then(|roots| roots.first_mut())
-        .ok_or("trust roots missing")?;
-    root["key_id"] = serde_json::Value::String(test_key_id.clone());
-    root["key_digest"] = serde_json::Value::String(super::sha256_hex(test_key_id.as_bytes()));
-    fs::write(&trust_roots_path, json_bytes(&trust_roots)?)?;
+    let existing: serde_json::Value = serde_json::from_slice(&fs::read(&trust_roots_path)?)?;
+    let id = existing["id"]
+        .as_str()
+        .unwrap_or("trust-roots-test-bundle")
+        .to_string();
+    let trust_roots = signed_test_trust_roots(&id, &[TEST_SIGNATURE_SEED])?;
+    fs::write(&trust_roots_path, json_bytes(&serde_json::to_value(&trust_roots)?)?)?;
     sha256_file(&trust_roots_path)
+}
+
+/// First-run trust roots for the test bundle issuer that authorize the DSSE
+/// signers with `dsse_seeds`.
+pub(crate) fn signed_test_trust_roots(
+    id: &str,
+    dsse_seeds: &[[u8; 32]],
+) -> Result<chio_transaction_passport::FirstRunTrustRoots, Box<dyn Error>> {
+    let issuer = chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::ProofBundleIssuer,
+        std::sync::Arc::new(Keypair::from_seed(&TEST_TRUST_ROOTS_ISSUER_SEED)),
+    );
+    let issuer_id = Keypair::from_seed(&TEST_TRUST_ROOTS_ISSUER_SEED)
+        .public_key()
+        .id();
+    let mut dsse_signer_ids = dsse_seeds
+        .iter()
+        .map(|seed| Keypair::from_seed(seed).public_key().id())
+        .collect::<Vec<_>>();
+    dsse_signer_ids.sort();
+    let mut trust_roots = chio_transaction_passport::FirstRunTrustRoots {
+        schema: "chio.proof.first-run.trust-roots.v1".to_string(),
+        id: id.to_string(),
+        trust_domain: "chio-proof-room:test-bundle".to_string(),
+        signer: issuer_id,
+        roots: vec![chio_transaction_passport::FirstRunTrustRootEntry {
+            label: "proof-bundle-issuer".to_string(),
+            key_id: issuer_id,
+        }],
+        dsse_signer_ids,
+        signature: chio_core_types::crypto::Signature::from_bytes(
+            &[0; chio_core_types::crypto::SIGNATURE_LEN],
+        )?,
+    };
+    chio_transaction_passport::sign_first_run_trust_roots(&mut trust_roots, &issuer)?;
+    Ok(trust_roots)
 }
 
 pub(crate) fn sign_bundle_signature_with_key(

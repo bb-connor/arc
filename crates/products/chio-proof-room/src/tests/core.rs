@@ -865,17 +865,13 @@ fn rejects_detached_signature_trusted_only_by_bundle_supplied_roots() -> Result<
     let work = tempfile::tempdir()?;
     copy_dir_all(&source, work.path())?;
 
+    // The pinned issuer authorizes the attacker's DSSE key, but no
+    // ExemptDsse pin names it: the bundle's own roots never make a key
+    // trusted.
     let attacker_keypair = Keypair::from_seed(&[8; 32]);
-    let attacker_key_id = attacker_keypair.public_key().id().to_hex();
+    let trust_roots = signed_test_trust_roots("trust-roots-attacker", &[[8; 32]])?;
     let trust_roots_path = work.path().join("artifacts/authority/trust-roots.json");
-    let mut trust_roots: serde_json::Value = serde_json::from_slice(&fs::read(&trust_roots_path)?)?;
-    let root = trust_roots["roots"]
-        .as_array_mut()
-        .and_then(|roots| roots.first_mut())
-        .ok_or("trust roots missing")?;
-    root["key_id"] = serde_json::Value::String(attacker_key_id.clone());
-    root["key_digest"] = serde_json::Value::String(sha256_hex(attacker_key_id.as_bytes()));
-    fs::write(&trust_roots_path, json_bytes(&trust_roots)?)?;
+    fs::write(&trust_roots_path, json_bytes(&serde_json::to_value(&trust_roots)?)?)?;
     let trust_roots_sha256 = sha256_file(&trust_roots_path)?;
     update_evidence_graph_node_hash(
         work.path(),
@@ -896,6 +892,98 @@ fn rejects_detached_signature_trusted_only_by_bundle_supplied_roots() -> Result<
         error
             .to_string()
             .contains("proof-room.signature.signer-untrusted"),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// Write `trust_roots` into a copy of the first-run bundle, re-bind the
+/// manifest and sign it with the pinned test DSSE key.
+fn first_run_bundle_with_trust_roots(
+    trust_roots: &serde_json::Value,
+) -> Result<tempfile::TempDir, Box<dyn Error>> {
+    let root = repo_root()?;
+    let source = root.join("fixtures/proof-room/first-run/single-call-authority/proof-room-bundle");
+    let work = tempfile::tempdir()?;
+    copy_dir_all(&source, work.path())?;
+    let trust_roots_path = work.path().join("artifacts/authority/trust-roots.json");
+    fs::write(&trust_roots_path, json_bytes(trust_roots)?)?;
+    let trust_roots_sha256 = sha256_file(&trust_roots_path)?;
+    update_evidence_graph_node_hash(
+        work.path(),
+        "artifacts/authority/trust-roots.json",
+        &trust_roots_sha256,
+    )?;
+    refresh_source_roots_and_manifest(
+        work.path(),
+        Some(("artifacts/authority/trust-roots.json", trust_roots_sha256)),
+    )?;
+    sign_bundle_signature_with_key(work.path(), &Keypair::from_seed(&TEST_SIGNATURE_SEED))?;
+    Ok(work)
+}
+
+fn assert_trust_roots_refused(work: &tempfile::TempDir) -> Result<(), Box<dyn Error>> {
+    let error = verify_proof_room_bundle(&work.path().join("manifest.json"))
+        .err()
+        .ok_or("bundle with untrusted first-run trust roots unexpectedly verified")?;
+    assert!(
+        error
+            .to_string()
+            .contains("proof-room.signature.trust-roots-invalid"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_trust_roots_signed_by_an_unpinned_issuer() -> Result<(), Box<dyn Error>> {
+    let attacker_issuer = chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::ProofBundleIssuer,
+        std::sync::Arc::new(Keypair::from_seed(&[8; 32])),
+    );
+    let attacker_id = Keypair::from_seed(&[8; 32]).public_key().id();
+    let mut trust_roots = signed_test_trust_roots("trust-roots-attacker", &[TEST_SIGNATURE_SEED])?;
+    trust_roots.signer = attacker_id;
+    trust_roots.roots = vec![chio_transaction_passport::FirstRunTrustRootEntry {
+        label: "proof-bundle-issuer".to_string(),
+        key_id: attacker_id,
+    }];
+    chio_transaction_passport::sign_first_run_trust_roots(&mut trust_roots, &attacker_issuer)?;
+    let work = first_run_bundle_with_trust_roots(&serde_json::to_value(&trust_roots)?)?;
+    assert_trust_roots_refused(&work)
+}
+
+#[test]
+fn rejects_trust_roots_whose_dsse_signers_were_edited_after_signing() -> Result<(), Box<dyn Error>>
+{
+    let mut trust_roots =
+        serde_json::to_value(signed_test_trust_roots("trust-roots-edited", &[[8; 32]])?)?;
+    trust_roots["dsse_signer_ids"] = serde_json::json!([Keypair::from_seed(&TEST_SIGNATURE_SEED)
+        .public_key()
+        .id()
+        .to_hex()]);
+    let work = first_run_bundle_with_trust_roots(&trust_roots)?;
+    assert_trust_roots_refused(&work)
+}
+
+#[test]
+fn rejects_unsigned_legacy_trust_roots() -> Result<(), Box<dyn Error>> {
+    let key_id = Keypair::from_seed(&TEST_SIGNATURE_SEED)
+        .public_key()
+        .id()
+        .to_hex();
+    let legacy = serde_json::json!({
+        "schema": "chio.proof.first-run.trust-roots.v1",
+        "id": "trust-roots-legacy",
+        "trust_domain": "chio-proof-room:legacy",
+        "roots": [{ "subject": "did:chio:test", "key_id": key_id, "key_digest": sha256_hex(key_id.as_bytes()) }],
+    });
+    let work = first_run_bundle_with_trust_roots(&legacy)?;
+    let error = verify_proof_room_bundle(&work.path().join("manifest.json"))
+        .err()
+        .ok_or("unsigned legacy trust roots unexpectedly verified")?;
+    assert!(
+        error.to_string().contains("proof-room.schema"),
         "{error}"
     );
     Ok(())
