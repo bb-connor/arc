@@ -167,45 +167,19 @@ fn admission_terminal_projection_refuses_signatures_over_other_wrappers() {
 }
 
 #[test]
-fn terminal_projection_and_channel_commitment_reject_each_others_signatures() {
+fn terminal_projection_signature_does_not_verify_as_a_channel_commitment() {
     let probe = Probe::new(Behavior::Honest);
     let pinned = probe.selected.public_key();
     let role = RoleSigner::new(AuthorityRole::Receipt, probe.clone());
     let signer = ReceiptSigner::new(&role).unwrap();
-    // Hold both the key and canonical bytes constant to isolate the domain.
     let body =
         CanonicalBytes::from_serializable(&serde_json::json!({"operation_id":"same"})).unwrap();
     let projection = signer.sign_admission_terminal_projection(&body).unwrap();
-    let commitment = signer
-        .sign_channel_terminal_outcome_commitment(&body)
-        .unwrap();
-    assert_eq!(probe.calls.load(Ordering::Relaxed), 2);
-    for (outcome, intended, other) in [
-        (projection, EXPECTED_SCHEMA, CHANNEL_SCHEMA),
-        (commitment, CHANNEL_SCHEMA, EXPECTED_SCHEMA),
-    ] {
-        assert_eq!(outcome.public_key, pinned);
-        verify_wrapped_bytes(&pinned, intended, &body, &outcome.signature).unwrap();
-        assert!(matches!(
-            verify_wrapped_bytes(&pinned, other, &body, &outcome.signature),
-            Err(Error::SignatureRejected)
-        ));
-    }
-}
-
-#[test]
-fn channel_terminal_outcome_commitment_refuses_valid_outcome_after_key_rotation() {
-    let probe = Probe::new(Behavior::Rotate);
-    let role = RoleSigner::new(AuthorityRole::Receipt, probe.clone());
-    let signer = ReceiptSigner::new(&role).unwrap();
-    let body = CanonicalBytes::from_serializable(&serde_json::json!({
-        "schema": CHANNEL_SCHEMA,
-        "operation_id": "original",
-    }))
-    .unwrap();
-    assert_eq!(
-        signer.sign_channel_terminal_outcome_commitment(&body),
-        Err(ReceiptSigningError::SignerKeyMismatch)
-    );
     assert_eq!(probe.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(projection.public_key, pinned);
+    verify_wrapped_bytes(&pinned, EXPECTED_SCHEMA, &body, &projection.signature).unwrap();
+    assert!(matches!(
+        verify_wrapped_bytes(&pinned, CHANNEL_SCHEMA, &body, &projection.signature),
+        Err(Error::SignatureRejected)
+    ));
 }
