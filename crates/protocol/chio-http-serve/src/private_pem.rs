@@ -95,11 +95,11 @@ mod tests {
     #[test]
     fn accepted_der_has_wiping_ownership_and_every_extra_block_is_refused() -> TestResult {
         fn wiping<T: zeroize::ZeroizeOnDrop>(_: &T) {}
-        let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
-        let pem = identity.key_pair.serialize_pem();
+        let fixture = chio_pki::fixtures::chio_fixture(&["localhost"])?;
+        let pem = &fixture.leaf_key_pem;
         let key = private_key(pem.as_bytes())?;
         wiping(&key);
-        assert_eq!(key.secret_der(), identity.key_pair.serialize_der());
+        assert_eq!(key.secret_der(), fixture.leaf_key_der.secret_pkcs8_der());
         for suffix in [
             pem.as_str(),
             "-----BEGIN PRIVATE-MARKER-----\n",

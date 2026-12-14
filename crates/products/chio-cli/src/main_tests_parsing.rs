@@ -67,7 +67,11 @@ fn api_protect_subcommand_parses() {
                     receipt_retention: _,
                 },
         } => {
-            let transport: chio_http_serve::ServerTransportConfig = transport.into();
+            let transport = transport.into_config(ProfileWhenAbsent::Refuse).unwrap();
+            assert_eq!(
+                transport.tls_profile,
+                chio_http_serve::ListenerProfile::Chio
+            );
             assert!(transport.tls_cert.is_none() && transport.tls_key.is_none());
             assert!(!transport.allow_plaintext);
             assert_eq!(upstream, "http://127.0.0.1:8080");
@@ -733,4 +737,139 @@ fn pki_issue_leaf_parses_names_usage_and_default_validity() {
         }
         _ => panic!("expected chio pki issue-leaf"),
     }
+}
+const API_PROTECT: &[&str] = &["chio", "api", "protect", "--upstream", "http://127.0.0.1:1"];
+const MCP_SERVE_HTTP: &[&str] = &[
+    "chio",
+    "mcp",
+    "serve-http",
+    "--policy",
+    "policy.yaml",
+    "--server-id",
+    "test",
+    "--cage-policy",
+    "cage.json",
+    "--cage-policy-signer",
+    "signer",
+];
+const MCP_SERVE_HTTP_TAIL: &[&str] = &["--", "/bin/true"];
+const START: &[&str] = &["chio", "start"];
+const TRUST_SERVE: &[&str] = &["chio", "trust", "serve", "--access-config", "access.toml"];
+const TLS_PAIR: &[&str] = &["--tls-cert", "cert.pem", "--tls-key", "key.pem"];
+
+fn argv(base: &[&str], flags: &[&[&str]], tail: &[&str]) -> Vec<String> {
+    base.iter()
+        .chain(flags.iter().flat_map(|flag| flag.iter()))
+        .chain(tail.iter())
+        .map(|arg| (*arg).to_owned())
+        .collect()
+}
+
+/// Parse `argv` and convert the transport flags of whichever listener
+/// command it names, with the profile rule that command's dispatch uses.
+fn listener_config(
+    argv: Vec<String>,
+) -> Result<chio_http_serve::ServerTransportConfig, Box<dyn std::error::Error>> {
+    let config = match parse_cli(argv)?.command {
+        Commands::Api {
+            command: ApiCommands::Protect { transport, .. },
+        }
+        | Commands::Mcp {
+            command: McpCommands::ServeHttp { transport, .. },
+        }
+        | Commands::Start { transport, .. } => transport.into_config(ProfileWhenAbsent::Refuse)?,
+        Commands::Trust {
+            command: TrustCommands::Serve { transport, .. },
+        } => transport.into_config(ProfileWhenAbsent::Chio)?,
+        _ => return Err("not a listener command".into()),
+    };
+    Ok(config)
+}
+
+fn assert_profile_required(argv: Vec<String>) {
+    let error = listener_config(argv)
+        .err()
+        .expect("TLS without --tls-profile must be refused");
+    let text = error.to_string();
+    assert!(
+        text.contains("--tls-profile is required")
+            && text.contains("chio:")
+            && text.contains("public:"),
+        "wrong refusal: {text}"
+    );
+}
+
+/// The four conversions every command that refuses a silent profile must pass.
+fn assert_refuses_tls_without_a_profile(base: &[&str], tail: &[&str]) {
+    use chio_http_serve::ListenerProfile;
+    assert_profile_required(argv(base, &[TLS_PAIR], tail));
+    for (value, expected) in [
+        ("public", ListenerProfile::Public),
+        ("chio", ListenerProfile::Chio),
+    ] {
+        let config = listener_config(argv(base, &[TLS_PAIR, &["--tls-profile", value]], tail))
+            .expect("an explicit profile converts");
+        assert_eq!(config.tls_profile, expected);
+        assert!(config.tls_cert.is_some() && config.tls_key.is_some());
+    }
+    let config = listener_config(argv(base, &[], tail)).expect("no TLS converts");
+    assert!(config.tls_cert.is_none() && config.tls_key.is_none());
+}
+
+#[test]
+fn server_transport_profile_defaults_to_chio_and_parses_public() {
+    use chio_http_serve::ListenerProfile;
+    let config = listener_config(argv(TRUST_SERVE, &[TLS_PAIR], &[])).unwrap();
+    assert_eq!(config.tls_profile, ListenerProfile::Chio);
+    let config = listener_config(argv(
+        TRUST_SERVE,
+        &[TLS_PAIR, &["--tls-profile", "public"]],
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(config.tls_profile, ListenerProfile::Public);
+    for (base, tail) in [
+        (API_PROTECT, &[][..]),
+        (MCP_SERVE_HTTP, MCP_SERVE_HTTP_TAIL),
+        (START, &[][..]),
+        (TRUST_SERVE, &[][..]),
+    ] {
+        // A profile has no meaning without a certificate.
+        assert!(parse_cli(argv(base, &[&["--tls-profile", "public"]], tail)).is_err());
+        // No value widens a profile or names a third one.
+        assert!(parse_cli(argv(
+            base,
+            &[TLS_PAIR, &["--tls-profile", "classical"]],
+            tail
+        ))
+        .is_err());
+    }
+}
+
+#[test]
+fn api_protect_with_tls_and_no_profile_is_refused() {
+    assert_refuses_tls_without_a_profile(API_PROTECT, &[]);
+}
+
+#[test]
+fn mcp_serve_http_with_tls_and_no_profile_is_refused() {
+    assert_refuses_tls_without_a_profile(MCP_SERVE_HTTP, MCP_SERVE_HTTP_TAIL);
+}
+
+#[test]
+fn start_with_tls_and_no_profile_is_refused() {
+    assert_refuses_tls_without_a_profile(START, &[]);
+}
+
+#[test]
+fn start_without_tls_flags_is_unaffected() {
+    let config = listener_config(argv(START, &[], &[])).unwrap();
+    assert!(config.tls_cert.is_none() && config.tls_key.is_none());
+    assert!(!config.allow_plaintext);
+}
+
+#[test]
+fn other_commands_keep_the_chio_default() {
+    let config = listener_config(argv(TRUST_SERVE, &[TLS_PAIR], &[])).unwrap();
+    assert_eq!(config.tls_profile, chio_http_serve::ListenerProfile::Chio);
 }

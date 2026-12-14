@@ -2,7 +2,6 @@
 
 import copy
 import json
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,19 +40,33 @@ class MediationTests(unittest.TestCase):
                 value({"verdict": "allow", "output": {"kind": "value", "value": invalid}})
             self.assertEqual(caught.exception.code, code)
 
-    def test_resource_certificate_is_a_server_leaf(self):
+    # #2054 moves certificate checks to Rust. See leaf_usage_sets_extended_key_usage,
+    # leaf_names_are_subject_alternative_names and the CLI file/pin test
+    # pki_pinned_leaf_writes_files_and_prints_only_the_pin.
+    def test_resource_gateway_asks_chio_for_the_certificate(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            with patch.object(ResourceGateway, "_spawn"), patch("resources.wait_line"):
-                with ResourceGateway(Path(__file__), "tenant", directory, {}) as gateway:
-                    certificate = subprocess.run(
-                        ["openssl", "x509", "-in", str(gateway.root / "cert.pem"),
-                         "-noout", "-text"],
-                        check=True, capture_output=True, text=True,
-                    ).stdout
-                    self.assertIn("CA:FALSE", certificate)
-                    self.assertIn("TLS Web Server Authentication", certificate)
-                    self.assertIn("DNS:postgres-jobs.chio.invalid", certificate)
+            root = directory / "resources"
+            chio = directory / "chio"
+
+            def issue(command, cwd):
+                self.assertNotEqual(command[0], "openssl")
+                (root / "cert.der").write_bytes(bytes([255]) * 8000)
+
+            with patch.object(ResourceGateway, "_spawn") as spawn, patch("resources.wait_line"), \
+                    patch("host.command", side_effect=issue) as command:
+                with ResourceGateway(chio, Path(__file__), "tenant", directory, {}) as gateway:
+                    command.assert_called_once_with(
+                        [chio, "pki", "pinned-leaf", "--dns", "postgres-jobs.chio.invalid",
+                         "--validity-days", "1", "--out-cert", root / "cert.der",
+                         "--out-key", root / "key.der"], directory)
+                    self.assertEqual([r["tool"] for r in gateway.routes], list(OPERATIONS))
+                    configs = [call.args[0][-1] for call in spawn.call_args_list]
+                    self.assertEqual(len(configs), 2)
+                    self.assertTrue(all(path.stat().st_size <= 131072 for path in configs))
+                    self.assertEqual([endpoint["operation"] for path in configs
+                                      for endpoint in json.loads(path.read_text())["endpoints"]],
+                                     list(OPERATIONS))
 
     def test_wrong_tenant_route_and_duplicate_operation_refuse_before_initialization(self):
         routes = [{"quota": {"server_id": server(tool), "tool_name": tool},
