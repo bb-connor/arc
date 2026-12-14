@@ -236,11 +236,11 @@ fn verified_batch(
         signer_key_epoch: current.view().signer_key_epoch,
         anchor_signature: String::new(),
     };
-    batch.seal(&Keypair::from_seed(&[61; 32]))?;
+    batch.seal(&anchor_signer(), &anchor_pins()?)?;
     Ok(verify_economic_state_batch_advance(
         current,
         batch,
-        &anchor_pins(),
+        &anchor_pins()?,
         &DirectTransitionVerifier,
     )?)
 }
@@ -294,7 +294,7 @@ fn dispatch_advance(
     cache.record_anchor_advanced(
         &advance,
         &committed,
-        &anchor_pins(),
+        &anchor_pins()?,
         &fixture.fence,
         DISPATCH_ANCHOR_AT - 1,
     )?;
@@ -388,10 +388,10 @@ fn terminal_receipt(
             })),
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: flow.kernel_key.public_key(),
-            bbs_projection_version: None,
+            signer: flow.kernel_key.public_key().id(),
+            subject: None,
         },
-        &flow.kernel_key,
+        &role_signer(AuthorityRole::Receipt, &flow.kernel_key),
     )?;
     Ok(VerifiedAdmissionReceipt::from_kernel_verified_for_test(
         raw,
@@ -514,7 +514,7 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
             &next_body,
             flow.trust.payee_id.clone(),
             flow.trust.payee_key_epoch,
-            &flow.payee_key,
+            &role_signer(AuthorityRole::Subject, &flow.payee_key),
         )?,
         body: next_body,
     };
@@ -525,6 +525,7 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
         &channel_receipt,
         &flow.open,
         &flow.trust,
+        &channel_keys()?,
     )?;
     let admitted_lifecycle = flow.reservation.snapshot().lifecycle();
     let admitted_escrow = flow.reservation.snapshot().escrow();
@@ -689,7 +690,7 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
         .record_anchor_advanced(
             &advance,
             &committed,
-            &anchor_pins(),
+            &anchor_pins()?,
             &fixture.fence,
             TERMINAL_ANCHOR_AT,
         )?;
