@@ -442,6 +442,7 @@ impl ChioKernel {
             dispatch_worker_count: 1,
             revocation_store: Arc::new(InMemoryRevocationStore::new()),
             capability_issuance_admission_authority: None,
+            capability_issuance_policy: None,
             active_response_requirement_resolver: None,
             active_response_finding_authority: None,
             active_response_executor: None,
@@ -1236,6 +1237,11 @@ impl ChioKernel {
         })?;
         self.capability_issuance_admission_authority = Some(authority);
         Ok(())
+    }
+
+    /// Install the host policy every local capability issuance must pass.
+    pub fn set_capability_issuance_policy(&mut self, policy: Arc<dyn CapabilityIssuancePolicy>) {
+        self.capability_issuance_policy = Some(policy);
     }
 
     /// Install the trusted host authority used by session-backed tool calls.

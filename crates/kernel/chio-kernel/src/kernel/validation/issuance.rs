@@ -44,6 +44,9 @@ impl ChioKernel {
         ttl_seconds: u64,
     ) -> Result<CapabilityToken, KernelError> {
         crate::ensure_capability_issuance_supported(scope)?;
+        if let Some(policy) = self.capability_issuance_policy.as_ref() {
+            policy.authorize(subject, scope, ttl_seconds)?;
+        }
         self.capability_issuance_now()?;
         let (authority, issuer) = self.unbound_local_issuer(snapshot)?;
         let capability = authority.issue_capability(subject, scope.clone(), ttl_seconds)?;
