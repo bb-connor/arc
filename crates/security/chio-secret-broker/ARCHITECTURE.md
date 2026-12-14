@@ -86,7 +86,7 @@ uses the duplicate-aware signed JSON decoder before structural validation.
 
 `issue_capability` signs canonical JSON with a domain separator and checks the
 returned identity and strict signature. `verify_capability` additionally pins
-issuer, audience, algorithm, and the half-open validity interval.
+issuer, audience, and the half-open validity interval.
 `verify_request_proof` checks the configured caller key and signed request
 bindings; its caller must authenticate the capability separately. Digest helpers have distinct contracts: `capability_digest` canonicalizes and
 hashes its input without authenticating it.

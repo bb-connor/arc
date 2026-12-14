@@ -285,10 +285,8 @@ fn completed_response_after_restart(extra_headers: Vec<HeaderField>) -> BrokerEx
         crate::receipt::SqliteBrokerReceiptSink::open(&receipt_path, receipt_signer.public_key())
             .test_expect("reopened receipt sink"),
     );
-    let audit_authority_broker_signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[71; 32])));
-    let audit_authority_signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[72; 32])));
+    let audit_authority_broker_signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[71; 32]));
+    let audit_authority_signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[72; 32]));
     let restarted = BrokerService::new_production(
         BrokerServiceConfig {
             audience: "broker-service".to_string(),
@@ -318,7 +316,7 @@ fn completed_response_after_restart(extra_headers: Vec<HeaderField>) -> BrokerEx
                 authority_signer: audit_authority_signer,
             }),
             receipt_sink: reopened_receipts,
-            receipt_signer: Arc::new(Ed25519Backend::new(receipt_signer)),
+            receipt_signer: Arc::new(receipt_signer),
             migration_enforcer: crate::migration::TestBrokerMigrationEnforcer::new(vec![
                 "generic-https".to_string(),
             ]),
@@ -583,7 +581,7 @@ fn response_signing_failure_is_committed_terminal_and_exact_retry_never_resends(
             maximum_executions: 1,
             fail_transport: false,
             deny_capture: false,
-            receipt_signer: Arc::new(FailFirstSigningBackend {
+            receipt_signer: Arc::new(FailFirstSigner {
                 keypair: Keypair::from_seed(&[3; 32]),
                 fail_next: AtomicBool::new(true),
             }),

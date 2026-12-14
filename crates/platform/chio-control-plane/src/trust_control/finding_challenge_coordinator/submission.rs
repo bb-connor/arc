@@ -50,7 +50,7 @@ impl FindingChallengeCoordinator {
                         "audit_epoch_envelope_sha256",
                     ));
                 }
-                if challenge.signer_key != round.epoch.signer_key {
+                if challenge.signer != round.epoch.signer {
                     return Err(ChallengeCoordinatorError::AuditRoundBinding(
                         "challenge_signer",
                     ));
@@ -68,8 +68,25 @@ impl FindingChallengeCoordinator {
                 .key()
                 .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("audit"))?,
         };
-        verify_signed_challenge(challenge, &audit_authority)
-            .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
+        // A buyer challenger must be an enrolled market party; the pin comes
+        // from the market configuration, not from the challenge.
+        let pinned_challenger = match &body.authorization {
+            FindingChallengeAuthorization::BuyerSubmission(submission) => Some(
+                self.market_config
+                    .enrolled_party(&submission.challenger)
+                    .ok_or(ChallengeCoordinatorError::AuthorityPinMismatch(
+                        "challenger",
+                    ))?,
+            ),
+            FindingChallengeAuthorization::VenueAudit(_) => None,
+        };
+        verify_signed_challenge(
+            challenge,
+            &audit_authority.id(),
+            pinned_challenger.as_ref(),
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
         if body.filed_at > now {
             return Err(ChallengeCoordinatorError::FilingClock);
         }

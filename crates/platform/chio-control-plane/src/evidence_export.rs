@@ -481,7 +481,7 @@ pub fn cmd_evidence_federation_policy_create(
         println!("partner:             {}", policy.body.partner);
         println!(
             "signer_public_key:   {}",
-            policy.body.signer_public_key.to_hex()
+            policy.body.signer_public_key.id().to_hex()
         );
         println!("require_proofs:      {}", policy.body.require_proofs);
     }
@@ -855,7 +855,7 @@ pub(crate) fn build_federated_share_import(
         exported_at: package.manifest.exported_at,
         issuer: federation_policy.body.issuer.clone(),
         partner: federation_policy.body.partner.clone(),
-        signer_public_key: federation_policy.body.signer_public_key.to_hex(),
+        signer_public_key: federation_policy.body.signer_public_key.to_text(),
         require_proofs: federation_policy.body.require_proofs,
         query_json: serde_json::to_string(&package.bundle.query)?,
         tool_receipts: package

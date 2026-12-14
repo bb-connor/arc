@@ -173,7 +173,7 @@ fn raw_attestation_export_import_cannot_restore_authority() {
                 signed_result,
                 local_policy: RuntimeAttestationImportedAppraisalPolicy {
                     trusted_issuers: vec!["trusted-exporter".to_owned()],
-                    trusted_signer_keys: vec![authority.public_key().to_hex()],
+                    trusted_signer_keys: vec![authority.public_key().to_text()],
                     allowed_verifier_families: vec![AttestationVerifierFamily::AzureMaa],
                     max_result_age_seconds: Some(120),
                     max_evidence_age_seconds: Some(120),

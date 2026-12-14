@@ -88,8 +88,8 @@ fn hello_bundle() -> EvidenceExportBundle {
             evidence: Vec::new(),
             metadata: Some(serde_json::json!({
                 "attribution": {
-                    "subject_key": agent.public_key().to_hex(),
-                    "issuer_key": kernel.public_key().to_hex(),
+                    "subject_key": agent.public_key().id().to_hex(),
+                    "issuer_key": kernel.public_key().id().to_hex(),
                     "delegation_depth": 0,
                     "grant_index": 0,
                 }

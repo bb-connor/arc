@@ -372,7 +372,7 @@ impl FindingOperatorPurchaseExecutor {
             .find(|credential| credential.principal_id == authenticated.principal_id())
             .filter(|credential| {
                 credential.signing_key.public_key() == *authenticated.public_key()
-                    && authenticated.payer() == credential.signing_key.public_key().to_hex()
+                    && authenticated.payer() == credential.signing_key.public_key().id().to_hex()
             })
             .ok_or_else(|| {
                 FindingPurchaseExecutionError::Rejected(
@@ -388,7 +388,7 @@ impl FindingOperatorPurchaseExecutor {
         self.keys
             .sellers
             .iter()
-            .find(|key| key.public_key() == bundle.seller_authorization.body.seller)
+            .find(|key| key.public_key().id() == bundle.seller_authorization.body.seller)
             .ok_or_else(|| {
                 FindingPurchaseExecutionError::Rejected(
                     "admitted Finding seller has no local signing key".to_owned(),
@@ -414,6 +414,7 @@ impl FindingOperatorPurchaseExecutor {
             &self.market.listing,
             &self.market.venue,
             &self.market.venue_id,
+            Arc::new(self.market.role_keys().map_err(execution_internal)?),
         )
         .map_err(execution_internal)
     }
@@ -679,8 +680,8 @@ impl FindingOperatorPurchaseExecutor {
             let ask_digest = canonical_json_bytes(&job.ask.body)
                 .map(|bytes| sha256_hex(&bytes))
                 .map_err(execution_internal)?;
-            let buyer_signature =
-                chio_core::Signature::from_hex(&job.buyer_signature).map_err(execution_internal)?;
+            let buyer_signature = chio_core::Signature::from_text(&job.buyer_signature)
+                .map_err(execution_internal)?;
             if job.schema != FINDING_OPERATOR_PURCHASE_JOB_SCHEMA
                 || job.principal_id != claim.principal_id
                 || job.request_sha256 != claim.request_sha256
@@ -834,7 +835,7 @@ impl FindingOperatorPurchaseExecutor {
         let bid = SignedBidRequest::sign(
             BidRequest {
                 schema: BID_REQUEST_SCHEMA.to_owned(),
-                agent_id: credential.signing_key.public_key().to_hex(),
+                agent_id: credential.signing_key.public_key().id().to_hex(),
                 payout_destination: Some(credential.payout_destination.clone()),
                 listing_id: bundle.admission.body.listing_id.clone(),
                 max_price_per_call: request.max_price.clone(),
@@ -905,7 +906,7 @@ impl FindingOperatorPurchaseExecutor {
             .map(|bytes| sha256_hex(&bytes))
             .map_err(execution_internal)?;
         let signature =
-            chio_core::Signature::from_hex(&job.buyer_signature).map_err(execution_internal)?;
+            chio_core::Signature::from_text(&job.buyer_signature).map_err(execution_internal)?;
         if job.schema != FINDING_OPERATOR_PURCHASE_JOB_SCHEMA
             || job.principal_id != credential.principal_id
             || job.request_sha256 != request_sha256
@@ -915,7 +916,7 @@ impl FindingOperatorPurchaseExecutor {
             || !matches!(job.ask.verify_signature(&job.ask.signer_key), Ok(true))
             || job.ask.body.bid_digest != bid_digest
             || job.ask.body.listing_id != bundle.admission.body.listing_id
-            || job.ask.body.agent_id != credential.signing_key.public_key().to_hex()
+            || job.ask.body.agent_id != credential.signing_key.public_key().id().to_hex()
             || job.bid.body.max_price_per_call != request.max_price
             || job.bid.body.window_seconds != expected_window
             || job.bid.body.payout_destination.as_deref()
@@ -942,7 +943,7 @@ impl FindingOperatorPurchaseExecutor {
         reservation_id: &str,
     ) -> Result<FindingPurchaseResult, FindingPurchaseExecutionError> {
         let store = self.authority.finding_purchase_store();
-        let payer_hex = buyer.public_key().to_hex();
+        let payer_hex = buyer.public_key().id().to_hex();
         let public_request = FindingPublicPurchaseRequestBinding {
             request_id: &request.request_id,
             finding_id: &request.finding_id,
@@ -1098,7 +1099,7 @@ impl FindingOperatorPurchaseExecutor {
         let payer = authenticated.payer().to_owned();
         let request_bytes = canonical_json_bytes(request).map_err(execution_internal)?;
         let request_sha256 = sha256_hex(&request_bytes);
-        let payer_hex = credential.signing_key.public_key().to_hex();
+        let payer_hex = credential.signing_key.public_key().id().to_hex();
         let public_request = FindingPublicPurchaseRequestBinding {
             request_id: &request.request_id,
             finding_id: &request.finding_id,
@@ -1259,7 +1260,7 @@ impl FindingOperatorPurchaseExecutor {
             .map_err(|error| release_unreserved_capacity(execution_internal(error)))?;
         let reservation_id = super::finding_purchase_coordinator::derive_reservation_id(
             &ask_digest,
-            &credential.signing_key.public_key().to_hex(),
+            &credential.signing_key.public_key().id().to_hex(),
         );
         if existing_reservation.is_none() && now >= signed_ask.body.expires_at {
             self.release_terminal_capacity(authenticated, request, &request_sha256)?;
@@ -1616,7 +1617,7 @@ impl FindingPurchaseExecutor for FindingOperatorPurchaseExecutor {
             })
             .ok_or(FindingBuyerAuthenticationError)?;
         let key = credential.signing_key.public_key();
-        AuthenticatedFindingBuyer::new(credential.principal_id.clone(), key.to_hex(), key)
+        AuthenticatedFindingBuyer::new(credential.principal_id.clone(), key.id().to_hex(), key)
             .map_err(|_| FindingBuyerAuthenticationError)
     }
 

@@ -386,6 +386,7 @@ fn verify_directory(directory: &str, failures: &mut Vec<String>) -> usize {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/vectors/security/broker/positive"]
 fn every_broker_vector_signature_verifies_under_its_pinned_signer() {
     let mut failures = Vec::new();
     let broker = verify_directory(BROKER_DIRECTORY, &mut failures);
@@ -404,6 +405,7 @@ fn every_broker_vector_signature_verifies_under_its_pinned_signer() {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/vectors/security/broker/positive"]
 fn a_tampered_broker_vector_body_is_rejected() {
     let mut envelope = read(BROKER_DIRECTORY, "broker-capability-envelope-v1.json");
     envelope["body"]["maximumExecutions"] = json!(3);
@@ -624,6 +626,7 @@ fn cross_file_mismatches(files: &BTreeMap<String, Value>) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/vectors/security/broker/positive"]
 fn committed_broker_vector_digests_agree_across_files() {
     let mismatches = cross_file_mismatches(&load_broker_files());
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));

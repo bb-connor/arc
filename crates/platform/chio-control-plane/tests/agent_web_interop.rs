@@ -99,7 +99,7 @@ fn transaction_passport_keypair() -> Keypair {
 
 fn sign_transaction_passport(passport: &mut TransactionPassport) {
     let keypair = transaction_passport_keypair();
-    passport.issuer = format!("did:chio:{}", keypair.public_key().to_hex());
+    passport.issuer = format!("did:chio:{}", keypair.public_key().id().to_hex());
     passport.signature = String::new();
     passport.signature =
         chio_control_plane::transaction_passport::sign_transaction_passport(passport, &keypair)
@@ -261,7 +261,7 @@ fn resign_agent_web_envelope(bundle: &mut AgentWebInteropBundle, envelope_path: 
     let mut envelope: Value =
         serde_json::from_slice(envelope_bytes).test_expect("agent web envelope parses");
     let keypair = Keypair::from_seed(&AGENT_WEB_SIDECAR_SIGNATURE_SEED);
-    let public_key = keypair.public_key().to_hex();
+    let public_key = keypair.public_key().id().to_hex();
     envelope["envelope_id"] = Value::String(agent_web_envelope_id(&envelope));
     let payload = agent_web_envelope_signature_payload(&envelope);
     let canonical = chio_core::CanonicalBytes::from_serializable(&payload)
@@ -273,7 +273,7 @@ fn resign_agent_web_envelope(bundle: &mut AgentWebInteropBundle, envelope_path: 
         )
         .test_expect("agent web envelope signs");
     envelope["signature"] =
-        Value::String(format!("sig-ed25519:{public_key}:{}", signature.to_hex()));
+        Value::String(format!("sig-ed25519:{public_key}:{}", signature.to_text()));
     replace_agent_web_artifact(
         bundle,
         envelope_path,

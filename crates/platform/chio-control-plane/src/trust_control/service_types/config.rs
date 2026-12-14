@@ -101,6 +101,9 @@ pub struct TrustServiceConfig {
     pub fiscal_runtime: Option<TrustFiscalRuntimeConfig>,
     pub enterprise_providers_file: Option<PathBuf>,
     pub federation_policies_file: Option<PathBuf>,
+    /// Enrolled own-organization FederationIdentity keys. `None` refuses
+    /// every federation admission policy.
+    pub federation_identity: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     pub scim_lifecycle_file: Option<PathBuf>,
     pub verifier_policies_file: Option<PathBuf>,
     pub verifier_challenge_db_path: Option<PathBuf>,
@@ -138,6 +141,18 @@ pub struct TrustServiceConfig {
 const MIN_RECEIPT_QUERY_SNAPSHOT_QUOTA_BYTES: u64 = 1024 * 1024;
 
 impl TrustServiceConfig {
+    /// The one resolver for federation admission policy signers.
+    pub(crate) fn federation_identity_keys(
+        &self,
+    ) -> Result<&chio_core::crypto::DisjointRoleKeys, CliError> {
+        self.federation_identity.as_deref().ok_or_else(|| {
+            CliError::cli_other_error(
+                "federation admission policies require enrolled federation identity keys"
+                    .to_string(),
+            )
+        })
+    }
+
     /// Isolated configuration tests have no issuing kernel. Supply only a
     /// fixed, separately enrolled Receipt key. Tests of live signed history
     /// must use the pins of their own provisioned producer instead.
@@ -510,6 +525,7 @@ mod service_config_tests {
             fiscal_runtime: None,
             enterprise_providers_file: None,
             federation_policies_file: None,
+            federation_identity: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,

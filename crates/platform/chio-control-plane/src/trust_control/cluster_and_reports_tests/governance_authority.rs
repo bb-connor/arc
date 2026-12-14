@@ -131,7 +131,7 @@ async fn assert_refused_by_admission(node: &StaleFormerCustodian, response: Resp
     let (admission_status, admission_body) = status_and_body(admission).await;
     assert_eq!(admission_status, StatusCode::SERVICE_UNAVAILABLE);
     let (status, body) = status_and_body(response).await;
-    let names_revoked_issuer = body.contains(&node.revoked.public_key().to_hex());
+    let names_revoked_issuer = body.contains(&node.revoked.public_key().id().to_hex());
     assert_eq!(
         (status, body.as_str()),
         (admission_status, admission_body.as_str()),
@@ -746,7 +746,7 @@ async fn rejected(message: &str) -> (StatusCode, String) {
 
 fn public_keys(hex: &[String]) -> Vec<PublicKey> {
     hex.iter()
-        .map(|value| PublicKey::from_hex(value).test_unwrap())
+        .map(|value| PublicKey::from_text(value).test_unwrap())
         .collect()
 }
 
@@ -821,7 +821,7 @@ async fn standalone_custodian_signs_and_evaluates_with_its_exact_live_set() {
         assert_eq!(status, StatusCode::OK, "{route:?}: {body}");
         assert_eq!(
             response_json(&body)["signerKey"],
-            custodian.head.public_key().to_hex(),
+            custodian.head.public_key().to_text(),
             "{route:?}"
         );
     }
@@ -895,13 +895,13 @@ async fn confirmed_follower_trusts_only_the_admitted_set_and_never_signs_with_it
     let source = load_authority_status_for_state(&node.leader.state).test_unwrap();
     assert_eq!(
         source.public_key,
-        Some(node.recovered.public_key().to_hex())
+        Some(node.recovered.public_key().to_text())
     );
     sync_peer(&node.state, &node.leader.url).test_unwrap();
 
     let admitted = load_authority_status_for_state(&node.state).test_unwrap();
     let current = node.recovered.public_key();
-    assert_eq!(admitted.trusted_public_keys, vec![current.to_hex()]);
+    assert_eq!(admitted.trusted_public_keys, vec![current.to_text()]);
     let signers = admitted_authority_signers(&node.state).test_unwrap();
     assert_eq!(signers.trusted(), [current.clone()].as_slice());
     assert_eq!(signers.head(), &current);
@@ -1051,12 +1051,12 @@ fn keyring_status(head: &PublicKey, witnessed: &[PublicKey]) -> TrustAuthoritySt
     TrustAuthorityStatus {
         configured: true,
         backend: Some("enterprise_keyring".to_string()),
-        public_key: Some(head.to_hex()),
+        public_key: Some(head.to_text()),
         generation: Some(2),
         rotated_at: Some(ISSUED_AT),
         issuer_state: None,
         applies_to_future_sessions_only: true,
-        trusted_public_keys: witnessed.iter().map(PublicKey::to_hex).collect(),
+        trusted_public_keys: witnessed.iter().map(PublicKey::to_text).collect(),
     }
 }
 

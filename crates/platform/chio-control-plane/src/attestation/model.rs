@@ -235,13 +235,33 @@ impl EnterpriseVerifierVerificationPolicy {
                     "trusted_signer_keys[{index}] must not be empty"
                 )));
             }
-            PublicKey::from_hex(signer_key).map_err(|error| {
+            PublicKey::from_text(signer_key).map_err(|error| {
                 EnterpriseVerifierVerificationError::InvalidPolicy(format!(
-                    "trusted_signer_keys[{index}] must be valid ed25519 public keys: {error}"
+                    "trusted_signer_keys[{index}] must be ML-DSA-87 pk1 public keys: {error}"
                 ))
             })?;
         }
+        self.role_keys()?;
         Ok(())
+    }
+
+    /// The trusted signer keys, enrolled under the AttestationAuthority
+    /// role the registry gives runtime attestation evidence.
+    pub(super) fn role_keys(
+        &self,
+    ) -> Result<DisjointRoleKeys, EnterpriseVerifierVerificationError> {
+        let keys = self
+            .trusted_signer_keys
+            .iter()
+            .map(|text| {
+                PublicKey::from_text(text).map(|key| (AuthorityRole::AttestationAuthority, key))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| {
+                EnterpriseVerifierVerificationError::InvalidPolicy(error.to_string())
+            })?;
+        DisjointRoleKeys::from_pins(keys)
+            .map_err(|error| EnterpriseVerifierVerificationError::InvalidPolicy(error.to_string()))
     }
 }
 
@@ -284,27 +304,18 @@ impl RuntimeAttestationVerifierAdapter for EnterpriseVerifierAdapter {
             chio_core::canonical::UntrustedJsonText::from_wire((evidence).as_bytes(), 1024 * 1024)
                 .and_then(|input| input.decode_signed())
                 .map_err(EnterpriseVerifierVerificationError::from)?;
-        if !signed_evidence
-            .verify_signature(&signed_evidence.signer_key)
-            .map_err(|error| {
-                EnterpriseVerifierVerificationError::InvalidEnvelope(error.to_string())
+        let signer = signed_evidence.signer;
+        let verified_evidence = signed_evidence
+            .verify(&self.policy.role_keys()?)
+            .map_err(|error| match error {
+                chio_core::Error::UnresolvedSigner { .. } => {
+                    EnterpriseVerifierVerificationError::UntrustedSigner {
+                        signer_key: signer.to_hex(),
+                    }
+                }
+                _ => EnterpriseVerifierVerificationError::InvalidSignature,
             })?
-        {
-            return Err(EnterpriseVerifierVerificationError::InvalidSignature);
-        }
-        let signer_key_hex = signed_evidence.signer_key.to_hex();
-        if !self
-            .policy
-            .trusted_signer_keys
-            .iter()
-            .any(|allowed| allowed == &signer_key_hex)
-        {
-            return Err(EnterpriseVerifierVerificationError::UntrustedSigner {
-                signer_key: signer_key_hex,
-            });
-        }
-
-        let verified_evidence = signed_evidence.body;
+            .into_body();
         if verified_evidence.schema != ENTERPRISE_VERIFIER_ATTESTATION_SCHEMA {
             return Err(EnterpriseVerifierVerificationError::UnsupportedSchema {
                 actual: verified_evidence.schema.clone(),
