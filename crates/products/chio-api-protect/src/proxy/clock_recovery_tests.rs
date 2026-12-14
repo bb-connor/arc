@@ -120,7 +120,7 @@ fn service_clock_recovery_keeps_kernel_and_nonce_expiry_consistent(
     );
     assert_eq!(
         kernel
-            .verify_retained_capability_liveness(&capability.id, &subject)?
+            .verify_retained_capability_liveness(&capability.id, &subject.id())?
             .id,
         capability.id
     );
@@ -136,7 +136,7 @@ fn service_clock_recovery_keeps_kernel_and_nonce_expiry_consistent(
         Err(chio_kernel::KernelError::Clock(ClockError::Expired))
     ));
     assert!(
-        matches!(kernel.verify_retained_capability_liveness(&capability.id, &subject), Err(chio_kernel::KernelError::GuardDenied(reason)) if reason == "capability has expired")
+        matches!(kernel.verify_retained_capability_liveness(&capability.id, &subject.id()), Err(chio_kernel::KernelError::GuardDenied(reason)) if reason == "capability has expired")
     );
     Ok(())
 }
