@@ -64,6 +64,46 @@ impl SealedKeyLogHead {
 
 }
 
+/// The highest verified sealed checkpoint of a retained history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SealedHead {
+    checkpoint_sequence: u64,
+    tree_size: u64,
+    checkpoint_hash: Hash,
+    root_hash: Hash,
+}
+
+impl SealedHead {
+    pub(crate) fn of(checkpoint: &SignedKeyLogCheckpoint) -> Result<Self> {
+        Ok(Self {
+            checkpoint_sequence: checkpoint.body.checkpoint_sequence,
+            tree_size: checkpoint.body.tree_size,
+            checkpoint_hash: checkpoint.checkpoint_hash()?,
+            root_hash: checkpoint.body.root_hash,
+        })
+    }
+
+    pub(crate) fn checkpoint_sequence(&self) -> u64 {
+        self.checkpoint_sequence
+    }
+
+    /// The tree size the sealed checkpoint covers.
+    pub(crate) fn position(&self) -> LogPosition {
+        LogPosition::from_tree_size(self.tree_size)
+    }
+
+    /// The sealed checkpoint's pin at `signing_epoch`.
+    pub(crate) fn pin(&self, signing_epoch: u64) -> crate::KeyLogPin {
+        crate::KeyLogPin {
+            checkpoint_sequence: self.checkpoint_sequence,
+            tree_size: self.tree_size,
+            checkpoint_hash: self.checkpoint_hash,
+            root_hash: self.root_hash,
+            signing_epoch,
+        }
+    }
+}
+
 /// A sealed head with the cold-root statements that make its seal key
 /// valid at the head's position: the grant, and every revocation of that
 /// grant known when the seal is presented.
@@ -113,16 +153,21 @@ impl SealEvidence {
         policy: &KeyLogPolicy,
         checkpoints: &[SignedKeyLogCheckpoint],
         evidence: &[Self],
-    ) -> Result<Option<LogPosition>> {
-        let mut sealed = None;
+    ) -> Result<Option<SealedHead>> {
+        let mut sealed: Option<SealedHead> = None;
         for seal in evidence {
             if seal.is_past(checkpoints)? {
                 seal.verify_over(policy, seal.carried_checkpoint()?)?;
                 continue;
             }
             let checkpoint = seal.retained_checkpoint(checkpoints)?;
-            let (position, _) = seal.verify_over(policy, checkpoint)?;
-            sealed = sealed.max(Some(position));
+            seal.verify_over(policy, checkpoint)?;
+            if sealed
+                .as_ref()
+                .is_none_or(|highest| highest.tree_size < checkpoint.body.tree_size)
+            {
+                sealed = Some(SealedHead::of(checkpoint)?);
+            }
         }
         Ok(sealed)
     }
@@ -293,7 +338,7 @@ impl SealedKeyLog {
             checkpoints,
             activation_commits,
             policy,
-            Some(position),
+            Some(SealedHead::of(checkpoint)?),
         )?;
 
         let size = usize::try_from(position.tree_size()).map_err(|_| KeyringError::NumericRange)?;
@@ -446,7 +491,7 @@ pub(crate) fn retain_page_seal(
     policy: &KeyLogPolicy,
     retained: &[SignedKeyLogCheckpoint],
     response: &crate::KeyLogSyncResponse,
-) -> Result<Option<LogPosition>> {
+) -> Result<Option<SealedHead>> {
     let extended = retained
         .iter()
         .chain(&response.checkpoints)

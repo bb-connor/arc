@@ -8,11 +8,12 @@ use chio_core_types::{canonical_json_bytes, Hash};
 use rusqlite::{params, Connection, Transaction};
 
 use crate::gossip::Archive;
+use crate::seal::SealedHead;
 use crate::sync::VerifiedKeyLog;
 use crate::{
     verify_retained_history, verify_sync_update, KeyLogPin, KeyLogPolicy, KeyLogSyncResponse,
-    KeyringError, LogPosition, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
-    SignedKeyLogEvent, MAX_CANONICAL_RECORD_BYTES,
+    KeyringError, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
+    MAX_CANONICAL_RECORD_BYTES,
 };
 
 pub(crate) struct StoredHistory {
@@ -202,7 +203,7 @@ impl StoredHistory {
         &self,
         policy: &KeyLogPolicy,
         now: u64,
-        sealed_through: Option<LogPosition>,
+        sealed_through: Option<SealedHead>,
     ) -> Result<Option<VerifiedKeyLog>> {
         let Some(pin) = &self.pin else {
             return Ok(None);
@@ -229,7 +230,7 @@ impl StoredHistory {
         response: &KeyLogSyncResponse,
         policy: &KeyLogPolicy,
         now: u64,
-        sealed_through: Option<LogPosition>,
+        sealed_through: Option<SealedHead>,
     ) -> Result<VerifiedKeyLog> {
         verify_sync_update(
             &self.events,

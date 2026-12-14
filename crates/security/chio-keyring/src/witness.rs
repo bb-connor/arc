@@ -471,7 +471,7 @@ impl SqliteKeyLogWitness {
         &self,
         connection: &Connection,
         history: &crate::retained::StoredHistory,
-    ) -> Result<Option<crate::LogPosition>> {
+    ) -> Result<Option<crate::seal::SealedHead>> {
         crate::SealEvidence::sealed_through(
             &self.policy,
             history.checkpoints(),

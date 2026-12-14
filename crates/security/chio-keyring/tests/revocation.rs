@@ -1084,7 +1084,6 @@ fn durable_revocation_refuses_after_and_accepts_before_at_the_verifier() {
 }
 
 #[test]
-#[ignore = "w2a B1: the archive-verified result under a retained seal is a later l8b step"]
 fn forged_unsealed_revoke_does_not_change_the_verdict_under_an_earlier_sealed_head() {
     // The head at sequence 1 (position 2) is sealed under a delegated
     // key. The unsealed `Revoke` at position 3 cannot change the verdict

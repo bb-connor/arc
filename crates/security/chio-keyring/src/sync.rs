@@ -4,9 +4,9 @@ use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+use crate::seal::SealedHead;
 use crate::{
-    KeyLogPolicy, KeyLogState, KeyringError, LogPosition, Result, SealEvidence,
-    SignedKeyActivationCommit,
+    KeyLogPolicy, KeyLogState, KeyringError, Result, SealEvidence, SignedKeyActivationCommit,
     SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessedActivationSet,
 };
 
@@ -166,7 +166,7 @@ struct SyncVerification<'a> {
     now: u64,
     require_witness_quorum: bool,
     enforce_response_bounds: bool,
-    sealed_through: Option<LogPosition>,
+    sealed_through: Option<SealedHead>,
 }
 
 pub(crate) fn verify_sync_update(
@@ -177,7 +177,7 @@ pub(crate) fn verify_sync_update(
     policy: &KeyLogPolicy,
     now: u64,
     require_witness_quorum: bool,
-    sealed_through: Option<LogPosition>,
+    sealed_through: Option<SealedHead>,
 ) -> Result<VerifiedKeyLog> {
     verify_sync_update_inner(SyncVerification {
         retained: RetainedKeyLog {
@@ -201,7 +201,7 @@ pub(crate) fn verify_retained_history(
     policy: &KeyLogPolicy,
     now: u64,
     require_witness_quorum: bool,
-    sealed_through: Option<LogPosition>,
+    sealed_through: Option<SealedHead>,
 ) -> Result<VerifiedKeyLog> {
     verify_sync_update_inner(SyncVerification {
         retained: RetainedKeyLog {

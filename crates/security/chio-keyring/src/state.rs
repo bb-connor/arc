@@ -4,9 +4,11 @@ use chio_core_types::crypto::SignedOperatorEnrolment;
 use chio_core_types::{AuthorityRole, Hash, KeyId, PublicKey, SealPublicKey};
 use serde::{Deserialize, Serialize};
 
+use crate::seal::SealedHead;
 use crate::{
     AnchorId, ArtifactTimeEvidence, ArtifactTimeVerifier, AuthorityId, Clock, EventId,
-    KeyLogOperation, KeyStatusVerification, KeyringError, LogId, LogPosition, RecoveryAuthorizerId,
+    KeyLogOperation, KeyLogPin, KeyStatusVerification, KeyringError, LogId, LogPosition,
+    RecoveryAuthorizerId,
     RecoveryPolicyId, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
     VerifiedKey, WitnessId, WitnessRosterId, MAX_RECOVERY_AUTHORIZATIONS, MAX_WITNESS_SIGNATURES,
 };
@@ -501,6 +503,7 @@ impl std::fmt::Display for KeyStatusReport {
 pub(crate) struct VerifiedActivation {
     committed_at: u64,
     signing_epoch: u64,
+    checkpoint_sequence: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -668,6 +671,7 @@ impl WitnessedActivationSet {
                     VerifiedActivation {
                         committed_at: commit.body.committed_at,
                         signing_epoch: commit.body.signing_epoch,
+                        checkpoint_sequence: commit.body.checkpoint_sequence,
                     },
                 )
                 .is_some()
@@ -731,6 +735,8 @@ pub struct KeyLogState {
     /// The highest position a verified seal covers, set by the retained
     /// store or verifier after it verifies its stored seals.
     sealed_through: Option<LogPosition>,
+    /// The pin of the sealed head at [`Self::sealed_through`].
+    sealed_head: Option<KeyLogPin>,
     /// Position of a `Recover` that waits for a seal. Until a sealed head
     /// covers it the event has no effect, and the log takes no further
     /// event.
@@ -759,7 +765,7 @@ impl KeyLogState {
         events: impl IntoIterator<Item = &'a SignedKeyLogEvent>,
         witnessed_activations: &WitnessedActivationSet,
         policy: &KeyLogPolicy,
-        sealed_through: Option<LogPosition>,
+        sealed_through: Option<SealedHead>,
     ) -> Result<Self> {
         if witnessed_activations.configuration_binding != policy.configuration_binding()? {
             return Err(KeyringError::InvalidWitnessActivation);
@@ -780,8 +786,9 @@ impl KeyLogState {
         leaves: impl IntoIterator<Item = KeyLogHistoryLeaf<'a>>,
         witnessed_activations: &WitnessedActivationSet,
         policy: &KeyLogPolicy,
-        sealed_through: Option<LogPosition>,
+        sealed: Option<SealedHead>,
     ) -> Result<Self> {
+        let sealed_through = sealed.as_ref().map(SealedHead::position);
         let mut state = Self {
             keys: BTreeMap::new(),
             current_key_id: None,
@@ -791,6 +798,7 @@ impl KeyLogState {
             artifact_time_policy_binding: policy.artifact_time_policy_binding()?,
             tree_size: LogPosition::from_tree_size(0),
             sealed_through: None,
+            sealed_head: None,
             unsealed_recover: None,
             key_event_tip: None,
         };
@@ -1043,6 +1051,15 @@ impl KeyLogState {
             ));
         }
         state.sealed_through = sealed_through;
+        if let Some(sealed) = &sealed {
+            let epoch = witnessed_activations
+                .activations
+                .values()
+                .filter(|activation| activation.checkpoint_sequence <= sealed.checkpoint_sequence())
+                .count();
+            state.sealed_head =
+                Some(sealed.pin(u64::try_from(epoch).map_err(|_| KeyringError::NumericRange)?));
+        }
 
         let active_count = state
             .keys
@@ -1195,11 +1212,12 @@ impl KeyLogState {
     /// revoked or suspended key still verifies artifacts anchored before its
     /// deactivation event. An anchor beyond the replayed log is refused.
     ///
-    /// The result is [`KeyStatusVerification::SignatureVerified`], with every
-    /// status change after [`Self::sealed_through`] provisional. The
-    /// archive result needs the sealed head's pin, which only a verified
-    /// seal in replay supplies; until then a covered position still yields
-    /// the weaker result.
+    /// A position a verified seal covers yields
+    /// [`KeyStatusVerification::KeyStatusArchiveVerified`] with the sealed
+    /// head's pin. Any other yields
+    /// [`KeyStatusVerification::SignatureVerified`], with every status
+    /// change after [`Self::sealed_through`] provisional. Either proves only
+    /// the key's status, never the artifact's own inclusion in a sealed log.
     pub fn verification_key_for_artifact(
         &self,
         key_id: &KeyId,
@@ -1218,6 +1236,17 @@ impl KeyLogState {
         let record = self.key(key_id)?;
         if !record.verifies_at(position, time_evidence.anchored_at()) {
             return Err(KeyringError::InvalidArtifactTimeEvidence);
+        }
+        // A sealed head at or after the anchor fixes every event up to it.
+        // A later event can only narrow a key's window, so it cannot turn
+        // this verdict.
+        if let (Some(sealed), Some(sealed_head)) = (self.sealed_through, &self.sealed_head) {
+            if position <= sealed {
+                return Ok(KeyStatusVerification::KeyStatusArchiveVerified {
+                    key: VerifiedKey::new(record.clone(), position, None),
+                    sealed_head: sealed_head.clone(),
+                });
+            }
         }
         Ok(KeyStatusVerification::SignatureVerified(VerifiedKey::new(
             record.clone(),
