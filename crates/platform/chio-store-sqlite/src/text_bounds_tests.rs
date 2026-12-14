@@ -328,7 +328,7 @@ fn fiscal_refuses_nul_padding() -> TestResult {
     assert_column_refuses_nul_padding(
         &catalog,
         "fiscal_authority_state",
-        "finalized_checkpoint_digest",
+        "finalized_checkpoint_ref",
         Bound::ExactText(HEX64),
     )?;
     assert_column_refuses_nul_padding(
@@ -340,25 +340,25 @@ fn fiscal_refuses_nul_padding() -> TestResult {
 }
 
 #[test]
-fn frost_refuses_nul_padding() -> TestResult {
+fn quorum_refuses_nul_padding() -> TestResult {
     let mut catalog = Connection::open_in_memory()?;
     crate::test_schema::apply(
         &mut catalog,
-        &["frost"],
-        crate::frost_store::initialize_frost_schema,
-        |error| crate::frost_store::FrostStoreError::InvalidState(error.to_string()),
+        &["quorum"],
+        crate::quorum_store::initialize_quorum_schema,
+        |error| crate::quorum_store::QuorumStoreError::InvalidState(error.to_string()),
     )?;
     assert_column_refuses_nul_padding(
         &catalog,
-        "frost_ceremonies",
-        "config_digest",
+        "quorum_collection_sessions",
+        "authorization_slot_id",
         Bound::ExactText(HEX64),
     )?;
     assert_column_refuses_nul_padding(
         &catalog,
-        "frost_ceremonies",
-        "secret_nonce",
-        Bound::Blob(12),
+        "quorum_member_sign_once",
+        "member_id",
+        Bound::Text("member-001"),
     )
 }
 

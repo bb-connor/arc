@@ -50,8 +50,8 @@ pub(in crate::receipt_store::tests) fn insert_checkpoint_row_with_statement_json
                 checkpoint.body.merkle_root.to_hex(),
                 checkpoint.body.issued_at as i64,
                 statement_json,
-                checkpoint.signature.to_hex(),
-                checkpoint.body.kernel_key.to_hex(),
+                checkpoint.signature.to_text(),
+                checkpoint.body.signer.to_hex(),
                 checkpoint.body.previous_checkpoint_sha256,
             ],
         )

@@ -104,6 +104,8 @@ fn run(fault: Fault) -> TestResult {
                 expired_clock: std::sync::Mutex::new(None),
             }),
             runtime.authority.mutation_fence(),
+            fixture.origins(),
+            fixture.origins(),
         )?;
     runtime.kernel.reconcile_durable_admission_startup()?;
     let request = fixture.request(&runtime, "checkpoint-fault")?;

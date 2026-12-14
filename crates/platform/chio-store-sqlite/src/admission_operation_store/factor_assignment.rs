@@ -1,28 +1,28 @@
 use std::collections::BTreeMap;
 
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::{AuthorityRole, PublicKey, RoleSigner, Signer};
 use chio_credit::factor::{
-    classify_assignment_not_applied, verify_assignment_acknowledgement,
+    classify_assignment_not_applied, verify_assignment_acknowledgement_evidence,
     verify_assignment_agreement, verify_assignment_bind_authorization,
-    verify_assignment_not_applied, verify_receivable_claim, AssignmentAcknowledgementBodyV1,
-    AssignmentAcknowledgementInputV1, AssignmentAcknowledgementVerificationV1,
-    AssignmentAgreementTrustV1, AssignmentAgreementVerificationV1,
-    AssignmentBindAuthorizationTrustV1, AssignmentBindAuthorizationVerificationV1,
-    AssignmentNotAppliedBodyV1, AssignmentNotAppliedClassificationV1, AssignmentNotAppliedInputV1,
-    AssignmentNotAppliedReasonV1, AssignmentNotAppliedVerificationV1, AssignmentOfferV1,
-    AssignmentResultAuthorityTrustV1, FactorError, NormalizedAssignmentRequestV1,
-    ReceivableClaimTrustV1, ReceivableClaimV1, ReceivableClaimVerificationV1,
-    SignedAssignmentAcknowledgementV1, SignedAssignmentAgreementV1,
-    SignedAssignmentBindAuthorizationV1, SignedAssignmentNotAppliedV1,
-    VerifiedAssignmentAcknowledgementV1, VerifiedAssignmentAuthorizationSetV1,
-    VerifiedAssignmentNotAppliedV1, VerifiedReceivableClaimV1,
+    verify_assignment_not_applied_evidence, verify_receivable_claim_evidence,
+    AssignmentAcknowledgementBodyV1, AssignmentAcknowledgementInputV1,
+    AssignmentAcknowledgementVerificationV1, AssignmentAgreementTrustV1,
+    AssignmentAgreementVerificationV1, AssignmentBindAuthorizationTrustV1,
+    AssignmentBindAuthorizationVerificationV1, AssignmentNotAppliedBodyV1,
+    AssignmentNotAppliedClassificationV1, AssignmentNotAppliedInputV1,
+    AssignmentNotAppliedReasonV1, AssignmentNotAppliedVerificationV1, AssignmentObservationsV1,
+    AssignmentOfferV1, AssignmentResultAuthorityTrustV1, FactorError,
+    NormalizedAssignmentRequestV1, ReceivableClaimTrustV1, ReceivableClaimV1,
+    ReceivableClaimVerificationV1, SignedAssignmentAcknowledgementV1,
+    SignedAssignmentAgreementV1, SignedAssignmentBindAuthorizationV1,
+    SignedAssignmentNotAppliedV1, VerifiedAssignmentAcknowledgementEvidenceV1,
+    VerifiedAssignmentAuthorizationSetV1, VerifiedAssignmentNotAppliedEvidenceV1,
+    VerifiedReceivableClaimEvidenceV1,
 };
 use chio_credit::obligation::{
-    verify_obligation_status_proof, CreditAdmissionError, CreditAdmissionStore,
-    CreditAdmissionStoreAdapter, CreditExposureReservationRecordV1, ObligationAssignmentCasInputV1,
-    ObligationAssignmentCasV1, ObligationAssignmentOperationSnapshotV1, ObligationAtomV1,
-    ObligationError, ObligationStatusProofTrustV1, ObligationStatusProofVerificationContextV1,
-    SignedObligationStatusProofV1, VerifiedObligationStatusProofV1,
+    CreditAdmissionError, CreditAdmissionStore, CreditAdmissionStoreAdapter,
+    CreditExposureReservationRecordV1, ObligationAssignmentCasInputV1, ObligationAssignmentCasV1,
+    ObligationAssignmentOperationSnapshotV1, ObligationAtomV1, ObligationError,
     OBLIGATION_ASSIGNMENT_CAS_SCHEMA,
 };
 use chio_kernel::admission_operation::{
@@ -49,8 +49,6 @@ struct FactorAssignmentAuthorityCoordinateV1 {
     seller_key_epoch: u64,
     buyer_id: String,
     buyer_key_epoch: u64,
-    status_authority_id: String,
-    status_authority_key_epoch: u64,
     result_authority_id: String,
     result_authority_key_epoch: u64,
 }
@@ -63,8 +61,6 @@ struct FactorAssignmentAuthorityConfigPreimageV1<'a> {
     bind_max_lifetime_ms: u64,
     seller_key: String,
     buyer_key: String,
-    status_authority_key: String,
-    status_max_proof_lifetime_ms: u64,
     result_authority_key: String,
     claim_trust_configuration_digest: &'a str,
 }
@@ -79,7 +75,6 @@ struct FactorActiveAuthoritySetPreimageV1<'a> {
 pub struct FactorAssignmentVerificationAuthorityV1 {
     bind_authorization_trust: AssignmentBindAuthorizationTrustV1,
     agreement_trust: AssignmentAgreementTrustV1,
-    status_proof_trust: ObligationStatusProofTrustV1,
     result_trust: AssignmentResultAuthorityTrustV1,
     result_authority_id: String,
     result_authority_key_epoch: u64,
@@ -93,17 +88,18 @@ impl FactorAssignmentVerificationAuthorityV1 {
     pub fn new(
         bind_authorization_trust: AssignmentBindAuthorizationTrustV1,
         agreement_trust: AssignmentAgreementTrustV1,
-        status_proof_trust: ObligationStatusProofTrustV1,
         claim_trust: ReceivableClaimTrustV1,
         result_authority_id: String,
         result_authority_key_epoch: u64,
         result_authority_key: PublicKey,
     ) -> Result<Self, FactorError> {
-        if status_proof_trust.authority_id() != result_authority_id
-            || status_proof_trust.authority_key_epoch() != result_authority_key_epoch
-            || status_proof_trust.authority_key() != &result_authority_key
+        // The Receipt authority that signs results must not also be a Subject
+        // party to the agreement it reports on.
+        let result_key_id = result_authority_key.id();
+        if &result_key_id == agreement_trust.seller_key()
+            || &result_key_id == agreement_trust.buyer_key()
         {
-            return Err(FactorError::InvalidField("result_status_authority"));
+            return Err(FactorError::InvalidField("result_authority_key"));
         }
         let result_trust = AssignmentResultAuthorityTrustV1::new(
             result_authority_id.clone(),
@@ -117,8 +113,6 @@ impl FactorAssignmentVerificationAuthorityV1 {
             seller_key_epoch: agreement_trust.seller_key_epoch(),
             buyer_id: agreement_trust.buyer_id().to_owned(),
             buyer_key_epoch: agreement_trust.buyer_key_epoch(),
-            status_authority_id: status_proof_trust.authority_id().to_owned(),
-            status_authority_key_epoch: status_proof_trust.authority_key_epoch(),
             result_authority_id: result_authority_id.clone(),
             result_authority_key_epoch,
         };
@@ -126,20 +120,17 @@ impl FactorAssignmentVerificationAuthorityV1 {
             FACTOR_AUTHORITY_CONFIG_DIGEST_DOMAIN,
             &FactorAssignmentAuthorityConfigPreimageV1 {
                 coordinate: &coordinate,
-                bind_authority_key: bind_authorization_trust.authority_key().to_hex(),
+                bind_authority_key: bind_authorization_trust.authority_key().id().to_hex(),
                 bind_max_lifetime_ms: bind_authorization_trust.max_lifetime_ms(),
                 seller_key: agreement_trust.seller_key().to_hex(),
                 buyer_key: agreement_trust.buyer_key().to_hex(),
-                status_authority_key: status_proof_trust.authority_key().to_hex(),
-                status_max_proof_lifetime_ms: status_proof_trust.max_proof_lifetime_ms(),
-                result_authority_key: result_authority_key.to_hex(),
+                result_authority_key: result_key_id.to_hex(),
                 claim_trust_configuration_digest: claim_trust.configuration_digest(),
             },
         )?;
         Ok(Self {
             bind_authorization_trust,
             agreement_trust,
-            status_proof_trust,
             result_trust,
             result_authority_id,
             result_authority_key_epoch,
@@ -160,20 +151,22 @@ impl FactorAssignmentVerificationAuthorityV1 {
 pub struct FactorAssignmentSigningAuthorityV1 {
     authority_id: String,
     authority_key_epoch: u64,
-    signer: Keypair,
+    signer: Arc<RoleSigner>,
 }
 
 impl FactorAssignmentSigningAuthorityV1 {
     pub fn new(
         authority_id: String,
         authority_key_epoch: u64,
-        signer: Keypair,
+        signer: Arc<RoleSigner>,
     ) -> Result<Self, FactorError> {
-        AssignmentResultAuthorityTrustV1::new(
-            authority_id.clone(),
-            signer.public_key(),
-            authority_key_epoch,
-        )?;
+        if signer.role() != AuthorityRole::Receipt {
+            return Err(FactorError::InvalidField("result_signer_role"));
+        }
+        let public_key = signer
+            .public_key()
+            .map_err(|_| FactorError::AuthorityVerification)?;
+        AssignmentResultAuthorityTrustV1::new(authority_id.clone(), public_key, authority_key_epoch)?;
         Ok(Self {
             authority_id,
             authority_key_epoch,
@@ -214,38 +207,32 @@ impl FactorAssignmentAuthorityRegistryV1 {
                 return Err(FactorError::InvalidField("authority_configuration"));
             }
             configuration_digests.push(authority.configuration_digest.clone());
-            for (authority_id, key_epoch, public_key) in [
+            for (authority_id, key_epoch, key_id) in [
                 (
                     authority.bind_authorization_trust.authority_id(),
                     authority.bind_authorization_trust.authority_key_epoch(),
-                    authority.bind_authorization_trust.authority_key(),
+                    authority.bind_authorization_trust.authority_key().id().to_hex(),
                 ),
                 (
                     authority.agreement_trust.seller_id(),
                     authority.agreement_trust.seller_key_epoch(),
-                    authority.agreement_trust.seller_key(),
+                    authority.agreement_trust.seller_key().to_hex(),
                 ),
                 (
                     authority.agreement_trust.buyer_id(),
                     authority.agreement_trust.buyer_key_epoch(),
-                    authority.agreement_trust.buyer_key(),
+                    authority.agreement_trust.buyer_key().to_hex(),
                 ),
                 (
-                    authority.status_proof_trust.authority_id(),
-                    authority.status_proof_trust.authority_key_epoch(),
-                    authority.status_proof_trust.authority_key(),
-                ),
-                (
-                    &authority.result_authority_id,
+                    authority.result_authority_id.as_str(),
                     authority.result_authority_key_epoch,
-                    &authority.result_authority_key,
+                    authority.result_authority_key.id().to_hex(),
                 ),
             ] {
                 let coordinate = (authority_id.to_owned(), key_epoch);
-                let public_key = public_key.to_hex();
                 if trusted_keys
-                    .insert(coordinate, public_key.clone())
-                    .is_some_and(|existing| existing != public_key)
+                    .insert(coordinate, key_id.clone())
+                    .is_some_and(|existing| existing != key_id)
                 {
                     return Err(FactorError::InvalidField("authority_key"));
                 }
@@ -277,10 +264,19 @@ impl FactorAssignmentAuthorityRegistryV1 {
     fn active_for_verified(
         &self,
         authorization: &VerifiedAssignmentAuthorizationSetV1,
-        status_proof: &VerifiedObligationStatusProofV1,
-        claim: &VerifiedReceivableClaimV1,
+        claim: &VerifiedReceivableClaimEvidenceV1,
+        signing_authority: &FactorAssignmentSigningAuthorityV1,
     ) -> Option<&FactorAssignmentVerificationAuthorityV1> {
-        let coordinate = coordinate_from_verified(authorization, status_proof);
+        let coordinate = FactorAssignmentAuthorityCoordinateV1 {
+            bind_authority_id: authorization.body().authority_id().to_owned(),
+            bind_authority_key_epoch: authorization.body().authority_key_epoch(),
+            seller_id: authorization.agreement().body().seller_id().to_owned(),
+            seller_key_epoch: authorization.agreement().seller_key_epoch(),
+            buyer_id: authorization.agreement().body().buyer_id().to_owned(),
+            buyer_key_epoch: authorization.agreement().buyer_key_epoch(),
+            result_authority_id: signing_authority.authority_id.clone(),
+            result_authority_key_epoch: signing_authority.authority_key_epoch,
+        };
         self.active.iter().find(|authority| {
             authority.coordinate == coordinate
                 && authority.claim_trust.configuration_digest()
@@ -292,21 +288,23 @@ impl FactorAssignmentAuthorityRegistryV1 {
         &self,
         bind: &SignedAssignmentBindAuthorizationV1,
         agreement: &SignedAssignmentAgreementV1,
-        status_proof: &SignedObligationStatusProofV1,
         result_authority_id: &str,
         result_authority_key_epoch: u64,
         configuration_digest: &str,
     ) -> Option<&FactorAssignmentVerificationAuthorityV1> {
-        let coordinate = coordinate_from_signed(
-            bind,
-            agreement,
-            status_proof,
-            result_authority_id,
-            result_authority_key_epoch,
-        );
+        // Key epochs are bound by the agreement and bind verification that
+        // follows; here the stored configuration selects the authority.
         self.active.iter().chain(&self.retained).find(|authority| {
-            authority.coordinate == coordinate
-                && authority.configuration_digest == configuration_digest
+            let coordinate = &authority.coordinate;
+            authority.configuration_digest == configuration_digest
+                && coordinate.bind_authority_id == bind.body().authority_id()
+                && coordinate.bind_authority_key_epoch == bind.body().authority_key_epoch()
+                && coordinate.seller_id == agreement.body().seller_id()
+                && coordinate.buyer_id == agreement.body().buyer_id()
+                && authority.agreement_trust.seller_key() == agreement.body().seller_key()
+                && authority.agreement_trust.buyer_key() == agreement.body().buyer_key()
+                && coordinate.result_authority_id == result_authority_id
+                && coordinate.result_authority_key_epoch == result_authority_key_epoch
         })
     }
 }
@@ -320,45 +318,6 @@ fn factor_domain_digest(domain: &[u8], value: &impl Serialize) -> Result<String,
     Ok(sha256_hex(&preimage))
 }
 
-fn coordinate_from_verified(
-    authorization: &VerifiedAssignmentAuthorizationSetV1,
-    status_proof: &VerifiedObligationStatusProofV1,
-) -> FactorAssignmentAuthorityCoordinateV1 {
-    FactorAssignmentAuthorityCoordinateV1 {
-        bind_authority_id: authorization.body().authority_id().to_owned(),
-        bind_authority_key_epoch: authorization.body().authority_key_epoch(),
-        seller_id: authorization.agreement().body().seller_id().to_owned(),
-        seller_key_epoch: authorization.agreement().seller_key_epoch(),
-        buyer_id: authorization.agreement().body().buyer_id().to_owned(),
-        buyer_key_epoch: authorization.agreement().buyer_key_epoch(),
-        status_authority_id: status_proof.body().authority_id().to_owned(),
-        status_authority_key_epoch: status_proof.body().authority_key_epoch(),
-        result_authority_id: status_proof.body().authority_id().to_owned(),
-        result_authority_key_epoch: status_proof.body().authority_key_epoch(),
-    }
-}
-
-fn coordinate_from_signed(
-    bind: &SignedAssignmentBindAuthorizationV1,
-    agreement: &SignedAssignmentAgreementV1,
-    status_proof: &SignedObligationStatusProofV1,
-    result_authority_id: &str,
-    result_authority_key_epoch: u64,
-) -> FactorAssignmentAuthorityCoordinateV1 {
-    FactorAssignmentAuthorityCoordinateV1 {
-        bind_authority_id: bind.body().authority_id().to_owned(),
-        bind_authority_key_epoch: bind.body().authority_key_epoch(),
-        seller_id: agreement.seller_signature().party_id().to_owned(),
-        seller_key_epoch: agreement.seller_signature().party_key_epoch(),
-        buyer_id: agreement.buyer_signature().party_id().to_owned(),
-        buyer_key_epoch: agreement.buyer_signature().party_key_epoch(),
-        status_authority_id: status_proof.body().authority_id().to_owned(),
-        status_authority_key_epoch: status_proof.body().authority_key_epoch(),
-        result_authority_id: result_authority_id.to_owned(),
-        result_authority_key_epoch,
-    }
-}
-
 #[derive(Clone)]
 pub struct SqliteFactorAssignmentStore {
     store: SqliteAdmissionOperationStore,
@@ -370,10 +329,9 @@ pub struct FactorAssignmentCommitV1<'a> {
     pub operation: &'a AdmissionOperationV1,
     pub recovery_lease: &'a AdmissionRecoveryLease,
     pub request: &'a NormalizedAssignmentRequestV1,
-    pub claim: &'a VerifiedReceivableClaimV1,
+    pub claim: &'a VerifiedReceivableClaimEvidenceV1,
     pub offer: &'a AssignmentOfferV1,
     pub authorization: &'a VerifiedAssignmentAuthorizationSetV1,
-    pub status_proof: &'a VerifiedObligationStatusProofV1,
     pub signing_authority: &'a FactorAssignmentSigningAuthorityV1,
     pub active_fence: &'a StoreMutationFence,
     pub trusted_now_unix_ms: u64,
@@ -381,8 +339,8 @@ pub struct FactorAssignmentCommitV1<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DurableFactorAssignmentResultV1 {
-    Applied(VerifiedAssignmentAcknowledgementV1),
-    NotApplied(VerifiedAssignmentNotAppliedV1),
+    Applied(VerifiedAssignmentAcknowledgementEvidenceV1),
+    NotApplied(VerifiedAssignmentNotAppliedEvidenceV1),
 }
 
 impl DurableFactorAssignmentResultV1 {
@@ -394,11 +352,13 @@ impl DurableFactorAssignmentResultV1 {
         }
     }
 
+    /// Signed body reference of the result statement. It never covers
+    /// signature bytes.
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
+    pub fn result_ref(&self) -> String {
         match self {
-            Self::Applied(result) => result.envelope_digest(),
-            Self::NotApplied(result) => result.envelope_digest(),
+            Self::Applied(result) => result.body_ref().to_hex(),
+            Self::NotApplied(result) => result.body_ref().to_hex(),
         }
     }
 }
@@ -410,7 +370,7 @@ pub struct StoredFactorAssignmentResultV1 {
     authority_set_digest: String,
     authority_configuration_digest: String,
     receipt_digest: String,
-    iou_digest: String,
+    iou_ref: String,
     participant_digest: String,
     participant_commit_sequence: u64,
     observed_head_sequence: u64,
@@ -464,8 +424,8 @@ impl StoredFactorAssignmentResultV1 {
     }
 
     #[must_use]
-    pub fn iou_digest(&self) -> &str {
-        &self.iou_digest
+    pub fn iou_ref(&self) -> &str {
+        &self.iou_ref
     }
 
     #[must_use]
@@ -506,8 +466,9 @@ impl StoredFactorAssignmentResultV1 {
 
 struct VerifiedFactorAssignmentSubmission {
     authorization: VerifiedAssignmentAuthorizationSetV1,
-    status_proof: VerifiedObligationStatusProofV1,
-    claim: VerifiedReceivableClaimV1,
+    /// Durable head that matches the request's expected obligation state.
+    expected: DurableObligationV1,
+    claim: VerifiedReceivableClaimEvidenceV1,
 }
 
 #[derive(Clone)]
@@ -561,7 +522,6 @@ struct LoadedFactorAssignmentResultV1 {
     offer_json: Vec<u8>,
     bind_authorization_json: Vec<u8>,
     agreement_json: Vec<u8>,
-    status_proof_json: Vec<u8>,
 }
 
 struct StoredFactorAssignmentRowV1 {
@@ -577,26 +537,22 @@ struct StoredFactorAssignmentRowV1 {
     claim_json: Vec<u8>,
     receipt_digest: String,
     receipt_json: Vec<u8>,
-    iou_digest: String,
+    iou_ref: String,
     iou_json: Vec<u8>,
     offer_digest: String,
     offer_json: Vec<u8>,
     bind_authorization_body_digest: String,
-    bind_authorization_envelope_digest: String,
+    bind_authorization_ref: String,
     bind_authorization_json: Vec<u8>,
     agreement_body_digest: String,
     agreement_artifact_digest: String,
-    agreement_seller_signature_digest: String,
-    agreement_buyer_signature_digest: String,
+    agreement_seller_ref: String,
+    agreement_buyer_ref: String,
     agreement_json: Vec<u8>,
     assignment_authorization_set_digest: String,
-    status_proof_body_digest: String,
-    status_proof_envelope_digest: String,
-    status_proof_json: Vec<u8>,
     result_id: String,
     result_body_digest: String,
-    result_envelope_digest: String,
-    result_signature_digest: String,
+    result_ref: String,
     result_json: Vec<u8>,
     observed_head_sequence: i64,
     observed_head_digest: String,
@@ -620,25 +576,22 @@ struct FactorAssignmentParticipantPreimageV1<'a> {
     normalized_request_digest: &'a str,
     claim_digest: &'a str,
     receipt_digest: &'a str,
-    iou_digest: &'a str,
+    iou_ref: &'a str,
     offer_digest: &'a str,
     bind_authorization_body_digest: &'a str,
-    bind_authorization_envelope_digest: &'a str,
+    bind_authorization_ref: &'a str,
     agreement_body_digest: &'a str,
     agreement_artifact_digest: &'a str,
-    seller_signature_digest: &'a str,
-    buyer_signature_digest: &'a str,
+    seller_ref: &'a str,
+    buyer_ref: &'a str,
     authorization_set_digest: &'a str,
-    status_proof_body_digest: &'a str,
-    status_proof_envelope_digest: &'a str,
     obligation_id: &'a str,
     observed_head_sequence: u64,
     observed_head_digest: &'a str,
     outcome: &'a str,
     result_id: &'a str,
     result_body_digest: &'a str,
-    result_envelope_digest: &'a str,
-    result_signature_digest: &'a str,
+    result_ref: &'a str,
     resulting_disposition_version: u64,
     resulting_disposition_digest: &'a str,
     resulting_snapshot_version: u64,
@@ -670,11 +623,17 @@ impl SqliteFactorAssignmentStore {
         )?;
         let authority = self
             .authorities
-            .active_for_verified(commit.authorization, commit.status_proof, commit.claim)
+            .active_for_verified(commit.authorization, commit.claim, commit.signing_authority)
             .ok_or_else(|| invariant("factor assignment authority tuple is not active"))?;
-        if commit.signing_authority.authority_id != authority.result_authority_id
+        let signer_key = commit
+            .signing_authority
+            .signer
+            .public_key()
+            .map_err(|_| invariant("factor assignment signer key is unavailable"))?;
+        if commit.signing_authority.signer.role() != AuthorityRole::Receipt
+            || commit.signing_authority.authority_id != authority.result_authority_id
             || commit.signing_authority.authority_key_epoch != authority.result_authority_key_epoch
-            || commit.signing_authority.signer.public_key() != authority.result_authority_key
+            || signer_key != authority.result_authority_key
         {
             return Err(invariant(
                 "factor assignment signer is not the active verification authority",
@@ -881,12 +840,12 @@ fn verify_terminal_result(
         DurableFactorAssignmentResultV1::Applied(result) => (
             AdmissionOperationState::EconomicMutationApplied,
             result.body().acknowledgement_id(),
-            result.envelope_digest(),
+            result.body_ref().to_hex(),
         ),
         DurableFactorAssignmentResultV1::NotApplied(result) => (
             AdmissionOperationState::EconomicMutationNotApplied,
             result.body().result_id(),
-            result.envelope_digest(),
+            result.body_ref().to_hex(),
         ),
     };
     if stored.operation.state() != expected_state
@@ -897,7 +856,7 @@ fn verify_terminal_result(
                 result_digest,
                 ..
             }) if result_id.as_str() == expected_id
-                && result_digest.as_str() == expected_digest
+                && result_digest.as_str() == expected_digest.as_str()
         )
     {
         return Err(invariant(
@@ -919,7 +878,6 @@ fn verify_exact_replay(
         || loaded.bind_authorization_json
             != commit.authorization.bind_authorization().canonical_bytes()
         || loaded.agreement_json != commit.authorization.agreement().canonical_bytes()
-        || loaded.status_proof_json != commit.status_proof.canonical_bytes()
     {
         return Err(invariant(
             "factor assignment replay conflicts with its durable result",
@@ -971,14 +929,13 @@ fn load_factor_assignment_result_tx(
                    authority_configuration_digest,
                    normalized_request_digest, normalized_request_json,
                    claim_digest, claim_json, receipt_digest, receipt_json,
-                   iou_digest, iou_json, offer_digest, offer_json,
-                   bind_authorization_body_digest, bind_authorization_envelope_digest,
+                   iou_ref, iou_json, offer_digest, offer_json,
+                   bind_authorization_body_digest, bind_authorization_ref,
                    bind_authorization_json, agreement_body_digest,
-                   agreement_artifact_digest, agreement_seller_signature_digest,
-                   agreement_buyer_signature_digest, agreement_json,
-                   assignment_authorization_set_digest, status_proof_body_digest,
-                   status_proof_envelope_digest, status_proof_json, result_id,
-                   result_body_digest, result_envelope_digest, result_signature_digest,
+                   agreement_artifact_digest, agreement_seller_ref,
+                   agreement_buyer_ref, agreement_json,
+                   assignment_authorization_set_digest, result_id,
+                   result_body_digest, result_ref,
                    result_json, observed_head_sequence, observed_head_digest,
                    resulting_head_sequence, resulting_head_digest, participant_digest,
                    participant_commit_sequence, store_uuid, store_lease_id, store_owner_epoch
@@ -1000,36 +957,32 @@ fn load_factor_assignment_result_tx(
                     claim_json: row.get(9)?,
                     receipt_digest: row.get(10)?,
                     receipt_json: row.get(11)?,
-                    iou_digest: row.get(12)?,
+                    iou_ref: row.get(12)?,
                     iou_json: row.get(13)?,
                     offer_digest: row.get(14)?,
                     offer_json: row.get(15)?,
                     bind_authorization_body_digest: row.get(16)?,
-                    bind_authorization_envelope_digest: row.get(17)?,
+                    bind_authorization_ref: row.get(17)?,
                     bind_authorization_json: row.get(18)?,
                     agreement_body_digest: row.get(19)?,
                     agreement_artifact_digest: row.get(20)?,
-                    agreement_seller_signature_digest: row.get(21)?,
-                    agreement_buyer_signature_digest: row.get(22)?,
+                    agreement_seller_ref: row.get(21)?,
+                    agreement_buyer_ref: row.get(22)?,
                     agreement_json: row.get(23)?,
                     assignment_authorization_set_digest: row.get(24)?,
-                    status_proof_body_digest: row.get(25)?,
-                    status_proof_envelope_digest: row.get(26)?,
-                    status_proof_json: row.get(27)?,
-                    result_id: row.get(28)?,
-                    result_body_digest: row.get(29)?,
-                    result_envelope_digest: row.get(30)?,
-                    result_signature_digest: row.get(31)?,
-                    result_json: row.get(32)?,
-                    observed_head_sequence: row.get(33)?,
-                    observed_head_digest: row.get(34)?,
-                    resulting_head_sequence: row.get(35)?,
-                    resulting_head_digest: row.get(36)?,
-                    participant_digest: row.get(37)?,
-                    participant_commit_sequence: row.get(38)?,
-                    store_uuid: row.get(39)?,
-                    store_lease_id: row.get(40)?,
-                    store_owner_epoch: row.get(41)?,
+                    result_id: row.get(25)?,
+                    result_body_digest: row.get(26)?,
+                    result_ref: row.get(27)?,
+                    result_json: row.get(28)?,
+                    observed_head_sequence: row.get(29)?,
+                    observed_head_digest: row.get(30)?,
+                    resulting_head_sequence: row.get(31)?,
+                    resulting_head_digest: row.get(32)?,
+                    participant_digest: row.get(33)?,
+                    participant_commit_sequence: row.get(34)?,
+                    store_uuid: row.get(35)?,
+                    store_lease_id: row.get(36)?,
+                    store_owner_epoch: row.get(37)?,
                 })
             },
         )
@@ -1063,13 +1016,10 @@ fn load_factor_assignment_result_tx(
     )?;
     let signed_agreement: SignedAssignmentAgreementV1 =
         decode_factor_json(&row.agreement_json, "assignment agreement")?;
-    let signed_status = SignedObligationStatusProofV1::from_canonical_bytes(&row.status_proof_json)
-        .map_err(obligation_error)?;
     let authority = authorities
         .get_for_signed(
             &signed_bind,
             &signed_agreement,
-            &signed_status,
             &result_authority_id,
             result_authority_key_epoch,
             &row.authority_configuration_digest,
@@ -1123,31 +1073,17 @@ fn load_factor_assignment_result_tx(
     let offer: AssignmentOfferV1 = decode_factor_json(&row.offer_json, "assignment offer")?;
     request.validate().map_err(factor_error)?;
     offer.validate().map_err(factor_error)?;
-    let status_head = load_status_head(transaction, signed_status.body())?;
-    let status_proof = verify_obligation_status_proof(
-        &row.status_proof_json,
-        &ObligationStatusProofVerificationContextV1 {
-            atom: status_head.atom(),
-            disposition: status_head.disposition(),
-            settlement_lifecycle: status_head.settlement_lifecycle(),
-            snapshot_version: status_head.snapshot_version(),
-            resource_fence: status_head.resource_fence(),
-            trust: &authority.status_proof_trust,
-            trusted_now_unix_ms: signed_status.body().issued_at_unix_ms(),
-        },
-    )
-    .map_err(obligation_error)?;
-    let credit_admission = credit_admission_for_atom(transaction, status_head.atom())?;
-    let claim = verify_receivable_claim(
+    let expected = load_expected_head(transaction, &request, observed_head_sequence)?;
+    let credit_admission = credit_admission_for_atom(transaction, expected.atom())?;
+    let claim = verify_receivable_claim_evidence(
         &row.claim_json,
         &row.receipt_json,
         &row.iou_json,
         &credit_admission,
         &ReceivableClaimVerificationV1 {
-            atom: status_head.atom(),
-            disposition: status_head.disposition(),
-            settlement_lifecycle: status_head.settlement_lifecycle(),
-            status_proof: &status_proof,
+            atom: expected.atom(),
+            disposition: expected.disposition(),
+            settlement_lifecycle: expected.settlement_lifecycle(),
             trusted_now_unix_ms: claim_body.built_at_unix_ms(),
             trust: &authority.claim_trust,
         },
@@ -1175,7 +1111,7 @@ fn load_factor_assignment_result_tx(
         &AssignmentAgreementVerificationV1 {
             operation_id: operation_id.as_str(),
             normalized_request_digest: &row.normalized_request_digest,
-            assignment_authority_digest: bind.envelope_digest(),
+            assignment_authority_ref: bind.body_ref(),
             trust: &authority.agreement_trust,
         },
     )
@@ -1185,24 +1121,9 @@ fn load_factor_assignment_result_tx(
     authorization
         .validate_submission_binding(&request, claim.claim(), &offer)
         .map_err(factor_error)?;
-    let status = status_proof.body();
-    if claim.claim().status_proof_digest() != status_proof.envelope_digest()
-        || status.obligation_id() != request.obligation_id()
-        || status.obligation_atom_digest() != request.obligation_atom_digest()
-        || status.current_creditor_id() != request.seller_id()
-        || status.disposition_version() != request.expected_disposition_version()
-        || status.disposition_lifecycle_fence() != request.expected_disposition_lifecycle_fence()
-        || status.settlement_lifecycle_version() != request.expected_settlement_lifecycle_version()
-        || status.settlement_lifecycle_fence() != request.expected_settlement_lifecycle_fence()
-        || status.due_at_unix_ms() != request.due_at_unix_ms()
-    {
-        return Err(invariant(
-            "factor assignment result has a different status snapshot",
-        ));
-    }
     let result = match row.outcome.as_str() {
         "applied" => DurableFactorAssignmentResultV1::Applied(
-            verify_assignment_acknowledgement(
+            verify_assignment_acknowledgement_evidence(
                 &row.result_json,
                 &AssignmentAcknowledgementVerificationV1 {
                     atom: observed.atom(),
@@ -1210,7 +1131,7 @@ fn load_factor_assignment_result_tx(
                     claim: &claim,
                     offer: &offer,
                     authorization: &authorization,
-                    status_proof: &status_proof,
+                    expected: expected_observations(&expected),
                     resulting_disposition: resulting.disposition(),
                     trust: &authority.result_trust,
                 },
@@ -1218,7 +1139,7 @@ fn load_factor_assignment_result_tx(
             .map_err(factor_error)?,
         ),
         "not_applied" => DurableFactorAssignmentResultV1::NotApplied(
-            verify_assignment_not_applied(
+            verify_assignment_not_applied_evidence(
                 &row.result_json,
                 &AssignmentNotAppliedVerificationV1 {
                     atom: observed.atom(),
@@ -1226,7 +1147,7 @@ fn load_factor_assignment_result_tx(
                     claim: &claim,
                     offer: &offer,
                     authorization: &authorization,
-                    status_proof: &status_proof,
+                    expected: expected_observations(&expected),
                     observed_disposition: observed.disposition(),
                     observed_settlement_lifecycle: observed.settlement_lifecycle(),
                     observed_snapshot_version: observed.snapshot_version(),
@@ -1248,7 +1169,6 @@ fn load_factor_assignment_result_tx(
         &claim,
         &offer,
         &authorization,
-        &status_proof,
         &observed,
         &resulting,
         &result,
@@ -1285,10 +1205,6 @@ fn load_factor_assignment_result_tx(
         DurableFactorAssignmentResultV1::Applied(result) => result.body_digest(),
         DurableFactorAssignmentResultV1::NotApplied(result) => result.body_digest(),
     };
-    let result_signature_digest = match &result {
-        DurableFactorAssignmentResultV1::Applied(result) => result.signature_digest(),
-        DurableFactorAssignmentResultV1::NotApplied(result) => result.signature_digest(),
-    };
     let head_relation_matches = match &result {
         DurableFactorAssignmentResultV1::Applied(_) => {
             resulting_head_sequence
@@ -1321,24 +1237,18 @@ fn load_factor_assignment_result_tx(
         || row.authority_configuration_digest != authority.configuration_digest
         || row.claim_digest != claim.claim_digest()
         || row.receipt_digest != claim.receipt_digest()
-        || row.iou_digest != claim.iou_digest()
+        || row.iou_ref != claim.iou_ref().to_hex()
         || row.offer_digest != offer.digest().map_err(factor_error)?
         || row.bind_authorization_body_digest != authorization.bind_authorization().body_digest()
-        || row.bind_authorization_envelope_digest
-            != authorization.bind_authorization().envelope_digest()
+        || row.bind_authorization_ref != authorization.bind_authorization().body_ref().to_hex()
         || row.agreement_body_digest != authorization.agreement().body_digest()
         || row.agreement_artifact_digest != authorization.agreement().artifact_digest()
-        || row.agreement_seller_signature_digest
-            != authorization.agreement().seller_signature_digest()
-        || row.agreement_buyer_signature_digest
-            != authorization.agreement().buyer_signature_digest()
+        || row.agreement_seller_ref != authorization.agreement().seller_ref().to_hex()
+        || row.agreement_buyer_ref != authorization.agreement().buyer_ref().to_hex()
         || row.assignment_authorization_set_digest != authorization.digest()
-        || row.status_proof_body_digest != status_proof.body_digest()
-        || row.status_proof_envelope_digest != status_proof.envelope_digest()
         || row.result_id != result_id
         || row.result_body_digest != result_body_digest
-        || row.result_envelope_digest != result.envelope_digest()
-        || row.result_signature_digest != result_signature_digest
+        || row.result_ref != result.result_ref()
         || row.participant_digest != computed_participant_digest
         || !exact_commit
         || !head_relation_matches
@@ -1356,7 +1266,7 @@ fn load_factor_assignment_result_tx(
             authority_set_digest: row.authority_set_digest,
             authority_configuration_digest: row.authority_configuration_digest,
             receipt_digest: row.receipt_digest,
-            iou_digest: row.iou_digest,
+            iou_ref: row.iou_ref,
             participant_digest: row.participant_digest,
             participant_commit_sequence,
             observed_head_sequence,
@@ -1371,7 +1281,6 @@ fn load_factor_assignment_result_tx(
         offer_json: row.offer_json,
         bind_authorization_json: row.bind_authorization_json,
         agreement_json: row.agreement_json,
-        status_proof_json: row.status_proof_json,
     }))
 }
 
@@ -1392,18 +1301,16 @@ fn insert_factor_assignment_result(
     authority_set_digest: &str,
     authority_configuration_digest: &str,
 ) -> Result<(), AdmissionOperationStoreError> {
-    let (outcome, result_id, result_body_digest, result_signature_digest) = match result {
+    let (outcome, result_id, result_body_digest) = match result {
         DurableFactorAssignmentResultV1::Applied(result) => (
             "applied",
             result.body().acknowledgement_id(),
             result.body_digest(),
-            result.signature_digest(),
         ),
         DurableFactorAssignmentResultV1::NotApplied(result) => (
             "not_applied",
             result.body().result_id(),
             result.body_digest(),
-            result.signature_digest(),
         ),
     };
     let request_digest = commit.request.digest().map_err(factor_error)?;
@@ -1419,15 +1326,14 @@ fn insert_factor_assignment_result(
                 authority_set_generation, authority_set_digest,
                 authority_configuration_digest, normalized_request_digest,
                 normalized_request_json, claim_digest, claim_json, receipt_digest,
-                receipt_json, iou_digest, iou_json, offer_digest, offer_json,
+                receipt_json, iou_ref, iou_json, offer_digest, offer_json,
                 bind_authorization_body_digest,
-                bind_authorization_envelope_digest, bind_authorization_json,
+                bind_authorization_ref, bind_authorization_json,
                 agreement_body_digest, agreement_artifact_digest,
-                agreement_seller_signature_digest, agreement_buyer_signature_digest,
+                agreement_seller_ref, agreement_buyer_ref,
                 agreement_json, assignment_authorization_set_digest,
-                status_proof_body_digest, status_proof_envelope_digest, status_proof_json,
-                result_id, result_body_digest, result_envelope_digest,
-                result_signature_digest, result_json, observed_head_sequence,
+                result_id, result_body_digest, result_ref,
+                result_json, observed_head_sequence,
                 observed_head_digest, resulting_head_sequence, resulting_head_digest,
                 participant_digest, participant_commit_sequence, store_uuid,
                 store_lease_id, store_owner_epoch
@@ -1435,7 +1341,7 @@ fn insert_factor_assignment_result(
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
                 ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
                 ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34,
-                ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43
+                ?35, ?36, ?37, ?38, ?39
             )
             "#,
             params![
@@ -1452,26 +1358,22 @@ fn insert_factor_assignment_result(
                 submission.claim.claim_canonical_bytes(),
                 submission.claim.receipt_digest(),
                 submission.claim.receipt_canonical_bytes(),
-                submission.claim.iou_digest(),
+                submission.claim.iou_ref().to_hex(),
                 submission.claim.iou_canonical_bytes(),
                 &offer_digest,
                 commit.offer.canonical_bytes().map_err(factor_error)?,
                 authorization.bind_authorization().body_digest(),
-                authorization.bind_authorization().envelope_digest(),
+                authorization.bind_authorization().body_ref().to_hex(),
                 authorization.bind_authorization().canonical_bytes(),
                 authorization.agreement().body_digest(),
                 authorization.agreement().artifact_digest(),
-                authorization.agreement().seller_signature_digest(),
-                authorization.agreement().buyer_signature_digest(),
+                authorization.agreement().seller_ref().to_hex(),
+                authorization.agreement().buyer_ref().to_hex(),
                 authorization.agreement().canonical_bytes(),
                 authorization.digest(),
-                submission.status_proof.body_digest(),
-                submission.status_proof.envelope_digest(),
-                submission.status_proof.canonical_bytes(),
                 result_id,
                 result_body_digest,
-                result.envelope_digest(),
-                result_signature_digest,
+                result.result_ref(),
                 result.canonical_bytes(),
                 sqlite_i64(observed.head_sequence(), "factor_observed_head_sequence")?,
                 observed.head_digest(),
@@ -1536,7 +1438,6 @@ fn participant_digest(
         &submission.claim,
         commit.offer,
         &submission.authorization,
-        &submission.status_proof,
         observed,
         resulting_disposition,
         resulting_snapshot_version,
@@ -1555,10 +1456,9 @@ fn participant_digest_from_parts(
     authority_set_digest: &str,
     authority_configuration_digest: &str,
     request: &NormalizedAssignmentRequestV1,
-    claim: &VerifiedReceivableClaimV1,
+    claim: &VerifiedReceivableClaimEvidenceV1,
     offer: &AssignmentOfferV1,
     authorization: &VerifiedAssignmentAuthorizationSetV1,
-    status_proof: &VerifiedObligationStatusProofV1,
     observed: &DurableObligationV1,
     resulting: &DurableObligationV1,
     result: &DurableFactorAssignmentResultV1,
@@ -1572,7 +1472,6 @@ fn participant_digest_from_parts(
         claim,
         offer,
         authorization,
-        status_proof,
         observed,
         resulting.disposition(),
         resulting.snapshot_version(),
@@ -1591,33 +1490,32 @@ fn digest_participant_preimage(
     authority_set_digest: &str,
     authority_configuration_digest: &str,
     request: &NormalizedAssignmentRequestV1,
-    claim: &VerifiedReceivableClaimV1,
+    claim: &VerifiedReceivableClaimEvidenceV1,
     offer: &AssignmentOfferV1,
     authorization: &VerifiedAssignmentAuthorizationSetV1,
-    status_proof: &VerifiedObligationStatusProofV1,
     observed: &DurableObligationV1,
     resulting_disposition: &ObligationDispositionRecordV1,
     resulting_snapshot_version: u64,
     resulting_resource_fence: u64,
     result: &DurableFactorAssignmentResultV1,
 ) -> Result<String, AdmissionOperationStoreError> {
-    let (outcome, result_id, result_body_digest, result_envelope_digest, result_signature_digest) =
-        match result {
-            DurableFactorAssignmentResultV1::Applied(result) => (
-                "applied",
-                result.body().acknowledgement_id(),
-                result.body_digest(),
-                result.envelope_digest(),
-                result.signature_digest(),
-            ),
-            DurableFactorAssignmentResultV1::NotApplied(result) => (
-                "not_applied",
-                result.body().result_id(),
-                result.body_digest(),
-                result.envelope_digest(),
-                result.signature_digest(),
-            ),
-        };
+    let (outcome, result_id, result_body_digest) = match result {
+        DurableFactorAssignmentResultV1::Applied(result) => (
+            "applied",
+            result.body().acknowledgement_id(),
+            result.body_digest(),
+        ),
+        DurableFactorAssignmentResultV1::NotApplied(result) => (
+            "not_applied",
+            result.body().result_id(),
+            result.body_digest(),
+        ),
+    };
+    let result_ref = result.result_ref();
+    let iou_ref = claim.iou_ref().to_hex();
+    let bind_authorization_ref = authorization.bind_authorization().body_ref().to_hex();
+    let seller_ref = authorization.agreement().seller_ref().to_hex();
+    let buyer_ref = authorization.agreement().buyer_ref().to_hex();
     let normalized_request_digest = request.digest().map_err(factor_error)?;
     let offer_digest = offer.digest().map_err(factor_error)?;
     let resulting_disposition_digest = resulting_disposition
@@ -1632,25 +1530,22 @@ fn digest_participant_preimage(
         normalized_request_digest: &normalized_request_digest,
         claim_digest: claim.claim_digest(),
         receipt_digest: claim.receipt_digest(),
-        iou_digest: claim.iou_digest(),
+        iou_ref: &iou_ref,
         offer_digest: &offer_digest,
         bind_authorization_body_digest: authorization.bind_authorization().body_digest(),
-        bind_authorization_envelope_digest: authorization.bind_authorization().envelope_digest(),
+        bind_authorization_ref: &bind_authorization_ref,
         agreement_body_digest: authorization.agreement().body_digest(),
         agreement_artifact_digest: authorization.agreement().artifact_digest(),
-        seller_signature_digest: authorization.agreement().seller_signature_digest(),
-        buyer_signature_digest: authorization.agreement().buyer_signature_digest(),
+        seller_ref: &seller_ref,
+        buyer_ref: &buyer_ref,
         authorization_set_digest: authorization.digest(),
-        status_proof_body_digest: status_proof.body_digest(),
-        status_proof_envelope_digest: status_proof.envelope_digest(),
         obligation_id: observed.atom().obligation_id(),
         observed_head_sequence: observed.head_sequence(),
         observed_head_digest: observed.head_digest(),
         outcome,
         result_id,
         result_body_digest,
-        result_envelope_digest,
-        result_signature_digest,
+        result_ref: &result_ref,
         resulting_disposition_version: resulting_disposition.version(),
         resulting_disposition_digest: &resulting_disposition_digest,
         resulting_snapshot_version,
@@ -1758,7 +1653,7 @@ fn verify_submission(
         &AssignmentAgreementVerificationV1 {
             operation_id: commit.operation.binding().operation_id().as_str(),
             normalized_request_digest: &request_digest,
-            assignment_authority_digest: verified_bind.envelope_digest(),
+            assignment_authority_ref: verified_bind.body_ref(),
             trust: &authority.agreement_trust,
         },
     )
@@ -1774,74 +1669,37 @@ fn verify_submission(
     authorization
         .validate_submission_binding(commit.request, commit.claim.claim(), commit.offer)
         .map_err(factor_error)?;
-    if commit.claim.claim().status_proof_digest() != commit.status_proof.envelope_digest() {
-        return Err(invariant(
-            "factor assignment claim has a different status proof",
-        ));
-    }
-    let status = commit.status_proof.body();
-    if status.obligation_id() != commit.request.obligation_id()
-        || status.obligation_atom_digest() != commit.request.obligation_atom_digest()
-        || status.current_creditor_id() != commit.request.seller_id()
-        || status.disposition_version() != commit.request.expected_disposition_version()
-        || status.disposition_lifecycle_fence()
-            != commit.request.expected_disposition_lifecycle_fence()
-        || status.settlement_lifecycle_version()
-            != commit.request.expected_settlement_lifecycle_version()
-        || status.settlement_lifecycle_fence()
-            != commit.request.expected_settlement_lifecycle_fence()
-        || status.due_at_unix_ms() != commit.request.due_at_unix_ms()
-    {
-        return Err(invariant(
-            "factor assignment request has a different status snapshot",
-        ));
-    }
-    let status_head = load_status_head(transaction, status)?;
+    let expected = load_expected_head(
+        transaction,
+        commit.request,
+        obligation::load_durable_obligation(transaction, commit.request.obligation_id())?
+            .ok_or(AdmissionOperationStoreError::NotFound)?
+            .head_sequence(),
+    )?;
     commit
         .claim
         .claim()
-        .validate_against_atom(status_head.atom())
+        .validate_against_atom(expected.atom())
         .map_err(factor_error)?;
-    if status.issued_at_unix_ms() > commit.claim.claim().built_at_unix_ms()
-        || commit.claim.claim().built_at_unix_ms() > commit.offer.issued_at_unix_ms()
+    if commit.claim.claim().built_at_unix_ms() > commit.offer.issued_at_unix_ms()
         || commit.offer.issued_at_unix_ms() > commit.request.effective_at_unix_ms()
         || commit.claim.claim().built_at_unix_ms() > commit.trusted_now_unix_ms
-        || commit.claim.claim().built_at_unix_ms() >= status.expires_at_unix_ms()
-        || commit.claim.claim().built_at_unix_ms() >= status_head.atom().due_at_unix_ms()
+        || commit.claim.claim().built_at_unix_ms() >= expected.atom().due_at_unix_ms()
     {
         return Err(invariant(
             "factor assignment evidence is not causally ordered",
         ));
     }
-    let status_proof = verify_obligation_status_proof(
-        commit.status_proof.canonical_bytes(),
-        &ObligationStatusProofVerificationContextV1 {
-            atom: status_head.atom(),
-            disposition: status_head.disposition(),
-            settlement_lifecycle: status_head.settlement_lifecycle(),
-            snapshot_version: status_head.snapshot_version(),
-            resource_fence: status_head.resource_fence(),
-            trust: &authority.status_proof_trust,
-            trusted_now_unix_ms: status.issued_at_unix_ms(),
-        },
-    )
-    .map_err(obligation_error)?;
-    if status_proof.envelope_digest() != commit.status_proof.envelope_digest() {
-        return Err(invariant(
-            "factor assignment status proof changed during verification",
-        ));
-    }
-    let credit_admission = credit_admission_for_atom(transaction, status_head.atom())?;
-    let claim = verify_receivable_claim(
+    let credit_admission = credit_admission_for_atom(transaction, expected.atom())?;
+    let claim = verify_receivable_claim_evidence(
         commit.claim.claim_canonical_bytes(),
         commit.claim.receipt_canonical_bytes(),
         commit.claim.iou_canonical_bytes(),
         &credit_admission,
         &ReceivableClaimVerificationV1 {
-            atom: status_head.atom(),
-            disposition: status_head.disposition(),
-            settlement_lifecycle: status_head.settlement_lifecycle(),
-            status_proof: &status_proof,
+            atom: expected.atom(),
+            disposition: expected.disposition(),
+            settlement_lifecycle: expected.settlement_lifecycle(),
             trusted_now_unix_ms: commit.claim.claim().built_at_unix_ms(),
             trust: &authority.claim_trust,
         },
@@ -1849,7 +1707,7 @@ fn verify_submission(
     .map_err(factor_error)?;
     if claim.claim_digest() != commit.claim.claim_digest()
         || claim.receipt_digest() != commit.claim.receipt_digest()
-        || claim.iou_digest() != commit.claim.iou_digest()
+        || claim.iou_ref() != commit.claim.iou_ref()
         || claim.trust_configuration_digest() != commit.claim.trust_configuration_digest()
     {
         return Err(invariant(
@@ -1858,67 +1716,75 @@ fn verify_submission(
     }
     Ok(VerifiedFactorAssignmentSubmission {
         authorization,
-        status_proof,
+        expected,
         claim,
     })
 }
 
-fn load_status_head(
+fn expected_observations(expected: &DurableObligationV1) -> AssignmentObservationsV1<'_> {
+    AssignmentObservationsV1 {
+        disposition: expected.disposition(),
+        settlement_lifecycle: expected.settlement_lifecycle(),
+        snapshot_version: expected.snapshot_version(),
+        resource_fence: expected.resource_fence(),
+    }
+}
+
+/// Load the latest durable head, at or before `max_head_sequence`, whose
+/// disposition and settlement lifecycle match the request's expectations.
+fn load_expected_head(
     transaction: &Transaction<'_>,
-    status: &chio_credit::obligation::ObligationStatusProofBodyV1,
+    request: &NormalizedAssignmentRequestV1,
+    max_head_sequence: u64,
 ) -> Result<DurableObligationV1, AdmissionOperationStoreError> {
-    let _ = obligation::load_durable_obligation(transaction, status.obligation_id())?
-        .ok_or(AdmissionOperationStoreError::NotFound)?;
     let head = transaction
         .query_row(
             r#"
             SELECT head_sequence, head_digest
             FROM obligation_head_commits
             WHERE obligation_id = ?1
-              AND disposition_version = ?2
-              AND disposition_lifecycle_fence = ?3
-              AND disposition_digest = ?4
+              AND atom_digest = ?2
+              AND disposition_version = ?3
+              AND disposition_lifecycle_fence = ?4
               AND settlement_version = ?5
               AND settlement_lifecycle_fence = ?6
-              AND settlement_lifecycle_digest = ?7
-              AND snapshot_version = ?8
-              AND resource_fence = ?9
+              AND head_sequence <= ?7
+            ORDER BY head_sequence DESC
+            LIMIT 1
             "#,
             params![
-                status.obligation_id(),
+                request.obligation_id(),
+                request.obligation_atom_digest(),
                 sqlite_i64(
-                    status.disposition_version(),
+                    request.expected_disposition_version(),
                     "obligation_disposition_version"
                 )?,
                 sqlite_i64(
-                    status.disposition_lifecycle_fence(),
+                    request.expected_disposition_lifecycle_fence(),
                     "obligation_disposition_lifecycle_fence"
                 )?,
-                status.disposition_digest(),
                 sqlite_i64(
-                    status.settlement_lifecycle_version(),
+                    request.expected_settlement_lifecycle_version(),
                     "obligation_settlement_version"
                 )?,
                 sqlite_i64(
-                    status.settlement_lifecycle_fence(),
+                    request.expected_settlement_lifecycle_fence(),
                     "obligation_settlement_lifecycle_fence"
                 )?,
-                status.settlement_lifecycle_digest(),
-                sqlite_i64(status.snapshot_version(), "obligation_snapshot_version")?,
-                sqlite_i64(status.resource_fence(), "obligation_resource_fence")?,
+                sqlite_i64(max_head_sequence, "obligation_head_sequence")?,
             ],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()
         .map_err(sqlite_error)?
-        .ok_or_else(|| invariant("factor assignment status head is not durable"))?;
+        .ok_or_else(|| invariant("factor assignment expected head is not durable"))?;
     obligation::load_durable_obligation_at_head(
         transaction,
-        status.obligation_id(),
+        request.obligation_id(),
         stored_u64(head.0, "obligation_head_sequence")?,
         &head.1,
     )?
-    .ok_or_else(|| invariant("factor assignment status head is not durable"))
+    .ok_or_else(|| invariant("factor assignment expected head is not durable"))
 }
 
 fn assignment_successor(
@@ -1954,7 +1820,6 @@ fn assignment_successor(
             buyer_id: request.buyer_id().to_owned(),
             buyer_settlement_destination_ref: request.buyer_settlement_destination_ref().to_owned(),
             supplemental_authorization_digest: submission.authorization.digest().to_owned(),
-            status_proof_digest: submission.status_proof.envelope_digest().to_owned(),
             effective_at_unix_ms: request.effective_at_unix_ms(),
         },
         submission.authorization.clone(),
@@ -1966,7 +1831,6 @@ fn assignment_successor(
         .compare_and_swap_assignment(
             current.atom(),
             current.settlement_lifecycle(),
-            &submission.status_proof,
             &assignment,
             trusted_now_unix_ms,
         )

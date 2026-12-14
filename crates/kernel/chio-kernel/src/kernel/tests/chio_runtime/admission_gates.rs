@@ -30,10 +30,7 @@ fn chio_runtime_admission_hook_denies_before_tool_dispatch_and_records_metadata(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel, &snapshot, &request, tenant,
-    )?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -496,10 +493,7 @@ fn chio_runtime_admission_hook_allows_dispatch_and_records_metadata(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel, &snapshot, &request, tenant,
-    )?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
 
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(admission_calls.load(Ordering::SeqCst), 1);
@@ -555,11 +549,8 @@ fn chio_runtime_admission_hook_receives_route_metadata_before_dispatch(
         }
     });
 
-    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel, &snapshot, &request, tenant,
-    )?;
     let response =
-        kernel.evaluate_tool_call_blocking_with_metadata(original, &request, Some(metadata))?;
+        kernel.evaluate_tool_call_blocking_with_metadata(&request, Some(metadata))?;
 
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(admission_calls.load(Ordering::SeqCst), 1);

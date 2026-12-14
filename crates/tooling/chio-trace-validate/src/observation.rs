@@ -224,7 +224,7 @@ impl SignedObservation {
         {
             return Err(TraceError::InvalidInput(format!(
                 "observer key is not trusted: {}",
-                self.observer_key.to_hex()
+                self.observer_key.id()
             )));
         }
         if verify_wrapped(

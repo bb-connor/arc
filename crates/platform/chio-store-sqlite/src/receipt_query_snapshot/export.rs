@@ -276,7 +276,7 @@ fn collect_tools(
                 page_bytes: config.page_bytes.min(bytes.remaining()),
                 max_receipt_bytes: config.max_receipt_bytes.min(bytes.remaining()),
                 sql_steps: config.fetch_sql_steps,
-            }) {
+            }, &lease.published) {
                 Ok(page) => page,
                 Err(FetchError::Mismatch(reason)) => return lease.invalid(reason),
                 Err(FetchError::RowCap { entry_seq, bytes: length }) if length > config.max_receipt_bytes => return lease.invalid(format!("authenticated claim entry {entry_seq} exceeds its source row limit")),

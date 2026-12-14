@@ -10,7 +10,7 @@ use super::walk::{
 };
 use crate::receipt_store::support::{
     load_persisted_checkpoint_row, parse_persisted_checkpoint_row, retention_watermark,
-    ArchiveCheckpointReader, PersistedCheckpointRow,
+    ArchiveCheckpointReader, CheckpointKeys, PersistedCheckpointRow,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,7 +66,9 @@ impl Boundary {
         if archived != row {
             return Err(refused());
         }
-        let signed = parse_persisted_checkpoint_row(row)
+        let checkpoint_resolver = ctx.store.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &ctx.trusted);
+        let signed = parse_persisted_checkpoint_row(row, &checkpoints)
             .map_err(|error| WalkError::Integrity(error.to_string()))?;
         let expected = owned_checkpoint(&signed)?;
         if expected.seq != seq

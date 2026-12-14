@@ -7209,20 +7209,6 @@ describe('App operator paths', () => {
           }),
         })
       }
-      if (
-        url.startsWith('/v1/chio/pheromone/observability')
-        || url.startsWith('/v1/chio/pheromone/alerts')
-        || url.startsWith('/v1/chio/pheromone/trends')
-        || url.startsWith('/v1/chio/pheromone/alert-handoff')
-        || url.startsWith('/v1/chio/pheromone/alert-delivery')
-        || url.startsWith('/v1/chio/pheromone/alert-assurance')
-      ) {
-        return Promise.resolve({
-          ok: false,
-          status: 404,
-          statusText: 'Not Found',
-        })
-      }
       return Promise.reject(new Error(`unexpected fetch: ${url}`))
     }))
 
@@ -7330,20 +7316,6 @@ describe('App operator paths', () => {
               exportQuery: {},
             },
           }),
-        })
-      }
-      if (
-        url.startsWith('/v1/chio/pheromone/observability')
-        || url.startsWith('/v1/chio/pheromone/alerts')
-        || url.startsWith('/v1/chio/pheromone/trends')
-        || url.startsWith('/v1/chio/pheromone/alert-handoff')
-        || url.startsWith('/v1/chio/pheromone/alert-delivery')
-        || url.startsWith('/v1/chio/pheromone/alert-assurance')
-      ) {
-        return Promise.resolve({
-          ok: false,
-          status: 404,
-          statusText: 'Not Found',
         })
       }
       return Promise.reject(new Error(`unexpected fetch: ${url}`))

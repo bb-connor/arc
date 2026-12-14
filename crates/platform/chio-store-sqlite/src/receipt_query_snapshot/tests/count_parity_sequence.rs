@@ -29,7 +29,9 @@ use super::super::service::{
     ReceiptQuerySnapshotState, ReceiptQuerySnapshots,
 };
 use super::query::{count_rows, grouped_counts_sql, grouped_rows, MAINTAINED_COUNTS_SQL};
-use super::support::{keypair, other_keypair, per_call, substitute, Fixture, Spec};
+use super::support::{
+    capability_signer, issuer_keypair, keypair, per_call, substitute, Fixture, Spec,
+};
 use crate::receipt_store::support::{
     extract_receipt_attribution, receipt_cost_projection, receipt_decision_kind,
 };
@@ -275,7 +277,6 @@ fn slice(all: &[u64], limit: usize, cursor: Option<u64>) -> Page {
 fn token(capability: &str, serial: u64) -> CapabilityToken {
     let mut seed = [0x5a_u8; 32];
     seed[..8].copy_from_slice(&serial.to_le_bytes());
-    let issuer = other_keypair();
     let grant = ToolGrant {
         server_id: "shell".to_string(),
         tool_name: "bash".to_string(),
@@ -288,8 +289,8 @@ fn token(capability: &str, serial: u64) -> CapabilityToken {
     };
     let body = CapabilityTokenBody {
         id: capability.to_string(),
-        issuer: issuer.public_key(),
-        subject: Keypair::from_seed(&seed).public_key(),
+        issuer: issuer_keypair().public_key().id(),
+        subject: Keypair::from_seed(&seed).public_key().id(),
         scope: ChioScope {
             grants: vec![grant],
             resource_grants: vec![],
@@ -300,7 +301,7 @@ fn token(capability: &str, serial: u64) -> CapabilityToken {
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, &issuer).unwrap()
+    CapabilityToken::sign(body, &capability_signer()).unwrap()
 }
 
 struct Campaign<'p> {

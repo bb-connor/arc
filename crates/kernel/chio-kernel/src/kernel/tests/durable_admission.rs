@@ -2164,31 +2164,10 @@ fn assert_finalization_crash_recovers(
     // Reserve all three one-use handles before injecting the fault. Recovery
     // cannot select a fresh authority from the retained operation.
     let snapshot = kernel.authority_snapshot();
-    let first = crate::kernel::evaluation::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel,
-        &snapshot,
-        &request,
-        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-    )
-    .expect("original finalization evaluation");
-    let retry = crate::kernel::evaluation::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel,
-        &snapshot,
-        &request,
-        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-    )
-    .expect("original finalization replay");
-    let completed = crate::kernel::evaluation::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel,
-        &snapshot,
-        &request,
-        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-    )
-    .expect("original completed replay");
     inject(&store);
 
     let error = kernel
-        .evaluate_tool_call_blocking(first, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("injected finalization crash must fail closed");
     assert_eq!(error.report().code, "CHIO-KERNEL-DURABLE-ADMISSION");
     let KernelError::AdmissionRecovery(retained) = &error else {
@@ -2214,7 +2193,7 @@ fn assert_finalization_crash_recovers(
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 
     let recovered = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("finalization replay must recover delivery");
     assert_eq!(recovered.verdict, Verdict::Allow);
     assert_eq!(
@@ -2224,7 +2203,7 @@ fn assert_finalization_crash_recovers(
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 
     let replay = kernel
-        .evaluate_tool_call_blocking(completed, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("completed replay must redeliver the recovered result");
     assert_eq!(replay.verdict, Verdict::Allow);
     assert_eq!(replay.receipt.id, recovered.receipt.id);

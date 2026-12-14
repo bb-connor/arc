@@ -15,7 +15,7 @@ use chio_kernel::evidence_export::{EvidenceExportError, EvidenceExportReceiptQue
 use chio_kernel::ReceiptStoreError;
 use chio_kernel_core::evidence_verify::{
     bind_checkpoint_publication_trust_anchor, build_inclusion_proof,
-    validate_checkpoint_transparency, verify_integrity_embedded_key_set,
+    validate_checkpoint_transparency,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -121,8 +121,14 @@ impl SqliteReceiptStore {
         &self,
         checkpoints: &[KernelCheckpoint],
     ) -> Result<CheckpointTransparencySummary, EvidenceExportError> {
-        let carried_kernel_keys = verify_integrity_embedded_key_set(checkpoints)?;
-        let summary = validate_checkpoint_transparency(checkpoints, &carried_kernel_keys)?;
+        let trusted = self.trusted_kernel_keys()?;
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoint_keys = crate::receipt_store::support::CheckpointKeys::from_slot(
+            checkpoint_resolver.as_deref(),
+            &trusted,
+        );
+        checkpoint_keys.require_configured()?;
+        let summary = validate_checkpoint_transparency(checkpoints, &checkpoint_keys)?;
         self.enrich_evidence_export_transparency_summary(summary)
     }
 
@@ -257,6 +263,7 @@ impl SqliteReceiptStore {
                         &raw_json,
                         "retained child receipt",
                         Some(seq),
+                        snapshot.trusted,
                     )?,
                 });
             }
@@ -306,6 +313,11 @@ impl SqliteReceiptStore {
             |row| row.get::<_, i64>(0),
         )?;
 
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoint_keys = crate::receipt_store::support::CheckpointKeys::from_slot(
+            checkpoint_resolver.as_deref(),
+            snapshot.trusted,
+        );
         let mut checkpoints = Vec::new();
         for row in rows {
             let checkpoint_seq = u64::try_from(row?.max(0)).unwrap_or_default();
@@ -313,15 +325,16 @@ impl SqliteReceiptStore {
                 connection,
                 checkpoint_seq,
             )?
-            .map(crate::receipt_store::support::parse_persisted_checkpoint_row)
+            .map(|row| {
+                crate::receipt_store::support::parse_persisted_checkpoint_row(row, &checkpoint_keys)
+            })
             .transpose()?
             {
                 checkpoints.push(checkpoint);
             }
         }
 
-        let carried_kernel_keys = verify_integrity_embedded_key_set(&checkpoints)?;
-        let transparency = validate_checkpoint_transparency(&checkpoints, &carried_kernel_keys)?;
+        let transparency = validate_checkpoint_transparency(&checkpoints, &checkpoint_keys)?;
         Ok((checkpoints, transparency))
     }
 
@@ -331,12 +344,16 @@ impl SqliteReceiptStore {
         tool_receipts: &[EvidenceToolReceiptRecord],
     ) -> Result<Vec<CapabilitySnapshot>, EvidenceExportError> {
         let mut snapshots = BTreeMap::<String, CapabilitySnapshot>::new();
+        let capability_keys = snapshot.capability_keys;
         for record in tool_receipts {
             for snapshot in Self::get_combined_delegation_chain_on_connection(
                 snapshot.live,
                 &record.receipt.capability_id,
+                capability_keys,
             )? {
-                snapshot.validate().map_err(ReceiptStoreError::from)?;
+                snapshot
+                    .validate(capability_keys)
+                    .map_err(ReceiptStoreError::from)?;
                 snapshots
                     .entry(snapshot.capability_id.clone())
                     .or_insert(snapshot);
@@ -514,7 +531,7 @@ fn publication_core_matches(
     publication.schema == persisted.publication_schema
         && publication.merkle_root.to_hex() == persisted.merkle_root
         && publication.published_at == persisted.published_at
-        && publication.kernel_key.to_hex() == persisted.kernel_key
+        && publication.signer.to_hex() == persisted.kernel_key
         && publication.log_tree_size == persisted.log_tree_size
         && publication.entry_start_seq == persisted.entry_start_seq
         && publication.entry_end_seq == persisted.entry_end_seq
@@ -529,21 +546,30 @@ fn publication_core_matches(
 )]
 pub(crate) mod tests {
 
+    use std::path::Path;
+    use std::sync::{Arc, OnceLock};
+
     use chio_core::capability::{
-        attenuation::{DelegationLink, DelegationLinkBody},
+        attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner};
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         lineage::ChildRequestReceipt, lineage::ChildRequestReceiptBody,
     };
     use chio_core::session::{OperationKind, OperationTerminalState, RequestId, SessionId};
     use chio_kernel::checkpoint::build_checkpoint_with_previous;
+    use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
     use chio_kernel::{build_checkpoint, ReceiptStore};
     use chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash;
-    use chio_kernel_core::evidence_verify::validate_checkpoint_transparency;
+    use chio_kernel_core::evidence_verify::{
+        validate_checkpoint_transparency, verify_checkpoint_signature, CheckpointSigner,
+    };
+
+    use crate::receipt_store::BackgroundCheckpointSigner;
+    use chio_test_support::ctx::TestUnwrap;
 
     use super::*;
 
@@ -555,65 +581,150 @@ pub(crate) mod tests {
 
     use chio_test_support::temp_sqlite_path;
 
-    fn capability_with_id(
+    /// The pinned `Receipt` key every evidence fixture receipt is signed by.
+    pub(crate) fn evidence_receipt_keypair() -> Keypair {
+        Keypair::from_seed(&[0x42; 32])
+    }
+
+    /// The pinned `Checkpoint` key. It is never a `Receipt` key.
+    pub(crate) fn evidence_checkpoint_keypair() -> Keypair {
+        Keypair::from_seed(&[0x43; 32])
+    }
+
+    /// The pinned `Capability` issuer for lineage snapshots.
+    pub(crate) fn evidence_issuer_keypair() -> Keypair {
+        Keypair::from_seed(&[0x44; 32])
+    }
+
+    pub(crate) fn evidence_capability_signer() -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::Capability,
+            Arc::new(evidence_issuer_keypair()),
+        )
+    }
+
+    /// Sign checkpoints under the pinned `Checkpoint` key.
+    pub(crate) fn evidence_checkpoint_signer() -> CheckpointSigner<'static> {
+        static SIGNER: OnceLock<RoleSigner> = OnceLock::new();
+        let signer = SIGNER.get_or_init(|| {
+            RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(evidence_checkpoint_keypair()),
+            )
+        });
+        CheckpointSigner::new(signer).test_unwrap("checkpoint role signer")
+    }
+
+    /// The background writer's signer under the pinned `Checkpoint` key.
+    pub(crate) fn evidence_background_signer(max_batch: u64) -> BackgroundCheckpointSigner {
+        BackgroundCheckpointSigner {
+            signer: Arc::new(RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(evidence_checkpoint_keypair()),
+            )),
+            max_batch,
+        }
+    }
+
+    pub(crate) fn evidence_receipt_trust() -> ReceiptTrustSource {
+        let key = evidence_receipt_keypair().public_key();
+        let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())])
+            .test_unwrap("receipt pins");
+        ReceiptTrustSource::fixed(TrustedKernelKeys::new([key], &pins).test_unwrap("receipt trust"))
+    }
+
+    pub(crate) fn evidence_checkpoint_keys() -> Arc<DisjointRoleKeys> {
+        Arc::new(
+            DisjointRoleKeys::from_pins([(
+                AuthorityRole::Checkpoint,
+                evidence_checkpoint_keypair().public_key(),
+            )])
+            .test_unwrap("checkpoint pins"),
+        )
+    }
+
+    pub(crate) fn evidence_issuer_keys() -> Arc<DisjointRoleKeys> {
+        Arc::new(
+            DisjointRoleKeys::from_pins([(
+                AuthorityRole::Capability,
+                evidence_issuer_keypair().public_key(),
+            )])
+            .test_unwrap("issuer pins"),
+        )
+    }
+
+    /// Pin the fixture issuer and checkpoint keys on an opened store.
+    pub(crate) fn with_evidence_keys(store: SqliteReceiptStore) -> SqliteReceiptStore {
+        store
+            .with_export_signer_keys(evidence_issuer_keys())
+            .with_checkpoint_signer_keys(evidence_checkpoint_keys())
+    }
+
+    /// A receipt store under the fixture receipt, checkpoint and issuer pins.
+    pub(crate) fn open_evidence_store(path: impl AsRef<Path>) -> SqliteReceiptStore {
+        with_evidence_keys(
+            SqliteReceiptStore::open(path, evidence_receipt_trust()).test_unwrap("open receipt store"),
+        )
+    }
+
+    /// A capability for `subject`, signed by the pinned issuer. With a
+    /// parent, `subject` delegates to itself under the `Subject` role.
+    pub(crate) fn capability_with_id(
         id: &str,
         subject: &Keypair,
-        issuer: &Keypair,
         parent_capability_id: Option<&str>,
     ) -> CapabilityToken {
-        let mut delegation_chain = Vec::new();
-        if let Some(parent) = parent_capability_id {
-            delegation_chain.push(
-                DelegationLink::sign(
-                    DelegationLinkBody {
-                        capability_id: parent.to_string(),
-                        delegator: issuer.public_key(),
-                        delegatee: subject.public_key(),
-                        attenuations: Vec::new(),
-                        timestamp: 100,
-                        scope_hash: None,
-                        aggregate_budget: None,
-                        cumulative_approval: None,
-                    },
-                    issuer,
-                )
-                .expect("sign delegation link"),
-            );
-        }
-        CapabilityToken::sign(
-            CapabilityTokenBody {
-                id: id.to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
-                scope: ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: "shell".to_string(),
-                        tool_name: "bash".to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    ..ChioScope::default()
-                },
-                issued_at: 100,
-                expires_at: 10_000,
-                delegation_chain,
-                aggregate_invocation_budget: None,
+        let scope = ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "shell".to_string(),
+                tool_name: "bash".to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![],
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            ..ChioScope::default()
+        };
+        let body = |delegation_chain| CapabilityTokenBody {
+            id: id.to_string(),
+            issuer: evidence_issuer_keypair().public_key().id(),
+            subject: subject.public_key().id(),
+            scope: scope.clone(),
+            issued_at: 100,
+            expires_at: 10_000,
+            delegation_chain,
+            aggregate_invocation_budget: None,
+        };
+        let Some(parent) = parent_capability_id else {
+            return CapabilityToken::sign(body(Vec::new()), &evidence_capability_signer())
+                .test_unwrap("sign capability");
+        };
+        let link = DelegationLink::sign(
+            DelegationLinkBody {
+                capability_id: parent.to_string(),
+                delegator: subject.public_key().id(),
+                delegatee: subject.public_key().id(),
+                attenuations: Vec::new(),
+                timestamp: 100,
+                scope_hash: scope_hash(&scope).test_unwrap("scope hash"),
+                aggregate_budget: None,
+                cumulative_approval: None,
             },
-            issuer,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(subject.clone())),
         )
-        .expect("sign capability")
+        .test_unwrap("sign delegation link");
+        CapabilityToken::sign_with_keys(
+            body(vec![link]),
+            KeySet::from_untrusted_keys([subject.public_key()]).test_unwrap("delegator keys"),
+            &evidence_capability_signer(),
+        )
+        .test_unwrap("sign capability")
     }
 
     fn receipt_with_ts(id: &str, capability_id: &str, timestamp: u64) -> ChioReceipt {
         receipt_with_ts_and_tenant(id, capability_id, timestamp, None)
-    }
-
-    pub(crate) fn evidence_receipt_keypair() -> Keypair {
-        Keypair::from_seed(&[0x42; 32])
     }
 
     pub(crate) fn receipt_with_ts_and_tenant(
@@ -647,10 +758,10 @@ pub(crate) mod tests {
                 metadata: None,
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: tenant_id.map(ToOwned::to_owned),
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            &keypair,
+            &RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair)),
         )
         .expect("sign receipt")
     }
@@ -686,11 +797,10 @@ pub(crate) mod tests {
     #[test]
     fn builds_bundle_with_receipts_lineage_and_proofs() {
         let (_path_dir, path) = temp_sqlite_path("evidence-export");
-        let store = SqliteReceiptStore::open(&path).unwrap();
-        let issuer = Keypair::generate();
+        let store = open_evidence_store(&path);
         let subject = Keypair::generate();
-        let root = capability_with_id("cap-root", &subject, &issuer, None);
-        let child = capability_with_id("cap-child", &subject, &issuer, Some("cap-root"));
+        let root = capability_with_id("cap-root", &subject, None);
+        let child = capability_with_id("cap-child", &subject, Some("cap-root"));
 
         store.record_capability_snapshot(&root, None).unwrap();
         store
@@ -716,7 +826,7 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &evidence_receipt_keypair(),
+            evidence_checkpoint_signer(),
         )
         .unwrap();
         store.store_checkpoint(&checkpoint).unwrap();
@@ -744,15 +854,9 @@ pub(crate) mod tests {
             .live_db_size_bytes
             .is_some_and(|size| size > 0));
 
-        let transparency = validate_checkpoint_transparency(
-            &bundle.checkpoints,
-            &bundle
-                .checkpoints
-                .iter()
-                .map(|checkpoint| checkpoint.body.kernel_key.clone())
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
+        let transparency =
+            validate_checkpoint_transparency(&bundle.checkpoints, evidence_checkpoint_keys().as_ref())
+                .unwrap();
         assert_eq!(transparency.publications.len(), 1);
         assert!(transparency.witnesses.is_empty());
         assert!(transparency.equivocations.is_empty());
@@ -763,8 +867,7 @@ pub(crate) mod tests {
     #[test]
     fn scoped_export_includes_checkpoint_prefix_to_genesis() {
         let (_path_dir, path) = temp_sqlite_path("evidence-export-checkpoint-prefix");
-        let store = SqliteReceiptStore::open(&path).unwrap();
-        let checkpoint_key = evidence_receipt_keypair();
+        let store = open_evidence_store(&path);
 
         let seq1 = store
             .append_chio_receipt_returning_seq(&receipt_with_ts("rcpt-1", "cap-1", 100))
@@ -788,7 +891,7 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &checkpoint_key,
+            evidence_checkpoint_signer(),
         )
         .unwrap();
         store.store_checkpoint(&first).unwrap();
@@ -802,10 +905,10 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &checkpoint_key,
+            evidence_checkpoint_signer(),
             Some(
-                &chio_kernel_core::evidence_verify::verify_integrity_embedded_key(&first)
-                    .expect("verified predecessor"),
+                &verify_checkpoint_signature(&first, evidence_checkpoint_keys().as_ref())
+                    .test_unwrap("verified predecessor"),
             ),
             &[checkpoint_chain_leaf_hash(&first.body).unwrap()],
         )
@@ -839,8 +942,7 @@ pub(crate) mod tests {
     fn scoped_export_skips_archived_checkpoint_batches_without_selected_receipts() {
         let (_path_dir, path) = temp_sqlite_path("evidence-export-archived-prefix");
         let (_archive_dir, archive) = temp_sqlite_path("evidence-export-archived-prefix-archive");
-        let store = SqliteReceiptStore::open(&path).unwrap();
-        let checkpoint_key = evidence_receipt_keypair();
+        let store = open_evidence_store(&path);
 
         let seq1 = store
             .append_chio_receipt_returning_seq(&receipt_with_ts("rcpt-1", "cap-1", 100))
@@ -864,7 +966,7 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &checkpoint_key,
+            evidence_checkpoint_signer(),
         )
         .unwrap();
         store.store_checkpoint(&first).unwrap();
@@ -878,10 +980,10 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &checkpoint_key,
+            evidence_checkpoint_signer(),
             Some(
-                &chio_kernel_core::evidence_verify::verify_integrity_embedded_key(&first)
-                    .expect("verified predecessor"),
+                &verify_checkpoint_signature(&first, evidence_checkpoint_keys().as_ref())
+                    .test_unwrap("verified predecessor"),
             ),
             &[checkpoint_chain_leaf_hash(&first.body).unwrap()],
         )
@@ -912,7 +1014,7 @@ pub(crate) mod tests {
     #[test]
     fn evidence_export_requires_explicit_receipt_read_boundary() {
         let (_path_dir, path) = temp_sqlite_path("evidence-export-read-boundary");
-        let store = SqliteReceiptStore::open(&path).unwrap();
+        let store = open_evidence_store(&path);
         store
             .append_chio_receipt_returning_seq(&receipt_with_ts("rcpt-1", "cap-1", 100))
             .unwrap();
@@ -928,7 +1030,7 @@ pub(crate) mod tests {
     #[test]
     fn tenant_scoped_evidence_export_cannot_see_other_tenants() {
         let (_path_dir, path) = temp_sqlite_path("evidence-export-tenant");
-        let store = SqliteReceiptStore::open(&path).unwrap();
+        let store = open_evidence_store(&path);
         store
             .append_chio_receipt_returning_seq(&receipt_with_ts_and_tenant(
                 "rcpt-a",
@@ -965,7 +1067,7 @@ pub(crate) mod tests {
     #[test]
     fn tenant_scoped_evidence_export_omits_child_receipts_without_tenant_join() {
         let (_path_dir, path) = temp_sqlite_path("evidence-export-tenant-child");
-        let store = SqliteReceiptStore::open(&path).unwrap();
+        let store = open_evidence_store(&path);
         store
             .append_chio_receipt_returning_seq(&receipt_with_ts_and_tenant(
                 "rcpt-a",
@@ -1002,10 +1104,9 @@ pub(crate) mod tests {
     #[test]
     fn omits_child_receipts_for_capability_scoped_export_without_time_window() {
         let (_path_dir, path) = temp_sqlite_path("evidence-export-scope");
-        let store = SqliteReceiptStore::open(&path).unwrap();
-        let issuer = Keypair::generate();
+        let store = open_evidence_store(&path);
         let subject = Keypair::generate();
-        let capability = capability_with_id("cap-scoped", &subject, &issuer, None);
+        let capability = capability_with_id("cap-scoped", &subject, None);
         store.record_capability_snapshot(&capability, None).unwrap();
         store
             .append_chio_receipt_returning_seq(&receipt_with_ts("rcpt-1", "cap-scoped", 100))
@@ -1034,8 +1135,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("live.db");
         let archive = directory.path().join("archive.db");
-        let store = SqliteReceiptStore::open(&path).unwrap();
-        let key = evidence_receipt_keypair();
+        let store = open_evidence_store(&path);
         let receipt = receipt_with_ts("archive-evidence", "cap-1", 100);
         let seq = store.append_chio_receipt_returning_seq(&receipt).unwrap();
         let bytes = store.receipts_canonical_bytes_range(seq, seq).unwrap();
@@ -1047,7 +1147,7 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &key,
+            evidence_checkpoint_signer(),
         )
         .unwrap();
         store.store_checkpoint(&checkpoint).unwrap();

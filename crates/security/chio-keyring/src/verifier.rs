@@ -8,15 +8,22 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBeha
 use sha2::{Digest, Sha512};
 
 use crate::gossip::Archive;
+use crate::seal::SealTable;
 use crate::{
     ArtifactTimeAnchorKind, ArtifactTimeEvidence, CheckpointConflictKind,
     CheckpointEquivocationEvidence, CheckpointGossip, Clock, KeyLogPin, KeyLogPolicy, KeyLogState,
     KeyLogSyncResponse, KeyStatusVerification, KeyringArtifactSignature, KeyringError, Result,
-    SealedKeyLogHead, SignedArtifactTimeAnchor, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
+    SealEvidence, SignedArtifactTimeAnchor, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
     SignedKeyLogEvent, WitnessId, CHECKPOINT_EQUIVOCATION_SCHEMA,
 };
 
 pub(crate) const VERIFIER_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS verifier_seals (
+    checkpoint_sequence INTEGER PRIMARY KEY CHECK (checkpoint_sequence >= 0),
+    checkpoint_hash TEXT NOT NULL,
+    seal_key_id TEXT NOT NULL,
+    canonical_seal BLOB NOT NULL CHECK (typeof(canonical_seal) = 'blob' AND length(canonical_seal) <= 1048576)
+);
 CREATE TABLE IF NOT EXISTS keyring_policy_binding (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     witness_roster_binding TEXT NOT NULL,
@@ -217,18 +224,19 @@ impl SqlitePinnedKeyLogVerifier {
             .verification_key_for_artifact(key_id, artifact_hash, time_evidence)
     }
 
-    /// Checks a seal against the retained checkpoint it names, then refuses
-    /// it: the verifier does not hold seals yet. A sealed head is accepted
-    /// only by [`crate::SealedKeyLog::verify`] over the complete history.
-    pub fn import_seal(&self, head: &SealedKeyLogHead) -> Result<()> {
-        let checkpoint = Archive::Verifier
-            .load_checkpoints(&*self.connection()?)?
-            .into_iter()
-            .find(|checkpoint| checkpoint.body.checkpoint_sequence == head.checkpoint_sequence)
-            .ok_or(KeyringError::SealRejected(
-                "seal names a checkpoint this verifier does not retain",
-            ))?;
-        head.refuse_import(&checkpoint, &self.policy.cold_root)
+    /// Verify `seal` over the retained witnessed checkpoint its head
+    /// names, then store it. Nothing is written when any check fails. The
+    /// same evidence again is a no-op; other evidence for a sealed
+    /// checkpoint is refused.
+    pub fn import_seal(&self, seal: &SealEvidence) -> Result<()> {
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let checkpoints = Archive::Verifier.load_checkpoints(&transaction)?;
+        let checkpoint = seal.retained_checkpoint(&checkpoints)?;
+        seal.verify_over(&self.policy, checkpoint)?;
+        SealTable::Verifier.store(&transaction, seal)?;
+        transaction.commit()?;
+        Ok(())
     }
 
     /// Verify the complete router evidence for exact artifact bytes against a
@@ -396,9 +404,19 @@ impl SqlitePinnedKeyLogVerifier {
         &self,
         transaction: &rusqlite::Transaction<'_>,
     ) -> Result<Option<crate::sync::VerifiedKeyLog>> {
-        Archive::Verifier
+        let Some(mut verified) = Archive::Verifier
             .load_history(transaction)?
-            .replay(&self.policy, self.clock.unix_millis()?.get())
+            .replay(&self.policy, self.clock.unix_millis()?.get())?
+        else {
+            return Ok(None);
+        };
+        let seals = SealTable::Verifier.load(transaction)?;
+        verified.state.set_sealed_through(SealEvidence::sealed_through(
+            &self.policy,
+            &verified.checkpoints,
+            &seals,
+        )?)?;
+        Ok(Some(verified))
     }
 
     fn connection(&self) -> Result<MutexGuard<'_, Connection>> {

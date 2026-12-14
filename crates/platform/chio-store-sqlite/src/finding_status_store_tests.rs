@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use chio_test_support::ctx::TestUnwrap;
 use tempfile::TempDir;
 
 use super::*;
@@ -50,6 +51,10 @@ fn secure_temp_directory(path: &Path) {
     let _ = path;
 }
 
+/// Operator key ids, as the status epoch names them.
+const OPERATOR_KEY_V1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const OPERATOR_KEY_V2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
 fn hex64(character: char) -> String {
     character.to_string().repeat(64)
 }
@@ -70,9 +75,9 @@ fn epoch<'a>(
         root_hash,
         signed_epoch_bytes: bytes,
         operator_key: if key_epoch == 1 {
-            "operator-key-v1"
+            OPERATOR_KEY_V1
         } else {
-            "operator-key-v2"
+            OPERATOR_KEY_V2
         },
         operator_key_epoch: key_epoch,
         operator_authorization_sha256: if key_epoch == 1 {
@@ -141,7 +146,7 @@ fn inclusion<'a>(
 /// can be run against exactly the state the store decided on.
 struct StoredFacts {
     floor_map_epoch: u64,
-    operator_authorization_sha256: String,
+    operator_authorization_ref: chio_core::receipt::lineage::SignedBodyRef,
     epoch_generated_at: u64,
     proof: chio_finding::FindingStatusProofFacts,
 }
@@ -156,7 +161,7 @@ impl chio_finding::FindingStatusSource for StoredFacts {
     fn floor(&self) -> Result<Option<chio_finding::FindingStatusFloorFacts>, Self::Error> {
         Ok(Some(chio_finding::FindingStatusFloorFacts {
             map_epoch: self.floor_map_epoch,
-            operator_authorization_sha256: self.operator_authorization_sha256.clone(),
+            operator_authorization_ref: self.operator_authorization_ref,
         }))
     }
 
@@ -213,7 +218,10 @@ fn the_store_decision_tracks_the_shared_rule_on_identical_facts() {
         .expect("proof exists");
     let facts = StoredFacts {
         floor_map_epoch: current.map_epoch,
-        operator_authorization_sha256: current.operator_authorization_sha256.clone(),
+        operator_authorization_ref: chio_core::receipt::lineage::SignedBodyRef::from_hex(
+            &current.operator_authorization_sha256,
+        )
+        .test_unwrap("operator authorization ref"),
         epoch_generated_at: current.generated_at,
         proof: chio_finding::FindingStatusProofFacts {
             kind: proof.kind,
@@ -233,7 +241,7 @@ fn the_store_decision_tracks_the_shared_rule_on_identical_facts() {
                 &chio_finding::FindingStatusAdmissionRequest {
                     trusted_now,
                     max_epoch_age_secs: MAX_EPOCH_AGE_SECS,
-                    expected_operator_authorization_sha256: None,
+                    expected_operator_authorization_ref: None,
                     operator_status_observed_at: None,
                 },
             ),
@@ -952,7 +960,7 @@ fn cadence_does_not_reschedule_published_inclusions_after_operator_changes() {
     .is_empty());
 
     for (operator_key, authorization) in [
-        ("operator-key-v2", hex64('b')),
+        (OPERATOR_KEY_V2, hex64('b')),
         (signed_epoch.operator_key, hex64('c')),
     ] {
         let published = publication_candidates(operator_key, &authorization);
@@ -1774,7 +1782,7 @@ fn same_key_authorization_state_update_is_rejected() {
     let floor = store.get_feed_floor(FEED).expect("original floor");
     assert_eq!(floor.map_epoch, 1);
     assert_eq!(floor.operator_key_epoch, 1);
-    assert_eq!(floor.operator_key, "operator-key-v1");
+    assert_eq!(floor.operator_key, OPERATOR_KEY_V1);
     assert_ne!(
         floor.operator_authorization_sha256,
         updated.operator_authorization_sha256

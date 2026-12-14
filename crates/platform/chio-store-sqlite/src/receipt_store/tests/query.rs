@@ -5,7 +5,7 @@ use chio_kernel::ReceiptStore;
 #[test]
 fn bounded_cost_page_and_count_queries_use_scope_appropriate_indexes() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cost-query-plan");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
     let query = ReceiptQuery {
         min_cost: Some(100),
         max_cost: Some(200),
@@ -69,7 +69,7 @@ fn bounded_cost_page_and_count_queries_use_scope_appropriate_indexes() {
 #[test]
 fn sqlite_receipt_store_lists_filtered_receipts() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-filtered");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
 
     store.append_chio_receipt(&sample_receipt()).test_unwrap();
     store
@@ -109,8 +109,8 @@ fn sqlite_receipt_store_lists_filtered_receipts() {
 #[test]
 fn receipt_analytics_groups_by_agent_tool_and_time() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-analytics");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let keypair = Keypair::generate();
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+    let keypair = receipt_test_keypair();
 
     let make_receipt = |id: &str,
                         subject_key: &str,
@@ -173,8 +173,8 @@ fn receipt_analytics_groups_by_agent_tool_and_time() {
                 metadata: Some(metadata),
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
             &keypair,
         )
@@ -272,54 +272,57 @@ fn receipt_analytics_groups_by_agent_tool_and_time() {
 #[test]
 fn cost_attribution_report_aggregates_matching_corpus_and_limits_detail_rows() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cost-attribution");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let issuer_kp = Keypair::generate();
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+    let issuer_kp = capability_issuer_keypair();
     let root_kp = Keypair::generate();
     let leaf_kp = Keypair::generate();
-    let receipt_kp = Keypair::generate();
-    let root_hex = root_kp.public_key().to_hex();
-    let leaf_hex = leaf_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let receipt_kp = receipt_test_keypair();
+    let root_hex = root_kp.public_key().id().to_hex();
+    let leaf_hex = leaf_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let root = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-root".to_string(),
-            issuer: issuer_kp.public_key(),
-            subject: root_kp.public_key(),
+            issuer: issuer_kp.public_key().id(),
+            subject: root_kp.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 1_000,
             expires_at: 9_000,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer_kp,
+        &capability_role_signer(&issuer_kp),
     )
     .test_unwrap();
     let child = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-child".to_string(),
-            issuer: root_kp.public_key(),
-            subject: leaf_kp.public_key(),
+            issuer: root_kp.public_key().id(),
+            subject: leaf_kp.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 1_100,
             expires_at: 9_000,
             delegation_chain: vec![chio_core::capability::attenuation::DelegationLink::sign(
                 chio_core::capability::attenuation::DelegationLinkBody {
                     capability_id: root.id.clone(),
-                    delegator: root_kp.public_key(),
-                    delegatee: leaf_kp.public_key(),
+                    delegator: root_kp.public_key().id(),
+                    delegatee: leaf_kp.public_key().id(),
                     attenuations: Vec::new(),
                     timestamp: 1_100,
-                    scope_hash: None,
+                    scope_hash: chio_core::capability::attenuation::scope_hash(
+                        &ChioScope::default(),
+                    )
+                    .test_unwrap(),
                     aggregate_budget: None,
                     cumulative_approval: None,
                 },
-                &root_kp,
+                &subject_role_signer(&root_kp),
             )
             .test_unwrap()],
             aggregate_invocation_budget: None,
         },
-        &root_kp,
+        &capability_role_signer(&root_kp),
     )
     .test_unwrap();
 
@@ -386,8 +389,8 @@ fn cost_attribution_report_aggregates_matching_corpus_and_limits_detail_rows() {
                 metadata: Some(metadata),
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: receipt_kp.public_key(),
-                bbs_projection_version: None,
+                signer: receipt_kp.public_key().id(),
+                subject: None,
             },
             &receipt_kp,
         )
@@ -497,18 +500,18 @@ fn cost_attribution_report_aggregates_matching_corpus_and_limits_detail_rows() {
 #[test]
 fn economic_receipt_projection_report_joins_signed_envelope_with_reconciliation_state() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-economic-projection");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let issuer_kp = Keypair::generate();
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+    let issuer_kp = capability_issuer_keypair();
     let subject_kp = Keypair::generate();
-    let receipt_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let receipt_kp = receipt_test_keypair();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-economic".to_string(),
-            issuer: issuer_kp.public_key(),
-            subject: subject_kp.public_key(),
+            issuer: issuer_kp.public_key().id(),
+            subject: subject_kp.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "model".to_string(),
@@ -527,7 +530,7 @@ fn economic_receipt_projection_report_joins_signed_envelope_with_reconciliation_
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer_kp,
+        &capability_role_signer(&issuer_kp),
     )
     .test_unwrap();
     store
@@ -684,8 +687,8 @@ fn economic_receipt_projection_report_joins_signed_envelope_with_reconciliation_
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: receipt_kp.public_key(),
-            bbs_projection_version: None,
+            signer: receipt_kp.public_key().id(),
+            subject: None,
         },
         &receipt_kp,
     )
@@ -792,8 +795,8 @@ fn economic_receipt_projection_report_joins_signed_envelope_with_reconciliation_
 #[test]
 fn economic_completion_flow_report_bundles_receipts_underwriting_and_credit_artifacts() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-economic-flow");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let receipt_kp = Keypair::generate();
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+    let receipt_kp = receipt_test_keypair();
     let subject_key = "subject-flow";
     let capability_id = format!("cap-{subject_key}");
     let quote = MeteredBillingQuote {
@@ -941,8 +944,8 @@ fn economic_completion_flow_report_bundles_receipts_underwriting_and_credit_arti
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: receipt_kp.public_key(),
-            bbs_projection_version: None,
+            signer: receipt_kp.public_key().id(),
+            subject: None,
         },
         &receipt_kp,
     )
@@ -1056,18 +1059,18 @@ fn economic_completion_flow_report_bundles_receipts_underwriting_and_credit_arti
 #[test]
 fn compliance_report_counts_proof_and_lineage_coverage() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-compliance");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let issuer_kp = Keypair::generate();
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+    let issuer_kp = capability_issuer_keypair();
     let subject_kp = Keypair::generate();
-    let checkpoint_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let receipt_kp = receipt_test_keypair();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-compliance".to_string(),
-            issuer: issuer_kp.public_key(),
-            subject: subject_kp.public_key(),
+            issuer: issuer_kp.public_key().id(),
+            subject: subject_kp.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "shell".to_string(),
@@ -1093,7 +1096,7 @@ fn compliance_report_counts_proof_and_lineage_coverage() {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer_kp,
+        &capability_role_signer(&issuer_kp),
     )
     .test_unwrap();
     store.record_capability_snapshot(&token, None).test_unwrap();
@@ -1147,10 +1150,10 @@ fn compliance_report_counts_proof_and_lineage_coverage() {
                 metadata: Some(metadata),
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: checkpoint_kp.public_key(),
-                bbs_projection_version: None,
+                signer: receipt_kp.public_key().id(),
+                subject: None,
             },
-            &checkpoint_kp,
+            &receipt_kp,
         )
         .test_unwrap()
     };
@@ -1183,7 +1186,7 @@ fn compliance_report_counts_proof_and_lineage_coverage() {
         .into_iter()
         .map(|(_, bytes)| bytes)
         .collect::<Vec<_>>();
-    let checkpoint = build_checkpoint(1, seq, seq, &bytes, &checkpoint_kp).test_unwrap();
+    let checkpoint = build_checkpoint(1, seq, seq, &bytes, checkpoint_signer(&checkpoint_role_signer())).test_unwrap();
     ReceiptStore::store_checkpoint(&store, &checkpoint).test_unwrap();
 
     let report = store
@@ -1219,18 +1222,18 @@ fn compliance_report_counts_proof_and_lineage_coverage() {
 #[test]
 fn receipt_store_authorization_context_report_does_not_mark_asserted_call_chain_as_sender_bound() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-auth-asserted-call-chain");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
     let subject_kp = Keypair::generate();
-    let issuer_kp = Keypair::generate();
-    let receipt_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let issuer_kp = capability_issuer_keypair();
+    let receipt_kp = receipt_test_keypair();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-auth-asserted".to_string(),
-            issuer: issuer_kp.public_key(),
-            subject: subject_kp.public_key(),
+            issuer: issuer_kp.public_key().id(),
+            subject: subject_kp.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "shell".to_string(),
@@ -1249,7 +1252,7 @@ fn receipt_store_authorization_context_report_does_not_mark_asserted_call_chain_
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer_kp,
+        &capability_role_signer(&issuer_kp),
     )
     .test_unwrap();
     store
@@ -1329,8 +1332,8 @@ fn receipt_store_authorization_context_report_does_not_mark_asserted_call_chain_
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: receipt_kp.public_key(),
-            bbs_projection_version: None,
+            signer: receipt_kp.public_key().id(),
+            subject: None,
         },
         &receipt_kp,
     )

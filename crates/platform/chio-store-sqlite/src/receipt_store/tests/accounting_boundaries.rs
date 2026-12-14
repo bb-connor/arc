@@ -7,7 +7,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn cost_attribution_refuses_charged_and_attempted_overflow() -> TestResult {
     for attempted in [false, true] {
         let (_directory, path) = temp_db("attribution-overflow")?;
-        let store = SqliteReceiptStore::open(&path)?;
+        let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
         let key = receipt_test_keypair();
         let query = CostAttributionQuery {
             read_context: Some(ReceiptReadContext::local_operator_admin_all()),
@@ -54,7 +54,7 @@ fn cost_attribution_refuses_charged_and_attempted_overflow() -> TestResult {
 #[test]
 fn underwriting_refuses_premium_overflow_within_one_currency() -> TestResult {
     let (_directory, path) = temp_db("premium-overflow")?;
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
     // Each persisted INTEGER is representable; their report total is not.
     let largest_stored = i64::MAX as u64;
     for (index, units) in [largest_stored, largest_stored, 2].into_iter().enumerate() {
@@ -90,7 +90,7 @@ fn underwriting_refuses_premium_overflow_within_one_currency() -> TestResult {
 #[test]
 fn cost_attribution_propagates_corrupt_lineage_instead_of_reporting_a_gap() -> TestResult {
     let (_directory, path) = temp_db("attribution-lineage-corruption")?;
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
     store.append_chio_receipt(&sample_financial_receipt("lineage-corrupt", 11)?)?;
     let external = rusqlite::Connection::open(&path)?;
     external.execute(
@@ -118,7 +118,7 @@ fn cost_attribution_propagates_corrupt_lineage_instead_of_reporting_a_gap() -> T
 #[test]
 fn reports_refuse_an_oversized_signed_row_even_with_one_returned_receipt() -> TestResult {
     let (_directory, path) = temp_db("attribution-large-row")?;
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
     let mut body = sample_financial_receipt("large-row", 11)?.body();
     body.action = ToolCallAction::from_parameters(serde_json::json!({
         "payload": "x".repeat(9 * 1024 * 1024),
@@ -184,7 +184,7 @@ fn utf16_public_reports_check_actual_utf8_record_bytes_at_exact_and_one_over_bou
             |row| row.get(0),
         )?;
         assert_eq!(user_tables, 0);
-        let store = SqliteReceiptStore::open(&path)?;
+        let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
         let application_id: i32 =
             external.pragma_query_value(None, "application_id", |row| row.get(0))?;
         assert_eq!(application_id, crate::CHIO_SQLITE_APPLICATION_ID);

@@ -11,6 +11,9 @@ use crate::{
 };
 
 mod mixed;
+mod prepare;
+
+pub use prepare::genesis_derived_log_id;
 
 pub use mixed::KeyLogHistoryLeaf;
 use mixed::{HistoryEntry, KeyEventTip};
@@ -702,13 +705,16 @@ pub struct KeyLogState {
     signing_epoch: u64,
     artifact_time_policy_binding: Hash,
     tree_size: LogPosition,
-    /// The highest position a verified seal covers. `None` until replay
-    /// reads seals: retained state imports none yet.
+    /// The highest position a verified seal covers, set by the retained
+    /// store or verifier after it verifies its stored seals.
     sealed_through: Option<LogPosition>,
     /// Position of a `Recover` that waits for a seal. Until a sealed head
     /// covers it the event has no effect, and the log takes no further
     /// event.
     unsealed_recover: Option<LogPosition>,
+    /// Body digest of the last authenticated key event, across any quorum
+    /// leaves after it: the next event's `previous_event_hash`.
+    key_event_tip: Option<Hash>,
 }
 
 impl KeyLogState {
@@ -748,6 +754,7 @@ impl KeyLogState {
             tree_size: LogPosition::from_tree_size(0),
             sealed_through: None,
             unsealed_recover: None,
+            key_event_tip: None,
         };
         let mut seen_event_ids = BTreeSet::new();
         let mut introduced_key_ids = BTreeSet::new();
@@ -886,10 +893,9 @@ impl KeyLogState {
                     event.verify_recovery(&policy.recovery_keys, policy.recovery_threshold)?;
                     introduce_key(&mut introduced_key_ids, event.body.key_id)?;
                     // A `Recover` takes effect only under a sealed head that
-                    // covers it. Replay reads no seals yet, so it is
-                    // retained without effect: the
-                    // current key stays as it is, and no activation may name
-                    // the event.
+                    // covers it. Event replay runs before seals are applied,
+                    // so it is retained without effect: the current key
+                    // stays as it is, and no activation may name the event.
                     if witnessed_activations.get(&event.body.event_id).is_some() {
                         return Err(KeyringError::InvalidWitnessActivation);
                     }
@@ -984,6 +990,7 @@ impl KeyLogState {
         {
             return Err(KeyringError::InvalidWitnessActivation);
         }
+        state.key_event_tip = authenticated.body_hash;
 
         let active_count = state
             .keys
@@ -1056,11 +1063,31 @@ impl KeyLogState {
         self.tree_size
     }
 
-    /// The highest position a verified seal covers. `None` until replay
-    /// reads seals: retained state imports none yet.
+    /// Body digest of the last authenticated key event, across any quorum
+    /// leaves after it: what the next event names as `previous_event_hash`.
+    #[must_use]
+    pub fn authenticated_key_event_tip(&self) -> Option<Hash> {
+        self.key_event_tip
+    }
+
+    /// The highest position a verified seal covers, or `None` when no
+    /// retained seal verifies.
     #[must_use]
     pub fn sealed_through(&self) -> Option<LogPosition> {
         self.sealed_through
+    }
+
+    /// Record the highest position covered by seals the caller verified
+    /// over this same retained history. A position beyond the replayed log
+    /// is refused.
+    pub(crate) fn set_sealed_through(&mut self, sealed: Option<LogPosition>) -> Result<()> {
+        if sealed.is_some_and(|position| position > self.tree_size) {
+            return Err(KeyringError::SealRejected(
+                "sealed position is beyond the replayed log",
+            ));
+        }
+        self.sealed_through = sealed;
+        Ok(())
     }
 
     /// Position of a `Recover` that waits for a seal, if any.

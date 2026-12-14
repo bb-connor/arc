@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS authority_global_commits (
     commit_sequence INTEGER PRIMARY KEY CHECK (commit_sequence > 0),
     mutation_kind TEXT NOT NULL CHECK (mutation_kind <> ''),
     projection_kind TEXT NOT NULL CHECK (
-        projection_kind IN ('baseline', 'admission', 'budget', 'revocation', 'frost', 'payment', 'economic', 'channel_release_publication', 'factor_assignment_authority_set', 'fiscal', 'finding_challenge', 'finding_status', 'runtime_source_qualification', 'governed_approval_authority', 'dpop_replay_migration', 'security_participant_migration', 'security_participant_state', 'security_participant_egress', 'native_dispatch_ledger', 'security_participant_output', 'security_participant_nonce_preflight', 'security_participant_checkpoint', 'stop_epoch', 'recovery', 'work_delegation', 'work_graph', 'revocation_entry', 'root_exchange')
+        projection_kind IN ('baseline', 'admission', 'budget', 'revocation', 'quorum', 'payment', 'economic', 'channel_release_publication', 'factor_assignment_authority_set', 'fiscal', 'finding_challenge', 'finding_status', 'runtime_source_qualification', 'governed_approval_authority', 'dpop_replay_migration', 'security_participant_migration', 'security_participant_state', 'security_participant_egress', 'native_dispatch_ledger', 'security_participant_output', 'security_participant_nonce_preflight', 'security_participant_checkpoint', 'stop_epoch', 'recovery', 'work_delegation', 'work_graph', 'revocation_entry', 'root_exchange')
     ),
     projection_key TEXT NOT NULL,
     projection_sequence INTEGER NOT NULL CHECK (projection_sequence >= 0),
@@ -1432,10 +1432,10 @@ fn verify_global_projection_coverage(
                 ) <> 1
             )
             OR EXISTS(
-                SELECT 1 FROM frost_projection_commits AS local
+                SELECT 1 FROM quorum_projection_commits AS local
                 WHERE (
                     SELECT COUNT(*) FROM authority_global_commits AS global
-                    WHERE global.projection_kind = 'frost'
+                    WHERE global.projection_kind = 'quorum'
                       AND global.projection_key = local.projection_key
                       AND global.projection_sequence = local.projection_sequence
                 ) <> 1
@@ -1844,7 +1844,7 @@ fn table_names(
               OR name GLOB 'channel_*'
               OR name GLOB 'chio_channel_release_*'
               OR name GLOB 'factor_assignment_*'
-              OR name GLOB 'frost_*'
+              OR name GLOB 'quorum_*'
               OR name GLOB 'payment_*'
           )
           AND name NOT IN ('budget_ack_head_watermark', 'budget_origin_ack_heads')

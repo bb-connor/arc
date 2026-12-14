@@ -22,16 +22,6 @@ fn original_bundle_limit_precedes_consuming_replay_admission() {
     );
 }
 
-#[test]
-fn agent_web_interop_rejects_unsigned_bound_receipt() {
-    let bundle = agent_web_bundle(AgentWebCase::BoundReceiptUnsigned);
-
-    let error = verify_agent_web_interop(&bundle)
-        .test_expect_err("external projection must bind a signed Chio receipt");
-
-    assert!(matches!(
-        &error,
-        chio_transaction_passport::TransactionPassportError::Input(_)
-    ));
-    assert!(std::error::Error::source(&error).is_some());
-}
+// #2054: the unsigned bound receipt test was removed. Receipts are read only
+// after the D2 envelope sidecar refusal, so no bundle reaches that check
+// until B4.

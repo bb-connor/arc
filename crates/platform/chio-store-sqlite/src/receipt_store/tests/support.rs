@@ -72,7 +72,7 @@ pub(super) fn restore_transparency_projection_guards(
 }
 
 pub(super) fn sample_receipt() -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = receipt_test_keypair();
     ChioReceipt::sign(
         ChioReceiptBody {
             id: "rcpt-test-001".to_string(),
@@ -94,8 +94,8 @@ pub(super) fn sample_receipt() -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         &keypair,
     )
@@ -107,7 +107,7 @@ pub(super) fn valid_tool_action(parameters: serde_json::Value) -> ToolCallAction
 }
 
 pub(super) fn sample_child_receipt() -> ChildRequestReceipt {
-    let keypair = Keypair::generate();
+    let keypair = receipt_test_keypair();
     ChildRequestReceipt::sign(
         ChildRequestReceiptBody {
             id: "child-rcpt-test-001".to_string(),
@@ -200,8 +200,8 @@ pub(super) fn sample_financial_receipt(
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: Some("tenant-cost".to_string()),
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         &keypair,
     )
@@ -233,8 +233,8 @@ pub(super) fn sample_receipt_with_keypair(
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         keypair,
     )
@@ -280,21 +280,141 @@ pub(super) fn sample_receipt_with_keypair_and_tenant(
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: Some(tenant_id.to_string()),
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         keypair,
     )
     .test_unwrap()
 }
 
-pub(super) fn receipt_test_keypair() -> Keypair {
+/// The enrolled `Receipt` key every test kernel signs with.
+pub(in crate::receipt_store) fn receipt_test_keypair() -> Keypair {
     Keypair::from_seed(&[0x42; 32])
 }
 
+/// The enrolled `Checkpoint` key. It never equals the `Receipt` key.
+pub(in crate::receipt_store) fn checkpoint_test_keypair() -> Keypair {
+    Keypair::from_seed(&[0xc4; 32])
+}
+
+/// Role pins for every test store: `Receipt`, `Checkpoint` and the export
+/// roles, each under its own key.
+pub(in crate::receipt_store) fn test_role_keys() -> Arc<chio_core::crypto::DisjointRoleKeys> {
+    use chio_core::crypto::AuthorityRole;
+    let exports = [
+        AuthorityRole::Capability,
+        AuthorityRole::TrustServiceAttestation,
+        AuthorityRole::Subject,
+    ]
+    .map(|role| (role, export_role_keypair(role).public_key()));
+    Arc::new(
+        chio_core::crypto::DisjointRoleKeys::from_pins(
+            [
+                (AuthorityRole::Receipt, receipt_test_keypair().public_key()),
+                (
+                    AuthorityRole::Checkpoint,
+                    checkpoint_test_keypair().public_key(),
+                ),
+            ]
+            .into_iter()
+            .chain(exports),
+        )
+        .test_unwrap(),
+    )
+}
+
+/// The trusted kernel `Receipt` keys, enrolled under [`test_role_keys`].
+pub(in crate::receipt_store) fn trusted_kernel_keys() -> TrustedKernelKeys {
+    TrustedKernelKeys::new([receipt_test_keypair().public_key()], &test_role_keys())
+        .test_unwrap()
+}
+
+/// Process-wide fixture pins, for internal checks that borrow them.
+pub(in crate::receipt_store) fn static_role_keys() -> &'static Arc<chio_core::crypto::DisjointRoleKeys> {
+    static KEYS: std::sync::OnceLock<Arc<chio_core::crypto::DisjointRoleKeys>> =
+        std::sync::OnceLock::new();
+    KEYS.get_or_init(test_role_keys)
+}
+
+/// The process-wide fixed receipt trust publication every test store reads.
+fn static_trust() -> &'static ReceiptTrustSource {
+    static TRUST: std::sync::OnceLock<ReceiptTrustSource> = std::sync::OnceLock::new();
+    TRUST.get_or_init(|| ReceiptTrustSource::fixed(trusted_kernel_keys()))
+}
+
+/// The current publication of [`static_trust`], so internal checks select
+/// the same trusted keys a test store does.
+pub(in crate::receipt_store) fn test_trusted() -> &'static Arc<TrustedKernelKeys> {
+    static TRUSTED: std::sync::OnceLock<Arc<TrustedKernelKeys>> = std::sync::OnceLock::new();
+    TRUSTED.get_or_init(|| static_trust().snapshot().test_unwrap())
+}
+
+/// The fixture `Checkpoint` pins, scoped to [`test_trusted`].
+pub(in crate::receipt_store) fn test_checkpoints(
+) -> crate::receipt_store::support::CheckpointKeys<'static> {
+    crate::receipt_store::support::CheckpointKeys::new(&**static_role_keys(), test_trusted())
+}
+
+/// A reader of the fixed receipt trust publication over [`trusted_kernel_keys`].
+pub(in crate::receipt_store) fn receipt_trust() -> ReceiptTrustSource {
+    static_trust().clone()
+}
+
+/// The writer qualification a test store's actor uses, for direct batch calls.
+pub(in crate::receipt_store) fn writer_qualification(
+    store: &SqliteReceiptStore,
+    incremental_verification: bool,
+) -> ReceiptWriterQualification<'_> {
+    ReceiptWriterQualification {
+        trust: &store.receipt_trust,
+        incremental_verification,
+        rollback_anchor: None,
+        sink_qualification: None,
+        checkpoint_keys: &store.checkpoint_signer_keys,
+    }
+}
+
+/// Install the fixture export, capability and checkpoint pins.
+pub(in crate::receipt_store) fn with_test_keys(store: SqliteReceiptStore) -> SqliteReceiptStore {
+    store
+        .with_export_signer_keys(test_role_keys())
+        .with_checkpoint_signer_keys(test_role_keys())
+}
+
+/// The fixture `Checkpoint` role signer.
+pub(in crate::receipt_store) fn checkpoint_role_signer() -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Checkpoint,
+        Arc::new(checkpoint_test_keypair()),
+    )
+}
+
+/// A `Checkpoint` role signer over `keypair`, for tests that sign with a
+/// foreign or deliberately wrong key.
+pub(in crate::receipt_store) fn checkpoint_role_signer_for(
+    keypair: &Keypair,
+) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Checkpoint,
+        Arc::new(keypair.clone()),
+    )
+}
+
+/// Bind `signer` for checkpoint signing.
+pub(in crate::receipt_store) fn checkpoint_signer(
+    signer: &chio_core::crypto::RoleSigner,
+) -> chio_kernel_core::evidence_verify::CheckpointSigner<'_> {
+    chio_kernel_core::evidence_verify::CheckpointSigner::new(signer).test_unwrap()
+}
+
+/// A background signer bound to the `Checkpoint` role over `keypair`.
 pub(super) fn signer(keypair: &Keypair, max_batch: u64) -> BackgroundCheckpointSigner {
     BackgroundCheckpointSigner {
-        keypair: Arc::new(keypair.clone()),
+        signer: Arc::new(chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Checkpoint,
+            Arc::new(keypair.clone()),
+        )),
         max_batch,
     }
 }
@@ -303,8 +423,7 @@ pub(super) fn sample_child_receipt_with_id_and_timestamp(
     id: &str,
     timestamp: u64,
 ) -> ChildRequestReceipt {
-    let keypair = Keypair::generate();
-    sample_child_receipt_with_keypair_and_timestamp(id, timestamp, &keypair)
+    sample_child_receipt_with_keypair_and_timestamp(id, timestamp, &receipt_test_keypair())
 }
 
 pub(super) fn sample_child_receipt_with_keypair_and_timestamp(
@@ -344,12 +463,69 @@ pub(super) fn sample_child_receipt_with_keypair_seq_and_timestamp(
     sample_child_receipt_with_keypair_and_timestamp(&format!("{id}-{seq}"), timestamp, keypair)
 }
 
+/// The fixture key enrolled for each role that signs economy exports.
+/// Distinct roles never share a key.
+pub(in crate::receipt_store) fn export_role_keypair(role: chio_core::crypto::AuthorityRole) -> Keypair {
+    use chio_core::crypto::AuthorityRole;
+    let seed = match role {
+        AuthorityRole::Capability => 0x61,
+        AuthorityRole::TrustServiceAttestation => 0x62,
+        AuthorityRole::Subject => 0x63,
+        other => panic!("no export fixture key for role {other}"),
+    };
+    Keypair::from_seed(&[seed; 32])
+}
+
+/// The role-scoped keys every export test store enrolls.
+pub(super) fn export_signer_keys() -> Arc<chio_core::crypto::DisjointRoleKeys> {
+    test_role_keys()
+}
+
+/// A receipt store that verifies signed exports under the fixture keys.
+pub(super) fn with_export_keys(store: SqliteReceiptStore) -> SqliteReceiptStore {
+    store.with_export_signer_keys(export_signer_keys())
+}
+
+/// The pinned `Capability` issuer key the fixture stores verify lineage under.
+pub(in crate::receipt_store) fn capability_issuer_keypair() -> Keypair {
+    export_role_keypair(chio_core::crypto::AuthorityRole::Capability)
+}
+
+/// A `Capability` role signer over `keypair`.
+pub(in crate::receipt_store) fn capability_role_signer(
+    keypair: &Keypair,
+) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Capability,
+        Arc::new(keypair.clone()),
+    )
+}
+
+/// A `Subject` role signer over `keypair`, for delegation links.
+pub(in crate::receipt_store) fn subject_role_signer(
+    keypair: &Keypair,
+) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Subject,
+        Arc::new(keypair.clone()),
+    )
+}
+
+/// Sign through the role the schema table names for `T`, as the service would.
+pub(super) fn export_signer<T>() -> chio_core::crypto::RoleSigner
+where
+    T: chio_core::receipt::lineage::SignedExportPayload,
+{
+    let role = chio_core::crypto::registered_wrapper_schema_role(T::SCHEMA_ID)
+        .unwrap_or_else(|| panic!("export schema {} has no role", T::SCHEMA_ID));
+    chio_core::crypto::RoleSigner::new(role, Arc::new(export_role_keypair(role)))
+}
+
 pub(super) fn sign_export<T>(body: T) -> SignedExportEnvelope<T>
 where
     T: chio_core::receipt::lineage::SignedExportPayload + Clone,
 {
-    let keypair = Keypair::generate();
-    SignedExportEnvelope::sign(body, &keypair).test_unwrap()
+    SignedExportEnvelope::sign(body, &export_signer::<T>()).test_unwrap()
 }
 
 pub(super) fn usd(units: u64) -> MonetaryAmount {
@@ -460,7 +636,6 @@ pub(super) fn sample_credit_scorecard_summary() -> chio_kernel::CreditScorecardS
 pub(super) fn sample_risk_package(
     subject_key: &str,
 ) -> chio_kernel::SignedCreditProviderRiskPackage {
-    let keypair = Keypair::generate();
     let exposure = chio_kernel::SignedExposureLedgerReport::sign(
         chio_kernel::ExposureLedgerReport {
             schema: chio_kernel::EXPOSURE_LEDGER_SCHEMA.to_string(),
@@ -500,7 +675,7 @@ pub(super) fn sample_risk_package(
             receipts: Vec::new(),
             decisions: Vec::new(),
         },
-        &keypair,
+        &export_signer::<chio_kernel::ExposureLedgerReport>(),
     )
     .test_unwrap();
     let scorecard = chio_kernel::SignedCreditScorecardReport::sign(
@@ -532,7 +707,7 @@ pub(super) fn sample_risk_package(
             dimensions: Vec::new(),
             anomalies: Vec::new(),
         },
-        &keypair,
+        &export_signer::<chio_kernel::CreditScorecardReport>(),
     )
     .test_unwrap();
 
@@ -585,7 +760,11 @@ pub(super) fn sample_risk_package(
                 lifecycle_state: chio_kernel::CreditFacilityLifecycleState::Active,
                 credit_limit: Some(usd(4_000)),
                 supersedes_facility_id: None,
-                signer_key: keypair.public_key().to_hex(),
+                signer: chio_core::crypto::Signer::public_key(&export_signer::<
+                    chio_kernel::CreditProviderRiskPackage,
+                >())
+                    .test_unwrap()
+                    .id(),
             }),
             runtime_assurance: Some(chio_kernel::CreditRuntimeAssuranceState {
                 governed_receipts: 1,
@@ -619,7 +798,7 @@ pub(super) fn sample_risk_package(
             },
             evidence_refs: Vec::new(),
         },
-        &keypair,
+        &export_signer::<chio_kernel::CreditProviderRiskPackage>(),
     )
     .test_unwrap()
 }
@@ -1312,7 +1491,7 @@ pub(super) fn signed_capital_execution_instruction_fixture(
 ) -> chio_kernel::SignedCapitalExecutionInstruction {
     let treasury = Keypair::generate();
     let custodian = Keypair::generate();
-    let custodian_id = custodian.public_key().to_hex();
+    let custodian_id = custodian.public_key().id().to_hex();
     sign_export(chio_kernel::CapitalExecutionInstructionArtifact {
         schema: chio_kernel::CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA.to_string(),
         instruction_id: instruction_id.to_string(),
@@ -1334,7 +1513,8 @@ pub(super) fn signed_capital_execution_instruction_fixture(
         authority_chain: vec![
             chio_kernel::CapitalExecutionAuthorityStep::signed(
                 chio_kernel::CapitalExecutionRole::OperatorTreasury,
-                &treasury,
+                &treasury.public_key().id(),
+                &subject_role_signer(&treasury),
                 1_700_000_900,
                 1_700_020_500,
                 Some("fixture authority".to_string()),
@@ -1342,7 +1522,8 @@ pub(super) fn signed_capital_execution_instruction_fixture(
             .test_unwrap(),
             chio_kernel::CapitalExecutionAuthorityStep::signed(
                 chio_kernel::CapitalExecutionRole::Custodian,
-                &custodian,
+                &custodian.public_key().id(),
+                &subject_role_signer(&custodian),
                 1_700_000_900,
                 1_700_020_500,
                 Some("fixture custody authority".to_string()),

@@ -1,21 +1,42 @@
 use super::*;
+use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{ChioKernel, KernelConfig};
 
+/// The claim in this file is written through the store port, not kernel
+/// admission, so fresh host custody holds no original for it.
 fn kernel(fixture: &Fixture) -> AnchoredTestResult<ChioKernel> {
     kernel_with_signer(
         fixture,
         super::super::super::retained_request::original_signer()?,
+        &RetainedTestOrigins::new(),
     )
 }
 
+/// `origins` is the host custody of retained tool originals. Pass the same
+/// instance to every kernel that reopens one serving store.
 pub(super) fn kernel_with_signer(
     fixture: &Fixture,
     signer: Keypair,
+    origins: &Arc<RetainedTestOrigins>,
 ) -> AnchoredTestResult<ChioKernel> {
+    let authorities = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(signer)),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate())),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Local,
+    )?;
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: signer,
-            ca_public_keys: vec![],
+            authorities: Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash: super::super::super::retained_request::original_policy_hash(),
             allow_sampling: false,
@@ -32,11 +53,13 @@ pub(super) fn kernel_with_signer(
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         chio_test_support::clock::clock(),
-    );
+    )?;
     kernel.set_durable_admission_store(
         Arc::new(fixture.store.clone()),
         Arc::new(fixture.authority.tool_outcome_store()),
         fixture.fence.clone(),
+        origins.clone(),
+        origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(fixture.authority.budget_store()));
     Ok(kernel)

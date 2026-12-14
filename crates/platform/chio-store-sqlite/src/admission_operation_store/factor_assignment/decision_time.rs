@@ -35,8 +35,7 @@ fn classify_not_applied(
     offer: &AssignmentOfferV1,
     trusted_now_unix_ms: u64,
 ) -> Result<Option<AssignmentNotAppliedReasonV1>, AdmissionOperationStoreError> {
-    if trusted_now_unix_ms < submission.status_proof.body().issued_at_unix_ms()
-        || trusted_now_unix_ms < submission.authorization.body().issued_at_unix_ms()
+    if trusted_now_unix_ms < submission.authorization.body().issued_at_unix_ms()
         || trusted_now_unix_ms < offer.issued_at_unix_ms()
         || trusted_now_unix_ms < request.effective_at_unix_ms()
     {
@@ -49,7 +48,7 @@ fn classify_not_applied(
         request,
         offer,
         authorization: &submission.authorization,
-        status_proof: &submission.status_proof,
+        expected: expected_observations(&submission.expected),
         observed_disposition: current.disposition(),
         observed_settlement_lifecycle: current.settlement_lifecycle(),
         observed_snapshot_version: current.snapshot_version(),
@@ -57,4 +56,7 @@ fn classify_not_applied(
         decided_at_unix_ms: trusted_now_unix_ms,
     })
     .map_err(factor_error)
+    // Upstream refuses to classify from caller observations alone: without
+    // independently authenticated obligation state no decision is made.
+    .and_then(|never| match never {})
 }

@@ -1,22 +1,16 @@
-//! Qualified D1 allocator under the serving authority.
+//! Trusted work-contract roots under the serving authority.
 //!
-//! Every mutation runs in one immediate transaction behind the serving fence,
+//! Root creation runs in one immediate transaction behind the serving fence,
 //! binds an immutable command id to its exact request digest, applies the
 //! shared `chio_workflow::delegation::transition` rules and appends one event
-//! covered by the global authority commit chain. Sealed allocations are never
-//! released, and an expired permit stays readable only as history.
+//! covered by the global authority commit chain. No stored slot grants
+//! selection, dispatch or payment.
 
 use std::sync::Arc;
 
-use chio_core::crypto::{Keypair, PublicKey};
 use chio_core::{sha256_hex, StoreMutationFence};
-use chio_workflow::delegation::transition::{
-    self, RootOutcome, SelectionOutcome, SlotState, SubdivisionCounts, SubdivisionOutcome,
-};
-use chio_workflow::delegation::{
-    Admission, DelegationError, DispatchBinding, DispatchPermit, Selection, Signed, Subdivision,
-    WorkSlot, MAX_ENVELOPE_BYTES,
-};
+use chio_workflow::delegation::transition::{self, RootOutcome, SlotState};
+use chio_workflow::delegation::{DelegationError, WorkSlot, MAX_ENVELOPE_BYTES};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
 
@@ -45,28 +39,9 @@ pub enum SqliteDelegationStoreError {
 
 type Result<T> = std::result::Result<T, SqliteDelegationStoreError>;
 
-#[derive(Clone, Copy)]
-enum Action {
-    CreateRoot,
-    Subdivide,
-    Select,
-    Claim,
-    Seal,
-}
+const CREATE_ROOT: &str = "create_root";
 
-impl Action {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::CreateRoot => "create_root",
-            Self::Subdivide => "subdivide",
-            Self::Select => "select",
-            Self::Claim => "claim",
-            Self::Seal => "seal",
-        }
-    }
-}
-
-/// Serving-bound D1 allocator. Construct it with
+/// Serving-bound store of trusted work-contract roots. Construct it with
 /// [`crate::SqliteAuthorityStore::delegation_store`].
 pub struct SqliteDelegationStore {
     connection: Arc<StoreConnection>,
@@ -96,17 +71,17 @@ impl SqliteDelegationStore {
         fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
     ) -> Result<()> {
-        let digest = request_digest(Action::CreateRoot, &slot)?;
-        self.mutate(fence, trusted_now_unix_ms, |tx, _| {
+        let digest = request_digest(&slot)?;
+        self.mutate(fence, trusted_now_unix_ms, |tx| {
             let existing = read(tx, &slot.id)?;
             match transition::create_root(slot.clone(), existing.as_ref())? {
                 RootOutcome::Existing => {
-                    bind_command(tx, command_id, Action::CreateRoot, &digest, &slot.id)?;
+                    bind_command(tx, command_id, &digest, &slot.id)?;
                     Ok(None)
                 }
                 RootOutcome::Insert(row) => {
                     insert(tx, &row)?;
-                    bind_command(tx, command_id, Action::CreateRoot, &digest, &row.slot.id)?;
+                    bind_command(tx, command_id, &digest, &row.slot.id)?;
                     Ok(Some((command_id.to_owned(), vec![*row])))
                 }
             }
@@ -123,185 +98,6 @@ impl SqliteDelegationStore {
         self.read_only(|tx| {
             let row = required(tx, id)?;
             allocation_digest(tx, &row)
-        })
-    }
-
-    pub fn subdivide(
-        &self,
-        command_id: &str,
-        request: &Signed<Subdivision>,
-        fence: &StoreMutationFence,
-        trusted_now_unix_ms: u64,
-    ) -> Result<WorkSlot> {
-        let digest = request_digest(Action::Subdivide, request)?;
-        let mut result = None;
-        self.mutate(fence, trusted_now_unix_ms, |tx, now| {
-            replayed_command(tx, command_id, Action::Subdivide, &digest)?;
-            let parent = required(tx, &request.body.parent_id)?;
-            let parent_hash = allocation_digest(tx, &parent)?;
-            let existing = read(tx, &request.body.child.id)?;
-            let counts = SubdivisionCounts {
-                children: count(tx, "parent_id", &parent.slot.id)?,
-                root_slots: count(tx, "root_id", &parent.root)?,
-            };
-            match transition::subdivide(
-                request,
-                &parent,
-                &parent_hash,
-                existing.as_ref(),
-                counts,
-                now,
-            )? {
-                SubdivisionOutcome::Existing(slot) => {
-                    bind_command(tx, command_id, Action::Subdivide, &digest, &slot.id)?;
-                    result = Some(*slot);
-                    Ok(None)
-                }
-                SubdivisionOutcome::Insert {
-                    child,
-                    parent_allocated,
-                } => {
-                    insert(tx, &child)?;
-                    bind_command(tx, command_id, Action::Subdivide, &digest, &child.slot.id)?;
-                    tx.execute(
-                        "UPDATE work_delegation_slots SET allocated = ?1 WHERE slot_id = ?2",
-                        params![sql_u64(parent_allocated)?, parent.slot.id],
-                    )
-                    .map_err(sqlite_error)?;
-                    let mut updated = parent;
-                    updated.allocated = parent_allocated;
-                    result = Some(child.slot.clone());
-                    Ok(Some((command_id.to_owned(), vec![*child, updated])))
-                }
-            }
-        })?;
-        result.ok_or_else(|| invalid("subdivision produced no slot"))
-    }
-
-    /// Enrollment in `qualified` is trusted local configuration, never a field
-    /// from an offer.
-    pub fn select(
-        &self,
-        command_id: &str,
-        request: &Signed<Selection>,
-        qualified: &[PublicKey],
-        fence: &StoreMutationFence,
-        trusted_now_unix_ms: u64,
-    ) -> Result<()> {
-        let digest = request_digest(Action::Select, request)?;
-        self.mutate(fence, trusted_now_unix_ms, |tx, now| {
-            replayed_command(tx, command_id, Action::Select, &digest)?;
-            let row = required(tx, &request.body.offer.body.slot_id)?;
-            let allocation_hash = allocation_digest(tx, &row)?;
-            let children = count(tx, "parent_id", &row.slot.id)?;
-            match transition::select(request, &row, &allocation_hash, children, now, qualified)? {
-                SelectionOutcome::Unchanged => {
-                    bind_command(tx, command_id, Action::Select, &digest, &row.slot.id)?;
-                    Ok(None)
-                }
-                SelectionOutcome::Replace { revision } => {
-                    bind_command(tx, command_id, Action::Select, &digest, &row.slot.id)?;
-                    tx.execute(
-                        "UPDATE work_delegation_slots SET selection = ?1, revision = ?2 WHERE slot_id = ?3",
-                        params![encode(request)?, sql_u64(revision)?, row.slot.id],
-                    )
-                    .map_err(sqlite_error)?;
-                    let mut updated = row;
-                    updated.selection = Some(request.clone());
-                    updated.revision = revision;
-                    Ok(Some((command_id.to_owned(), vec![updated])))
-                }
-            }
-        })
-        .map(|_| ())
-    }
-
-    /// Irreversible allocation claim. Native operation replay is a separate,
-    /// required boundary; idempotence here is not permission to repeat an effect.
-    pub fn claim_dispatch(
-        &self,
-        command_id: &str,
-        binding: &DispatchBinding,
-        fence: &StoreMutationFence,
-        trusted_now_unix_ms: u64,
-    ) -> Result<Admission> {
-        let digest = request_digest(Action::Claim, binding)?;
-        let mut result = None;
-        self.mutate(fence, trusted_now_unix_ms, |tx, now| {
-            replayed_command(tx, command_id, Action::Claim, &digest)?;
-            let row = required(tx, &binding.slot_id)?;
-            let allocation_hash = allocation_digest(tx, &row)?;
-            let admission = transition::claim(&row, &allocation_hash, binding, now)?;
-            result = Some(admission);
-            bind_command(tx, command_id, Action::Claim, &digest, &row.slot.id)?;
-            if row.dispatched {
-                return Ok(None);
-            }
-            mark_dispatched(tx, &row.slot.id)?;
-            let mut updated = row;
-            updated.dispatched = true;
-            Ok(Some((command_id.to_owned(), vec![updated])))
-        })?;
-        result.ok_or_else(|| invalid("claim produced no admission"))
-    }
-
-    /// Commit before returning portable evidence. The signing key belongs to
-    /// allocator configuration, not a holder request. Sealing forbids
-    /// replacement even before receiver execution. Retries return the original
-    /// signed bytes.
-    pub fn seal_dispatch(
-        &self,
-        command_id: &str,
-        binding: &DispatchBinding,
-        issuer: &Keypair,
-        fence: &StoreMutationFence,
-        trusted_now_unix_ms: u64,
-    ) -> Result<Signed<DispatchPermit>> {
-        let digest = request_digest(Action::Seal, binding)?;
-        let mut result = None;
-        self.mutate(fence, trusted_now_unix_ms, |tx, now| {
-            replayed_command(tx, command_id, Action::Seal, &digest)?;
-            let row = required(tx, &binding.slot_id)?;
-            let allocation_hash = allocation_digest(tx, &row)?;
-            let retained = retained_permit(tx, &row.slot.id)?;
-            let fresh = retained.is_none();
-            let permit = transition::seal(&row, &allocation_hash, binding, retained, now, issuer)?;
-            result = Some(permit.clone());
-            bind_command(tx, command_id, Action::Seal, &digest, &row.slot.id)?;
-            if !fresh {
-                return Ok(None);
-            }
-            tx.execute(
-                "INSERT INTO work_delegation_permits (slot_id, permit) VALUES (?1, ?2)",
-                params![row.slot.id, encode(&permit)?],
-            )
-            .map_err(sqlite_error)?;
-            mark_dispatched(tx, &row.slot.id)?;
-            let mut updated = row;
-            updated.dispatched = true;
-            Ok(Some((command_id.to_owned(), vec![updated])))
-        })?;
-        result.ok_or_else(|| invalid("seal produced no permit"))
-    }
-
-    /// Authorized history read of a retained permit. It verifies the stored
-    /// bytes against their exact binding and the configured issuer but grants
-    /// no fresh liveness. An absent permit stays absent.
-    pub fn historical_dispatch(
-        &self,
-        binding: &DispatchBinding,
-        issuer: &PublicKey,
-    ) -> Result<Option<Signed<DispatchPermit>>> {
-        self.read_only(|tx| {
-            let Some(row) = read(tx, &binding.slot_id)? else {
-                return Ok(None);
-            };
-            let Some(permit) = retained_permit(tx, &row.slot.id)? else {
-                return Ok(None);
-            };
-            let allocation_hash = allocation_digest(tx, &row)?;
-            transition::verify_historical_permit(&permit, &row, &allocation_hash, binding, issuer)?;
-            Ok(Some(permit))
         })
     }
 
@@ -331,7 +127,7 @@ impl SqliteDelegationStore {
         &self,
         fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
-        apply: impl FnOnce(&Transaction<'_>, u64) -> Result<Option<(String, Vec<SlotState>)>>,
+        apply: impl FnOnce(&Transaction<'_>) -> Result<Option<(String, Vec<SlotState>)>>,
     ) -> Result<()> {
         let mut connection = self.connection()?;
         let tx = connection
@@ -342,7 +138,7 @@ impl SqliteDelegationStore {
             .verify_authority_anchor(&tx)
             .map_err(unavailable)?;
         verify_trusted_time(&tx, trusted_now_unix_ms, &self.serving_owner).map_err(unavailable)?;
-        if let Some((command_id, changed)) = apply(&tx, trusted_now_unix_ms / 1000)? {
+        if let Some((command_id, changed)) = apply(&tx)? {
             let mutation = format!("work_delegation_{}", command_action(&tx, &command_id)?);
             for row in &changed {
                 let sequence = append_event(&tx, &command_id, row)?;
@@ -370,10 +166,10 @@ impl SqliteDelegationStore {
     }
 }
 
-fn request_digest(action: Action, request: &impl Serialize) -> Result<String> {
+fn request_digest(request: &impl Serialize) -> Result<String> {
     let bytes = chio_core::canonical::canonical_json_bytes(&(
         "chio.work-delegation-command.v1",
-        action.as_str(),
+        CREATE_ROOT,
         request,
     ))
     .map_err(|error| invalid(error.to_string()))?;
@@ -382,12 +178,7 @@ fn request_digest(action: Action, request: &impl Serialize) -> Result<String> {
 
 /// Whether `command_id` is already bound to exactly this request. A binding
 /// to any other action or body is a conflict.
-fn replayed_command(
-    tx: &Transaction<'_>,
-    command_id: &str,
-    action: Action,
-    digest: &str,
-) -> Result<bool> {
+fn replayed_command(tx: &Transaction<'_>, command_id: &str, digest: &str) -> Result<bool> {
     let retained: Option<(String, String)> = tx
         .query_row(
             "SELECT action, request_digest FROM work_delegation_commands WHERE command_id = ?1",
@@ -398,7 +189,7 @@ fn replayed_command(
         .map_err(sqlite_error)?;
     match retained {
         Some((retained_action, retained_digest)) => {
-            if retained_action != action.as_str() || retained_digest != digest {
+            if retained_action != CREATE_ROOT || retained_digest != digest {
                 return Err(SqliteDelegationStoreError::CommandConflict);
             }
             Ok(true)
@@ -407,20 +198,14 @@ fn replayed_command(
     }
 }
 
-fn bind_command(
-    tx: &Transaction<'_>,
-    command_id: &str,
-    action: Action,
-    digest: &str,
-    slot_id: &str,
-) -> Result<()> {
-    if replayed_command(tx, command_id, action, digest)? {
+fn bind_command(tx: &Transaction<'_>, command_id: &str, digest: &str, slot_id: &str) -> Result<()> {
+    if replayed_command(tx, command_id, digest)? {
         return Ok(());
     }
     tx.execute(
         "INSERT INTO work_delegation_commands (command_id, action, request_digest, slot_id)
          VALUES (?1, ?2, ?3, ?4)",
-        params![command_id, action.as_str(), digest, slot_id],
+        params![command_id, CREATE_ROOT, digest, slot_id],
     )
     .map_err(sqlite_error)?;
     Ok(())
@@ -442,9 +227,6 @@ pub(super) fn state_digest(row: &SlotState) -> Result<String> {
         &row.parent,
         &row.root,
         row.allocated,
-        &row.selection,
-        row.revision,
-        row.dispatched,
     ))
     .map_err(|error| invalid(error.to_string()))?;
     Ok(sha256_hex(&bytes))
@@ -479,50 +261,24 @@ fn append_event(tx: &Transaction<'_>, command_id: &str, row: &SlotState) -> Resu
 fn insert(tx: &Transaction<'_>, row: &SlotState) -> Result<()> {
     tx.execute(
         "INSERT INTO work_delegation_slots
-             (slot_id, parent_id, root_id, slot, allocated, selection, revision, dispatched)
-         VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, 0)",
+             (slot_id, parent_id, root_id, slot, allocated)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             row.slot.id,
             row.parent,
             row.root,
             encode(&row.slot)?,
             sql_u64(row.allocated)?,
-            sql_u64(row.revision)?,
         ],
     )
     .map_err(sqlite_error)?;
     Ok(())
 }
 
-fn mark_dispatched(tx: &Transaction<'_>, slot_id: &str) -> Result<()> {
-    tx.execute(
-        "UPDATE work_delegation_slots SET dispatched = 1 WHERE slot_id = ?1",
-        [slot_id],
-    )
-    .map_err(sqlite_error)?;
-    Ok(())
-}
-
-fn retained_permit(
-    connection: &Connection,
-    slot_id: &str,
-) -> Result<Option<Signed<DispatchPermit>>> {
-    connection
-        .query_row(
-            "SELECT permit FROM work_delegation_permits WHERE slot_id = ?1",
-            [slot_id],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .map_err(sqlite_error)?
-        .map(|text| decode(&text))
-        .transpose()
-}
-
 pub(super) fn read(connection: &Connection, id: &str) -> Result<Option<SlotState>> {
     let raw = connection
         .query_row(
-            "SELECT slot, parent_id, root_id, allocated, selection, revision, dispatched
+            "SELECT slot, parent_id, root_id, allocated
              FROM work_delegation_slots WHERE slot_id = ?1",
             [id],
             |row| {
@@ -531,16 +287,13 @@ pub(super) fn read(connection: &Connection, id: &str) -> Result<Option<SlotState
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, i64>(5)?,
-                    row.get::<_, i64>(6)?,
                 ))
             },
         )
         .optional()
         .map_err(sqlite_error)?;
     raw.map(
-        |(slot, parent, root, allocated, selection, revision, dispatched)| {
+        |(slot, parent, root, allocated)| {
             let slot: WorkSlot = decode(&slot)?;
             if slot.id != id {
                 return Err(invalid("stored slot identity"));
@@ -550,9 +303,6 @@ pub(super) fn read(connection: &Connection, id: &str) -> Result<Option<SlotState
                 parent,
                 root,
                 allocated: u64::try_from(allocated).map_err(|_| invalid("stored allocation"))?,
-                selection: selection.map(|text| decode(&text)).transpose()?,
-                revision: u64::try_from(revision).map_err(|_| invalid("stored revision"))?,
-                dispatched: dispatched == 1,
             };
             state.validate()?;
             Ok(state)
@@ -563,18 +313,6 @@ pub(super) fn read(connection: &Connection, id: &str) -> Result<Option<SlotState
 
 fn required(connection: &Connection, id: &str) -> Result<SlotState> {
     read(connection, id)?.ok_or_else(|| DelegationError::Invalid("unknown work slot".into()).into())
-}
-
-fn count(connection: &Connection, column: &str, id: &str) -> Result<u64> {
-    let sql = match column {
-        "parent_id" => "SELECT COUNT(*) FROM work_delegation_slots WHERE parent_id = ?1",
-        "root_id" => "SELECT COUNT(*) FROM work_delegation_slots WHERE root_id = ?1",
-        _ => return Err(invalid("unsupported count column")),
-    };
-    let value: i64 = connection
-        .query_row(sql, [id], |row| row.get(0))
-        .map_err(sqlite_error)?;
-    u64::try_from(value).map_err(|_| invalid("slot count"))
 }
 
 pub(super) fn namespace(connection: &Connection) -> Result<String> {

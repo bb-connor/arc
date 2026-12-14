@@ -26,6 +26,7 @@ use crate::finding_status_store::{status_for_purchase_tx, FindingStatusDecision}
 use crate::store_connection::{StoreConnection, StoreGuard};
 use crate::{admission_operation_store::verify_active_owner, serving_owner::SqliteServingOwner};
 use chio_core::capability::scope::MonetaryAmount;
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_core::sha256_hex;
 use chio_finding::{
     FindingAdmission, FindingBondBacking, FindingFeeEvent, SignedFindingAdmission,
@@ -90,6 +91,10 @@ pub struct FindingRecordInput<'a> {
     /// Exact canonical artifact bytes as accepted at publish; served
     /// verbatim by [`SqliteFindingMarketStore::get_finding_bytes`].
     pub artifact_json: &'a str,
+    /// Signed-body reference of the finding, as returned by the caller's
+    /// `chio_finding::verify_finding` over `artifact_json`. The store holds
+    /// no finding issuer resolver, so it binds the caller's verified ref.
+    pub artifact_ref: SignedBodyRef,
     pub topic: &'a str,
     pub context_sha256: &'a str,
     pub issued_at: u64,
@@ -142,6 +147,8 @@ pub enum FindingAllocationRegistrationOutcome {
 pub struct FindingAllocationSnapshot {
     pub backing: FindingBondBacking,
     pub backing_envelope_sha256: String,
+    /// Signed-body reference of the stored backing envelope.
+    pub backing_ref: SignedBodyRef,
     pub state: FindingAllocationState,
     /// Admission that currently and exclusively encumbers this allocation.
     /// `None` for an available allocation and for one whose admission was
@@ -404,6 +411,7 @@ impl SqliteFindingMarketStore {
         let transaction = self.begin_write(&mut connection)?;
         if let Some(existing) = load_finding_row_tx(&transaction, finding.finding_id)? {
             if existing.artifact_json == finding.artifact_json
+                && existing.artifact_ref == finding.artifact_ref
                 && existing.topic == finding.topic
                 && existing.context_sha256 == finding.context_sha256
                 && existing.issued_at == finding.issued_at
@@ -419,14 +427,15 @@ impl SqliteFindingMarketStore {
             .execute(
                 r#"
                 INSERT INTO findings (
-                    finding_id, artifact_json, artifact_sha256, topic,
-                    context_sha256, issued_at, expires_at, indexed_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                    finding_id, artifact_json, artifact_sha256, artifact_ref,
+                    topic, context_sha256, issued_at, expires_at, indexed_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                 "#,
                 params![
                     finding.finding_id,
                     finding.artifact_json,
                     &artifact_sha256,
+                    finding.artifact_ref.to_hex(),
                     finding.topic,
                     finding.context_sha256,
                     sqlite_i64(finding.issued_at, "issued_at")?,
@@ -1487,7 +1496,7 @@ impl SqliteFindingMarketStore {
 
 struct FindingRow {
     artifact_json: String,
-    artifact_sha256: String,
+    artifact_ref: SignedBodyRef,
     topic: String,
     context_sha256: String,
     issued_at: u64,
@@ -1501,8 +1510,8 @@ fn load_finding_row_tx(
     let row = transaction
         .query_row(
             r#"
-            SELECT artifact_json, artifact_sha256, topic, context_sha256,
-                   issued_at, expires_at
+            SELECT artifact_json, artifact_sha256, artifact_ref, topic,
+                   context_sha256, issued_at, expires_at
             FROM findings WHERE finding_id = ?1
             "#,
             [finding_id],
@@ -1512,14 +1521,23 @@ fn load_finding_row_tx(
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
-                    row.get::<_, i64>(4)?,
+                    row.get::<_, String>(4)?,
                     row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
                 ))
             },
         )
         .optional()
         .map_err(sqlite_error)?;
-    let Some((artifact_json, artifact_sha256, topic, context_sha256, issued_at, expires_at)) = row
+    let Some((
+        artifact_json,
+        artifact_sha256,
+        artifact_ref,
+        topic,
+        context_sha256,
+        issued_at,
+        expires_at,
+    )) = row
     else {
         return Ok(None);
     };
@@ -1528,9 +1546,11 @@ fn load_finding_row_tx(
         &artifact_sha256,
         "finding artifact",
     )?;
+    let artifact_ref = SignedBodyRef::from_hex(&artifact_ref)
+        .map_err(|_| invariant("stored finding artifact_ref is not a body ref"))?;
     Ok(Some(FindingRow {
         artifact_json,
-        artifact_sha256,
+        artifact_ref,
         topic,
         context_sha256,
         issued_at: stored_u64(issued_at, "issued_at")?,
@@ -1636,6 +1656,9 @@ fn load_allocation_snapshot_tx(
     )
     .and_then(|input| input.decode_signed())
     .map_err(FindingMarketStoreError::from)?;
+    let backing_ref = parsed
+        .body_ref()
+        .map_err(|error| invariant(format!("stored backing body ref failed: {error}")))?;
     let backing = parsed.body;
     if backing.allocation_id != allocation_id
         || backing.seller.to_hex() != seller_hex
@@ -1656,6 +1679,7 @@ fn load_allocation_snapshot_tx(
     Ok(Some(FindingAllocationSnapshot {
         backing,
         backing_envelope_sha256,
+        backing_ref,
         state: allocation_state_from_name(&state)?,
         active_admission_id,
         accepted_at: stored_u64(accepted_at, "accepted_at")?,
@@ -1823,9 +1847,9 @@ fn verify_admission_storage_bindings_tx(
     let finding = load_finding_row_tx(transaction, &admission.finding_id)?.ok_or_else(|| {
         FindingMarketStoreError::Conflict("admission names an unpublished finding".to_owned())
     })?;
-    if finding.artifact_sha256 != admission.finding_artifact_sha256 {
+    if finding.artifact_ref != admission.finding_artifact_ref {
         return Err(FindingMarketStoreError::Conflict(
-            "admission binds a different finding artifact digest".to_owned(),
+            "admission binds a different finding artifact ref".to_owned(),
         ));
     }
     let allocation = load_allocation_snapshot_tx(transaction, &admission.backing_allocation_id)?
@@ -1836,7 +1860,7 @@ fn verify_admission_storage_bindings_tx(
         })?;
     if allocation.backing.finding_id != admission.finding_id
         || allocation.backing.listing_id != admission.listing_id
-        || allocation.backing_envelope_sha256 != admission.backing_envelope_sha256
+        || allocation.backing_ref != admission.backing_ref
     {
         return Err(FindingMarketStoreError::Conflict(
             "admission backing bindings do not match the stored allocation".to_owned(),
@@ -1851,8 +1875,9 @@ fn verify_admission_fee_events_tx(
     require_reconciled: bool,
 ) -> Result<(), FindingMarketStoreError> {
     for terminal in &admission.fee_terminals {
+        let fee_schedule_ref = terminal.fee_schedule_ref.to_hex();
         let key = finding_fee_idempotency_key(
-            &terminal.fee_schedule_envelope_sha256,
+            &fee_schedule_ref,
             &terminal.event,
             &admission.finding_id,
             &admission.listing_id,
@@ -1890,14 +1915,15 @@ fn ensure_admission_fee_intents_tx(
     admission: &FindingAdmission,
 ) -> Result<(), FindingMarketStoreError> {
     for terminal in &admission.fee_terminals {
+        let fee_schedule_ref = terminal.fee_schedule_ref.to_hex();
         let key = finding_fee_idempotency_key(
-            &terminal.fee_schedule_envelope_sha256,
+            &fee_schedule_ref,
             &terminal.event,
             &admission.finding_id,
             &admission.listing_id,
         );
         if let Some(existing) = load_fee_event_tx(transaction, &key)? {
-            if existing.fee_schedule_envelope_sha256 == terminal.fee_schedule_envelope_sha256
+            if existing.fee_schedule_envelope_sha256 == fee_schedule_ref
                 && existing.event == terminal.event
                 && existing.finding_id == admission.finding_id
                 && existing.listing_id == admission.listing_id
@@ -1927,7 +1953,7 @@ fn ensure_admission_fee_intents_tx(
                 "#,
                 params![
                     &key,
-                    &terminal.fee_schedule_envelope_sha256,
+                    &fee_schedule_ref,
                     event_kind,
                     sqlite_i64(epoch_index, "epoch_index")?,
                     &admission.finding_id,

@@ -343,9 +343,6 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.registry.trust-activation.v1", GovernanceAuthority),
     // OperatorConfig: Operator configuration that checks other roles' keys.
     ("chio.runtime.verifier-trust-bundle.v1", OperatorConfig),
-    ("chio.runtime.pheromone-policy.v1", OperatorConfig),
-    ("chio.runtime.peer-weights.v1", OperatorConfig),
-    ("chio.pheromone.query-report.v1", OperatorConfig),
     ("chio.mcp.cage-launch-policy.v1", OperatorConfig),
     ("chio.root-policy.v1", OperatorConfig),
     ("chio.treaty-epoch.v1", OperatorConfig),

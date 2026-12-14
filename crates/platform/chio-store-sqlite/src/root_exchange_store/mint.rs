@@ -178,10 +178,13 @@ fn check_request<'a>(request: &MintRequest<'a>, now: u64) -> Result<CheckedReque
     if !root.delegation_chain.is_empty() {
         return Err(refuse(MintRequestRefusal::DelegationChain));
     }
-    if root.issuer != context.exchange.exchange_key {
+    if root.issuer != context.exchange.exchange_key.id() {
         return Err(refuse(MintRequestRefusal::IssuerNotExchangeKey));
     }
-    if !request.root_policy.lists_exchange_key(&root.issuer) {
+    if !request
+        .root_policy
+        .lists_exchange_key(&context.exchange.exchange_key)
+    {
         return Err(refuse(MintRequestRefusal::IssuerNotInPolicy));
     }
     check_lifetime(request, now)?;
