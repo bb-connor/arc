@@ -3317,7 +3317,6 @@ dependencies = [
 name = "chio-decoy"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "chacha20poly1305",
  "chio-core-types",
  "chio-file-custody",
@@ -3587,6 +3586,7 @@ dependencies = [
  "chio-security-types",
  "chio-spec-validate",
  "chio-test-support",
+ "chio-tls",
  "hex",
  "hmac 0.12.1",
  "libc",

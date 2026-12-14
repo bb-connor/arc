@@ -96,8 +96,7 @@ fn rebind_recipe_and_finding_with(
     let mut purchase_record = purchase_record.body;
     purchase_record.finding_id = finding.finding_id;
     purchase_record.validate()?;
-    let purchase_record =
-        sign_export(purchase_record, &purchase_authority_keypair())?;
+    let purchase_record = sign_export(purchase_record, &purchase_authority_keypair())?;
 
     replace_graph_artifact(bundle, "attachments/replay-recipe-input.json", recipe_bytes)?;
     replace_graph_artifact(bundle, "attachments/status-proof-input.json", status_bytes)?;
@@ -217,8 +216,7 @@ fn cognition_market_qualified_profile_rejects_backdated_report_after_finding_exp
     bundle
         .trust
         .profile_governance_authority_status
-        .signed_status =
-        sign_export(governance_status, &Keypair::from_seed(&[10_u8; 32]))?;
+        .signed_status = sign_export(governance_status, &Keypair::from_seed(&[10_u8; 32]))?;
     let purchase_status = bundle
         .trust
         .purchase_authority_status
@@ -279,15 +277,7 @@ fn cognition_market_recipe_must_use_a_profile_allowed_runner() -> TestResult {
 fn cognition_market_status_proof_must_bind_the_finding_feed() -> TestResult {
     let mut bundle = build_bundle()?;
     let status_trust = bundle.trust.status.as_mut().ok_or("status trust missing")?;
-    let mut authorization = status_trust
-        .signed_status_operator_authorization
-        .body
-        .clone();
-    authorization.feed_id = "finding-status/substituted".to_string();
-    status_trust.signed_status_operator_authorization =
-        sign_export(authorization, &Keypair::from_seed(&[8_u8; 32]))?;
-    status_trust.status_operator_authorization_ref =
-        status_trust.signed_status_operator_authorization.body_ref()?;
+    status_trust.status_operator_authorization.feed_id = "finding-status/substituted".to_string();
     let error = verify(&bundle)
         .err()
         .ok_or("status proof for another feed was accepted")?

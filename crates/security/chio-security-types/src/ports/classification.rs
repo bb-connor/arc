@@ -79,7 +79,6 @@ pub enum TripwireKind {
     FileMarker,
     BrowserCookie,
     InternalHostname,
-    SignedWatermark,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
