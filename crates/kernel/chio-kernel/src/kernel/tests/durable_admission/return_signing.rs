@@ -1,4 +1,4 @@
-use super::super::recovery::{evaluation, RecoveryFixture};
+use super::super::recovery::RecoveryFixture;
 use super::*;
 use crate::kernel::admission_coordinator::DurableToolReturn;
 use chio_core_types::crypto::AuthorityRole;
@@ -157,11 +157,9 @@ fn completed_replay_uses_original_signer_without_reinvocation() -> TestResult {
         },
         replacement,
     ) = replay::rotating_fixture("retained-signing-authority")?;
-    // Bind both one-use evaluations before dispatch. Rotation cannot supply
-    // the replay's Receipt pin, subject or admission selection.
-    let first = evaluation(&kernel, &original.snapshot, &request)?;
-    let retry = evaluation(&kernel, &original.snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(first, &request)?;
+    // Rotation cannot supply the replay's Receipt pin, subject or admission
+    // selection.
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(response.receipt.signer, original.receipt.id());
     assert!(response
@@ -173,7 +171,7 @@ fn completed_replay_uses_original_signer_without_reinvocation() -> TestResult {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
     replay::rotate_receipt(&kernel, &original.snapshot, replacement)?;
-    let replay = kernel.evaluate_tool_call_blocking(retry, &request)?;
+    let replay = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(replay.receipt.signer, original.receipt.id());
     assert!(replay
         .receipt
@@ -206,7 +204,6 @@ fn nested_completed_replay_uses_original_signer_without_reinvocation() -> TestRe
     kernel.activate_session(&session)?;
     let parent = make_operation_context(&session, "parent-request", "signing-parent");
     kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
-    let retry = evaluation(&kernel, &original.snapshot, &request)?;
     let response = kernel.evaluate_tool_call_with_nested_flow_client(
         EvaluationAuthority {
             snapshot: &original.snapshot,
@@ -228,7 +225,7 @@ fn nested_completed_replay_uses_original_signer_without_reinvocation() -> TestRe
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
     replay::rotate_receipt(&kernel, &original.snapshot, replacement)?;
-    let replay = kernel.evaluate_tool_call_blocking(retry, &request)?;
+    let replay = kernel.evaluate_tool_call_blocking(&request)?;
     assert_same_receipt(&replay.receipt, &response.receipt);
     assert_eq!(replay.output, response.output);
     assert_eq!(replay.verdict, response.verdict);
@@ -250,8 +247,7 @@ fn raw_signing_identity_codec_rejects_missing_identity_and_wrong_schema() -> Tes
         original: evidence,
         ..
     } = plain("signing-codec")?;
-    let first = evaluation(&kernel, &evidence.snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(response.receipt.signer, evidence.receipt.id());
     assert!(response

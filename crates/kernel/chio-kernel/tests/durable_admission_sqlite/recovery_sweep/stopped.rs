@@ -15,12 +15,13 @@ fn authorizer() -> StopAuthorizer {
 #[test]
 fn sqlite_restart_while_stopped_retains_finalizing_work_until_resume() -> TestResult {
     let (_directory, database, locks) = provision()?;
+    let origins = RetainedTestOrigins::new();
     let clock = SweepClock::new()?;
     let calls = Arc::new(PaymentCalls::default());
     let invocations = Arc::new(AtomicU64::new(0));
     let signer = SweepKeys::new().signer()?;
     let retained = {
-        let serving = Serving::open(&database, &locks, &clock)?;
+        let serving = Serving::open(&database, &locks, &clock, &origins)?;
         let kernel = signing_kernel(&serving, &clock, &signer, &calls, &invocations)?;
         assert_eq!(kernel.reconcile_durable_admission_startup()?, 0);
         let retained = retain(
@@ -43,7 +44,7 @@ fn sqlite_restart_while_stopped_retains_finalizing_work_until_resume() -> TestRe
     };
 
     let calls = Arc::new(PaymentCalls::default());
-    let serving = Serving::open(&database, &locks, &clock)?;
+    let serving = Serving::open(&database, &locks, &clock, &origins)?;
     let control = StopControl::durable(&serving.operations, serving.fence.clone());
     assert_eq!(control.status().readiness, StopReadiness::ReadyStopped);
     assert_eq!(control.status().withheld_operations, Some(1));
@@ -178,11 +179,12 @@ impl PaymentAdapter for StopOnCapture {
 #[test]
 fn sqlite_stop_after_capture_refuses_terminal_transaction_until_resume() -> TestResult {
     let (_directory, database, locks) = provision()?;
+    let origins = RetainedTestOrigins::new();
     let clock = SweepClock::new()?;
     let calls = Arc::new(PaymentCalls::default());
     let invocations = Arc::new(AtomicU64::new(0));
     let signer = SweepKeys::new().signer()?;
-    let serving = Serving::open(&database, &locks, &clock)?;
+    let serving = Serving::open(&database, &locks, &clock, &origins)?;
     let mut kernel = signing_kernel(&serving, &clock, &signer, &calls, &invocations)?;
     assert_eq!(kernel.reconcile_durable_admission_startup()?, 0);
     let retained = retain(

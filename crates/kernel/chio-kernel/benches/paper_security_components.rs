@@ -31,7 +31,10 @@ pub fn bench(c: &mut Criterion) {
         Ok(directory) => directory,
         Err(error) => panic!("failed to create receipt append benchmark directory: {error}"),
     };
-    let store = match SqliteReceiptStore::open(directory.path().join("receipts.sqlite3")) {
+    let store = match SqliteReceiptStore::open(
+        directory.path().join("receipts.sqlite3"),
+        fixture.receipt_trust(),
+    ) {
         Ok(store) => store,
         Err(error) => panic!("failed to open receipt append benchmark store: {error}"),
     };

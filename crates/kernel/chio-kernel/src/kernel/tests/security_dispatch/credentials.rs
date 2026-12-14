@@ -1,6 +1,7 @@
 //! Security rejection precedes the tool effect and irreversible nonce consumption.
 
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 #[derive(Clone, Copy, Debug)]
 enum Rollback {
@@ -82,6 +83,7 @@ pub(super) fn evaluate(
         let parent = make_operation_context(&session, "credential-parent", &request.agent_id);
         kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
         kernel.evaluate_tool_call_with_nested_flow_client_and_security_context(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent,
             request,
             &mut NoopNestedFlowClient,
@@ -164,7 +166,9 @@ fn security_rejection(nested: bool, fault: Fault, rollback: Rollback) -> TestRes
             .is_some_and(|reason| reason.contains("security pre-dispatch")),
         "{response:?}"
     );
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
     assert_eq!(
         nonce_reserves.load(Ordering::SeqCst),
@@ -250,6 +254,7 @@ fn security_rejection_releases_dpop_nonce_and_approval_as_one_attempt() -> TestR
             let evaluate_same_request = |kernel: &ChioKernel| {
                 if nested {
                     kernel.evaluate_tool_call_with_nested_flow_client_and_security_context(
+                        EvaluationAuthority::local(&kernel.authority_snapshot()),
                         &parent,
                         &request,
                         &mut NoopNestedFlowClient,

@@ -10,12 +10,12 @@ fn mean_append_nanos_at_history(
 ) -> Result<f64, Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path(&format!("chio-scale-{label}"));
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
     // Background checkpoints on at the ADR-0008 default batch size, so the
     // measurement covers the full production hot path including checkpoint
     // construction on the writer thread.
     store.enable_background_checkpoints(BackgroundCheckpointSigner {
-        keypair: Arc::new(keypair.clone()),
+        signer: Arc::new(checkpoint_role_signer()),
         max_batch: 100,
     })?;
 

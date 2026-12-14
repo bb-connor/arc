@@ -122,30 +122,40 @@ pub fn load_key_log_policy(path: impl AsRef<Path>) -> Result<KeyLogPolicy> {
 #[cfg(test)]
 mod witness_seed_tests;
 
+/// Load a seed bound to `role` from an owner-only file or a verified systemd
+/// credential. A seed bound to any other role or to the bootstrap key is
+/// refused.
+pub fn load_role_seed_signer(path: impl AsRef<Path>, role: AuthorityRole) -> Result<RoleSigner> {
+    let bytes = read_service_seed(path.as_ref())?;
+    role_signer_from_seed(&bytes, role)
+}
+
+fn role_signer_from_seed(bytes: &[u8], role: AuthorityRole) -> Result<RoleSigner> {
+    RoleSeed::parse(bytes)
+        .and_then(|seed| seed.role_signer(role))
+        .map_err(service_seed_error)
+}
+
 /// Load a role-bound witness seed from an owner-only file or a verified
 /// systemd credential. Both sources require the same `key_log_witness` binding.
 pub fn load_witness_seed_signer(path: impl AsRef<Path>) -> Result<RoleSigner> {
-    let bytes = read_service_seed(path.as_ref())?;
-    witness_signer_from_seed(&bytes)
+    load_role_seed_signer(path, AuthorityRole::KeyLogWitness)
 }
 
+#[cfg(test)]
 fn witness_signer_from_seed(bytes: &[u8]) -> Result<RoleSigner> {
-    RoleSeed::parse(bytes)
-        .and_then(|seed| seed.role_signer(AuthorityRole::KeyLogWitness))
-        .map_err(service_seed_error)
+    role_signer_from_seed(bytes, AuthorityRole::KeyLogWitness)
 }
 
 /// Load an audit monitor seed from the same custody paths. The seed
 /// must carry its own `key_log_auditor` binding.
 pub fn load_auditor_seed_signer(path: impl AsRef<Path>) -> Result<RoleSigner> {
-    let bytes = read_service_seed(path.as_ref())?;
-    auditor_signer_from_seed(&bytes)
+    load_role_seed_signer(path, AuthorityRole::KeyLogAuditor)
 }
 
+#[cfg(test)]
 fn auditor_signer_from_seed(bytes: &[u8]) -> Result<RoleSigner> {
-    RoleSeed::parse(bytes)
-        .and_then(|seed| seed.role_signer(AuthorityRole::KeyLogAuditor))
-        .map_err(service_seed_error)
+    role_signer_from_seed(bytes, AuthorityRole::KeyLogAuditor)
 }
 
 fn service_seed_error(error: SeedFileError) -> KeyringError {

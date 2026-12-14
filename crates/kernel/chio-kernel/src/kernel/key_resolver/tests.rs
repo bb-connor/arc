@@ -99,11 +99,16 @@ fn one_key_pinned_for_two_roles_is_refused() -> Result<(), chio_core::Error> {
 
 #[test]
 fn checkpoint_requires_its_signer_under_the_checkpoint_role() -> Result<(), String> {
-    use chio_kernel_core::evidence_verify::{verify_checkpoint_signature, CheckpointError};
+    use chio_kernel_core::evidence_verify::{
+        verify_checkpoint_signature, CheckpointError, CheckpointSigner,
+    };
 
     let signer = Keypair::from_seed(&[8; 32]);
-    let checkpoint = crate::checkpoint::build_checkpoint(1, 1, 1, &[b"{}".to_vec()], &signer)
-        .map_err(|error| error.to_string())?;
+    let role = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(signer.clone()));
+    let checkpoint_signer = CheckpointSigner::new(&role).map_err(|error| error.to_string())?;
+    let checkpoint =
+        crate::checkpoint::build_checkpoint(1, 1, 1, &[b"{}".to_vec()], checkpoint_signer)
+            .map_err(|error| error.to_string())?;
     let keys = KernelKeyResolver::pinned([
         (AuthorityRole::Receipt, signer.public_key()),
         (AuthorityRole::Checkpoint, key(9)),

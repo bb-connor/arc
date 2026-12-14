@@ -15,7 +15,6 @@ name = "chio_replay_corpus"
 chio-core = { version = "=0.1.0", package = "chio-core-types", path = "../../core/chio-core-types" }
 chio-tee = { workspace = true }
 chio-tee-frame = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 hex = { workspace = true }
 sha2 = { workspace = true }

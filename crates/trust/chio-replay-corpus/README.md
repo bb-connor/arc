@@ -2,12 +2,12 @@
 
 Normalizes redacted TEE captures into deterministic replay fixtures. The crate
 provides canonical invocation deduplication, current-default re-redaction,
-fixture writing, and signed blessing audit entries for Chio replay tooling.
+and fixture writing for Chio replay tooling.
 
 ## Usage
 
-Normalize payloads in memory and derive a stable invocation key. No fixture or
-audit file is written by this example.
+Normalize payloads in memory and derive a stable invocation key. No fixture file is
+written by this example.
 
 ```rust
 use chio_replay_corpus::{invocation_hash, reredact_default};
@@ -30,19 +30,20 @@ assert!(!text.contains("alice@example.com"));
   occurrence of each key, ordered by those final input positions.
 - `reredact_default` uses `RedactPass::with_default` and fail-closed redaction.
   `ReredactedPayload` retains bytes, pass id, and matches while omitting timing.
-- `write_fixture` rejects empty captures and unexpected destination entries,
-  then re-redacts canonical invocation bytes before serializing replay records.
-- `TeeBlessAuditBody::validate` checks required fields, capture counts, and the
-  root encoding before `TeeBlessAuditEntry::sign` signs the canonical body.
+- `dedupe_last_wins` and `write_fixture` accept only `VerifiedFrame` values,
+  so every input verified under a pinned `CaptureFrame` tenant key first.
+- `write_fixture` rejects empty captures, captures that mix tenants and
+  unexpected destination entries, then re-redacts canonical invocation bytes
+  before serializing replay records.
 
 ## Status
 
 Implemented replay-fixture tooling. Fixture records are stripped observations
 with a deterministic replay root. Fixture generation does not verify TEE
-attestation, capture signatures, kernel receipts, or runtime admission.
+attestation, kernel receipts, or runtime admission; capture signatures are
+verified by the caller that builds each `VerifiedFrame`.
 `write_fixture` stages and renames three files individually; directory-wide
-atomic replacement is outside its guarantee. Callers own blessing authorization
-and the audit-log destination. The crate declares no Cargo features and is
+atomic replacement is outside its guarantee. Callers own blessing authorization. The crate declares no Cargo features and is
 unpublished (`publish = false`).
 
 ## Related

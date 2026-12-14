@@ -1,11 +1,10 @@
 //! Public-witness lane clients for `chio.anchor_batch.v1`.
 //!
-//! Provides the [`AnchorWitnessClient`] trait, Rekor production verification,
-//! OTS advisory parsing, and the [`WitnessState`] state machine consumed by
+//! Provides the [`AnchorWitnessClient`] trait, OTS advisory parsing, and the [`WitnessState`] state machine consumed by
 //! `verify_anchor_batch_with_witness_policy`.
 //!
-//! The clients implement the actual HTTP protocols used by Rekor REST
-//! and OpenTimestamps calendars. Tests substitute mock servers where
+//! The OTS client implements the HTTP protocol used by OpenTimestamps
+//! calendars. Tests substitute mock servers where
 //! load-bearing verification is available.
 //!
 //! # Soundness notes
@@ -27,13 +26,12 @@
 //!   `last_verified` value.
 
 pub mod ots;
-pub mod rekor;
 
 use std::collections::HashMap;
 
 use chio_core::canonical_json_bytes;
+use chio_core::crypto::KeyId;
 use chio_core::hashing::{sha256, Hash};
-use chio_core::PublicKey;
 use serde::{Deserialize, Serialize};
 
 use crate::batch::{AnchorBatch, AnchorBatchBody, AnchorBatchInclusion, AnchorBatchWitnessKind};
@@ -47,13 +45,13 @@ use crate::batch::{AnchorBatch, AnchorBatchBody, AnchorBatchInclusion, AnchorBat
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WitnessReceipt {
     pub kind: AnchorBatchWitnessKind,
-    /// External identifier returned by the witness lane (Rekor UUID,
-    /// OTS calendar URI, Solana signature, etc.).
+    /// External identifier returned by the witness lane (OTS calendar
+    /// URI, Solana signature, etc.).
     pub external_uuid: String,
     /// Lane-side observation time (UNIX seconds, UTC).
     pub published_at: i64,
-    /// Inclusion proof bytes returned by the lane (Rekor logEntry
-    /// `body` hash chain, OTS DER blob, etc.). Opaque to the verifier
+    /// Inclusion proof bytes returned by the lane (OTS DER blob,
+    /// etc.). Opaque to the verifier
     /// other than via `verify_inclusion`.
     #[serde(with = "serde_bytes_b64")]
     pub inclusion_proof: Vec<u8>,
@@ -168,9 +166,8 @@ impl AnchorWitnessError {
     }
 }
 
-/// Witness-lane interface. [`rekor::RekorClient`] can satisfy
-/// load-bearing public-witness policy; [`ots::OtsClient`] currently
-/// fails closed for that policy until trusted Bitcoin evidence is part
+/// Witness-lane interface. [`ots::OtsClient`] currently fails closed
+/// for load-bearing public-witness policy until trusted Bitcoin evidence is part
 /// of the receipt contract.
 ///
 /// Implementations MUST be fail-closed: a failed publish or a failed
@@ -209,7 +206,7 @@ pub struct BatchHashInput<'a> {
     pub inclusions: &'a [AnchorBatchInclusion],
     pub witness: BatchHashWitnessInput<'a>,
     pub issued_at: u64,
-    pub signer_key: &'a PublicKey,
+    pub signer: &'a KeyId,
 }
 
 #[derive(Debug, Serialize)]
@@ -232,7 +229,7 @@ impl<'a> BatchHashInput<'a> {
                 root: &body.witness.root,
             },
             issued_at: body.issued_at,
-            signer_key: &body.signer_key,
+            signer: &body.signer,
         }
     }
 }
@@ -530,8 +527,13 @@ mod tests {
     use crate::batch::{build_anchor_batch, AnchorBatchWitness, AnchorBatchWitnessKind};
     use chio_core::Keypair;
 
+    /// The single batch signer every re-signed body names.
+    fn batch_keypair() -> Keypair {
+        Keypair::from_seed(&[5; 32])
+    }
+
     fn sample_batch() -> AnchorBatch {
-        let kp = Keypair::generate();
+        let kp = batch_keypair();
         let witness = AnchorBatchWitness {
             kind: AnchorBatchWitnessKind::Rekor,
             witness_id: "rekor:example-witness-1".to_string(),
@@ -704,7 +706,7 @@ mod tests {
     /// receipt would not commit to the final signed batch.
     #[test]
     fn body_hash_is_stable_across_witness_state_transitions() {
-        let kp = Keypair::generate();
+        let kp = batch_keypair();
         let mut pending = sample_batch();
         let pending_hash = batch_body_hash(&pending).unwrap();
 
@@ -780,7 +782,7 @@ mod tests {
                 ))
             }
         }
-        let kp = Keypair::generate();
+        let kp = batch_keypair();
         let mut batch = sample_batch();
         let body_hash = batch_body_hash(&batch).unwrap();
         batch.body.witness_state = WitnessState::Witnessed {
@@ -817,7 +819,7 @@ mod tests {
     /// verified record must be rejected when require_public_witness.
     #[tokio::test]
     async fn require_public_witness_rejects_stale_without_prior_verification() {
-        let kp = Keypair::generate();
+        let kp = batch_keypair();
         let mut batch = sample_batch();
         batch.body.witness.witness_id = "rekor:uuid-some".to_string();
         batch.body.witness_state = WitnessState::Stale {
@@ -847,7 +849,7 @@ mod tests {
 
     #[tokio::test]
     async fn require_public_witness_admits_stale_when_previously_verified() {
-        let kp = Keypair::generate();
+        let kp = batch_keypair();
         let mut batch = sample_batch();
         batch.body.witness.witness_id = "rekor:uuid-prior".to_string();
         batch.body.witness_state = WitnessState::Stale {
@@ -881,7 +883,7 @@ mod tests {
     #[tokio::test]
     async fn stale_admission_does_not_replay_against_different_batch_content() {
         // Single keypair so both batches' signer_key matches.
-        let kp = Keypair::generate();
+        let kp = batch_keypair();
         let witness_a = AnchorBatchWitness {
             kind: AnchorBatchWitnessKind::Rekor,
             witness_id: "rekor:uuid-replay-target".to_string(),
@@ -958,7 +960,7 @@ mod tests {
     /// by signing a fresh artifact timestamp.
     #[tokio::test]
     async fn require_public_witness_rejects_stale_with_fresh_producer_timestamp_but_stale_cache() {
-        let kp = Keypair::generate();
+        let kp = batch_keypair();
         let mut batch = sample_batch();
         batch.body.witness.witness_id = "rekor:uuid-stale-cache".to_string();
         batch.body.witness_state = WitnessState::Stale {

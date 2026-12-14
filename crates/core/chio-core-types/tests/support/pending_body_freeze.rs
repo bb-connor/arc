@@ -56,6 +56,10 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
         "CR-1 binds the holder's portable JWS key to its native Subject key pending body freeze",
     ),
     (
+        "chio.finding.pool-mutation-receipt.v1",
+        "CR-6: the receipt body under its own FindingPool wrapper id, pending body freeze",
+    ),
+    (
         "chio.seal.operator-enrolment.v1",
         "cold-root seal statement with no role (f1-seal 5.3, w2a B2); its schema file lands with the freeze",
     ),

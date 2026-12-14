@@ -85,21 +85,45 @@ impl SqliteReceiptStore {
         let receipt: ChioReceipt = serde_json::from_str(&raw)?;
         let canonical = canonical_json_bytes(&receipt)
             .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?;
+        let kernel_key = self
+            .receipt_keys
+            .lock()
+            .map_err(|_| ReceiptStoreError::Conflict("receipt key pin lock poisoned".to_owned()))?
+            .get(&receipt.signer)
+            .cloned()
+            .ok_or_else(|| {
+                ReceiptStoreError::ReadBoundary(
+                    "retained test receipt signer is not a pinned Receipt key".to_owned(),
+                )
+            })?;
         Ok(Some(crate::receipt_store::RetainedReceiptCommitment {
             entry_seq,
             receipt_id: receipt.id,
             receipt_sha256: chio_core::crypto::sha256_hex(&canonical),
-            kernel_key: receipt.kernel_key,
+            kernel_key,
         }))
+    }
+
+    /// Pin the kernel Receipt key that retained commitments report for
+    /// receipts it signed.
+    pub(in crate::kernel::tests) fn pin_receipt_key(
+        &self,
+        key: PublicKey,
+    ) -> Result<(), ReceiptStoreError> {
+        self.receipt_keys
+            .lock()
+            .map_err(|_| ReceiptStoreError::Conflict("receipt key pin lock poisoned".to_owned()))?
+            .insert(key.id(), key);
+        Ok(())
     }
 
     pub(super) fn create_next_receipt_checkpoint_with_status_flip(
         &self,
         max_batch: u64,
-        keypair: &Keypair,
+        signer: CheckpointSigner<'_>,
     ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
         let connection = self.connection()?;
-        let report = Self::create_next_receipt_checkpoint_locked(&connection, max_batch, keypair)?;
+        let report = Self::create_next_receipt_checkpoint_locked(&connection, max_batch, signer)?;
         if let Some(flag) = self
             .checkpoint_status_flip
             .lock()

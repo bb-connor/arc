@@ -44,15 +44,19 @@ characters, quotes, and hash signs in replacements. Public
 boundary. Schema structs reject unknown fields. Validation requires at least
 one adapter and resolves edges against known adapter IDs.
 
-`kernel.signing_key` must be nonempty at load time. `signing_keypair`
-subsequently parses the seed or generates an ephemeral key. Callers must
+`kernel.authorities` names one role-bound seed file per kernel authority
+slot and pins the key ID each must derive. Validation requires a nonempty
+seed path and a well-formed key ID per slot, plus the Checkpoint slot when
+receipts are checkpointed. `to_kernel_config` loads each seed through
+`chio_keyring::load_role_seed_signer` and refuses a seed that derives any
+key other than its pin. There is no ephemeral or generated key. Callers must
 invoke validation if they deserialize schema types directly. The file loader
 has no bounded-read contract.
 
 ## Dependencies
 
 `serde` and `yaml_serde` decode YAML. `regex` recognizes interpolation
-syntax. `chio-core` supplies key material and `chio-kernel` supplies runtime
+syntax. `chio-core` supplies key types, `chio-keyring` loads role seeds and `chio-kernel` supplies runtime
 configuration, deadlines, retention, and memory budgets. `thiserror`
 preserves separate I/O, interpolation, parse, validation, and
 kernel-conversion errors.

@@ -2,6 +2,7 @@
 //! The rejection happens before the return is recorded, so the operation must
 //! retain its unknown outcome and signed refusal without another dispatch.
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -91,6 +92,7 @@ fn evaluate(
     match parent {
         None => kernel.evaluate_tool_call_blocking(request),
         Some(parent) => kernel.evaluate_tool_call_with_nested_flow_client_and_security_context(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             parent,
             request,
             &mut NoopNestedFlowClient,
@@ -159,7 +161,7 @@ fn accepted_output_completes(entry: Entry) -> TestResult {
     let parent = parent(&kernel, &request, entry)?;
     let response = evaluate(&kernel, &request, parent.as_ref())?;
     assert_eq!(response.verdict, Verdict::Allow, "{entry:?}: {response:?}");
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(
         store.operation().state(),
         AdmissionOperationState::Completed

@@ -9,6 +9,7 @@ fn params(content: &[u8]) -> TestResult<ReceiptParams<'static>> {
     Ok(ReceiptParams {
         request_id: Some("boot-receipt-request"),
         capability_id: "boot-receipt-capability",
+        subject: None,
         tool_name: "read_file",
         server_id: "srv-a",
         decision: Decision::Allow,
@@ -39,7 +40,8 @@ fn original_signing_body(receipt: &ChioReceipt) -> TestResult<ChioReceiptBody> {
 #[test]
 fn classical_inline_and_channel_receipts_remain_identical() -> TestResult {
     let kernel = make_kernel(make_config());
-    let inline = kernel.build_and_sign_receipt(params(CONTENT)?)?;
+    let inline =
+        kernel.build_and_sign_receipt(&kernel.authority_snapshot(), None, params(CONTENT)?)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -47,7 +49,7 @@ fn classical_inline_and_channel_receipts_remain_identical() -> TestResult {
         kernel.sign_receipt_via_channel(original_signing_body(&inline)?, CONTENT.to_vec()),
     )?;
     assert!(canonical_json_bytes(&inline)? == canonical_json_bytes(&channel)?);
-    assert!(inline.verify_integrity_embedded_key()?);
+    assert!(inline.verify_signature(&kernel_receipt_key(&kernel))?);
     runtime.block_on(kernel.shutdown());
     Ok(())
 }
@@ -55,7 +57,9 @@ fn classical_inline_and_channel_receipts_remain_identical() -> TestResult {
 #[test]
 fn boot_reconfiguration_preserves_channel_shutdown() -> TestResult {
     let kernel = make_kernel(make_config());
-    let body = original_signing_body(&kernel.build_and_sign_receipt(params(CONTENT)?)?)?;
+    let receipt =
+        kernel.build_and_sign_receipt(&kernel.authority_snapshot(), None, params(CONTENT)?)?;
+    let body = original_signing_body(&receipt)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;

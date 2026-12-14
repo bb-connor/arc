@@ -30,22 +30,23 @@ fn settlement_drain_completes_257_persisted_claims() -> Result<(), Box<dyn Error
     let _clock = chio_test_support::clock::scope_unix_secs(1_900_000_000);
     let root = tempfile::tempdir()?;
     secure_directory(root.path())?;
+    let keypair = Keypair::from_seed(&[117; 32]);
     let receipts = Arc::new(SqliteReceiptStore::open(
         root.path().join("receipts.sqlite3"),
+        receipt_trust(keypair.public_key())?,
     )?);
     let outcomes = Arc::new(SqliteSettlementOutcomeStore::open_alongside(&receipts)?);
-    let keypair = Keypair::from_seed(&[117; 32]);
     let mut kernel = ChioKernel::new_with_clock(
         kernel_config(keypair.clone())?,
         chio_test_support::clock::clock(),
-    );
+    )?;
     kernel.set_receipt_store_handle(receipts.clone())?;
     let hook = Arc::new(CountingHook(AtomicU64::new(0)));
     kernel.set_settlement_observer_runtime(
         hook.clone(),
         outcomes.clone(),
         RetryPolicy::default(),
-        SettlementDrainTrust::from(kernel.public_key()),
+        SettlementDrainTrust::from(keypair.public_key()),
     )?;
     for sequence in 0..257_u64 {
         let body = ChioReceiptBody {
@@ -85,7 +86,7 @@ fn settlement_drain_completes_257_persisted_claims() -> Result<(), Box<dyn Error
             subject: None,
         };
         let receipt = ChioReceipt::sign(body, &keypair)?;
-        assert!(receipt.verify_integrity_embedded_key()?);
+        assert!(receipt.verify_signature(&keypair.public_key())?);
         receipts.append_chio_receipt_with_pending_observation_and_timeout(
             &receipt,
             &PendingSettlementObservation {

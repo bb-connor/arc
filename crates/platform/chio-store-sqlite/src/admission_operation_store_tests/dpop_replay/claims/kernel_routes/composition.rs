@@ -8,11 +8,16 @@ use chio_kernel::admission_operation::governed_approval_claim::{
     GovernedApprovalAuthorityBindingV1, GovernedApprovalClaimDisposition,
 };
 
-fn add_approval(route: &mut Route, request: &mut ToolCallRequest) -> AnchoredTestResult {
+/// Pin a fresh Subject approver for the tenant and attach its approval.
+/// Returns the approver so a test can re-sign an edited token.
+fn add_approval(route: &mut Route, request: &mut ToolCallRequest) -> AnchoredTestResult<RoleSigner> {
     let tenant_id = "composed-approval-tenant";
+    let approver_key = Keypair::generate();
+    let approver_id = approver_key.public_key().id();
     route
         .kernel
-        .set_governed_approval_policy(tenant_id.into(), vec![route.signer.public_key()])?;
+        .set_governed_approval_policy(tenant_id.into(), vec![approver_key.public_key()])?;
+    let approver = RoleSigner::new(AuthorityRole::Subject, Arc::new(approver_key));
     let binding = GovernedApprovalAuthorityBindingV1::new(
         identifier("authority", "composed-approval"),
         identifier("expectation", "composed-approval-generation"),
@@ -32,7 +37,8 @@ fn add_approval(route: &mut Route, request: &mut ToolCallRequest) -> AnchoredTes
             .constraints
             .push(chio_core::capability::scope::Constraint::GovernedIntentRequired);
     }
-    request.capability = chio_core::capability::token::CapabilityToken::sign(body, &route.signer)?;
+    request.capability =
+        chio_core::capability::token::CapabilityToken::sign(body, &capability_signer())?;
     let mut intent = GovernedTransactionIntent {
         id: request.request_id.clone(),
         server_id: request.server_id.clone(),
@@ -58,7 +64,7 @@ fn add_approval(route: &mut Route, request: &mut ToolCallRequest) -> AnchoredTes
     request.approval_token = Some(GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: format!("approval-{}", request.request_id),
-            approver: route.signer.public_key(),
+            approver: approver_id,
             subject: request.capability.subject.clone(),
             governed_intent_hash: intent.binding_hash()?,
             request_id: request.request_id.clone(),
@@ -67,10 +73,10 @@ fn add_approval(route: &mut Route, request: &mut ToolCallRequest) -> AnchoredTes
             expires_at: now_ms() / 1000 + 120,
             decision: GovernedApprovalDecision::Approved,
         },
-        &route.signer,
+        &approver,
     )?);
     request.governed_intent = Some(intent);
-    Ok(())
+    Ok(approver)
 }
 
 #[test]
@@ -166,10 +172,10 @@ fn composed_dpop_and_approval_preserve_each_grant_episode_across_preflight() -> 
 fn invalid_approval_prevents_the_first_dpop_claim_in_a_composed_request() -> AnchoredTestResult {
     let mut route = Route::new()?;
     let mut request = route.request("invalid-composition", &[1])?;
-    add_approval(&mut route, &mut request)?;
+    let approver = add_approval(&mut route, &mut request)?;
     let mut body = request.approval_token.take().ok_or("approval")?.body();
     body.request_id = "another-request".into();
-    request.approval_token = Some(GovernedApprovalToken::sign(body, &route.signer)?);
+    request.approval_token = Some(GovernedApprovalToken::sign(body, &approver)?);
     let response = route.kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(route.counts()?, (0, 0));
