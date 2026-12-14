@@ -18,7 +18,7 @@ pub struct ReplayArgs {
     pub tenant_pubkey: Option<PathBuf>,
 
     /// Trusted kernel public-key file required for receipt-log replay.
-    /// Raw 32-byte Ed25519 and algorithm-aware hex files are accepted.
+    /// Supply one canonical `pk1.` public key without whitespace or a trailing newline.
     #[arg(long, value_name = "PATH")]
     pub trusted_kernel_pubkey: Option<PathBuf>,
 

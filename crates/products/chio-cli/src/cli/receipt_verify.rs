@@ -68,7 +68,7 @@ pub(crate) fn cmd_receipt_verify(
             serde_json::json!({
                 "schema": "chio.receipt.signatures.v1",
                 "receipts_verified": count,
-                "trusted_kernel_key": key.to_hex(),
+                "trusted_kernel_key": key.to_text(),
                 "checks": ["signature", "signer_pin", "action_parameter_hash"],
             })
         );

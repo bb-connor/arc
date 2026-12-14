@@ -949,50 +949,52 @@ pub(crate) fn repair_hint(
 #[cfg(test)]
 mod receipt_explain_tests {
     use super::*;
+    use chio_core::crypto::{Keypair, RoleSigner};
+    use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
+    use chio_core::receipt::decision::{Decision, ToolCallAction};
+    use chio_core::receipt::kinds::ReceiptKind;
+    use chio_core::receipt::metadata::ReceiptSemanticFields;
+    use std::sync::Arc;
 
     fn signed_explain_receipt(
-        decision: chio_core::receipt::decision::Decision,
-        semantics: Option<chio_core::receipt::metadata::ReceiptSemanticFields>,
-    ) -> chio_core::receipt::body::ChioReceipt {
+        decision: Decision,
+        semantics: Option<ReceiptSemanticFields>,
+    ) -> Result<(PublicKey, ChioReceipt), CliError> {
         let keypair = Keypair::generate();
-        let semantics = semantics
-            .unwrap_or_else(chio_core::receipt::metadata::ReceiptSemanticFields::mediated_prevent);
+        // Keep the verifier's pin outside the signed document.
+        let pin = keypair.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair));
+        let semantics = semantics.unwrap_or_else(ReceiptSemanticFields::mediated_prevent);
         let decision =
-            if semantics.receipt_kind == chio_core::receipt::kinds::ReceiptKind::MediatedDecision {
-                Some(decision)
-            } else {
-                None
-            };
-        chio_core::receipt::body::ChioReceipt::sign(
-            chio_core::receipt::body::ChioReceiptBody {
-                id: "ignored-before-content-id".to_string(),
-                timestamp: 1,
-                capability_id: "cap-explain".to_string(),
-                tool_server: "shell".to_string(),
-                tool_name: "bash".to_string(),
-                action: chio_core::receipt::decision::ToolCallAction::from_parameters(
-                    serde_json::json!({}),
-                )
-                .unwrap_or_else(|error| panic!("valid tool action: {error}")),
-                decision,
-                receipt_kind: semantics.receipt_kind,
-                boundary_class: semantics.boundary_class,
-                observation_outcome: semantics.observation_outcome,
-                tool_origin: semantics.tool_origin,
-                redaction_mode: semantics.redaction_mode,
-                actor_chain: semantics.actor_chain,
-                content_hash: "content-explain".to_string(),
-                policy_hash: "policy-explain".to_string(),
-                evidence: Vec::new(),
-                metadata: None,
-                trust_level: semantics.trust_level,
-                tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
-            },
-            &keypair,
-        )
-        .unwrap_or_else(|error| panic!("valid receipt: {error}"))
+            (semantics.receipt_kind == ReceiptKind::MediatedDecision).then_some(decision);
+        let body = ChioReceiptBody {
+            id: "ignored-before-content-id".to_string(),
+            timestamp: 1,
+            capability_id: "cap-explain".to_string(),
+            tool_server: "shell".to_string(),
+            tool_name: "bash".to_string(),
+            action: ToolCallAction::from_parameters(serde_json::json!({}))?,
+            decision,
+            receipt_kind: semantics.receipt_kind,
+            boundary_class: semantics.boundary_class,
+            observation_outcome: semantics.observation_outcome,
+            tool_origin: semantics.tool_origin,
+            redaction_mode: semantics.redaction_mode,
+            actor_chain: semantics.actor_chain,
+            content_hash: "content-explain".to_string(),
+            policy_hash: "policy-explain".to_string(),
+            evidence: Vec::new(),
+            metadata: None,
+            trust_level: semantics.trust_level,
+            tenant_id: None,
+            signer: pin.id(),
+            subject: None,
+        };
+        Ok((pin, ChioReceipt::sign(body, &signer)?))
+    }
+
+    fn report(receipt: &ChioReceipt, pins: &[PublicKey]) -> Result<serde_json::Value, CliError> {
+        explain_receipt_value(&receipt.id, serde_json::to_value(receipt)?, 1, 1, pins)
     }
 
     #[test]
@@ -1061,14 +1063,9 @@ mod receipt_explain_tests {
 
     #[test]
     fn receipt_explain_reports_semantic_authorization_fields() -> Result<(), CliError> {
-        let mediated = signed_explain_receipt(chio_core::receipt::decision::Decision::Allow, None);
-        let mediated_explain = explain_receipt_value(
-            &mediated.id,
-            serde_json::to_value(&mediated)?,
-            1,
-            1,
-            std::slice::from_ref(&mediated.kernel_key),
-        )?;
+        let (pin, mediated) = signed_explain_receipt(Decision::Allow, None)?;
+        let mediated_explain = report(&mediated, &[pin])?;
+        assert_eq!(mediated_explain["signature_ok"].as_bool(), Some(true));
         assert_eq!(
             mediated_explain["receipt_kind"].as_str(),
             Some("mediated_decision")
@@ -1077,19 +1074,14 @@ mod receipt_explain_tests {
         assert_eq!(mediated_explain["result"].as_str(), Some("Authorized"));
         assert_eq!(mediated_explain["authorized"].as_bool(), Some(true));
 
-        let trace = signed_explain_receipt(
-            chio_core::receipt::decision::Decision::Incomplete {
+        let (pin, trace) = signed_explain_receipt(
+            Decision::Incomplete {
                 reason: "trace only".to_string(),
             },
-            Some(chio_core::receipt::metadata::ReceiptSemanticFields::trace_detect_only()),
-        );
-        let trace_explain = explain_receipt_value(
-            &trace.id,
-            serde_json::to_value(&trace)?,
-            1,
-            1,
-            std::slice::from_ref(&trace.kernel_key),
+            Some(ReceiptSemanticFields::trace_detect_only()),
         )?;
+        let trace_explain = report(&trace, &[pin])?;
+        assert_eq!(trace_explain["signature_ok"].as_bool(), Some(true));
         assert_eq!(
             trace_explain["receipt_kind"].as_str(),
             Some("trace_observation")
@@ -1107,18 +1099,17 @@ mod receipt_explain_tests {
     #[test]
     fn receipt_explain_labels_mediated_allow_without_mediated_trust_allowed() -> Result<(), CliError>
     {
-        let receipt = signed_explain_receipt(chio_core::receipt::decision::Decision::Allow, None);
+        let (pin, receipt) = signed_explain_receipt(Decision::Allow, None)?;
         for trust_level in ["verified", "advisory"] {
             let mut value = serde_json::to_value(&receipt)?;
             value["trust_level"] = serde_json::json!(trust_level);
-            let explain = explain_receipt_value(
-                &receipt.id,
-                value,
-                1,
-                1,
-                std::slice::from_ref(&receipt.kernel_key),
-            )?;
+            let explain =
+                explain_receipt_value(&receipt.id, value, 1, 1, std::slice::from_ref(&pin))?;
 
+            // Editing signed trust changes the receipt ID. "Allowed" describes only the decision.
+            assert_eq!(explain["signature_ok"].as_bool(), Some(false));
+            assert_eq!(explain["receipt_id_ok"].as_bool(), Some(false));
+            assert_eq!(explain["parameter_hash_ok"].as_bool(), Some(true));
             assert_eq!(explain["result"].as_str(), Some("Allowed"));
             assert_eq!(explain["authorized"].as_bool(), Some(false));
         }
@@ -1128,37 +1119,44 @@ mod receipt_explain_tests {
 
     #[test]
     fn receipt_explain_without_trusted_key_is_integrity_only() -> Result<(), CliError> {
-        let receipt = signed_explain_receipt(chio_core::receipt::decision::Decision::Allow, None);
-        let explain =
-            explain_receipt_value(&receipt.id, serde_json::to_value(&receipt)?, 1, 1, &[])?;
+        let (pin, receipt) = signed_explain_receipt(Decision::Allow, None)?;
+        // A signer ID alone permits content checks but cannot verify a signature.
+        let explain = report(&receipt, &[])?;
+        assert_eq!(explain["signer_key"], pin.id().to_hex());
 
-        assert_eq!(explain["signature_ok"].as_bool(), Some(true));
+        assert_eq!(explain["signature_ok"].as_bool(), Some(false));
+        assert_eq!(explain["receipt_id_ok"].as_bool(), Some(true));
+        assert_eq!(explain["parameter_hash_ok"].as_bool(), Some(true));
         assert_eq!(explain["scope"].as_str(), Some("integrity_only"));
         assert_eq!(explain["authorized"].as_bool(), Some(false));
         assert_eq!(explain["result"].as_str(), Some("Unverified"));
         assert_eq!(
             explain_authority_line(&explain),
-            "authority: integrity-only, no --trusted-kernel-pubkey given; signer authority not evaluated"
+            "Receipt signature unverified. No --trusted-kernel-pubkey supplied. Authorized: false"
         );
         Ok(())
     }
 
     #[test]
     fn receipt_explain_with_untrusted_kernel_key_is_not_authorized() -> Result<(), CliError> {
-        let receipt = signed_explain_receipt(chio_core::receipt::decision::Decision::Allow, None);
+        let (pin, receipt) = signed_explain_receipt(Decision::Allow, None)?;
         let other = Keypair::generate().public_key();
-        let explain =
-            explain_receipt_value(&receipt.id, serde_json::to_value(&receipt)?, 1, 1, &[other])?;
+        assert_ne!(pin.id(), other.id());
+        // A different enrolled key leaves the named signer unresolved.
+        let explain = report(&receipt, &[other])?;
+        assert_eq!(explain["signer_key"], pin.id().to_hex());
 
-        assert_eq!(explain["signature_ok"].as_bool(), Some(true));
+        assert_eq!(explain["signature_ok"].as_bool(), Some(false));
+        assert_eq!(explain["receipt_id_ok"].as_bool(), Some(true));
+        assert_eq!(explain["parameter_hash_ok"].as_bool(), Some(true));
         assert_eq!(explain["scope"].as_str(), Some("untrusted_kernel_key"));
         assert_eq!(explain["authorized"].as_bool(), Some(false));
         assert_eq!(explain["result"].as_str(), Some("Unverified"));
         assert_eq!(
             explain_authority_line(&explain),
             format!(
-                "authority: kernel key {} is not a trusted kernel key; authorized: false",
-                receipt.kernel_key.to_hex()
+                "Receipt signer unverified ({}). Authorized: false",
+                pin.id().to_hex()
             )
         );
         Ok(())
@@ -1166,14 +1164,11 @@ mod receipt_explain_tests {
 
     #[test]
     fn receipt_explain_with_trusted_kernel_key_is_authorized() -> Result<(), CliError> {
-        let receipt = signed_explain_receipt(chio_core::receipt::decision::Decision::Allow, None);
-        let explain = explain_receipt_value(
-            &receipt.id,
-            serde_json::to_value(&receipt)?,
-            1,
-            1,
-            &[Keypair::generate().public_key(), receipt.kernel_key.clone()],
-        )?;
+        let (pin, receipt) = signed_explain_receipt(Decision::Allow, None)?;
+        // The authority line identifies the resolved key by its canonical ID.
+        let expected = pin.id();
+        let explain = report(&receipt, &[Keypair::generate().public_key(), pin])?;
+        assert_eq!(explain["signature_ok"].as_bool(), Some(true));
 
         assert_eq!(explain["scope"].as_str(), Some("trusted_kernel_authority"));
         assert_eq!(explain["authorized"].as_bool(), Some(true));
@@ -1182,7 +1177,7 @@ mod receipt_explain_tests {
             explain_authority_line(&explain),
             format!(
                 "authority: trusted kernel key {}; authorized: true",
-                receipt.kernel_key.to_hex()
+                expected.to_hex()
             )
         );
         Ok(())

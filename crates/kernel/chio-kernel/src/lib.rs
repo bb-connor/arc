@@ -648,9 +648,9 @@ pub use chio_core::receipt::metadata::{
 
 #[cfg(not(loom))]
 pub use kernel::authorities::{
-    AuthorityProfile, AuthoritySeedSource, FrozenSignerIdentityV1, FrozenSignerMismatch,
-    KernelAuthorities, KernelAuthoritiesError, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
-    LocalRootSeed, SeedSourceError,
+    AuthorityProfile, AuthoritySeedSource, CapabilityIssuerLease, CapabilityIssuerView,
+    FrozenSignerIdentityV1, FrozenSignerMismatch, KernelAuthorities, KernelAuthoritiesError,
+    KernelAuthoritiesSpec, KernelAuthoritySnapshot, LocalRootSeed, SeedSourceError,
 };
 #[cfg(not(loom))]
 pub use kernel::{

@@ -4,13 +4,18 @@ use serde_json::json;
 
 #[test]
 fn slot_cardinality_and_member_keys_are_distinct() {
-    // All seven domains. Enumerate every t-subset, not just one sample.
-    for row in registered_quorum_actions() {
+    // Exercise every registered domain once and enumerate every t-subset.
+    let actions = registered_quorum_actions();
+    let mut seen = std::collections::HashSet::new();
+    assert_eq!(actions.len(), 7);
+    for row in actions {
+        assert!(seen.insert(row.domain));
         let seeds: Vec<u8> = (1..=ok(u8::try_from(row.size.members()))).collect();
         let roster = genesis(SCOPE, row.domain, &seeds);
         let body = body(&roster, row.domain, None);
         let proof = certificate(body.clone(), &seeds);
         let fixture = Fixture::with_proof(roster.clone(), proof.clone(), &seeds);
+        check_roster_acceptances(&fixture, &seeds);
         let t = usize::from(row.size.threshold());
         let pool = votes(&body, &seeds);
         let mut cache = VerifiedRosterCache::new();
@@ -57,25 +62,86 @@ fn slot_cardinality_and_member_keys_are_distinct() {
                 ..proof.clone()
             };
             assert!(verify_quorum_signatures(&candidate, &verified).is_err());
-            let mut bad = fixture.links.clone();
-            let mut missing = bad.0[&roster.roster_digest]
-                .link
-                .acceptances
-                .as_slice()
-                .to_vec();
-            let _ = missing.pop();
-            let mut entry = bad.0[&roster.roster_digest].clone();
-            entry.link.acceptances = ok(QuorumSignatures::try_from(missing));
-            bad.0.insert(roster.roster_digest, entry);
-            assert!(verify_roster_chain(
-                &roster.roster_digest,
-                &bad,
-                &fixture.log,
-                &fixture.trust,
-                &mut cache
-            )
-            .is_err());
         }
+    }
+}
+
+fn check_roster_acceptances(f: &Fixture, seeds: &[u8]) {
+    use QuorumVerificationError::{MemberSignature, Roster};
+
+    let target = f.roster.roster_digest;
+    let original = &f.links.0[&target];
+    let entries = original.link.acceptances.as_slice();
+    let domain = f.proof.body.domain;
+    assert_eq!(entries.len(), seeds.len());
+
+    // A second signed acceptance for the same seat cannot enter a typed link.
+    let mut duplicate = entries.to_vec();
+    duplicate[1] = ok(accept_roster(
+        &f.roster,
+        &RosterExpectation {
+            roster_digest: target,
+            own_seat: seat(0),
+        },
+        &member(seeds[0]),
+    ));
+    assert_eq!(
+        QuorumSignatures::try_from(duplicate),
+        Err(QuorumAuthorizationError::ContractMismatch(
+            "member count or order"
+        )),
+        "{domain:?} duplicate seat"
+    );
+
+    let missing = entries[..entries.len() - 1].to_vec();
+    let mut extra = entries.to_vec();
+    let outsider = QuorumRosterAcceptanceBodyV1 {
+        roster_digest: target,
+        member_id: seat(entries.len()),
+    };
+    let outsider = QuorumMemberSignatureV1 {
+        signature: sign(&member(77), CHIO_QUORUM_ROSTER_ACCEPTANCE_SCHEMA, &outsider),
+        member_id: outsider.member_id,
+    };
+    let mut wrong_seat = missing.clone();
+    wrong_seat.push(outsider.clone());
+    extra.push(outsider);
+    // Keep n ordered IDs so a repeated signature reaches cryptographic verification.
+    let mut copied = entries.to_vec();
+    copied[1].signature = entries[0].signature.clone();
+
+    let verify = |links: &Links, cache: &mut VerifiedRosterCache| {
+        verify_roster_chain(&target, links, &f.log, &f.trust, cache)
+    };
+    for (case, acceptances, expected, checks) in [
+        ("missing", missing, Roster("link tag or cardinality"), 0),
+        ("extra", extra, Roster("link tag or cardinality"), 0),
+        ("wrong seat", wrong_seat, Roster("seat or key table"), 0),
+        ("copied", copied, MemberSignature, entries.len()),
+    ] {
+        let mut entry = original.clone();
+        entry.link.acceptances = ok(QuorumSignatures::try_from(acceptances));
+        let mut bad = Links::default();
+        bad.0.insert(target, entry);
+        let mut cache = VerifiedRosterCache::new();
+        let refusal = Some(expected);
+        roster::CHECKS.with(|counts| counts.set((0, 0)));
+        assert_eq!(
+            verify(&bad, &mut cache).err(),
+            refusal,
+            "{domain:?} cold {case}"
+        );
+        assert_eq!(roster::CHECKS.with(Cell::get), (checks, 0));
+        let verified = ok(verify(&f.links, &mut cache));
+        ok(verify_quorum_signatures(&f.proof, &verified));
+        assert_eq!(roster::CHECKS.with(Cell::get), (checks + entries.len(), 0));
+        roster::CHECKS.with(|counts| counts.set((0, 0)));
+        assert_eq!(
+            verify(&bad, &mut cache).err(),
+            refusal,
+            "{domain:?} warm {case}"
+        );
+        assert_eq!(roster::CHECKS.with(Cell::get), (checks, 0));
     }
 }
 

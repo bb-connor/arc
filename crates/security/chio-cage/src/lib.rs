@@ -16,7 +16,7 @@
 //!
 //! Admission starts from a non-forgeable authorization issued by the live
 //! verified-manifest registry. That authorization binds the complete registry
-//! snapshot, exact signed manifest, server and tools, and runtime topology. On
+//! snapshot, manifest body and signer, server, tools, and runtime topology. On
 //! Linux, filesystem names are resolved once with `openat2` and become owned
 //! descriptors. Compilation consumes those descriptors and produces a
 //! deny-all plan. Linux launch applies Landlock and an independent seccomp-BPF
@@ -37,6 +37,7 @@ use seccomp::build_seccomp_plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use chio_core::crypto::KeyId;
 use chio_manifest::{
     EnvironmentVariableName, NativeSyscallProfile, NetworkDestination, VerifiedCageManifest,
 };
@@ -241,11 +242,11 @@ impl PendingWriteGrant {
     }
 }
 
-/// Verified manifest digest and descriptor-owned filesystem grants.
+/// Verified manifest identity and descriptor-owned filesystem grants.
 #[derive(Debug)]
 pub struct AdmittedManifest {
     manifest_digest: String,
-    signed_manifest_digest: String,
+    signer: KeyId,
     registry_digest: String,
     cage_authorization_digest: String,
     operator_ceiling_digest: String,
@@ -265,9 +266,10 @@ impl AdmittedManifest {
         &self.manifest_digest
     }
 
+    /// The Manifest key verified by the registry for this server.
     #[must_use]
-    pub fn signed_manifest_digest(&self) -> &str {
-        &self.signed_manifest_digest
+    pub fn signer(&self) -> KeyId {
+        self.signer
     }
 
     #[must_use]
@@ -778,7 +780,7 @@ fn admit_with_architecture(
     architecture: Result<SandboxArchitecture, CageError>,
 ) -> Result<AdmittedManifest, CageError> {
     let manifest_digest = authorization.manifest_digest().to_string();
-    let signed_manifest_digest = authorization.signed_manifest_digest().to_string();
+    let signer = authorization.signer();
     let registry_digest = authorization.registry_digest().to_string();
     let cage_authorization_digest = authorization.authorization_digest().to_string();
     let permissions = authorization
@@ -826,7 +828,7 @@ fn admit_with_architecture(
         let _ = (
             architecture,
             manifest_digest,
-            signed_manifest_digest,
+            signer,
             registry_digest,
             cage_authorization_digest,
             operator_ceiling_digest,
@@ -862,7 +864,7 @@ fn admit_with_architecture(
         )?;
         Ok(AdmittedManifest {
             manifest_digest,
-            signed_manifest_digest,
+            signer,
             registry_digest,
             cage_authorization_digest,
             operator_ceiling_digest,
@@ -1639,15 +1641,27 @@ pub use chio_cage_plan::is_credential_or_injection_name;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner, Signer};
     use chio_manifest::{
-        sign_manifest, LatencyHint, RequiredPermissions, RuntimeToolTopology, SignedManifest,
-        ToolAnnotations, ToolDefinition, ToolManifest, VerifiedManifestRegistry,
-        TOOL_MANIFEST_SCHEMA,
+        sign_manifest, LatencyHint, ManifestError, RequiredPermissions, RuntimeToolTopology,
+        SignedManifest, ToolAnnotations, ToolDefinition, ToolManifest,
+        VerifiedManifestAdmissionError, VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
     };
     use chio_test_support::prelude::*;
+    use std::sync::Arc;
 
-    fn signed_manifest(keypair: &Keypair) -> SignedManifest {
+    const REGISTERED_SERVER: &str = "cage-test";
+
+    fn manifest_keys(seed: u8) -> (PublicKey, RoleSigner) {
+        let keypair = Keypair::from_seed(&[seed; 32]);
+        let pin = keypair.public_key();
+        (
+            pin,
+            RoleSigner::new(AuthorityRole::Manifest, Arc::new(keypair)),
+        )
+    }
+
+    fn signed_manifest(signer: &RoleSigner) -> SignedManifest {
         sign_manifest(
             &ToolManifest {
                 schema: TOOL_MANIFEST_SCHEMA.to_string(),
@@ -1678,11 +1692,19 @@ mod tests {
                     environment_variables: None,
                     native_syscall_profile: NativeSyscallProfile::NativeMinimalV1,
                 }),
-                public_key: keypair.public_key().to_hex(),
+                signer: signer.public_key().test_unwrap().id(),
             },
-            keypair,
+            signer,
         )
         .test_unwrap()
+    }
+
+    fn registered_manifest(signed: SignedManifest, pin: &PublicKey) -> VerifiedManifestRegistry {
+        let mut registry = VerifiedManifestRegistry::default();
+        registry
+            .register_public_only(signed, REGISTERED_SERVER, pin, RuntimeToolTopology::local())
+            .test_unwrap();
+        registry
     }
 
     fn ceilings() -> OperatorCeilings {
@@ -1700,51 +1722,152 @@ mod tests {
 
     #[test]
     fn signature_is_verified_before_permissions_are_read() {
-        let keypair = Keypair::from_seed(&[27; 32]);
-        let mut signed = signed_manifest(&keypair);
+        let (pin, signer) = manifest_keys(27);
+        let mut signed = signed_manifest(&signer);
         signed.manifest.required_permissions = None;
         let mut registry = VerifiedManifestRegistry::default();
         assert!(matches!(
             registry.register_public_only(
                 signed,
-                &keypair.public_key(),
+                REGISTERED_SERVER,
+                &pin,
                 RuntimeToolTopology::local(),
             ),
-            Err(chio_manifest::VerifiedManifestAdmissionError::Manifest(_))
+            Err(VerifiedManifestAdmissionError::Manifest(
+                ManifestError::VerificationFailed
+            ))
         ));
     }
 
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn admission_requires_the_registered_server_and_manifest_key() {
+        let (pin, signer) = manifest_keys(27);
+        let (other, _) = manifest_keys(28);
+        let signed = signed_manifest(&signer);
+        let mut registry = VerifiedManifestRegistry::default();
+        assert!(matches!(
+            registry.register_public_only(
+                signed.clone(),
+                "another-server",
+                &pin,
+                RuntimeToolTopology::local(),
+            ),
+            Err(VerifiedManifestAdmissionError::ServerIdMismatch { .. })
+        ));
+        assert!(matches!(
+            registry.register_public_only(
+                signed,
+                REGISTERED_SERVER,
+                &other,
+                RuntimeToolTopology::local(),
+            ),
+            Err(VerifiedManifestAdmissionError::Manifest(
+                ManifestError::VerificationFailed
+            ))
+        ));
+        assert_eq!(registry.verified_manifests().count(), 0);
+    }
+
+    #[test]
+    fn admission_identity_changes_with_the_signer_or_permissions() {
+        let (pin, signer) = manifest_keys(29);
+        let (other_pin, other_signer) = manifest_keys(30);
+        let signed = signed_manifest(&signer);
+        let other = signed_manifest(&other_signer);
+        let mut changed = signed.manifest.clone();
+        changed
+            .required_permissions
+            .as_mut()
+            .test_unwrap()
+            .native_syscall_profile = NativeSyscallProfile::NativeStandardV1;
+
+        let baseline = registered_manifest(signed.clone(), &pin);
+        let changed_signer = registered_manifest(other.clone(), &other_pin);
+        let changed_permissions =
+            registered_manifest(sign_manifest(&changed, &signer).test_unwrap(), &pin);
+        let original = baseline
+            .authorize_cage_manifest(REGISTERED_SERVER)
+            .test_unwrap();
+        for registry in [&changed_signer, &changed_permissions] {
+            let updated = registry
+                .authorize_cage_manifest(REGISTERED_SERVER)
+                .test_unwrap();
+            assert_ne!(original.manifest_digest(), updated.manifest_digest());
+            assert_ne!(original.registry_digest(), updated.registry_digest());
+            assert_ne!(
+                original.authorization_digest(),
+                updated.authorization_digest()
+            );
+        }
+
+        // An unchanged body digest cannot stand in for signature verification.
+        let substituted = SignedManifest {
+            signature: other.signature,
+            ..signed
+        };
+        let mut empty = VerifiedManifestRegistry::default();
+        assert!(matches!(
+            empty.register_public_only(
+                substituted,
+                REGISTERED_SERVER,
+                &pin,
+                RuntimeToolTopology::local(),
+            ),
+            Err(VerifiedManifestAdmissionError::Manifest(
+                ManifestError::VerificationFailed
+            ))
+        ));
+        assert_eq!(empty.verified_manifests().count(), 0);
+    }
+
     #[test]
     fn admission_consumes_nonforgeable_registry_authorization() {
-        let keypair = Keypair::from_seed(&[29; 32]);
-        let signed = signed_manifest(&keypair);
-        let mut registry = VerifiedManifestRegistry::default();
-        registry
-            .register_public_only(signed, &keypair.public_key(), RuntimeToolTopology::local())
+        let (pin, signer) = manifest_keys(29);
+        let signed = signed_manifest(&signer);
+        let resigned = sign_manifest(&signed.manifest, &signer).test_unwrap();
+        let mut preimage = b"chio.manifest.tool-manifest.body-digest.v1\0".to_vec();
+        preimage
+            .extend_from_slice(&chio_core::canonical_json_bytes(&signed.manifest).test_unwrap());
+        let expected_digest = chio_core::sha256_hex(&preimage);
+
+        let original_registry = registered_manifest(signed, &pin);
+        let fresh_registry = registered_manifest(resigned, &pin);
+        let first = original_registry
+            .authorize_cage_manifest(REGISTERED_SERVER)
             .test_unwrap();
-        let authorization = registry.authorize_cage_manifest("cage-test").test_unwrap();
-        let authorization_digest = authorization.authorization_digest().to_string();
+        let second = fresh_registry
+            .authorize_cage_manifest(REGISTERED_SERVER)
+            .test_unwrap();
+        assert_eq!(first.signer(), pin.id());
+        assert_eq!(second.signer(), pin.id());
+        assert_eq!(first.manifest_digest(), expected_digest);
+        assert_eq!(second.manifest_digest(), expected_digest);
+        assert_eq!(first.registry_digest(), second.registry_digest());
+        assert_eq!(first.authorization_digest(), second.authorization_digest());
 
-        let admitted = admit(authorization, &ceilings()).test_unwrap();
-
-        assert_eq!(admitted.cage_authorization_digest(), authorization_digest);
-        assert_eq!(admitted.manifest_digest().len(), 64);
-        assert_eq!(admitted.registry_digest().len(), 64);
-        assert_eq!(admitted.signed_manifest_digest().len(), 64);
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        for authorization in [first, second] {
+            let registry_digest = authorization.registry_digest().to_string();
+            let authorization_digest = authorization.authorization_digest().to_string();
+            let admitted = admit(authorization, &ceilings()).test_unwrap();
+            assert_eq!(admitted.signer(), pin.id());
+            assert_eq!(admitted.manifest_digest(), expected_digest);
+            assert_eq!(admitted.manifest_digest().len(), 64);
+            assert_eq!(admitted.registry_digest(), registry_digest);
+            assert_eq!(admitted.registry_digest().len(), 64);
+            assert_eq!(admitted.cage_authorization_digest(), authorization_digest);
+        }
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn admission_fails_closed_on_unqualified_linux_architecture() {
-        let keypair = Keypair::from_seed(&[29; 32]);
-        let signed = signed_manifest(&keypair);
-        let mut registry = VerifiedManifestRegistry::default();
-        registry
-            .register_public_only(signed, &keypair.public_key(), RuntimeToolTopology::local())
-            .test_unwrap();
+        let (pin, signer) = manifest_keys(29);
+        let registry = registered_manifest(signed_manifest(&signer), &pin);
         for architecture in ["aarch64", "riscv64", "s390x", "unknown"] {
-            let authorization = registry.authorize_cage_manifest("cage-test").test_unwrap();
+            let authorization = registry
+                .authorize_cage_manifest(REGISTERED_SERVER)
+                .test_unwrap();
             assert!(matches!(
                 admit_with_architecture(
                     authorization,
@@ -1757,7 +1880,9 @@ mod tests {
         #[cfg(not(target_arch = "x86_64"))]
         assert!(matches!(
             admit(
-                registry.authorize_cage_manifest("cage-test").test_unwrap(),
+                registry
+                    .authorize_cage_manifest(REGISTERED_SERVER)
+                    .test_unwrap(),
                 &ceilings()
             ),
             Err(CageError::UnsupportedArchitecture(_))
@@ -1907,13 +2032,11 @@ mod tests {
     #[cfg(not(target_os = "linux"))]
     #[test]
     fn unsupported_platform_denies_after_verified_admission() {
-        let keypair = Keypair::from_seed(&[28; 32]);
-        let signed = signed_manifest(&keypair);
-        let mut registry = VerifiedManifestRegistry::default();
-        registry
-            .register_public_only(signed, &keypair.public_key(), RuntimeToolTopology::local())
+        let (pin, signer) = manifest_keys(28);
+        let registry = registered_manifest(signed_manifest(&signer), &pin);
+        let authorization = registry
+            .authorize_cage_manifest(REGISTERED_SERVER)
             .test_unwrap();
-        let authorization = registry.authorize_cage_manifest("cage-test").test_unwrap();
         assert!(matches!(
             admit(authorization, &ceilings()),
             Err(CageError::UnsupportedPlatform)

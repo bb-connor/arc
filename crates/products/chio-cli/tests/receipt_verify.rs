@@ -1,8 +1,9 @@
 //! Offline worker receipt verification rejects mismatched pins and altered actions.
 
 use std::process::Command;
+use std::sync::Arc;
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
@@ -12,7 +13,9 @@ use chio_core::receipt::{
 fn offline_receipt_verification_requires_every_signature_and_action_hash(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
-    let key = Keypair::generate();
+    let pair = Keypair::generate();
+    let pin = pair.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(pair));
     let body = ChioReceiptBody {
         id: "verification-test".to_string(),
         timestamp: 1_710_000_000,
@@ -33,14 +36,17 @@ fn offline_receipt_verification_requires_every_signature_and_action_hash(
         metadata: None,
         trust_level: Default::default(),
         tenant_id: None,
-        kernel_key: key.public_key(),
-        bbs_projection_version: None,
+        signer: pin.id(),
+        subject: None,
     };
-    let receipt = ChioReceipt::sign(body.clone(), &key)?;
+    let receipt = ChioReceipt::sign(body.clone(), &signer)?;
+    assert_eq!(receipt.signer, pin.id());
+    assert!(receipt.verify_signature(&pin)?);
+    assert!(receipt.action.verify_hash()?);
     let valid = serde_json::to_string(&receipt)?;
     let input = directory.path().join("receipts.ndjson");
     let key_path = directory.path().join("kernel.pub");
-    std::fs::write(&key_path, key.public_key().to_hex())?;
+    std::fs::write(&key_path, pin.to_text())?;
     let invoke = || {
         Command::new(env!("CARGO_BIN_EXE_chio"))
             .args(["--json", "receipt", "verify", "--input"])
@@ -58,16 +64,21 @@ fn offline_receipt_verification_requires_every_signature_and_action_hash(
     );
     let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(report["receipts_verified"], 2);
-    assert_eq!(report["trusted_kernel_key"], key.public_key().to_hex());
+    assert_eq!(report["trusted_kernel_key"], pin.to_text());
 
-    std::fs::write(&key_path, Keypair::generate().public_key().to_hex())?;
+    let wrong_pin = Keypair::generate().public_key();
+    assert_ne!(wrong_pin.id(), pin.id());
+    std::fs::write(&key_path, wrong_pin.to_text())?;
     assert!(!invoke()?.status.success());
-    std::fs::write(&key_path, key.public_key().to_hex())?;
+    std::fs::write(&key_path, pin.to_text())?;
     let mut tampered = serde_json::to_value(&receipt)?;
     tampered["tool_name"] = serde_json::json!("another_tool");
     let mut bad_hash_body = body;
     bad_hash_body.action.parameter_hash = "0".repeat(64);
-    let signed_bad_hash = serde_json::to_string(&ChioReceipt::sign(bad_hash_body, &key)?)?;
+    let bad_hash = ChioReceipt::sign(bad_hash_body, &signer)?;
+    assert!(bad_hash.verify_signature(&pin)?);
+    assert!(!bad_hash.action.verify_hash()?);
+    let signed_bad_hash = serde_json::to_string(&bad_hash)?;
     for invalid in [
         String::new(),
         " \n".to_string(),

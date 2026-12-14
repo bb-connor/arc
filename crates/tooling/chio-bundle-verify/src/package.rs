@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{ensure_schema_role, RoleSigner};
 use chio_core_types::hashing::sha256_hex;
 use chio_core_types::receipt::checkpoint::CheckpointTransparencySummary;
 use chio_core_types::receipt::evidence::{
@@ -199,12 +199,16 @@ fn count(len: usize) -> u64 {
 }
 
 /// Write a package into the empty directory `output` and sign its envelope
-/// with `signing_key`.
+/// with the caller's Receipt signer. Reject other roles before writing files.
 pub fn write_package(
     output: &Path,
     contents: PackageContents<'_>,
-    signing_key: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<EvidenceExportManifest, BundleVerifyError> {
+    // A wrong-role signer must fail before any package bytes reach disk.
+    ensure_schema_role(EVIDENCE_EXPORT_COMMITMENT_SCHEMA, signer.role()).map_err(|error| {
+        BundleVerifyError::envelope(format!("cannot sign the export envelope: {error}"))
+    })?;
     let PackageContents {
         bundle,
         transparency,
@@ -282,7 +286,7 @@ pub fn write_package(
         bundle,
         Some(transparency),
         federation_policy,
-        signing_key,
+        signer,
     )?;
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| BundleVerifyError::schema(format!("{MANIFEST_FILE}: {error}")))?;
@@ -295,13 +299,13 @@ pub fn write_package(
     Ok(manifest)
 }
 
-/// Sign the commitment to `manifest` and the decoded payload.
+/// Sign the commitment to `manifest` and the decoded payload with a Receipt signer.
 pub fn sign_envelope(
     manifest: &EvidenceExportManifest,
     bundle: &EvidenceExportBundle,
     transparency: Option<&CheckpointTransparencySummary>,
     federation_policy: Option<&FederationPolicyDocument>,
-    signing_key: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<EvidencePackageEnvelope, BundleVerifyError> {
     SignedExportEnvelope::sign(
         ExportCommitment {
@@ -309,7 +313,7 @@ pub fn sign_envelope(
             manifest_sha256: manifest_sha256(manifest)?,
             payload_sha256: payload_sha256(bundle, transparency, federation_policy)?,
         },
-        signing_key,
+        signer,
     )
     .map_err(|error| {
         BundleVerifyError::envelope(format!("cannot sign the export envelope: {error}"))

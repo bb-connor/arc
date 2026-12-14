@@ -20,6 +20,7 @@ use super::kernel_drop_guard::CleanupFault;
 
 mod federation;
 mod frozen;
+mod issuance;
 pub(crate) mod lease;
 mod lineage;
 pub(crate) mod publication;
@@ -27,6 +28,7 @@ mod seeds;
 mod session_anchor;
 mod snapshot;
 pub use frozen::{FrozenSignerIdentityV1, FrozenSignerMismatch};
+pub use issuance::{CapabilityIssuerLease, CapabilityIssuerView};
 pub use seeds::{AuthoritySeedSource, LocalRootSeed, SeedSourceError};
 pub use snapshot::KernelAuthoritySnapshot;
 

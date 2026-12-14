@@ -354,7 +354,7 @@ fn validate_cage_registry_binding<'a>(
     if compiled.admitted().manifest_digest() != manifest_digest
         || compiled.plan().manifest_digest != manifest_digest
         || compiled.profile().manifest_digest != manifest_digest
-        || compiled.admitted().signed_manifest_digest() != authorization.signed_manifest_digest()
+        || compiled.admitted().signer() != authorization.signer()
         || compiled.admitted().registry_digest() != authorization.registry_digest()
         || compiled.admitted().cage_authorization_digest() != authorization_digest
         || compiled.profile().cage_authorization_digest != authorization_digest

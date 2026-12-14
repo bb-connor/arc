@@ -79,7 +79,7 @@ use chio_control_plane::{
         EnterpriseProviderKind, EnterpriseProviderRecord, EnterpriseProviderRegistry,
     },
     issue_default_capabilities, load_or_create_authority_keypair, open_durable_admission_runtime,
-    require_control_token, rotate_authority_keypair, validate_distinct_database_paths,
+    require_control_token, validate_distinct_database_paths,
     validate_durable_admission_participant_paths, DurableAdmissionRuntime,
 };
 

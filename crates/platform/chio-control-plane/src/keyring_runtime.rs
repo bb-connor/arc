@@ -1,6 +1,8 @@
 //! Production composition for witnessed authority-key transparency.
 
 mod capability;
+#[cfg(test)]
+mod public_input_tests;
 
 use std::collections::BTreeMap;
 #[cfg(not(unix))]
@@ -688,12 +690,13 @@ struct KeyLogVerificationMigrationConfig {
 
 impl KeyLogVerificationMigrationConfig {
     fn validated_key(&self) -> Result<EnterpriseMigrationKey, CliError> {
+        // This unsigned configuration orders full keys by bytes, as fixed-width hex did.
         if self.trusted_transition_signers.is_empty()
             || self.trusted_transition_signers.len() > 16
             || self
                 .trusted_transition_signers
                 .array_windows::<2>()
-                .any(|pair| pair[0].to_hex() >= pair[1].to_hex())
+                .any(|[left, right]| left.as_bytes() >= right.as_bytes())
         {
             return Err(CliError::cli_other_error(
                 "key-log migration transition signers must be nonempty, bounded, sorted, and unique"
@@ -1055,7 +1058,7 @@ fn checkpoint_future_skew_millis(seconds: u64) -> Result<u64, CliError> {
 }
 
 fn parse_keyring_public_key(value: &str) -> Result<chio_core::PublicKey, CliError> {
-    chio_core::PublicKey::from_hex(value)
+    chio_core::PublicKey::from_text(value)
         .map_err(|error| CliError::cli_other_error(error.to_string()))
 }
 

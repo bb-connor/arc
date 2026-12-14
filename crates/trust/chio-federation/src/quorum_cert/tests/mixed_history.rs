@@ -119,6 +119,20 @@ impl TestLog {
     }
 }
 
+fn quorum_after_genesis(first: &SignedKeyLogEvent) -> Fixture {
+    let mut log = TestLog::default();
+    log.push_key_event(first);
+
+    let seeds = [1, 2, 3];
+    let roster = genesis(SCOPE, CLEARING, &seeds);
+    let proof = certificate(body(&roster, CLEARING, Some(&clearing())), &seeds);
+    let f = Fixture::with_log(roster, proof, &seeds, log);
+    let verified = ok(f.execute());
+    assert_eq!(verified.roster_position().get(), 2);
+    assert_eq!(verified.authorization_id(), f.proof.body.authorization_id);
+    f
+}
+
 #[test]
 fn quorum_leaves_advance_tree_size_without_replacing_the_key_event_tip() {
     use KeyLogHistoryLeaf::{
@@ -129,16 +143,7 @@ fn quorum_leaves_advance_tree_size_without_replacing_the_key_event_tip() {
     let old = Keypair::from_seed(&[134; 32]);
     let new = Keypair::from_seed(&[135; 32]);
     let (policy, first) = key_genesis(&operator, &old);
-    let mut log = TestLog::default();
-    log.push_key_event(&first);
-
-    let seeds = [1, 2, 3];
-    let roster = genesis(SCOPE, CLEARING, &seeds);
-    let proof = certificate(body(&roster, CLEARING, Some(&clearing())), &seeds);
-    let f = Fixture::with_log(roster, proof, &seeds, log);
-    let verified = ok(f.execute());
-    assert_eq!(verified.roster_position().get(), 2);
-    assert_eq!(verified.authorization_id(), f.proof.body.authorization_id);
+    let f = quorum_after_genesis(&first);
 
     let roster = ok(CanonicalBytes::from_serializable(&f.roster));
     let epoch = ok(CanonicalBytes::from_serializable(&f.epoch.checkpoint.body));
@@ -232,5 +237,120 @@ fn quorum_leaves_advance_tree_size_without_replacing_the_key_event_tip() {
             expected: 1,
             actual: 4
         })
+    ));
+}
+
+#[test]
+fn signed_mixed_history_extends_across_a_boundary_inside_the_quorum_run() {
+    use KeyLogHistoryLeaf::{
+        KeyEvent, QuorumCompletedSlot, QuorumEpochCheckpoint, QuorumRosterLink,
+    };
+
+    let operator = signer(AuthorityRole::KeyLogOperator, 133);
+    let old = Keypair::from_seed(&[134; 32]);
+    let new = Keypair::from_seed(&[135; 32]);
+    let (policy, first) = key_genesis(&operator, &old);
+    let f = quorum_after_genesis(&first);
+    let roster = ok(CanonicalBytes::from_serializable(&f.roster));
+    let epoch = ok(CanonicalBytes::from_serializable(&f.epoch.checkpoint.body));
+    let slot = ok(CanonicalBytes::from_serializable(&f.slot.checkpoint.body));
+
+    // Retain a signed prefix ending at the epoch checkpoint. This exercises
+    // proof and replay boundaries in memory, without a transport codec.
+    let retained = [
+        KeyEvent(&first),
+        QuorumRosterLink(&roster),
+        QuorumEpochCheckpoint(&epoch),
+    ];
+    let mut heads = Vec::new();
+    for _ in &retained {
+        f.log.sign_next_head(&policy, &operator, &mut heads);
+    }
+    let before = ok(KeyLogState::replay_complete(
+        &retained,
+        &heads,
+        &[],
+        &policy,
+    ));
+    assert_eq!(before.tree_size().tree_size(), 3);
+    assert_eq!(
+        ok(before.active_signing_key()).key_id,
+        old.public_key().id()
+    );
+    assert!(before.pending_rotation_key().is_none());
+
+    let next = rotate(&policy, &old, &new, 4, ok(first.body.body_digest()));
+    let suffix = [QuorumCompletedSlot(&slot), KeyEvent(&next)];
+    let mut log = f.log;
+    log.push_key_event(&next);
+    for _ in &suffix {
+        log.sign_next_head(&policy, &operator, &mut heads);
+    }
+    let earlier = &heads[2].body;
+    let later = &heads[4].body;
+    let proof = ok(log
+        .tree(heads.len())
+        .consistency_proof_record(retained.len()));
+    assert_eq!((proof.old_size, proof.new_size), (3, 5));
+    assert_eq!(
+        (earlier.tree_size, later.tree_size),
+        (proof.old_size, proof.new_size)
+    );
+    ok(proof.verify(&earlier.root_hash, &later.root_hash));
+    assert!(proof
+        .verify(&heads[1].body.root_hash, &later.root_hash)
+        .is_err());
+    assert!(proof
+        .verify(&earlier.root_hash, &heads[3].body.root_hash)
+        .is_err());
+    let mut incomplete = proof;
+    incomplete.audit_path.truncate(1);
+    assert!(incomplete
+        .verify(&earlier.root_hash, &later.root_hash)
+        .is_err());
+
+    let replay = |leaves: &[KeyLogHistoryLeaf<'_>]| {
+        KeyLogState::replay_complete(leaves, &heads, &[], &policy)
+    };
+    let mut history = retained.to_vec();
+    history.extend_from_slice(&suffix);
+    let after = ok(replay(&history));
+    assert_eq!(after.tree_size().tree_size(), 5);
+    assert_eq!(ok(after.active_signing_key()).key_id, old.public_key().id());
+    assert_eq!(
+        after.pending_rotation_key().map(|key| key.key_id),
+        Some(new.public_key().id())
+    );
+    assert_eq!(after.signing_epoch(), before.signing_epoch());
+
+    // Even with a valid consistency proof, every supplied leaf must reproduce
+    // the signed roots. Keep the heads and the rotation signature unchanged.
+    let mut missing = history.clone();
+    missing.remove(3);
+    assert!(matches!(
+        replay(&missing),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    // Dropping the matching checkpoint restores equal counts but leaves
+    // the rotation at the wrong absolute index.
+    let mut sparse_heads = heads.clone();
+    sparse_heads.remove(3);
+    assert!(matches!(
+        KeyLogState::replay_complete(&missing, &sparse_heads, &[], &policy),
+        Err(KeyringError::SequenceMismatch {
+            expected: 3,
+            actual: 4
+        })
+    ));
+    let mut reordered = history.clone();
+    reordered.swap(2, 3);
+    assert!(matches!(
+        replay(&reordered),
+        Err(KeyringError::InvalidCheckpoint("root hash mismatch"))
+    ));
+    history[3] = QuorumEpochCheckpoint(&slot);
+    assert!(matches!(
+        replay(&history),
+        Err(KeyringError::InvalidCheckpoint("root hash mismatch"))
     ));
 }

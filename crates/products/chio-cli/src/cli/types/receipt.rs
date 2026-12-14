@@ -8,7 +8,8 @@ pub(crate) enum ReceiptCommands {
         /// One original JSON receipt per line. Blank lines are ignored.
         #[arg(long)]
         input: PathBuf,
-        /// Independently trusted kernel public key (raw bytes or algorithm-aware hex).
+        /// File containing one independently trusted kernel public key for receipts.
+        /// Use canonical `pk1.` text without whitespace or a trailing newline.
         #[arg(long)]
         trusted_kernel_pubkey: PathBuf,
     },
@@ -22,6 +23,8 @@ pub(crate) enum ReceiptCommands {
         /// JSON object containing runtime_id, process_id and capability_id from the host.
         #[arg(long)]
         context: PathBuf,
+        /// File containing one independently trusted kernel public key for receipts.
+        /// Use canonical `pk1.` text without whitespace or a trailing newline.
         #[arg(long)]
         trusted_kernel_pubkey: PathBuf,
     },
@@ -169,9 +172,10 @@ pub(crate) enum ReceiptCommands {
         /// Explicitly read across all tenants as an administrative operation.
         #[arg(long, default_value_t = false, conflicts_with = "tenant")]
         admin_all: bool,
-        /// Independently trusted kernel public key (raw bytes or algorithm-aware
-        /// hex). Repeat to allow key rotation. Without one the explanation is
-        /// integrity-only and never reports the receipt as authorized.
+        /// File containing one independently trusted kernel public key for receipts.
+        /// Use canonical `pk1.` text without whitespace or a trailing newline.
+        /// Repeat for distinct keys during rotation. Without a key, the signature
+        /// remains unverified and the receipt is never reported as authorized.
         #[arg(long)]
         trusted_kernel_pubkey: Vec<PathBuf>,
     },

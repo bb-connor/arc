@@ -1200,9 +1200,9 @@ pub(crate) enum CertCommands {
         #[arg(long)]
         certificate: PathBuf,
 
-        /// Trusted kernel public-key file used to verify the certificate
-        /// signature. Raw 32-byte Ed25519 and algorithm-aware hex files are
-        /// accepted.
+        /// File containing one independently trusted kernel public key for
+        /// certificate verification. Use canonical `pk1.` text without whitespace
+        /// or a trailing newline.
         #[arg(long, value_name = "PATH")]
         trusted_kernel_pubkey: PathBuf,
 
