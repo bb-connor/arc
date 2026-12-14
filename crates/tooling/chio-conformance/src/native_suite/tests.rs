@@ -26,7 +26,7 @@ fn decode_and_project(
 
 #[test]
 fn native_trace_observations_are_unsigned_and_non_vacuous() {
-    let captured = capture_native_revocation_trace().expect("trace");
+    let captured = capture_native_revocation_trace(Arc::new(Keypair::generate())).expect("trace");
     let (observations, projection) = decode_and_project(&captured);
     assert!(observations.observations()[0]
         .body
@@ -64,6 +64,7 @@ fn native_trace_observations_are_unsigned_and_non_vacuous() {
 #[test]
 fn runtime_trace_refuses_a_dropped_admission_callback() {
     let error = capture_runtime_revocation_trace_with_store(
+        Arc::new(Keypair::generate()),
         "native-dropped-admission-calibration",
         false,
         true,
@@ -80,6 +81,7 @@ fn runtime_trace_refuses_a_dropped_admission_callback() {
 #[test]
 fn blind_store_capture_retains_the_prior_direct_revocation() {
     let captured = capture_runtime_revocation_trace_with_store(
+        Arc::new(Keypair::generate()),
         "native-blind-store-calibration-test",
         true,
         false,
@@ -115,6 +117,7 @@ fn runtime_trace_mutations_reach_the_formal_projection() {
         ),
     ] {
         let captured = capture_runtime_revocation_trace_with_store(
+        Arc::new(Keypair::generate()),
             context,
             false,
             false,
@@ -370,4 +373,50 @@ fn native_dpop_checks_the_replay_domain_and_proof_deadline() -> Result<(), Nativ
     case.proof = &foreign;
     assert!(!case.is_valid_at(now)?);
     Ok(())
+}
+
+#[test]
+fn every_trace_of_a_run_signs_under_the_written_receipt_key() {
+    let receipt_key = Arc::new(Keypair::generate());
+    let main = capture_native_revocation_trace(receipt_key.clone()).expect("trace");
+    let negative = capture_runtime_revocation_trace_with_store(
+        receipt_key.clone(),
+        "native-shared-receipt-key-test",
+        false,
+        false,
+        TraceRevocationTarget::DelegationAncestor,
+        RuntimeTraceMutation::DuplicateReceiptTime,
+    )
+    .expect("negative trace");
+    assert_eq!(main.receipt_pin, receipt_key.public_key());
+    assert_eq!(negative.receipt_pin, receipt_key.public_key());
+    decode_and_project(&main);
+    decode_and_project(&negative);
+}
+
+#[test]
+fn trace_receipt_key_output_is_required_with_the_trace_and_fails_closed() {
+    let output_dir = tempfile::tempdir().expect("temp dir");
+    let mut options = default_native_run_options();
+    options.scenarios_dir = output_dir.path().join("no-scenarios");
+    options.trace_output = Some(output_dir.path().join("trace.ndjson"));
+    options.trace_negative_output = Some(output_dir.path().join("negative.ndjson"));
+    options.trace_monotone_negative_output = Some(output_dir.path().join("monotone.ndjson"));
+    options.trace_attenuation_negative_output = Some(output_dir.path().join("attenuation.ndjson"));
+    options.trace_freshness_negative_output = Some(output_dir.path().join("freshness.ndjson"));
+    std::fs::create_dir_all(&options.scenarios_dir).expect("scenarios dir");
+    options.results_output = output_dir.path().join("results.json");
+    options.report_output = output_dir.path().join("report.md");
+    assert!(matches!(
+        run_native_conformance_suite(&options),
+        Err(NativeSuiteError::IncompleteTraceOutput)
+    ));
+
+    // A key path under a regular file cannot be written: the run fails and
+    // writes no trace.
+    let blocker = output_dir.path().join("blocker");
+    std::fs::write(&blocker, b"").expect("blocker file");
+    options.trace_receipt_key_output = Some(blocker.join("receipt-key.txt"));
+    assert!(run_native_conformance_suite(&options).is_err());
+    assert!(!output_dir.path().join("trace.ndjson").exists());
 }
