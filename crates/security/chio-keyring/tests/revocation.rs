@@ -5,10 +5,10 @@ use chio_test_support::prelude::*;
 
 use std::sync::Arc;
 
-use chio_core_types::{sha256, KeyId, SealSignature, SEAL_SIGNATURE_LEN};
+use chio_core_types::sha256;
 use chio_keyring::{
     KeyLogOperation, KeyLogState, KeyStatus, KeyStatusVerification, KeyringError, LogPosition,
-    SealedKeyLogHead, SignedKeyLogCheckpoint, SignedKeyLogEvent, SqliteKeyLogStore,
+    SignedKeyLogCheckpoint, SignedKeyLogEvent, SqliteKeyLogStore,
     SqlitePinnedKeyLogVerifier, StatusSeal,
 };
 
@@ -18,17 +18,6 @@ mod support;
 
 use log_fixture::{FixedClock, LogFixture};
 use support::{private_tempdir, trusted_temp_path};
-
-/// A seal over `checkpoint` from a key the cold root has not delegated.
-/// B1 replaces it with a seal made under a delegated key.
-fn undelegated_seal(checkpoint: &SignedKeyLogCheckpoint) -> SealedKeyLogHead {
-    SealedKeyLogHead {
-        checkpoint_sequence: checkpoint.body.checkpoint_sequence,
-        checkpoint_hash: checkpoint.checkpoint_hash().test_unwrap(),
-        seal_key_id: KeyId::from_bytes([0x33; 32]),
-        seal: SealSignature::from_bytes(&[0u8; SEAL_SIGNATURE_LEN]).test_unwrap(),
-    }
-}
 
 /// Genesis of `old`, a rotation to `new` activated at index 1, and a
 /// `Retire` or `Revoke` of `old` by `new` at sequence 2 (position 3).
@@ -240,17 +229,8 @@ fn unsealed_revocation_is_reported_provisional_and_sealed_revocation_is_not() {
         verification.key().provisional_after(),
         Some(LogPosition::from_tree_size(0))
     );
-
-    // No seal can make it "revoked, sealed" until delegations exist.
-    let directory = private_tempdir().test_unwrap();
-    let store = log
-        .fixture
-        .store_with_genesis(&trusted_temp_path(&directory, "keylog.sqlite"), 3_000);
-    let genesis_checkpoint = store.load_checkpoints().test_unwrap()[0].checkpoint.clone();
-    assert!(matches!(
-        store.attach_seal(undelegated_seal(&genesis_checkpoint)),
-        Err(KeyringError::SealDelegationUnavailable)
-    ));
+    // The sealed side of the report is covered in `tests/seal.rs`, where a
+    // retained store holds a verified seal.
 }
 
 #[test]
