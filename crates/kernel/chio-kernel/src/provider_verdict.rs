@@ -260,32 +260,27 @@ fn require_provider_shape<'a>(
 impl crate::ChioKernel {
     /// Evaluate a provider invocation against the live manifest registry.
     ///
-    /// Supply the exact request returned by [`build_tool_call_request`] and
-    /// the original authority bound to that request by the trusted host.
-    /// The registry projection is rechecked before evaluation. A reconstructed
-    /// request cannot stand in for the one retained by the host.
+    /// Supply the exact request returned by [`build_tool_call_request`].
+    /// The registry projection is rechecked before evaluation.
     pub fn verdict_for_provider_invocation(
         &self,
-        original: crate::OriginalEvaluationAuthority<'_>,
         invocation: &ToolInvocation,
         request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
     ) -> Result<VerdictResult, crate::KernelError> {
-        self.verdict_for_provider_invocation_inner(original, invocation, request, registry, None)
+        self.verdict_for_provider_invocation_inner(invocation, request, registry, None)
     }
 
-    /// Evaluate the same bound provider request with trusted identity and
-    /// isolation state. The security context cannot supply original authority.
+    /// Evaluate the same provider request with trusted identity and
+    /// isolation state.
     pub fn verdict_for_provider_invocation_with_security_context(
         &self,
-        original: crate::OriginalEvaluationAuthority<'_>,
         invocation: &ToolInvocation,
         request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security_context: &crate::SecurityInvocationContext,
     ) -> Result<VerdictResult, crate::KernelError> {
         self.verdict_for_provider_invocation_inner(
-            original,
             invocation,
             request,
             registry,
@@ -295,14 +290,12 @@ impl crate::ChioKernel {
 
     fn verdict_for_provider_invocation_inner(
         &self,
-        original: crate::OriginalEvaluationAuthority<'_>,
         invocation: &ToolInvocation,
         request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security_context: Option<&crate::SecurityInvocationContext>,
     ) -> Result<VerdictResult, crate::KernelError> {
         // Recheck the live sidecar, schema and negotiated capability profile.
-        // Only the original borrowed request may consume the one-use authority.
         let request = {
             let projection = build_tool_call_request(
                 invocation,
@@ -331,7 +324,6 @@ impl crate::ChioKernel {
         let response = match security_context {
             Some(security_context) => self
                 .evaluate_tool_call_blocking_with_manifest_security_and_security_context(
-                    original,
                     request,
                     registry,
                     bridge_security,
@@ -339,7 +331,6 @@ impl crate::ChioKernel {
                     security_context,
                 )?,
             None => self.evaluate_tool_call_blocking_with_manifest_security(
-                original,
                 request,
                 registry,
                 bridge_security,
