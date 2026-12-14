@@ -2,7 +2,6 @@ use crate::buyer::{
     validate_buyer_attestation_review_report, validate_buyer_attestation_verification_report,
 };
 use crate::types::RuntimeRecoveryDrillReport;
-use crate::validation::{required_f64_any, required_string_any, required_u64_any};
 use crate::*;
 
 pub fn runtime_admission_profile_from_json(
@@ -89,22 +88,6 @@ fn is_runtime_trusted_verifiers_schema(schema: &str) -> bool {
     matches!(schema, CHIO_RUNTIME_TRUSTED_VERIFIERS_SCHEMA)
 }
 
-pub fn signed_runtime_pheromone_policy_from_json(
-    json: &str,
-) -> Result<SignedRuntimePheromonePolicy, ChioRuntimeError> {
-    chio_core_types::canonical::UntrustedJsonText::from_wire((json).as_bytes(), 64 * 1024 * 1024)
-        .and_then(|input| input.decode_signed())
-        .map_err(ChioRuntimeError::from)
-}
-
-pub fn signed_runtime_peer_weights_from_json(
-    json: &str,
-) -> Result<SignedRuntimePeerWeights, ChioRuntimeError> {
-    chio_core_types::canonical::UntrustedJsonText::from_wire((json).as_bytes(), 64 * 1024 * 1024)
-        .and_then(|input| input.decode_signed())
-        .map_err(ChioRuntimeError::from)
-}
-
 pub fn runtime_admission_report_json(
     report: &RuntimeAdmissionReport,
 ) -> Result<String, ChioRuntimeError> {
@@ -145,79 +128,6 @@ pub fn verify_signed_runtime_admission_report(
     report
         .verify_signature(expected_signer)
         .map_err(|error| ChioRuntimeError::Canonical(error.to_string()))
-}
-
-pub fn runtime_pheromone_advisory_from_query_report_json(
-    json: &str,
-) -> Result<RuntimePheromoneAdvisory, ChioRuntimeError> {
-    let value: serde_json::Value = chio_core_types::canonical::UntrustedJsonText::from_wire(
-        (json).as_bytes(),
-        64 * 1024 * 1024,
-    )
-    .and_then(|input| input.decode_signed())
-    .map_err(ChioRuntimeError::from)?;
-    runtime_pheromone_advisory_from_query_report_value(&value)
-}
-
-pub fn signed_runtime_pheromone_query_report_from_json(
-    json: &str,
-) -> Result<SignedRuntimePheromoneQueryReport, ChioRuntimeError> {
-    chio_core_types::canonical::UntrustedJsonText::from_wire((json).as_bytes(), 64 * 1024 * 1024)
-        .and_then(|input| input.decode_signed())
-        .map_err(ChioRuntimeError::from)
-}
-
-pub fn signed_runtime_pheromone_query_report_json(
-    report: &SignedRuntimePheromoneQueryReport,
-) -> Result<String, ChioRuntimeError> {
-    serde_json::to_string_pretty(report).map_err(ChioRuntimeError::Json)
-}
-
-pub(crate) fn runtime_pheromone_advisory_from_query_report_value(
-    value: &serde_json::Value,
-) -> Result<RuntimePheromoneAdvisory, ChioRuntimeError> {
-    let canonical = canonical_json_bytes(value)
-        .map_err(|error| ChioRuntimeError::Canonical(error.to_string()))?;
-    let schema = value.get("schema").and_then(|item| item.as_str());
-    if schema != Some(CHIO_PHEROMONE_QUERY_REPORT_SCHEMA) {
-        return Err(ChioRuntimeError::Rejected {
-            code: "unsupported_pheromone_query_report_schema",
-            detail: "runtime pheromone advisory requires chio.pheromone.query-report.v1"
-                .to_string(),
-        });
-    }
-    let concentration = value
-        .get("concentration")
-        .ok_or_else(|| ChioRuntimeError::Rejected {
-            code: "missing_pheromone_concentration",
-            detail: "runtime pheromone advisory query report is missing concentration".to_string(),
-        })?;
-    Ok(RuntimePheromoneAdvisory {
-        source_report_sha256: sha256_hex(&canonical),
-        accepted: value
-            .get("accepted")
-            .and_then(|item| item.as_bool())
-            .unwrap_or(false),
-        subject_class: required_string_any(concentration, &["subject_class", "subjectClass"])?,
-        subject_class_namespace: required_string_any(
-            concentration,
-            &["subject_class_namespace", "subjectClassNamespace"],
-        )?,
-        total_strength: required_f64_any(concentration, &["total_strength", "totalStrength"])?,
-        distinct_origin_pairs: required_u64_any(
-            concentration,
-            &["distinct_origin_pairs", "distinctOriginPairs"],
-        )?,
-        reputation_epoch: required_u64_any(
-            concentration,
-            &["reputation_epoch", "reputationEpoch"],
-        )?,
-        evaluated_at_unix_ms: required_u64_any(
-            concentration,
-            &["evaluated_at_unix_ms", "evaluatedAtUnixMs"],
-        )?,
-        observe_only: true,
-    })
 }
 
 pub fn runtime_workflow_run_report_json(

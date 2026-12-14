@@ -20,14 +20,6 @@ fn public_chio_command_type_boundaries_are_native() {
     assert!(!cli_types.contains("ChioPheromoneCommands"));
     assert!(cli_types.contains("command: ChioFederationCommands"));
     assert!(cli_types.contains("command: ChioAttestCommands"));
-    assert!(
-        include_str!("cli/chio/types/runtime.rs").contains("command: ChioRuntimePolicyCommands")
-    );
-    assert!(include_str!("cli/chio/types/runtime.rs")
-        .contains("command: ChioRuntimePeerWeightsCommands"));
-    assert!(
-        include_str!("cli/chio/types/runtime.rs").contains("command: ChioRuntimePheromoneCommands")
-    );
     assert!(include_str!("cli/chio/types/runtime.rs")
         .contains("command: ChioRuntimeOrchestrateCommands"));
     assert!(include_str!("cli/chio/types/runtime.rs").contains("command: ChioRuntimeOpsCommands"));
@@ -367,18 +359,6 @@ fn chio_native_command_surfaces_parse_representative_operations() {
         vec![
             "chio",
             "runtime",
-            "policy",
-            "sign",
-            "--body",
-            "runtime-policy-body.json",
-            "--signing-seed-file",
-            "verifier.seed",
-            "--out",
-            "runtime-policy.json",
-        ],
-        vec![
-            "chio",
-            "runtime",
             "run-loopback",
             "--scenario",
             "scenario.json",
@@ -588,14 +568,13 @@ fn retired_pheromone_commands_are_unknown() {
     parse_cli([
         "chio",
         "runtime",
-        "policy",
-        "sign",
+        "sign-trust-input",
         "--body",
-        "runtime-policy-body.json",
+        "runtime-trust-input.json",
         "--signing-seed-file",
         "verifier.seed",
         "--out",
-        "runtime-policy.json",
+        "runtime-trust-input.signed.json",
     ])
     .unwrap_or_else(|error| panic!("retained runtime command must parse: {error}"));
 }

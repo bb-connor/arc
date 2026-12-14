@@ -878,12 +878,6 @@
       "schemaFile": "spec/schemas/chio-runtime/v1/orchestration-status-report.schema.json"
     },
     {
-      "schema": "chio.runtime.pheromone-policy-decision.v1",
-      "artifactKind": "chio_runtime_pheromone_policy_decision",
-      "introducedBy": "chio-runtime-admission-schema-cutover/v1",
-      "schemaFile": "spec/schemas/chio-runtime/v1/pheromone-policy-decision.schema.json"
-    },
-    {
       "schema": "chio.runtime.proof-drift-report.v1",
       "artifactKind": "chio_runtime_proof_drift_report",
       "introducedBy": "chio-runtime-proof-schema-cutover/v1",

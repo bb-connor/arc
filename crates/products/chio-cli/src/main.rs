@@ -125,7 +125,6 @@ mod chio_types;
 use chio_types::{
     ChioAuthorityCommands, ChioRuntimeCommands, ChioRuntimeOpsCommands,
     ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands,
-    ChioRuntimePeerWeightsCommands, ChioRuntimePheromoneCommands, ChioRuntimePolicyCommands,
     ChioTreatyCommands, ChioTrustBundleCommands,
 };
 #[path = "cli/doctor.rs"]

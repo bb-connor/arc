@@ -1,4 +1,4 @@
-78a7003d74e644a722dcbb82ba02cb2a64cdccbecef5396c31fddcf630404a6f  spec/schemas/MANIFEST.sha256
+d8d2fbcf0c5d738d00ef8430c22e6ed21b252a6da3c81b4c9d6b6dbde8816c93  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -300,7 +300,7 @@ c1576db15fcdf97202131e1e8e96c7f828224693d74966296b060b043bd7adb2  spec/schemas/c
 64d75da193c536f388870e0fb1362b4b9e621755683d48c410cdabb72e2c2f8f  spec/schemas/chio-risk/v1/guarantee-decision.schema.json
 33ee12eeaecdc4e0887e781f75e7298b050dd4d5600880040c9015bc5e624b85  spec/schemas/chio-runtime/v1/admission-bundle.schema.json
 484720241ea4dff50e56a4b9c33a73d3fcda7be15797ba97ac5b42373d754cdf  spec/schemas/chio-runtime/v1/admission-profile.schema.json
-7e11880b9fbb2f80cfcecafb90f423ecf7cad4569cba67d5b76676eeacda2e82  spec/schemas/chio-runtime/v1/admission-report.schema.json
+d02ff277d884e0d37ae3d1812578cc574deac7dec237f728c46e22fbe21c61d6  spec/schemas/chio-runtime/v1/admission-report.schema.json
 c9fe03d92d6210dc83113e1e2320cdfc7df481f6e36fd2e42fe8088b65d8d86c  spec/schemas/chio-runtime/v1/admission-store.schema.json
 1d421ecbde80a52a08ed24869c936b72107b2a01a060c06de59e8f949a152bcc  spec/schemas/chio-runtime/v1/artifact-retention-plan.schema.json
 60a5a0cf80b369df76a73a9192d4546494cbefdf44a17e8ca8a7b1fc2b585f46  spec/schemas/chio-runtime/v1/artifact-retention-profile.schema.json
@@ -318,7 +318,6 @@ e6bc40abd61bb1650fa747dacc9f5d6a3060a511a27755297c58210b1ccfabb8  spec/schemas/c
 4f797bfbb72af728c85e2c8f02e1f9fd577f806778fd10b2155e442afc8c4c53  spec/schemas/chio-runtime/v1/orchestration-resume-plan.schema.json
 8c9a7204cb2f7e92a9c69ffe741879ce1447402547ee46c38d5be830317a765c  spec/schemas/chio-runtime/v1/orchestration-run-report.schema.json
 ac0f9c73697e975f8d3453d14576df6cbfa5010866702de677bfc5cb9f3e18e9  spec/schemas/chio-runtime/v1/orchestration-status-report.schema.json
-b50d634c6c750192a5ff51ec3134533a6b78710c7670c52de635f9d1ef6e4f4e  spec/schemas/chio-runtime/v1/pheromone-policy-decision.schema.json
 7577259bc4c5bf9526b84ee3d055d064837d518935269c5d583695c0026ea74c  spec/schemas/chio-runtime/v1/policy-activation-receipt.schema.json
 09be43cb611ab8765b756d7aa11b99bf061cb09abd756dce520f87cd4a6fda34  spec/schemas/chio-runtime/v1/proof-drift-report.schema.json
 45bf81710c34b431c3bbf4d4bb4fd09ab1cf535b4855f814b760ccd2d3a8bd21  spec/schemas/chio-runtime/v1/proof-parity-report.schema.json
@@ -674,7 +673,7 @@ e4c5a0232a5cddb6bdd6593ba0456c5713d402b9e7aedefabd46c9378598860e  spec/schemas/c
 ec57d65bf05802cc0c756cff08e070003781b7e6ebfdbd92b1a44fae58f3568b  spec/schemas/chio-wire/v1/receipt/http-receipt.schema.json
 e16d43cbb9fbf8bc0f8ee66d7f71a7804efc7f5769f033b1bf827606eb7975e3  spec/schemas/chio-wire/v1/receipt/inclusion-proof.schema.json
 5132dbee6b3ebb00bd2177841645f2a9674937c174361816f526a1f3d41ffa74  spec/schemas/chio-wire/v1/receipt/lineage_statement.schema.json
-29deb6195b8b82d8e17086e00ce06bd1f55e4b23201b5334a58bb55be2798632  spec/schemas/chio-wire/v1/receipt/receipt-body.schema.json
+f74705b8f1fdc339e9e146be1895b97b46f57ade6e13fa1288fc0c8855ec5fd8  spec/schemas/chio-wire/v1/receipt/receipt-body.schema.json
 b964f1d081365d341809896e6d05be672098b10d8690ccd6191daaf666bfa12d  spec/schemas/chio-wire/v1/receipt/receipt-lineage-statement-body.schema.json
 d1905305a985fc6a096249a5da2528541b7bf50d993a99d472a9501b1f2293b9  spec/schemas/chio-wire/v1/receipt/record.schema.json
 cef293da12d1082e1943226133787100e722ccbba96a8c17d43751067eb922af  spec/schemas/chio-wire/v1/receipt/session-anchor-metadata.schema.json
@@ -960,4 +959,4 @@ ffe10315224304ba8a46ba2f9ab553d2d8b6c4e0c2ed0f557178a253f39f6a47  spec/schemas/c
 f109672e496e5e3bb56c5a3d61ed882b922d8bbade45899975d1852921f7890e  spec/schemas/financial-credential-defs.v1.schema.json
 aee326a25691ea8dde9219a97a1acc5a4521acb24e44ed2a5b0c7126fb06de09  spec/schemas/fiscal-defs.v1.schema.json
 216ca7d9c174f728a1931f84791858702bb365cb5f5acba24c5e936bc923955e  spec/schemas/policy/analysis-report.schema.json
-039ab5d068eb9ff076dfaa21e7a7d2c1bd51d3bcdb57f4f970d1709e742ff71e  spec/schemas/registry.json
+da5ea46c164d458b11010852357d85e288b8f92f3bc1f2f5b65e4708eec96de9  spec/schemas/registry.json

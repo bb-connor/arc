@@ -8,7 +8,5 @@ mod treaty;
 pub(crate) use self::authority::{ChioAuthorityCommands, ChioTrustBundleCommands};
 pub(crate) use self::runtime::{
     ChioRuntimeCommands, ChioRuntimeOpsCommands, ChioRuntimeOpsRetentionCommands,
-    ChioRuntimeOrchestrateCommands, ChioRuntimePeerWeightsCommands, ChioRuntimePheromoneCommands,
-    ChioRuntimePolicyCommands,
-};
+    ChioRuntimeOrchestrateCommands, };
 pub(crate) use self::treaty::ChioTreatyCommands;

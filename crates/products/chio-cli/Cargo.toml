@@ -71,7 +71,6 @@ chio-attest-buyer = { workspace = true }
 chio-attest-verify = { workspace = true }
 chio-weights = { workspace = true }
 chio-conformance = { workspace = true }
-chio-pheromone = { workspace = true }
 chio-replay-corpus = { workspace = true }
 chio-reputation = { workspace = true }
 chio-runtime = { workspace = true }

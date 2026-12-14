@@ -34,9 +34,9 @@ fn bundle() -> RuntimeAdmissionBundle {
         workflow_id: "wf-live-1".to_string(),
         workflow_grant_id: "grant-live-1".to_string(),
         step_index: 1,
-        destructive: true,
-        lease_id: Some("lease-live-1".to_string()),
-        governance_receipt_id: Some("gov-live-1".to_string()),
+        destructive: false,
+        lease_id: None,
+        governance_receipt_id: None,
         trust_bundle_sha256: "b".repeat(64),
         verification_context_sha256: "c".repeat(64),
     }
@@ -172,87 +172,6 @@ impl RuntimeAdmissionStore for TrustFloorFailingAdmissionStore {
     }
 }
 
-fn advisory(strength: f64) -> RuntimePheromoneAdvisory {
-    RuntimePheromoneAdvisory {
-        source_report_sha256: "1".repeat(64),
-        accepted: true,
-        subject_class: "workflow.destructive_step".to_string(),
-        subject_class_namespace: "chio.runtime".to_string(),
-        total_strength: strength,
-        distinct_origin_pairs: 1,
-        reputation_epoch: 7,
-        evaluated_at_unix_ms: 1_800_000_001_000,
-        observe_only: true,
-    }
-}
-
-fn policy(peer_weights_sha256: String) -> RuntimePheromonePolicy {
-    RuntimePheromonePolicy {
-        schema: CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA.to_string(),
-        policy_id: "policy-runtime-risk".to_string(),
-        verifier_id: "did:chio:buyer-verifier".to_string(),
-        key_id: "verifier-key-1".to_string(),
-        policy_version: 1,
-        mode: "enforce".to_string(),
-        issued_at_unix_ms: 1_800_000_000_000,
-        expires_at_unix_ms: 1_800_003_600_000,
-        allowed_reputation_epochs: vec![7],
-        max_query_report_age_ms: 60_000,
-        min_distinct_origin_pairs: 1,
-        runtime_trust_bundle_sha256: "b".repeat(64),
-        peer_weights_sha256,
-        rules: vec![RuntimePheromonePolicyRule {
-            rule_id: "deny-high-runtime-risk".to_string(),
-            subject_class: "workflow.destructive_step".to_string(),
-            subject_class_namespace: "chio.runtime".to_string(),
-            action_class_id: "*".to_string(),
-            direction: "deny_if_at_or_above".to_string(),
-            threshold_total_strength: 0.75,
-            effect: "deny".to_string(),
-        }],
-    }
-}
-
-fn peer_weights() -> RuntimePeerWeights {
-    RuntimePeerWeights {
-        schema: CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA.to_string(),
-        verifier_id: "did:chio:buyer-verifier".to_string(),
-        key_id: "verifier-key-1".to_string(),
-        reputation_epoch: 7,
-        issued_at_unix_ms: 1_800_000_000_000,
-        expires_at_unix_ms: 1_800_003_600_000,
-        weights: vec![RuntimePeerWeight {
-            peer_kernel_id: "kernel.vendor-b".to_string(),
-            weight: 1.0,
-        }],
-    }
-}
-
-fn query_report_body(advisory: RuntimePheromoneAdvisory) -> serde_json::Value {
-    serde_json::json!({
-        "schema": "chio.pheromone.query-report.v1",
-        "accepted": advisory.accepted,
-        "concentration": {
-            "subjectClass": advisory.subject_class,
-            "subjectClassNamespace": advisory.subject_class_namespace,
-            "totalStrength": advisory.total_strength,
-            "distinctOriginPairs": advisory.distinct_origin_pairs,
-            "reputationEpoch": advisory.reputation_epoch,
-            "evaluatedAtUnixMs": advisory.evaluated_at_unix_ms
-        }
-    })
-}
-
-fn signed_query_report(
-    advisory: RuntimePheromoneAdvisory,
-    verifier: &Keypair,
-) -> Result<SignedRuntimePheromoneQueryReport, Box<dyn std::error::Error>> {
-    Ok(SignedExportEnvelope::sign(
-        crate::RuntimePheromoneQueryReport(query_report_body(advisory)),
-        verifier,
-    )?)
-}
-
 #[test]
 fn strict_runtime_trust_input_binds_bundle_and_signer() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryRuntimeAdmissionStore::new();
@@ -282,11 +201,6 @@ fn strict_runtime_trust_input_binds_bundle_and_signer() -> Result<(), Box<dyn st
         valid_until_unix_ms: 1_800_003_600_000,
         status: "active".to_string(),
     }];
-    let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
-    let advisory = signed_query_report(advisory(0.10), &verifier)?;
 
     let accepted = prepare_runtime_admission(RuntimeAdmissionInput {
         profile: &profile(),
@@ -296,9 +210,6 @@ fn strict_runtime_trust_input_binds_bundle_and_signer() -> Result<(), Box<dyn st
         action_class_id: None,
         runtime_trust_input: Some(&signed_trust),
         trusted_verifier_keys: &trusted_keys,
-        pheromone_query_report: Some(&advisory),
-        runtime_pheromone_policy: Some(&signed_policy),
-        runtime_peer_weights: Some(&signed_weights),
         now_unix_ms: 1_800_000_001_000,
     })
     .and_then(|preparation| match preparation {
@@ -334,9 +245,6 @@ fn strict_runtime_trust_input_binds_profile_verifier() -> Result<(), Box<dyn std
         action_class_id: None,
         runtime_trust_input: Some(&signed_trust),
         trusted_verifier_keys: &trusted_keys(&verifier),
-        pheromone_query_report: None,
-        runtime_pheromone_policy: None,
-        runtime_peer_weights: None,
         now_unix_ms: 1_800_000_001_000,
     })
     .and_then(|preparation| match preparation {
@@ -363,11 +271,6 @@ fn runtime_trust_floor_rejects_rollback_after_restart() -> Result<(), Box<dyn st
     let dir = tempfile::tempdir()?;
     let store_path = dir.path().join("runtime-store.json");
     let verifier = Keypair::generate();
-    let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
-    let runtime_advisory = signed_query_report(advisory(0.10), &verifier)?;
 
     {
         let store = crate::JsonRuntimeAdmissionStore::open(&store_path)?;
@@ -385,9 +288,6 @@ fn runtime_trust_floor_rejects_rollback_after_restart() -> Result<(), Box<dyn st
             action_class_id: None,
             runtime_trust_input: Some(&signed_v2),
             trusted_verifier_keys: &trusted_keys(&verifier),
-            pheromone_query_report: Some(&runtime_advisory),
-            runtime_pheromone_policy: Some(&signed_policy),
-            runtime_peer_weights: Some(&signed_weights),
             now_unix_ms: 1_800_000_001_000,
         })
         .and_then(|preparation| match preparation {
@@ -402,7 +302,6 @@ fn runtime_trust_floor_rejects_rollback_after_restart() -> Result<(), Box<dyn st
     let store = crate::JsonRuntimeAdmissionStore::open(&store_path)?;
     let mut bundle_v1 = bundle();
     bundle_v1.admission_id = "adm-live-v1".to_string();
-    bundle_v1.lease_id = Some("lease-live-v1".to_string());
     store.insert_bundle(bundle_v1)?;
     let signed_v1 = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
     let rejected = prepare_runtime_admission(RuntimeAdmissionInput {
@@ -413,9 +312,6 @@ fn runtime_trust_floor_rejects_rollback_after_restart() -> Result<(), Box<dyn st
         action_class_id: None,
         runtime_trust_input: Some(&signed_v1),
         trusted_verifier_keys: &trusted_keys(&verifier),
-        pheromone_query_report: Some(&runtime_advisory),
-        runtime_pheromone_policy: Some(&signed_policy),
-        runtime_peer_weights: Some(&signed_weights),
         now_unix_ms: 1_800_000_002_000,
     })
     .and_then(|preparation| match preparation {
@@ -440,11 +336,6 @@ fn runtime_trust_floor_rejects_same_version_conflict_without_advancing_state(
     let store_path = dir.path().join("runtime-store.json");
     let store = crate::JsonRuntimeAdmissionStore::open(&store_path)?;
     let verifier = Keypair::generate();
-    let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
-    let runtime_advisory = signed_query_report(advisory(0.10), &verifier)?;
     let signed_trust_v1 = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
 
     store.insert_bundle(bundle())?;
@@ -456,9 +347,6 @@ fn runtime_trust_floor_rejects_same_version_conflict_without_advancing_state(
         action_class_id: None,
         runtime_trust_input: Some(&signed_trust_v1),
         trusted_verifier_keys: &trusted_keys(&verifier),
-        pheromone_query_report: Some(&runtime_advisory),
-        runtime_pheromone_policy: Some(&signed_policy),
-        runtime_peer_weights: Some(&signed_weights),
         now_unix_ms: 1_800_000_001_000,
     })
     .and_then(|preparation| match preparation {
@@ -471,7 +359,6 @@ fn runtime_trust_floor_rejects_same_version_conflict_without_advancing_state(
 
     let mut conflict_bundle = bundle();
     conflict_bundle.admission_id = "adm-live-conflict".to_string();
-    conflict_bundle.lease_id = Some("lease-live-conflict".to_string());
     store.insert_bundle(conflict_bundle)?;
     let mut conflicting_trust = trust_body(1, None);
     conflicting_trust.revocation_checkpoint_sha256 = "e".repeat(64);
@@ -483,9 +370,6 @@ fn runtime_trust_floor_rejects_same_version_conflict_without_advancing_state(
         action_class_id: None,
         runtime_trust_input: Some(&SignedExportEnvelope::sign(conflicting_trust, &verifier)?),
         trusted_verifier_keys: &trusted_keys(&verifier),
-        pheromone_query_report: Some(&runtime_advisory),
-        runtime_pheromone_policy: Some(&signed_policy),
-        runtime_peer_weights: Some(&signed_weights),
         now_unix_ms: 1_800_000_002_000,
     })
     .and_then(|preparation| match preparation {
@@ -509,9 +393,6 @@ fn runtime_trust_floor_rejects_same_version_conflict_without_advancing_state(
         action_class_id: None,
         runtime_trust_input: Some(&signed_trust_v1),
         trusted_verifier_keys: &trusted_keys(&verifier),
-        pheromone_query_report: Some(&runtime_advisory),
-        runtime_pheromone_policy: Some(&signed_policy),
-        runtime_peer_weights: Some(&signed_weights),
         now_unix_ms: 1_800_000_003_000,
     })
     .and_then(|preparation| match preparation {
@@ -528,11 +409,6 @@ fn runtime_trust_floor_rejects_same_version_conflict_without_advancing_state(
 fn runtime_trust_floor_commit_propagates_store_error() -> Result<(), Box<dyn std::error::Error>> {
     let store = TrustFloorFailingAdmissionStore::new();
     let verifier = Keypair::generate();
-    let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
-    let runtime_advisory = signed_query_report(advisory(0.10), &verifier)?;
     store.insert_bundle(bundle())?;
 
     let failed = prepare_runtime_admission(RuntimeAdmissionInput {
@@ -543,9 +419,6 @@ fn runtime_trust_floor_commit_propagates_store_error() -> Result<(), Box<dyn std
         action_class_id: None,
         runtime_trust_input: Some(&SignedExportEnvelope::sign(trust_body(1, None), &verifier)?),
         trusted_verifier_keys: &trusted_keys(&verifier),
-        pheromone_query_report: Some(&runtime_advisory),
-        runtime_pheromone_policy: Some(&signed_policy),
-        runtime_peer_weights: Some(&signed_weights),
         now_unix_ms: 1_800_000_001_000,
     })
     .and_then(|preparation| match preparation {
@@ -569,11 +442,6 @@ fn layered_store_keeps_trust_floor_separate_from_admission_state(
     let store_path = dir.path().join("runtime-store.json");
     let trust_floor_path = dir.path().join("runtime-trust-floor.json");
     let verifier = Keypair::generate();
-    let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
-    let runtime_advisory = signed_query_report(advisory(0.10), &verifier)?;
 
     {
         let admission_store = crate::JsonRuntimeAdmissionStore::open(&store_path)?;
@@ -595,9 +463,6 @@ fn layered_store_keeps_trust_floor_separate_from_admission_state(
             action_class_id: None,
             runtime_trust_input: Some(&signed_v2),
             trusted_verifier_keys: &trusted_keys(&verifier),
-            pheromone_query_report: Some(&runtime_advisory),
-            runtime_pheromone_policy: Some(&signed_policy),
-            runtime_peer_weights: Some(&signed_weights),
             now_unix_ms: 1_800_000_001_000,
         })
         .and_then(|preparation| match preparation {
@@ -636,7 +501,6 @@ fn layered_store_keeps_trust_floor_separate_from_admission_state(
         crate::LayeredRuntimeAdmissionStore::new(&admission_store, &trust_floor_store);
     let mut bundle_v1 = bundle();
     bundle_v1.admission_id = "adm-live-v1".to_string();
-    bundle_v1.lease_id = Some("lease-live-v1".to_string());
     admission_store.insert_bundle(bundle_v1)?;
     let signed_v1 = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
     let rejected = prepare_runtime_admission(RuntimeAdmissionInput {
@@ -647,9 +511,6 @@ fn layered_store_keeps_trust_floor_separate_from_admission_state(
         action_class_id: None,
         runtime_trust_input: Some(&signed_v1),
         trusted_verifier_keys: &trusted_keys(&verifier),
-        pheromone_query_report: Some(&runtime_advisory),
-        runtime_pheromone_policy: Some(&signed_policy),
-        runtime_peer_weights: Some(&signed_weights),
         now_unix_ms: 1_800_000_002_000,
     })
     .and_then(|preparation| match preparation {
@@ -752,9 +613,6 @@ fn strict_runtime_trust_input_rejects_bundle_hash_mismatch(
         action_class_id: None,
         runtime_trust_input: Some(&signed_trust),
         trusted_verifier_keys: &trusted_keys,
-        pheromone_query_report: None,
-        runtime_pheromone_policy: None,
-        runtime_peer_weights: None,
         now_unix_ms: 1_800_000_001_000,
     })
     .and_then(|preparation| match preparation {

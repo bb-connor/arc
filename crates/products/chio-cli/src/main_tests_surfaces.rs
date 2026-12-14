@@ -551,10 +551,6 @@ fn chio_runtime_signing_dispatch_uses_chio_handlers() {
     let runtime_dispatch = include_str!("cli/dispatch/runtime.rs");
 
     assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_trust_input("));
-    assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_policy("));
-    assert!(runtime_dispatch.contains("cmd_chio_runtime_peer_weights_hash("));
-    assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_peer_weights("));
-    assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_pheromone_query_report("));
 }
 
 #[test]
@@ -562,9 +558,6 @@ fn chio_runtime_dispatch_uses_chio_command_types() {
     let runtime_dispatch = include_str!("cli/dispatch/runtime.rs");
 
     assert!(runtime_dispatch.contains("command: ChioRuntimeCommands"));
-    assert!(runtime_dispatch.contains("ChioRuntimePolicyCommands::"));
-    assert!(runtime_dispatch.contains("ChioRuntimePeerWeightsCommands::"));
-    assert!(runtime_dispatch.contains("ChioRuntimePheromoneCommands::"));
     assert!(runtime_dispatch.contains("ChioRuntimeOrchestrateCommands::"));
     assert!(runtime_dispatch.contains("ChioRuntimeOpsCommands::"));
     assert!(runtime_dispatch.contains("ChioRuntimeOpsRetentionCommands::"));
@@ -574,7 +567,10 @@ fn chio_runtime_dispatch_uses_chio_command_types() {
 fn retired_standalone_runtime_commands_refuse() {
     for arguments in [
         vec!["chio", "runtime", "admit"],
-        vec!["chio", "runtime", "pheromone", "evaluate"],
+        vec!["chio", "runtime", "pheromone", "sign-query-report"],
+        vec!["chio", "runtime", "policy", "sign"],
+        vec!["chio", "runtime", "peer-weights", "sign"],
+        vec!["chio", "runtime", "peer-weights", "hash"],
     ] {
         let error = match parse_cli(arguments) {
             Err(error) => error,
