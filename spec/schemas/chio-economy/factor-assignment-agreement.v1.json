@@ -85,10 +85,8 @@
     "partySignature": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["partyId", "partyKeyEpoch", "signer", "signature"],
+      "required": ["signer", "signature"],
       "properties": {
-        "partyId": { "$ref": "#/$defs/text" },
-        "partyKeyEpoch": { "$ref": "#/$defs/positiveInteger" },
         "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "signature": { "$ref": "#/$defs/cryptoMaterial" }
       }

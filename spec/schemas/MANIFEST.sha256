@@ -1,4 +1,4 @@
-e8c1f3422df4d33b32b10c50831aa66fe2fab5d0125630a127630c4a6b0cb9c9  spec/schemas/MANIFEST.sha256
+b71788857251c9be359474a0094f44fe921dca59797ed9e421a2c04693f78fd1  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -66,11 +66,11 @@ b64e9c1a97e4e6b85d3d41ba14a7fcd2b2fd76ca9bb7816b2e415b3b56205c1b  spec/schemas/c
 ca46f2f526dfd2f0b74167ecc5f54c942d2da81bf9ba283e8b16f85d8c4b4d60  spec/schemas/chio-economy/clearing-settlement-reconciliation.v1.json
 bed74d6ab1048f34cf7e5ad2c4cc0db13670eca00f6d9f5e990f3a20bfc6b183  spec/schemas/chio-economy/clearing-zero-dispatch-proof.v1.json
 1c30043341688190ea7a3a2e3620f32e956ad1756198708494bcc4e945a9bff7  spec/schemas/chio-economy/clearing-zero-intent-reconciliation.v1.json
-98546101e9ecc7e2fd3c2a859d47ad2063952ec426d0536f1e42465de8a7d7ce  spec/schemas/chio-economy/credit-facility-bind.v1.json
+fe471173cc2740fdd28868f7bb161cd62d11f33447301fb544f411c8314b3a16  spec/schemas/chio-economy/credit-facility-bind.v1.json
 890a90cb18647f11ce33dd3ce86fad9c040998bb94f5d1c87ed69b2c380fdd18  spec/schemas/chio-economy/effect-dispatch-commit.v1.json
 0502f8d89fe2226d791f26f65446d510fb0fe9e483a850331f404f2febf6ec0f  spec/schemas/chio-economy/effect-slot.v1.json
 afd946a41e3236d314b411596a25ee0c05b5a0d93ffc192eb3461fbde63209ff  spec/schemas/chio-economy/factor-assignment-acknowledgement.v1.json
-663731579a53bd2fc467f5db72fcf11fae4535b51bace20623ff2af5c132e70e  spec/schemas/chio-economy/factor-assignment-agreement.v1.json
+32275597e7a63f3b4c56e0ee8d0b8dea8b73e631507cca397c3fd27ac15eb514  spec/schemas/chio-economy/factor-assignment-agreement.v1.json
 aee3812ab0a1b2c4fed743bb55be4bd6667323d1b5f2f1e317d237a2a611ea56  spec/schemas/chio-economy/factor-assignment-bind-authorization.v1.json
 4f56dce909df5146157b2d898ef0f706fe4781b997ee2a9f0237e4cc3df79475  spec/schemas/chio-economy/factor-assignment-not-applied.v1.json
 eebb21aedb0bcb945e1238852ea6f96647169d3fe78b368f82ffe96a3a485601  spec/schemas/chio-economy/factor-assignment-offer.v1.json
