@@ -8,7 +8,9 @@
 #![forbid(clippy::unwrap_used)]
 #![forbid(clippy::expect_used)]
 
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_credentials::{
     build_agent_passport, issue_reputation_credential, verify_agent_passport, AttestationWindow,
     ChioCredentialEvidence,
@@ -117,21 +119,28 @@ fn fixed_evidence() -> ChioCredentialEvidence {
     }
 }
 
+/// A passport and the verifier pins for its issuer (Capability) and subject.
 fn build_well_formed_passport(
     subject_seed: [u8; 32],
     issuer_seed: [u8; 32],
-) -> Result<chio_credentials::AgentPassport, chio_credentials::CredentialError> {
+) -> Result<(chio_credentials::AgentPassport, DisjointRoleKeys), chio_credentials::CredentialError>
+{
     let subject = Keypair::from_seed(&subject_seed);
     let issuer = Keypair::from_seed(&issuer_seed);
     let credential = issue_reputation_credential(
-        &issuer,
-        fixed_scorecard(&subject.public_key().to_hex()),
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone())),
+        fixed_scorecard(&subject.public_key().id().to_string()),
         fixed_evidence(),
         ISSUED_AT,
         VALID_UNTIL,
     )?;
-    let subject_did = DidChio::from_public_key(subject.public_key())?;
-    build_agent_passport(&subject_did.to_string(), vec![credential])
+    let subject_did = DidChio::for_public_key(&subject.public_key());
+    let passport = build_agent_passport(&subject_did.to_string(), vec![credential])?;
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, issuer.public_key()),
+        (AuthorityRole::Subject, subject.public_key()),
+    ])?;
+    Ok((passport, keys))
 }
 
 fn arb_seed() -> impl Strategy<Value = [u8; 32]> {
@@ -157,13 +166,13 @@ proptest! {
         issuer_seed in arb_seed(),
     ) {
         prop_assume!(subject_seed != issuer_seed);
-        let passport = match build_well_formed_passport(subject_seed, issuer_seed) {
-            Ok(passport) => passport,
+        let (passport, keys) = match build_well_formed_passport(subject_seed, issuer_seed) {
+            Ok(built) => built,
             Err(_) => return Ok(()),
         };
 
-        let first = verify_agent_passport(&passport, VERIFY_NOW);
-        let second = verify_agent_passport(&passport, VERIFY_NOW);
+        let first = verify_agent_passport(&passport, &keys, VERIFY_NOW);
+        let second = verify_agent_passport(&passport, &keys, VERIFY_NOW);
 
         match (first, second) {
             (Ok(left), Ok(right)) => {
@@ -192,7 +201,7 @@ proptest! {
 // Mutating any field of the passport's subject and re-verifying yields a
 // signature-failure verdict (no field is silently ignored by the signature).
 //
-// The native passport is unsigned but each contained credential is Ed25519
+// The native passport is unsigned but each contained credential is ML-DSA-87
 // signed over its canonical-JSON body, which includes credential_subject (id
 // + scorecard). Mutating any of those fields, or the passport-level subject
 // string itself, must therefore break verification.
@@ -310,17 +319,17 @@ proptest! {
         mutation in arb_subject_mutation(),
     ) {
         prop_assume!(subject_seed != issuer_seed);
-        let mut passport = match build_well_formed_passport(subject_seed, issuer_seed) {
-            Ok(passport) => passport,
+        let (mut passport, keys) = match build_well_formed_passport(subject_seed, issuer_seed) {
+            Ok(built) => built,
             Err(_) => return Ok(()),
         };
 
         // Sanity: the unmutated passport verifies.
-        prop_assert!(verify_agent_passport(&passport, VERIFY_NOW).is_ok());
+        prop_assert!(verify_agent_passport(&passport, &keys, VERIFY_NOW).is_ok());
 
         apply_subject_mutation(&mut passport, mutation);
 
-        let verdict = verify_agent_passport(&passport, VERIFY_NOW);
+        let verdict = verify_agent_passport(&passport, &keys, VERIFY_NOW);
         prop_assert!(
             verdict.is_err(),
             "mutating {:?} must invalidate the passport verification",

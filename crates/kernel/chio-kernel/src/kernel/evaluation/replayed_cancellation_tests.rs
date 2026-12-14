@@ -148,6 +148,7 @@ fn cancelled_replayed_invocation_preserves_original_saga() -> Result<(), Box<dyn
             runtime_admission_metadata: None,
             validated_governed_admission: None,
             original_signing: (&snapshot, &verified),
+            tenant: crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             budget_lease_acquired: false,
         },
         true,

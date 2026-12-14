@@ -1,38 +1,40 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, Keypair};
-use chio_core_types::economic_continuity::{
-    verify_economic_state_batch_advance, verify_economic_state_batch_commit,
-    verify_economic_state_view, EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1,
-    EconomicContentV1, EconomicEffectSlotV1, EconomicEffectStateV1, EconomicEffectTargetV1,
-    EconomicEffectTerminalV1, EconomicFrostBindingV1, EconomicRequestBindingV1,
-    EconomicResourceHeadV1, EconomicResourceKeyV1, EconomicStateAnchorError,
-    EconomicStateAnchorPins, EconomicStateAnchorViewV1, EconomicStateBatchV1,
-    EconomicTransitionAuthorizationV1, CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA,
-    CHIO_ECONOMIC_RESOURCE_HEAD_SCHEMA, CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA,
-    CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
-};
-use chio_core_types::StoreMutationFence;
-use chio_credit::clearing::{
+use crate::clearing::{
     clearing_reservation_root, compose_clearing_dispatch_transition,
     compose_clearing_lifecycle_transition, compose_clearing_reconciliation_transition,
     AnchoredClearingObligationV1, ClearingAuthorityTrustV1, ClearingError,
     ClearingLifecycleAuthorityVerificationV1, ClearingLifecycleAuthorityVerifier,
-    ClearingLifecycleBatchVerifier, ClearingLifecycleProofResolver, ClearingObligationInputV1,
-    ClearingRoundLifecycleRecordV1, ClearingRoundTransitionProofV1, ClearingRoundTransitionV1,
-    ClearingSettlementIntentV1, ClearingSettlementObservedStatusV1,
-    ClearingSettlementOutcomeVerifier, ClearingSettlementReconciliationBodyV1, NettingRoundCoreV1,
-    SignedClearingSettlementIntentV1, SignedClearingSettlementReconciliationV1,
-    CLEARING_ALGORITHM_V1, CLEARING_ROUND_CORE_SCHEMA, CLEARING_SETTLEMENT_DISPATCH_EFFECT_KIND,
-    CLEARING_SETTLEMENT_INTENT_SCHEMA, CLEARING_SETTLEMENT_RECONCILIATION_SCHEMA,
+    ClearingLifecycleBatchVerifier, ClearingLifecycleProjectionV1, ClearingLifecycleProofResolver,
+    ClearingObligationInputV1, ClearingReplayResultV1, ClearingRoundLifecycleRecordV1,
+    ClearingRoundTransitionProofV1, ClearingRoundTransitionV1, ClearingSettlementIntentV1,
+    ClearingSettlementObservedStatusV1, ClearingSettlementOutcomeVerifier,
+    ClearingSettlementReconciliationBodyV1, NettingRoundCoreV1, SignedClearingSettlementIntentV1,
+    SignedClearingSettlementReconciliationV1, CLEARING_ALGORITHM_V1, CLEARING_ROUND_CORE_SCHEMA,
+    CLEARING_SETTLEMENT_DISPATCH_EFFECT_KIND, CLEARING_SETTLEMENT_INTENT_SCHEMA,
+    CLEARING_SETTLEMENT_RECONCILIATION_SCHEMA,
 };
-use chio_credit::obligation::{
+use crate::obligation::{
     derive_obligation_payee_binding_digest, ObligationAtomInputV1, ObligationAtomV1,
     ObligationCreditElectionV1, ObligationDispositionRecordV1, ObligationDispositionTransitionV1,
     ObligationDispositionV1,
 };
+use chio_core_types::capability::scope::MonetaryAmount;
+use chio_core_types::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
+};
+use chio_core_types::economic_continuity::{
+    verify_economic_state_batch_advance, verify_economic_state_batch_commit,
+    verify_economic_state_view, EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1,
+    EconomicContentV1, EconomicEffectSlotV1, EconomicEffectStateV1, EconomicEffectTargetV1,
+    EconomicEffectTerminalV1, EconomicQuorumBindingV1, EconomicRequestBindingV1,
+    EconomicResourceHeadV1, EconomicResourceKeyV1, EconomicStateAnchorError,
+    EconomicStateAnchorPins, EconomicStateAnchorViewV1, EconomicStateBatchV1,
+    CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA, CHIO_ECONOMIC_RESOURCE_HEAD_SCHEMA,
+    CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA, CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
+};
+use chio_core_types::StoreMutationFence;
 
 use chio_spec_validate::ValidateError;
 
@@ -71,14 +73,28 @@ fn anchor_key() -> Keypair {
     Keypair::from_seed(&[41; 32])
 }
 
-fn pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "anchor-1".to_owned(),
-        namespace: "economy-prod".to_owned(),
-        signer_key_id: "anchor-key-1".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: anchor_key().public_key(),
-    }
+fn anchor_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(anchor_key()))
+}
+
+fn pins() -> Result<EconomicStateAnchorPins, Box<dyn std::error::Error>> {
+    let key = anchor_key().public_key();
+    let id = key.id();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key)])?;
+    Ok(EconomicStateAnchorPins::new(
+        "anchor-1".to_owned(),
+        "economy-prod".to_owned(),
+        id,
+        1,
+        &keys,
+    )?)
+}
+
+fn subject(seed: u8) -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed(&[seed; 32])),
+    )
 }
 
 fn reserved_obligation(
@@ -166,7 +182,7 @@ fn round_head(
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 500,
         predecessor_digest: None,
@@ -195,7 +211,7 @@ fn obligation_head(
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 500,
         predecessor_digest: None,
@@ -221,16 +237,16 @@ fn signed_view(
         request_replays: Vec::new(),
         absent_request_keys: Vec::new(),
         observed_at: 500 + sequence,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&anchor_key())?;
+    view.seal(&anchor_signer(), &pins()?)?;
     Ok(view)
 }
 
 fn signed_batch(
-    projection: &chio_credit::clearing::ClearingLifecycleProjectionV1,
+    projection: &crate::clearing::ClearingLifecycleProjectionV1,
     current: &EconomicStateAnchorViewV1,
 ) -> Result<EconomicStateBatchV1, Box<dyn std::error::Error>> {
     let mut batch = EconomicStateBatchV1 {
@@ -248,11 +264,11 @@ fn signed_batch(
         request_replays: projection.request_replays().to_vec(),
         operation_id: projection.operation_id().map(str::to_owned),
         issued_at: current.observed_at + 1,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&anchor_key())?;
+    batch.seal(&anchor_signer(), &pins()?)?;
     Ok(batch)
 }
 
@@ -263,56 +279,76 @@ impl ClearingLifecycleProofResolver for Proofs {
     fn resolve(
         &self,
         proof_digest: &str,
-    ) -> Result<ClearingRoundTransitionProofV1, chio_credit::clearing::ClearingError> {
+    ) -> Result<ClearingRoundTransitionProofV1, crate::clearing::ClearingError> {
         self.0
             .get(proof_digest)
             .cloned()
-            .ok_or(chio_credit::clearing::ClearingError::InvalidField(
+            .ok_or(crate::clearing::ClearingError::InvalidField(
                 "transition_proof_digest",
             ))
     }
 }
 
+// A stand-in for replay verification: it accepts any resolved proof as the
+// verified result named here.
 #[derive(Debug)]
-struct DirectAuthority;
+struct VerifiedAs(fn(&ClearingRoundTransitionProofV1) -> ClearingReplayResultV1);
 
-impl ClearingLifecycleAuthorityVerifier for DirectAuthority {
-    fn verify(
-        &self,
-        _proof: &ClearingRoundTransitionProofV1,
-    ) -> Result<ClearingLifecycleAuthorityVerificationV1, chio_credit::clearing::ClearingError>
-    {
-        Ok(ClearingLifecycleAuthorityVerificationV1::direct(
-            EconomicTransitionAuthorizationV1::Direct,
-        ))
-    }
-}
-
-#[derive(Debug)]
-struct MatchingAuthority;
-
-impl ClearingLifecycleAuthorityVerifier for MatchingAuthority {
+impl ClearingLifecycleAuthorityVerifier for VerifiedAs {
     fn verify(
         &self,
         proof: &ClearingRoundTransitionProofV1,
-    ) -> Result<ClearingLifecycleAuthorityVerificationV1, chio_credit::clearing::ClearingError>
-    {
-        let authorization = match &proof.transition {
-            ClearingRoundTransitionV1::Finalize { frost, .. } => {
-                EconomicTransitionAuthorizationV1::NOfM {
-                    frost: frost.clone(),
-                }
-            }
-            _ => EconomicTransitionAuthorizationV1::Direct,
-        };
-        Ok(ClearingLifecycleAuthorityVerificationV1::direct(
-            authorization,
-        ))
+    ) -> Result<ClearingLifecycleAuthorityVerificationV1, ClearingError> {
+        Ok(ClearingLifecycleAuthorityVerificationV1 {
+            proof_digest: proof.digest()?,
+            result: (self.0)(proof),
+            expected_reconciliation_slot: None,
+            verified_zero_intent: false,
+        })
+    }
+}
+
+const DIRECT: VerifiedAs = VerifiedAs(|_| ClearingReplayResultV1::Direct);
+
+// Replay of a completed finalization yields the recorded binding only.
+const HISTORICAL: VerifiedAs = VerifiedAs(|proof| match &proof.transition {
+    ClearingRoundTransitionV1::Finalize { quorum, .. } => {
+        ClearingReplayResultV1::HistoricalFinalization {
+            quorum: quorum.clone(),
+        }
+    }
+    _ => ClearingReplayResultV1::Direct,
+});
+
+// Live finalization needs a federation-verified certificate over a sealed
+// log, which no test can produce. This composes the structural transition.
+fn compose_structural_finalize(
+    current_round_head: &EconomicResourceHeadV1,
+    reservations: &[AnchoredClearingObligationV1],
+    clock: u64,
+) -> Result<ClearingLifecycleProjectionV1, ClearingError> {
+    super::super::compose_lifecycle_transition(
+        current_round_head,
+        reservations,
+        ClearingRoundTransitionV1::Finalize {
+            finalization_digest: digest("finalization"),
+            quorum: quorum_binding(),
+        },
+        clock,
+    )
+}
+
+fn quorum_binding() -> EconomicQuorumBindingV1 {
+    EconomicQuorumBindingV1 {
+        authorization_slot_id: digest("authorization-slot"),
+        authorization_id: digest("authorization"),
+        action_digest: digest("finalization-action"),
+        signer_set_digest: digest("quorum-signer-set"),
     }
 }
 
 fn next_heads(
-    projection: &chio_credit::clearing::ClearingLifecycleProjectionV1,
+    projection: &crate::clearing::ClearingLifecycleProjectionV1,
 ) -> Vec<EconomicResourceHeadV1> {
     projection
         .transitions()
@@ -360,7 +396,7 @@ fn signed_dispatch_intent(
             contributing_reservation_root: digest("contributing-reservations"),
             dispatch_idempotency_key: digest(&format!("dispatch-key-{label}")),
         },
-        &Keypair::from_seed(&[51; 32]),
+        &subject(51),
     )?)
 }
 
@@ -397,10 +433,10 @@ fn dispatch_slot(
             target_key_epoch: 2,
             qualification_digest: digest("settlement-rail-qualification"),
         },
-        action_digest: intent.digest()?,
+        action_digest: intent.body_ref()?.to_hex(),
         parameters_digest: intent.body.digest()?,
         resource_head_digest: source_round_head.digest()?,
-        frost: None,
+        quorum: None,
         idempotency_key: intent.body.dispatch_idempotency_key.clone(),
         state: EconomicEffectStateV1::Ready,
         terminal: None,
@@ -453,20 +489,7 @@ fn dispatched_round_fixture() -> Result<DispatchedRoundFixture, Box<dyn std::err
     let finalizing_heads = next_heads(&finalizing);
     obligations = anchored_obligations(&inputs, &finalizing_heads)
         .ok_or("finalization omitted an obligation head")?;
-    let finalized = compose_clearing_lifecycle_transition(
-        &finalizing_heads[0],
-        &obligations,
-        ClearingRoundTransitionV1::Finalize {
-            finalization_digest: digest("finalization"),
-            frost: EconomicFrostBindingV1 {
-                authorization_slot_id: digest("authorization-slot"),
-                authorization_id: digest("authorization"),
-                action_digest: digest("finalization-action"),
-                signed_envelope_digest: digest("frost-envelope"),
-            },
-        },
-        503,
-    )?;
+    let finalized = compose_structural_finalize(&finalizing_heads[0], &obligations, 503)?;
     let finalized_heads = next_heads(&finalized);
     let finalized_head = finalized_heads[0].clone();
     obligations = anchored_obligations(&inputs, &finalized_heads)
@@ -478,7 +501,7 @@ fn dispatched_round_fixture() -> Result<DispatchedRoundFixture, Box<dyn std::err
         &obligations,
         &intent,
         slot.clone(),
-        504,
+        &trust_at(504)?,
     )?;
     let dispatch_heads = next_heads(&dispatch);
     let round_head = dispatch_heads
@@ -530,7 +553,7 @@ fn effect_slot_successor(
         state,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: slot.frost.clone(),
+        quorum: slot.quorum.clone(),
         terminal_result: None,
         trusted_clock_high_water,
         predecessor_digest: Some(current.digest()?),
@@ -548,16 +571,16 @@ impl ClearingSettlementOutcomeVerifier for SettledOutcome {
         _slot: &EconomicEffectSlotV1,
         settlement_outcome_digest: &str,
         _external_references: &[String],
-    ) -> Result<Option<EconomicEffectTerminalV1>, chio_credit::clearing::ClearingError> {
+    ) -> Result<Option<EconomicEffectTerminalV1>, crate::clearing::ClearingError> {
         if settlement_outcome_digest != digest("settlement-outcome") {
-            return Err(chio_credit::clearing::ClearingError::AuthorityVerification);
+            return Err(crate::clearing::ClearingError::AuthorityVerification);
         }
         let result = EconomicContentV1::Inline {
             value: serde_json::json!({"settlementReference": "rail-transaction-1"}),
         };
         let result_digest = result
             .digest()
-            .map_err(|_| chio_credit::clearing::ClearingError::AuthorityVerification)?;
+            .map_err(|_| crate::clearing::ClearingError::AuthorityVerification)?;
         Ok(Some(EconomicEffectTerminalV1::Completed {
             result_id: "rail-transaction-1".to_owned(),
             result_digest,
@@ -575,16 +598,16 @@ impl ClearingSettlementOutcomeVerifier for PermanentNoEffectOutcome {
         _slot: &EconomicEffectSlotV1,
         settlement_outcome_digest: &str,
         _external_references: &[String],
-    ) -> Result<Option<EconomicEffectTerminalV1>, chio_credit::clearing::ClearingError> {
+    ) -> Result<Option<EconomicEffectTerminalV1>, crate::clearing::ClearingError> {
         if settlement_outcome_digest != digest("no-effect-outcome") {
-            return Err(chio_credit::clearing::ClearingError::AuthorityVerification);
+            return Err(crate::clearing::ClearingError::AuthorityVerification);
         }
         let proof = EconomicContentV1::Inline {
             value: serde_json::json!({"targetStatus": "permanently_not_applied"}),
         };
         let proof_digest = proof
             .digest()
-            .map_err(|_| chio_credit::clearing::ClearingError::AuthorityVerification)?;
+            .map_err(|_| crate::clearing::ClearingError::AuthorityVerification)?;
         Ok(Some(EconomicEffectTerminalV1::NoEffect {
             kind:
                 chio_core_types::economic_continuity::EconomicNoEffectKindV1::PermanentlyNotApplied,
@@ -604,9 +627,9 @@ impl ClearingSettlementOutcomeVerifier for UnknownOutcome {
         _slot: &EconomicEffectSlotV1,
         settlement_outcome_digest: &str,
         _external_references: &[String],
-    ) -> Result<Option<EconomicEffectTerminalV1>, chio_credit::clearing::ClearingError> {
+    ) -> Result<Option<EconomicEffectTerminalV1>, crate::clearing::ClearingError> {
         if settlement_outcome_digest != digest("unknown-outcome") {
-            return Err(chio_credit::clearing::ClearingError::AuthorityVerification);
+            return Err(crate::clearing::ClearingError::AuthorityVerification);
         }
         Ok(None)
     }
@@ -652,12 +675,23 @@ fn signed_reconciliation(
             disposition_authority_key_epoch: 1,
             observed_at_unix_ms,
         },
-        &Keypair::from_seed(&[52; 32]),
+        &subject(52),
     )?)
 }
 
-fn reconciliation_trust() -> ClearingAuthorityTrustV1 {
-    ClearingAuthorityTrustV1 {
+fn reconciliation_trust() -> Result<ClearingAuthorityTrustV1, Box<dyn std::error::Error>> {
+    trust_at(506)
+}
+
+fn trust_at(
+    trusted_time_unix_ms: u64,
+) -> Result<ClearingAuthorityTrustV1, Box<dyn std::error::Error>> {
+    Ok(ClearingAuthorityTrustV1 {
+        governance_scope_id: "clearing-governance".to_owned(),
+        participant_keys: KeySet::from_untrusted_keys(
+            [Keypair::from_seed(&[54; 32]).public_key()],
+        )?,
+        admission_time_unix_ms: 100,
         clearing_authority_id: "clearing-authority".to_owned(),
         clearing_authority_key: Keypair::from_seed(&[51; 32]).public_key(),
         clearing_authority_key_epoch: 1,
@@ -667,8 +701,8 @@ fn reconciliation_trust() -> ClearingAuthorityTrustV1 {
         obligation_authority_id: "obligation-authority".to_owned(),
         obligation_authority_key: Keypair::from_seed(&[52; 32]).public_key(),
         obligation_key_epoch: 1,
-        trusted_time_unix_ms: 506,
-    }
+        trusted_time_unix_ms,
+    })
 }
 
 #[test]
@@ -724,7 +758,7 @@ fn finalization_and_abort_compete_on_one_complete_external_projection() -> TestR
             abort_digest: digest("abort"),
             zero_dispatch_proof_digest: digest("zero-dispatch"),
             authority_digest: digest("abort-authority"),
-            frost_burn_checkpoint_digest: None,
+            quorum_burn_checkpoint_digest: None,
         },
         502,
     )?;
@@ -737,24 +771,23 @@ fn finalization_and_abort_compete_on_one_complete_external_projection() -> TestR
     );
 
     let current_view = signed_view(1, digest("checkpoint-1"), proposed_heads)?;
-    let verified_current = verify_economic_state_view(current_view.clone(), &pins())?;
+    let verified_current = verify_economic_state_view(current_view.clone(), &pins()?)?;
     let finalizing_batch = signed_batch(&finalizing, &current_view)?;
     let aborting_batch = signed_batch(&aborting, &current_view)?;
     let mut proofs = BTreeMap::new();
     proofs.insert(finalizing.proof().digest()?, finalizing.proof().clone());
     proofs.insert(aborting.proof().digest()?, aborting.proof().clone());
-    let verifier =
-        ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(DirectAuthority));
+    let verifier = ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(DIRECT));
     let finalizing_advance = verify_economic_state_batch_advance(
         &verified_current,
         finalizing_batch,
-        &pins(),
+        &pins()?,
         &verifier,
     )?;
     verify_economic_state_batch_advance(
         &verified_current,
         aborting_batch.clone(),
-        &pins(),
+        &pins()?,
         &verifier,
     )?;
 
@@ -768,13 +801,13 @@ fn finalization_and_abort_compete_on_one_complete_external_projection() -> TestR
             .map(|transition| transition.next_head.clone())
             .collect(),
     )?;
-    let verified_committed = verify_economic_state_view(committed_view, &pins())?;
-    verify_economic_state_batch_commit(&finalizing_advance, &verified_committed, &pins())?;
+    let verified_committed = verify_economic_state_view(committed_view, &pins()?)?;
+    verify_economic_state_batch_commit(&finalizing_advance, &verified_committed, &pins()?)?;
     assert!(matches!(
         verify_economic_state_batch_advance(
             &verified_committed,
             aborting_batch,
-            &pins(),
+            &pins()?,
             &verifier,
         ),
         Err(EconomicStateAnchorError::InvalidView(
@@ -784,9 +817,9 @@ fn finalization_and_abort_compete_on_one_complete_external_projection() -> TestR
 
     let mut omitted = signed_batch(&aborting, &current_view)?;
     omitted.transitions.pop();
-    omitted.seal(&anchor_key())?;
+    omitted.seal(&anchor_signer(), &pins()?)?;
     assert!(matches!(
-        verify_economic_state_batch_advance(&verified_current, omitted, &pins(), &verifier),
+        verify_economic_state_batch_advance(&verified_current, omitted, &pins()?, &verifier),
         Err(EconomicStateAnchorError::TransitionProofRejected(_))
     ));
     Ok(())
@@ -859,59 +892,49 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
                 abort_digest: digest("abort"),
                 zero_dispatch_proof_digest: digest("zero-dispatch"),
                 authority_digest: digest("abort-authority"),
-                frost_burn_checkpoint_digest: None,
+                quorum_burn_checkpoint_digest: None,
             },
             503,
         ),
         Err(ClearingError::IllegalLifecycleTransition)
     ));
 
-    let finalized = compose_clearing_lifecycle_transition(
-        &finalizing_head,
-        &anchored,
-        ClearingRoundTransitionV1::Finalize {
-            finalization_digest: digest("finalization"),
-            frost: EconomicFrostBindingV1 {
-                authorization_slot_id: digest("authorization-slot"),
-                authorization_id: digest("authorization"),
-                action_digest: digest("finalization-action"),
-                signed_envelope_digest: digest("frost-envelope"),
-            },
-        },
-        503,
-    )?;
+    let finalized = compose_structural_finalize(&finalizing_head, &anchored, 503)?;
     let finalized_heads = next_heads(&finalized);
     let finalized_head = finalized_heads[0].clone();
     let finalized_obligations = anchored_obligations(&inputs, &finalized_heads)
         .ok_or("projection omitted an obligation head")?;
 
     let current_view = signed_view(1, digest("finalizing-checkpoint"), finalizing_heads)?;
-    let verified_current = verify_economic_state_view(current_view.clone(), &pins())?;
+    let verified_current = verify_economic_state_view(current_view.clone(), &pins()?)?;
     let finalized_batch = signed_batch(&finalized, &current_view)?;
     let proof_digest = finalized.proof().digest()?;
     let proofs = BTreeMap::from([(proof_digest, finalized.proof().clone())]);
-    let direct_verifier = ClearingLifecycleBatchVerifier::new(
-        Arc::new(Proofs(proofs.clone())),
-        Arc::new(DirectAuthority),
-    );
+    let direct_verifier =
+        ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs.clone())), Arc::new(DIRECT));
     assert!(matches!(
         verify_economic_state_batch_advance(
             &verified_current,
             finalized_batch.clone(),
-            &pins(),
+            &pins()?,
             &direct_verifier,
         ),
         Err(EconomicStateAnchorError::AuthorizationMismatch(key))
             if key.resource_family == "clearing_round"
     ));
-    let matching_verifier =
-        ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(MatchingAuthority));
-    verify_economic_state_batch_advance(
-        &verified_current,
-        finalized_batch,
-        &pins(),
-        &matching_verifier,
-    )?;
+    // A replayed completion is history, never authority for a new write.
+    let historical_verifier =
+        ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(HISTORICAL));
+    assert!(matches!(
+        verify_economic_state_batch_advance(
+            &verified_current,
+            finalized_batch,
+            &pins()?,
+            &historical_verifier,
+        ),
+        Err(EconomicStateAnchorError::TransitionProofRejected(key))
+            if key.resource_family == "clearing_round"
+    ));
 
     assert!(matches!(
         compose_clearing_lifecycle_transition(
@@ -921,7 +944,7 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
                 abort_digest: digest("late-abort"),
                 zero_dispatch_proof_digest: digest("zero-dispatch"),
                 authority_digest: digest("abort-authority"),
-                frost_burn_checkpoint_digest: Some(digest("burned-slot")),
+                quorum_burn_checkpoint_digest: Some(digest("burned-slot")),
             },
             504,
         ),
@@ -935,7 +958,7 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
         &finalized_obligations,
         &first_intent,
         first_slot.clone(),
-        504,
+        &trust_at(504)?,
     )?;
     validate_schema(
         "clearing-round-transition-proof.v1.json",
@@ -953,21 +976,19 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
     let mut dispatch_view = signed_view(2, digest("finalized-checkpoint"), finalized_heads)?;
     dispatch_view.absent_resource_keys = vec![first_slot.resource_head_key()];
     dispatch_view.absent_request_keys = vec![first_slot.request.key()];
-    dispatch_view.seal(&anchor_key())?;
-    let verified_dispatch_view = verify_economic_state_view(dispatch_view.clone(), &pins())?;
+    dispatch_view.seal(&anchor_signer(), &pins()?)?;
+    let verified_dispatch_view = verify_economic_state_view(dispatch_view.clone(), &pins()?)?;
     let dispatch_batch = signed_batch(&first_dispatch, &dispatch_view)?;
     let dispatch_proofs = BTreeMap::from([(
         first_dispatch.proof().digest()?,
         first_dispatch.proof().clone(),
     )]);
-    let dispatch_verifier = ClearingLifecycleBatchVerifier::new(
-        Arc::new(Proofs(dispatch_proofs)),
-        Arc::new(DirectAuthority),
-    );
+    let dispatch_verifier =
+        ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(dispatch_proofs)), Arc::new(DIRECT));
     verify_economic_state_batch_advance(
         &verified_dispatch_view,
         dispatch_batch.clone(),
-        &pins(),
+        &pins()?,
         &dispatch_verifier,
     )?;
     let mut substituted_slot = dispatch_batch.clone();
@@ -989,12 +1010,12 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
             prepared.effect_slot_digest = substituted_slot_digest.clone();
         }
     }
-    substituted_slot.seal(&anchor_key())?;
+    substituted_slot.seal(&anchor_signer(), &pins()?)?;
     assert!(matches!(
         verify_economic_state_batch_advance(
             &verified_dispatch_view,
             substituted_slot,
-            &pins(),
+            &pins()?,
             &dispatch_verifier,
         ),
         Err(EconomicStateAnchorError::TransitionProofRejected(key))
@@ -1004,12 +1025,12 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
     incomplete_dispatch
         .transitions
         .retain(|transition| transition.resource_key.resource_id != inputs[0].atom.obligation_id());
-    incomplete_dispatch.seal(&anchor_key())?;
+    incomplete_dispatch.seal(&anchor_signer(), &pins()?)?;
     assert!(matches!(
         verify_economic_state_batch_advance(
             &verified_dispatch_view,
             incomplete_dispatch,
-            &pins(),
+            &pins()?,
             &dispatch_verifier,
         ),
         Err(EconomicStateAnchorError::TransitionProofRejected(key))
@@ -1048,7 +1069,7 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
         &dispatching_obligations,
         &second_intent,
         second_slot,
-        505,
+        &trust_at(505)?,
     )?;
     let second_round_head = second_dispatch
         .transitions()
@@ -1073,7 +1094,7 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
             &dispatching_obligations,
             &second_intent,
             reused_operation,
-            505,
+            &trust_at(505)?,
         ),
         Err(ClearingError::AuthorityVerification)
     ));
@@ -1116,28 +1137,20 @@ fn terminal_clearing_transitions_require_a_dedicated_projection() -> TestResult 
     let finalizing_head = finalizing_heads[0].clone();
     anchored = anchored_obligations(&inputs, &finalizing_heads)
         .ok_or("finalization omitted an obligation head")?;
-    let finalized = compose_clearing_lifecycle_transition(
-        &finalizing_head,
-        &anchored,
-        ClearingRoundTransitionV1::Finalize {
-            finalization_digest: digest("finalization"),
-            frost: EconomicFrostBindingV1 {
-                authorization_slot_id: digest("authorization-slot"),
-                authorization_id: digest("authorization"),
-                action_digest: digest("finalization-action"),
-                signed_envelope_digest: digest("frost-envelope"),
-            },
-        },
-        503,
-    )?;
+    let finalized = compose_structural_finalize(&finalizing_head, &anchored, 503)?;
     let finalized_heads = next_heads(&finalized);
     let finalized_head = finalized_heads[0].clone();
     anchored = anchored_obligations(&inputs, &finalized_heads)
         .ok_or("finalized projection omitted an obligation head")?;
     let intent = signed_dispatch_intent(&core.digest()?, "terminal")?;
     let slot = dispatch_slot(&finalized_head, &intent, "terminal")?;
-    let dispatch =
-        compose_clearing_dispatch_transition(&finalized_head, &anchored, &intent, slot, 504)?;
+    let dispatch = compose_clearing_dispatch_transition(
+        &finalized_head,
+        &anchored,
+        &intent,
+        slot,
+        &trust_at(504)?,
+    )?;
     let dispatch_heads = next_heads(&dispatch);
     let dispatching_head = dispatch_heads
         .iter()
@@ -1172,7 +1185,7 @@ fn terminal_clearing_transitions_require_a_dedicated_projection() -> TestResult 
                 transition,
                 505,
             ),
-            Err(chio_credit::clearing::ClearingError::IllegalLifecycleTransition)
+            Err(crate::clearing::ClearingError::IllegalLifecycleTransition)
         ));
     }
     Ok(())
@@ -1208,8 +1221,7 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
         disposition_authority_key_epoch: 1,
         observed_at_unix_ms: 506,
     };
-    let reconciliation =
-        SignedClearingSettlementReconciliationV1::sign(body, &Keypair::from_seed(&[52; 32]))?;
+    let reconciliation = SignedClearingSettlementReconciliationV1::sign(body, &subject(52))?;
     validate_schema(
         "clearing-settlement-reconciliation.v1.json",
         &reconciliation,
@@ -1220,7 +1232,7 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
         &committed_slot_head,
         &fixture.intent,
         &reconciliation,
-        &reconciliation_trust(),
+        &reconciliation_trust()?,
         &SettledOutcome,
     )?;
     assert_eq!(projection.transitions().len(), fixture.inputs.len() + 2);
@@ -1274,13 +1286,12 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
             .map(|obligation| obligation.head.clone()),
     );
     let current_view = signed_view(5, digest("reconciliation-checkpoint"), current_heads)?;
-    let verified_current = verify_economic_state_view(current_view.clone(), &pins())?;
+    let verified_current = verify_economic_state_view(current_view.clone(), &pins()?)?;
     let batch = signed_batch(&projection, &current_view)?;
     let proofs = BTreeMap::from([(projection.proof().digest()?, projection.proof().clone())]);
-    let verifier =
-        ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(DirectAuthority));
+    let verifier = ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(DIRECT));
     assert!(matches!(
-        verify_economic_state_batch_advance(&verified_current, batch, &pins(), &verifier),
+        verify_economic_state_batch_advance(&verified_current, batch, &pins()?, &verifier),
         Err(EconomicStateAnchorError::TransitionProofRejected(key))
             if key.resource_family == "clearing_round"
     ));
@@ -1307,7 +1318,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         &committed_slot_head,
         &fixture.intent,
         &no_effect_reconciliation,
-        &reconciliation_trust(),
+        &reconciliation_trust()?,
         &PermanentNoEffectOutcome,
     )?;
     let no_effect_heads = next_heads(&no_effect);
@@ -1323,7 +1334,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         &no_effect_obligations,
         &fixture.intent,
         retry_slot.clone(),
-        507,
+        &trust_at(507)?,
     )?;
     let retry_round = next_heads(&retry)
         .into_iter()
@@ -1357,7 +1368,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         &committed_slot_head,
         &fixture.intent,
         &unknown_reconciliation,
-        &reconciliation_trust(),
+        &reconciliation_trust()?,
         &UnknownOutcome,
     )?;
     let unknown_heads = next_heads(&unknown);
@@ -1379,7 +1390,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
             &unknown_obligations,
             &fixture.intent,
             blocked_retry_slot,
-            507,
+            &trust_at(507)?,
         ),
         Err(ClearingError::IllegalLifecycleTransition)
     ));
@@ -1390,7 +1401,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         &unknown_obligations,
         &remaining_intent,
         remaining_slot,
-        507,
+        &trust_at(507)?,
     )?;
 
     let settled_reconciliation = signed_reconciliation(
@@ -1400,7 +1411,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         unknown_slot_head,
         ClearingSettlementObservedStatusV1::Settled,
     )?;
-    let mut trust = reconciliation_trust();
+    let mut trust = reconciliation_trust()?;
     trust.trusted_time_unix_ms = 508;
     let resolved = compose_clearing_reconciliation_transition(
         unknown_round_head,
@@ -1454,7 +1465,7 @@ fn aborted_round_releases_every_reservation_in_the_winning_batch() -> TestResult
             abort_digest: abort_digest.clone(),
             zero_dispatch_proof_digest: zero_dispatch_proof_digest.clone(),
             authority_digest: authority_digest.clone(),
-            frost_burn_checkpoint_digest: None,
+            quorum_burn_checkpoint_digest: None,
         },
         501,
     )?;

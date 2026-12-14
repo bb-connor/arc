@@ -12,12 +12,16 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
         &participant_authority,
         &obligation_authority,
     )?;
-    let mut authority_trust = trust(&participant_authority, &obligation_authority);
+    let mut authority_trust = trust(&participant_authority, &obligation_authority)?;
     let output = compute_netting_round(&request, &authority_trust)?;
     assert!(output.intents.is_empty());
     assert_eq!(output.output_manifest.settlement_intent_count, 0);
-    let signed_output =
-        sign_netting_round(&request, &output, &authority_trust, &participant_authority)?;
+    let signed_output = sign_netting_round(
+        &request,
+        &output,
+        &authority_trust,
+        &subject(&participant_authority),
+    )?;
     let reserved = ClearingRoundLifecycleRecordV1::reserved(&output.core)?;
     let reserved_head = clearing_head(&reserved)?;
     let anchored = anchored_obligations(&request.obligations, &output.core.governance_scope_id)?;
@@ -26,7 +30,7 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
         &anchored,
         ClearingRoundTransitionV1::Propose {
             output_manifest_digest: output.output_manifest.digest()?,
-            authority_digest: signed_output.output_manifest.digest()?,
+            authority_digest: signed_output.output_manifest.body_ref()?.to_hex(),
         },
         501,
     )?;
@@ -61,20 +65,23 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
         .ok_or("finalization omitted the round head")?;
     let finalizing_obligations =
         advance_anchored_obligations(&request.obligations, &finalizing_heads)?;
-    let finalized = compose_clearing_lifecycle_transition(
+    // Live finalization needs a federation-verified certificate over a
+    // sealed log, which no test can produce. Compose the structural step.
+    let finalized = super::super::super::compose_lifecycle_transition(
         finalizing_head,
         &finalizing_obligations,
         ClearingRoundTransitionV1::Finalize {
             finalization_digest: digest("zero-intent-finalization"),
-            frost: EconomicFrostBindingV1 {
+            quorum: EconomicQuorumBindingV1 {
                 authorization_slot_id: digest("zero-intent-authorization-slot"),
                 authorization_id: digest("zero-intent-authorization"),
                 action_digest: digest("zero-intent-finalization-action"),
-                signed_envelope_digest: digest("zero-intent-frost-envelope"),
+                signer_set_digest: digest("zero-intent-signer-set"),
             },
         },
         503,
     )?;
+
     let finalized_heads = finalized
         .transitions()
         .iter()
@@ -96,7 +103,8 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
         digest("zero-intent-reconciliation-authority"),
         504,
     )?;
-    let signed = SignedClearingZeroIntentReconciliationV1::sign(body, &obligation_authority)?;
+    let signed =
+        SignedClearingZeroIntentReconciliationV1::sign(body, &subject(&obligation_authority))?;
     validate_schema("clearing-zero-intent-reconciliation.v1.json", &signed)?;
     let projection = compose_clearing_zero_intent_reconciliation_transition(
         finalized_head,
@@ -128,34 +136,36 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
     let pins = lifecycle_pins(&authority_trust);
     assert_eq!(
         verify_clearing_lifecycle_replay_authority(finalized_head, &replay, &pins, None, None,)?,
-        EconomicTransitionAuthorizationV1::Direct
+        ClearingReplayResultV1::Direct
     );
     let view = signed_anchor_view(finalized_heads.clone(), 504)?;
-    let verified_view = verify_economic_state_view(view.clone(), &state_anchor_pins())?;
+    let verified_view = verify_economic_state_view(view.clone(), &state_anchor_pins()?)?;
     let batch = signed_projection_batch(&projection, &view)?;
     let verifier = ClearingLifecycleReplayBatchVerifier::new(replay, pins, None, None)?;
     verify_economic_state_batch_advance(
         &verified_view,
         batch.clone(),
-        &state_anchor_pins(),
+        &state_anchor_pins()?,
         &verifier,
     )?;
     let mut substituted_clock = batch;
     substituted_clock.transitions[0]
         .next_head
         .trusted_clock_high_water += 1;
-    substituted_clock.seal(&state_anchor_key())?;
+    substituted_clock.seal(&state_anchor_signer(), &state_anchor_pins()?)?;
     assert!(verify_economic_state_batch_advance(
         &verified_view,
         substituted_clock,
-        &state_anchor_pins(),
+        &state_anchor_pins()?,
         &verifier,
     )
     .is_err());
     let mut malformed = signed;
     malformed.body.empty_intent_root = digest("nonempty-intent-root");
-    malformed =
-        SignedClearingZeroIntentReconciliationV1::sign(malformed.body, &obligation_authority)?;
+    malformed = SignedClearingZeroIntentReconciliationV1::sign(
+        malformed.body,
+        &subject(&obligation_authority),
+    )?;
     assert!(compose_clearing_zero_intent_reconciliation_transition(
         finalized_head,
         &finalized_obligations,

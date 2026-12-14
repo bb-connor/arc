@@ -145,6 +145,42 @@ impl Signer for FrozenSigner {
     }
 }
 
+/// Follows the installed snapshot, so a background checkpoint writer signs
+/// each batch with the Checkpoint slot current at that batch, never with a
+/// signer captured when the store was attached.
+pub(in crate::kernel) struct CurrentCheckpointSigner {
+    authorities: Arc<arc_swap::ArcSwap<KernelAuthoritySnapshot>>,
+}
+
+impl CurrentCheckpointSigner {
+    pub(in crate::kernel) fn role_signer(
+        authorities: Arc<arc_swap::ArcSwap<KernelAuthoritySnapshot>>,
+    ) -> RoleSigner {
+        RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(Self { authorities }))
+    }
+}
+
+fn unresolved_checkpoint() -> chio_core_types::Error {
+    chio_core_types::Error::UnresolvedSigner {
+        role: AuthorityRole::Checkpoint,
+    }
+}
+
+impl Signer for CurrentCheckpointSigner {
+    fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+        let snapshot = self.authorities.load();
+        let slot = snapshot.authorities().checkpoint.as_ref();
+        slot.map(|slot| slot.key.clone())
+            .ok_or_else(unresolved_checkpoint)
+    }
+
+    fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+        let snapshot = self.authorities.load();
+        let slot = snapshot.authorities().checkpoint.as_ref();
+        slot.ok_or_else(unresolved_checkpoint)?.signer.sign(message)
+    }
+}
+
 struct Slot {
     signer: RoleSigner,
     key: PublicKey,
@@ -357,6 +393,16 @@ impl KernelAuthorities {
                 })
             })
             .transpose()
+    }
+
+    /// The Checkpoint slot for a caller that must issue a checkpoint now.
+    pub(in crate::kernel) fn require_checkpoint(
+        &self,
+    ) -> Result<CheckpointSigner<'_>, KernelAuthoritiesError> {
+        self.checkpoint()?
+            .ok_or(KernelAuthoritiesError::MissingSlot {
+                role: AuthorityRole::Checkpoint,
+            })
     }
 
     #[must_use]

@@ -14,7 +14,7 @@
 //! `serde_json` decoder, and downstream schema-shape checks.
 //!
 //! Arbitrary fuzzer bytes can almost never produce a valid
-//! Ed25519 signature against the fixed-issuer keypair, so the verifier
+//! ML-DSA-87 signature against the fixed-issuer keypair, so the verifier
 //! always returns at the signature-check step before reaching the
 //! payload-shape branch (`vc` typed-claim shape, `cnf.jwk`,
 //! `iat`/`nbf`/`exp` consistency). To get coverage on those paths
@@ -27,15 +27,15 @@
 //! `Result` is discarded on purpose: any panic surfaces as a libFuzzer
 //! crash; `Err(_)` is the fail-closed expected result.
 //!
-//! The issuer keypair is fixed via [`Keypair::from_seed`] with a constant
-//! 32-byte seed, wrapped in a [`OnceLock`] so the keypair is materialised
-//! once per fuzzer process. Varying the issuer key across iterations would
+//! The issuer key is fixed via `Keypair::from_seed` with a constant
+//! 32-byte seed and pinned in a [`KeySet`] held in a [`OnceLock`], so it is
+//! materialised once per fuzzer process. Varying the issuer key across iterations would
 //! mask parse-path failures behind signature-mismatch errors that the
 //! verifier reports before reaching the body of the JWT-VC schema check.
 
 use std::sync::OnceLock;
 
-use chio_core::{Keypair, PublicKey};
+use chio_core::{crypto::KeySet, Keypair};
 
 use crate::{
     verify_chio_passport_jwt_vc_json, verify_oid4vp_direct_post_response,
@@ -57,11 +57,15 @@ const FUZZ_ISSUER_SEED: [u8; 32] = [
 /// time-claim path is reachable from arbitrary bytes regardless.
 const FUZZ_NOW: u64 = 1_710_000_200;
 
-/// Build the issuer public key once per process. `Keypair::from_seed` is
-/// infallible for a fixed 32-byte seed, so this is guaranteed to succeed.
-fn issuer_public_key() -> &'static PublicKey {
-    static ISSUER: OnceLock<PublicKey> = OnceLock::new();
-    ISSUER.get_or_init(|| Keypair::from_seed(&FUZZ_ISSUER_SEED).public_key())
+/// The pinned issuer key set, built once per process. A one-key set cannot
+/// repeat an entry, so construction cannot fail; an empty set would still
+/// refuse every input.
+fn issuer_keys() -> &'static KeySet {
+    static ISSUER: OnceLock<KeySet> = OnceLock::new();
+    ISSUER.get_or_init(|| {
+        KeySet::from_untrusted_keys([Keypair::from_seed(&FUZZ_ISSUER_SEED).public_key()])
+            .unwrap_or_default()
+    })
 }
 
 /// Drive arbitrary bytes through the Chio JWT-VC verify trust boundary.
@@ -75,19 +79,19 @@ fn issuer_public_key() -> &'static PublicKey {
 /// signature check requires a key controlled by the issuer keypair above.
 ///
 /// Arbitrary fuzzer bytes almost never produce a valid
-/// Ed25519 signature, so the verifier always returns at the
+/// ML-DSA-87 signature, so the verifier always returns at the
 /// signature-check step before reaching the payload-shape branches
 /// (`vc` typed-claim shape, `cnf.jwk`, `iat`/`nbf`/`exp` consistency).
 /// We therefore additionally drive the same bytes through
 /// `serde_json::from_slice` against the typed envelope and
 /// verification-result structs so the schema layer
 /// (`deny_unknown_fields` plus camelCase rename plus typed
-/// `PortableEd25519Jwk` decode) gets exercised on every iteration.
+/// `PortableAkpJwk` decode) gets exercised on every iteration.
 /// The `Result`s are discarded; panics are the only fuzz finding.
 pub fn fuzz_jwt_vc_verify(data: &[u8]) {
     // Trust-boundary path: compact-JWT string -> verify pipeline.
     if let Ok(compact) = std::str::from_utf8(data) {
-        let _ = verify_chio_passport_jwt_vc_json(compact, issuer_public_key(), FUZZ_NOW);
+        let _ = verify_chio_passport_jwt_vc_json(compact, issuer_keys(), FUZZ_NOW);
     }
 
     // Schema-shape paths: typed deserialization for envelope and
@@ -156,8 +160,8 @@ fn oid4vp_request_fixture() -> &'static Oid4vpRequestObject {
 /// `state`, `response_uri`, the credential `id/format/vct`, and the
 /// validity window. The fixture's nonce/state/audience guarantee that no
 /// arbitrary byte stream can satisfy the post-decode equality checks, so
-/// `Ok(_)` is unreachable. The issuer key is the same fixture-controlled
-/// keypair as [`fuzz_jwt_vc_verify`] for symmetry across the two targets.
+/// `Ok(_)` is unreachable. The issuer key set is the same fixture-pinned
+/// set as [`fuzz_jwt_vc_verify`] for symmetry across the two targets.
 pub fn fuzz_oid4vp_presentation(data: &[u8]) {
     let Ok(compact) = std::str::from_utf8(data) else {
         return;
@@ -166,7 +170,7 @@ pub fn fuzz_oid4vp_presentation(data: &[u8]) {
     let _ = verify_oid4vp_direct_post_response(
         compact,
         oid4vp_request_fixture(),
-        issuer_public_key(),
+        issuer_keys(),
         FUZZ_NOW,
     );
 }
