@@ -590,8 +590,8 @@ async fn full_flow_revocation_cascade() {
         delegation_chain: vec![link],
         aggregate_invocation_budget: None,
     };
-    let cap_b =
-        CapabilityToken::sign(cap_b_body, &fixture.capability_signer()).expect("sign delegated cap");
+    let cap_b = CapabilityToken::sign(cap_b_body, &fixture.capability_signer())
+        .expect("sign delegated cap");
 
     // Before revocation, B should work.
     let req_ok = ToolCallRequest {

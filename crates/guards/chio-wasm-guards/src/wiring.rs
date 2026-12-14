@@ -124,8 +124,8 @@ pub fn build_guard_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_kernel::{GuardContext, GuardDecision, KernelError};
     use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+    use chio_kernel::{GuardContext, GuardDecision, KernelError};
     use sha2::{Digest, Sha256};
     use std::io::Write;
 
@@ -456,7 +456,11 @@ mod tests {
             sha256_hex(MINIMAL_WASM),
             pin(&foreign).id().to_hex(),
         );
-        std::fs::write(dir.path().join(crate::manifest::MANIFEST_FILENAME), manifest).unwrap();
+        std::fs::write(
+            dir.path().join(crate::manifest::MANIFEST_FILENAME),
+            manifest,
+        )
+        .unwrap();
         let path = wasm_path.to_str().unwrap();
         write_sidecar(path, MINIMAL_WASM, "test-guard", &foreign);
 

@@ -515,7 +515,8 @@ mod tests {
 
     // -- Deserialization tests ------------------------------------------------
 
-    const TEST_SIGNER_HEX: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const TEST_SIGNER_HEX: &str =
+        "1111111111111111111111111111111111111111111111111111111111111111";
 
     #[test]
     fn manifest_deserializes_from_valid_yaml() {
@@ -853,7 +854,10 @@ config:
         let (signer, key) = publisher(7);
         let signed = sign_module(&signer, SIGN_TEST_WASM, "g", "0.1.0").unwrap();
         assert_eq!(signed.signer, key.id());
-        assert_eq!(signed.module_hash, hex::encode(Sha256::digest(SIGN_TEST_WASM)));
+        assert_eq!(
+            signed.module_hash,
+            hex::encode(Sha256::digest(SIGN_TEST_WASM))
+        );
 
         let verified = verify(SIGN_TEST_WASM, &signed, &key, &trusted(&[&key])).unwrap();
         assert_eq!(verified.bytes(), SIGN_TEST_WASM);
@@ -921,7 +925,10 @@ config:
         let mut tampered = SIGN_TEST_WASM.to_vec();
         tampered.push(0xAA);
         let err = verify(&tampered, &signed, &key, &trusted(&[&key])).unwrap_err();
-        assert!(matches!(err, WasmGuardError::HashMismatch { .. }), "{err:?}");
+        assert!(
+            matches!(err, WasmGuardError::HashMismatch { .. }),
+            "{err:?}"
+        );
     }
 
     #[test]
@@ -1138,8 +1145,11 @@ config:
         let dir = tempfile::tempdir().unwrap();
         let wasm_path = dir.path().join("g.wasm");
         std::fs::write(&wasm_path, SIGN_TEST_WASM).unwrap();
-        std::fs::write(dir.path().join(format!("g.wasm{SIGNATURE_SUFFIX}")), b"{not-json")
-            .unwrap();
+        std::fs::write(
+            dir.path().join(format!("g.wasm{SIGNATURE_SUFFIX}")),
+            b"{not-json",
+        )
+        .unwrap();
         let (_, key) = publisher(7);
 
         assert!(verify_guard_signature(

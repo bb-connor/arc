@@ -953,7 +953,9 @@ mod tests {
             pin.to_hex(),
         );
         std::fs::write(
-            path.parent().unwrap().join(crate::manifest::MANIFEST_FILENAME),
+            path.parent()
+                .unwrap()
+                .join(crate::manifest::MANIFEST_FILENAME),
             manifest,
         )
         .unwrap();
@@ -1009,7 +1011,13 @@ mod tests {
         let path = dir.path().join("guard.wasm");
         let module = b"\x00asm\x01\x00\x00\x00";
         let (signer, trusted) = test_trust();
-        write_signed_module(&path, module, "bounded-module", Some(&signer), signer_id(&signer));
+        write_signed_module(
+            &path,
+            module,
+            "bounded-module",
+            Some(&signer),
+            signer_id(&signer),
+        );
 
         let mut runtime = WasmGuardRuntime::new();
         let mut loaded = Vec::new();
@@ -1076,7 +1084,13 @@ mod tests {
         let path = dir.path().join("guard.wasm");
         let module = b"\x00asm\x01\x00\x00\x00";
         let (signer, trusted) = test_trust();
-        write_signed_module(&path, module, "other-module", Some(&signer), signer_id(&signer));
+        write_signed_module(
+            &path,
+            module,
+            "other-module",
+            Some(&signer),
+            signer_id(&signer),
+        );
 
         let error = load_with_factory_probe(&module_config(&path, 1024), &trusted);
         assert!(
