@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::PublicKey;
 use chio_core_types::receipt::metadata::GuardEvidence;
 use chio_http_core::{
     AuthMethod, CallerIdentity, ChioHttpRequest, HttpAuthority, HttpAuthorityError,
-    HttpAuthorityEvaluation, HttpAuthorityInput, HttpAuthorityPolicy, HttpMethod, HttpReceipt,
-    Verdict,
+    HttpAuthorityEvaluation, HttpAuthorityInput, HttpAuthorityPolicy, HttpAuthoritySigners,
+    HttpMethod, HttpReceipt, Verdict,
 };
 use chio_kernel::stop::StopControl;
 use chio_kernel::{ApprovalStore, ReceiptStore, RevocationStore, SignedExecutionNonce};
@@ -88,75 +88,76 @@ impl RequestEvaluator {
     /// opted into through the constructor name so an embedder never gets
     /// in-memory audit state by mistake. Durable-by-default construction goes
     /// through [`RequestEvaluator::new_with_durable_stores`].
-    pub fn new_ephemeral(routes: Vec<RouteEntry>, keypair: Keypair, policy_hash: String) -> Self {
-        Self::new_ephemeral_with_trusted_capability_issuers(
+    pub fn new_ephemeral(
+        routes: Vec<RouteEntry>,
+        signers: HttpAuthoritySigners,
+        policy_hash: String,
+    ) -> Result<Self, HttpAuthorityError> {
+        Self::new_ephemeral_with_approval_store_and_trusted_capability_issuers(
             routes,
-            keypair,
+            signers,
             policy_hash,
+            Arc::new(chio_kernel::InMemoryApprovalStore::new()),
             Vec::new(),
         )
     }
 
-    /// Ephemeral evaluator with additional trusted capability issuers; see
+    /// Ephemeral evaluator with explicitly trusted capability issuers; see
     /// [`RequestEvaluator::new_ephemeral`].
     pub fn new_ephemeral_with_trusted_capability_issuers(
         routes: Vec<RouteEntry>,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
         trusted_capability_issuers: Vec<PublicKey>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, HttpAuthorityError> {
+        Self::new_ephemeral_with_approval_store_and_trusted_capability_issuers(
             routes,
-            allow_anonymous_reads: false,
-            authority: HttpAuthority::new_ephemeral_with_approval_store_and_trusted_issuers(
-                keypair,
-                policy_hash,
-                Arc::new(chio_kernel::InMemoryApprovalStore::new()),
-                trusted_capability_issuers,
-            ),
-            receipt_backend: BACKEND_EPHEMERAL,
-            revocation_backend: BACKEND_EPHEMERAL,
-        }
+            signers,
+            policy_hash,
+            Arc::new(chio_kernel::InMemoryApprovalStore::new()),
+            trusted_capability_issuers,
+        )
     }
 
     /// Ephemeral evaluator with a caller-provided approval store; see
     /// [`RequestEvaluator::new_ephemeral`].
     pub fn new_ephemeral_with_approval_store(
         routes: Vec<RouteEntry>,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
         approval_store: Arc<dyn ApprovalStore>,
-    ) -> Self {
+    ) -> Result<Self, HttpAuthorityError> {
         Self::new_ephemeral_with_approval_store_and_trusted_capability_issuers(
             routes,
-            keypair,
+            signers,
             policy_hash,
             approval_store,
             Vec::new(),
         )
     }
 
-    /// Ephemeral evaluator with a caller-provided approval store and additional
+    /// Ephemeral evaluator with a caller-provided approval store and explicitly
     /// trusted capability issuers; see [`RequestEvaluator::new_ephemeral`].
     pub fn new_ephemeral_with_approval_store_and_trusted_capability_issuers(
         routes: Vec<RouteEntry>,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
         approval_store: Arc<dyn ApprovalStore>,
         trusted_capability_issuers: Vec<PublicKey>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, HttpAuthorityError> {
+        let authority = HttpAuthority::builder()
+            .approval_store(approval_store)
+            .trusted_capability_issuers(trusted_capability_issuers)
+            .allow_ephemeral_receipt_log(true)
+            .allow_ephemeral_revocation_store(true)
+            .build(signers, policy_hash)?;
+        Ok(Self {
             routes,
             allow_anonymous_reads: false,
-            authority: HttpAuthority::new_ephemeral_with_approval_store_and_trusted_issuers(
-                keypair,
-                policy_hash,
-                approval_store,
-                trusted_capability_issuers,
-            ),
+            authority,
             receipt_backend: BACKEND_EPHEMERAL,
             revocation_backend: BACKEND_EPHEMERAL,
-        }
+        })
     }
 
     /// Build an evaluator whose embedded kernel is backed by durable stores when
@@ -168,7 +169,7 @@ impl RequestEvaluator {
     #[allow(clippy::too_many_arguments)]
     pub fn new_with_durable_stores(
         routes: Vec<RouteEntry>,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
         approval_store: Arc<dyn ApprovalStore>,
         trusted_capability_issuers: Vec<PublicKey>,
@@ -178,7 +179,7 @@ impl RequestEvaluator {
     ) -> Result<Self, HttpAuthorityError> {
         Self::new_with_durable_stores_and_admission(
             routes,
-            keypair,
+            signers,
             policy_hash,
             approval_store,
             trusted_capability_issuers,
@@ -194,7 +195,7 @@ impl RequestEvaluator {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_with_durable_stores_and_admission(
         routes: Vec<RouteEntry>,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
         approval_store: Arc<dyn ApprovalStore>,
         trusted_capability_issuers: Vec<PublicKey>,
@@ -250,7 +251,7 @@ impl RequestEvaluator {
         if let Some(authority) = dpop_replay_authority {
             builder = builder.dpop_replay_authority(authority);
         }
-        let authority = builder.build(keypair, policy_hash)?;
+        let authority = builder.build(signers, policy_hash)?;
 
         Ok(Self {
             routes,
@@ -571,7 +572,21 @@ mod tests {
         CHIO_HTTP_STATUS_SCOPE_FINAL,
     };
 
+    use crate::proxy::test_custody;
+    use crate::proxy::test_custody::VerifiesUnderCustody as _;
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner, Signer};
     use chio_test_support::prelude::*;
+
+    /// The sidecar's own Capability signer: the HTTP authority trusts its own
+    /// Capability slot.
+    fn own_capability_signer() -> RoleSigner {
+        test_custody::role_signer(AuthorityRole::Capability, test_custody::CAPABILITY)
+    }
+
+    /// An external issuer the operator trusts explicitly.
+    fn external_issuer() -> RoleSigner {
+        test_custody::issuer()
+    }
 
     fn registered_test_routes() -> Vec<RouteEntry> {
         [
@@ -602,9 +617,11 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
         }
-        let receipt_store: Arc<dyn chio_kernel::ReceiptStore> = Arc::new(
-            chio_store_sqlite::SqliteReceiptStore::open(dir.path().join("receipts.db"))?,
-        );
+        let receipt_store: Arc<dyn chio_kernel::ReceiptStore> =
+            Arc::new(chio_store_sqlite::SqliteReceiptStore::open(
+                dir.path().join("receipts.db"),
+                test_custody::signers().receipt_trust()?,
+            )?);
         let revocation_store: Arc<dyn chio_kernel::RevocationStore> = Arc::new(
             chio_store_sqlite::SqliteRevocationStore::open(dir.path().join("revocations.db"))?,
         );
@@ -624,7 +641,7 @@ mod tests {
         )?;
         let evaluator = RequestEvaluator::new_with_durable_stores_and_admission(
             registered_test_routes(),
-            Keypair::generate(),
+            test_custody::signers().http_authority_signers(),
             chio_core_types::sha256_hex(b"test-policy"),
             Arc::new(chio_kernel::InMemoryApprovalStore::new()),
             Vec::new(),
@@ -695,15 +712,17 @@ mod tests {
 
         let durable = open()?;
         assert!(durable.stop.status().stopped);
-        let receipt_store: Arc<dyn chio_kernel::ReceiptStore> = Arc::new(
-            chio_store_sqlite::SqliteReceiptStore::open(dir.path().join("receipts.db"))?,
-        );
+        let receipt_store: Arc<dyn chio_kernel::ReceiptStore> =
+            Arc::new(chio_store_sqlite::SqliteReceiptStore::open(
+                dir.path().join("receipts.db"),
+                test_custody::signers().receipt_trust()?,
+            )?);
         let revocation_store: Arc<dyn chio_kernel::RevocationStore> = Arc::new(
             chio_store_sqlite::SqliteRevocationStore::open(dir.path().join("revocations.db"))?,
         );
         let evaluator = RequestEvaluator::new_with_durable_stores_and_admission(
             registered_test_routes(),
-            Keypair::generate(),
+            test_custody::signers().http_authority_signers(),
             chio_core_types::sha256_hex(b"test-policy"),
             Arc::new(chio_kernel::InMemoryApprovalStore::new()),
             Vec::new(),
@@ -758,7 +777,7 @@ mod tests {
     fn durable_evaluator_requires_explicit_opt_in_for_ephemeral_revocation(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let mut headers = HashMap::new();
         headers.insert(
             "X-Chio-Capability".to_string(),
@@ -768,12 +787,14 @@ mod tests {
         let build = |file: &str,
                      allow_ephemeral: bool|
          -> Result<RequestEvaluator, Box<dyn std::error::Error>> {
-            let receipt_store: Arc<dyn chio_kernel::ReceiptStore> = Arc::new(
-                chio_store_sqlite::SqliteReceiptStore::open(dir.path().join(file))?,
-            );
+            let receipt_store: Arc<dyn chio_kernel::ReceiptStore> =
+                Arc::new(chio_store_sqlite::SqliteReceiptStore::open(
+                    dir.path().join(file),
+                    test_custody::signers().receipt_trust()?,
+                )?);
             Ok(RequestEvaluator::new_with_durable_stores(
                 registered_test_routes(),
-                keypair.clone(),
+                test_custody::signers().http_authority_signers(),
                 "test-policy".to_string(),
                 Arc::new(chio_kernel::InMemoryApprovalStore::new()),
                 Vec::new(),
@@ -823,7 +844,7 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let evaluator = RequestEvaluator::new_with_durable_stores(
             Vec::new(),
-            Keypair::generate(),
+            test_custody::signers().http_authority_signers(),
             "test-policy".to_string(),
             Arc::new(chio_kernel::InMemoryApprovalStore::new()),
             Vec::new(),
@@ -836,7 +857,7 @@ mod tests {
         Ok(())
     }
 
-    fn signed_capability_token_json(issuer: &Keypair, id: &str) -> String {
+    fn signed_capability_token_json(issuer: &RoleSigner, id: &str) -> String {
         signed_capability_token_json_with_scope(
             issuer,
             id,
@@ -848,16 +869,17 @@ mod tests {
     }
 
     fn signed_capability_token_json_with_scope(
-        issuer: &Keypair,
+        issuer: &RoleSigner,
         id: &str,
         scope: ChioScope,
     ) -> String {
         let now = chrono::Utc::now().timestamp() as u64;
+        let issuer_id = issuer.public_key().test_unwrap().id();
         let token = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: id.to_string(),
-                issuer: issuer.public_key(),
-                subject: issuer.public_key(),
+                issuer: issuer_id,
+                subject: issuer_id,
                 scope,
                 issued_at: now.saturating_sub(60),
                 expires_at: now + 3600,
@@ -916,16 +938,20 @@ mod tests {
 
     #[test]
     fn evaluate_get_allowed_with_explicit_anonymous_policy() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Get,
             operation_id: Some("listPets".to_string()),
             policy: PolicyDecision::SessionAllow,
         }];
-        let evaluator =
-            RequestEvaluator::new_ephemeral(routes, keypair.clone(), "test-policy".to_string())
-                .with_anonymous_reads(true);
+        let evaluator = RequestEvaluator::new_ephemeral(
+            routes,
+            test_custody::signers().http_authority_signers(),
+            "test-policy".to_string(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
 
         let result = evaluator
             .evaluate(
@@ -938,7 +964,7 @@ mod tests {
             )
             .test_unwrap();
         assert!(result.verdict.is_allowed());
-        assert!(result.receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(result.receipt.verifies_under_custody());
         assert_eq!(
             http_status_scope(result.receipt.metadata.as_ref()),
             Some(CHIO_HTTP_STATUS_SCOPE_DECISION)
@@ -947,15 +973,20 @@ mod tests {
 
     #[test]
     fn evaluate_chio_request_signed_denies_unsupported_approval_sets() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Get,
             operation_id: Some("listPets".to_string()),
             policy: PolicyDecision::SessionAllow,
         }];
-        let evaluator = RequestEvaluator::new_ephemeral(routes, keypair, "test-policy".to_string())
-            .with_anonymous_reads(true);
+        let evaluator = RequestEvaluator::new_ephemeral(
+            routes,
+            test_custody::signers().http_authority_signers(),
+            "test-policy".to_string(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
         let mut request = ChioHttpRequest::new(
             "req-unsupported-approvals".to_string(),
             HttpMethod::Get,
@@ -971,7 +1002,7 @@ mod tests {
         let result = evaluator.evaluate_chio_request(request, None).test_unwrap();
 
         assert!(result.verdict.is_denied());
-        assert!(result.receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(result.receipt.verifies_under_custody());
         assert!(result.receipt.evidence[0]
             .details
             .as_deref()
@@ -982,16 +1013,20 @@ mod tests {
 
     #[test]
     fn evaluate_chio_request_denies_spoofed_tool_identity_on_http_route() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Post,
             operation_id: Some("createPet".to_string()),
             policy: PolicyDecision::DenyByDefault,
         }];
-        let evaluator =
-            RequestEvaluator::new_ephemeral(routes, keypair.clone(), "test-policy".to_string())
-                .with_anonymous_reads(true);
+        let evaluator = RequestEvaluator::new_ephemeral(
+            routes,
+            test_custody::signers().http_authority_signers(),
+            "test-policy".to_string(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
         let capability = signed_capability_token_json_with_scope(
             &keypair,
             "cap-math-only",
@@ -1039,12 +1074,13 @@ mod tests {
 
     #[test]
     fn evaluate_denies_get_reserved_tools_path_without_capability() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let evaluator = RequestEvaluator::new_ephemeral(
             registered_test_routes(),
-            keypair,
+            test_custody::signers().http_authority_signers(),
             "test-policy".to_string(),
         )
+        .test_unwrap()
         .with_anonymous_reads(true);
 
         let result = evaluator
@@ -1068,12 +1104,13 @@ mod tests {
 
     #[test]
     fn evaluate_chio_request_allows_reserved_tools_path_context() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let evaluator = RequestEvaluator::new_ephemeral(
             registered_test_routes(),
-            keypair.clone(),
+            test_custody::signers().http_authority_signers(),
             "test-policy".to_string(),
         )
+        .test_unwrap()
         .with_anonymous_reads(true);
         let capability = signed_capability_token_json_with_scope(
             &keypair,
@@ -1119,12 +1156,13 @@ mod tests {
 
     #[test]
     fn evaluate_chio_request_denies_unmatched_http_path_with_spoofed_synthetic_pattern() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let evaluator = RequestEvaluator::new_ephemeral(
             registered_test_routes(),
-            keypair.clone(),
+            test_custody::signers().http_authority_signers(),
             "test-policy".to_string(),
         )
+        .test_unwrap()
         .with_anonymous_reads(true);
         let capability = signed_capability_token_json_with_scope(
             &keypair,
@@ -1173,12 +1211,13 @@ mod tests {
 
     #[test]
     fn evaluate_chio_request_denies_capability_for_different_tool_identity() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let evaluator = RequestEvaluator::new_ephemeral(
             registered_test_routes(),
-            keypair.clone(),
+            test_custody::signers().http_authority_signers(),
             "test-policy".to_string(),
         )
+        .test_unwrap()
         .with_anonymous_reads(true);
         let capability = signed_capability_token_json_with_scope(
             &keypair,
@@ -1224,12 +1263,13 @@ mod tests {
 
     #[test]
     fn evaluate_chio_request_allows_model_constrained_capability_when_metadata_matches() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let evaluator = RequestEvaluator::new_ephemeral(
             registered_test_routes(),
-            keypair.clone(),
+            test_custody::signers().http_authority_signers(),
             "test-policy".to_string(),
         )
+        .test_unwrap()
         .with_anonymous_reads(true);
         let capability = signed_capability_token_json_with_scope(
             &keypair,
@@ -1284,14 +1324,14 @@ mod tests {
 
     #[test]
     fn evaluate_chio_request_allows_capability_from_configured_external_issuer() {
-        let signer = Keypair::generate();
-        let external_issuer = Keypair::generate();
+        let external_issuer = external_issuer();
         let evaluator = RequestEvaluator::new_ephemeral_with_trusted_capability_issuers(
             registered_test_routes(),
-            signer,
+            test_custody::signers().http_authority_signers(),
             "test-policy".to_string(),
-            vec![external_issuer.public_key()],
-        );
+            vec![test_custody::issuer_key()],
+        )
+        .test_unwrap();
         let capability = signed_capability_token_json(&external_issuer, "cap-external");
 
         let mut request = ChioHttpRequest::new(
@@ -1317,16 +1357,20 @@ mod tests {
 
     #[test]
     fn evaluate_post_denied_without_capability() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Post,
             operation_id: Some("createPet".to_string()),
             policy: PolicyDecision::DenyByDefault,
         }];
-        let evaluator =
-            RequestEvaluator::new_ephemeral(routes, keypair.clone(), "test-policy".to_string())
-                .with_anonymous_reads(true);
+        let evaluator = RequestEvaluator::new_ephemeral(
+            routes,
+            test_custody::signers().http_authority_signers(),
+            "test-policy".to_string(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
 
         let result = evaluator
             .evaluate(
@@ -1340,7 +1384,7 @@ mod tests {
             .test_unwrap();
         assert!(result.verdict.is_denied());
         assert_eq!(result.receipt.response_status, 403);
-        assert!(result.receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(result.receipt.verifies_under_custody());
         assert_eq!(
             http_status_scope(result.receipt.metadata.as_ref()),
             Some(CHIO_HTTP_STATUS_SCOPE_DECISION)
@@ -1349,16 +1393,20 @@ mod tests {
 
     #[test]
     fn evaluate_post_allowed_with_capability() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Post,
             operation_id: Some("createPet".to_string()),
             policy: PolicyDecision::DenyByDefault,
         }];
-        let evaluator =
-            RequestEvaluator::new_ephemeral(routes, keypair.clone(), "test-policy".to_string())
-                .with_anonymous_reads(true);
+        let evaluator = RequestEvaluator::new_ephemeral(
+            routes,
+            test_custody::signers().http_authority_signers(),
+            "test-policy".to_string(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
 
         let mut headers = HashMap::new();
         headers.insert(
@@ -1386,16 +1434,20 @@ mod tests {
 
     #[test]
     fn evaluate_post_accepts_case_insensitive_capability_header() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Post,
             operation_id: Some("createPet".to_string()),
             policy: PolicyDecision::DenyByDefault,
         }];
-        let evaluator =
-            RequestEvaluator::new_ephemeral(routes, keypair.clone(), "test-policy".to_string())
-                .with_anonymous_reads(true);
+        let evaluator = RequestEvaluator::new_ephemeral(
+            routes,
+            test_custody::signers().http_authority_signers(),
+            "test-policy".to_string(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
 
         let mut headers = HashMap::new();
         headers.insert(
@@ -1422,15 +1474,20 @@ mod tests {
 
     #[test]
     fn finalize_receipt_rebinds_status_and_links_decision_receipt() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Get,
             operation_id: Some("listPets".to_string()),
             policy: PolicyDecision::SessionAllow,
         }];
-        let evaluator = RequestEvaluator::new_ephemeral(routes, keypair, "test-policy".to_string())
-            .with_anonymous_reads(true);
+        let evaluator = RequestEvaluator::new_ephemeral(
+            routes,
+            test_custody::signers().http_authority_signers(),
+            "test-policy".to_string(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
 
         let decision = evaluator
             .evaluate(
@@ -1459,7 +1516,7 @@ mod tests {
                 .and_then(|value| value.as_str()),
             Some(decision.id.as_str())
         );
-        assert!(final_receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(final_receipt.verifies_under_custody());
     }
 
     #[test]
@@ -1511,15 +1568,20 @@ mod tests {
 
     #[test]
     fn evaluate_with_body_hash() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/data".to_string(),
             method: HttpMethod::Get,
             operation_id: Some("getData".to_string()),
             policy: PolicyDecision::SessionAllow,
         }];
-        let evaluator = RequestEvaluator::new_ephemeral(routes, keypair, "test-policy".to_string())
-            .with_anonymous_reads(true);
+        let evaluator = RequestEvaluator::new_ephemeral(
+            routes,
+            test_custody::signers().http_authority_signers(),
+            "test-policy".to_string(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
 
         let result = evaluator
             .evaluate(
@@ -1532,17 +1594,18 @@ mod tests {
             )
             .test_unwrap();
         assert!(result.verdict.is_allowed());
-        assert!(result.receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(result.receipt.verifies_under_custody());
     }
 
     #[test]
     fn fallback_policy_for_unmatched_route() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let evaluator = RequestEvaluator::new_ephemeral(
             registered_test_routes(),
-            keypair,
+            test_custody::signers().http_authority_signers(),
             "test-policy".to_string(),
         )
+        .test_unwrap()
         .with_anonymous_reads(true);
 
         // Unknown routes remain denied even with the local read opt-in.
@@ -1574,15 +1637,20 @@ mod tests {
 
     #[test]
     fn evaluate_invalid_capability_denied_fail_closed() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Post,
             operation_id: Some("createPet".to_string()),
             policy: PolicyDecision::DenyByDefault,
         }];
-        let evaluator = RequestEvaluator::new_ephemeral(routes, keypair, "test-policy".to_string())
-            .with_anonymous_reads(true);
+        let evaluator = RequestEvaluator::new_ephemeral(
+            routes,
+            test_custody::signers().http_authority_signers(),
+            "test-policy".to_string(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
         let mut headers = HashMap::new();
         headers.insert("X-Chio-Capability".to_string(), "not-json".to_string());
 
@@ -1603,15 +1671,20 @@ mod tests {
 
     #[test]
     fn evaluate_query_parameters_affect_content_hash() {
-        let keypair = Keypair::generate();
+        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/search".to_string(),
             method: HttpMethod::Get,
             operation_id: Some("search".to_string()),
             policy: PolicyDecision::SessionAllow,
         }];
-        let evaluator = RequestEvaluator::new_ephemeral(routes, keypair, "test-policy".to_string())
-            .with_anonymous_reads(true);
+        let evaluator = RequestEvaluator::new_ephemeral(
+            routes,
+            test_custody::signers().http_authority_signers(),
+            "test-policy".to_string(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
         let mut query_a = HashMap::new();
         query_a.insert("q".to_string(), "cats".to_string());
         let mut query_b = HashMap::new();
@@ -1643,7 +1716,7 @@ mod tests {
 
     #[test]
     fn inbound_authority_http_projection_cannot_downgrade_required_proof() {
-        let issuer = Keypair::generate();
+        let issuer = external_issuer();
         let mut grant = chio_http_core::http_authority_tool_grant();
         grant.dpop_required = Some(true);
         let token = signed_capability_token_json_with_scope(
@@ -1656,10 +1729,11 @@ mod tests {
         );
         let evaluator = RequestEvaluator::new_ephemeral_with_trusted_capability_issuers(
             registered_test_routes(),
-            Keypair::generate(),
+            test_custody::signers().http_authority_signers(),
             "local".into(),
-            vec![issuer.public_key()],
-        );
+            vec![test_custody::issuer_key()],
+        )
+        .test_unwrap();
         let result = evaluator
             .evaluate(
                 HttpMethod::Post,

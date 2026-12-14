@@ -193,8 +193,8 @@ pub(crate) async fn submit_approval_handler(
         Ok(body) => body,
         Err(response) => return response,
     };
-    let subject = match PublicKey::from_hex(&body.requested_by) {
-        Ok(subject) if subject == body.capability.subject => subject,
+    let subject = match PublicKey::from_text(&body.requested_by) {
+        Ok(subject) if subject.id() == body.capability.subject => subject,
         _ => {
             return approval_error_response(ApprovalHandlerError::BadRequest(
                 "requested_by must be the capability subject public key".into(),
@@ -223,7 +223,7 @@ pub(crate) async fn submit_approval_handler(
         server_id: body.tool_server,
         tool_name: body.tool_name,
         arguments: body.parameters,
-        agent_id: subject.to_hex(),
+        agent_id: subject.id().to_hex(),
         governed_intent: body.governed_intent,
         approval_token: None,
         approval_tokens: Vec::new(),

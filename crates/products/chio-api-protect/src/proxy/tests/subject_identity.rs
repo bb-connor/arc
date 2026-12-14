@@ -1,4 +1,5 @@
 use super::*;
+use crate::proxy::test_custody::VerifiesUnderCustody as _;
 use sha2::{Digest, Sha256};
 
 fn mint_body(subject: &str, structured: bool) -> serde_json::Value {
@@ -49,7 +50,7 @@ async fn subject_identity_all_mint_shapes_preserve_caller_public_key() {
             &mint_body(&agent.public_key().to_hex(), structured),
         )
         .await;
-        assert!(token.verify_integrity_embedded_key().test_unwrap());
+        assert!(token.verifies_under_custody());
         assert_eq!(
             token.subject,
             agent.public_key(),

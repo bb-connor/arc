@@ -16,7 +16,8 @@ fn authorizer() -> StopAuthorizer {
 
 fn requested_via(state: &ProxyState) -> StopRequestPath {
     StopRequestPath::Route {
-        host_id: state.signer_keypair.public_key().to_hex(),
+        // The host is named by the id of its enrolled Receipt key.
+        host_id: state.signers.receipt_key().id().to_hex(),
     }
 }
 

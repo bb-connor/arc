@@ -1,5 +1,6 @@
 //! Actual approval routes over retained SQLite state and native replay custody.
 use super::*;
+use crate::proxy::test_custody::VerifiesUnderCustody as _;
 use chio_kernel::admission_operation::governed_approval_claim::GovernedApprovalAuthorityBindingV1;
 use chio_kernel::admission_operation::{AdmissionIdentifier, StoreMutationFence};
 use chio_kernel::caller_delivery::{CallerExecutorIdentityV1, SignedCallerDispatchAuthorizationV1};
@@ -118,7 +119,7 @@ impl ApprovalHarness {
         let evidence = Arc::new(chio_store_sqlite::SqliteReceiptStore::open(&evidence_path)?);
         let policy_hash = chio_core_types::sha256_hex(policy.as_bytes());
         let mut kernel = build_mediation_kernel(
-            &self.signer,
+            &crate::proxy::test_custody::signers_with_capability(&self.signer),
             super::super::MediationBudget::Durable(durable),
             super::super::MediationPolicy {
                 dpop_replay_authority: None,
@@ -273,7 +274,7 @@ async fn ap23_signed_approval_survives_restart_and_dispatches_exact_call_once() 
         "{reserved}"
     );
     let receipt: ChioReceipt = serde_json::from_value(reserved["receipt"].clone())?;
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verifies_under_custody());
     let (status, started) = post_json_with_bearer(
         state.clone(),
         "/v1/caller/start",
@@ -329,7 +330,7 @@ async fn ap23_signed_approval_survives_restart_and_dispatches_exact_call_once() 
     assert!(bundle
         .tool_receipts
         .iter()
-        .all(|row| row.receipt.verify_integrity_embedded_key().unwrap_or(false)));
+        .all(|row| row.receipt.verifies_under_custody()));
     drop(store);
     drop(state);
     // A replay against an operation awaiting its caller report is refused

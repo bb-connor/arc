@@ -1,4 +1,5 @@
 use super::*;
+use crate::proxy::test_custody::VerifiesUnderCustody as _;
 
 #[test]
 fn product_default_guards_mediation_preserves_authority_policy_identity() {
@@ -6,7 +7,7 @@ fn product_default_guards_mediation_preserves_authority_policy_identity() {
     let provided = chio_core_types::sha256_hex(b"authority-policy-with-configured-guards");
     for hash in [Some(provided.as_str()), None] {
         let kernel = build_mediation_kernel(
-            &signer,
+            &crate::proxy::test_custody::signers_with_capability(&signer),
             MediationBudget::Configured(Arc::new(InMemoryBudgetStore::new())),
             MediationPolicy {
                 dpop_replay_authority: None,
@@ -54,7 +55,7 @@ async fn product_default_guards_caller_reservation_refuses_internal_target_witho
     let receipt: chio_core_types::receipt::body::ChioReceipt =
         serde_json::from_value(reply["receipt"].clone()).test_unwrap();
     assert_eq!(receipt.kernel_key, signer.public_key());
-    assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+    assert!(receipt.verifies_under_custody());
     assert!(matches!(
         receipt.decision,
         Some(chio_core_types::receipt::decision::Decision::Deny { .. })

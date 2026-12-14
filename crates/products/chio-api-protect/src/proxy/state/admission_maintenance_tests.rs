@@ -266,10 +266,11 @@ impl Fixture {
         let durable = DurableAdmissionStores::serving(&authority);
         let budget = durable.budget_store.clone();
         let signer = Keypair::from_seed(&[27; 32]);
+        let signers = crate::proxy::test_custody::signers_with_capability(&signer);
         let trace = Arc::new(RailTrace::default());
         trace.pending.store(true, Ordering::SeqCst);
         let kernel = build_mediation_kernel(
-            &signer,
+            &signers,
             super::super::MediationBudget::Durable(durable),
             super::super::mediated::MediationPolicy {
                 dpop_replay_authority: None,
@@ -317,11 +318,13 @@ impl Fixture {
             stop: chio_kernel::stop::StopControl::process_local(),
             evaluator: RequestEvaluator::new_ephemeral_with_approval_store(
                 Vec::new(),
-                signer.clone(),
+                signers.http_authority_signers(),
                 "fixture-policy".into(),
                 approvals.clone(),
-            ),
-            signer_keypair: signer.clone(),
+            )
+            .test_unwrap(),
+            receipt_signers: signers.receipt_signers()?,
+            signers,
             upstream: "http://127.0.0.1:1".into(),
             http_client: client_builder_with_contract(&contract).build()?,
             egress_contract: contract,
@@ -332,8 +335,7 @@ impl Fixture {
             receipt_store: None,
             revocation_store: None,
             revoked_capability_ids: Mutex::new(HashSet::new()),
-            trusted_capability_issuers: vec![signer.public_key()],
-            trusted_receipt_signers: vec![signer.public_key()],
+            trusted_capability_issuers: Vec::new(),
             sidecar_control_token: None,
             budget_store: Some(budget),
             mediation_hold_capable: true,
@@ -663,7 +665,7 @@ async fn admission_host_settlement_drain_failure_fails_the_tick() -> TestResult 
     let outcomes = chio_store_sqlite::SqliteSettlementOutcomeStore::open_alongside(&receipts)?;
     let clock = chio_test_support::clock::clock();
     let mut kernel = build_mediation_kernel(
-        &Keypair::from_seed(&[29; 32]),
+        &crate::proxy::test_custody::signers_with_capability(&Keypair::from_seed(&[29; 32])),
         super::super::MediationBudget::Configured(Arc::new(
             chio_kernel::InMemoryBudgetStore::with_clock(clock.clone()),
         )),
