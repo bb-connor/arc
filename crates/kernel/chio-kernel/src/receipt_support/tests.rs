@@ -11,7 +11,7 @@ use chio_core::capability::{
     token::{CapabilityToken, CapabilityTokenBody},
     trust_policy::{AttestationTrustPolicy, AttestationTrustRule},
 };
-use chio_core::crypto::{sha256_hex, AuthorityRole, RoleSigner};
+use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use std::sync::Arc;
 
 fn test_capability() -> CapabilityToken {
@@ -172,8 +172,16 @@ fn authenticated_runtime_attestation_record(
     let envelope =
         chio_core::receipt::lineage::SignedExportEnvelope::sign(evidence.clone(), &signer)
             .expect("test authority signs the complete attestation evidence");
-    chio_appraisal::verify_signed_runtime_attestation_record(&envelope, &pinned, Some(policy), 150)
-        .expect("record is authenticated by the independently pinned test authority")
+    let pins = [(AuthorityRole::AttestationAuthority, pinned.clone())];
+    let keys = DisjointRoleKeys::from_pins(pins).expect("test authority pin is disjoint");
+    chio_appraisal::verify_signed_runtime_attestation_record(
+        &envelope,
+        &pinned.id(),
+        &keys,
+        Some(policy),
+        150,
+    )
+    .expect("record is authenticated by the independently pinned test authority")
 }
 
 #[test]

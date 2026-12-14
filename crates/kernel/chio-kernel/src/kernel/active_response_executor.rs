@@ -1101,22 +1101,18 @@ mod tests {
     }
 
     #[test]
-    fn authority_identity_has_fixed_generation_separated_vectors() {
-        let subject =
-            PublicKey::from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
-                .expect("RFC 8032 public key");
-        assert_eq!(
-            ActiveResponseExecutorAuthorityIdentity::new(subject.clone(), 7)
-                .expect("generation 7 identity")
-                .authority_id(),
-            "ab8f35c98df1da3ae8b7fd4aea8119a46305a55a4aa0f6dce353e0e3d3445ae1"
-        );
-        assert_eq!(
-            ActiveResponseExecutorAuthorityIdentity::new(subject, 8)
-                .expect("generation 8 identity")
-                .authority_id(),
-            "a97b3a38306d9b90bbfccb944ffc80b36ffb6634b4c5f5e39cf9c7e241e663c5"
-        );
+    fn authority_identity_hashes_the_subject_key_id_per_generation(
+    ) -> Result<(), ActiveResponseExecutorIdentityError> {
+        // The fixed vectors over a key ID live in
+        // `prepared_authority_hash_binds_canonical_key_id`.
+        let subject = chio_core::crypto::Keypair::from_seed(&[72; 32]).public_key();
+        let derive = ActiveResponseExecutorAuthorityIdentity::derive_id;
+        let seventh = ActiveResponseExecutorAuthorityIdentity::new(subject.clone(), 7)?;
+        assert_eq!(seventh.authority_id(), derive(subject.id(), 7)?);
+        let eighth = ActiveResponseExecutorAuthorityIdentity::new(subject.clone(), 8)?;
+        assert_eq!(eighth.authority_id(), derive(subject.id(), 8)?);
+        assert_ne!(seventh.authority_id(), eighth.authority_id());
+        Ok(())
     }
 
     #[test]

@@ -35,9 +35,11 @@ fn exercise_panic(stage: Stage) -> Result<(), Box<dyn std::error::Error>> {
     let (kernel, request, store, invocations) = durable_admission_fixture("lease-qualification");
     let now = current_unix_timestamp_ms();
     let snapshot = kernel.authority_snapshot();
+    let verified = security_binding::verified(&kernel, &snapshot, &request, now)?;
     let admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &security_binding::matching(&request)?,
@@ -139,9 +141,11 @@ fn qualification_preserves_ordinary_errors_without_creating_claims(
     let (kernel, request, store, invocations) = durable_admission_fixture("lease-errors");
     let now = current_unix_timestamp_ms();
     let snapshot = kernel.authority_snapshot();
+    let verified = security_binding::verified(&kernel, &snapshot, &request, now)?;
     let admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &security_binding::matching(&request)?,

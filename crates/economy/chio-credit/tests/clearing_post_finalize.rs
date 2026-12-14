@@ -312,7 +312,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
             disposition_authority_key_epoch: finalization_trust.obligation_key_epoch,
             observed_at_unix_ms: at(2),
         },
-        &subject(&obligation_authority),
+        &subject(obligation_authority),
     )?;
     let reconciliation_projection = compose_clearing_reconciliation_transition(
         dispatching_head,
@@ -425,22 +425,20 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
     let satisfaction_body = prepare_clearing_round_satisfaction(
         reconciled_round_head,
         &reconciled_obligations,
-        &request,
-        &signed_output,
+        request,
+        signed_output,
         &satisfaction_trust,
         digest("round-satisfaction-authority"),
         at(3),
     )?;
-    let signed_satisfaction = SignedClearingRoundSatisfactionV1::sign(
-        satisfaction_body,
-        &subject(&obligation_authority),
-    )?;
+    let signed_satisfaction =
+        SignedClearingRoundSatisfactionV1::sign(satisfaction_body, &subject(obligation_authority))?;
     validate_schema("clearing-round-satisfaction.v1.json", &signed_satisfaction)?;
     let satisfaction_projection = compose_clearing_satisfaction_transition(
         reconciled_round_head,
         &reconciled_obligations,
-        &request,
-        &signed_output,
+        request,
+        signed_output,
         &signed_satisfaction,
         &satisfaction_trust,
     )?;
@@ -775,7 +773,7 @@ fn finalized_round_admits_only_live_quorum_and_dispatch_is_effect_fenced() -> Te
     let finalized_batch = signed_projection_batch(&fixture.finalized, &current_view)?;
     let verifier = ClearingLifecycleReplayBatchVerifier::new(
         fixture.finalization_replay.clone(),
-        post_pins(&round, at(0)),
+        post_pins(round, at(0)),
         Some(Arc::new(fixture.quorum_history()?)),
         Some(Arc::new(DisputeWindow {
             unresolved_dispute_count: 0,
@@ -836,7 +834,7 @@ fn finalized_round_admits_only_live_quorum_and_dispatch_is_effect_fenced() -> Te
     let dispatch_batch = signed_projection_batch(&first_dispatch, &dispatch_view)?;
     let dispatch_verifier = ClearingLifecycleReplayBatchVerifier::new(
         fixture.dispatch_replay(first_dispatch.proof(), first_intent, &first_slot),
-        post_pins(&round, at(1)),
+        post_pins(round, at(1)),
         None,
         None,
     )?;

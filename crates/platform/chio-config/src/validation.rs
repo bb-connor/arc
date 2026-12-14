@@ -124,10 +124,31 @@ fn validate_single_auth(adapter_id: &str, auth: &AdapterAuthConfig, errors: &mut
     }
 }
 
-/// Kernel signing_key must not be empty.
+/// Every configured authority slot names a seed and a well-formed pinned key
+/// ID. Checkpointed receipts need the Checkpoint slot.
 fn validate_kernel(config: &ChioConfig, errors: &mut Vec<String>) {
-    if config.kernel.signing_key.is_empty() {
-        errors.push("kernel.signing_key must not be empty".to_string());
+    let authorities = &config.kernel.authorities;
+    let slots = [
+        ("receipt", Some(&authorities.receipt)),
+        ("dispatch", Some(&authorities.dispatch)),
+        ("capability", Some(&authorities.capability)),
+        ("checkpoint", authorities.checkpoint.as_ref()),
+        ("finding_pool", authorities.finding_pool.as_ref()),
+    ];
+    for (slot, entry) in slots {
+        let Some(entry) = entry else { continue };
+        if entry.seed_path.is_empty() {
+            errors.push(format!("kernel.authorities.{slot}.seed_path must not be empty"));
+        }
+        if chio_core::crypto::KeyId::from_hex(&entry.key_id).is_err() {
+            errors.push(format!("kernel.authorities.{slot}.key_id must be a hex key ID"));
+        }
+    }
+    if config.receipts.checkpoint_interval > 0 && authorities.checkpoint.is_none() {
+        errors.push(
+            "kernel.authorities.checkpoint is required when receipts.checkpoint_interval > 0"
+                .to_string(),
+        );
     }
     // An unbounded wedged-writer stall is never a valid posture, so a 0 /
     // below-floor receipt-append budget or a zero poll/stall rejects at load.
@@ -179,11 +200,24 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn Error>>;
 
+    fn slot(name: &str) -> RoleSeedFileConfig {
+        RoleSeedFileConfig {
+            seed_path: format!("/etc/chio/{name}.seed"),
+            key_id: "ab".repeat(32),
+        }
+    }
+
     /// Helper to build a minimal valid config.
     fn minimal_config() -> ChioConfig {
         ChioConfig {
             kernel: KernelConfig {
-                signing_key: "generate".to_string(),
+                authorities: KernelAuthoritiesFileConfig {
+                    receipt: slot("receipt"),
+                    dispatch: slot("dispatch"),
+                    capability: slot("capability"),
+                    checkpoint: Some(slot("checkpoint")),
+                    finding_pool: None,
+                },
                 receipt_store: "sqlite:///tmp/test.db".to_string(),
                 log_level: "info".to_string(),
                 deadlines: KernelDeadlinesFileConfig::default(),
@@ -367,19 +401,59 @@ mod tests {
     }
 
     #[test]
-    fn empty_signing_key_rejected() {
+    fn empty_seed_path_rejected() {
         let mut config = minimal_config();
-        config.kernel.signing_key = String::new();
+        config.kernel.authorities.receipt.seed_path = String::new();
         let err = validation_error(validate(&config));
         match err {
             ConfigError::Validation(errors) => {
                 assert!(
-                    errors.iter().any(|e| e.contains("signing_key")),
-                    "should mention signing_key: {errors:?}"
+                    errors
+                        .iter()
+                        .any(|e| e.contains("kernel.authorities.receipt.seed_path")),
+                    "should mention the receipt seed path: {errors:?}"
                 );
             }
             other => panic!("wrong error: {other}"),
         }
+    }
+
+    #[test]
+    fn malformed_pinned_key_id_rejected() {
+        let mut config = minimal_config();
+        config.kernel.authorities.dispatch.key_id = "not-hex".to_string();
+        let err = validation_error(validate(&config));
+        match err {
+            ConfigError::Validation(errors) => {
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.contains("kernel.authorities.dispatch.key_id")),
+                    "should mention the dispatch key ID: {errors:?}"
+                );
+            }
+            other => panic!("wrong error: {other}"),
+        }
+    }
+
+    #[test]
+    fn checkpointed_receipts_require_the_checkpoint_slot() {
+        let mut config = minimal_config();
+        config.kernel.authorities.checkpoint = None;
+        let err = validation_error(validate(&config));
+        match err {
+            ConfigError::Validation(errors) => {
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.contains("kernel.authorities.checkpoint")),
+                    "should require the checkpoint slot: {errors:?}"
+                );
+            }
+            other => panic!("wrong error: {other}"),
+        }
+        config.receipts.checkpoint_interval = 0;
+        assert!(validate(&config).is_ok());
     }
 
     #[test]
@@ -418,7 +492,7 @@ mod tests {
     fn multiple_errors_collected() {
         let mut config = minimal_config();
         config.adapters.clear(); // no adapters
-        config.kernel.signing_key = String::new(); // empty key
+        config.kernel.authorities.receipt.seed_path = String::new(); // empty seed path
         config.logging.level = "bogus".to_string(); // bad level
         let err = validation_error(validate(&config));
         match err {

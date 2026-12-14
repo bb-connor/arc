@@ -65,6 +65,7 @@ struct DpopRoute {
     fence: StoreMutationFence,
     domain: DpopReplayAuthority,
     kernel: ChioKernel,
+    receipt_key: chio_core::crypto::PublicKey,
     agent: Keypair,
     capability: CapabilityToken,
     prepares: Arc<AtomicU64>,
@@ -87,14 +88,19 @@ impl DpopRoute {
         let fence = authority.mutation_fence();
         let operations = Arc::new(authority.admission_operation_store());
         let domain = activate_domain(&operations, &fence)?;
+        let receipt = Keypair::generate();
+        let receipt_key = receipt.public_key();
+        let origins = RetainedTestOrigins::new();
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(Keypair::generate())?,
+            kernel_config(receipt)?,
             chio_test_support::clock::clock(),
-        );
+        )?;
         kernel.set_durable_admission_store(
             operations.clone(),
             Arc::new(authority.tool_outcome_store()),
             fence.clone(),
+            origins.clone(),
+            origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         kernel.set_operation_owned_dpop_authority(domain.clone())?;
@@ -129,6 +135,7 @@ impl DpopRoute {
             fence,
             domain,
             kernel,
+            receipt_key,
             agent,
             capability,
             prepares,
@@ -282,7 +289,7 @@ fn sqlite_released_dpop_proof_is_refused_for_a_different_operation() -> Result<(
         .evaluate_tool_call_blocking(&route.request("dpop-other-operation", &proof))?;
     assert_eq!(replay.verdict, Verdict::Deny, "{:?}", replay.reason);
     assert_eq!(replay.reason.as_deref(), Some(SPENT_PROOF_REASON));
-    assert!(replay.receipt.verify_integrity_embedded_key()?);
+    assert!(replay.receipt.verify_signature(&route.receipt_key)?);
     assert_eq!(
         replay
             .receipt

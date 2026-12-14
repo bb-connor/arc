@@ -53,7 +53,7 @@ mod signed_readback;
 #[path = "tests/single_writer.rs"]
 mod single_writer;
 #[path = "tests/support.rs"]
-mod support;
+pub(in crate::receipt_store) mod support;
 #[path = "tests/underwriting_credit.rs"]
 mod underwriting_credit;
 #[path = "tests/verified_head.rs"]

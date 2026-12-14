@@ -29,7 +29,7 @@ fn local_echo_capability(
 #[test]
 fn emergency_stop_forces_deny_on_next_evaluate() {
     let (kernel, agent_kp, scope) = kernel_with_echo();
-    let (snapshot, cap) = local_echo_capability(&kernel, &agent_kp, scope);
+    let (_, cap) = local_echo_capability(&kernel, &agent_kp, scope);
     let request = make_request("req-allow", &cap, "read_file", "srv-a");
     let denied = make_request("req-deny", &cap, "read_file", "srv-a");
 
@@ -104,7 +104,7 @@ fn emergency_status_exposes_since_and_reason() {
 #[test]
 fn emergency_stop_then_resume_restores_allow_path() {
     let (kernel, agent_kp, scope) = kernel_with_echo();
-    let (snapshot, cap) = local_echo_capability(&kernel, &agent_kp, scope);
+    let (_, cap) = local_echo_capability(&kernel, &agent_kp, scope);
     let stopped = make_request("req-1", &cap, "read_file", "srv-a");
     let resumed = make_request("req-2", &cap, "read_file", "srv-a");
 
@@ -125,7 +125,7 @@ fn concurrent_evaluate_and_emergency_stop_is_race_free() {
     // the kill switch engaged. All observed denials must use the stable
     // emergency deny reason.
     let (kernel, agent_kp, scope) = kernel_with_echo();
-    let (snapshot, cap) = local_echo_capability(&kernel, &agent_kp, scope);
+    let (_, cap) = local_echo_capability(&kernel, &agent_kp, scope);
     let shared = Arc::new(kernel);
 
     let deny_count = Arc::new(AtomicUsize::new(0));
@@ -134,7 +134,6 @@ fn concurrent_evaluate_and_emergency_stop_is_race_free() {
     let mut workers = Vec::new();
     for i in 0..16 {
         let kernel = Arc::clone(&shared);
-        let snapshot = Arc::clone(&snapshot);
         let cap = cap.clone();
         let deny = Arc::clone(&deny_count);
         let allow = Arc::clone(&allow_count);
@@ -232,7 +231,7 @@ fn operator_stop(reason: &str) -> crate::stop::StopCommand {
 #[test]
 fn operator_stop_denies_admission_until_resume() {
     let (kernel, agent_kp, scope) = kernel_with_echo();
-    let (snapshot, cap) = local_echo_capability(&kernel, &agent_kp, scope);
+    let (_, cap) = local_echo_capability(&kernel, &agent_kp, scope);
     let stopped = make_request("op-deny", &cap, "read_file", "srv-a");
     let resumed = make_request("op-allow", &cap, "read_file", "srv-a");
     kernel
@@ -259,7 +258,7 @@ fn kernels_bound_to_one_stop_control_stop_together() {
     let (first, agent_kp, scope) = kernel_with_echo();
     let (mut second, _, _) = kernel_with_echo();
     second.set_stop_control(first.stop_control().clone());
-    let (snapshot, cap) = local_echo_capability(&second, &agent_kp, scope);
+    let (_, cap) = local_echo_capability(&second, &agent_kp, scope);
     let request = make_request("shared-deny", &cap, "read_file", "srv-a");
 
     first

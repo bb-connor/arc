@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use crate::kernel::tests::evidence_recovery::wait_for_post_effect_evidence;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -160,7 +161,9 @@ fn dropping_nested_evaluate_after_monetary_dispatch_retains_budget_and_payment_h
         .build()?;
     rt.block_on(async {
         let mut client = NoopNestedFlowClient;
+        let snapshot = kernel.authority_snapshot();
         let eval = kernel.evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&snapshot),
             &context,
             &request,
             &mut client,
@@ -221,6 +224,7 @@ fn dropping_nested_evaluate_after_monetary_dispatch_retains_budget_and_payment_h
             tokio::time::timeout(
                 Duration::from_secs(1),
                 kernel.evaluate_tool_call_with_nested_flow_client_async(
+                    EvaluationAuthority::local(&kernel.authority_snapshot()),
                     &replay_context,
                     &request,
                     &mut client,

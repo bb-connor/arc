@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
-use crate::kernel::receipt_identity::ReceiptTenant;
 use crate::post_invocation::PostInvocationHookIdentity;
 use chio_core_types::crypto::AuthorityRole;
 
@@ -135,7 +134,6 @@ fn assert_terminal_identity(
 fn durable_post_invocation_identity_binds_transformed_output_and_replay() {
     let OutputFixture {
         kernel,
-        snapshot,
         request,
         store,
         invocations,
@@ -283,7 +281,6 @@ fn durable_redaction_recovery_uses_the_recorded_stream_limits() {
         store: store.clone(),
     }));
 
-    let recovered_snapshot = recovered_kernel.authority_snapshot();
     store.fail_next_evaluation_begin();
 
     kernel
@@ -315,7 +312,7 @@ fn durable_redaction_recovery_uses_the_recorded_stream_limits() {
 fn durable_post_invocation_identity_change_cannot_replace_recovered_finalization() {
     let OutputFixture {
         kernel,
-        snapshot,
+        snapshot: _,
         request,
         store,
         invocations,
@@ -355,7 +352,6 @@ fn durable_post_invocation_identity_change_cannot_replace_recovered_finalization
         store: store.clone(),
     }));
 
-    let recovered_snapshot = recovered_kernel.authority_snapshot();
     store.fail_next_evaluation_begin();
     kernel
         .evaluate_tool_call_blocking(&request)

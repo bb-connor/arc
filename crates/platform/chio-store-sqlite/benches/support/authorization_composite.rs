@@ -18,6 +18,25 @@ use chio_kernel::budget_store::BudgetAdmissionBinding;
 use chio_kernel::CanonicalRevocationSet;
 use chio_store_sqlite::{SqliteAdmissionOperationStore, SqliteAuthorityStore, SqliteReceiptStore};
 
+/// Seed of the one Receipt key the composite receipt store pins.
+const COMPOSITE_RECEIPT_SEED: [u8; 32] = [89; 32];
+
+/// Pin the composite Receipt key under an independent enrollment.
+fn composite_receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSource {
+    let key = Keypair::from_seed(&COMPOSITE_RECEIPT_SEED).public_key();
+    let enrolled = require(
+        chio_core::crypto::DisjointRoleKeys::from_pins([(
+            chio_core::crypto::AuthorityRole::Receipt,
+            key.clone(),
+        )]),
+        "enroll composite receipt key",
+    );
+    chio_kernel::receipt_store::ReceiptTrustSource::fixed(require(
+        chio_kernel::receipt_store::TrustedKernelKeys::new([key], &enrolled),
+        "trust composite receipt key",
+    ))
+}
+
 fn require<T, E: std::fmt::Display>(result: Result<T, E>, context: &str) -> T {
     match result {
         Ok(value) => value,
@@ -187,8 +206,8 @@ impl Stores {
                     })),
                     trust_level: Default::default(),
                     tenant_id: Some(SUSPENSION_TENANT.to_owned()),
-                    kernel_key: self.signer.public_key(),
-                    bbs_projection_version: None,
+                    signer: self.signer.public_key().id(),
+                    subject: None,
                 },
                 &self.signer,
             ),
@@ -233,10 +252,13 @@ pub(super) fn bench_authorization_composite(c: &mut Criterion) {
         authority,
         security,
         receipts: require(
-            SqliteReceiptStore::open(directory.path().join("receipts.db")),
+            SqliteReceiptStore::open(
+                directory.path().join("receipts.db"),
+                composite_receipt_trust(),
+            ),
             "open composite receipts",
         ),
-        signer: Keypair::from_seed(&[89; 32]),
+        signer: Keypair::from_seed(&COMPOSITE_RECEIPT_SEED),
     };
     // Populate every mutation and signed receipt, retaining the same identities.
     // Readback and suspension reads add no rows, so perform those only in the

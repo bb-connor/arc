@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 struct ImmediateReadyMutationHook {
     mutable_state: std::sync::Arc<AtomicBool>,
     revalidations: std::sync::Arc<AtomicU64>,
@@ -224,6 +225,7 @@ async fn nested_immediate_dispatch_revalidation_checks_mutated_runtime_trust_sta
 
     let response = kernel
         .evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent_context,
             &request,
             &mut client,

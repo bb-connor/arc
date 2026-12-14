@@ -1772,10 +1772,56 @@ fn durable_approval_fixture(
     issued_durable_fixture(request_id, grants, chio_test_support::clock::clock())
 }
 
+/// A plain durable fixture whose kernel also holds the FindingPool slot, the
+/// only authority for pool mutation receipts. `before_install` runs before
+/// the durable admission store is installed.
+fn finding_pool_durable_fixture(
+    request_id: &str,
+    before_install: impl FnOnce(&mut ChioKernel),
+) -> DurableFixtureParts {
+    use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+
+    let fresh = |role| RoleSigner::new(role, Arc::new(make_keypair()));
+    let mut config = make_config();
+    config.authorities = Arc::new(
+        KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: fresh(AuthorityRole::Receipt),
+                dispatch: fresh(AuthorityRole::Dispatch),
+                capability: fresh(AuthorityRole::Capability),
+                checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+                finding_pool: Some(fresh(AuthorityRole::FindingPool)),
+                exempt_dsse: None,
+            },
+            AuthorityProfile::CheckpointingFindingMarket,
+        )
+        .expect("install finding pool test slots"),
+    );
+    issued_durable_fixture_from(
+        request_id,
+        vec![make_grant("durable-server", "mutate")],
+        chio_test_support::clock::clock(),
+        config,
+        before_install,
+    )
+    .0
+}
+
 fn issued_durable_fixture(
     request_id: &str,
     grants: Vec<ToolGrant>,
     clock: Arc<dyn chio_security_types::clock::Clock>,
+) -> (DurableFixtureParts, DurableFixtureOrigin) {
+    issued_durable_fixture_from(request_id, grants, clock, make_config(), |_| {})
+}
+
+fn issued_durable_fixture_from(
+    request_id: &str,
+    grants: Vec<ToolGrant>,
+    clock: Arc<dyn chio_security_types::clock::Clock>,
+    mut config: KernelConfig,
+    before_install: impl FnOnce(&mut ChioKernel),
 ) -> (DurableFixtureParts, DurableFixtureOrigin) {
     use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
     use chio_core_types::crypto::AuthorityRole;
@@ -1800,7 +1846,6 @@ fn issued_durable_fixture(
         .iter()
         .map(|grant| grant.tool_name.clone())
         .collect::<Vec<_>>();
-    let mut config = make_config();
     config.policy_hash = sha256_hex(b"durable-admission-test-policy");
     let issuer = config
         .authorities
@@ -1826,6 +1871,7 @@ fn issued_durable_fixture(
         fence.clone(),
         enrollment.clone(),
     ));
+    before_install(&mut kernel);
     kernel
         .set_durable_admission_store(
             store.clone(),
@@ -2161,9 +2207,6 @@ fn assert_finalization_crash_recovers(
     expected_versions: (Option<u64>, Option<u64>),
 ) {
     let (kernel, request, store, invocations) = durable_admission_fixture(request_id);
-    // Reserve all three one-use handles before injecting the fault. Recovery
-    // cannot select a fresh authority from the retained operation.
-    let snapshot = kernel.authority_snapshot();
     inject(&store);
 
     let error = kernel

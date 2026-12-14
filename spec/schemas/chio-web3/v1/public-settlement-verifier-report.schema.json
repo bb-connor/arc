@@ -60,7 +60,7 @@
       ],
       "properties": {
         "chain_id": { "type": "string", "minLength": 1 },
-        "settlement_path": { "enum": ["dual_signature", "merkle_proof"] },
+        "settlement_path": { "enum": ["release_authorization"] },
         "settlement_reference": { "type": "string", "minLength": 1 },
         "observed_block_number": { "type": "integer", "minimum": 0 },
         "registry_root": {

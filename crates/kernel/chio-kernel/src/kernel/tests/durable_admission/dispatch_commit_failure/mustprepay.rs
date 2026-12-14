@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 fn no_charge_mustprepay_dispatch(nested: bool, unsafe_financial_dispatch: bool) -> TestResult {
     let mut grant = make_no_ceiling_mustprepay_grant();
@@ -58,6 +59,7 @@ fn no_charge_mustprepay_dispatch(nested: bool, unsafe_financial_dispatch: bool) 
             make_operation_context(&session, "mustprepay-parent-request", "mustprepay-parent");
         kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
         kernel.evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent,
             &request,
             &mut NoopNestedFlowClient,
@@ -67,7 +69,7 @@ fn no_charge_mustprepay_dispatch(nested: bool, unsafe_financial_dispatch: bool) 
         kernel.evaluate_tool_call_blocking(&request)?
     };
     assert_eq!(response.verdict, Verdict::Deny, "{response:?}");
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
     assert!(settlements
         .lock()

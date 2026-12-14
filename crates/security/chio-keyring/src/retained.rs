@@ -11,8 +11,8 @@ use crate::gossip::Archive;
 use crate::sync::VerifiedKeyLog;
 use crate::{
     verify_retained_history, verify_sync_update, KeyLogPin, KeyLogPolicy, KeyLogSyncResponse,
-    KeyringError, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
-    MAX_CANONICAL_RECORD_BYTES,
+    KeyringError, LogPosition, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
+    SignedKeyLogEvent, MAX_CANONICAL_RECORD_BYTES,
 };
 
 pub(crate) struct StoredHistory {
@@ -196,7 +196,14 @@ impl StoredHistory {
         }
     }
 
-    pub(crate) fn replay(&self, policy: &KeyLogPolicy, now: u64) -> Result<Option<VerifiedKeyLog>> {
+    /// Replay the retained history. `sealed_through` is the highest
+    /// position the caller's verified seals over it cover.
+    pub(crate) fn replay(
+        &self,
+        policy: &KeyLogPolicy,
+        now: u64,
+        sealed_through: Option<LogPosition>,
+    ) -> Result<Option<VerifiedKeyLog>> {
         let Some(pin) = &self.pin else {
             return Ok(None);
         };
@@ -207,6 +214,7 @@ impl StoredHistory {
             policy,
             now,
             matches!(self.archive, Archive::Verifier),
+            sealed_through,
         )?;
         if &verified.pin != pin {
             return Err(KeyringError::StateInvariant(
@@ -221,6 +229,7 @@ impl StoredHistory {
         response: &KeyLogSyncResponse,
         policy: &KeyLogPolicy,
         now: u64,
+        sealed_through: Option<LogPosition>,
     ) -> Result<VerifiedKeyLog> {
         verify_sync_update(
             &self.events,
@@ -230,6 +239,7 @@ impl StoredHistory {
             policy,
             now,
             matches!(self.archive, Archive::Verifier),
+            sealed_through,
         )
     }
 

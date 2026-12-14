@@ -1,5 +1,7 @@
 //! SQLite receipt journal fixture; corruption hooks stay with the owner.
 use super::*;
+use chio_core_types::crypto::DisjointRoleKeys;
+use chio_kernel_core::evidence_verify::{verify_checkpoint_signature, CheckpointSigner};
 
 fn signed_capability_from_row(
     row: &Row<'_>,
@@ -23,8 +25,11 @@ pub(in crate::kernel::tests) struct SqliteReceiptStore {
     // Test-double analogue of the real store's writer-actor signer install
     // (`enable_background_checkpoints`). `None` until installed;
     // `max_batch == 0` disables checkpointing (ADR-0008).
-    background_checkpoint_signer: Mutex<Option<(std::sync::Arc<Keypair>, u64)>>,
+    background_checkpoint_signer: Mutex<Option<(std::sync::Arc<RoleSigner>, u64)>>,
     checkpoint_status_flip: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    // Receipts name their signer by id only. A retained commitment reports
+    // the key only for a Receipt key the test pinned here.
+    receipt_keys: Mutex<BTreeMap<KeyId, PublicKey>>,
 }
 
 impl SqliteReceiptStore {
@@ -103,6 +108,7 @@ impl SqliteReceiptStore {
             connection: Mutex::new(connection),
             background_checkpoint_signer: Mutex::new(None),
             checkpoint_status_flip: Mutex::new(None),
+            receipt_keys: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -178,7 +184,7 @@ impl SqliteReceiptStore {
     pub(in crate::kernel::tests) fn create_next_receipt_checkpoint_locked(
         connection: &Connection,
         max_batch: u64,
-        keypair: &Keypair,
+        signer: CheckpointSigner<'_>,
     ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
         if max_batch == 0 {
             return Err(ReceiptStoreError::Conflict(
@@ -265,9 +271,20 @@ impl SqliteReceiptStore {
                 );
             }
         }
+        // The double signs every checkpoint with one installed signer, so the
+        // predecessor must verify under that same Checkpoint key.
+        let checkpoint_key = signer.public_key().map_err(|error| {
+            ReceiptStoreError::Conflict(format!("checkpoint signer key unavailable: {error}"))
+        })?;
+        let checkpoint_keys =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Checkpoint, checkpoint_key)]).map_err(
+                |error| {
+                    ReceiptStoreError::Conflict(format!("checkpoint signer pin invalid: {error}"))
+                },
+            )?;
         let predecessor = previous_checkpoint
             .as_ref()
-            .map(chio_kernel_core::evidence_verify::verify_integrity_embedded_key)
+            .map(|previous| verify_checkpoint_signature(previous, &checkpoint_keys))
             .transpose()
             .map_err(|error| {
                 ReceiptStoreError::Conflict(format!("checkpoint predecessor invalid: {error}"))
@@ -277,7 +294,7 @@ impl SqliteReceiptStore {
             batch_start_seq,
             batch_end_seq,
             &receipt_bytes,
-            keypair,
+            signer,
             predecessor.as_ref(),
             &prior_chain_leaf_hashes,
         )
@@ -302,9 +319,9 @@ impl SqliteReceiptStore {
     fn maybe_build_background_checkpoint_locked(
         connection: &Connection,
         seq: u64,
-        signer: &(std::sync::Arc<Keypair>, u64),
+        signer: &(std::sync::Arc<RoleSigner>, u64),
     ) -> Result<(), ReceiptStoreError> {
-        let (keypair, max_batch) = signer;
+        let (role_signer, max_batch) = signer;
         if *max_batch == 0 {
             return Ok(());
         }
@@ -315,7 +332,10 @@ impl SqliteReceiptStore {
         {
             return Ok(());
         }
-        Self::create_next_receipt_checkpoint_locked(connection, *max_batch, keypair)?;
+        let checkpoint = CheckpointSigner::new(role_signer).map_err(|error| {
+            ReceiptStoreError::Conflict(format!("background checkpoint signer refused: {error}"))
+        })?;
+        Self::create_next_receipt_checkpoint_locked(connection, *max_batch, checkpoint)?;
         Ok(())
     }
 
@@ -492,13 +512,13 @@ impl ReceiptStore for SqliteReceiptStore {
 
     fn enable_background_checkpoints(
         &self,
-        keypair: Keypair,
+        signer: RoleSigner,
         max_batch: u64,
     ) -> Result<bool, ReceiptStoreError> {
-        let mut signer = self.background_checkpoint_signer.lock().map_err(|_| {
+        let mut installed = self.background_checkpoint_signer.lock().map_err(|_| {
             ReceiptStoreError::Conflict("background checkpoint signer lock poisoned".to_string())
         })?;
-        *signer = Some((std::sync::Arc::new(keypair), max_batch));
+        *installed = Some((std::sync::Arc::new(signer), max_batch));
         Ok(true)
     }
 
@@ -643,9 +663,9 @@ impl ReceiptStore for SqliteReceiptStore {
     fn create_next_receipt_checkpoint(
         &self,
         max_batch: u64,
-        keypair: &Keypair,
+        signer: CheckpointSigner<'_>,
     ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
-        self.create_next_receipt_checkpoint_with_status_flip(max_batch, keypair)
+        self.create_next_receipt_checkpoint_with_status_flip(max_batch, signer)
     }
 
     fn load_checkpoint_by_seq(

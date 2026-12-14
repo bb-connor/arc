@@ -63,7 +63,7 @@ fn exercise(route: Route) -> TestResult {
         let claimant = AdmissionIdentifier::try_new(
             "claimant",
             chio_kernel::admission_operation::execution_nonce_coordinator_id(
-                &fixture.signer.public_key(),
+                &fixture.dispatch_key(),
             )?
             .as_str()
             .to_owned(),
