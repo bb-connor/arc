@@ -48,7 +48,12 @@ fn rebind_recipe_and_finding_with(
     finding.replay_recipe_sha256 = Some(sha256_hex(&recipe_bytes));
     finding.signature.clear();
     finding.finding_id = compute_finding_id(&finding)?;
-    finding = sign_finding(finding, &Keypair::from_seed(&[9_u8; 32]))?;
+    let finding_role = registered_wrapper_schema_role(chio_finding::FINDING_SCHEMA_V1)
+        .ok_or("unregistered Finding schema")?;
+    finding = sign_finding(
+        finding,
+        &RoleSigner::new(finding_role, Arc::new(Keypair::from_seed(&[9_u8; 32]))),
+    )?;
     let finding_bytes = canonical_json_bytes(&finding)?;
     let finding_sha256 = sha256_hex(&finding_bytes);
     let status_bytes = status_proof_bytes_for_finding(false, &finding.finding_id)?;
