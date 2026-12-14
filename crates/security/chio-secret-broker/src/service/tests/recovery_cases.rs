@@ -581,7 +581,7 @@ fn response_signing_failure_is_committed_terminal_and_exact_retry_never_resends(
             maximum_executions: 1,
             fail_transport: false,
             deny_capture: false,
-            receipt_signer: Arc::new(FailFirstSigningBackend {
+            receipt_signer: Arc::new(FailFirstSigner {
                 keypair: Keypair::from_seed(&[3; 32]),
                 fail_next: AtomicBool::new(true),
             }),

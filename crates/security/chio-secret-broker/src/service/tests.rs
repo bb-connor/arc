@@ -519,12 +519,12 @@ impl BrokerReceiptSink for InspectingReceiptSink {
     }
 }
 
-struct FailFirstSigningBackend {
+struct FailFirstSigner {
     keypair: Keypair,
     fail_next: AtomicBool,
 }
 
-impl Signer for FailFirstSigningBackend {
+impl Signer for FailFirstSigner {
     fn public_key(&self) -> chio_core_types::Result<PublicKey> {
         Ok(self.keypair.public_key())
     }

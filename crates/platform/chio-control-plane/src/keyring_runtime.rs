@@ -36,19 +36,19 @@ pub struct KeyringRuntimeComposition {
     rotation_runtime: Arc<chio_keyring::WitnessedRotationRuntime>,
     migration_binding: KeyLogMigrationBinding,
     migration_pins: MigrationSignerPins,
-    authority_backend: Arc<MigrationGuardedSigningBackend>,
+    authority_backend: Arc<MigrationGuardedSigner>,
     operator_backend: Arc<dyn Signer>,
     receipt_store: Arc<Mutex<Option<AttachedReceiptStore>>>,
     authority_rotation_lock: Arc<Mutex<()>>,
 }
 
 #[derive(Clone)]
-struct MigrationGuardedSigningBackend {
+struct MigrationGuardedSigner {
     inner: Arc<dyn Signer>,
     migration_binding: KeyLogMigrationBinding,
 }
 
-impl MigrationGuardedSigningBackend {
+impl MigrationGuardedSigner {
     fn revalidate(&self) -> chio_core::error::Result<()> {
         self.migration_binding.revalidate().map_err(|error| {
             chio_core::error::Error::InvalidSignature(format!(
@@ -58,7 +58,7 @@ impl MigrationGuardedSigningBackend {
     }
 }
 
-impl Signer for MigrationGuardedSigningBackend {
+impl Signer for MigrationGuardedSigner {
     fn public_key(&self) -> chio_core::error::Result<chio_core::PublicKey> {
         self.inner.public_key()
     }
@@ -346,7 +346,7 @@ impl KeyringRuntimeComposition {
             .require_distinct(&new_keypair.public_key())?;
         self.require_key_log_verification()?;
         let new_inner: Arc<dyn Signer> = Arc::new(new_keypair.clone());
-        let new_backend = MigrationGuardedSigningBackend {
+        let new_backend = MigrationGuardedSigner {
             inner: new_inner,
             migration_binding: self.migration_binding.clone(),
         };
@@ -968,7 +968,7 @@ fn compose_keyring_runtime(
         &key_log_policy,
         &config.database_path,
     )?;
-    let artifact_time_backend: Arc<dyn Signer> = Arc::new(MigrationGuardedSigningBackend {
+    let artifact_time_backend: Arc<dyn Signer> = Arc::new(MigrationGuardedSigner {
         inner: artifact_time_inner,
         migration_binding: migration_binding.clone(),
     });
@@ -1044,12 +1044,12 @@ fn compose_keyring_runtime(
             .public_key()
             .map_err(|error| CliError::cli_other_error(error.to_string()))?,
     )?;
-    let operator_backend: Arc<dyn Signer> = Arc::new(MigrationGuardedSigningBackend {
+    let operator_backend: Arc<dyn Signer> = Arc::new(MigrationGuardedSigner {
         inner: operator_inner,
         migration_binding: migration_binding.clone(),
     });
     let active_inner: Arc<dyn Signer> = Arc::new(kernel_kp.clone());
-    let active_backend: Box<dyn Signer> = Box::new(MigrationGuardedSigningBackend {
+    let active_backend: Box<dyn Signer> = Box::new(MigrationGuardedSigner {
         inner: active_inner,
         migration_binding: migration_binding.clone(),
     });
@@ -1071,7 +1071,7 @@ fn compose_keyring_runtime(
         .map_err(|error| CliError::cli_other_error(error.to_string()))?,
     );
     let guarded_inner: Arc<dyn Signer> = keyring_authority_backend;
-    let authority_backend = Arc::new(MigrationGuardedSigningBackend {
+    let authority_backend = Arc::new(MigrationGuardedSigner {
         inner: guarded_inner,
         migration_binding: migration_binding.clone(),
     });
@@ -1896,7 +1896,7 @@ pub(crate) mod tests {
             .test_unwrap();
         let store: Arc<dyn EnterpriseMigrationStateStore> = Arc::new(store);
         let binding = EnterpriseMigrationRuntimeBinding::load(&store, &key, digest).test_unwrap();
-        let guarded = MigrationGuardedSigningBackend {
+        let guarded = MigrationGuardedSigner {
             inner: Arc::new(UnreadableSelectorBackend(Keypair::from_seed(&[0x42; 32]))),
             migration_binding: KeyLogMigrationBinding(binding),
         };
