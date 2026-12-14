@@ -989,7 +989,7 @@ fn build_profile(
             FindingFacetKind::GuaranteeConsistency,
         ],
         verifier_report_signer: pin_policy(&profile.market.verifier_report)?,
-        reservation_authority: reservation_policy()?,
+        reservation_authority: pin_policy(&profile.market.reservation_authority)?,
         purchase_authority: pin_policy(&profile.market.purchase)?,
         failed_delivery_authority: pin_policy(&profile.market.failed_delivery)?,
         issued_at,
@@ -1631,13 +1631,6 @@ fn fee_terminal(
 /// Every finding-market body this pipeline signs registers the Subject role.
 fn subject_signer(keypair: &Keypair) -> RoleSigner {
     RoleSigner::new(AuthorityRole::Subject, Arc::new(keypair.clone()))
-}
-
-/// The FindingPool reservation signer must differ from the purchase record
-/// signer. The market configuration pins no reservation authority, so
-/// authoring refuses rather than reuse or invent a key.
-fn reservation_policy() -> Result<FindingAuthorityKeyPolicy, String> {
-    Err("finding market configuration pins no reservation authority".to_owned())
 }
 
 fn pin_policy(pin: &FindingAuthorityPin) -> Result<FindingAuthorityKeyPolicy, String> {

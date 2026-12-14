@@ -475,6 +475,12 @@ pub struct FindingMarketConfig {
     pub verifier_report: FindingAuthorityPin,
     pub collateral: FindingAuthorityPin,
     pub purchase: FindingAuthorityPin,
+    /// Signs FindingPool reservations. Disjoint from the purchase record
+    /// signer, as the verifier profile requires.
+    pub reservation_authority: FindingAuthorityPin,
+    /// Capability issuer designated for seller offers. Enrolled under
+    /// `Capability`; never the finding issuer, the seller or the listing key.
+    pub seller_capability_issuer: FindingAuthorityPin,
     pub failed_delivery: FindingAuthorityPin,
     /// Signs challenge outcomes. Disjoint from every other role: a key
     /// that adjudicates must not also be able to authorize the
@@ -651,7 +657,7 @@ impl FindingMarketConfig {
     /// reads the collateral would be able to authorize the impairment it
     /// reported.
     pub fn roster(&self) -> Result<Vec<(&'static str, AuthorityRole, PublicKey)>, CliError> {
-        use AuthorityRole::{GovernanceAuthority, Subject};
+        use AuthorityRole::{Capability, GovernanceAuthority, Subject};
         let roster = [
             ("venue", Subject, &self.venue),
             ("listing", Subject, &self.listing),
@@ -665,6 +671,12 @@ impl FindingMarketConfig {
             ("verifier report", Subject, &self.verifier_report),
             ("collateral", Subject, &self.collateral),
             ("purchase", Subject, &self.purchase),
+            ("reservation", Subject, &self.reservation_authority),
+            (
+                "seller capability issuer",
+                Capability,
+                &self.seller_capability_issuer,
+            ),
             ("failed delivery", Subject, &self.failed_delivery),
             ("challenge evaluator", Subject, &self.challenge_evaluator),
             ("venue finalization", Subject, &self.venue_finalization),

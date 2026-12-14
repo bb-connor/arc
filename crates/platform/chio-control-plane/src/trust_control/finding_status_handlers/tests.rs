@@ -124,6 +124,8 @@ fn live_market_config(now: u64) -> FindingMarketConfig {
         verifier_report: authority_pin(3, "verifier", now),
         collateral: authority_pin(4, "collateral", now),
         purchase: authority_pin(5, "purchase", now),
+        reservation_authority: authority_pin(91, "reservation", now),
+        seller_capability_issuer: authority_pin(92, "seller-capability-issuer", now),
         failed_delivery: authority_pin(6, "failed-delivery", now),
         challenge_evaluator: authority_pin(7, "challenge-evaluator", now),
         venue_finalization: authority_pin(8, "venue-finalization", now),

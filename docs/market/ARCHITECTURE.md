@@ -305,13 +305,16 @@ and contradicted its evidence.
 
 The verifier profile and its report do not bootstrap their own authorities.
 Deployment configuration pins distinct governance-root, venue-admission,
-verifier-report, purchase/failed-delivery, collateral,
-seller-authorization, appraisal/runtime-attestation, and BBS projection roles,
+verifier-report, purchase/failed-delivery, FindingPool reservation,
+seller Capability issuer, collateral, seller-authorization,
+appraisal/runtime-attestation, and BBS projection roles,
 including authority identity, key/fingerprint and epoch, validity, rotation,
 revocation/status source, trusted registry, and resolver policy. The reusable
 profile names the verifier-report and purchase roles and their key-lifecycle
 requirements before any Finding is authored, while deployment governance
-independently pins those authorities. Each
+independently pins those authorities. The reservation authority must differ
+from the purchase key, and the seller Capability issuer, enrolled under
+`Capability`, is the only issuer a seller offer may bind to. Each
 artifact body names its authority, and the envelope signer must equal that
 configured role and the body authority. Embedded-key verification alone is
 never sufficient.

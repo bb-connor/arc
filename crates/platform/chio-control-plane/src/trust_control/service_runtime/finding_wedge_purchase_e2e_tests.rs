@@ -516,6 +516,8 @@ fn market_config() -> FindingMarketConfig {
         verifier_report: authority_pin(15, "verifier-report"),
         collateral: authority_pin(4, "collateral"),
         purchase: authority_pin(16, "purchase"),
+        reservation_authority: authority_pin(91, "reservation"),
+        seller_capability_issuer: authority_pin(92, "seller-capability-issuer"),
         failed_delivery: authority_pin(17, "failed-delivery"),
         challenge_evaluator: authority_pin(61, "challenge-evaluator"),
         venue_finalization: authority_pin(62, "venue-finalization"),

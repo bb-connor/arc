@@ -862,11 +862,19 @@ pub(crate) struct FindingActivateRequest {
     pub pricing_hint: chio_open_market::listing::SignedListingPricingHint,
 }
 
-/// Deployment policy must designate the Capability key that issues offers
-/// for the seller. The finding market configuration pins none, so activation
-/// refuses rather than derive the binding from request data.
-fn seller_capability_binding() -> Result<chio_open_market::bidding::SellerCapabilityBinding, String> {
-    Err("finding market configuration designates no seller capability issuer".to_owned())
+/// Bind the authorized seller to the configured seller Capability issuer.
+fn seller_capability_binding(
+    config: &FindingMarketConfig,
+    seller: chio_core::crypto::KeyId,
+) -> Result<chio_open_market::bidding::SellerCapabilityBinding, String> {
+    Ok(chio_open_market::bidding::SellerCapabilityBinding {
+        seller,
+        issuer: config
+            .seller_capability_issuer
+            .key()
+            .map_err(|error| error.to_string())?
+            .id(),
+    })
 }
 
 fn verify_seller_authorization_lifecycle(
@@ -1787,7 +1795,7 @@ pub(crate) async fn handle_activate_finding(
         penalty: penalty_key.id(),
         prior_penalty: None,
     };
-    let seller_capability = match seller_capability_binding() {
+    let seller_capability = match seller_capability_binding(&config, request.seller_authorization.body.seller) {
         Ok(binding) => binding,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error),
     };
