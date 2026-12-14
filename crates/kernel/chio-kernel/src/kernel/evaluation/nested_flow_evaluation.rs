@@ -31,7 +31,7 @@ impl ChioKernel {
         )
     }
 
-    pub(crate) fn evaluate_tool_call_with_nested_flow_client_and_security_context<
+    pub(in crate::kernel) fn evaluate_tool_call_with_nested_flow_client_and_security_context<
         C: NestedFlowClient,
     >(
         &self,
@@ -77,7 +77,7 @@ impl ChioKernel {
         .await
     }
 
-    pub(crate) async fn evaluate_tool_call_with_nested_flow_client_async_and_security_context<
+    pub(in crate::kernel) async fn evaluate_tool_call_with_nested_flow_client_async_and_security_context<
         C: NestedFlowClient,
     >(
         &self,

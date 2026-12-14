@@ -236,7 +236,7 @@ impl ChioKernel {
         )
     }
 
-    pub(crate) fn evaluate_tool_call_sync_with_session_and_security_context(
+    pub(in crate::kernel) fn evaluate_tool_call_sync_with_session_and_security_context(
         &self,
         authority: super::EvaluationAuthority<'_>,
         request: &ToolCallRequest,
@@ -256,7 +256,7 @@ impl ChioKernel {
         )
     }
 
-    pub(crate) fn evaluate_tool_call_sync_with_session_guard_attempt(
+    pub(in crate::kernel) fn evaluate_tool_call_sync_with_session_guard_attempt(
         &self,
         authority: super::EvaluationAuthority<'_>,
         request: &ToolCallRequest,
