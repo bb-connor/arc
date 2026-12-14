@@ -14,7 +14,7 @@ Case files are grouped by attack class:
 - `scope_superset/`
 - `revocation_rollback/`
 - `anchor_grafted/`
-- `sigstore_bundle_payload_mismatch/`
+- `signed_artifact_payload_mismatch/`
 
 Vector files are stored in these directories. Auto-promoted cases must set
 `pending: true` until triaged; pending cases do not count as threat-model

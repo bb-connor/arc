@@ -9,14 +9,27 @@ use chio_core_types::{
         scope::ChioScope,
         token::{CapabilityToken, CapabilityTokenBody},
     },
-    Keypair,
+    AuthorityRole, Keypair, RoleSigner,
 };
 use chio_http_core::{
     AuthMethod, CallerIdentity, HttpAuthority, HttpAuthorityError, HttpAuthorityInput,
-    HttpAuthorityPolicy, HttpMethod,
+    HttpAuthorityPolicy, HttpAuthoritySigners, HttpMethod,
 };
 use chio_security_types::clock::{Clock, ClockError, ClockReading, MonotonicInstant, UnixMillis};
 use chio_test_support::prelude::*;
+
+fn role_signer(role: AuthorityRole, keypair: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(keypair.clone()))
+}
+
+/// Fresh Receipt and Dispatch signers; `capability` holds the Capability slot.
+fn signers(capability: &Keypair) -> HttpAuthoritySigners {
+    HttpAuthoritySigners {
+        receipt: role_signer(AuthorityRole::Receipt, &Keypair::generate()),
+        dispatch: role_signer(AuthorityRole::Dispatch, &Keypair::generate()),
+        capability: role_signer(AuthorityRole::Capability, capability),
+    }
+}
 
 struct TestClock(AtomicU64);
 impl Clock for TestClock {
@@ -65,13 +78,13 @@ fn original_capability_and_receipts_share_the_kernel_clock() {
         .clock(clock.clone())
         .allow_ephemeral_receipt_log(true)
         .allow_ephemeral_revocation_store(true)
-        .build(issuer.clone(), "policy".into())
+        .build(signers(&issuer), "policy".into())
         .test_expect("authority builds");
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability".into(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: issuer.public_key().id(),
             scope: ChioScope {
                 grants: vec![chio_http_core::http_authority_tool_grant()],
                 ..ChioScope::default()
@@ -81,7 +94,7 @@ fn original_capability_and_receipts_share_the_kernel_clock() {
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &role_signer(AuthorityRole::Capability, &issuer),
     )
     .test_expect("capability signs");
     let token = serde_json::to_string(&token).test_expect("capability encodes");
@@ -111,7 +124,7 @@ fn original_capability_failure_is_retained_behind_a_safe_signed_denial() {
     let authority = HttpAuthority::builder()
         .allow_ephemeral_receipt_log(true)
         .allow_ephemeral_revocation_store(true)
-        .build(Keypair::from_seed(&[28; 32]), "policy".into())
+        .build(signers(&Keypair::from_seed(&[28; 32])), "policy".into())
         .test_expect("authority builds");
     let query = HashMap::new();
     let original = r#"{"private-marker":1,"private-marker":2}"#;

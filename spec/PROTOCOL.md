@@ -462,11 +462,9 @@ Wrapper schema ids, one per signed artifact type:
 | Proof-room trust roots and guard report | `chio.proof.first-run.trust-roots.v1`, `chio.proof.first-run.guard-report.v1` |
 | `SignedMcpCageLaunchPolicy` | `chio.mcp.cage-launch-policy.v1` |
 | `SignedProfile` (swarm profile) | `chio.process.swarm-profile.v1` |
-| `AgUiReceipt` | `chio.ag-ui-receipt.v1` |
 | Operator approval `SignedRecord` | `chio.mcp.operator-approval.v1` |
 | Session credential row | `chio.mcp.session-credential.v1` |
 | Session credential call row | `chio.mcp.session-credential-call.v1` |
-| `SignedProvenance` | `chio.provenance-stamp.v1` |
 | `SignedWatermarkEnvelope` | `chio.signed-watermark-envelope.v1` |
 | `SignedKeyLogCheckpoint` | `chio.key-log.checkpoint.v1` |
 | `SignedKeyActivationCommit` | `chio.key-log.activation-commit.v1` |

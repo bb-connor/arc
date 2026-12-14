@@ -1,6 +1,6 @@
 //! Chio tower Layer implementation.
 
-use chio_core_types::crypto::Keypair;
+use chio_http_core::HttpAuthoritySigners;
 use tower_layer::Layer;
 
 use crate::error::ChioTowerError;
@@ -12,11 +12,19 @@ use crate::service::{ChioService, DEFAULT_MAX_BODY_BYTES};
 /// # Example
 ///
 /// ```rust,no_run
+/// use std::sync::Arc;
+/// use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+/// use chio_http_core::HttpAuthoritySigners;
 /// use chio_tower::ChioLayer;
-/// use chio_core_types::crypto::Keypair;
 ///
-/// let keypair = Keypair::generate();
-/// let layer = ChioLayer::new(keypair, "policy-hash".to_string());
+/// let signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+/// let signers = HttpAuthoritySigners {
+///     receipt: signer(AuthorityRole::Receipt),
+///     dispatch: signer(AuthorityRole::Dispatch),
+///     capability: signer(AuthorityRole::Capability),
+/// };
+/// let layer = ChioLayer::new(signers, "policy-hash".to_string())?;
+/// # Ok::<(), chio_tower::ChioTowerError>(())
 /// ```
 #[derive(Clone)]
 pub struct ChioLayer {
@@ -25,29 +33,32 @@ pub struct ChioLayer {
 }
 
 impl ChioLayer {
-    /// Create a fail-closed Chio layer with the given kernel keypair and policy
+    /// Create a fail-closed Chio layer with the given role signers and policy
     /// hash. No durable store is attached; use [`ChioLayer::builder`] to wire
     /// one, or [`ChioLayer::new_ephemeral`] for an in-memory scaffold.
-    pub fn new(keypair: Keypair, policy_hash: String) -> Self {
-        Self {
-            evaluator: ChioEvaluator::new(keypair, policy_hash),
+    pub fn new(signers: HttpAuthoritySigners, policy_hash: String) -> Result<Self, ChioTowerError> {
+        Ok(Self {
+            evaluator: ChioEvaluator::new(signers, policy_hash)?,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
-        }
+        })
     }
 
     /// Create an explicitly ephemeral Chio layer for local scaffolds and tests.
-    pub fn new_ephemeral(keypair: Keypair, policy_hash: String) -> Self {
-        Self {
-            evaluator: ChioEvaluator::new_ephemeral(keypair, policy_hash),
+    pub fn new_ephemeral(
+        signers: HttpAuthoritySigners,
+        policy_hash: String,
+    ) -> Result<Self, ChioTowerError> {
+        Ok(Self {
+            evaluator: ChioEvaluator::new_ephemeral(signers, policy_hash)?,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
-        }
+        })
     }
 
     /// Start building a layer backed by durable receipt and revocation stores.
     #[must_use]
-    pub fn builder(keypair: Keypair, policy_hash: String) -> ChioLayerBuilder {
+    pub fn builder(signers: HttpAuthoritySigners, policy_hash: String) -> ChioLayerBuilder {
         ChioLayerBuilder {
-            inner: ChioEvaluator::builder(keypair, policy_hash),
+            inner: ChioEvaluator::builder(signers, policy_hash),
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
         }
     }
@@ -129,8 +140,12 @@ mod tests {
 
     #[test]
     fn layer_creates_service() {
-        let keypair = Keypair::generate();
-        let layer = ChioLayer::new_ephemeral(keypair, "test-policy".to_string());
+        let keypair = chio_core_types::crypto::Keypair::generate();
+        let layer = ChioLayer::new_ephemeral(
+            crate::evaluator::test_signers(&keypair),
+            "test-policy".to_string(),
+        )
+        .unwrap_or_else(|e| panic!("layer build failed: {e}"));
 
         // Verify that layer can wrap a simple closure.
         let _service = layer.layer(tower::service_fn(

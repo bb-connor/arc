@@ -74,9 +74,6 @@ pub enum CredentialError {
     )]
     PassportEnterpriseIdentityProvenanceMismatch,
 
-    #[error("verifier policy threshold for {field} must be within [0.0, 1.0], got {value}")]
-    InvalidVerifierThreshold { field: &'static str, value: f64 },
-
     #[error("signed verifier policy schema must be {PASSPORT_VERIFIER_POLICY_SCHEMA}")]
     InvalidSignedVerifierPolicySchema,
 
