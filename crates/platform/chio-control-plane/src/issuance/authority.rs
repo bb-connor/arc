@@ -104,15 +104,9 @@ impl CapabilityIssuanceGate {
             self.authorize_reputation(gate, subject, scope, ttl_seconds)?;
         }
         if let Some(policy) = &self.runtime_assurance_policy {
-            // The kernel issues without runtime attestation evidence, so the
-            // request must already carry every constraint the tier adds.
-            let constrained = enforce_runtime_assurance_policy(scope, ttl_seconds, policy, None)?;
-            if constrained != *scope {
-                return Err(KernelError::CapabilityIssuanceDenied(
-                    "runtime assurance policy requires the scope to carry its minimum runtime assurance constraints"
-                        .to_string(),
-                ));
-            }
+            // The kernel issues without attestation evidence, so the request
+            // must fit the ceiling of the tier that admits unattested runtimes.
+            enforce_runtime_assurance_policy(scope, ttl_seconds, policy, None)?;
         }
         Ok(())
     }

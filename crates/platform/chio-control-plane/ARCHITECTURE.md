@@ -26,7 +26,7 @@ The ordinary service entrypoint supplies none of the finding executors.
 |--------|----------------|
 | `lib.rs` | Kernel guard ordering, store selection, default issuance, and seed lifecycle helpers. |
 | `policy/loader.rs`, `policy/types.rs` | Chio YAML and HushSpec materialization, source/runtime identity, kernel options, and issuance policies. |
-| `issuance/authority.rs`, `issuance/scope.rs` | The kernel issuance gate (`configure_capability_issuance_policy`), reputation ceilings, and runtime-assurance constraints. The gate sees no attestation evidence, so a runtime-assurance policy admits only a scope that already carries its tier's minimum runtime assurance constraints. It never narrows a scope. |
+| `issuance/authority.rs`, `issuance/scope.rs` | The kernel issuance gate (`configure_capability_issuance_policy`), reputation ceilings, and runtime-assurance constraints. The gate sees no attestation evidence, so a runtime-assurance policy judges every request against the tier that admits unattested runtimes, and denies when no tier does. It never narrows a scope. |
 | `durable_admission.rs` | Serving-owner provisioning, bound kernel identity, shared admission/outcome/budget/revocation ports, configured DPoP activation validation, and startup reconciliation. |
 | `dpop_runtime.rs` | Explicit local replay-authority initialization and readback of an existing activated authority. |
 | `security.rs` and `security/` | Active-defense composition, dispatch and issuance adapters, response execution, scheduling, and readiness. |
