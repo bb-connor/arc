@@ -155,7 +155,7 @@ fn manifest_pins_match_on_disk_sha256() {
 fn positive_fixtures_verify_with_kernel_pk_and_receipt_root() {
     let manifest = manifest_text();
     let entries = parse_fixture_entries(&manifest);
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     let verifier = verifier_at(now);
@@ -180,7 +180,7 @@ fn positive_fixtures_verify_with_kernel_pk_and_receipt_root() {
 fn negative_fixtures_reject_with_expected_reason() {
     let manifest = manifest_text();
     let entries = parse_fixture_entries(&manifest);
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     let verifier = verifier_at(now);

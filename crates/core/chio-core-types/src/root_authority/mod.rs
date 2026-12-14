@@ -54,7 +54,7 @@ pub use root_policy::{
     RootPolicyRule, RootPolicyRuleFields, ToolDisclosure, CHIO_ROOT_POLICY_SCHEMA,
 };
 pub use verifier_trust::{
-    ReportColumn, VerifierTrust, VerifierTrustError, CHIO_VERIFIER_TRUST_SCHEMA,
+    PinnedKernel, ReportColumn, VerifierTrust, VerifierTrustError, CHIO_VERIFIER_TRUST_SCHEMA,
     MAX_VERIFIER_TRUST_BYTES,
 };
 pub use wire::{HttpsUrl, Identifier, SaltRef, Sha256Digest, Text, Uri};

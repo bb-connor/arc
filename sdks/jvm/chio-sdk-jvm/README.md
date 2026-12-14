@@ -40,6 +40,7 @@ Requires Java 17 or newer and a running Chio sidecar (defaults to
 `http://127.0.0.1:9090`). Publishing coordinates are pending; for now
 consume via composite build or a local `mavenLocal()` publish from
 this repository.
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
 
 ```kotlin
 dependencies {

@@ -686,6 +686,10 @@ impl ChioKernel {
         )
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     pub(crate) fn begin_durable_tool_admission_for_transport(
         &self,
         snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
@@ -1507,7 +1511,7 @@ impl ChioKernel {
             capability_digest,
             request_namespace_digest: binding.request_namespace_digest().as_str().to_string(),
             operation_id: binding.operation_id().as_str().to_string(),
-            subject: request.capability.subject.clone(),
+            subject: request.capability.subject,
             request_id: request.request_id.clone(),
             normalized_destination,
             arguments_hash,

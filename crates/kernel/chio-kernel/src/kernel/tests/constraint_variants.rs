@@ -128,19 +128,20 @@ fn externally_signed_domain_capability(
     subject: &PublicKey,
     grants: Vec<ToolGrant>,
 ) -> CapabilityToken {
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
     let now = current_unix_timestamp();
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: uuid::Uuid::new_v4().to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.clone(),
+            issuer: issuer.public_key().id(),
+            subject: subject.id(),
             scope: make_scope(grants),
             issued_at: now.saturating_sub(60),
             expires_at: now.saturating_add(300),
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone())),
     )
     .unwrap()
 }
@@ -169,7 +170,8 @@ fn kg4_external_tokens_deny_before_sibling_fallback_without_tool_effects() {
     let issuer = make_keypair();
     let subject = make_keypair().public_key();
     let mut config = make_config();
-    config.ca_public_keys.push(issuer.public_key());
+    config.capability_issuers =
+        chio_core_types::crypto::KeySet::from_untrusted_keys([issuer.public_key()]).unwrap();
     let mut kernel = make_kernel(config);
     let invocations = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(SideEffectServer::new(

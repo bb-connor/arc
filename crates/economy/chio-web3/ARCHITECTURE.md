@@ -41,8 +41,10 @@ Merkle inclusion from canonical receipt body bytes.
 
 `validate_web3_settlement_dispatch` binds capital instructions, optional bonds,
 amounts, addresses, and completion-flow context. Execution-receipt validation
-then binds lifecycle and observed execution to that dispatch. Optional anchor,
-oracle, and identity-registry evidence receives its specific local checks.
+then binds lifecycle and observed execution to that dispatch. Optional anchor
+and oracle evidence receives its specific local checks. Settlement has one
+path, `release_authorization`: a one-time release key bound by the operator's
+signed offer. No receipt or bundle cites an identity-registry entry.
 
 `verify_public_settlement_proof` requires v2 dispatch/receipt schemas and a
 trusted canonical bundle signature. It validates deployment provenance,
@@ -91,8 +93,8 @@ projections; `thiserror` supplies `Web3ContractError`.
 Use `cargo test -p chio-web3`.
 `tests.rs` checks artifact examples, oracle math/signatures, settlement bindings,
 and public proof rejection. Anchor-versioning tests cover v1/v2 shape and
-canonical round trips. Dedicated identity/event tests mutate registry evidence,
-release/refund/dispute logs, deployment pins, and trust inputs.
+canonical round trips. Dedicated event tests mutate release/refund/dispute logs,
+deployment pins, and trust inputs.
 The integration smoke test covers the public dispute-window shape.
 Kani harnesses require their toolchain and are distinct from ordinary unit tests.
 

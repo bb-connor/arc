@@ -19,7 +19,7 @@ fn completion_requires_the_original_executor_and_generation() -> TestResult {
 
 #[test]
 fn original_dispatch_time_must_be_in_every_signed_window() -> TestResult {
-    let windows = || [10_000..30_000, 12_000..27_000, 11_000..24_000];
+    let windows = || [10_000..30_000, 11_000..24_000];
     assert_eq!(authorization_seconds(12_000, 12_000, 12, windows())?, 12);
     assert_eq!(authorization_seconds(23_999, 23_999, 23, windows())?, 23);
     assert!(authorization_seconds(11_999, 11_999, 11, windows()).is_err());

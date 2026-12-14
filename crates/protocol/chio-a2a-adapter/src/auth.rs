@@ -426,7 +426,7 @@ fn build_optional_default_tls_config(
     if root_ca_pems.is_empty() {
         return Ok(None);
     }
-    BlockingContractTls::from_pem(root_ca_pems, None)
+    BlockingContractTls::external(root_ca_pems, None)
         .map(Some)
         .map_err(|error| AdapterError::AuthNegotiation(error.to_string()))
 }
@@ -442,7 +442,7 @@ fn build_optional_mutual_tls_config(
         cert_chain_pem: mutual_tls_identity.cert_chain_pem.as_str(),
         private_key_pem: mutual_tls_identity.private_key_pem.as_str(),
     };
-    BlockingContractTls::from_pem(root_ca_pems, Some(identity))
+    BlockingContractTls::external(root_ca_pems, Some(identity))
         .map(Some)
         .map_err(|error| AdapterError::AuthNegotiation(error.to_string()))
 }

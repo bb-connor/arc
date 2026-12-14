@@ -5,7 +5,7 @@ use chio_web3::trust_profile::{
 #[test]
 fn web3_public_types_capture_dispute_window_shape() {
     let dispute_window = Web3DisputeWindow {
-        settlement_path: Web3SettlementPath::DualSignature,
+        settlement_path: Web3SettlementPath::ReleaseAuthorization,
         challenge_window_secs: 600,
         recovery_window_secs: 1200,
         dispute_policy: Web3DisputePolicy::OffChainArbitration,

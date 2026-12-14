@@ -4,7 +4,6 @@ use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::Once;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
@@ -20,7 +19,7 @@ use chio_kernel::{
 };
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    KeyPair as RcgenKeyPair,
+    Issuer, KeyPair as RcgenKeyPair, PKCS_ECDSA_P384_SHA384,
 };
 
 #[path = "tests/support.rs"]

@@ -104,11 +104,6 @@ impl ChioKernel {
                 return Err(active_response_denied("active-response operator changed"));
             }
         }
-        self.verify_active_response_artifact_authority_attestation(
-            request,
-            &bindings,
-            validation_now_unix_ms,
-        )?;
         let admission_artifact_fingerprint =
             super::active_response_artifact::active_response_admission_artifact_fingerprint(
                 request,
@@ -157,10 +152,6 @@ impl ChioKernel {
                         .submission_proof()
                         .body
                         .expires_at_unix_ms,
-                    request
-                        .artifact_authority_attestation()
-                        .body
-                        .expires_at_unix_ms,
                 )?;
                 Ok(Selection::Automatic(Box::new(VerifiedAutomaticResponse {
                     operator,
@@ -203,17 +194,16 @@ impl ChioKernel {
 }
 
 // The governed intent expires at a whole second, which can precede
-// the plan's millisecond deadline. Include both signed proof windows.
+// the plan's millisecond deadline. Include the signed submission window.
 pub(super) fn automatic_deadline(
     intent_seconds: u64,
     operator_seconds: u64,
     plan_ms: u64,
     submission_ms: u64,
-    attestation_ms: u64,
 ) -> Result<u64, KernelError> {
     let seconds = intent_seconds.min(operator_seconds);
     let cutoff = seconds
         .checked_mul(1_000)
         .ok_or_else(|| active_response_denied("invalid automatic deadline"))?;
-    Ok(cutoff.min(plan_ms).min(submission_ms).min(attestation_ms))
+    Ok(cutoff.min(plan_ms).min(submission_ms))
 }

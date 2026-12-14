@@ -89,7 +89,7 @@ fn terminal_batch_composer_reproduces_the_verified_three_resource_advance(
     batch.request_replays = projection.request_replays().to_vec();
     batch.operation_id = projection.operation_id().map(str::to_owned);
     batch
-        .seal(&Keypair::from_seed(&[61; 32]))
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     let verifier = ChannelLifecycleBatchVerifier::new(projection);
     assert!(verifier

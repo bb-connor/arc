@@ -11,6 +11,11 @@ publish = false
 [lib]
 name = "chio_keyring"
 
+[features]
+# Genuine SLH-DSA seal keys, delegations and sealed key logs for tests.
+# Enabled only by dev-dependencies.
+test-support = ["dep:slh-dsa"]
+
 [dependencies]
 chio-security-types = { workspace = true, features = ["std"] }
 chio-core-types = { workspace = true }
@@ -22,11 +27,13 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }
+slh-dsa = { version = "=0.2.0", default-features = false, optional = true }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 chio-file-custody = { workspace = true }
 
 [dev-dependencies]
+chio-keyring = { workspace = true, features = ["test-support"] }
 chio-test-support = { workspace = true }
 tempfile = { workspace = true }
 

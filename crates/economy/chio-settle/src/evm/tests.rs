@@ -1,5 +1,6 @@
 use super::*;
 use crate::SettlementPolicyConfig;
+use alloy_sol_types::SolValue;
 use chio_core::credit::{
     CapitalBookQuery, CapitalBookSourceKind, CapitalExecutionAuthorityStep,
     CapitalExecutionInstructionArtifact, CapitalExecutionInstructionSupportBoundary,
@@ -14,15 +15,14 @@ use chio_core::crypto::{
 };
 use chio_core::hashing::sha256_hex;
 use chio_core::receipt::{
-    body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
+    body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     lineage::SignedExportEnvelope,
 };
 use chio_core::web3::identity::{
     Web3IdentityBindingCertificate, CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
 };
 use chio_core::web3::settlement::{Web3SettlementDispatchArtifact, Web3SettlementLifecycleState};
-use secp256k1::ecdsa::RecoveryId;
-use secp256k1::PublicKey as SecpPublicKey;
+use chio_web3_release::{VerifiedBondOffer, VerifiedEscrowOffer};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -45,27 +45,27 @@ macro_rules! assert_not_prepared_evm_submission {
 }
 
 assert_not_prepared_evm_submission!(PreparedEvmCall);
-assert_not_prepared_evm_submission!(PreparedAuthorizedChannelMerkleReleaseV1);
-assert_not_prepared_evm_submission!(PreparedRootPublication);
-assert_not_prepared_evm_submission!(PreparedMerkleRelease);
-assert_not_prepared_evm_submission!(PreparedDualSignRelease);
+assert_not_prepared_evm_submission!(PreparedAuthorizedChannelEscrowReleaseV1);
+assert_not_prepared_evm_submission!(PreparedEscrowRelease);
 assert_not_prepared_evm_submission!(PreparedEscrowRefund);
-assert_not_prepared_evm_submission!(PreparedBondRelease);
-assert_not_prepared_evm_submission!(PreparedBondImpair);
-assert_not_prepared_evm_submission!(PreparedBondExpiry);
+assert_not_prepared_evm_submission!(PreparedBondSettlement);
+assert_not_prepared_evm_submission!(PreparedBondWithdraw);
 
-mod anchor_fixture;
-mod dual_sign;
+mod dispatch_fixture;
 mod issuer_pins;
-mod merkle_trust;
+mod offers;
+mod release;
 
-use anchor_fixture::{batched_primary_proof, sample_dispatch, sample_primary_proof};
+pub(crate) use dispatch_fixture::{
+    anchor_proof_for, sample_dispatch, AnchorContent, ReceiptTrustFixture,
+};
+use offers::{bond_offer_for, escrow_offer_for, ReleaseKeys};
 
 fn sample_config() -> SettlementChainConfig {
     sample_config_with_rpc_url("http://127.0.0.1:8545".to_string())
 }
 
-fn sample_config_with_rpc_url(rpc_url: String) -> SettlementChainConfig {
+pub(crate) fn sample_config_with_rpc_url(rpc_url: String) -> SettlementChainConfig {
     SettlementChainConfig {
         chain_id: "eip155:31337".to_string(),
         network_name: "Ganache".to_string(),
@@ -74,9 +74,13 @@ fn sample_config_with_rpc_url(rpc_url: String) -> SettlementChainConfig {
         rpc_url,
         escrow_contract: "0x69011eD3D9792Ea93595EeBd919EE621764B19e0".to_string(),
         bond_vault_contract: "0x621c302d6EC93b7186bEF18dF5D6436C6ea30125".to_string(),
-        identity_registry_contract: "0x0eAFb60DD4F4b3863eb5490752238aC37A625dc6".to_string(),
-        root_registry_contract: "0x3a167ACFC3348a8f8df11BF383aF3cA86a8A2B42".to_string(),
+        anchor_registry_contract: "0x3a167ACFC3348a8f8df11BF383aF3cA86a8A2B42".to_string(),
         operator_address: "0x8d6d63c22D114C18C2a0dA6Db0A8972Ed9C40343".to_string(),
+        operator_key_id: operator_keypair().public_key().id(),
+        release_key_store: crate::SettlementReleaseKeyStoreConfig {
+            database_path: "/var/lib/chio/release-keys.sqlite".into(),
+            marker_path: "/var/lib/chio/release-keys.marker".into(),
+        },
         settlement_token_symbol: "mUSDC".to_string(),
         settlement_token_address: "0x735F1Ba389D9D350501dB8FBbB5b52477DcaddA8".to_string(),
         oracle: crate::SettlementOracleConfig::default(),
@@ -199,33 +203,9 @@ fn hex_dispatch() -> Web3SettlementDispatchArtifact {
     let mut dispatch = sample_dispatch();
     dispatch.escrow_id =
         "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string();
-    dispatch.settlement_path = Web3SettlementPath::DualSignature;
     dispatch.support_boundary.anchor_proof_required = false;
     dispatch.support_boundary.oracle_evidence_required_for_fx = false;
     dispatch
-}
-
-// The test configuration supplies authority independently of the proof.
-fn align_config_to_anchor_proof(config: &SettlementChainConfig, proof: &AnchorInclusionProof) {
-    let chain_anchor = proof
-        .chain_anchor
-        .as_ref()
-        .test_expect("sample proof includes chain anchor");
-    assert_eq!(config.chain_id, chain_anchor.chain_id);
-    assert_eq!(config.root_registry_contract, chain_anchor.contract_address);
-    assert_eq!(config.operator_address, chain_anchor.operator_address);
-    assert_eq!(
-        chain_anchor.operator_key_id,
-        operator_keypair().public_key().id()
-    );
-    assert!(config.kernel_authority.trusts(&proof.receipt.signer));
-}
-
-fn sample_anchor_content_binding() -> SettlementAnchorContentBinding {
-    SettlementAnchorContentBinding {
-        execution_receipt_id: "receipt-web3-1".to_string(),
-        settlement_reference: "settlement-web3-1".to_string(),
-    }
 }
 
 fn operator_keypair() -> Keypair {
@@ -668,54 +648,6 @@ fn amount_scaling_matches_usdc_convention() {
 }
 
 #[test]
-fn dual_sign_digest_and_signature_are_recoverable() {
-    let config = sample_config();
-    let escrow_id = parse_b256_hex(
-        "0x9e7e9d75ef18f8924a938f06c9838a8d6c6b9600dba88b35d28f6d54e2a71803",
-        "escrow_id",
-    )
-    .test_unwrap();
-    let receipt_hash = parse_b256_hex(
-        "0x8d4f1c4eff7a6ec4cb9f3d5347ea50ccaa43d562e2eb06b1e0dab0633d14c0e3",
-        "receipt_hash",
-    )
-    .test_unwrap();
-    let digest = dual_sign_digest(
-        &config,
-        &config.escrow_contract,
-        &escrow_id,
-        &receipt_hash,
-        1_500_000,
-        1,
-    )
-    .test_unwrap();
-    let signature = sign_digest(
-        "0x1000000000000000000000000000000000000000000000000000000000000002",
-        &digest,
-    )
-    .test_unwrap();
-    let message = Message::from_digest(*digest.as_ref());
-    let secp = Secp256k1::new();
-    let recovery_id = RecoveryId::try_from((signature.v - 27) as i32).test_unwrap();
-    let mut bytes = [0_u8; 64];
-    bytes[..32].copy_from_slice(&hex::decode(signature.r.trim_start_matches("0x")).test_unwrap());
-    bytes[32..].copy_from_slice(&hex::decode(signature.s.trim_start_matches("0x")).test_unwrap());
-    let recoverable = RecoverableSignature::from_compact(&bytes, recovery_id).test_unwrap();
-    let recovered = secp.recover_ecdsa(message, &recoverable).test_unwrap();
-    let expected = SecpPublicKey::from_secret_key(
-        &secp,
-        &SecretKey::from_byte_array(
-            hex::decode("1000000000000000000000000000000000000000000000000000000000000002")
-                .test_unwrap()
-                .try_into()
-                .test_unwrap(),
-        )
-        .test_unwrap(),
-    );
-    assert_eq!(recovered, expected);
-}
-
-#[test]
 fn prepares_erc20_approval_call_payloads() {
     let prepared = prepare_erc20_approval(
         "0x735F1Ba389D9D350501dB8FBbB5b52477DcaddA8",
@@ -732,7 +664,7 @@ fn prepares_erc20_approval_call_payloads() {
 }
 
 #[test]
-fn prepares_refund_and_bond_expiry_calls() {
+fn prepares_refund_claim_and_bond_withdraw_and_claim_calls() {
     let config = sample_config();
     let dispatch = hex_dispatch();
 
@@ -746,21 +678,58 @@ fn prepares_refund_and_bond_expiry_calls() {
     assert_eq!(refund.call.to_address, config.escrow_contract);
     assert!(refund.call.data.starts_with("0x"));
 
-    let expiry = prepare_bond_expiry(
+    let claim = prepare_escrow_claim(
         &config,
-        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        &dispatch,
         "0x1000000000000000000000000000000000000009",
     )
     .test_unwrap();
-    assert_eq!(expiry.chain_id, config.chain_id);
-    assert_eq!(expiry.call.to_address, config.bond_vault_contract);
+    assert_eq!(claim.escrow_id, dispatch.escrow_id);
+    assert_eq!(claim.call.to_address, config.escrow_contract);
+    assert!(claim.call.data.starts_with(&format!(
+        "0x{}",
+        hex::encode(IChioEscrow::claimCall::SELECTOR)
+    )));
+
+    let vault_id = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let withdraw = prepare_bond_withdraw(
+        &config,
+        vault_id,
+        "0x1000000000000000000000000000000000000009",
+    )
+    .test_unwrap();
+    assert_eq!(withdraw.chain_id, config.chain_id);
+    assert_eq!(withdraw.call.to_address, config.bond_vault_contract);
+    assert!(withdraw.call.data.starts_with(&format!(
+        "0x{}",
+        hex::encode(IChioBondVault::withdrawCall::SELECTOR)
+    )));
+
+    let bond_claim = prepare_bond_claim(
+        &config,
+        vault_id,
+        "0x1000000000000000000000000000000000000006",
+        "0x1000000000000000000000000000000000000009",
+    )
+    .test_unwrap();
+    assert_eq!(
+        bond_claim.beneficiary_address,
+        "0x1000000000000000000000000000000000000006"
+    );
+    assert_eq!(bond_claim.call.to_address, config.bond_vault_contract);
+
+    let mut foreign = dispatch;
+    foreign.escrow_contract = "0x1000000000000000000000000000000000000009".to_string();
+    assert!(prepare_escrow_claim(&config, &foreign, &config.operator_address).is_err());
 }
 
 #[test]
 fn builds_failure_and_reversal_receipts() {
     let dispatch = hex_dispatch();
+    let trust = ReceiptTrustFixture::new();
 
     let failure = build_failure_receipt(
+        trust.trust(),
         &dispatch,
         "exec-failed".to_string(),
         "settlement-ref".to_string(),
@@ -775,6 +744,7 @@ fn builds_failure_and_reversal_receipts() {
     assert_eq!(failure.failure_reason.as_deref(), Some("node rejected tx"));
 
     let reversal = build_reversal_receipt(
+        trust.trust(),
         &dispatch,
         "exec-reversed".to_string(),
         "settlement-ref".to_string(),
@@ -814,26 +784,24 @@ fn finalize_escrow_dispatch_reads_the_created_id_from_receipt_logs() {
     };
     let observed_id = "0x1111111111111111111111111111111111111111111111111111111111111111";
     let receipt = EvmTransactionReceipt {
-            tx_hash: "0xabc".to_string(),
-            block_number: 1,
-            block_hash: "0x01".to_string(),
-            status: true,
-            from_address: "0x1000000000000000000000000000000000000001".to_string(),
-            to_address: dispatch.escrow_contract.clone(),
-            gas_used: 21_000,
-            observed_at: 1_744_000_000,
-            logs: vec![EvmLogEntry {
-                address: dispatch.escrow_contract.clone(),
-                topics: vec![
-                    event_signature_hash(
-                        "EscrowCreated(bytes32,bytes32,address,address,address,uint256,uint256,address)",
-                    ),
-                    observed_id.to_string(),
-                ],
-                data: "0x".to_string(),
-                log_index: Some(0),
-            }],
-        };
+        tx_hash: "0xabc".to_string(),
+        block_number: 1,
+        block_hash: "0x01".to_string(),
+        status: true,
+        from_address: "0x1000000000000000000000000000000000000001".to_string(),
+        to_address: dispatch.escrow_contract.clone(),
+        gas_used: 21_000,
+        observed_at: 1_744_000_000,
+        logs: vec![EvmLogEntry {
+            address: dispatch.escrow_contract.clone(),
+            topics: vec![
+                event_signature_hash(IChioEscrow::EscrowCreated::SIGNATURE),
+                observed_id.to_string(),
+            ],
+            data: "0x".to_string(),
+            log_index: Some(0),
+        }],
+    };
 
     let finalized = finalize_escrow_dispatch(&prepared, &receipt).test_unwrap();
 
@@ -849,7 +817,7 @@ fn finalize_bond_lock_reads_identity_topics_from_receipt_logs() {
         vault_id: "0xold".to_string(),
         bond_id_hash: bond_id_hash.clone(),
         facility_id_hash: facility_id_hash.clone(),
-        operator_key_hash: anchor_fixture::operator_key_hash(),
+        operator_key_id: operator_keypair().public_key().id(),
         collateral_minor_units: 5,
         reserve_requirement_minor_units: 2,
         call: PreparedEvmCall {
@@ -872,9 +840,7 @@ fn finalize_bond_lock_reads_identity_topics_from_receipt_logs() {
         logs: vec![EvmLogEntry {
             address: prepared.call.to_address.clone(),
             topics: vec![
-                event_signature_hash(
-                    "BondLocked(bytes32,bytes32,bytes32,address,address,uint256,uint256)",
-                ),
+                event_signature_hash(IChioBondVault::BondLocked::SIGNATURE),
                 vault_id.to_string(),
                 bond_id_hash,
                 facility_id_hash,
@@ -1143,12 +1109,15 @@ async fn snapshot_readers_decode_contract_state() {
                         .test_unwrap(),
                     maxAmount: U256::from(1_500_000_u64),
                     deadline: U256::from(1_700_003_000_u64),
-                    operator: Address::from_str("0x1000000000000000000000000000000000000004")
-                        .test_unwrap(),
-                    operatorKeyHash: B256::from([0x22; 32]),
+                    operatorKeyId: B256::from([0x22; 32]),
+                    releaseKeyIdentifier: FixedBytes::from([0x23; 16]),
+                    releaseKey: B256::from([0x24; 32]),
+                    releaseKeyOfferDigest: B256::from([0x25; 32]),
                 },
                 deposited: U256::from(1_500_000_u64),
                 released: U256::from(250_000_u64),
+                settled: true,
+                claimed: false,
                 refunded: true,
             })
         ))),
@@ -1170,14 +1139,15 @@ async fn snapshot_readers_decode_contract_state() {
                     reserveRequirementAmount: U256::from(250_000_u64),
                     expiresAt: U256::from(1_800_000_000_u64),
                     reserveRequirementRatioBps: 2500,
-                    operator: Address::from_str("0x1000000000000000000000000000000000000007",)
-                        .test_unwrap(),
-                    operatorKeyHash: B256::from(*operator_keypair().public_key().id().as_bytes()),
+                    operatorKeyId: B256::from(*operator_keypair().public_key().id().as_bytes()),
+                    releaseKeyIdentifier: FixedBytes::from([0x33; 16]),
+                    releaseKey: B256::from([0x34; 32]),
+                    releaseKeyOfferDigest: B256::from([0x35; 32]),
                 },
                 lockedAmount: U256::from(2_000_000_u64),
                 slashedAmount: U256::from(125_000_u64),
-                released: false,
-                expired: true,
+                settled: true,
+                withdrawn: false,
             })
         ))),
     ]);
@@ -1203,16 +1173,18 @@ async fn snapshot_readers_decode_contract_state() {
     assert_eq!(escrow.deposited_minor_units, 1_500_000);
     assert_eq!(escrow.released_minor_units, 250_000);
     assert_eq!(escrow.remaining_minor_units, 1_250_000);
+    assert!(escrow.settled);
+    assert!(!escrow.claimed);
     assert!(escrow.refunded);
-    assert_eq!(bond.operator_key_hash, anchor_fixture::operator_key_hash());
+    assert_eq!(bond.operator_key_id, operator_keypair().public_key().id());
     assert_eq!(bond.expires_at, 1_800_000_000);
     assert_eq!(bond.locked_minor_units, 2_000_000);
     assert_eq!(bond.reserve_requirement_minor_units, 250_000);
     assert_eq!(bond.reserve_requirement_ratio_bps, 2500);
     assert_eq!(bond.observed_at, 1_700_000_000);
     assert_eq!(bond.slashed_minor_units, 125_000);
-    assert!(!bond.released);
-    assert!(bond.expired);
+    assert!(bond.settled);
+    assert!(!bond.withdrawn);
     assert_eq!(requests[0]["method"], "eth_call");
     assert_eq!(requests[1]["method"], "eth_getBlockByNumber");
     assert_eq!(requests[2]["method"], "eth_call");
@@ -1221,12 +1193,8 @@ async fn snapshot_readers_decode_contract_state() {
 
 #[tokio::test]
 async fn prepare_web3_escrow_dispatch_derives_expected_identity() {
-    let expected_escrow_id = B256::from([0x33; 32]);
-    let server = MockJsonRpcServer::spawn(vec![rpc_result(json!(encode_hex(
-        IChioEscrow::deriveEscrowIdCall::abi_encode_returns(&expected_escrow_id)
-    )))]);
-    let config = sample_config_with_rpc_url(server.base_url());
-    let binding = sample_binding_for_config(&config);
+    let release_keys = ReleaseKeys::new(0x31);
+    let config = sample_config();
     let request = EscrowDispatchRequest {
         dispatch_id: "dispatch-unit-1".to_string(),
         issued_at: 1_743_292_800,
@@ -1241,10 +1209,17 @@ async fn prepare_web3_escrow_dispatch_derives_expected_identity() {
             "cei-unit-1",
             150,
         ),
-        settlement_path: Web3SettlementPath::MerkleProof,
+        anchor_proof_required: true,
         oracle_evidence_required_for_fx: false,
         note: Some("unit escrow dispatch".to_string()),
     };
+    let offer = escrow_offer_for(&release_keys, &config, &request);
+    let expected_escrow_id = offer.escrow_id();
+    let server = MockJsonRpcServer::spawn(vec![rpc_result(json!(encode_hex(
+        IChioEscrow::deriveEscrowIdCall::abi_encode_returns(&expected_escrow_id)
+    )))]);
+    let config = sample_config_with_rpc_url(server.base_url());
+    let binding = sample_binding_for_config(&config);
 
     let prepared = prepare_web3_escrow_dispatch(
         &config,
@@ -1252,7 +1227,7 @@ async fn prepare_web3_escrow_dispatch_derives_expected_identity() {
         &binding,
         &issuer_keys(),
         &capital_authority(),
-        &operator_keypair().public_key(),
+        &offer,
     )
     .await
     .test_expect("dispatch should prepare");
@@ -1264,7 +1239,16 @@ async fn prepare_web3_escrow_dispatch_derives_expected_identity() {
     assert_eq!(prepared.dispatch.escrow_id, format_b256(expected_escrow_id));
     assert_eq!(
         prepared.dispatch.operator_key_hash,
-        anchor_fixture::operator_key_hash()
+        dispatch_fixture::operator_key_hash()
+    );
+    let create = IChioEscrow::createEscrowCall::abi_decode(
+        &decode_hex_bytes(&prepared.call.data).test_expect("create call data"),
+    )
+    .test_expect("create call decodes");
+    assert_eq!(create.terms.abi_encode(), offer.terms().abi_encode());
+    assert_eq!(
+        create.terms.operatorKeyId,
+        B256::from(*config.operator_key_id.as_bytes())
     );
     assert_eq!(prepared.settlement_amount_minor_units, 1_500_000);
     assert_eq!(
@@ -1284,6 +1268,7 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
     let binding = sign_binding(binding.certificate);
     let keys = issuer_keys();
     let authority = capital_authority();
+    let release_keys = ReleaseKeys::new(0x32);
 
     let valid_request = EscrowDispatchRequest {
         dispatch_id: "dispatch-unit-2".to_string(),
@@ -1299,21 +1284,16 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
             "cei-unit-2",
             150,
         ),
-        settlement_path: Web3SettlementPath::MerkleProof,
+        anchor_proof_required: true,
         oracle_evidence_required_for_fx: false,
         note: None,
     };
+    let offer = escrow_offer_for(&release_keys, &config, &valid_request);
 
-    let binding_error = prepare_web3_escrow_dispatch(
-        &config,
-        &valid_request,
-        &binding,
-        &keys,
-        &authority,
-        &operator_keypair().public_key(),
-    )
-    .await
-    .test_expect_err("binding without settle purpose should fail");
+    let binding_error =
+        prepare_web3_escrow_dispatch(&config, &valid_request, &binding, &keys, &authority, &offer)
+            .await
+            .test_expect_err("binding without settle purpose should fail");
     assert!(binding_error
         .to_string()
         .contains("binding does not include Settle purpose"));
@@ -1334,7 +1314,7 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
         &binding,
         &keys,
         &authority,
-        &operator_keypair().public_key(),
+        &offer,
     )
     .await
     .test_expect_err("mismatched beneficiary should fail");
@@ -1353,7 +1333,7 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
         &binding,
         &keys,
         &authority,
-        &operator_keypair().public_key(),
+        &offer,
     )
     .await
     .test_expect_err("modifying the signed completion-flow row invalidates the signature");
@@ -1373,7 +1353,7 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
         &binding,
         &keys,
         &authority,
-        &operator_keypair().public_key(),
+        &offer,
     )
     .await
     .test_expect_err("mismatched completion-flow provenance should fail");
@@ -1383,979 +1363,9 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
     ));
 }
 
-#[tokio::test]
-async fn prepare_merkle_release_and_dual_sign_release_cover_full_and_partial_paths() {
-    let config = sample_config();
-    let proof = sample_primary_proof();
-    let dispatch = sample_dispatch();
-    align_config_to_anchor_proof(&config, &proof);
-
-    let anchor_content = sample_anchor_content_binding();
-    let full = prepare_merkle_release(
-        &config,
-        &dispatch,
-        &proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect("full merkle release should prepare");
-    let partial_amount = MonetaryAmount {
-        units: dispatch.settlement_amount.units / 2,
-        currency: dispatch.settlement_amount.currency.clone(),
-    };
-    let partial = prepare_merkle_release(
-        &config,
-        &dispatch,
-        &proof,
-        &anchor_content,
-        EscrowExecutionAmount::Partial(partial_amount.clone()),
-    )
-    .test_expect("partial merkle release should prepare");
-
-    assert!(!full.partial);
-    assert!(partial.partial);
-    assert_eq!(full.escrow_id, dispatch.escrow_id);
-    assert_eq!(full.call.to_address, config.escrow_contract);
-    assert_eq!(partial.observed_amount, partial_amount);
-    assert!(partial.settlement_amount_minor_units < full.settlement_amount_minor_units);
-    let batched_proof = batched_primary_proof();
-    let batched = prepare_merkle_release(
-        &config,
-        &dispatch,
-        &batched_proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect("batched anchor proof should prepare");
-    assert_eq!(batched.escrow_id, dispatch.escrow_id);
-    let batched_call_data = hex::decode(batched.call.data.trim_start_matches("0x"))
-        .test_expect("batched call data decodes");
-    let decoded_batched_call =
-        IChioEscrow::releaseWithProofDetailedCall::abi_decode(&batched_call_data)
-            .test_expect("batched release call decodes");
-    assert!(decoded_batched_call.proof.auditPath.is_empty());
-    assert_eq!(decoded_batched_call.proof.leafIndex, U256::from(0_u8));
-    assert_eq!(decoded_batched_call.proof.treeSize, U256::from(1_u8));
-    assert_ne!(
-        batched.merkle_root,
-        batched_proof
-            .receipt_inclusion
-            .merkle_root
-            .to_hex_prefixed()
-    );
-    let proof_receipt_bytes =
-        canonical_json_bytes(&proof.receipt.body()).test_expect("proof receipt serializes");
-    assert_eq!(
-        full.receipt_hash,
-        format_b256(keccak256(&proof_receipt_bytes))
-    );
-    assert_ne!(full.receipt_hash, full.receipt_leaf_hash);
-    assert_ne!(
-        full.merkle_root,
-        proof.receipt_inclusion.merkle_root.to_hex_prefixed()
-    );
-    let mut mismatched_receipt_dispatch = dispatch.clone();
-    mismatched_receipt_dispatch.capital_instruction = sample_capital_instruction(
-        &config,
-        &dispatch.beneficiary_address,
-        "different-receipt",
-        dispatch.settlement_amount.units,
-    );
-    let mismatched_receipt_error = prepare_merkle_release(
-        &config,
-        &mismatched_receipt_dispatch,
-        &proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect_err("anchor receipt mismatch should fail");
-    assert!(mismatched_receipt_error
-        .to_string()
-        .contains("governed_receipt_id"));
-    let mut wrong_content = anchor_content.clone();
-    wrong_content.settlement_reference = "settlement-other".to_string();
-    let mismatched_content_error = prepare_merkle_release(
-        &config,
-        &dispatch,
-        &proof,
-        &wrong_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect_err("anchor receipt content hash mismatch should fail");
-    assert!(mismatched_content_error
-        .to_string()
-        .contains("content hash"));
-    let root_publication = prepare_merkle_release_root_publication(&config, &dispatch, &full, 2, 2)
-        .test_expect("typed settlement root publication should prepare");
-    assert_eq!(
-        root_publication.call().from_address,
-        config.operator_address
-    );
-    assert_eq!(
-        root_publication.call().to_address,
-        config.root_registry_contract
-    );
-
-    let mut forged_root_release = full.clone();
-    forged_root_release.merkle_root =
-        "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string();
-    let forged_root_error =
-        prepare_merkle_release_root_publication(&config, &dispatch, &forged_root_release, 2, 2)
-            .test_expect_err("forged release root should fail");
-    assert!(forged_root_error.to_string().contains("merkle_root"));
-
-    let mut forged_amount_release = full.clone();
-    forged_amount_release.settlement_amount_minor_units += 1;
-    let forged_amount_error =
-        prepare_merkle_release_root_publication(&config, &dispatch, &forged_amount_release, 2, 2)
-            .test_expect_err("forged release amount should fail");
-    assert!(forged_amount_error
-        .to_string()
-        .contains("settlement_amount_minor_units"));
-
-    let mut forged_call_release = full.clone();
-    let call_data = decode_hex_bytes(&forged_call_release.call.data)
-        .test_expect("release call data should decode");
-    let release_call = IChioEscrow::releaseWithProofDetailedCall::abi_decode(&call_data)
-        .test_expect("release call should decode");
-    forged_call_release.call.data = encode_call(IChioEscrow::releaseWithProofDetailedCall {
-        root: B256::from([0xcc; 32]),
-        ..release_call
-    });
-    let forged_call_error =
-        prepare_merkle_release_root_publication(&config, &dispatch, &forged_call_release, 2, 2)
-            .test_expect_err("forged release call should fail");
-    assert!(forged_call_error.to_string().contains("call data"));
-
-    let mut mismatched_root_config = config.clone();
-    mismatched_root_config.chain_id = "eip155:42161".to_string();
-    let invalid_root_config =
-        prepare_merkle_release_root_publication(&mismatched_root_config, &dispatch, &full, 2, 2)
-            .test_expect_err("root publication chain drift should fail");
-    assert!(invalid_root_config.to_string().contains("chain_id"));
-
-    let mut mismatched_root_escrow_config = config.clone();
-    mismatched_root_escrow_config.escrow_contract =
-        "0x765F1Ba389D9D350501dB8FBbB5b52477DcaddA8".to_string();
-    let invalid_root_escrow = prepare_merkle_release_root_publication(
-        &mismatched_root_escrow_config,
-        &dispatch,
-        &full,
-        2,
-        2,
-    )
-    .test_expect_err("root publication escrow drift should fail");
-    assert!(invalid_root_escrow.to_string().contains("escrow_contract"));
-
-    let mut mismatched_root_token_config = config.clone();
-    mismatched_root_token_config.settlement_token_address =
-        "0x465F1Ba389D9D350501dB8FBbB5b52477DcaddA8".to_string();
-    let invalid_root_token = prepare_merkle_release_root_publication(
-        &mismatched_root_token_config,
-        &dispatch,
-        &full,
-        2,
-        2,
-    )
-    .test_expect_err("root publication token drift should fail");
-    assert!(invalid_root_token
-        .to_string()
-        .contains("settlement_token_address"));
-
-    let mut invalid_dispatch = dispatch.clone();
-    invalid_dispatch.operator_key_hash = "0x1234".to_string();
-    let invalid_key_hash = prepare_merkle_release(
-        &config,
-        &invalid_dispatch,
-        &proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect_err("malformed operator key hash should fail");
-    assert!(invalid_key_hash.to_string().contains("operator_key_hash"));
-
-    let mut missing_chain_anchor_proof = proof.clone();
-    missing_chain_anchor_proof.chain_anchor = None;
-    let missing_chain_anchor = prepare_merkle_release(
-        &config,
-        &dispatch,
-        &missing_chain_anchor_proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect_err("missing chain anchor should fail");
-    assert!(missing_chain_anchor.to_string().contains("chain_anchor"));
-
-    let mut wrong_registry_proof = proof.clone();
-    wrong_registry_proof
-        .chain_anchor
-        .as_mut()
-        .test_expect("sample proof has chain anchor")
-        .contract_address = "0x2000000000000000000000000000000000000001".to_string();
-    let wrong_registry = prepare_merkle_release(
-        &config,
-        &dispatch,
-        &wrong_registry_proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect_err("wrong registry anchor should fail");
-    assert!(wrong_registry
-        .to_string()
-        .contains("root_registry_contract"));
-
-    let mut wrong_operator_config = config.clone();
-    wrong_operator_config.operator_address =
-        "0x2000000000000000000000000000000000000002".to_string();
-    let wrong_operator = prepare_merkle_release(
-        &wrong_operator_config,
-        &dispatch,
-        &proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect_err("wrong operator anchor should fail");
-    assert!(wrong_operator.to_string().contains("operator_address"));
-
-    let other_operator = Keypair::from_seed(&[23; 32]).public_key().id();
-    let mut wrong_key_proof = proof.clone();
-    wrong_key_proof
-        .chain_anchor
-        .as_mut()
-        .test_expect("sample proof has chain anchor")
-        .operator_key_id = other_operator;
-    assert_eq!(
-        anchor_fixture::verify_proof(&wrong_key_proof),
-        Err(chio_core::Web3ContractError::SignerKeyMismatch),
-    );
-    let wrong_key = prepare_merkle_release(
-        &config,
-        &dispatch,
-        &wrong_key_proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect_err("wrong operator key anchor should fail");
-    assert!(matches!(wrong_key, SettlementError::Verification(message)
-        if message == chio_core::Web3ContractError::SignerKeyMismatch.to_string()));
-
-    // A valid proof must still match the unsigned dispatch operator.
-    let mut wrong_key_dispatch = dispatch.clone();
-    wrong_key_dispatch.operator_key_hash = format!("0x{}", other_operator.to_hex());
-    let wrong_dispatch_key = prepare_merkle_release(
-        &config,
-        &wrong_key_dispatch,
-        &proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect_err("wrong dispatch operator key should fail");
-    assert!(wrong_dispatch_key.to_string().contains("operator_key_hash"));
-
-    let mut mismatched_escrow_config = config.clone();
-    mismatched_escrow_config.escrow_contract =
-        "0x765F1Ba389D9D350501dB8FBbB5b52477DcaddA8".to_string();
-    let invalid_escrow_contract = prepare_merkle_release(
-        &mismatched_escrow_config,
-        &dispatch,
-        &proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect_err("escrow contract drift should fail");
-    assert!(invalid_escrow_contract
-        .to_string()
-        .contains("escrow_contract"));
-
-    let mut invalid_token_dispatch = dispatch.clone();
-    invalid_token_dispatch.settlement_token_address =
-        "0x465F1Ba389D9D350501dB8FBbB5b52477DcaddA8".to_string();
-    let invalid_token = prepare_merkle_release(
-        &config,
-        &invalid_token_dispatch,
-        &proof,
-        &anchor_content,
-        EscrowExecutionAmount::Full,
-    )
-    .test_expect_err("settlement token drift should fail");
-    assert!(invalid_token
-        .to_string()
-        .contains("settlement_token_address"));
-
-    let dual_dispatch = hex_dispatch();
-    let operator_private_key = "0x1000000000000000000000000000000000000000000000000000000000000002";
-    let registry_block_hash = "0xabababababababababababababababababababababababababababababababab";
-    let settlement_key = signer_address_from_private_key(operator_private_key).test_unwrap();
-    let server = MockJsonRpcServer::spawn(vec![
-        rpc_result(json!({
-            "number": "0x65",
-            "hash": registry_block_hash,
-            "timestamp": "0x6553f100"
-        })),
-        rpc_result(json!(encode_hex(
-            IChioIdentityRegistry::getOperatorCall::abi_encode_returns(
-                &IChioIdentityRegistry::OperatorRecord {
-                    edKeyHash: parse_b256_hex(
-                        &dual_dispatch.operator_key_hash,
-                        "dual_dispatch.operator_key_hash",
-                    )
-                    .test_unwrap(),
-                    settlementKey: settlement_key,
-                    registeredAt: 7,
-                    operatorEpoch: 1,
-                    active: true,
-                },
-            )
-        ))),
-        rpc_result(json!({
-            "number": "0x65",
-            "hash": registry_block_hash,
-            "timestamp": "0x6553f100"
-        })),
-    ]);
-    let dual_config = sample_config_with_rpc_url(server.base_url());
-    let receipt = sample_receipt(
-        &receipt_keypair(),
-        "cap-dual-unit",
-        "rcpt-dual-unit",
-        dual_dispatch.settlement_amount.units,
-        &dual_dispatch.beneficiary_address,
-    );
-    let release = prepare_dual_sign_release(
-        &dual_config,
-        &dual_dispatch,
-        &receipt,
-        &DualSignReleaseInput::new(
-            operator_private_key,
-            dual_dispatch.settlement_amount.clone(),
-        ),
-    )
-    .await
-    .test_expect("dual-sign release should prepare");
-
-    assert_eq!(release.call.to_address, dual_config.escrow_contract);
-    assert_eq!(release.observed_amount, dual_dispatch.settlement_amount);
-    assert_eq!(release.operator_epoch, 1);
-    assert_eq!(release.identity_registry_evidence.block_number, 101);
-    assert_eq!(
-        release.identity_registry_evidence.block_hash,
-        registry_block_hash
-    );
-    assert_eq!(
-        release.identity_registry_evidence.operator_key_hash,
-        dual_dispatch.operator_key_hash
-    );
-    assert_eq!(
-        release.identity_registry_evidence.settlement_key,
-        format!("{settlement_key:?}")
-    );
-    assert_eq!(release.identity_registry_evidence.registered_at, 7);
-    assert_eq!(release.identity_registry_evidence.operator_epoch, 1);
-    assert!(release.identity_registry_evidence.active);
-    assert!(release.signature.v >= 27);
-    assert!(release.digest.starts_with("0x"));
-    let requests = server.requests();
-    assert_eq!(requests[0]["method"], "eth_getBlockByNumber");
-    assert_eq!(requests[0]["params"], json!(["latest", false]));
-    assert_eq!(requests[1]["method"], "eth_call");
-    assert_eq!(requests[1]["params"][1], "0x65");
-    assert_eq!(requests[2]["method"], "eth_getBlockByNumber");
-    assert_eq!(requests[2]["params"], json!(["0x65", false]));
-    server.join();
-}
-
-#[tokio::test]
-async fn prepare_bond_lock_release_and_impair_cover_positive_paths() {
-    let expected_vault_id = B256::from([0x44; 32]);
-    let server = MockJsonRpcServer::spawn(vec![rpc_result(json!(encode_hex(
-        IChioBondVault::deriveVaultIdCall::abi_encode_returns(&expected_vault_id)
-    )))]);
-    let primary_proof = sample_primary_proof();
-    let config = sample_config_with_rpc_url(server.base_url());
-    align_config_to_anchor_proof(&config, &primary_proof);
-    let bond = sample_credit_bond("bond-unit", "facility-unit", 400, 250);
-    let prepared = prepare_bond_lock(
-        &config,
-        &BondLockRequest {
-            principal_address: "0x1000000000000000000000000000000000000005".to_string(),
-            bond,
-        },
-        &sample_binding_for_config(&config),
-        &issuer_keys(),
-        &operator_keypair().public_key(),
-    )
-    .await
-    .test_expect("bond lock should prepare");
-
-    let requests = server.requests();
-    server.join();
-
-    assert_eq!(prepared.vault_id, format_b256(expected_vault_id));
-    assert_eq!(prepared.collateral_minor_units, 4_000_000);
-    assert_eq!(prepared.reserve_requirement_minor_units, 2_500_000);
-    assert_eq!(prepared.call.to_address, config.bond_vault_contract);
-    assert_eq!(requests[0]["method"], "eth_call");
-    let anchored_operator = primary_proof
-        .chain_anchor
-        .as_ref()
-        .test_expect("sample proof includes chain anchor")
-        .operator_key_id;
-    assert_eq!(anchored_operator, operator_keypair().public_key().id());
-    assert_eq!(
-        prepared.operator_key_hash,
-        format!("0x{}", anchored_operator.to_hex())
-    );
-    let prepared_snapshot = EvmBondSnapshot {
-        vault_id: prepared.vault_id.clone(),
-        principal_address: "0x1000000000000000000000000000000000000005".to_string(),
-        operator_key_hash: prepared.operator_key_hash.clone(),
-        expires_at: 1_800_000_000,
-        observed_at: 1_799_999_000,
-        locked_minor_units: prepared.collateral_minor_units,
-        reserve_requirement_minor_units: prepared.reserve_requirement_minor_units,
-        reserve_requirement_ratio_bps: 6_250,
-        slashed_minor_units: 0,
-        released: false,
-        expired: false,
-    };
-
-    let release = prepare_bond_release(
-        &config,
-        &config.operator_address,
-        &prepared_snapshot,
-        &primary_proof,
-    )
-    .test_expect("bond release should prepare");
-    let impair = prepare_bond_impair(
-        &config,
-        &config.operator_address,
-        &prepared_snapshot,
-        &MonetaryAmount {
-            units: 250,
-            currency: "USD".to_string(),
-        },
-        &["0x1000000000000000000000000000000000000006".to_string()],
-        &[MonetaryAmount {
-            units: 250,
-            currency: "USD".to_string(),
-        }],
-        &primary_proof,
-    )
-    .test_expect("bond impair should prepare");
-
-    assert_eq!(release.call.to_address, config.bond_vault_contract);
-    assert_eq!(release.vault_id, prepared.vault_id);
-    assert_eq!(release.operator_key_hash, prepared.operator_key_hash);
-    let anchor_root = primary_proof
-        .receipt_inclusion
-        .merkle_root
-        .to_hex_prefixed();
-    assert_ne!(release.merkle_root, anchor_root);
-    assert_eq!(impair.slash_amount_minor_units, 2_500_000);
-    assert_eq!(impair.call.to_address, config.bond_vault_contract);
-    assert_eq!(impair.operator_key_hash, prepared.operator_key_hash);
-    assert_ne!(impair.merkle_root, anchor_root);
-    assert_ne!(release.merkle_root, impair.merkle_root);
-
-    let batched_proof = batched_primary_proof();
-    let batched_release = prepare_bond_release(
-        &config,
-        &config.operator_address,
-        &prepared_snapshot,
-        &batched_proof,
-    )
-    .test_expect("batched bond release proof should prepare");
-    let batched_release_call = IChioBondVault::releaseBondDetailedCall::abi_decode(
-        &decode_hex_bytes(&batched_release.call.data)
-            .test_expect("batched release call data decodes"),
-    )
-    .test_expect("batched release call decodes");
-    assert!(batched_release_call.proof.auditPath.is_empty());
-    assert_eq!(batched_release_call.proof.leafIndex, U256::from(0_u8));
-    assert_eq!(batched_release_call.proof.treeSize, U256::from(1_u8));
-    assert_ne!(
-        batched_release.merkle_root,
-        batched_proof
-            .receipt_inclusion
-            .merkle_root
-            .to_hex_prefixed()
-    );
-
-    let wrong_bond_operator_key_hash = format!(
-        "0x{}",
-        Keypair::from_seed(&[23; 32]).public_key().id().to_hex()
-    );
-    let mut wrong_bond_snapshot = prepared_snapshot.clone();
-    wrong_bond_snapshot.operator_key_hash = wrong_bond_operator_key_hash;
-    let wrong_bond_key_release = prepare_bond_release(
-        &config,
-        &config.operator_address,
-        &wrong_bond_snapshot,
-        &primary_proof,
-    )
-    .test_expect_err("bond release rejects bond operator key drift");
-    assert!(wrong_bond_key_release
-        .to_string()
-        .contains("operator_key_hash"));
-    let wrong_bond_key_impair = prepare_bond_impair(
-        &config,
-        &config.operator_address,
-        &wrong_bond_snapshot,
-        &MonetaryAmount {
-            units: 250,
-            currency: "USD".to_string(),
-        },
-        &["0x1000000000000000000000000000000000000006".to_string()],
-        &[MonetaryAmount {
-            units: 250,
-            currency: "USD".to_string(),
-        }],
-        &primary_proof,
-    )
-    .test_expect_err("bond impair rejects bond operator key drift");
-    assert!(wrong_bond_key_impair
-        .to_string()
-        .contains("operator_key_hash"));
-
-    let root_publication = prepare_bond_proof_root_publication(
-        &config,
-        &prepared_snapshot,
-        PreparedBondProofRoot::Impair(&impair),
-        2,
-        2,
-    )
-    .test_expect("bond proof root publication should prepare");
-    assert_eq!(
-        root_publication.call().from_address,
-        config.operator_address
-    );
-    assert_eq!(
-        root_publication.call().to_address,
-        config.root_registry_contract
-    );
-    let publish_call = IChioRootRegistry::publishRootCall::abi_decode(
-        &decode_hex_bytes(&root_publication.call().data)
-            .test_expect("publish root calldata decodes"),
-    )
-    .test_expect("publish root call decodes");
-    assert_eq!(
-        publish_call.merkleRoot,
-        parse_b256_hex(&impair.merkle_root, "root").test_expect("impair root parses")
-    );
-    assert_eq!(publish_call.treeSize, 1);
-    let mut tampered_impair_root = impair.clone();
-    tampered_impair_root.merkle_root = format_b256(B256::from([0x99; 32]));
-    let tampered_root_error = prepare_bond_proof_root_publication(
-        &config,
-        &prepared_snapshot,
-        PreparedBondProofRoot::Impair(&tampered_impair_root),
-        2,
-        2,
-    )
-    .test_expect_err("bond root publication rejects tampered prepared root");
-    assert!(tampered_root_error.to_string().contains("merkle_root"));
-
-    let decoded_impair_call = IChioBondVault::impairBondDetailedCall::abi_decode(
-        &decode_hex_bytes(&impair.call.data).test_expect("impair call data decodes"),
-    )
-    .test_expect("impair call decodes");
-    let mut tampered_impair_call = impair.clone();
-    tampered_impair_call.call.data = encode_call(IChioBondVault::impairBondDetailedCall {
-        root: B256::from([0xcc; 32]),
-        ..decoded_impair_call
-    });
-    let tampered_call_error = prepare_bond_proof_root_publication(
-        &config,
-        &prepared_snapshot,
-        PreparedBondProofRoot::Impair(&tampered_impair_call),
-        2,
-        2,
-    )
-    .test_expect_err("bond root publication rejects tampered impair calldata");
-    assert!(tampered_call_error.to_string().contains("merkle_root"));
-
-    let decoded_zero_beneficiary_impair_call = IChioBondVault::impairBondDetailedCall::abi_decode(
-        &decode_hex_bytes(&impair.call.data).test_expect("impair call data decodes"),
-    )
-    .test_expect("impair call decodes");
-    let mut zero_beneficiary_impair = impair.clone();
-    zero_beneficiary_impair.call.data = encode_call(IChioBondVault::impairBondDetailedCall {
-        beneficiaries: vec![Address::ZERO],
-        shares: decoded_zero_beneficiary_impair_call.shares.clone(),
-        ..decoded_zero_beneficiary_impair_call
-    });
-    let zero_beneficiary_publication = prepare_bond_proof_root_publication(
-        &config,
-        &prepared_snapshot,
-        PreparedBondProofRoot::Impair(&zero_beneficiary_impair),
-        2,
-        2,
-    )
-    .test_expect_err("bond root publication rejects zero beneficiary impair distribution");
-    assert!(zero_beneficiary_publication
-        .to_string()
-        .contains("InvalidSlashDistribution"));
-
-    let decoded_release_call = IChioBondVault::releaseBondDetailedCall::abi_decode(
-        &decode_hex_bytes(&release.call.data).test_expect("release call data decodes"),
-    )
-    .test_expect("release call decodes");
-    let mut tampered_release_call = release.clone();
-    tampered_release_call.call.data = encode_call(IChioBondVault::releaseBondDetailedCall {
-        root: B256::from([0xdd; 32]),
-        ..decoded_release_call
-    });
-    let tampered_release_error = prepare_bond_proof_root_publication(
-        &config,
-        &prepared_snapshot,
-        PreparedBondProofRoot::Release(&tampered_release_call),
-        2,
-        2,
-    )
-    .test_expect_err("bond root publication rejects tampered release calldata");
-    assert!(tampered_release_error.to_string().contains("call data"));
-
-    let mut wrong_publication_config = config.clone();
-    wrong_publication_config.chain_id = "eip155:42161".to_string();
-    let wrong_publication = prepare_bond_proof_root_publication(
-        &wrong_publication_config,
-        &prepared_snapshot,
-        PreparedBondProofRoot::Impair(&impair),
-        2,
-        2,
-    )
-    .test_expect_err("bond root publication rejects prepared chain drift");
-    assert!(wrong_publication.to_string().contains("chain_id"));
-
-    let mut released_publication_snapshot = prepared_snapshot.clone();
-    released_publication_snapshot.released = true;
-    let closed_publication = prepare_bond_proof_root_publication(
-        &config,
-        &released_publication_snapshot,
-        PreparedBondProofRoot::Release(&release),
-        2,
-        2,
-    )
-    .test_expect_err("bond root publication rejects released snapshot");
-    assert!(closed_publication.to_string().contains("already closed"));
-
-    let mut time_expired_publication_snapshot = prepared_snapshot.clone();
-    time_expired_publication_snapshot.observed_at =
-        time_expired_publication_snapshot.expires_at + 1;
-    let time_expired_publication = prepare_bond_proof_root_publication(
-        &config,
-        &time_expired_publication_snapshot,
-        PreparedBondProofRoot::Release(&release),
-        2,
-        2,
-    )
-    .test_expect_err("bond root publication rejects time-expired snapshot");
-    assert!(time_expired_publication.to_string().contains("expires_at"));
-
-    let mut over_impair_publication_snapshot = prepared_snapshot.clone();
-    over_impair_publication_snapshot.slashed_minor_units = 2_000_001;
-    let over_impair_publication = prepare_bond_proof_root_publication(
-        &config,
-        &over_impair_publication_snapshot,
-        PreparedBondProofRoot::Impair(&impair),
-        2,
-        2,
-    )
-    .test_expect_err("bond root publication rejects over-impairing snapshot");
-    assert!(over_impair_publication
-        .to_string()
-        .contains("remaining bond collateral"));
-
-    let mut wrong_chain_proof = primary_proof.clone();
-    wrong_chain_proof
-        .chain_anchor
-        .as_mut()
-        .test_expect("sample proof includes chain anchor")
-        .chain_id = "eip155:42161".to_string();
-    // Keep the foreign-chain proof valid so the settlement chain check is exercised.
-    let mut foreign = config.clone();
-    foreign.chain_id = "eip155:42161".to_owned();
-    wrong_chain_proof.key_binding_certificate = sample_binding_for_config(&foreign);
-    anchor_fixture::verify_proof(&wrong_chain_proof).test_expect("valid foreign-chain proof");
-    let wrong_chain = prepare_bond_release(
-        &config,
-        &config.operator_address,
-        &prepared_snapshot,
-        &wrong_chain_proof,
-    )
-    .test_expect_err("bond release rejects chain drift");
-    assert!(wrong_chain.to_string().contains("chain_anchor.chain_id"));
-
-    let mut wrong_registry_proof = primary_proof.clone();
-    wrong_registry_proof
-        .chain_anchor
-        .as_mut()
-        .test_expect("sample proof includes chain anchor")
-        .contract_address = "0x2000000000000000000000000000000000000001".to_string();
-    let wrong_registry = prepare_bond_release(
-        &config,
-        &config.operator_address,
-        &prepared_snapshot,
-        &wrong_registry_proof,
-    )
-    .test_expect_err("bond release rejects registry drift");
-    assert!(wrong_registry
-        .to_string()
-        .contains("root_registry_contract"));
-
-    let mut wrong_operator_config = config.clone();
-    wrong_operator_config.operator_address =
-        "0x2000000000000000000000000000000000000002".to_string();
-    let wrong_operator = prepare_bond_release(
-        &wrong_operator_config,
-        &wrong_operator_config.operator_address,
-        &prepared_snapshot,
-        &primary_proof,
-    )
-    .test_expect_err("bond release rejects operator drift");
-    assert!(wrong_operator.to_string().contains("operator_address"));
-
-    let mut zero_operator_key_proof = primary_proof.clone();
-    zero_operator_key_proof
-        .chain_anchor
-        .as_mut()
-        .test_expect("sample proof includes chain anchor")
-        .operator_key_id = chio_core::crypto::KeyId::from_bytes([0; 32]);
-    assert_eq!(
-        anchor_fixture::verify_proof(&zero_operator_key_proof),
-        Err(chio_core::Web3ContractError::SignerKeyMismatch),
-    );
-    let zero_operator_key = prepare_bond_release(
-        &config,
-        &config.operator_address,
-        &prepared_snapshot,
-        &zero_operator_key_proof,
-    )
-    .test_expect_err("bond release rejects zero operator key hash");
-    assert!(
-        matches!(zero_operator_key, SettlementError::Verification(message)
-        if message == chio_core::Web3ContractError::SignerKeyMismatch.to_string())
-    );
-}
-
 #[test]
-fn bond_proof_leaf_matches_solidity_abi_vector() {
-    let mut config = sample_config();
-    config.bond_vault_contract = "0x1000000000000000000000000000000000000008".to_string();
-    let leaf = bond_proof_leaf(
-        &config,
-        B256::from([0x44; 32]),
-        B256::from([0x77; 32]),
-        B256::from([0x55; 32]),
-        1,
-        2_500_000,
-        B256::from([0x66; 32]),
-    )
-    .test_expect("bond proof leaf should hash");
-
-    assert_eq!(
-        format_b256(leaf),
-        "0x3a66861348ce8a462d949911aee62b7c4f011d600927e8f19a23391756844aa6"
-    );
-}
-
-#[test]
-fn bond_distribution_hash_matches_solidity_abi_vector() {
-    let hash = bond_distribution_hash(
-        &[Address::from_str("0x1000000000000000000000000000000000000006").test_expect("address")],
-        &[U256::from(2_500_000_u64)],
-    );
-
-    assert_eq!(
-        format_b256(hash),
-        "0x683300ebc7d25bc113b428e572e2b6698732a9ed36a33e26e849fafe65613496"
-    );
-}
-
-#[test]
-fn settlement_prep_helpers_fail_closed_on_invalid_inputs() {
-    let proof = sample_primary_proof();
-    let config = sample_config();
-    align_config_to_anchor_proof(&config, &proof);
+fn finalize_escrow_dispatch_refuses_a_failed_receipt() {
     let invalid_dispatch = hex_dispatch();
-    let sample_bond_snapshot = EvmBondSnapshot {
-        vault_id: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
-        principal_address: "0x1000000000000000000000000000000000000005".to_string(),
-        operator_key_hash: anchor_fixture::operator_key_hash(),
-        expires_at: 1_800_000_000,
-        observed_at: 1_799_999_000,
-        locked_minor_units: 4_000_000,
-        reserve_requirement_minor_units: 2_500_000,
-        reserve_requirement_ratio_bps: 6_250,
-        slashed_minor_units: 0,
-        released: false,
-        expired: false,
-    };
-    let mut released_snapshot = sample_bond_snapshot.clone();
-    released_snapshot.released = true;
-    let closed_release_error = prepare_bond_release(
-        &config,
-        &config.operator_address,
-        &released_snapshot,
-        &proof,
-    )
-    .test_expect_err("released bond snapshot should fail before calldata");
-    assert!(closed_release_error.to_string().contains("already closed"));
-
-    let mut expired_snapshot = sample_bond_snapshot.clone();
-    expired_snapshot.expired = true;
-    let closed_impair_error = prepare_bond_impair(
-        &config,
-        &config.operator_address,
-        &expired_snapshot,
-        &MonetaryAmount {
-            units: 10,
-            currency: "USD".to_string(),
-        },
-        &["0x1000000000000000000000000000000000000002".to_string()],
-        &[MonetaryAmount {
-            units: 10,
-            currency: "USD".to_string(),
-        }],
-        &proof,
-    )
-    .test_expect_err("expired bond snapshot should fail before calldata");
-    assert!(closed_impair_error.to_string().contains("already closed"));
-
-    let mut time_expired_snapshot = sample_bond_snapshot.clone();
-    time_expired_snapshot.observed_at = time_expired_snapshot.expires_at + 1;
-    let time_expired_release = prepare_bond_release(
-        &config,
-        &config.operator_address,
-        &time_expired_snapshot,
-        &proof,
-    )
-    .test_expect_err("time-expired bond snapshot should fail before release calldata");
-    assert!(time_expired_release.to_string().contains("expires_at"));
-    let time_expired_impair = prepare_bond_impair(
-        &config,
-        &config.operator_address,
-        &time_expired_snapshot,
-        &MonetaryAmount {
-            units: 10,
-            currency: "USD".to_string(),
-        },
-        &["0x1000000000000000000000000000000000000002".to_string()],
-        &[MonetaryAmount {
-            units: 10,
-            currency: "USD".to_string(),
-        }],
-        &proof,
-    )
-    .test_expect_err("time-expired bond snapshot should fail before impair calldata");
-    assert!(time_expired_impair.to_string().contains("expires_at"));
-
-    let over_impair_error = prepare_bond_impair(
-        &config,
-        &config.operator_address,
-        &sample_bond_snapshot,
-        &MonetaryAmount {
-            units: 401,
-            currency: "USD".to_string(),
-        },
-        &["0x1000000000000000000000000000000000000002".to_string()],
-        &[MonetaryAmount {
-            units: 401,
-            currency: "USD".to_string(),
-        }],
-        &proof,
-    )
-    .test_expect_err("over-impairment should fail before calldata");
-    assert!(over_impair_error
-        .to_string()
-        .contains("remaining bond collateral"));
-
-    let share_error = prepare_bond_impair(
-        &config,
-        &config.operator_address,
-        &sample_bond_snapshot,
-        &MonetaryAmount {
-            units: 10,
-            currency: "USD".to_string(),
-        },
-        &["0x1000000000000000000000000000000000000002".to_string()],
-        &[MonetaryAmount {
-            units: 9,
-            currency: "USD".to_string(),
-        }],
-        &proof,
-    )
-    .test_expect_err("mismatched shares should fail");
-    assert!(share_error
-        .to_string()
-        .contains("slash shares must sum to slash_amount"));
-
-    let zero_slash_error = prepare_bond_impair(
-        &config,
-        &config.operator_address,
-        &sample_bond_snapshot,
-        &MonetaryAmount {
-            units: 0,
-            currency: "USD".to_string(),
-        },
-        &["0x1000000000000000000000000000000000000002".to_string()],
-        &[MonetaryAmount {
-            units: 0,
-            currency: "USD".to_string(),
-        }],
-        &proof,
-    )
-    .test_expect_err("zero slash should fail");
-    assert!(zero_slash_error
-        .to_string()
-        .contains("slash_amount must be greater than zero"));
-
-    let zero_beneficiary_error = prepare_bond_impair(
-        &config,
-        &config.operator_address,
-        &sample_bond_snapshot,
-        &MonetaryAmount {
-            units: 10,
-            currency: "USD".to_string(),
-        },
-        &["0x0000000000000000000000000000000000000000".to_string()],
-        &[MonetaryAmount {
-            units: 10,
-            currency: "USD".to_string(),
-        }],
-        &proof,
-    )
-    .test_expect_err("zero beneficiary should fail");
-    assert!(zero_beneficiary_error
-        .to_string()
-        .contains("InvalidSlashDistribution"));
-
-    let many_beneficiaries = (0..17_u64)
-        .map(|index| format!("0x{:040x}", 0x1000_u64 + index))
-        .collect::<Vec<_>>();
-    let many_shares = (0..17)
-        .map(|_| MonetaryAmount {
-            units: 1,
-            currency: "USD".to_string(),
-        })
-        .collect::<Vec<_>>();
-    let many_beneficiaries_error = prepare_bond_impair(
-        &config,
-        "0x1000000000000000000000000000000000000001",
-        &sample_bond_snapshot,
-        &MonetaryAmount {
-            units: 17,
-            currency: "USD".to_string(),
-        },
-        &many_beneficiaries,
-        &many_shares,
-        &proof,
-    )
-    .test_expect_err("too many beneficiaries should fail");
-    assert!(many_beneficiaries_error
-        .to_string()
-        .contains("beneficiary count"));
-
     let finalize_error = finalize_escrow_dispatch(
         &PreparedEscrowCreate {
             expected_escrow_id: "0xdeadbeef".to_string(),
@@ -2396,9 +1406,6 @@ fn helper_parsers_and_request_serialization_fail_closed() {
         gas_limit: Some(21_000),
     });
     assert_eq!(request["gas"], serde_json::json!("0x5208"));
-
-    let chain_error = parse_eip155_chain_id("solana:mainnet").test_expect_err("unsupported id");
-    assert!(matches!(chain_error, SettlementError::Unsupported(_)));
 
     let log_error = parse_log_entry(&serde_json::json!({
         "address": "0x1000000000000000000000000000000000000001",

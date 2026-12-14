@@ -11,7 +11,6 @@ import os
 import secrets
 import select
 import socket
-import ssl
 import struct
 import subprocess
 import sys
@@ -56,63 +55,26 @@ def docker(*args):
     return subprocess.check_output([*DOCKER, *args], text=True, timeout=30).strip()
 
 
-def certificate(root):
+def certificate(binary, root):
     subprocess.run(
         [
-            "openssl",
-            "req",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-keyout",
-            str(root / "key.pem"),
-            "-out",
-            str(root / "cert.pem"),
-            "-days",
+            binary,
+            "pki",
+            "pinned-leaf",
+            "--dns",
+            HOST,
+            "--validity-days",
             "1",
-            "-subj",
-            f"/CN={HOST}",
-            "-addext",
-            f"subjectAltName=DNS:{HOST}",
-            "-addext",
-            "basicConstraints=critical,CA:FALSE",
-            "-addext",
-            "extendedKeyUsage=serverAuth",
+            "--out-cert",
+            root / "cert.der",
+            "--out-key",
+            root / "key.der",
         ],
         check=True,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        timeout=30,
     )
-    subprocess.run(
-        [
-            "openssl",
-            "x509",
-            "-in",
-            str(root / "cert.pem"),
-            "-outform",
-            "DER",
-            "-out",
-            str(root / "cert.der"),
-        ],
-        check=True,
-    )
-    subprocess.run(
-        [
-            "openssl",
-            "pkcs8",
-            "-topk8",
-            "-nocrypt",
-            "-in",
-            str(root / "key.pem"),
-            "-outform",
-            "DER",
-            "-out",
-            str(root / "key.der"),
-        ],
-        check=True,
-    )
-    for name in ("key.pem", "cert.pem", "cert.der", "key.der"):
+    for name in ("cert.der", "key.der"):
         (root / name).chmod(0o600)
 
 
@@ -180,7 +142,7 @@ class BrokerCampaign:
 
         root = self.directory / "adapters"
         root.mkdir(mode=0o700)
-        certificate(root)
+        certificate(binary, root)
         token = secrets.token_hex(32)
         write(root / "credential", token.encode())
         record = self.directory / "queries.jsonl"
@@ -272,14 +234,38 @@ class BrokerCampaign:
                 self.wfile.flush()
                 self.close_connection = True
 
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(root / "cert.pem", root / "key.pem")
-        context.set_alpn_protocols(["http/1.1"])
         provider_port = urlsplit(provider["endpoint"]).port if provider else 0
-        self.provider = http.server.ThreadingHTTPServer(("127.0.0.1", provider_port), Provider)
-        self.provider.socket = context.wrap_socket(self.provider.socket, server_side=True)
+        self.provider = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
         threading.Thread(target=self.provider.serve_forever, daemon=True).start()
+        bridge = self._spawn(
+            [
+                os.environ["CHIO_LOOPBACK_TLS_BRIDGE"],
+                "terminate",
+                "--listen",
+                f"127.0.0.1:{provider_port}",
+                "--cert",
+                str(root / "cert.der"),
+                "--key",
+                str(root / "key.der"),
+                "--forward",
+                f"127.0.0.1:{self.provider.server_port}",
+            ],
+            "provider-bridge",
+            stdout=subprocess.PIPE,
+        )
+        with bridge.stdout as output:
+            if not select.select([output], [], [], 10)[0]:
+                raise TimeoutError("Provider bridge readiness expired")
+            ready = json.loads(output.readline(1024))
+        address, bound = ready["listen"].rsplit(":", 1)
+        if (
+            ready["ready"] is not True
+            or address != "127.0.0.1"
+            or not 0 < int(bound) <= 65535
+            or provider_port not in (0, int(bound))
+        ):
+            raise RuntimeError("Provider bridge readiness refused")
+        provider_port = int(bound)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             docker_port = listener.getsockname()[1]
@@ -336,10 +322,12 @@ class BrokerCampaign:
             )
             adapter = os.environ["CHIO_DOCKER_ADAPTER"]
         write(root / "adapter.json", config)
-        self._spawn([adapter, "--config", str(root / "adapter.json")], "command-adapter")
+        self.command_adapter = self._spawn(
+            [adapter, "--config", str(root / "adapter.json")], "command-adapter"
+        )
         deadline = time.monotonic() + 10
         while True:
-            if self.children[-1].poll() is not None:
+            if self.command_adapter.poll() is not None:
                 raise RuntimeError("Command adapter exited before readiness")
             try:
                 with socket.create_connection(("127.0.0.1", docker_port), timeout=0.2):
@@ -354,7 +342,7 @@ class BrokerCampaign:
             (
                 "model",
                 "model_infer",
-                self.provider.server_port,
+                provider_port,
                 "/v1/chat/completions",
                 {
                     "kind": "mini_swe_chat",
@@ -461,7 +449,7 @@ class BrokerCampaign:
     def release_repository(self):
         if self.workspace is None:
             raise ValueError("Campaign has no repository child")
-        child = self.children[0]
+        child = self.command_adapter
         if child.poll() is None:
             child.terminate()
             child.wait(timeout=10)

@@ -172,7 +172,7 @@ async fn credit_bond_with_embedded_key_only_is_refused() {
         &request,
         &sample_binding_for_config(&config),
         &keys,
-        &operator_keypair().public_key(),
+        &bond_offer_for(&ReleaseKeys::new(0x41), &config, &request),
     )
     .await
     .test_expect_err("an issuer ID alone cannot authenticate a credit bond");
@@ -202,7 +202,7 @@ async fn credit_bond_signed_under_capability_is_refused() {
         &request,
         &sample_binding_for_config(&config),
         &keys,
-        &operator_keypair().public_key(),
+        &bond_offer_for(&ReleaseKeys::new(0x41), &config, &request),
     )
     .await
     .test_expect_err("Capability cannot authorize a credit bond");
@@ -224,7 +224,7 @@ async fn credit_bond_signed_by_unconfigured_issuer_is_refused() {
         &request,
         &sample_binding_for_config(&config),
         &keys,
-        &operator_keypair().public_key(),
+        &bond_offer_for(&ReleaseKeys::new(0x41), &config, &request),
     )
     .await
     .test_expect_err("chain authorization precedes bond signature verification");

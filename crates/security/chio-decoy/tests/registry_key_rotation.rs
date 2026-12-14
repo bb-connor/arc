@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use chio_core_types::{canonical_json_bytes, Ed25519Backend, Keypair, SigningBackend};
+use chio_core_types::{canonical_json_bytes, Keypair, Signer};
 use chio_decoy::registry::{
     RegistryKeyRing, RegistryKeyVersion, RetiredRegistryKey, VersionedRegistryKey,
 };
@@ -427,21 +427,19 @@ impl WatermarkSequenceStore for Sequences {
 fn issue_watermark(registry: PrivateDecoyRegistry, marker_ref: RecordId, tenant_id: TenantId) {
     let source_receipt_id = RecordId::new("receipt-a").test_expect("valid receipt");
     let key_id = RecordId::new("watermark-signing-key").test_expect("valid key id");
-    let signer = Arc::new(Ed25519Backend::new(Keypair::from_seed(&[0x33; 32])));
+    let signer = Arc::new(Keypair::from_seed(&[0x33; 32]));
     let issuer = WatermarkIssuer::new(
         WatermarkIssuerConfig {
             key_id: key_id.clone(),
             policy: WatermarkIssuerPolicy::new(100, 100, 10).test_expect("valid issuer policy"),
         },
         WatermarkIssuerDependencies {
-            signer: Arc::clone(&signer) as Arc<dyn SigningBackend>,
+            signer: Arc::clone(&signer) as Arc<dyn Signer>,
             keys: Arc::new(WatermarkKeys {
                 tenant_id: tenant_id.clone(),
                 key_id,
                 key: TrustedWatermarkKey {
-                    public_key: signer
-                        .public_key()
-                        .unwrap_or_else(|error| panic!("signing identity: {error}")),
+                    public_key: signer.public_key(),
                     status: WatermarkKeyStatus::Active,
                     not_before_unix_ms: 1,
                     signing_cutoff_unix_ms: 1_000,

@@ -8,7 +8,7 @@ pub(crate) fn write_kernel_trust_file(kernel_key: &str) -> PathBuf {
     let path = unique_path("federated-import-trust", ".json");
     let trust = serde_json::json!({
         "schema": "chio.verifier-trust.v1",
-        "kernel_keys": [kernel_key],
+        "kernels": [{"receipt": kernel_key}],
         "exchange_keys": [],
         "root_policy_keys": [],
     });

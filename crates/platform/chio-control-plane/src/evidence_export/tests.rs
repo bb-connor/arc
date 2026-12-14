@@ -7,7 +7,7 @@ use chio_core::receipt::evidence::{EvidenceRetentionMetadata, EvidenceToolReceip
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
 };
-use chio_core_types::root_authority::{VerifierTrust, CHIO_VERIFIER_TRUST_SCHEMA};
+use chio_core_types::root_authority::{PinnedKernel, VerifierTrust, CHIO_VERIFIER_TRUST_SCHEMA};
 use chio_kernel::build_checkpoint;
 
 use chio_test_support::prelude::*;
@@ -105,12 +105,17 @@ fn package_keypair() -> Keypair {
 fn kernel_trust(kernel_keys: Vec<chio_core::crypto::PublicKey>) -> VerifierTrust {
     let trust = VerifierTrust {
         schema: CHIO_VERIFIER_TRUST_SCHEMA.to_string(),
-        kernel_keys,
+        kernels: kernel_keys
+            .into_iter()
+            .map(|receipt| PinnedKernel {
+                receipt,
+                checkpoint: None,
+            })
+            .collect(),
         exchange_keys: Vec::new(),
         root_policy_keys: Vec::new(),
         idp_keys: Default::default(),
         pep_keys: Default::default(),
-        checkpoint_keys: Vec::new(),
         checkpoint_trust_anchor: None,
         required_columns: Vec::new(),
     };

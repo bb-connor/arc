@@ -4,11 +4,12 @@
 #![allow(dead_code)]
 
 use std::path::Path;
+use std::sync::Arc;
 
 use chio_bundle_verify::package::{write_package, PackageContents};
 use chio_bundle_verify::verify::verify_transparency;
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
 use chio_core_types::hashing::Hash;
 use chio_core_types::merkle::MerkleTree;
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
@@ -20,10 +21,10 @@ use chio_core_types::receipt::evidence::{
     EvidenceRetentionMetadata, EvidenceToolReceiptRecord, EVIDENCE_EXPORT_MANIFEST_SCHEMA,
 };
 use chio_core_types::receipt::kinds::TrustLevel;
-use chio_core_types::root_authority::{VerifierTrust, CHIO_VERIFIER_TRUST_SCHEMA};
+use chio_core_types::root_authority::{PinnedKernel, VerifierTrust, CHIO_VERIFIER_TRUST_SCHEMA};
 use chio_kernel_core::evidence_verify::{
     build_checkpoint_with_previous_at, build_evidence_transparency_claims, build_inclusion_proof,
-    CheckpointError, CheckpointSigningContext, VerifiedCheckpoint,
+    CheckpointError, CheckpointSigner, CheckpointSigningContext, SignatureVerifiedCheckpoint,
 };
 use chio_security_types::clock::UnixMillis;
 use chio_test_support::prelude::*;
@@ -31,19 +32,53 @@ use chio_test_support::prelude::*;
 /// Fixed issuance and export time of every fixture.
 pub const ISSUED_AT: u64 = 1_792_234_800;
 
+/// The Receipt key: it signs receipts and the export envelope.
 pub fn package_keypair() -> Keypair {
     Keypair::from_seed(&[72; 32])
 }
 
-pub fn trust_for(kernel_keys: Vec<PublicKey>) -> VerifierTrust {
+/// The Checkpoint key: it signs checkpoint statements.
+pub fn checkpoint_keypair() -> Keypair {
+    kernel_checkpoint_keypair(0)
+}
+
+/// The Checkpoint key paired with the `index`th pinned kernel.
+pub fn kernel_checkpoint_keypair(index: u8) -> Keypair {
+    Keypair::from_seed(&[73 + index; 32])
+}
+
+pub fn receipt_signer(keypair: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone()))
+}
+
+pub fn package_signer() -> RoleSigner {
+    receipt_signer(&package_keypair())
+}
+
+/// One pinned kernel per key in `receipt_keys`, the `i`th with
+/// [`kernel_checkpoint_keypair`]`(i)` as its Checkpoint key.
+pub fn trust_for(receipt_keys: Vec<PublicKey>) -> VerifierTrust {
+    let kernels = receipt_keys
+        .into_iter()
+        .enumerate()
+        .map(|(index, receipt)| PinnedKernel {
+            receipt,
+            checkpoint: Some(
+                kernel_checkpoint_keypair(u8::try_from(index).test_unwrap()).public_key(),
+            ),
+        })
+        .collect();
+    trust_with(kernels)
+}
+
+pub fn trust_with(kernels: Vec<PinnedKernel>) -> VerifierTrust {
     let trust = VerifierTrust {
         schema: CHIO_VERIFIER_TRUST_SCHEMA.to_string(),
-        kernel_keys,
+        kernels,
         exchange_keys: Vec::new(),
         root_policy_keys: Vec::new(),
         idp_keys: Default::default(),
         pep_keys: Default::default(),
-        checkpoint_keys: Vec::new(),
         checkpoint_trust_anchor: None,
         required_columns: Vec::new(),
     };
@@ -84,8 +119,8 @@ pub fn sample_receipt_with_key(keypair: &Keypair) -> ChioReceipt {
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         keypair,
     )
@@ -98,16 +133,17 @@ pub fn build_checkpoint_with_previous(
     batch_end_seq: u64,
     batch: &[Vec<u8>],
     keypair: &Keypair,
-    previous: Option<&VerifiedCheckpoint<'_>>,
+    previous: Option<&SignatureVerifiedCheckpoint<'_>>,
     prior_chain: &[Hash],
 ) -> Result<KernelCheckpoint, CheckpointError> {
+    let signer = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(keypair.clone()));
     build_checkpoint_with_previous_at(
         checkpoint_seq,
         batch_start_seq,
         batch_end_seq,
         batch,
         CheckpointSigningContext {
-            keypair,
+            signer: CheckpointSigner::new(&signer)?,
             issued_at: UnixMillis::new(ISSUED_AT * 1000),
         },
         previous,
@@ -133,13 +169,19 @@ pub fn build_checkpoint(
     )
 }
 
-/// One checkpointed receipt signed by the package key, admin-all scoped.
+/// One receipt signed by the package key and checkpointed by the
+/// checkpoint key, admin-all scoped.
 pub fn sample_bundle() -> EvidenceExportBundle {
-    let keypair = package_keypair();
-    let receipt = sample_receipt_with_key(&keypair);
+    let receipt = sample_receipt_with_key(&package_keypair());
     let canonical = canonical_json_bytes(&receipt).test_unwrap();
-    let checkpoint =
-        build_checkpoint(1, 1, 1, std::slice::from_ref(&canonical), &keypair).test_unwrap();
+    let checkpoint = build_checkpoint(
+        1,
+        1,
+        1,
+        std::slice::from_ref(&canonical),
+        &checkpoint_keypair(),
+    )
+    .test_unwrap();
     let tree = MerkleTree::from_leaves(&[canonical]).test_unwrap();
     let proof = build_inclusion_proof(&tree, 0, checkpoint.body.checkpoint_seq, 1).test_unwrap();
     EvidenceExportBundle {
@@ -192,20 +234,27 @@ pub fn manifest_for_bundle(bundle: &EvidenceExportBundle) -> EvidenceExportManif
     }
 }
 
-/// The distinct kernel keys `checkpoints` carry.
-pub fn carried_keys(checkpoints: &[KernelCheckpoint]) -> Vec<PublicKey> {
+/// The fixture Checkpoint keys the signers of `checkpoints` name, pinned as
+/// Checkpoint keys. A checkpoint names its signer by id only, so each id is
+/// looked up among [`kernel_checkpoint_keypair`]s.
+pub fn carried_keys(checkpoints: &[KernelCheckpoint]) -> DisjointRoleKeys {
     let mut keys: Vec<PublicKey> = Vec::new();
     for checkpoint in checkpoints {
-        if !keys.contains(&checkpoint.body.kernel_key) {
-            keys.push(checkpoint.body.kernel_key.clone());
+        let key = (0..8)
+            .map(|index| kernel_checkpoint_keypair(index).public_key())
+            .find(|key| key.id() == checkpoint.body.signer)
+            .test_unwrap();
+        if !keys.contains(&key) {
+            keys.push(key);
         }
     }
-    keys
+    DisjointRoleKeys::from_pins(keys.into_iter().map(|key| (AuthorityRole::Checkpoint, key)))
+        .test_unwrap()
 }
 
 /// Write `bundle` as a package signed by `signer`, with the transparency the
 /// checkpoints derive.
-pub fn write(dir: &Path, bundle: &EvidenceExportBundle, signer: &Keypair) {
+pub fn write(dir: &Path, bundle: &EvidenceExportBundle, signer: &RoleSigner) {
     let transparency = verify_transparency(
         &bundle.checkpoints,
         None,
@@ -219,7 +268,7 @@ pub fn write_with_transparency(
     dir: &Path,
     bundle: &EvidenceExportBundle,
     transparency: &CheckpointTransparencySummary,
-    signer: &Keypair,
+    signer: &RoleSigner,
 ) {
     write_package(
         dir,

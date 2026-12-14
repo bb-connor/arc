@@ -231,14 +231,6 @@ fn financial_credential_signed_artifact_schemas_are_registered() {
             "chio.fincred.source-completeness-attestation.v1",
             "financial_source_completeness_attestation",
         ),
-        (
-            "chio.financial-agent-passport.source-manifest.v1",
-            "agent_passport_source_manifest",
-        ),
-        (
-            "chio.financial-agent-passport-presentation-challenge.v1",
-            "agent_passport_presentation_challenge",
-        ),
     ] {
         assert!(chio_core_types::is_supported_signed_artifact_schema(schema));
         assert!(chio_core_types::built_in_signed_artifact_registry()
@@ -1569,6 +1561,30 @@ fn retired_federation_and_frost_ids_are_unregistered() -> chio_core_types::Resul
         );
     }
     Ok(())
+}
+
+#[test]
+fn deleted_credential_flow_ids_are_unregistered() {
+    use chio_core_types::crypto::registered_wrapper_schema_role;
+
+    let deleted: [&str; 11] = [
+        "chio.cross-issuer-migration.v1",
+        "chio.financial-agent-passport-presentation-challenge.v1",
+        "chio.financial-agent-passport-presentation-response.v1",
+        "chio.financial-agent-passport.source-manifest.v1",
+        "chio.financial.cross-issuer-entry-activation-decision.v1",
+        "chio.financial.cross-issuer-migration.v1",
+        "chio.financial.cross-issuer-trust-pack.v1",
+        "chio.financial.cross-issuer.lifecycle-checkpoint-pin.v1",
+        "chio.financial.cross-issuer.lifecycle-checkpoint.v1",
+        "chio.financial.cross-issuer.lifecycle-generation-pin.v1",
+        "chio.financial.cross-issuer.lifecycle-result.v1",
+    ];
+    assert_eq!(BTreeSet::from(deleted).len(), deleted.len());
+    for schema in deleted {
+        assert_unregistered(schema);
+        assert_eq!(registered_wrapper_schema_role(schema), None, "{schema}");
+    }
 }
 
 #[test]

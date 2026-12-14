@@ -35,6 +35,7 @@ Included:
 Requires Java 21 or newer (Flink 2.2's minimum) and a running Chio
 sidecar (defaults to `http://127.0.0.1:9090`). Publishing coordinates
 are pending.
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
 
 ```kotlin
 dependencies {

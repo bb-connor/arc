@@ -97,6 +97,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 At runtime:
 
 * The researcher can call `search` but any attempt to call `write` is

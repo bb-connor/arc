@@ -91,6 +91,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 At runtime:
 
 * Every `search_documents` call is evaluated by the Chio sidecar; a deny
