@@ -2344,12 +2344,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/kernel/active-response-submission.schema.json"
     },
     {
-      "schema": "chio.ag-ui-receipt.v1",
-      "artifactKind": "ag_ui_receipt",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/receipt/ag-ui-receipt.schema.json"
-    },
-    {
       "schema": "chio.agent-passport-presentation-response.v1",
       "artifactKind": "agent_passport_presentation_response",
       "introducedBy": "signing-wrapper-v1",
@@ -3886,12 +3880,6 @@
       "introducedBy": "proof-room-v1",
       "schemaFile": "spec/schemas/chio-proof-room/v1/first-run-trust-roots.schema.json",
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/proof-room/proof-first-run-trust-roots-body.schema.json"
-    },
-    {
-      "schema": "chio.provenance-stamp.v1",
-      "artifactKind": "provenance_stamp",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/provenance/provenance-stamp.schema.json"
     },
     {
       "schema": "chio.public-discovery-transparency.v1",

@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 32] = [
+const RETIRED: [&str; 34] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -49,6 +49,9 @@ const RETIRED: [&str; 32] = [
     "chio.financial.cross-issuer.lifecycle-result.v1",
     // D2 deletes the public settlement proof bundle wrapper; no code signs it.
     "chio.web3-settlement-proof-bundle.v1",
+    // T4 retires the AG-UI receipt and the fabric provenance stamp.
+    "chio.ag-ui-receipt.v1",
+    "chio.provenance-stamp.v1",
 ];
 
 // Authenticate the entire original catalog before projecting the permitted

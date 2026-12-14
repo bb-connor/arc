@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "signed-artifact-payload-mismatch-001",
+  "class": "signed_artifact_payload_mismatch",
+  "expected_verdict": "DENY",
+  "expected_reason": "signed_artifact_payload_mismatch",
+  "threat_id": "kernel_impersonation",
+  "pending": false,
+  "artifact": {
+    "case_kind": "tool_server_image",
+    "signed": {
+      "subject_digest": "sha256:expected-toolserver-image",
+      "signer_key_id": "7f3c9a1e5b2d4f6081a3c5e7f9b1d3e5a7c9e1f3b5d7f9a1c3e5b7d9f1a3c5e7"
+    },
+    "payload": {
+      "artifact_digest": "sha256:attacker-toolserver-image",
+      "artifact_name": "toolserver-linux-amd64"
+    }
+  }
+}
