@@ -1,5 +1,4 @@
 use super::super::*;
-use super::{answer, control_transport_error, finding_agent, Answer};
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -1161,28 +1160,28 @@ fn post_bytes(
     bytes: &[u8],
 ) -> Result<serde_json::Value, CliError> {
     let endpoint = format!("{}{path}", base_url.trim_end_matches('/'));
-    let response = match answer(
-        finding_agent()?
-            .post(&endpoint)
-            .header("authorization", format!("Bearer {token}"))
-            .header("content-type", "application/json")
-            .send(bytes),
-    ) {
-        Answer::Success(response) => response,
-        Answer::Status(status, response) => {
+    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
+    // operator named
+    let response = match ureq::post(&endpoint)
+        .timeout(std::time::Duration::from_secs(30))
+        .set("authorization", &format!("Bearer {token}"))
+        .set("content-type", "application/json")
+        .send_bytes(bytes)
+    {
+        Ok(response) => response,
+        Err(ureq::Error::Status(status, response)) => {
             let _ = response;
             return Err(CliError::transport_error(format!(
                 "operator request to {path} failed with HTTP {status}"
             )));
         }
-        Answer::Transport(error) => {
-            let error = control_transport_error(&error);
+        Err(ureq::Error::Transport(error)) => {
             return Err(CliError::transport_error(format!(
                 "operator request to {path} failed: {error}"
             )));
         }
     };
-    let body = crate::input::read_stream(response.into_body().into_reader(), 1024 * 1024)?;
+    let body = crate::input::read_stream(response.into_reader(), 1024 * 1024)?;
     if body.is_empty() {
         return Ok(serde_json::json!({}));
     }

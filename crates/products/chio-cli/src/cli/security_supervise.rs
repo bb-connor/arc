@@ -36,8 +36,6 @@ pub struct SuperviseArgs {
 
     /// Report readiness once a GET of this operator-selected HTTP(S) URL succeeds.
     /// Redirects, userinfo and fragments are rejected; responses are limited to 64 KiB.
-    /// An https URL is probed with the public (External) TLS profile, so for a
-    /// trust service with TLS probe its web listener, which also serves /health.
     #[arg(long, value_name = "URL", conflicts_with = "ready_unix_socket")]
     pub ready_http: Option<String>,
 

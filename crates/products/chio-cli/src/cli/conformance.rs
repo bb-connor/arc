@@ -306,12 +306,6 @@ pub(crate) fn cmd_conformance_fetch_peers(
         ))
     })?;
 
-    // Release-asset mirrors are third parties: the External TLS profile.
-    let tls = chio_tls::ExternalTrust::from_environment()
-        .and_then(|trust| chio_tls::external_client(&trust, None, &[b"http/1.1"]))
-        .map_err(|error| {
-            CliError::cli_other_error(format!("failed to build http client: {error}"))
-        })?;
     // Bound the HTTP client timeout so a stalled release-asset mirror
     // cannot hang the CLI indefinitely.
     // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: user-initiated conformance peer
@@ -321,7 +315,6 @@ pub(crate) fn cmd_conformance_fetch_peers(
         .timeout(std::time::Duration::from_secs(
             FETCH_PEERS_HTTP_TIMEOUT_SECS,
         ))
-        .tls_backend_preconfigured(tls)
         .build()
         .map_err(|error| {
             CliError::cli_other_error(format!("failed to build http client: {error}"))

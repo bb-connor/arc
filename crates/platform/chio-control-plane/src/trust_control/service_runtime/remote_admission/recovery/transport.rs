@@ -1,6 +1,5 @@
 //! Recovery-only transport retains actual errors before the legacy CLI maps.
 use super::*;
-use crate::trust_control::service_runtime::client::{answer, Answer};
 
 #[derive(Debug, thiserror::Error)]
 #[error("recovery authority refused the request ({code:?})")]
@@ -25,23 +24,22 @@ impl RemoteAdmissionAuthority {
                 .get(index)
                 .ok_or_else(|| protocol_error(RecoveryProtocolError::Endpoint))?;
             let url = format!("{endpoint}{INTERNAL_ADMISSION_AUTHORITY_PATH}");
-            match answer(
-                self.client
-                    .http
-                    .post(&url)
-                    .header(
-                        AUTHORIZATION.as_str(),
-                        format!("Bearer {}", self.client.token),
-                    )
-                    .header("content-type", "application/json")
-                    .send(body.to_string().into_bytes()),
-            ) {
-                Answer::Success(response) => {
+            match self
+                .client
+                .http
+                .post(&url)
+                .set(
+                    AUTHORIZATION.as_str(),
+                    &format!("Bearer {}", self.client.token),
+                )
+                .send_json(body.clone())
+            {
+                Ok(response) => {
                     self.client.mark_preferred(index);
                     let cap = usize::try_from(ADMISSION_AUTHORITY_RESPONSE_LIMIT)
                         .map_err(|_| protocol_error(RecoveryProtocolError::PageBounds))?;
-                    let response = crate::json_input::read(response.into_body().into_reader(), cap)
-                        .map_err(|error| {
+                    let response =
+                        crate::json_input::read(response.into_reader(), cap).map_err(|error| {
                             let kind = match &error {
                                 CliError::Io(_) | CliError::Clock(_) => {
                                     RemoteRecoveryFailureKind::Unavailable
@@ -52,21 +50,27 @@ impl RemoteAdmissionAuthority {
                         })?;
                     return decode_recovery_response(response);
                 }
-                Answer::Transport(error) => {
+                Err(ureq::Error::Transport(error)) => {
                     last_error = Some(AdmissionRecoveryPortError::remote(
                         RemoteRecoveryFailureKind::Unavailable,
                         error,
                     ));
                 }
-                Answer::Status(status, _) => {
-                    let error = AdmissionRecoveryPortError::remote(
+                Err(error @ ureq::Error::Status(status, _))
+                    if crate::trust_control::service_runtime::client::should_retry_status(
+                        status,
+                    ) =>
+                {
+                    last_error = Some(AdmissionRecoveryPortError::remote(
                         RemoteRecoveryFailureKind::Unavailable,
-                        std::io::Error::other(format!("trust control service answered {status}")),
-                    );
-                    if !crate::trust_control::service_runtime::client::should_retry_status(status) {
-                        return Err(error);
-                    }
-                    last_error = Some(error);
+                        error,
+                    ));
+                }
+                Err(error) => {
+                    return Err(AdmissionRecoveryPortError::remote(
+                        RemoteRecoveryFailureKind::Unavailable,
+                        error,
+                    ));
                 }
             }
         }

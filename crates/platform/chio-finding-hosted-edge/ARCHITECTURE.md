@@ -73,11 +73,6 @@ shared-token match, one Forwarded header, and the configured HTTPS host. Legacy
 forwarding headers and multi-hop lists are refused. The serving helper rejects
 non-loopback sockets. Public TLS termination is an application/proxy concern;
 `HostedTlsState` provides validated rustls material for consumers that use it.
-That server configuration comes only from `chio_tls::public_server`, the
-External profile: TLS 1.3 only, and only the hybrid key exchange groups
-`X25519MLKEM768` and `secp384r1MLKEM1024`. A client that offers TLS 1.2 or only
-classical groups fails the handshake. A configured client CA makes a client
-certificate under that CA required.
 
 The state uses an authority clock fence shared by clones. Public errors retain
 bounded codes and retry classification; private credential and payload strings

@@ -147,11 +147,6 @@ pub(crate) struct Cli {
     #[arg(long, global = true)]
     pub(crate) control_url: Option<String>,
 
-    /// PEM root certificate of the control service. Control and finding HTTPS
-    /// use the Chio profile (ML-KEM-1024, ML-DSA-87) and trust only this root.
-    #[arg(long, global = true, env = "CHIO_CONTROL_TLS_ROOT", value_name = "PEM")]
-    pub(crate) control_tls_root: Option<PathBuf>,
-
     /// Trust-control internal listener base URL, which a kernel host with
     /// durable admission reaches the admission authority through.
     #[arg(long, global = true, env = "CHIO_CONTROL_INTERNAL_URL")]
@@ -1234,7 +1229,7 @@ pub(crate) enum CertCommands {
 
 #[derive(clap::Args)]
 pub(crate) struct ServerTransportArgs {
-    /// PEM certificate chain for the TLS listener.
+    /// PEM certificate chain for the public TLS listener.
     #[arg(long, requires = "tls_key", conflicts_with = "allow_plaintext")]
     tls_cert: Option<PathBuf>,
     /// Existing owner-only PEM private key matching the certificate.
@@ -1243,60 +1238,14 @@ pub(crate) struct ServerTransportArgs {
     /// Explicitly permit plaintext outside loopback, for a protected proxy network.
     #[arg(long)]
     allow_plaintext: bool,
-    /// Who connects: other Chio processes (chio) or browsers and third parties (public).
-    #[arg(long, value_enum, requires = "tls_cert")]
-    tls_profile: Option<TlsProfileArg>,
 }
 
-/// The `--tls-profile` values. Each names one `chio-tls` server profile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub(crate) enum TlsProfileArg {
-    Chio,
-    Public,
-}
-
-impl From<TlsProfileArg> for chio_http_serve::ListenerProfile {
-    fn from(profile: TlsProfileArg) -> Self {
-        match profile {
-            TlsProfileArg::Chio => Self::Chio,
-            TlsProfileArg::Public => Self::Public,
+impl From<ServerTransportArgs> for chio_http_serve::ServerTransportConfig {
+    fn from(args: ServerTransportArgs) -> Self {
+        Self {
+            tls_cert: args.tls_cert,
+            tls_key: args.tls_key,
+            allow_plaintext: args.allow_plaintext,
         }
-    }
-}
-
-/// What a command does when TLS is configured and `--tls-profile` is absent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProfileWhenAbsent {
-    /// Serve other Chio processes.
-    Chio,
-    /// Refuse to start: the operator must choose a profile.
-    Refuse,
-}
-
-/// The refusal for a command that faces third parties as often as Chio peers.
-pub(crate) const TLS_PROFILE_REQUIRED: &str = "--tls-profile is required when TLS is configured on this command. chio: admits only Chio processes (TLS 1.3, ML-KEM-1024 key exchange, ML-DSA-87 certificates). public: admits browsers and third-party clients (TLS 1.3, hybrid key exchange, a certificate from a public or operator CA).";
-
-impl ServerTransportArgs {
-    /// Resolve the listener posture. Fails closed when TLS is configured
-    /// without a profile on a command that has no safe default.
-    pub(crate) fn into_config(
-        self,
-        when_absent: ProfileWhenAbsent,
-    ) -> Result<chio_http_serve::ServerTransportConfig, CliError> {
-        let tls_profile = match (self.tls_profile, when_absent) {
-            (Some(profile), _) => profile.into(),
-            (None, ProfileWhenAbsent::Refuse) if self.tls_cert.is_some() => {
-                return Err(CliError::Other(TLS_PROFILE_REQUIRED.to_owned()));
-            }
-            (None, ProfileWhenAbsent::Chio | ProfileWhenAbsent::Refuse) => {
-                chio_http_serve::ListenerProfile::Chio
-            }
-        };
-        Ok(chio_http_serve::ServerTransportConfig {
-            tls_cert: self.tls_cert,
-            tls_key: self.tls_key,
-            allow_plaintext: self.allow_plaintext,
-            tls_profile,
-        })
     }
 }

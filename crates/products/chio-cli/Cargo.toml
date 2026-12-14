@@ -89,7 +89,6 @@ chio-secure-ipc = { workspace = true }
 chio-store-sqlite = { workspace = true }
 chio-tee-frame = { workspace = true }
 chio-tool-call-fabric = { workspace = true }
-chio-tls = { workspace = true }
 chio-trace-validate = { workspace = true }
 chio-transaction-passport = { workspace = true }
 chio-workflow = { workspace = true }
@@ -110,7 +109,7 @@ url = "2"
 percent-encoding = "2"
 base64 = "0.22"
 reqwest = { workspace = true, features = ["blocking", "form", "json", "query", "rustls"] }
-ureq = { workspace = true }
+ureq = { version = "2.10", features = ["json"] }
 serde_urlencoded = "0.7"
 toml = "0.8"
 rusqlite = { workspace = true }

@@ -2,10 +2,6 @@ use super::super::super::report_validation::{normalize_cluster_config_url, norma
 use super::super::*;
 use super::validation::{normalize_control_endpoint, validate_control_token};
 
-/// For HTTPS, call `chio_control_plane::trust_control::configure_control_tls(vec![root_pem])`
-/// once at startup after `chio_tls::install_process_default()` and before the
-/// first `build_client`, `build_public_client`, `build_cluster_peer_client` or
-/// `control_agent` call. Earlier clients never trust any HTTPS peer.
 pub fn build_client(
     control_url: &str,
     control_token: &str,
@@ -72,7 +68,12 @@ fn build_client_with_cluster_peer(
         ));
     }
     // Credential-bearing and public clients use the same fixed authority boundary.
-    let http = super::tls::control_agent(CONTROL_HTTP_TIMEOUT)?;
+    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: trust-control client for the operator-configured control
+    // endpoints, redirects off
+    let http = ureq::AgentBuilder::new()
+        .timeout(CONTROL_HTTP_TIMEOUT)
+        .redirects(0)
+        .build();
     Ok(TrustControlClient {
         endpoints: Arc::new(endpoints),
         preferred_index: Arc::new(Mutex::new(0)),

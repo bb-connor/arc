@@ -598,32 +598,30 @@ fn post_operator_bytes(
     bytes: &[u8],
 ) -> Result<serde_json::Value, FindingSellerSubmissionError> {
     let endpoint = format!("{}{path}", base_url.trim_end_matches('/'));
-    let response = match answer(
-        finding_agent()
-            .map_err(|error| FindingSellerSubmissionError::Internal(error.to_string()))?
-            .post(&endpoint)
-            .header("authorization", format!("Bearer {token}"))
-            .header("content-type", "application/json")
-            .send(bytes),
-    ) {
-        Answer::Success(response) => response,
-        Answer::Status(status, response) => {
+    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
+    // operator named
+    let response = match ureq::post(&endpoint)
+        .timeout(std::time::Duration::from_secs(30))
+        .set("authorization", &format!("Bearer {token}"))
+        .set("content-type", "application/json")
+        .send_bytes(bytes)
+    {
+        Ok(response) => response,
+        Err(ureq::Error::Status(status, response)) => {
             let _ = response;
             return Err(operator_status_error(status, ""));
         }
-        Answer::Transport(error) => {
-            let error = control_transport_error(&error);
+        Err(ureq::Error::Transport(error)) => {
             return Err(FindingSellerSubmissionError::Pending(format!(
                 "operator status request failed: {error}"
             )));
         }
     };
-    let bytes = crate::input::read_stream(response.into_body().into_reader(), 1024 * 1024)
-        .map_err(|_| {
-            FindingSellerSubmissionError::Internal(
-                "operator status response exceeds its input boundary".to_owned(),
-            )
-        })?;
+    let bytes = crate::input::read_stream(response.into_reader(), 1024 * 1024).map_err(|_| {
+        FindingSellerSubmissionError::Internal(
+            "operator status response exceeds its input boundary".to_owned(),
+        )
+    })?;
     crate::input::json(&bytes).map_err(|_| {
         FindingSellerSubmissionError::Internal(
             "operator status response was not valid JSON".to_owned(),

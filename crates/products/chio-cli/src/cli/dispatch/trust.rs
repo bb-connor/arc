@@ -69,7 +69,7 @@ pub(crate) fn dispatch_trust(
             roster_policy_file,
             capital_authority_keys,
         } => cmd_trust_serve(
-            transport.into_config(ProfileWhenAbsent::Chio)?,
+            transport.into(),
             listen,
             &access_config,
             &trusted_kernel_keys,

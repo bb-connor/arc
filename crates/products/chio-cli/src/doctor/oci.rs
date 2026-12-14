@@ -97,22 +97,6 @@ impl Probe for OciProbe {
             .with_context("registry", registry);
         }
 
-        let client_unavailable = |err: &dyn std::fmt::Display| {
-            ProbeReport::fail(
-                self.name(),
-                ProbeSeverity::Warning,
-                "urn:chio:error:cli:doctor-oci-unreachable",
-                format!("Could not build HTTP client: {err}"),
-            )
-        };
-        // The registry is reached with the External TLS profile. A
-        // configuration error takes the same branch as a client build error.
-        let tls = match chio_tls::ExternalTrust::from_environment()
-            .and_then(|trust| chio_tls::external_client(&trust, None, &[b"http/1.1"]))
-        {
-            Ok(tls) => tls,
-            Err(err) => return client_unavailable(&err),
-        };
         // Best-effort reachability via reqwest blocking. Treat any
         // failure as a warning, never a hard error: the probe is read-
         // only and a transient network blip should not block CI.
@@ -121,7 +105,6 @@ impl Probe for OciProbe {
         // CHIO_DOCTOR_SKIP_NETWORK, outside substrate tool egress.
         match reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(5))
-            .tls_backend_preconfigured(tls)
             .build()
         {
             Ok(client) => {
@@ -165,7 +148,12 @@ impl Probe for OciProbe {
                     .with_context("registry", registry),
                 }
             }
-            Err(err) => client_unavailable(&err),
+            Err(err) => ProbeReport::fail(
+                self.name(),
+                ProbeSeverity::Warning,
+                "urn:chio:error:cli:doctor-oci-unreachable",
+                format!("Could not build HTTP client: {err}"),
+            ),
         }
     }
 }

@@ -12,7 +12,7 @@ use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
-use ureq::tls::{Certificate, ClientCert, KeyKind, PrivateKey, RootCerts, TlsConfig, TlsProvider};
+use ureq::tls::{Certificate, ClientCert, PrivateKey, RootCerts, TlsConfig, TlsProvider};
 use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use url::Url;
@@ -203,6 +203,9 @@ pub struct InvalidTlsMaterial(String);
 struct ClientIdentityDer {
     chain: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
+    /// The same key for ureq. ureq 3.6 does not export the key kind its DER
+    /// constructor needs, so the key is read from the PEM again.
+    ureq_key: PrivateKey<'static>,
 }
 
 impl BlockingContractTls {
@@ -279,8 +282,7 @@ impl BlockingContractTls {
                 .iter()
                 .map(|certificate| Certificate::from_der(certificate.as_ref()).to_owned())
                 .collect();
-            let key = PrivateKey::from_der(KeyKind::Pkcs8, identity.key.secret_der()).to_owned();
-            ClientCert::new_with_certs(&chain, key)
+            ClientCert::new_with_certs(&chain, identity.ureq_key)
         });
         let config = TlsConfig::builder()
             .provider(TlsProvider::Rustls)
@@ -325,7 +327,14 @@ fn parse_identity(
             "mutual TLS client private key is not PKCS#8".to_string(),
         ));
     }
-    Ok(ClientIdentityDer { chain, key })
+    let ureq_key = PrivateKey::from_pem(identity.private_key_pem.as_bytes()).map_err(|_| {
+        InvalidTlsMaterial("failed to parse mutual TLS client private key".to_string())
+    })?;
+    Ok(ClientIdentityDer {
+        chain,
+        key,
+        ureq_key,
+    })
 }
 
 fn identity_for_check(identity: &ClientIdentityDer) -> Result<Identity, InvalidTlsMaterial> {

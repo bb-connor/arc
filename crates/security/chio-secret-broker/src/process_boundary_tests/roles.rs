@@ -32,20 +32,24 @@ pub(super) fn run_broker_helper() -> Result<()> {
         let signing = inherited_key_file(SIGNING_FD_ENV, "signing key")?;
         return BrokerDaemonRuntime::build(config, master, signing)?.serve();
     }
-    let certificate =
-        fs::read(PathBuf::from(required_environment(CERT_ENV)).with_extension("root.der"))
-            .map_err(|_| BrokerError::Storage("test root certificate read failed".to_string()))?;
-    let trust = chio_tls::ExternalTrust::web_pki_with(vec![CertificateDer::from(certificate)])
-        .map_err(|_| BrokerError::InvalidRequest("test root certificate is invalid".into()))?;
-    let client_config = chio_tls::external_client(&trust, None, &[b"http/1.1"])
-        .map_err(|_| BrokerError::Invariant("test TLS protocols are invalid".into()))?;
+    let certificate = fs::read(required_environment(CERT_ENV))
+        .map_err(|_| BrokerError::Storage("test root certificate read failed".to_string()))?;
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from(certificate))
+        .map_err(|_| BrokerError::InvalidRequest("test root certificate is invalid".to_string()))?;
+    let builder =
+        ClientConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .map_err(|_| BrokerError::Invariant("test TLS protocols are invalid".to_string()))?;
+    let mut client_config = builder.with_root_certificates(roots).with_no_client_auth();
+    client_config.alpn_protocols = vec![b"http/1.1".to_vec()];
     let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let https = Arc::new(GenericHttpsExecutor::new(
         Arc::new(StaticResolver(loopback)),
-        Arc::new(RustlsPinnedHttpsTransport::with_tls_config(
-            Arc::new(client_config),
-            chio_tls::Profile::External,
-        )),
+        Arc::new(RustlsPinnedHttpsTransport::with_tls_config(Arc::new(
+            client_config,
+        ))),
         NetworkPolicy {
             allow_loopback_test: true,
             allow_exact_address: Some(loopback),
@@ -303,11 +307,15 @@ pub(super) fn run_fake_upstream_helper() {
         fs::read(required_environment(KEY_ENV)).test_expect("upstream private key"),
     )
     .into();
-    let identity =
-        chio_tls::Identity::new(vec![certificate], private_key).test_expect("upstream identity");
-    let server_config =
-        chio_tls::public_server(identity, chio_tls::ClientAuth::None, &[b"http/1.1"])
-            .test_expect("upstream TLS profile");
+    let builder =
+        ServerConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .test_expect("upstream TLS protocols");
+    let mut server_config = builder
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate], private_key)
+        .test_expect("upstream TLS identity");
+    server_config.alpn_protocols = vec![b"http/1.1".to_vec()];
 
     let stdin = io::stdin();
     let descriptor = stdin

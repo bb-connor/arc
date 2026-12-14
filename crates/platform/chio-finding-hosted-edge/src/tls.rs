@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use rustls::pki_types::{pem::PemObject as _, CertificateDer, PrivateKeyDer, ServerName, UnixTime};
-use rustls::ServerConfig;
+use rustls::server::WebPkiClientVerifier;
+use rustls::{RootCertStore, ServerConfig};
 use sha2::{Digest as _, Sha256};
 use url::{Host, Url};
 use x509_parser::prelude::{FromDer as _, X509Certificate};
@@ -15,9 +16,6 @@ use zeroize::Zeroizing;
 use crate::HostedEdgeError;
 
 const MAX_TLS_FILE_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_CLIENT_CA_CERTIFICATES: usize = 64;
-/// The edge is a public endpoint: hybrid key exchange, HTTP/2 and HTTP/1.1.
-const ALPN: [&[u8]; 2] = [b"h2", b"http/1.1"];
 
 /// Paths and policy for the public TLS endpoint: certificate chain,
 /// key, optional client CA, and the rotation window.
@@ -78,8 +76,7 @@ struct LoadedTlsMaterial {
     metadata: TlsMetadata,
 }
 
-/// TLS 1.3 server material with atomic, last-known-good hot reload. Every
-/// configuration is built by `chio_tls::public_server` (the External profile).
+/// TLS 1.3 server material with atomic, last-known-good hot reload.
 pub struct HostedTlsState {
     config: HostedTlsConfig,
     server_config: ArcSwap<ServerConfig>,
@@ -154,7 +151,7 @@ fn load_material(config: &HostedTlsConfig, now: u64) -> Result<LoadedTlsMaterial
     let certificates = CertificateDer::pem_slice_iter(&certificate_bytes)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| HostedEdgeError::Configuration)?;
-    if certificates.is_empty() || certificates.len() > chio_tls::Identity::MAX_CHAIN {
+    if certificates.is_empty() || certificates.len() > 32 {
         return Err(HostedEdgeError::Configuration);
     }
     let private_key = PrivateKeyDer::from_pem_slice(&private_key_bytes)
@@ -167,22 +164,37 @@ fn load_material(config: &HostedTlsConfig, now: u64) -> Result<LoadedTlsMaterial
         config.minimum_remaining_validity_secs,
     )?;
 
-    let client_auth = match (
-        client_ca_bytes.as_deref(),
-        config.require_client_certificate,
-    ) {
-        (None, false) => chio_tls::ClientAuth::None,
-        (Some(client_ca_bytes), true) => {
-            chio_tls::ClientAuth::Required(client_ca_certificates(client_ca_bytes)?)
+    let provider: Arc<_> = rustls::crypto::aws_lc_rs::default_provider().into();
+    let builder = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|_| HostedEdgeError::Configuration)?;
+    let mut server_config = if let Some(client_ca_bytes) = client_ca_bytes.as_deref() {
+        let mut roots = RootCertStore::empty();
+        let client_certificates = CertificateDer::pem_slice_iter(client_ca_bytes)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| HostedEdgeError::Configuration)?;
+        if client_certificates.is_empty() || client_certificates.len() > 64 {
+            return Err(HostedEdgeError::Configuration);
         }
-        // `HostedTlsConfig::validate` pairs a client CA with a requirement to
-        // present a certificate. Any other pairing is refused, never widened.
-        (None, true) | (Some(_), false) => return Err(HostedEdgeError::Configuration),
+        for certificate in client_certificates {
+            roots
+                .add(certificate)
+                .map_err(|_| HostedEdgeError::Configuration)?;
+        }
+        let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+            .build()
+            .map_err(|_| HostedEdgeError::Configuration)?;
+        builder
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(certificates, private_key)
+            .map_err(|_| HostedEdgeError::Configuration)?
+    } else {
+        builder
+            .with_no_client_auth()
+            .with_single_cert(certificates, private_key)
+            .map_err(|_| HostedEdgeError::Configuration)?
     };
-    let identity = chio_tls::Identity::new(certificates, private_key)
-        .map_err(|_| HostedEdgeError::Configuration)?;
-    let server_config = chio_tls::public_server(identity, client_auth, &ALPN)
-        .map_err(|_| HostedEdgeError::Configuration)?;
+    server_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
 
     let mut material_hasher = Sha256::new();
     material_hasher.update(&certificate_bytes);
@@ -198,16 +210,6 @@ fn load_material(config: &HostedTlsConfig, now: u64) -> Result<LoadedTlsMaterial
             certificate_not_after,
         },
     })
-}
-
-fn client_ca_certificates(bytes: &[u8]) -> Result<Vec<CertificateDer<'static>>, HostedEdgeError> {
-    let certificates = CertificateDer::pem_slice_iter(bytes)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| HostedEdgeError::Configuration)?;
-    if certificates.is_empty() || certificates.len() > MAX_CLIENT_CA_CERTIFICATES {
-        return Err(HostedEdgeError::Configuration);
-    }
-    Ok(certificates)
 }
 
 fn validate_server_chain(
@@ -244,10 +246,7 @@ fn validate_server_chain(
     }
     if parsed.len() == 1 {
         let leaf = parsed.first().ok_or(HostedEdgeError::Configuration)?;
-        // The signature of a single self-signed certificate is checked below:
-        // it is its own trust anchor, so `verify_for_usage` verifies it under
-        // its own public key.
-        if leaf.subject() != leaf.issuer() {
+        if leaf.subject() != leaf.issuer() || leaf.verify_signature(None).is_err() {
             return Err(HostedEdgeError::Configuration);
         }
     }
@@ -267,12 +266,9 @@ fn validate_server_chain(
     } else {
         &[]
     };
-    let provider = chio_tls::Profile::External
-        .provider()
-        .map_err(|_| HostedEdgeError::Configuration)?;
     end_entity
         .verify_for_usage(
-            provider.signature_verification_algorithms.all,
+            webpki::ALL_VERIFICATION_ALGS,
             std::slice::from_ref(&trust_anchor),
             intermediates,
             UnixTime::since_unix_epoch(Duration::from_secs(now)),
@@ -375,13 +371,10 @@ fn same_file(before: &Metadata, after: &Metadata) -> bool {
 mod tests {
     use super::*;
     use rcgen::{
-        generate_simple_self_signed, BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair,
+        generate_simple_self_signed, BasicConstraints, CertificateParams, CertifiedKey, IsCa,
+        KeyPair,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn refused<T>(result: Result<T, HostedEdgeError>) -> bool {
-        matches!(result, Err(HostedEdgeError::Configuration))
-    }
 
     fn now() -> Result<u64, Box<dyn std::error::Error>> {
         Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
@@ -400,11 +393,12 @@ mod tests {
     ) -> Result<HostedTlsConfig, Box<dyn std::error::Error>> {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let certified = generate_simple_self_signed([subject_alt_name.to_owned()])?;
+        let CertifiedKey { cert, key_pair } =
+            generate_simple_self_signed([subject_alt_name.to_owned()])?;
         let certificate_path = directory.join("certificate.pem");
         let private_key_path = directory.join("private-key.pem");
-        std::fs::write(&certificate_path, certified.cert.pem())?;
-        std::fs::write(&private_key_path, certified.signing_key.serialize_pem())?;
+        std::fs::write(&certificate_path, cert.pem())?;
+        std::fs::write(&private_key_path, key_pair.serialize_pem())?;
         std::fs::set_permissions(&certificate_path, std::fs::Permissions::from_mode(0o644))?;
         std::fs::set_permissions(&private_key_path, std::fs::Permissions::from_mode(0o600))?;
         Ok(HostedTlsConfig {
@@ -427,7 +421,7 @@ mod tests {
 
         let mut root_params = CertificateParams::new(Vec::<String>::new())?;
         root_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        let root_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384)?;
+        let root_key = KeyPair::generate()?;
         let root = root_params.self_signed(&root_key)?;
         let mut intermediate_params = CertificateParams::new(Vec::<String>::new())?;
         intermediate_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -435,17 +429,11 @@ mod tests {
             intermediate_params.not_before = rcgen::date_time_ymd(2018, 1, 1);
             intermediate_params.not_after = rcgen::date_time_ymd(2019, 1, 1);
         }
-        let intermediate_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384)?;
-        let intermediate = intermediate_params.signed_by(
-            &intermediate_key,
-            &Issuer::from_params(&root_params, &root_key),
-        )?;
+        let intermediate_key = KeyPair::generate()?;
+        let intermediate = intermediate_params.signed_by(&intermediate_key, &root, &root_key)?;
         let leaf_params = CertificateParams::new(vec!["market.example".to_owned()])?;
-        let leaf_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384)?;
-        let leaf = leaf_params.signed_by(
-            &leaf_key,
-            &Issuer::from_params(&intermediate_params, &intermediate_key),
-        )?;
+        let leaf_key = KeyPair::generate()?;
+        let leaf = leaf_params.signed_by(&leaf_key, &intermediate, &intermediate_key)?;
         let certificate_path = directory.join("certificate-chain.pem");
         let private_key_path = directory.join("private-key.pem");
         let chain = if include_intermediate {
@@ -477,7 +465,7 @@ mod tests {
         let state = HostedTlsState::load(config.clone(), now)?;
         let original = state.server_config();
         std::fs::write(&config.private_key_path, b"not a key")?;
-        assert!(refused(state.reload(now)));
+        assert!(state.reload(now).is_err());
         assert!(Arc::ptr_eq(&original, &state.server_config()));
         assert!(state.ready(now));
         Ok(())
@@ -495,7 +483,7 @@ mod tests {
             std::fs::Permissions::from_mode(0o640),
         )?;
         let now = now()?;
-        assert!(refused(HostedTlsState::load(config, now)));
+        assert!(HostedTlsState::load(config, now).is_err());
         Ok(())
     }
 
@@ -505,7 +493,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let mut config = write_material(directory.path())?;
         config.public_endpoint = "https://other.example".to_owned();
-        assert!(refused(HostedTlsState::load(config, now()?)));
+        assert!(HostedTlsState::load(config, now()?).is_err());
         Ok(())
     }
 
@@ -537,7 +525,7 @@ mod tests {
     fn missing_presented_intermediate_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
         let directory = tempfile::tempdir()?;
         let config = write_ca_chain_material(directory.path(), false, false)?;
-        assert!(refused(HostedTlsState::load(config, now()?)));
+        assert!(HostedTlsState::load(config, now()?).is_err());
         Ok(())
     }
 
@@ -546,11 +534,7 @@ mod tests {
     fn expired_presented_intermediate_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
         let directory = tempfile::tempdir()?;
         let config = write_ca_chain_material(directory.path(), true, true)?;
-        assert!(refused(HostedTlsState::load(config, now()?)));
+        assert!(HostedTlsState::load(config, now()?).is_err());
         Ok(())
     }
 }
-
-#[cfg(all(test, unix))]
-#[path = "tls_tests.rs"]
-mod handshake_tests;

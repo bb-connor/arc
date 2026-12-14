@@ -190,12 +190,6 @@ fn init_redacted_tracing() {
 
 pub(crate) fn run() {
     let cli = Cli::parse();
-    if let Some(path) = cli.control_tls_root.as_deref() {
-        if let Err(error) = crate::init_control_tls(path) {
-            eprintln!("chio: --control-tls-root: {error}");
-            std::process::exit(2);
-        }
-    }
     let receipt_db = cli.receipt_db.clone();
     let revocation_db = cli.revocation_db.clone();
     let authority_seed_file = cli.authority_seed_file.clone();
@@ -427,7 +421,7 @@ pub(crate) fn run() {
             print_config,
         } => receipt_retention.into_config().and_then(|policy| {
             cmd_start(
-                transport.into_config(ProfileWhenAbsent::Refuse)?,
+                transport.into(),
                 &listen,
                 receipt_store.as_deref().or(receipt_db.as_deref()),
                 policy,
@@ -446,12 +440,6 @@ pub(crate) fn run() {
     if let Err(e) = result {
         let mut stderr = std::io::stderr();
         let _ = write_cli_error(&mut stderr, &e, json_output);
-        if !json_output {
-            if let Some(hint) = chio_tls::unknown_root_hint(&e) {
-                use std::io::Write as _;
-                let _ = writeln!(stderr, "hint: {hint}");
-            }
-        }
         std::process::exit(e.exit_code());
     }
 }

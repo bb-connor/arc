@@ -1,6 +1,5 @@
 use super::super::*;
 use super::should_retry_status;
-use crate::trust_control::service_runtime::client::{answer, control_transport_error, Answer};
 use crate::ControlPlaneError;
 
 impl TrustControlClient {
@@ -34,7 +33,7 @@ impl TrustControlClient {
             |client, url, token| {
                 client
                     .get(url)
-                    .header(AUTHORIZATION.as_str(), format!("Bearer {token}"))
+                    .set(AUTHORIZATION.as_str(), &format!("Bearer {token}"))
                     .call()
             },
             path,
@@ -69,15 +68,13 @@ impl TrustControlClient {
             |client, base_url, token| {
                 client
                     .get(&format!("{base_url}{url}"))
-                    .header(AUTHORIZATION.as_str(), format!("Bearer {token}"))
+                    .set(AUTHORIZATION.as_str(), &format!("Bearer {token}"))
                     .call()
             },
             "",
         )
     }
 
-    // Keep compact JSON and the exact media type. ureq 3 send_json uses
-    // pretty JSON and adds a charset parameter.
     pub(crate) fn post_json<B: Serialize, T: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
@@ -92,9 +89,8 @@ impl TrustControlClient {
             |client, url, token| {
                 client
                     .post(url)
-                    .header(AUTHORIZATION.as_str(), format!("Bearer {token}"))
-                    .header("content-type", "application/json")
-                    .send(json.to_string().into_bytes())
+                    .set(AUTHORIZATION.as_str(), &format!("Bearer {token}"))
+                    .send_json(json.clone())
             },
             path,
         )
@@ -115,9 +111,8 @@ impl TrustControlClient {
             |client, url, token| {
                 client
                     .post(url)
-                    .header(AUTHORIZATION.as_str(), format!("Bearer {token}"))
-                    .header("content-type", "application/json")
-                    .send(json.to_string().into_bytes())
+                    .set(AUTHORIZATION.as_str(), &format!("Bearer {token}"))
+                    .send_json(json.clone())
             },
             path,
             response_limit,
@@ -145,13 +140,12 @@ impl TrustControlClient {
             |client, url, token| {
                 client
                     .post(url)
-                    .header(AUTHORIZATION.as_str(), format!("Bearer {token}"))
-                    .header(
+                    .set(AUTHORIZATION.as_str(), &format!("Bearer {token}"))
+                    .set(
                         super::super::super::report_validation::FORWARDED_AUTHORITY_TERM_HEADER,
                         &term,
                     )
-                    .header("content-type", "application/json")
-                    .send(json.to_string().into_bytes())
+                    .send_json(json.clone())
             },
             path,
         )
@@ -168,12 +162,7 @@ impl TrustControlClient {
             ))
         })?;
         self.request_json_without_service_auth(
-            |client, url| {
-                client
-                    .post(url)
-                    .header("content-type", "application/json")
-                    .send(json.to_string().into_bytes())
-            },
+            |client, url| client.post(url).send_json(json.clone()),
             path,
         )
     }
@@ -183,20 +172,7 @@ impl TrustControlClient {
         path: &str,
         body: &[(&str, &str)],
     ) -> Result<T, CliError> {
-        self.request_json_without_service_auth(
-            |client, url| {
-                client
-                    .post(url)
-                    .header("content-type", "application/x-www-form-urlencoded")
-                    .send(
-                        url::form_urlencoded::Serializer::new(String::new())
-                            .extend_pairs(body)
-                            .finish()
-                            .into_bytes(),
-                    )
-            },
-            path,
-        )
+        self.request_json_without_service_auth(|client, url| client.post(url).send_form(body), path)
     }
 
     pub(super) fn bearer_post_json<B: Serialize, T: for<'de> Deserialize<'de>>(
@@ -214,9 +190,8 @@ impl TrustControlClient {
             |client, url| {
                 client
                     .post(url)
-                    .header(AUTHORIZATION.as_str(), format!("Bearer {bearer_token}"))
-                    .header("content-type", "application/json")
-                    .send(json.to_string().into_bytes())
+                    .set(AUTHORIZATION.as_str(), &format!("Bearer {bearer_token}"))
+                    .send_json(json.clone())
             },
             path,
         )
@@ -236,9 +211,8 @@ impl TrustControlClient {
             |client, url, token| {
                 client
                     .put(url)
-                    .header(AUTHORIZATION.as_str(), format!("Bearer {token}"))
-                    .header("content-type", "application/json")
-                    .send(json.to_string().into_bytes())
+                    .set(AUTHORIZATION.as_str(), &format!("Bearer {token}"))
+                    .send_json(json.clone())
             },
             path,
         )
@@ -252,7 +226,7 @@ impl TrustControlClient {
             |client, url, token| {
                 client
                     .delete(url)
-                    .header(AUTHORIZATION.as_str(), format!("Bearer {token}"))
+                    .set(AUTHORIZATION.as_str(), &format!("Bearer {token}"))
                     .call()
             },
             path,
@@ -281,22 +255,16 @@ impl TrustControlClient {
             );
             let (request, envelope) =
                 self.build_internal_peer_request(&self.http, &url, request_path, b"", term)?;
-            match answer(request.send(&envelope[..])) {
-                Answer::Success(response) => {
+            match request.send_bytes(&envelope) {
+                Ok(response) => {
                     self.mark_preferred(index);
-                    return read_capped_json(
-                        response.into_body().into_reader(),
-                        MAX_PEER_RESPONSE_BYTES,
-                    );
+                    return read_capped_json(response.into_reader(), MAX_PEER_RESPONSE_BYTES);
                 }
-                Answer::Status(_, response) => {
-                    last_error = Some(response.into_body().read_to_string().unwrap_or_default());
+                Err(ureq::Error::Status(_, response)) => {
+                    last_error = Some(response.into_string().unwrap_or_default());
                 }
-                Answer::Transport(error) => {
-                    last_error = Some(format!(
-                        "trust control service transport failed: {}",
-                        control_transport_error(&error)
-                    ));
+                Err(ureq::Error::Transport(error)) => {
+                    last_error = Some(format!("trust control service transport failed: {error}"));
                 }
             }
         }
@@ -308,7 +276,7 @@ impl TrustControlClient {
     pub(crate) fn request_json<T, F>(&self, request: F, path: &str) -> Result<T, CliError>
     where
         T: for<'de> Deserialize<'de>,
-        F: Fn(&Agent, &str, &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+        F: Fn(&Agent, &str, &str) -> Result<ureq::Response, ureq::Error>,
     {
         self.request_json_capped(request, path, MAX_PEER_RESPONSE_BYTES)
     }
@@ -321,7 +289,7 @@ impl TrustControlClient {
     ) -> Result<T, CliError>
     where
         T: for<'de> Deserialize<'de>,
-        F: Fn(&Agent, &str, &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+        F: Fn(&Agent, &str, &str) -> Result<ureq::Response, ureq::Error>,
     {
         let endpoint_order = self.endpoint_order();
         let mut answered = None;
@@ -336,25 +304,23 @@ impl TrustControlClient {
                     ))?,
                 path
             );
-            match answer(request(&self.http, &url, &self.token)) {
-                Answer::Success(response) => {
+            match request(&self.http, &url, &self.token) {
+                Ok(response) => {
                     self.mark_preferred(index);
-                    return read_capped_json(response.into_body().into_reader(), response_limit);
+                    return read_capped_json(response.into_reader(), response_limit);
                 }
-                Answer::Status(status, response) => {
+                Err(ureq::Error::Status(status, response)) => {
                     let refusal = ControlPlaneError::from_status(
                         status,
-                        response.into_body().read_to_string().unwrap_or_default(),
+                        response.into_string().unwrap_or_default(),
                     );
                     if !should_retry_status(status) {
                         return Err(refusal.into());
                     }
                     answered = Some(refusal);
                 }
-                Answer::Transport(error) => {
-                    unreachable = Some(ControlPlaneError::Unreachable(control_transport_error(
-                        &error,
-                    )));
+                Err(ureq::Error::Transport(error)) => {
+                    unreachable = Some(ControlPlaneError::Unreachable(error.to_string()));
                 }
             }
         }
@@ -373,7 +339,7 @@ impl TrustControlClient {
     fn request_json_without_service_auth<T, F>(&self, request: F, path: &str) -> Result<T, CliError>
     where
         T: for<'de> Deserialize<'de>,
-        F: Fn(&Agent, &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+        F: Fn(&Agent, &str) -> Result<ureq::Response, ureq::Error>,
     {
         let endpoint_order = self.endpoint_order();
         let mut last_error = None;
@@ -387,30 +353,26 @@ impl TrustControlClient {
                     ))?,
                 path
             );
-            match answer(request(&self.http, &url)) {
-                Answer::Success(response) => {
+            match request(&self.http, &url) {
+                Ok(response) => {
                     self.mark_preferred(index);
-                    return read_capped_json(
-                        response.into_body().into_reader(),
-                        MAX_PEER_RESPONSE_BYTES,
-                    );
+                    return read_capped_json(response.into_reader(), MAX_PEER_RESPONSE_BYTES);
                 }
-                Answer::Status(status, response) if should_retry_status(status) => {
+                Err(ureq::Error::Status(status, response)) if should_retry_status(status) => {
                     last_error = Some(CliError::cli_other_error(format!(
                         "trust control service request failed with {status}: {}",
-                        response.into_body().read_to_string().unwrap_or_default()
+                        response.into_string().unwrap_or_default()
                     )));
                 }
-                Answer::Status(status, response) => {
+                Err(ureq::Error::Status(status, response)) => {
                     return Err(CliError::cli_other_error(format!(
                         "trust control service request failed with {status}: {}",
-                        response.into_body().read_to_string().unwrap_or_default()
+                        response.into_string().unwrap_or_default()
                     )));
                 }
-                Answer::Transport(error) => {
+                Err(ureq::Error::Transport(error)) => {
                     last_error = Some(CliError::cli_other_error(format!(
-                        "trust control service transport failed: {}",
-                        control_transport_error(&error)
+                        "trust control service transport failed: {error}"
                     )));
                 }
             }
@@ -428,7 +390,7 @@ impl TrustControlClient {
         path: &str,
     ) -> Result<String, CliError>
     where
-        F: Fn(&Agent, &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+        F: Fn(&Agent, &str) -> Result<ureq::Response, ureq::Error>,
     {
         let endpoint_order = self.endpoint_order();
         let mut last_error = None;
@@ -442,31 +404,30 @@ impl TrustControlClient {
                     ))?,
                 path
             );
-            match answer(request(&self.http, &url)) {
-                Answer::Success(response) => {
+            match request(&self.http, &url) {
+                Ok(response) => {
                     self.mark_preferred(index);
-                    return response.into_body().read_to_string().map_err(|error| {
+                    return response.into_string().map_err(|error| {
                         CliError::cli_other_error(format!(
                             "failed to decode trust control text response body: {error}"
                         ))
                     });
                 }
-                Answer::Status(status, response) if should_retry_status(status) => {
+                Err(ureq::Error::Status(status, response)) if should_retry_status(status) => {
                     last_error = Some(CliError::cli_other_error(format!(
                         "trust control service request failed with {status}: {}",
-                        response.into_body().read_to_string().unwrap_or_default()
+                        response.into_string().unwrap_or_default()
                     )));
                 }
-                Answer::Status(status, response) => {
+                Err(ureq::Error::Status(status, response)) => {
                     return Err(CliError::cli_other_error(format!(
                         "trust control service request failed with {status}: {}",
-                        response.into_body().read_to_string().unwrap_or_default()
+                        response.into_string().unwrap_or_default()
                     )));
                 }
-                Answer::Transport(error) => {
+                Err(ureq::Error::Transport(error)) => {
                     last_error = Some(CliError::cli_other_error(format!(
-                        "trust control service transport failed: {}",
-                        control_transport_error(&error)
+                        "trust control service transport failed: {error}"
                     )));
                 }
             }
@@ -481,7 +442,7 @@ impl TrustControlClient {
     fn request_json_with_bearer<T, F>(&self, request: F, path: &str) -> Result<T, CliError>
     where
         T: for<'de> Deserialize<'de>,
-        F: Fn(&Agent, &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+        F: Fn(&Agent, &str) -> Result<ureq::Response, ureq::Error>,
     {
         self.request_json_without_service_auth(request, path)
     }

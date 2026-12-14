@@ -3,9 +3,8 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chio_tls::{ChioTrust, ExternalTrust, Profile, TlsError};
-use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::{ClientConfig, ClientConnection, StreamOwned};
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
@@ -25,47 +24,53 @@ const HTTP_READER_CAPACITY: usize = 8_192;
 
 pub(crate) struct RustlsPinnedHttpsTransport {
     tls_config: Arc<ClientConfig>,
-    profile: Profile,
     leaf_certificate_sha256: Option<[u8; 32]>,
 }
 
 impl RustlsPinnedHttpsTransport {
     pub(crate) fn new() -> Result<Self> {
-        let config = ExternalTrust::from_environment()
-            .and_then(|trust| chio_tls::external_client(&trust, None, &[b"http/1.1"]))
-            .map_err(|_| BrokerError::Invariant("TLS protocol configuration failed".into()))?;
+        let roots = RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        let builder =
+            ClientConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
+                .with_safe_default_protocol_versions()
+                .map_err(|_| {
+                    BrokerError::Invariant("TLS protocol configuration failed".to_string())
+                })?;
+        let mut config = builder.with_root_certificates(roots).with_no_client_auth();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(Self {
             tls_config: Arc::new(config),
-            profile: Profile::External,
             leaf_certificate_sha256: None,
         })
     }
 
     pub(super) fn for_local_adapter(certificate: &[u8]) -> Result<Self> {
-        let der = CertificateDer::from(certificate.to_vec());
-        let pin = chio_tls::leaf_sha256(&der);
-        let config = ChioTrust::from_roots(vec![der])
-            .and_then(|trust| {
-                chio_tls::chio_client(&trust.with_leaf_pin(pin), None, &[b"http/1.1"])
-            })
-            .map_err(|error| match error {
-                TlsError::InvalidRoot(_) | TlsError::EmptyTrust => {
-                    BrokerError::InvalidRequest("invalid local adapter certificate".into())
-                }
-                _ => BrokerError::Invariant("TLS protocol configuration failed".into()),
-            })?;
+        use sha2::{Digest, Sha256};
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(rustls::pki_types::CertificateDer::from(
+                certificate.to_vec(),
+            ))
+            .map_err(|_| BrokerError::InvalidRequest("invalid local adapter certificate".into()))?;
+        let mut config =
+            ClientConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
+                .with_safe_default_protocol_versions()
+                .map_err(|_| BrokerError::Invariant("TLS protocol configuration failed".into()))?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(Self {
             tls_config: Arc::new(config),
-            profile: Profile::Chio,
-            leaf_certificate_sha256: Some(pin),
+            leaf_certificate_sha256: Some(Sha256::digest(certificate).into()),
         })
     }
 
     #[cfg(test)]
-    pub(crate) fn with_tls_config(tls_config: Arc<ClientConfig>, profile: Profile) -> Self {
+    pub(crate) fn with_tls_config(tls_config: Arc<ClientConfig>) -> Self {
         Self {
             tls_config,
-            profile,
             leaf_certificate_sha256: None,
         }
     }
@@ -106,8 +111,6 @@ impl PinnedHttpsTransport for RustlsPinnedHttpsTransport {
         connection
             .complete_io(&mut socket)
             .map_err(|_| BrokerError::Upstream("TLS handshake failed".to_string()))?;
-        chio_tls::ensure_negotiated(&connection, self.profile)
-            .map_err(|_| BrokerError::Upstream("TLS peer verification did not complete".into()))?;
         if connection.is_handshaking()
             || connection
                 .peer_certificates()
@@ -657,7 +660,8 @@ mod tests {
     use std::sync::mpsc;
     use std::thread;
 
-    use chio_tls::{ClientAuth, Identity};
+    use rcgen::{generate_simple_self_signed, CertifiedKey};
+    use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
     use rustls::{ServerConfig, ServerConnection};
     use sha2::{Digest, Sha256};
 
@@ -789,88 +793,29 @@ mod tests {
         Truncate(Vec<u8>),
     }
 
-    type TransportTest = std::result::Result<(), Box<dyn std::error::Error>>;
-
-    #[test]
-    fn third_party_transport_is_the_external_profile() -> TransportTest {
-        let transport = RustlsPinnedHttpsTransport::new()?;
-        assert_eq!(transport.profile, Profile::External);
-        chio_tls::ensure_client_profile(&transport.tls_config, Profile::External)?;
-        Ok(())
-    }
-
-    fn refused_upstream(server: ServerConfig, root: CertificateDer<'static>) -> TransportTest {
-        let trust = ExternalTrust::web_pki_with(vec![root])?;
-        let config = chio_tls::external_client(&trust, None, &[b"http/1.1"])?;
-        let executor = GenericHttpsExecutor::new(
-            Arc::new(StaticResolver(Ipv4Addr::LOCALHOST.into())),
-            Arc::new(RustlsPinnedHttpsTransport::with_tls_config(
-                Arc::new(config),
-                Profile::External,
-            )),
-            NetworkPolicy {
-                allow_loopback_test: true,
-                allow_exact_address: None,
-            },
-        );
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let (request, constraints) = request_and_constraints(listener.local_addr()?.port(), 5000);
-        let credential = SecretMaterial::new(b"never-sent".to_vec());
-        let prepared = pin_and_prepare(&executor, &request, &constraints, &credential)?;
-        let peer = thread::spawn(move || {
-            let (mut socket, _) = listener.accept().test_expect("accept");
-            socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .test_expect("timeout");
-            let mut connection = ServerConnection::new(Arc::new(server)).test_expect("peer");
-            connection.complete_io(&mut socket)
-        });
-        let response = executor.dispatch(prepared, &constraints, &credential);
-        assert!(
-            matches!(peer.join(), Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidData)
-        );
-        assert!(
-            matches!(response, Err(BrokerError::Upstream(message)) if message == "TLS handshake failed")
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn third_party_transport_refuses_a_classical_only_upstream() -> TransportTest {
-        // Deliberately outside both profiles, only as a negative peer.
-        use rustls::{crypto::aws_lc_rs, ServerConfig as ClassicalServer};
-        let fixture = chio_pki::fixtures::external_fixture(&["localhost"])?;
-        let provider = rustls::crypto::CryptoProvider {
-            kx_groups: vec![aws_lc_rs::kx_group::X25519],
-            ..aws_lc_rs::default_provider()
-        };
-        let server = ClassicalServer::builder_with_provider(Arc::new(provider))
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_no_client_auth()
-            .with_single_cert(vec![fixture.leaf_der], fixture.leaf_key_der.into())?;
-        refused_upstream(server, fixture.root_der)
-    }
-
-    #[test]
-    fn third_party_transport_refuses_a_chio_profile_upstream() -> TransportTest {
-        let fixture = chio_pki::fixtures::chio_fixture(&["localhost"])?;
-        let identity = Identity::new(vec![fixture.leaf_der], fixture.leaf_key_der.into())?;
-        let server = chio_tls::chio_server(identity, ClientAuth::None, &[b"http/1.1"])?;
-        refused_upstream(server, fixture.root_der)
-    }
-
     fn local_tls_server(behavior: ServerBehavior) -> LocalTlsServer {
-        let fixture = chio_pki::fixtures::external_fixture(&["localhost"]).test_expect("fixture");
-        let trust = ExternalTrust::web_pki_with(vec![fixture.root_der.clone()]).test_expect("root");
-        let identity = Identity::new(
-            vec![fixture.leaf_der, fixture.root_der],
-            fixture.leaf_key_der.into(),
-        )
-        .test_expect("identity");
-        let server_config = chio_tls::public_server(identity, ClientAuth::None, &[b"http/1.1"])
-            .test_expect("server");
-        let client_config =
-            chio_tls::external_client(&trust, None, &[b"http/1.1"]).test_expect("client");
+        let CertifiedKey { cert, key_pair } =
+            generate_simple_self_signed(vec!["localhost".to_string()]).test_expect("certificate");
+        let certificate: CertificateDer<'static> = cert.der().clone();
+        let private_key = PrivatePkcs8KeyDer::from(key_pair.serialize_der()).into();
+        let builder =
+            ServerConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
+                .with_safe_default_protocol_versions()
+                .test_expect("server protocols");
+        let mut server_config = builder
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate.clone()], private_key)
+            .test_expect("server certificate");
+        server_config.alpn_protocols = vec![b"http/1.1".to_vec()];
+
+        let mut roots = RootCertStore::empty();
+        roots.add(certificate).test_expect("test root");
+        let builder =
+            ClientConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
+                .with_safe_default_protocol_versions()
+                .test_expect("client protocols");
+        let mut client_config = builder.with_root_certificates(roots).with_no_client_auth();
+        client_config.alpn_protocols = vec![b"http/1.1".to_vec()];
 
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).test_expect("listener");
         let address = listener.local_addr().test_expect("listener address");
@@ -962,7 +907,6 @@ mod tests {
             Arc::new(StaticResolver(server.address.ip())),
             Arc::new(RustlsPinnedHttpsTransport::with_tls_config(
                 server.client_config.clone(),
-                Profile::External,
             )),
             NetworkPolicy {
                 allow_loopback_test: true,

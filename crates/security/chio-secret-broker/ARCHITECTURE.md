@@ -98,12 +98,10 @@ Response processing strips sensitive headers and rejects credential echoes,
 ambiguous framing, and excessive sizes. Headers are normalized and stably sorted;
 repeated values retain their original relative order in signed and replayed output.
 
-Public HTTPS pins permitted resolved addresses and uses the `chio-tls`
-External profile with two hybrid groups, Mozilla roots and optional
-`CHIO_TLS_EXTRA_ROOTS`. The local adapter uses the Chio profile and pins
-one DNS TLS name, loopback address, port and self-signed ML-DSA-87 leaf
-by SHA-256, without DNS resolution or external trust fallback. Chio PKI
-limits root-signed leaves to 7 days and this pinned leaf to 90 days. Neither route delegates destination exceptions to request arguments.
+Public HTTPS resolves and pins permitted addresses and validates TLS with rustls
+and Web PKI roots. The installed local adapter instead pins one DNS TLS name,
+loopback address, port, and leaf certificate, without DNS resolution or root
+fallback. Neither route delegates destination exceptions to request arguments.
 
 `SealedKeyFd` and `SealedSigningKeyFd` consume owner-checked, read-only descriptors
 with all four required seals and exactly 32 bytes. Runtime composition requires
@@ -174,7 +172,7 @@ and supplied lifecycle evidence establish their own exercised test contexts.
 `chio-store-sqlite` supplies encrypted tenant blob storage; `rusqlite` supplies
 attempt, receipt, and admin transactions. `secrecy` and `zeroize` own sensitive
 memory, while HMAC/SHA-256 derive references and commitments. `rustls`,
-`chio-tls`, and `url` implement HTTPS trust and destination handling.
+`webpki-roots`, and `url` implement HTTPS trust and destination handling.
 The feature table in the [README](README.md#features) identifies optional kernel
 and MCP dependencies. Apple targets also include `chio-file-custody`.
 

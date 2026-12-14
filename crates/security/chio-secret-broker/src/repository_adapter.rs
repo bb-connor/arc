@@ -31,7 +31,6 @@ mod tests;
 pub struct RepositoryHttpsConfig {
     pub schema: String,
     pub bind: std::net::SocketAddr,
-    /// One self-signed ML-DSA-87 certificate, trusted by SHA-256 pin.
     pub certificate_der: Vec<u8>,
     pub private_key_file: PathBuf,
     pub bearer_file: PathBuf,

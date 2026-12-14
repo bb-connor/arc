@@ -27,9 +27,6 @@ path = "src/bin/chio-docker-adapter.rs"
 name = "chio-repository-adapter"
 path = "src/bin/chio-repository-adapter.rs"
 
-[[example]]
-name = "loopback_tls_bridge"
-
 [features]
 kernel-admission = ["dep:chio-kernel", "dep:async-trait", "dep:tokio"]
 native-mcp = ["kernel-admission", "dep:chio-mcp-adapter", "dep:chio-manifest", "dep:tracing"]
@@ -45,13 +42,12 @@ chio-mcp-adapter = { workspace = true, optional = true }
 chio-security-types = { workspace = true }
 chio-secure-ipc = { workspace = true }
 chio-store-sqlite = { workspace = true }
-chio-tls = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
 rand_core = { workspace = true }
 rusqlite = { workspace = true }
 rustix = { workspace = true }
-rustls = { workspace = true }
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -60,6 +56,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 url = { workspace = true }
+webpki-roots = "1"
 zeroize = { workspace = true }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
@@ -77,7 +74,7 @@ chio-keyring = { workspace = true }
 chio-manifest = { workspace = true }
 chio-security-kernel = { workspace = true }
 chio-test-support = { workspace = true }
-chio-pki = { workspace = true, features = ["fixtures"] }
+rcgen = "0.13"
 tempfile = { workspace = true }
 tracing-subscriber = { workspace = true }
 

@@ -37,7 +37,6 @@ pub trait JsonAdapter: Send + Sync + 'static {
 
 pub struct HttpsEndpoint {
     pub bind: SocketAddr,
-    /// One self-signed ML-DSA-87 certificate, trusted by SHA-256 pin.
     pub certificate_der: Vec<u8>,
     pub private_key_file: PathBuf,
     pub bearer_file: PathBuf,
@@ -104,13 +103,17 @@ impl HostHttpsServer {
             return Err(denied());
         }
         let mut key = private_bytes(&config.private_key_file, 16_384)?;
-        let identity = chio_tls::Identity::new(
-            vec![CertificateDer::from(config.certificate_der)],
-            PrivatePkcs8KeyDer::from(std::mem::take(&mut *key)).into(),
-        )
-        .map_err(|_| denied())?;
-        let tls = chio_tls::chio_server(identity, chio_tls::ClientAuth::None, &[b"http/1.1"])
-            .map_err(|_| denied())?;
+        let mut tls =
+            ServerConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
+                .with_safe_default_protocol_versions()
+                .map_err(|_| denied())?
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![CertificateDer::from(config.certificate_der)],
+                    PrivatePkcs8KeyDer::from(std::mem::take(&mut *key)).into(),
+                )
+                .map_err(|_| denied())?;
+        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
         let listener = TcpListener::bind(config.bind).map_err(|_| unavailable())?;
         Ok(Self {
             listener,
@@ -158,12 +161,8 @@ impl HostHttpsServer {
         let deadline = Instant::now()
             .checked_add(Duration::from_millis(self.adapter.timeout_ms() + 5_000))
             .ok_or_else(unavailable)?;
-        let mut socket = DeadlineTcp { stream, deadline };
-        let mut connection = ServerConnection::new(self.tls.clone()).map_err(|_| unavailable())?;
-        connection
-            .complete_io(&mut socket)
-            .map_err(|_| unavailable())?;
-        chio_tls::ensure_negotiated(&connection, chio_tls::Profile::Chio).map_err(|_| denied())?;
+        let socket = DeadlineTcp { stream, deadline };
+        let connection = ServerConnection::new(self.tls.clone()).map_err(|_| unavailable())?;
         let mut tls = StreamOwned::new(connection, socket);
         let bytes = read_request(&mut tls, &self.bearer)?;
         let body = self.adapter.execute_json(&bytes)?;
@@ -260,85 +259,5 @@ impl Write for DeadlineTcp {
     }
     fn flush(&mut self) -> io::Result<()> {
         self.stream.flush()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use chio_pki::fixtures::{chio_self_signed_fixture, external_fixture, Fixture};
-    use rustls::{ClientConfig as StockClient, ClientConnection, RootCertStore};
-
-    type Test = std::result::Result<(), Box<dyn std::error::Error>>;
-
-    struct NoRequests;
-
-    impl JsonAdapter for NoRequests {
-        fn timeout_ms(&self) -> u64 {
-            2000
-        }
-        fn execute_json(&self, _: &[u8]) -> Result<Vec<u8>> {
-            Err(denied())
-        }
-    }
-
-    fn bind(
-        fixture: &Fixture,
-    ) -> std::result::Result<Result<HostHttpsServer>, Box<dyn std::error::Error>> {
-        let dir = crate::private_tempdir()?;
-        let private_key_file = dir.path().join("key");
-        let bearer_file = dir.path().join("bearer");
-        chio_pki::write_private_new(&private_key_file, fixture.leaf_key_der.secret_pkcs8_der())?;
-        chio_pki::write_private_new(&bearer_file, &[b'a'; 64])?;
-        let bind = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-        Ok(HostHttpsServer::bind(
-            HttpsEndpoint {
-                bind,
-                certificate_der: fixture.leaf_der.to_vec(),
-                private_key_file,
-                bearer_file,
-            },
-            NoRequests,
-        ))
-    }
-
-    #[test]
-    fn host_listener_refuses_a_non_ml_dsa_87_key() -> Test {
-        let result = bind(&external_fixture(&["localhost"])?)?;
-        assert!(matches!(result, Err(error) if error.to_string() == denied().to_string()));
-        Ok(())
-    }
-
-    #[test]
-    fn host_listener_refuses_a_stock_rustls_client() -> Test {
-        let fixture = chio_self_signed_fixture(&["localhost"])?;
-        let server = bind(&fixture)??;
-        let mut roots = RootCertStore::empty();
-        roots.add(fixture.leaf_der)?;
-        let config = StockClient::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_protocol_versions(&[&rustls::version::TLS13])?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        let mut client = ClientConnection::new(Arc::new(config), "localhost".try_into()?)?;
-        let mut socket = TcpStream::connect(server.listener.local_addr()?)?;
-        socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-        let thread = std::thread::spawn(move || {
-            let (stream, _) = server.listener.accept().map_err(|_| unavailable())?;
-            server.handle(stream)
-        });
-        let error = client
-            .complete_io(&mut socket)
-            .err()
-            .ok_or("stock client accepted")?;
-        assert!(matches!(
-            error
-                .get_ref()
-                .and_then(|inner| inner.downcast_ref::<rustls::Error>()),
-            Some(rustls::Error::AlertReceived(_) | rustls::Error::PeerIncompatible(_))
-        ));
-        assert!(matches!(thread.join(), Ok(Err(BrokerError::Upstream(_)))));
-        Ok(())
     }
 }

@@ -13,7 +13,6 @@ pub struct LocalHttpsAdapterConfig {
     pub server_name: String,
     pub address: IpAddr,
     pub port: u16,
-    /// One self-signed ML-DSA-87 certificate, trusted by SHA-256 pin.
     pub certificate_der: Vec<u8>,
 }
 

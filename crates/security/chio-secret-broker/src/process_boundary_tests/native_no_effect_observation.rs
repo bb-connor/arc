@@ -86,11 +86,12 @@ mod tests {
     fn setup() -> std::result::Result<Setup, Box<dyn std::error::Error>> {
         let directory = crate::private_tempdir()?;
         let root = fs::canonicalize(directory.path())?;
-        let tls = external_fixture(&[UPSTREAM_HOST])?;
+        let CertifiedKey { cert, key_pair } =
+            generate_simple_self_signed(vec![UPSTREAM_HOST.into()])?;
         let certificate = root.join("observer.der");
         let key = root.join("observer-key.der");
-        write_private(&certificate, tls.leaf_der.as_ref());
-        write_private(&key, tls.leaf_key_der.secret_pkcs8_der());
+        write_private(&certificate, cert.der().as_ref());
+        write_private(&key, &key_pair.serialize_der());
         let canary = random_canary();
         let probe = CanaryProbe::from_bytes(&canary);
         let marker = root.join("complete");

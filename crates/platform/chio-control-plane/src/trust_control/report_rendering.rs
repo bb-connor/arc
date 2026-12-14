@@ -3,7 +3,6 @@ use super::cluster::{
     update_peer_failure, update_peer_reachable,
 };
 use super::*;
-use crate::trust_control::service_runtime::client::{answer, control_transport_error, Answer};
 
 pub(crate) fn json_response_with_leader_visibility<T: Serialize>(
     state: &TrustServiceState,
@@ -172,20 +171,14 @@ pub(crate) fn terminal_state_kind(state: &OperationTerminalState) -> &'static st
     }
 }
 
-fn forwarded_control_response(
-    response: ureq::http::Response<ureq::Body>,
-) -> Result<Response, CliError> {
-    let status = StatusCode::from_u16(response.status().as_u16()).map_err(|error| {
+fn forwarded_control_response(response: ureq::Response) -> Result<Response, CliError> {
+    let status = StatusCode::from_u16(response.status()).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to map forwarded trust-control response status: {error}"
         ))
     })?;
-    let content_type = response
-        .headers()
-        .get(CONTENT_TYPE.as_str())
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let body = response.into_body().read_to_string().map_err(|error| {
+    let content_type = response.header(CONTENT_TYPE.as_str()).map(str::to_owned);
+    let body = response.into_string().map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to decode forwarded trust-control response body: {error}"
         ))
@@ -275,19 +268,13 @@ fn post_json_to_control_service(
     let url = format!("{endpoint}{path}");
     let mut request = client.http.post(&url);
     if !client.token.is_empty() {
-        request = request.header(AUTHORIZATION.as_str(), format!("Bearer {}", client.token));
+        request = request.set(AUTHORIZATION.as_str(), &format!("Bearer {}", client.token));
     }
-    match answer(
-        request
-            .header("content-type", "application/json")
-            .send(json.to_string().into_bytes()),
-    ) {
-        Answer::Success(response) | Answer::Status(_, response) => {
-            forwarded_control_response(response)
-        }
-        Answer::Transport(error) => Err(CliError::cli_other_error(format!(
-            "trust control service transport failed: {}",
-            control_transport_error(&error)
+    match request.send_json(json) {
+        Ok(response) => forwarded_control_response(response),
+        Err(ureq::Error::Status(_, response)) => forwarded_control_response(response),
+        Err(ureq::Error::Transport(error)) => Err(CliError::cli_other_error(format!(
+            "trust control service transport failed: {error}"
         ))),
     }
 }

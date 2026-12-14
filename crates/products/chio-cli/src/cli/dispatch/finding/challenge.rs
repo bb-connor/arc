@@ -142,24 +142,26 @@ fn submit_prepared_challenge(
         control_url,
         &format!("/v1/findings/{}/challenges", prepared.challenge.finding_id),
     );
-    let response = match answer(
-        finding_agent()?
-            .post(&endpoint)
-            .header(AUTHORIZATION_HEADER, format!("Bearer {control_token}"))
-            .header("Content-Type", "application/json")
-            .send(&canonical_envelope),
-    ) {
-        Answer::Success(response) => response,
-        Answer::Status(status, response) => return Err(http_status_error(status, response)),
-        Answer::Transport(error) => {
-            let error = control_transport_error(&error);
+    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
+    // operator named
+    let response = match ureq::post(&endpoint)
+        .timeout(std::time::Duration::from_secs(30))
+        .set(AUTHORIZATION_HEADER, &format!("Bearer {control_token}"))
+        .set("Content-Type", "application/json")
+        .send_string(&canonical_envelope)
+    {
+        Ok(response) => response,
+        Err(ureq::Error::Status(status, response)) => {
+            return Err(http_status_error(status, response))
+        }
+        Err(ureq::Error::Transport(error)) => {
             return Err(CliError::transport_error(format!(
                 "transport request failed: {error}"
-            )));
+            )))
         }
     };
     let submitted: FindingChallengeSubmissionResponse = crate::input::json(
-        &crate::input::read_stream(response.into_body().into_reader(), 64 * 1024)?,
+        &crate::input::read_stream(response.into_reader(), 64 * 1024)?,
     )?;
     if submitted.challenge_id != prepared.challenge.challenge_id {
         return Err(CliError::transport_error(
