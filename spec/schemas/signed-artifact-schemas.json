@@ -177,13 +177,6 @@
       "title": "Chio budget snapshot anchor commitment signed body"
     },
     {
-      "schema": "chio.call_chain_continuation.v1",
-      "artifactKind": "call_chain_continuation",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/capability/call-chain-continuation.schema.json",
-      "title": "Chio call chain continuation signed body"
-    },
-    {
       "schema": "chio.caller-delivery-report.v1",
       "artifactKind": "caller_delivery_report",
       "introducedBy": "authenticated-caller-delivery-v1",
@@ -877,13 +870,6 @@
       "title": "Chio federated delegation policy signed body"
     },
     {
-      "schema": "chio.federation-activation-exchange.v1",
-      "artifactKind": "federation_activation_exchange",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-activation-exchange.schema.json",
-      "title": "Chio federation activation exchange signed body"
-    },
-    {
       "schema": "chio.federation-kernel-handshake.v1",
       "artifactKind": "federation_kernel_handshake",
       "introducedBy": "signing-wrapper-v1",
@@ -903,35 +889,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-policy.schema.json",
       "title": "Chio federation policy signed body"
-    },
-    {
-      "schema": "chio.federation-qualification-matrix.v1",
-      "artifactKind": "federation_qualification_matrix",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-qualification-matrix.schema.json",
-      "title": "Chio federation qualification matrix signed body"
-    },
-    {
-      "schema": "chio.federation-quorum-report.v1",
-      "artifactKind": "federation_quorum_report",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-quorum-report.schema.json",
-      "title": "Chio federation quorum report signed body"
-    },
-    {
-      "schema": "chio.federation-reputation-clearing.v1",
-      "artifactKind": "federation_reputation_clearing",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-reputation-clearing.schema.json",
-      "title": "Chio federation reputation clearing signed body",
-      "overrides": {
-        "/rejectedInputIds": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      }
     },
     {
       "schema": "chio.financial-agent-passport-presentation-challenge.v1",
@@ -2113,13 +2070,6 @@
       "envelopeSchemaFile": "spec/schemas/chio-frost/v1/authorization-slot-checkpoint.schema.json"
     },
     {
-      "schema": "chio.frost.dkg-package.v1",
-      "artifactKind": "frost_dkg_package",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/frost/dkg-package.schema.json",
-      "title": "Chio frost dkg package signed body"
-    },
-    {
       "schema": "chio.frost.dkg-round2-sealed.v1",
       "artifactKind": "frost_dkg_round2_sealed",
       "introducedBy": "frost-sealed-ceremony-v1",
@@ -2158,13 +2108,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/capability/governed-approval-token-body.schema.json",
       "title": "Chio governed approval token signed body",
       "envelopeSchemaFile": "spec/schemas/chio-wire/v1/capability/governed-approval-token.schema.json"
-    },
-    {
-      "schema": "chio.governed-upstream-call-chain-proof.v1",
-      "artifactKind": "governed_upstream_call_chain_proof",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/capability/governed-upstream-call-chain-proof.schema.json",
-      "title": "Chio governed upstream call chain proof signed body"
     },
     {
       "schema": "chio.guard.decision.v1",
@@ -3469,13 +3412,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/trust/reputation-credential.schema.json",
       "title": "Chio reputation credential signed body"
-    },
-    {
-      "schema": "chio.request_lineage_record.v1",
-      "artifactKind": "request_lineage_record",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/kernel/request-lineage-record.schema.json",
-      "title": "Chio request lineage record signed body"
     },
     {
       "schema": "chio.revocation-request.v1",
