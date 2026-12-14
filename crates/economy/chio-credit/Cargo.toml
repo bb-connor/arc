@@ -31,8 +31,6 @@ thiserror = { workspace = true }
 chio-spec-validate = { workspace = true }
 hex = { workspace = true }
 proptest = { workspace = true }
-rand_chacha = { workspace = true }
-rand_core = { workspace = true }
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
@@ -42,4 +40,4 @@ expect_used = "deny"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(chio_pending_l8)"] }

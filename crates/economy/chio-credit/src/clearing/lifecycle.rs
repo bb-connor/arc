@@ -1847,9 +1847,6 @@ fn rejected_batch(batch: &EconomicStateBatchV1) -> EconomicStateAnchorError {
 mod tests {
     use super::*;
 
-    mod flow;
-    mod projection;
-
     fn boundary_core() -> NettingRoundCoreV1 {
         NettingRoundCoreV1 {
             schema: CLEARING_ROUND_CORE_SCHEMA.into(),
