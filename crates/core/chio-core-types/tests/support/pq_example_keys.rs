@@ -18,6 +18,7 @@ const KEY_MEMBERS: &[&str] = &[
     "exchange_keys",
     "kernel_key",
     "kernel_keys",
+    "kernels",
     "pep_keys",
     "policy_key",
     "revoker_key",
