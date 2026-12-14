@@ -450,6 +450,11 @@ impl FindingOperatorProfile {
                 "status feed operator",
             )?,
             kernel: canonical_keypair(&self.secrets.kernel, "kernel")?,
+            checkpoint: role_signer(
+                &self.secrets.checkpoint,
+                AuthorityRole::Checkpoint,
+                "checkpoint",
+            )?,
             sellers,
         })
     }

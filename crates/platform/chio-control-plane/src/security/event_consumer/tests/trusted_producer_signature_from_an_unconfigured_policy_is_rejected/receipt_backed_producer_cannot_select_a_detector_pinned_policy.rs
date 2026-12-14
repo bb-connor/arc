@@ -135,8 +135,8 @@ fn projected_receipt_event(
             metadata: Some(json!({"security_event_projection": projection})),
             trust_level: TrustLevel::Verified,
             tenant_id: Some(body.tenant_id.as_str().to_string()),
-            kernel_key: signer.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key().id(),
+            subject: None,
         },
         &signer.clone(),
     )
@@ -323,9 +323,9 @@ fn receipt_backed_event_cannot_select_a_policy_pinned_to_an_internal_detector() 
     let receipt: ChioReceipt = serde_json::from_slice(off_policy.source_evidence.as_bytes())
         .unwrap_or_else(|error| panic!("decode off-policy receipt: {error}"));
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&receipt_key.public_key())
         .unwrap_or_else(|error| panic!("off-policy receipt signature: {error}")));
-    assert_eq!(receipt.kernel_key, receipt_key.public_key());
+    assert_eq!(receipt.signer, receipt_key.public_key().id());
     let body: SecurityEventBody = serde_json::from_slice(off_policy.canonical_body.as_bytes())
         .unwrap_or_else(|error| panic!("decode off-policy body: {error}"));
     assert_eq!(body.trust_class, ProducerTrustClass::VerifiedReceipt);

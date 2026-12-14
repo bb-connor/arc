@@ -179,8 +179,8 @@ impl Fixture {
                 })),
                 trust_level: Default::default(),
                 tenant_id: None,
-                kernel_key: signer.public_key(),
-                bbs_projection_version: None,
+                signer: signer.public_key().id(),
+                subject: None,
             },
             signer,
         )?;

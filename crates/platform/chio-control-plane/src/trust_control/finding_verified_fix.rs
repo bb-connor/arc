@@ -1396,8 +1396,8 @@ fn build_evidence_receipts(
             metadata: Some(mediated_spend_metadata(index)),
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: kernel_key.clone(),
-            bbs_projection_version: None,
+            signer: kernel_key.id(),
+            subject: None,
         };
         ChioReceipt::sign(body, kernel).map_err(string_error)
     })

@@ -25,7 +25,7 @@ use chio_kernel::{
     Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES, DPOP_SCHEMA,
 };
-use chio_kernel_core::evidence_verify::build_inclusion_proof;
+use chio_kernel_core::evidence_verify::{build_inclusion_proof, CheckpointSigner};
 use chio_open_market::bidding::{
     BidMintContext, BidRequest, RequestedScope, SignedAcceptedBid, SignedAskResponse,
     SignedBidRequest, SignedReservationReceipt, VerifiedReservationReceipt, BID_REQUEST_SCHEMA,
@@ -133,6 +133,7 @@ pub struct FindingOperatorPurchaseKeys {
     pub failed_delivery: Keypair,
     pub status_operator: Keypair,
     pub kernel: Keypair,
+    pub checkpoint: RoleSigner,
     pub sellers: Vec<Keypair>,
 }
 
@@ -1541,7 +1542,7 @@ impl FindingOperatorPurchaseExecutor {
                     1,
                     1,
                     std::slice::from_ref(&receipt_bytes),
-                    &self.keys.kernel,
+                    CheckpointSigner::new(&self.keys.checkpoint).map_err(execution_internal)?,
                 )
                 .map_err(execution_internal)?;
                 let proof = build_inclusion_proof(&tree, 0, checkpoint.body.checkpoint_seq, 1)

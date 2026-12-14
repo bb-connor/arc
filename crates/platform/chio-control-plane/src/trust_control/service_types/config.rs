@@ -4,6 +4,9 @@ use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource, TrustedK
 #[derive(Clone)]
 pub struct TrustFiscalRuntimeConfig {
     pub genesis_policy: chio_fiscal::FiscalGenesisPolicy,
+    /// Independent fiscal role keys and approved charter refs from local
+    /// configuration. Never built from incoming evidence.
+    pub enrollment: chio_fiscal::FiscalEnrollment,
     pub anchor_url: String,
     pub anchor_bearer_token: String,
     pub anchor_timeout: Duration,
@@ -17,6 +20,7 @@ impl std::fmt::Debug for TrustFiscalRuntimeConfig {
         formatter
             .debug_struct("TrustFiscalRuntimeConfig")
             .field("policy_id", &self.genesis_policy.policy_id)
+            .field("enrollment", &self.enrollment)
             .field("anchor_url", &self.anchor_url)
             .field("anchor_bearer_token", &"[REDACTED]")
             .field("anchor_timeout", &self.anchor_timeout)
@@ -36,6 +40,7 @@ impl std::fmt::Debug for TrustFiscalRuntimeConfig {
 impl TrustFiscalRuntimeConfig {
     pub fn from_policy_file(
         policy_path: &Path,
+        enrollment: chio_fiscal::FiscalEnrollment,
         anchor_url: String,
         anchor_bearer_token: String,
         anchor_timeout: Duration,
@@ -55,6 +60,7 @@ impl TrustFiscalRuntimeConfig {
                 .map_err(CliError::from)?;
         Ok(Self {
             genesis_policy,
+            enrollment,
             anchor_url,
             anchor_bearer_token,
             anchor_timeout,
@@ -659,8 +665,16 @@ mod service_config_tests {
     fn fiscal_runtime_config() -> TrustFiscalRuntimeConfig {
         let policy_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../spec/schemas/chio-fiscal/v1/fixtures/genesis-policy.positive.json");
+        let enrollment = chio_fiscal::FiscalEnrollment::new(
+            Arc::new(
+                chio_core::crypto::DisjointRoleKeys::from_pins([])
+                    .test_expect("empty fiscal enrollment"),
+            ),
+            [],
+        );
         TrustFiscalRuntimeConfig::from_policy_file(
             &policy_path,
+            enrollment,
             "https://fiscal-anchor.example".to_owned(),
             "fiscal-anchor-token".to_owned(),
             Duration::from_secs(5),

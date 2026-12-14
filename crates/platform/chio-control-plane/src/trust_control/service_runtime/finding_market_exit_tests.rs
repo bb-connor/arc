@@ -2,8 +2,8 @@
 use super::super::super::*;
 use super::build_router;
 use super::finding_evidence_test_support::{
-    checkpoint_at, make_signed_finding_report as make_signed_report, matched_delivery_metadata,
-    FindingReportInputs as ReportInputs,
+    checkpoint_at, log_checkpoint, make_signed_finding_report as make_signed_report,
+    matched_delivery_metadata, FindingReportInputs as ReportInputs,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -42,7 +42,6 @@ use chio_finding::{
 };
 use chio_finding_verifier::ResolvedReceiptEvidence;
 use chio_http_serve::{apply_server_hygiene, ServeHygieneConfig};
-use chio_kernel::checkpoint::build_checkpoint;
 use chio_kernel_core::evidence_verify::{build_inclusion_proof, checkpoint_log_id};
 use chio_open_market::bidding::{
     BidMintContext, BidRequest, RequestedScope, SignedBidRequest, BID_REQUEST_SCHEMA,
@@ -723,8 +722,8 @@ fn receipt(kernel: &Keypair, index: u32) -> Result<ChioReceipt, AnyError> {
         metadata: Some(matched_delivery_metadata(HEX64, index)?),
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: kernel.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key().id(),
+        subject: None,
     };
     Ok(ChioReceipt::sign(body, kernel)?)
 }
@@ -1352,7 +1351,7 @@ impl MarketWeb {
         let tree = MerkleTree::from_leaves(&[first_bytes.clone(), second_bytes.clone()])?;
         let checkpoint_signer = keypair(23);
         let checkpoint = checkpoint_at(
-            build_checkpoint(
+            log_checkpoint(
                 1,
                 1,
                 2,

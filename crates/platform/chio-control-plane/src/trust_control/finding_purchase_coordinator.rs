@@ -1720,7 +1720,7 @@ impl FindingPurchaseCoordinator {
                 "zero-charge currency conflicts with the reservation".to_owned(),
             ));
         }
-        let checkpoint = validate_checkpoint(checkpoint, std::slice::from_ref(&receipt.kernel_key))
+        let checkpoint = validate_checkpoint(checkpoint, self.role_keys.as_ref())
             .map_err(|error| PurchaseCoordinatorError::CheckpointEvidence(error.to_string()))?
             .checkpoint();
         if checkpoint.body.issued_at > now {
@@ -1728,8 +1728,7 @@ impl FindingPurchaseCoordinator {
                 "denial checkpoint is ahead of the finalization clock".to_owned(),
             ));
         }
-        if checkpoint.body.kernel_key != receipt.kernel_key
-            || checkpoint.body.issued_at < receipt.timestamp
+        if checkpoint.body.issued_at < receipt.timestamp
             || inclusion_proof.checkpoint_seq != checkpoint.body.checkpoint_seq
             || inclusion_proof.merkle_root != checkpoint.body.merkle_root
             || inclusion_proof.proof.tree_size != checkpoint.body.tree_size

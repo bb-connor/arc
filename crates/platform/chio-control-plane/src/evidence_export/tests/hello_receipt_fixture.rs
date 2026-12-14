@@ -96,8 +96,8 @@ fn hello_bundle() -> EvidenceExportBundle {
             })),
             trust_level: Default::default(),
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
         &kernel,
     )

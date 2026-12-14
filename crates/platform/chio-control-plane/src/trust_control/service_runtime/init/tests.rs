@@ -257,8 +257,8 @@ fn signed_receipt(
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         keypair,
     )?)
@@ -270,7 +270,10 @@ fn checkpointed_history(path: &Path, receipts: usize) -> Result<(), Box<dyn std:
     let keypair = std::sync::Arc::new(chio_core::crypto::Keypair::generate());
     let store = SqliteReceiptStore::open(path)?;
     store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
-        keypair: std::sync::Arc::clone(&keypair),
+        signer: std::sync::Arc::new(chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Checkpoint,
+            std::sync::Arc::clone(&keypair),
+        )),
         max_batch: 10,
     })?;
     for index in 0..receipts {

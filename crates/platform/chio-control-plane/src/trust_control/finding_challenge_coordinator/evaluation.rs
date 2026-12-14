@@ -214,7 +214,7 @@ impl FindingChallengeCoordinator {
             penalty_calculation,
             retry_deadline,
             evaluator_authority_id: self.evaluator_pin.authority_id.clone(),
-            evaluator_key: role_key(self.evaluator_authority.as_ref())?,
+            evaluator_key: role_key(self.evaluator_authority.as_ref())?.id(),
             // The epoch the outcome carries is the pinned one, which the
             // request has just been held to, so the signed artifact states
             // the deployment's epoch rather than the caller's claim.
@@ -235,9 +235,12 @@ impl FindingChallengeCoordinator {
         outcome
             .validate()
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
-        let signed =
-            SignedFindingChallengeOutcome::sign(outcome, self.evaluator_authority.as_ref())
-                .map_err(|_| ChallengeCoordinatorError::Signing)?;
+        let evaluator_signer = chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            Arc::clone(&self.evaluator_authority),
+        );
+        let signed = SignedFindingChallengeOutcome::sign(outcome, &evaluator_signer)
+            .map_err(|_| ChallengeCoordinatorError::Signing)?;
         let outcome_envelope_json =
             canonical_json_bytes(&signed).map_err(|_| ChallengeCoordinatorError::Canonical)?;
         let outcome_envelope_sha256 = sha256_hex(&outcome_envelope_json);
@@ -245,13 +248,15 @@ impl FindingChallengeCoordinator {
             .retain_evaluator_policy(&outcome_envelope_sha256, &self.evaluator_pin)
             .map_err(ChallengeCoordinatorError::EvaluatorPolicyRetention)?;
 
+        let evaluator = role_key(self.evaluator_authority.as_ref())?.id();
         let state = match signed.body.penalty_calculation.as_ref() {
             Some(calculation) => self
                 .challenges
                 .record_authenticated_upheld_verdict_with_exposure_fence(
                     &body.challenge_id,
                     &signed,
-                    &role_key(self.evaluator_authority.as_ref())?,
+                    &evaluator,
+                    &self.market_config,
                     &admission.body.backing_allocation_id,
                     calculation.open_per_sale_encumbrance_units,
                     request.now,
@@ -259,7 +264,8 @@ impl FindingChallengeCoordinator {
             None => self.challenges.record_authenticated_verdict(
                 &body.challenge_id,
                 &signed,
-                &role_key(self.evaluator_authority.as_ref())?,
+                &evaluator,
+                &self.market_config,
                 request.now,
             ),
         }

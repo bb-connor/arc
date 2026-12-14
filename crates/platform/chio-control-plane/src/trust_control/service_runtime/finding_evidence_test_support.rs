@@ -6,6 +6,7 @@ use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::message::{ExecutionNonce, NonceBinding, SignedExecutionNonce};
 use chio_core::receipt::authoritative_spend::BudgetAuthorityReceiptRef;
 use chio_core::receipt::body::ChioReceipt;
+use chio_core::receipt::checkpoint::CheckpointTransparencySummary;
 use chio_core::receipt::checkpoint::KernelCheckpoint;
 use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_core::receipt::metadata::{
@@ -22,7 +23,8 @@ use chio_finding_verifier::{
     FindingNonceResolver, FindingVerifierTrustRoots, ResolvedReceiptEvidence,
     FINDING_BOND_STORE_SNAPSHOT_SCHEMA_V1,
 };
-use chio_kernel_core::evidence_verify::build_checkpoint_transparency;
+use chio_kernel::checkpoint::build_checkpoint;
+use chio_kernel_core::evidence_verify::{build_checkpoint_transparency, CheckpointSigner};
 use chio_open_market::fee_schedule::SignedOpenMarketFeeSchedule;
 
 pub(super) struct FindingReportInputs<'a> {
@@ -387,4 +389,34 @@ fn signed_nonce(
         &chio_core::CanonicalBytes::from_serializable(&nonce)?,
     )?;
     Ok(SignedExecutionNonce { nonce, signature })
+}
+
+/// Builds a checkpoint signed by `signer` under the Checkpoint role.
+pub(super) fn log_checkpoint(
+    checkpoint_seq: u64,
+    batch_start_seq: u64,
+    batch_end_seq: u64,
+    leaves: &[Vec<u8>],
+    signer: &Keypair,
+) -> Result<KernelCheckpoint, Box<dyn std::error::Error>> {
+    let role = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(signer.clone()));
+    Ok(build_checkpoint(
+        checkpoint_seq,
+        batch_start_seq,
+        batch_end_seq,
+        leaves,
+        CheckpointSigner::new(&role)?,
+    )?)
+}
+
+/// Transparency summary for one checkpoint with `signer` pinned as Checkpoint.
+pub(super) fn log_transparency(
+    checkpoint: &KernelCheckpoint,
+    signer: &Keypair,
+) -> Result<CheckpointTransparencySummary, Box<dyn std::error::Error>> {
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Checkpoint, signer.public_key())])?;
+    Ok(build_checkpoint_transparency(
+        std::slice::from_ref(checkpoint),
+        &keys,
+    )?)
 }

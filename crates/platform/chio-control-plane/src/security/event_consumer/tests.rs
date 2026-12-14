@@ -330,8 +330,8 @@ pub(super) fn receipt_event(
             metadata: Some(json!({"security_event_projection": projection})),
             trust_level: TrustLevel::Verified,
             tenant_id: Some(body.tenant_id.as_str().to_string()),
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         &keypair.clone(),
     )

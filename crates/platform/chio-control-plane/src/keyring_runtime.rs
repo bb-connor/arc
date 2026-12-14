@@ -1196,8 +1196,8 @@ fn key_enterprise_receipt_to_chio_receipt(
         })),
         trust_level: TrustLevel::Verified,
         tenant_id: None,
-        kernel_key: operator_key,
-        bbs_projection_version: None,
+        signer: operator_key.id(),
+        subject: None,
     };
     ChioReceipt::sign(body, operator_backend)
         .map_err(|error| CliError::cli_other_error(error.to_string()))

@@ -11,8 +11,8 @@
 use super::super::super::*;
 use super::build_router;
 use super::finding_evidence_test_support::{
-    checkpoint_at, make_signed_finding_report as make_signed_report, matched_delivery_metadata,
-    FindingReportInputs as ReportInputs,
+    checkpoint_at, log_checkpoint, make_signed_finding_report as make_signed_report,
+    matched_delivery_metadata, FindingReportInputs as ReportInputs,
 };
 
 use std::collections::HashMap;
@@ -70,7 +70,6 @@ use chio_finding::{
 };
 use chio_finding_verifier::ResolvedReceiptEvidence;
 use chio_http_serve::{apply_server_hygiene, ServeHygieneConfig};
-use chio_kernel::checkpoint::build_checkpoint;
 use chio_kernel::finding_purchase::{
     FINDING_PURCHASE_CONTEXT_KEY, FINDING_STATUS_PROOF_CONTEXT_KEY,
 };
@@ -748,8 +747,8 @@ fn evidence_receipt(
         metadata: Some(matched_delivery_metadata(payload_sha256, index)?),
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: kernel.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key().id(),
+        subject: None,
     };
     Ok(ChioReceipt::sign(body, kernel)?)
 }
@@ -1345,7 +1344,7 @@ impl MarketWeb {
         let tree = MerkleTree::from_leaves(&[first_bytes.clone(), second_bytes.clone()])?;
         let checkpoint_signer = keypair(23);
         let checkpoint = checkpoint_at(
-            build_checkpoint(
+            log_checkpoint(
                 1,
                 1,
                 2,
@@ -2508,7 +2507,7 @@ fn denial_checkpoint(
 ) -> Result<(KernelCheckpoint, ReceiptInclusionProof), AnyError> {
     let receipt_bytes = canonical_json_bytes(receipt)?;
     let tree = MerkleTree::from_leaves(std::slice::from_ref(&receipt_bytes))?;
-    let checkpoint = build_checkpoint(1, 1, 1, std::slice::from_ref(&receipt_bytes), &keypair(40))?;
+    let checkpoint = log_checkpoint(1, 1, 1, std::slice::from_ref(&receipt_bytes), &keypair(23))?;
     let proof = build_inclusion_proof(&tree, 0, checkpoint.body.checkpoint_seq, 1)?;
     Ok((checkpoint, proof))
 }

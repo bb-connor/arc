@@ -436,9 +436,10 @@ pub(crate) async fn handle_publish_finding(
     };
     // A seller is a market party: its key resolves only through the market
     // resolver, so a finding from an unenrolled seller refuses here.
-    if let Err(error) = chio_finding::verify_finding(&finding, &finding.issuer, &config) {
-        return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string());
-    }
+    let artifact_ref = match chio_finding::verify_finding(&finding, &finding.issuer, &config) {
+        Ok(artifact_ref) => artifact_ref,
+        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
     // Both bounds enforce liveness: a correctly signed
     // but future-issued or expired finding must not become indexable.
     let now = clock_now;
@@ -477,6 +478,7 @@ pub(crate) async fn handle_publish_finding(
     let record = FindingRecordInput {
         finding_id: &finding.finding_id,
         artifact_json,
+        artifact_ref,
         topic: &finding.descriptor.topic,
         context_sha256: &finding.descriptor.context_sha256,
         issued_at: finding.issued_at,

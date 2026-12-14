@@ -112,7 +112,10 @@ async fn tenant_export_does_not_reauthenticate_unselected_tenant_payloads() -> T
     let store = Arc::new(SqliteReceiptStore::open(&path)?);
     let signer = Arc::new(Keypair::from_seed(&[43; 32]));
     store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
-        keypair: Arc::clone(&signer),
+        signer: std::sync::Arc::new(chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Checkpoint,
+            Arc::clone(&signer),
+        )),
         max_batch: 2,
     })?;
     let template = super::receipt_store_ownership_tests::signed_receipt(&signer)?.body();

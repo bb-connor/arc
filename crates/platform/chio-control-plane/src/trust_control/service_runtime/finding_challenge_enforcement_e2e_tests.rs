@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
+use super::finding_evidence_test_support::{log_checkpoint, log_transparency};
 use axum::body::{to_bytes, Body, Bytes};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{Request as HttpRequest, StatusCode};
@@ -82,9 +83,8 @@ use chio_finding_challenge::{
     FindingResolvedReproduction,
 };
 use chio_finding_verifier::ResolvedReceiptEvidence;
-use chio_kernel::checkpoint::build_checkpoint;
 use chio_kernel_core::evidence_verify::{
-    build_checkpoint_transparency, build_inclusion_proof, checkpoint_body_sha256, checkpoint_log_id,
+    build_inclusion_proof, checkpoint_body_sha256, checkpoint_log_id,
 };
 use chio_open_market::bidding::{
     AcceptedBid, BidRequest, RequestedScope, ReservationReceipt, SignedAcceptedBid,
@@ -942,6 +942,7 @@ fn deployment_publishing_terms_and_rounds(
         &FindingRecordInput {
             finding_id: &challenged.finding.finding_id,
             artifact_json: &challenged.raw_finding,
+            artifact_ref: finding_ref(&challenged.finding)?,
             topic: &challenged.finding.descriptor.topic,
             context_sha256: &challenged.finding.descriptor.context_sha256,
             issued_at: challenged.finding.issued_at,
@@ -1464,8 +1465,8 @@ fn signed_receipt(
         metadata,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: kernel.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key().id(),
+        subject: None,
     };
     Ok(ChioReceipt::sign(body, kernel)?)
 }
@@ -1490,7 +1491,7 @@ fn resolve(
 /// The local log identity a kernel key publishes under, derived through
 /// the same helper the checkpoint verifier uses.
 fn log_id_for(kernel: &Keypair) -> Result<String, AnyError> {
-    let probe = build_checkpoint(1, 1, 1, &[b"probe".to_vec()], kernel)?;
+    let probe = log_checkpoint(1, 1, 1, &[b"probe".to_vec()], kernel)?;
     Ok(checkpoint_log_id(&probe))
 }
 
@@ -1697,7 +1698,7 @@ fn production_evidence(shape: ProductionShape) -> Result<ProductionEvidence, Any
     for receipt in &receipts {
         leaves.push(canonical_json_bytes(receipt)?);
     }
-    let checkpoint = build_checkpoint(
+    let checkpoint = log_checkpoint(
         EVIDENCE_CHECKPOINT_SEQ,
         EVIDENCE_FIRST_SEQ,
         EVIDENCE_LAST_SEQ,
@@ -1772,13 +1773,13 @@ fn challenged_finding() -> Result<ChallengedFinding, AnyError> {
         status_feed_ref: "status-feed/venue-challenge".to_string(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: issuer.public_key(),
+        issuer: issuer.public_key().id(),
         issued_at: PUBLISHED_AT,
         expires_at: KEY_VALID_UNTIL,
         signature: String::new(),
     };
     finding.finding_id = compute_finding_id(&finding)?;
-    let finding = sign_finding(finding, &issuer)?;
+    let finding = sign_finding(finding, &finding_issuer_role())?;
     let raw_finding = String::from_utf8(canonical_json_bytes(&finding)?)?;
     let finding_artifact_sha256 = sha256_hex(raw_finding.as_bytes());
     Ok(ChallengedFinding {
@@ -1799,6 +1800,24 @@ fn challenged_finding() -> Result<ChallengedFinding, AnyError> {
 fn finding_artifact() -> Result<(Finding, String), AnyError> {
     let challenged = challenged_finding()?;
     Ok((challenged.finding, challenged.raw_finding))
+}
+
+/// The seller key that issues the challenged finding, under Subject.
+fn finding_issuer_role() -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Subject,
+        Arc::new(keypair(9)),
+    )
+}
+
+/// The verified signed-body reference the market store binds at publish.
+fn finding_ref(finding: &Finding) -> Result<chio_core::receipt::lineage::SignedBodyRef, AnyError> {
+    let issuer = keypair(9).public_key();
+    let keys = chio_core::crypto::DisjointRoleKeys::from_pins([(
+        chio_core::crypto::AuthorityRole::Subject,
+        issuer.clone(),
+    )])?;
+    Ok(chio_finding::verify_finding(finding, &issuer.id(), &keys)?)
 }
 
 /// Which authorization branch a challenge is filed under.
@@ -1998,7 +2017,7 @@ fn digest_mismatch_case(
         Some(serde_json::Value::Object(metadata)),
     )?;
     let leaves = vec![canonical_json_bytes(&receipt)?];
-    let deny_checkpoint = build_checkpoint(
+    let deny_checkpoint = log_checkpoint(
         DENY_CHECKPOINT_SEQ,
         DENY_RECEIPT_SEQ,
         DENY_RECEIPT_SEQ,
@@ -2131,10 +2150,7 @@ fn digest_mismatch_case(
         ),
         Filing::VenueAudit => (challenged.venue_authorization()?, Vec::new()),
     };
-    let deny_checkpoint_transparency = build_checkpoint_transparency(
-        core::slice::from_ref(&deny_checkpoint),
-        std::slice::from_ref(&deny_checkpoint.body.kernel_key),
-    )?;
+    let deny_checkpoint_transparency = log_transparency(&deny_checkpoint, &delivery_log_signer())?;
     Ok(DigestMismatchCase {
         challenge: challenged.sign_challenge(authorization, evidence, affected)?,
         failed_delivery,
@@ -2245,7 +2261,7 @@ fn evidence_invalid_case(
         .first()
         .ok_or("the finding names its production evidence")?
         .clone();
-    let unresolved_checkpoint = build_checkpoint(
+    let unresolved_checkpoint = log_checkpoint(
         EVIDENCE_CHECKPOINT_SEQ,
         EVIDENCE_FIRST_SEQ,
         EVIDENCE_LAST_SEQ,
@@ -2273,14 +2289,9 @@ fn evidence_invalid_case(
         ),
         Filing::VenueAudit => (challenged.venue_authorization()?, Vec::new()),
     };
-    let checkpoint_transparency = build_checkpoint_transparency(
-        core::slice::from_ref(&evidence.checkpoint),
-        std::slice::from_ref(&evidence.checkpoint.body.kernel_key),
-    )?;
-    let unresolved_checkpoint_transparency = build_checkpoint_transparency(
-        core::slice::from_ref(&unresolved_checkpoint),
-        std::slice::from_ref(&unresolved_checkpoint.body.kernel_key),
-    )?;
+    let checkpoint_transparency = log_transparency(&evidence.checkpoint, &production_log_signer())?;
+    let unresolved_checkpoint_transparency =
+        log_transparency(&unresolved_checkpoint, &production_log_signer())?;
     let production_log_id = log_id_for(&production_log_signer())?;
     let checkpoint_policy = challenged
         .profile
@@ -2448,7 +2459,7 @@ fn replay_case(
         receipts.push(receipt);
         observation_texts.push(text);
     }
-    let checkpoint = build_checkpoint(
+    let checkpoint = log_checkpoint(
         REPLAY_CHECKPOINT_SEQ,
         REPLAY_FIRST_SEQ,
         REPLAY_FIRST_SEQ + receipts.len() as u64 - 1,
@@ -2495,10 +2506,7 @@ fn replay_case(
         ),
         &checkpoint_ref,
     )];
-    let checkpoint_transparency = build_checkpoint_transparency(
-        core::slice::from_ref(&checkpoint),
-        std::slice::from_ref(&checkpoint.body.kernel_key),
-    )?;
+    let checkpoint_transparency = log_transparency(&checkpoint, &replay_log_signer())?;
     let replay_policy = challenged
         .profile
         .body
@@ -3850,6 +3858,7 @@ async fn finding_challenge_live_route_submits_to_the_durable_coordinator_exactly
         &FindingRecordInput {
             finding_id: &finding.finding_id,
             artifact_json: &raw_finding,
+            artifact_ref: finding_ref(&finding)?,
             topic: &finding.descriptor.topic,
             context_sha256: &finding.descriptor.context_sha256,
             issued_at: finding.issued_at,
@@ -4007,6 +4016,7 @@ async fn finding_challenge_live_route_defers_historical_audit_authority_resoluti
         &FindingRecordInput {
             finding_id: &finding.finding_id,
             artifact_json: &raw_finding,
+            artifact_ref: finding_ref(&finding)?,
             topic: &finding.descriptor.topic,
             context_sha256: &finding.descriptor.context_sha256,
             issued_at: finding.issued_at,

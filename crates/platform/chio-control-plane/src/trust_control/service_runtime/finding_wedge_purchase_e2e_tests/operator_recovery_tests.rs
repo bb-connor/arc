@@ -155,6 +155,10 @@ fn production_purchase_executor(
             failed_delivery: keypair(17),
             status_operator: keypair(36),
             kernel: keypair(40),
+            checkpoint: chio_core::crypto::RoleSigner::new(
+                chio_core::crypto::AuthorityRole::Checkpoint,
+                Arc::new(keypair(23)),
+            ),
             sellers: vec![deployment.web.operator.clone()],
         },
         vec![buyer],

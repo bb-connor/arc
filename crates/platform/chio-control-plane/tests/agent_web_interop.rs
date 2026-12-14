@@ -189,7 +189,7 @@ fn resign_agent_web_receipt_for_subject_digest(
     let keypair = Keypair::from_seed(&AGENT_WEB_RECEIPT_KERNEL_SIGNATURE_SEED);
     let mut body = receipt.body();
     body.content_hash = subject_digest.to_string();
-    body.kernel_key = keypair.public_key();
+    body.signer = keypair.public_key().id();
     let mut parameters = body.action.parameters;
     parameters["content_hash"] = Value::String(subject_digest.to_string());
     let receipt_ref = parameters
