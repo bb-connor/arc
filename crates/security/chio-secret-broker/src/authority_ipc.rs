@@ -8,12 +8,12 @@ use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 
-use chio_core_types::crypto::{verify_wrapped, verify_wrapped_bytes};
-use chio_core_types::{
-    canonical_json_bytes, CanonicalBytes, PublicKey, Signature, SigningAlgorithm, SigningBackend,
-};
+use chio_core_types::crypto::verify_wrapped;
 #[cfg(test)]
-use chio_core_types::{Ed25519Backend, Keypair};
+use chio_core_types::Keypair;
+use chio_core_types::{
+    canonical_json_bytes, sign_wrapped_for_identity, PublicKey, Signature, Signer,
+};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -250,7 +250,7 @@ impl AuthorityRpcClientConfig {
 
 pub struct AuthorityRpcClient {
     config: AuthorityRpcClientConfig,
-    broker_signer: Arc<dyn SigningBackend>,
+    broker_signer: Arc<dyn Signer>,
     capabilities: ExecutionAuthorityCapabilities,
 }
 
@@ -258,7 +258,7 @@ impl AuthorityRpcClient {
     #[cfg(unix)]
     pub fn connect(
         config: AuthorityRpcClientConfig,
-        broker_signer: Arc<dyn SigningBackend>,
+        broker_signer: Arc<dyn Signer>,
     ) -> Result<Self> {
         config.validate()?;
         let mut client = Self {
@@ -281,7 +281,7 @@ impl AuthorityRpcClient {
     #[cfg(not(unix))]
     pub fn connect(
         _config: AuthorityRpcClientConfig,
-        _broker_signer: Arc<dyn SigningBackend>,
+        _broker_signer: Arc<dyn Signer>,
     ) -> Result<Self> {
         Err(BrokerError::AuthorityUnavailable(
             "broker authority IPC requires Unix domain sockets".to_string(),
@@ -493,7 +493,7 @@ pub trait BrokerAuthorityHandler: Send + Sync {
 pub struct AuthorityRpcServer {
     listener: UnixListener,
     trusted_broker: PublicKey,
-    authority_signer: Arc<dyn SigningBackend>,
+    authority_signer: Arc<dyn Signer>,
     handler: Arc<dyn BrokerAuthorityHandler>,
     maximum_clock_skew_seconds: u64,
 }
@@ -503,7 +503,7 @@ impl AuthorityRpcServer {
     pub fn bind(
         path: impl AsRef<Path>,
         trusted_broker: PublicKey,
-        authority_signer: Arc<dyn SigningBackend>,
+        authority_signer: Arc<dyn Signer>,
         handler: Arc<dyn BrokerAuthorityHandler>,
         maximum_clock_skew_seconds: u64,
     ) -> Result<Self> {
@@ -632,7 +632,7 @@ fn validate_authority_operation(operation: &AuthorityOperation) -> Result<()> {
 fn sign_authority_request(
     operation: AuthorityOperation,
     issued_at_unix_seconds: u64,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedAuthorityRequest> {
     if issued_at_unix_seconds == 0 {
         return Err(BrokerError::Invariant(
@@ -656,33 +656,14 @@ fn sign_authority_request(
 
 pub(crate) fn sign_authority_request_body(
     body: AuthorityRequestBody,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedAuthorityRequest> {
     let expected_broker = body.broker.clone();
-    let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
-        BrokerError::Invariant(format!(
-            "authority request signing input encoding failed: {error}"
-        ))
-    })?;
-    let signed = signer
-        .sign_wrapped_for_identity(&expected_broker, AUTHORITY_REQUEST_SCHEMA, &canonical)
-        .map_err(|error| {
-            BrokerError::Invariant(format!("authority request signing failed: {error}"))
-        })?;
-    if signed.public_key != expected_broker
-        || signed.algorithm != expected_broker.algorithm()
-        || verify_wrapped_bytes(
-            &expected_broker,
-            AUTHORITY_REQUEST_SCHEMA,
-            &canonical,
-            &signed.signature,
-        )
-        .is_err()
-    {
-        return Err(BrokerError::Invariant(
-            "authority request signer returned a mismatched identity or signature".to_string(),
-        ));
-    }
+    let (signed, _) =
+        sign_wrapped_for_identity(signer, &expected_broker, AUTHORITY_REQUEST_SCHEMA, &body)
+            .map_err(|error| {
+                BrokerError::Invariant(format!("authority request signing failed: {error}"))
+            })?;
     Ok(SignedAuthorityRequest {
         body,
         signature: signed.signature,
@@ -702,7 +683,6 @@ fn verify_authority_request(
         &request.body.request_id,
         request.body.issued_at_unix_seconds,
         &request.body.broker,
-        request.signature.algorithm(),
         trusted_broker,
         now,
         maximum_clock_skew_seconds,
@@ -733,7 +713,7 @@ pub(crate) fn sign_authority_response(
     request_digest: &str,
     result: AuthorityResult,
     issued_at_unix_seconds: u64,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedAuthorityResponse> {
     validate_identifier(request_id, "authority request id", 512)?;
     validate_digest(request_digest, "authority request digest")?;
@@ -748,30 +728,15 @@ pub(crate) fn sign_authority_response(
         authority: expected_authority.clone(),
         result,
     };
-    let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
-        BrokerError::Invariant(format!(
-            "authority response signing input encoding failed: {error}"
-        ))
+    let (signed, _) = sign_wrapped_for_identity(
+        signer,
+        &expected_authority,
+        AUTHORITY_RESPONSE_SCHEMA,
+        &body,
+    )
+    .map_err(|error| {
+        BrokerError::Invariant(format!("authority response signing failed: {error}"))
     })?;
-    let signed = signer
-        .sign_wrapped_for_identity(&expected_authority, AUTHORITY_RESPONSE_SCHEMA, &canonical)
-        .map_err(|error| {
-            BrokerError::Invariant(format!("authority response signing failed: {error}"))
-        })?;
-    if signed.public_key != expected_authority
-        || signed.algorithm != expected_authority.algorithm()
-        || verify_wrapped_bytes(
-            &expected_authority,
-            AUTHORITY_RESPONSE_SCHEMA,
-            &canonical,
-            &signed.signature,
-        )
-        .is_err()
-    {
-        return Err(BrokerError::Invariant(
-            "authority response signer returned a mismatched identity or signature".to_string(),
-        ));
-    }
     Ok(SignedAuthorityResponse {
         body,
         signature: signed.signature,
@@ -783,8 +748,8 @@ pub(crate) fn sign_test_authority_exchange(
     operation: AuthorityOperation,
     result: AuthorityResult,
     issued_at_unix_seconds: u64,
-    broker_signer: &dyn SigningBackend,
-    authority_signer: &dyn SigningBackend,
+    broker_signer: &dyn Signer,
+    authority_signer: &dyn Signer,
     maximum_clock_skew_seconds: u64,
 ) -> Result<VerifiedAuthorityExchange> {
     let request = sign_authority_request(operation, issued_at_unix_seconds, broker_signer)?;
@@ -826,7 +791,6 @@ fn verify_authority_response(
         &response.body.request_id,
         response.body.issued_at_unix_seconds,
         &response.body.authority,
-        response.signature.algorithm(),
         trusted_authority,
         now,
         maximum_clock_skew_seconds,
@@ -869,7 +833,6 @@ fn validate_signed_frame_identity(
     request_id: &str,
     issued_at_unix_seconds: u64,
     signer: &PublicKey,
-    signature_algorithm: SigningAlgorithm,
     trusted_signer: &PublicKey,
     now: u64,
     maximum_clock_skew_seconds: u64,
@@ -881,14 +844,9 @@ fn validate_signed_frame_identity(
         .ok_or_else(|| {
             BrokerError::AuthorizationDenied("authority frame time overflow".to_string())
         })?;
-    if schema != expected_schema
-        || signer != trusted_signer
-        || signature_algorithm != signer.algorithm()
-        || now < earliest
-        || now > latest
-    {
+    if schema != expected_schema || signer != trusted_signer || now < earliest || now > latest {
         return Err(BrokerError::AuthorizationDenied(
-            "authority frame schema, signer, algorithm, or freshness is invalid".to_string(),
+            "authority frame schema, signer, or freshness is invalid".to_string(),
         ));
     }
     Ok(())
@@ -970,7 +928,7 @@ mod tests {
         let server = AuthorityRpcServer::bind(
             &socket,
             broker.public_key(),
-            Arc::new(Ed25519Backend::new(authority.clone())),
+            Arc::new(authority.clone()),
             Arc::new(Handler),
             30,
         )
@@ -986,7 +944,7 @@ mod tests {
                 timeout_ms: 1_000,
                 maximum_clock_skew_seconds: 30,
             },
-            Arc::new(Ed25519Backend::new(broker)),
+            Arc::new(broker),
         )
         .test_expect("client");
         let response = client
@@ -1005,7 +963,7 @@ mod tests {
         let server = AuthorityRpcServer::bind(
             &bad_socket,
             broker.public_key(),
-            Arc::new(Ed25519Backend::new(Keypair::from_seed(&[74; 32]))),
+            Arc::new(Keypair::from_seed(&[74; 32])),
             Arc::new(Handler),
             30,
         )
@@ -1018,7 +976,7 @@ mod tests {
                 timeout_ms: 1_000,
                 maximum_clock_skew_seconds: 30,
             },
-            Arc::new(Ed25519Backend::new(broker)),
+            Arc::new(broker),
         )
         .is_err());
         server_thread.join().test_expect("bad server thread");
@@ -1034,7 +992,7 @@ mod tests {
         let server = AuthorityRpcServer::bind(
             &socket,
             broker.public_key(),
-            Arc::new(Ed25519Backend::new(authority)),
+            Arc::new(authority),
             Arc::new(Handler),
             30,
         )

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chio_core_types::{canonical_json_bytes, SigningBackend};
+use chio_core_types::{canonical_json_bytes, Signer};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -333,7 +333,7 @@ pub struct BrokerDaemonHandler {
     service: Arc<BrokerService>,
     admission: Arc<dyn BrokerAdmissionAuthority>,
     admin: Arc<GovernedAdminAuthorizer>,
-    admin_receipt_signer: Arc<dyn SigningBackend>,
+    admin_receipt_signer: Arc<dyn Signer>,
     backend: Arc<EncryptedBlobSecretBackend>,
     clock: Arc<dyn Clock>,
 }
@@ -352,7 +352,7 @@ impl BrokerDaemonHandler {
         service: Arc<BrokerService>,
         admission: Arc<dyn BrokerAdmissionAuthority>,
         admin: Arc<GovernedAdminAuthorizer>,
-        admin_receipt_signer: Arc<dyn SigningBackend>,
+        admin_receipt_signer: Arc<dyn Signer>,
         backend: Arc<EncryptedBlobSecretBackend>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self> {
@@ -906,7 +906,7 @@ mod tests {
     use chio_core_types::capability::governance::{
         GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     };
-    use chio_core_types::{Ed25519Backend, Keypair};
+    use chio_core_types::Keypair;
 
     use super::*;
     use crate::authority_ipc::AuthorityControlRequest;
@@ -1515,9 +1515,8 @@ mod tests {
             completed_at_unix_seconds: 100,
             outcome: AdminMutationOutcome::Applied,
         };
-        let trusted =
-            sign_admin_mutation_receipt(body.clone(), &Ed25519Backend::new(trusted_signer.clone()))
-                .test_expect("trusted receipt");
+        let trusted = sign_admin_mutation_receipt(body.clone(), &trusted_signer.clone())
+            .test_expect("trusted receipt");
         validate_mutation_retry_receipt(
             &trusted,
             &trusted_signer.public_key(),
@@ -1527,9 +1526,8 @@ mod tests {
         )
         .test_expect("exact trusted retry binding");
 
-        let untrusted =
-            sign_admin_mutation_receipt(body.clone(), &Ed25519Backend::new(untrusted_signer))
-                .test_expect("untrusted self-signed receipt");
+        let untrusted = sign_admin_mutation_receipt(body.clone(), &untrusted_signer)
+            .test_expect("untrusted self-signed receipt");
         assert!(validate_mutation_retry_receipt(
             &untrusted,
             &trusted_signer.public_key(),
@@ -1577,10 +1575,9 @@ mod tests {
         let caller = Keypair::from_seed(&[83; 32]);
         let receipt_signer = Keypair::from_seed(&[84; 32]);
         let authority_signer = Keypair::from_seed(&[87; 32]);
-        let issuer_backend = Ed25519Backend::new(issuer.clone());
-        let receipt_signing_backend: Arc<dyn SigningBackend> =
-            Arc::new(Ed25519Backend::new(receipt_signer));
-        let authority_signing_backend = Ed25519Backend::new(authority_signer.clone());
+        let issuer_backend = issuer.clone();
+        let receipt_signing_backend: Arc<dyn Signer> = Arc::new(receipt_signer);
+        let authority_signing_backend = authority_signer.clone();
         let authority = Arc::new(FakeAuthority {
             control_calls: AtomicU64::new(0),
             prepare_calls: AtomicU64::new(0),

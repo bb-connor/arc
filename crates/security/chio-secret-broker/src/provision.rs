@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chio_core_types::capability::governance::{GovernedApprovalDecision, GovernedApprovalToken};
 use chio_core_types::crypto::verify_wrapped;
-use chio_core_types::{canonical_json_bytes, CanonicalBytes, PublicKey, Signature, SigningBackend};
+use chio_core_types::{
+    canonical_json_bytes, sign_wrapped_bytes, CanonicalBytes, PublicKey, Signature, Signer,
+};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -90,15 +92,14 @@ pub struct SignedAdminMutationReceipt {
 
 pub fn sign_admin_mutation_receipt(
     body: AdminMutationReceiptBody,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedAdminMutationReceipt> {
     body.validate()?;
     let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
         BrokerError::Invariant(format!("admin mutation receipt encoding failed: {error}"))
     })?;
-    let signed = signer
-        .sign_wrapped(ADMIN_MUTATION_RECEIPT_SCHEMA, &canonical)
-        .map_err(|error| {
+    let signed =
+        sign_wrapped_bytes(signer, ADMIN_MUTATION_RECEIPT_SCHEMA, &canonical).map_err(|error| {
             BrokerError::AuthorityUnavailable(format!(
                 "admin mutation receipt signing failed: {error}"
             ))
@@ -120,11 +121,6 @@ pub fn verify_admin_mutation_receipt(
     if &receipt.signer != trusted_signer {
         return Err(BrokerError::AuthorizationDenied(
             "admin mutation receipt signer is not trusted".to_string(),
-        ));
-    }
-    if receipt.signature.algorithm() != trusted_signer.algorithm() {
-        return Err(BrokerError::AuthorizationDenied(
-            "admin mutation receipt signer or algorithm is invalid".to_string(),
         ));
     }
     match verify_wrapped(
@@ -209,15 +205,14 @@ pub struct SignedAdminControlReceipt {
 
 pub fn sign_admin_control_receipt(
     body: AdminControlReceiptBody,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedAdminControlReceipt> {
     body.validate()?;
     let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
         BrokerError::Invariant(format!("admin control receipt encoding failed: {error}"))
     })?;
-    let signed = signer
-        .sign_wrapped(ADMIN_CONTROL_RECEIPT_SCHEMA, &canonical)
-        .map_err(|error| {
+    let signed =
+        sign_wrapped_bytes(signer, ADMIN_CONTROL_RECEIPT_SCHEMA, &canonical).map_err(|error| {
             BrokerError::AuthorityUnavailable(format!(
                 "admin control receipt signing failed: {error}"
             ))
@@ -239,11 +234,6 @@ pub fn verify_admin_control_receipt(
     if &receipt.signer != trusted_signer {
         return Err(BrokerError::AuthorizationDenied(
             "admin control receipt signer is not trusted".to_string(),
-        ));
-    }
-    if receipt.signature.algorithm() != trusted_signer.algorithm() {
-        return Err(BrokerError::AuthorizationDenied(
-            "admin control receipt signer or algorithm is invalid".to_string(),
         ));
     }
     match verify_wrapped(
@@ -357,7 +347,7 @@ impl GovernedAdminPolicy {
         let trusted = self
             .trusted_approvers
             .iter()
-            .map(PublicKey::to_hex)
+            .map(|key| key.id().to_hex())
             .collect::<BTreeSet<_>>();
         if trusted.len() != self.trusted_approvers.len() {
             return Err(BrokerError::InvalidRequest(

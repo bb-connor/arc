@@ -1,4 +1,4 @@
-use chio_core_types::{Ed25519Backend, Keypair};
+use chio_core_types::Keypair;
 use chio_secret_broker::capability::{issue_capability, verify_capability};
 use chio_secret_broker::proof::{body_digest, issue_request_proof, verify_request_proof};
 use chio_secret_broker::protocol::{
@@ -28,7 +28,7 @@ fn fixture() -> (Keypair, Keypair, BrokerExecuteRequest) {
             response_limit_bytes: 1024,
         },
     };
-    let issuer_backend = Ed25519Backend::new(issuer.clone());
+    let issuer_backend = issuer.clone();
     let capability = issue_capability(
         BrokerCapabilityBody {
             schema: BROKER_CAPABILITY_SCHEMA.to_string(),

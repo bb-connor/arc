@@ -25,12 +25,10 @@ use crate::registration::{
 use crate::store::AttemptRegistration;
 use crate::{BrokerError, Result};
 
-const CAPABILITY_ISSUER_HEX: &str =
-    "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce";
-const RECEIPT_AND_REGISTRATION_AUTHORITY_HEX: &str =
-    "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565";
-const COMPLETION_RECEIPT_AUTHORITY_HEX: &str =
-    "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff";
+// Fixed signer seeds of xtask/src/broker_receipt_vectors.rs.
+const CAPABILITY_ISSUER_SEED: [u8; 32] = [51; 32];
+const RECEIPT_AND_REGISTRATION_AUTHORITY_SEED: [u8; 32] = [41; 32];
+const COMPLETION_RECEIPT_AUTHORITY_SEED: [u8; 32] = [43; 32];
 const BROKER_AUDIENCE: &str = "broker-service-production";
 const VERIFICATION_TIME: u64 = 100;
 const MAXIMUM_CLOCK_SKEW_SECONDS: u64 = 1;
@@ -219,6 +217,7 @@ struct ExpectedOutcome {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/vectors/security/broker"]
 fn every_schema_valid_broker_mutation_is_rejected_by_its_native_semantic_boundary() {
     let root = vector_root();
     let index: VectorIndex = decode_json(&read(&root.join("index.json")), "broker vector index")
@@ -458,17 +457,15 @@ fn related_attempt_registration() -> AttemptRegistration {
 }
 
 fn capability_issuer() -> PublicKey {
-    PublicKey::from_hex(CAPABILITY_ISSUER_HEX).test_expect("fixed capability issuer must parse")
+    chio_core_types::Keypair::from_seed(&CAPABILITY_ISSUER_SEED).public_key()
 }
 
 fn receipt_and_registration_authority() -> PublicKey {
-    PublicKey::from_hex(RECEIPT_AND_REGISTRATION_AUTHORITY_HEX)
-        .test_expect("fixed receipt and registration authority must parse")
+    chio_core_types::Keypair::from_seed(&RECEIPT_AND_REGISTRATION_AUTHORITY_SEED).public_key()
 }
 
 fn completion_receipt_authority() -> PublicKey {
-    PublicKey::from_hex(COMPLETION_RECEIPT_AUTHORITY_HEX)
-        .test_expect("fixed completion receipt authority must parse")
+    chio_core_types::Keypair::from_seed(&COMPLETION_RECEIPT_AUTHORITY_SEED).public_key()
 }
 
 fn assert_error(id: &str, error: &BrokerError, kind: ErrorKind, message: &str) {

@@ -2,7 +2,7 @@ use super::*;
 use crate::capability::issue_capability;
 use crate::proof::{body_digest, issue_request_proof};
 use crate::protocol::*;
-use chio_core_types::{Ed25519Backend, Keypair};
+use chio_core_types::Keypair;
 use chio_kernel::supplemental_quota::BROKER_CAPABILITY_EXECUTION_PROFILE;
 
 type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -103,7 +103,7 @@ fn fixture() -> TestResult<(
                 nonce_ttl_seconds: 30,
             },
         },
-        &Ed25519Backend::new(issuer),
+        &issuer,
         true,
     )?;
     let proof = issue_request_proof(&capability, &request, "1".repeat(32), 100, &caller)?;
@@ -347,7 +347,7 @@ fn daemon_response_ceiling_is_checked_before_admission_custody() -> TestResult {
         request.request.options.response_limit_bytes;
     request.capability = issue_capability(
         request.capability.body,
-        &Ed25519Backend::new(Keypair::from_seed(&[31; 32])),
+        &Keypair::from_seed(&[31; 32]),
         true,
     )?;
     request.proof = issue_request_proof(

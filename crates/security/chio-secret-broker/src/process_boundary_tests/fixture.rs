@@ -501,7 +501,7 @@ pub(super) fn execution_request(
                 nonce_ttl_seconds: 60,
             },
         },
-        &Ed25519Backend::new(issuer.clone()),
+        &issuer.clone(),
         true,
     )
     .test_expect("process-boundary capability");

@@ -7,7 +7,9 @@ use crate::registration::broker_execute_request_registration_digest;
 use crate::service::broker_request_digest;
 use crate::store::{derive_attempt_ids_for_operation, AttemptRegistration};
 use crate::{validate_identifier, Result};
-use chio_core_types::{PublicKey, Signature, SigningBackend, SigningMessage, SigningOutcome};
+use chio_core_types::{
+    AuthorityRole, PublicKey, RoleSigner, Signer, SigningMessage, SigningOutcome,
+};
 use chio_kernel::admission_operation::{
     AdmissionDigest, AdmissionIdentifier, AdmissionOperationBindingV1,
 };
@@ -38,7 +40,7 @@ impl BrokerAdmissionParticipant {
     /// never from the submitted broker request or retained history.
     pub fn new(
         config: BrokerIpcClientConfig,
-        authority_signer: Arc<dyn SigningBackend>,
+        authority_signer: Arc<dyn Signer>,
         revocation_authority_domain: String,
         verifier: &BrokerQuotaVerifier,
     ) -> Result<Self> {
@@ -86,7 +88,7 @@ impl BrokerAdmissionParticipant {
         let client = BrokerIpcClient::new_with_clock(
             config,
             Arc::new(RegistrationSigner {
-                inner: authority_signer,
+                inner: Arc::new(RoleSigner::new(AuthorityRole::Dispatch, authority_signer)),
                 key: authority_key,
             }),
             verifier.clock.clone(),
@@ -239,55 +241,49 @@ pub(crate) fn registration_quotas(
 }
 
 struct RegistrationSigner {
-    inner: Arc<dyn SigningBackend>,
+    inner: Arc<dyn Signer>,
     key: PublicKey,
 }
 
-impl SigningBackend for RegistrationSigner {
+impl Signer for RegistrationSigner {
     fn public_key(&self) -> chio_core_types::Result<PublicKey> {
         Ok(self.key.clone())
     }
-    fn sign_bytes(&self, message: SigningMessage<'_>) -> chio_core_types::Result<Signature> {
-        self.sign_bytes_with_identity(message)
-            .map(|signed| signed.signature)
-    }
-    fn sign_bytes_with_identity(
-        &self,
-        message: SigningMessage<'_>,
-    ) -> chio_core_types::Result<SigningOutcome> {
-        self.inner.sign_bytes_for_identity(&self.key, message)
+
+    fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+        let outcome = self.inner.sign(message)?;
+        if outcome.public_key != self.key {
+            return Err(chio_core_types::Error::SignerKeyMismatch);
+        }
+        Ok(outcome)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_core_types::{Ed25519Backend, ExemptFormat, Keypair};
+    use chio_core_types::{ExemptFormat, Keypair};
+
+    const SIGNING_INPUT: &[u8] = b"b3JpZ2luYWw.cmVnaXN0cmF0aW9u";
 
     #[test]
     fn registered_generation_cannot_sign_with_a_rotated_authority_key() -> Result<()> {
+        let message = SigningMessage::exempt(ExemptFormat::JwsSigningInput, SIGNING_INPUT)
+            .map_err(|_| rejected())?;
         let original = Keypair::from_seed(&[34; 32]);
         let pinned = RegistrationSigner {
-            inner: Arc::new(Ed25519Backend::new(original.clone())),
+            inner: Arc::new(original.clone()),
             key: original.public_key(),
         };
-        let signed = pinned
-            .sign_bytes_with_identity(SigningMessage::exempt(
-                ExemptFormat::JwsSigningInput,
-                b"original registration",
-            ))
-            .map_err(|_| rejected())?;
+        let signed = pinned.sign(message).map_err(|_| rejected())?;
         assert_eq!(signed.public_key, original.public_key());
         let changed = RegistrationSigner {
-            inner: Arc::new(Ed25519Backend::new(Keypair::from_seed(&[35; 32]))),
+            inner: Arc::new(Keypair::from_seed(&[35; 32])),
             key: original.public_key(),
         };
         assert!(matches!(
-            changed.sign_bytes_with_identity(SigningMessage::exempt(
-                ExemptFormat::JwsSigningInput,
-                b"original registration",
-            )),
-            Err(chio_core_types::Error::InvalidPublicKey(_))
+            changed.sign(message),
+            Err(chio_core_types::Error::SignerKeyMismatch)
         ));
         Ok(())
     }

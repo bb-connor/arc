@@ -1,6 +1,6 @@
 //! Real witness and auditor executables for the confined broker invocation.
 use super::*;
-use chio_core_types::SigningBackend;
+use chio_core_types::Signer;
 use chio_keyring::{
     AuditServiceConfig, KeyLogPolicy, KeyLogPolicyDocument, UnixKeyLogWitnessClient, WitnessId,
     WitnessServiceConfig,
@@ -14,8 +14,8 @@ pub(super) struct KeyServices {
     pub audit_endpoints: BTreeMap<String, PathBuf>,
 }
 
-pub(super) fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
+pub(super) fn backend(seed: u8) -> Keypair {
+    Keypair::from_seed(&[seed; 32])
 }
 
 fn public_key_hex(seed: u8) -> TestResult<String> {

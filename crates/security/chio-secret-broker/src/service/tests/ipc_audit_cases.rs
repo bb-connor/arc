@@ -517,8 +517,7 @@ fn privileged_audit_socket_round_trip_retains_runner_reference_precommitment() {
     let socket_path = directory.path().join("privileged-audit").join("audit.sock");
     let service_uid = rustix::process::geteuid().as_raw();
     let runner_gid = rustix::process::getegid().as_raw();
-    let broker_signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[3; 32])));
+    let broker_signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[3; 32]));
     let trusted_broker = broker_signer
         .public_key()
         .unwrap_or_else(|error| panic!("signing identity: {error}"));
@@ -690,8 +689,7 @@ fn privileged_audit_socket_propagates_terminal_persistence_failure() {
     let socket_path = directory.path().join("privileged-audit").join("audit.sock");
     let service_uid = rustix::process::geteuid().as_raw();
     let runner_gid = rustix::process::getegid().as_raw();
-    let broker_signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[3; 32])));
+    let broker_signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[3; 32]));
     let trusted_broker = broker_signer
         .public_key()
         .unwrap_or_else(|error| panic!("signing identity: {error}"));
@@ -804,8 +802,7 @@ fn an_authority_outage_fails_only_its_audit_session() {
     let socket_path = directory.path().join("privileged-audit").join("audit.sock");
     let service_uid = rustix::process::geteuid().as_raw();
     let runner_gid = rustix::process::getegid().as_raw();
-    let broker_signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[3; 32])));
+    let broker_signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[3; 32]));
     let trusted_broker = broker_signer
         .public_key()
         .unwrap_or_else(|error| panic!("signing identity: {error}"));
@@ -904,8 +901,7 @@ fn a_credential_store_fault_during_an_audit_ends_the_audit_endpoint() {
     let socket_path = directory.path().join("privileged-audit").join("audit.sock");
     let service_uid = rustix::process::geteuid().as_raw();
     let runner_gid = rustix::process::getegid().as_raw();
-    let broker_signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[3; 32])));
+    let broker_signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[3; 32]));
     let trusted_broker = broker_signer
         .public_key()
         .unwrap_or_else(|error| panic!("signing identity: {error}"));

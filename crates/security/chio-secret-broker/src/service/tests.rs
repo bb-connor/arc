@@ -304,8 +304,8 @@ impl BrokerExecutionBudget for AtomicAuthority {
 struct LiveAuthority {
     calls: Arc<AtomicU64>,
     unavailable: Arc<AtomicBool>,
-    broker_signer: Arc<dyn SigningBackend>,
-    authority_signer: Arc<dyn SigningBackend>,
+    broker_signer: Arc<dyn Signer>,
+    authority_signer: Arc<dyn Signer>,
 }
 
 impl CapabilityLiveness for LiveAuthority {
@@ -349,8 +349,8 @@ impl CapabilityLiveness for LiveAuthority {
 struct LiveRevocations {
     calls: Arc<AtomicU64>,
     unavailable: Arc<AtomicBool>,
-    broker_signer: Arc<dyn SigningBackend>,
-    authority_signer: Arc<dyn SigningBackend>,
+    broker_signer: Arc<dyn Signer>,
+    authority_signer: Arc<dyn Signer>,
 }
 
 impl BrokerRevocations for LiveRevocations {
@@ -524,21 +524,21 @@ struct FailFirstSigningBackend {
     fail_next: AtomicBool,
 }
 
-impl SigningBackend for FailFirstSigningBackend {
+impl Signer for FailFirstSigningBackend {
     fn public_key(&self) -> chio_core_types::Result<PublicKey> {
         Ok(self.keypair.public_key())
     }
 
-    fn sign_bytes(
+    fn sign(
         &self,
         message: chio_core_types::SigningMessage<'_>,
-    ) -> chio_core_types::Result<Signature> {
+    ) -> chio_core_types::Result<chio_core_types::SigningOutcome> {
         if self.fail_next.swap(false, Ordering::SeqCst) {
-            return Err(CoreError::InvalidSignature(
+            return Err(CoreError::SigningFailed(
                 "injected first receipt-signing failure".to_string(),
             ));
         }
-        chio_core_types::Ed25519Backend::new(self.keypair.clone()).sign_bytes(message)
+        Signer::sign(&self.keypair, message)
     }
 }
 
@@ -563,7 +563,7 @@ pub(super) struct Fixture {
     audit_admin_path: std::path::PathBuf,
     audit_approver: Keypair,
     audit_subject: PublicKey,
-    audit_runner: Arc<dyn SigningBackend>,
+    audit_runner: Arc<dyn Signer>,
     audit_runner_key: PublicKey,
     audit_authority: PublicKey,
     audit_receipt_signer: PublicKey,
@@ -576,7 +576,7 @@ struct FixtureServiceOptions {
     maximum_executions: u32,
     fail_transport: bool,
     deny_capture: bool,
-    receipt_signer: Arc<dyn SigningBackend>,
+    receipt_signer: Arc<dyn Signer>,
     durable_secrets: bool,
 }
 
@@ -619,7 +619,7 @@ fn fixture_with_stores(
             maximum_executions,
             fail_transport,
             deny_capture,
-            receipt_signer: Arc::new(Ed25519Backend::new(Keypair::from_seed(&[3; 32]))),
+            receipt_signer: Arc::new(Keypair::from_seed(&[3; 32])),
             durable_secrets: false,
         },
         attempts,
@@ -637,7 +637,7 @@ pub(super) fn durable_secret_fixture() -> Fixture {
             maximum_executions: 1,
             fail_transport: false,
             deny_capture: false,
-            receipt_signer: Arc::new(Ed25519Backend::new(Keypair::from_seed(&[3; 32]))),
+            receipt_signer: Arc::new(Keypair::from_seed(&[3; 32])),
             durable_secrets: true,
         },
         Arc::new(SqliteAttemptStore::open_in_memory().test_expect("attempt store")),
@@ -674,18 +674,15 @@ fn fixture_with_receipt_signer(
         .join("audit-admin.sqlite3");
     let audit_approver = Keypair::from_seed(&[61; 32]);
     let audit_subject = Keypair::from_seed(&[62; 32]).public_key();
-    let audit_runner: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[63; 32])));
+    let audit_runner: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[63; 32]));
     let audit_runner_key = audit_runner
         .public_key()
         .unwrap_or_else(|error| panic!("signing identity: {error}"));
     let audit_receipt_signer = receipt_signer
         .public_key()
         .unwrap_or_else(|error| panic!("signing identity: {error}"));
-    let audit_authority_broker_signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[71; 32])));
-    let audit_authority_signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[72; 32])));
+    let audit_authority_broker_signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[71; 32]));
+    let audit_authority_signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[72; 32]));
     let audit_admin = Arc::new(
         GovernedAdminAuthorizer::open(
             &audit_admin_path,
@@ -965,7 +962,7 @@ pub(super) fn execution(
                 nonce_ttl_seconds: 30,
             },
         },
-        &Ed25519Backend::new(fixture.issuer.clone()),
+        &fixture.issuer.clone(),
         true,
     )
     .test_expect("capability");
@@ -1528,8 +1525,8 @@ impl CapabilityLiveness for AdvancingAuthority {
             crate::authority_ipc::AuthorityOperation::VerifyLiveParent(request.clone()),
             crate::authority_ipc::AuthorityResult::LiveParent(parent),
             self.clock.now.load(Ordering::SeqCst),
-            &Ed25519Backend::new(Keypair::from_seed(&[71; 32])),
-            &Ed25519Backend::new(Keypair::from_seed(&[72; 32])),
+            &Keypair::from_seed(&[71; 32]),
+            &Keypair::from_seed(&[72; 32]),
             2,
         )
     }
@@ -1556,8 +1553,8 @@ impl BrokerRevocations for AdvancingAuthority {
             crate::authority_ipc::AuthorityOperation::CheckBrokerRevocation(request.clone()),
             crate::authority_ipc::AuthorityResult::Revocation(snapshot),
             self.clock.now.load(Ordering::SeqCst),
-            &Ed25519Backend::new(Keypair::from_seed(&[71; 32])),
-            &Ed25519Backend::new(Keypair::from_seed(&[72; 32])),
+            &Keypair::from_seed(&[71; 32]),
+            &Keypair::from_seed(&[72; 32]),
             2,
         )
     }

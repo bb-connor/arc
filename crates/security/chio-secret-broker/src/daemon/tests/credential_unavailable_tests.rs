@@ -50,8 +50,7 @@ impl Fixture {
         let caller = Keypair::from_seed(&[83; 32]);
         let receipt_signer = Keypair::from_seed(&[84; 32]);
         let authority_signer = Keypair::from_seed(&[87; 32]);
-        let receipt_signing_backend: Arc<dyn SigningBackend> =
-            Arc::new(Ed25519Backend::new(receipt_signer));
+        let receipt_signing_backend: Arc<dyn Signer> = Arc::new(receipt_signer);
         let authority = Arc::new(FakeAuthority {
             control_calls: AtomicU64::new(0),
             prepare_calls: AtomicU64::new(0),
@@ -276,7 +275,7 @@ impl Fixture {
                     nonce_ttl_seconds: 30,
                 },
             },
-            &Ed25519Backend::new(self.issuer.clone()),
+            &self.issuer.clone(),
             true,
         )
         .test_expect("capability");
@@ -353,7 +352,7 @@ impl Fixture {
                     "tenant-production".into(),
                     registration,
                     100,
-                    &Ed25519Backend::new(self.authority_signer.clone()),
+                    &self.authority_signer.clone(),
                 )
                 .test_expect("signed registration"),
             )

@@ -455,7 +455,7 @@ mod tests {
     use chio_test_support::prelude::*;
     use std::sync::Mutex;
 
-    use chio_core_types::{Ed25519Backend, Keypair};
+    use chio_core_types::Keypair;
     use sha2::{Digest, Sha256};
 
     use crate::budget::{
@@ -628,7 +628,7 @@ mod tests {
                 source_receipt_ids: Vec::new(),
                 outcome: BrokerExecutionOutcome::Completed,
             },
-            &Ed25519Backend::new(signer.clone()),
+            &signer.clone(),
         )
         .test_expect("signed execution receipt");
         BrokerExecuteResponse {
@@ -668,7 +668,7 @@ mod tests {
                 broker_capability_id: Some(attempt.registration.broker_capability_id.clone()),
                 dispatch_knowledge: BrokerDispatchKnowledge::NotCommitted,
             },
-            &Ed25519Backend::new(signer.clone()),
+            &signer.clone(),
         )
         .test_expect("signed terminal failure")
     }
@@ -697,7 +697,7 @@ mod tests {
                 broker_capability_id: Some(attempt.registration.broker_capability_id.clone()),
                 dispatch_knowledge: BrokerDispatchKnowledge::Unknown,
             },
-            &Ed25519Backend::new(signer.clone()),
+            &signer.clone(),
         )
         .test_expect("signed dispatch failure")
     }

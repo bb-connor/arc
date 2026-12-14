@@ -121,7 +121,6 @@ pub fn verify_request_proof(
         || proof.body.caller_headers_sha256 != caller_header_digest(&request.headers)?
         || proof.body.caller_options_sha256 != caller_option_digest(&request.options)?
         || proof.body.authority_key != capability.body.proof.caller_public_key
-        || proof.signature.algorithm() != proof.body.authority_key.algorithm()
     {
         return Err(BrokerError::AuthorizationDenied(
             "request proof does not bind the complete request".to_string(),
@@ -193,7 +192,6 @@ fn validate_nonce(nonce: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use chio_core_types::Ed25519Backend;
     use chio_test_support::prelude::*;
     use sha2::{Digest, Sha256};
 
@@ -262,7 +260,7 @@ mod tests {
                 nonce_ttl_seconds: 30,
             },
         };
-        let issuer_backend = Ed25519Backend::new(issuer.clone());
+        let issuer_backend = issuer.clone();
         let capability = issue_capability(body, &issuer_backend, true).test_expect("capability");
         (caller, capability, request)
     }
