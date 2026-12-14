@@ -514,7 +514,11 @@ fn replay_is_reserved_before_signing_and_exact_operation_retry_is_idempotent() {
         .issuer
         .issue(fixture.issue_request(7, "issue-seven"))
         .test_expect("exact retry");
-    assert_eq!(retry, first);
+    // Signing is hedged: the retry carries the same envelope under a fresh signature.
+    let first = SignedWatermarkEnvelope::decode_token(&first).test_expect("decode first");
+    let retry = SignedWatermarkEnvelope::decode_token(&retry).test_expect("decode retry");
+    assert_eq!(retry.payload, first.payload);
+    assert_eq!(retry.encoded_payload, first.encoded_payload);
     assert_eq!(fixture.signer.calls(), 2);
 
     assert_eq!(
