@@ -327,7 +327,7 @@ fn writer_job_validates_adopted_delta_before_commit() -> Result<(), Box<dyn std:
 /// signed-body-bound column tampered out of band while statement_json is
 /// untouched would pass a digest-only check. Reconciling EVERY such column
 /// against the signed body (`ensure_checkpoint_columns_match_body`, O(1) over
-/// one row, no Ed25519) makes the column tamper fail closed.
+/// one row, no ML-DSA) makes the column tamper fail closed.
 #[test]
 fn head_trust_checks_all_checkpoint_columns() -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, path, store, keypair) = open_seeded_store("chio-head-allcols", 3)?;

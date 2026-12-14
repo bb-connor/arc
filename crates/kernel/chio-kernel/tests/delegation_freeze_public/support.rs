@@ -152,8 +152,10 @@ impl Fixture {
         let issuer = Keypair::generate();
         let mut kernel = ChioKernel::new_with_clock(
             KernelConfig {
-                keypair: issuer.clone(),
-                ca_public_keys: Vec::new(),
+                authorities: crate::role_authorities::role_authorities(issuer.clone())?,
+                verify_only_keys: Default::default(),
+                capability_issuers: Default::default(),
+                capability_trust_roots: Default::default(),
                 max_delegation_depth: 5,
                 policy_hash: "a".repeat(64),
                 allow_sampling: false,
@@ -170,7 +172,7 @@ impl Fixture {
                 deadlines: Default::default(),
             },
             chio_test_support::clock::clock(),
-        );
+        )?;
         kernel.register_resource_provider(Box::new(DocsResourceProvider));
         let root_holder = Keypair::generate();
         let scope = ChioScope {

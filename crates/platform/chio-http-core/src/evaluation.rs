@@ -40,7 +40,8 @@ pub struct VerifyReceiptResponse {
     pub trust_level: String,
     pub result: String,
     pub authorized: bool,
-    pub signer_key_hex: String,
+    /// KeyId (64 lowercase hex) of the embedded kernel key.
+    pub signer_key_id: String,
     pub ok: bool,
 }
 
@@ -69,7 +70,7 @@ impl VerifyReceiptResponse {
                 verdict_result(&receipt.verdict).to_owned()
             },
             authorized,
-            signer_key_hex: receipt.kernel_key.to_hex(),
+            signer_key_id: receipt.kernel_key.id().to_hex(),
             ok,
         }
     }

@@ -1,3 +1,7 @@
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
+use role_authorities::role_authorities;
+
 use std::error::Error;
 
 use chio_core::capability::{
@@ -50,10 +54,12 @@ impl ToolServerConnection for EchoServer {
     }
 }
 
-fn make_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
+fn make_config() -> Result<KernelConfig, Box<dyn std::error::Error>> {
+    Ok(KernelConfig {
+        authorities: role_authorities(Keypair::generate())?,
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: "test-policy-hash".to_string(),
         allow_sampling: false,
@@ -68,7 +74,7 @@ fn make_config() -> KernelConfig {
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+    })
 }
 
 fn make_scope(server_id: &str, tool_name: &str) -> ChioScope {
@@ -109,7 +115,9 @@ fn make_request(request_id: &str, capability: &CapabilityToken) -> ToolCallReque
 }
 
 fn kernel_and_capability() -> Result<(ChioKernel, CapabilityToken), KernelError> {
-    let mut kernel = ChioKernel::new_with_clock(make_config(), chio_test_support::clock::clock());
+    let config = make_config().map_err(|error| KernelError::Internal(error.to_string()))?;
+    let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())
+        .map_err(|error| KernelError::Internal(error.to_string()))?;
     kernel.register_tool_server(Box::new(EchoServer::new("srv", &["echo"])));
 
     let agent_keypair = Keypair::generate();

@@ -402,12 +402,22 @@ fn public_manifest_registry() -> VerifiedManifestRegistry {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
+    let registered_key = signer.public_key();
+    let signer = chio_core::RoleSigner::new(
+        chio_core::AuthorityRole::Manifest,
+        std::sync::Arc::new(signer),
+    );
     let signed = sign_manifest(&manifest, &signer).test_unwrap();
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::local())
+        .register_public_only(
+            signed,
+            &manifest.server_id,
+            &registered_key,
+            RuntimeToolTopology::local(),
+        )
         .test_unwrap();
     assert!(!registry.requires_flow_runtime());
     registry

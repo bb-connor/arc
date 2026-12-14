@@ -96,21 +96,20 @@ pub fn create_backend(
 
 /// Load a WASM guard enforcing the signing policy.
 ///
-/// Reads `wasm_path` from disk, verifies that the signature sidecar
-/// (`wasm_path + ".sig"`) is present and valid per
-/// [`crate::manifest::verify_guard_signature`], then checks the SHA-256
-/// hash against the manifest declaration before instantiating the
-/// backend via [`create_backend`].
+/// Reads `wasm_path` from disk, checks the WIT world and the manifest
+/// SHA-256, and admits the bytes under the `.wasm.sig` sidecar against the
+/// manifest pin and the host's `trusted` guard module keys
+/// ([`crate::manifest::verify_guard_signature`]). Only the verified bytes
+/// reach [`create_backend`].
 ///
 /// Errors are fail-closed: any signature, hash, or format problem
-/// rejects the guard before any guest code runs. Operators may set
-/// `manifest.allow_unsigned = true` (with `signer_public_key = None`)
-/// to permit unsigned modules, in which case a WARN is logged.
+/// rejects the guard before any guest code runs. There is no unsigned mode.
 pub fn load_signed_guard(
     engine: Arc<Engine>,
     wasm_path: &str,
     fuel_limit: u64,
     manifest: &crate::manifest::GuardManifest,
+    trusted: &crate::manifest::TrustedGuardModuleKeys,
 ) -> Result<Box<dyn crate::abi::WasmGuardAbi>, WasmGuardError> {
     let wasm_bytes =
         crate::input::read_file(std::path::Path::new(wasm_path), DEFAULT_MAX_MODULE_SIZE).map_err(
@@ -121,24 +120,25 @@ pub fn load_signed_guard(
         )?;
 
     let verify_span =
-        crate::observability::guard_verify_span(crate::observability::VERIFY_MODE_ED25519, None);
+        crate::observability::guard_verify_span(crate::observability::VERIFY_MODE_ML_DSA_87, None);
     let verification = (|| {
         let _verify_guard = verify_span.enter();
         crate::manifest::verify_wit_world(manifest.wit_world.as_deref())?;
-        crate::manifest::verify_guard_signature(wasm_path, &wasm_bytes, manifest)?;
-        crate::manifest::verify_wasm_hash(&wasm_bytes, &manifest.wasm_sha256)
+        crate::manifest::verify_wasm_hash(&wasm_bytes, &manifest.wasm_sha256)?;
+        crate::manifest::verify_guard_signature(wasm_path, wasm_bytes, manifest, trusted)
     })();
-    match verification {
-        Ok(()) => {
+    let module = match verification {
+        Ok(module) => {
             verify_span.record("result", crate::observability::VERIFY_RESULT_OK);
+            module
         }
         Err(err) => {
             verify_span.record("result", crate::observability::VERIFY_RESULT_FAIL);
             return Err(err);
         }
-    }
+    };
 
-    create_backend(engine, &wasm_bytes, fuel_limit, manifest.config.clone())
+    create_backend(engine, module.bytes(), fuel_limit, manifest.config.clone())
 }
 
 // -------------------------------------------------------------------
@@ -800,7 +800,6 @@ fn read_structured_deny_reason(
 // intersection.
 // -------------------------------------------------------------------
 
-use crate::manifest::GuardManifest;
 use crate::placeholders::{resolve_placeholders_in_json, PlaceholderEnv, PlaceholderError};
 /// Names of `chio.*` host functions Chio currently exposes to guests.
 ///
@@ -813,24 +812,29 @@ pub const KNOWN_HOST_FUNCTIONS: &[&str] =
 /// A single WASM guard declared in the policy YAML.
 ///
 /// A custom-guard plugin entry: it names the module, points at its `.wasm`
-/// bytes (either on disk or inline), declares the host-function
+/// file, pins the publisher that signed it, declares the host-function
 /// capabilities the guard needs, and carries a JSON config blob that may
-/// contain `${ENV_VAR}` placeholders.
+/// contain `${ENV_VAR}` placeholders. The shape is closed: inline
+/// `module_bytes` and the retired `signer_public_key` and `allow_unsigned`
+/// members are refused.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolicyCustomGuard {
     /// Human-readable guard name. Used for logs, receipts, and to identify
-    /// the guard in the pipeline.
+    /// the guard in the pipeline. Must equal the signed `module_name`.
     pub name: String,
 
-    /// Semantic version of the guard. Must match the signature sidecar's
-    /// `version` field when signing is enabled.
+    /// Semantic version of the guard. Must equal the signed `version`.
     #[serde(default = "default_guard_version")]
     pub version: String,
 
-    /// Source of the `.wasm` bytes. Either a filesystem path or inline
-    /// bytes.
-    #[serde(flatten)]
-    pub module: PolicyModuleSource,
+    /// Filesystem path to the `.wasm` file. Its signature sidecar lives at
+    /// `module_path + ".sig"`.
+    pub module_path: String,
+
+    /// Key id of the publisher the operator expects to have signed the
+    /// module. It must also be in the host's trusted guard module keys.
+    pub signer: chio_core::crypto::KeyId,
 
     /// Host functions this guard requests access to (e.g. `chio.log`).
     /// Capabilities not present in the policy-allowed allowlist cause
@@ -853,49 +857,10 @@ pub struct PolicyCustomGuard {
     pub priority: u32,
 
     /// If true, denials are downgraded to `Verdict::Allow` and merely
-    /// logged (consistent with [`WasmGuard::is_advisory`]).
+    /// logged (consistent with [`WasmGuard::is_advisory`]). Advisory mode
+    /// never admits an unverified module.
     #[serde(default)]
     pub advisory: bool,
-
-    /// Hex-encoded Ed25519 public key of the trusted signer. Enforced via
-    /// the signing path ([`crate::manifest::verify_guard_signature`]).
-    /// When set the `.wasm.sig` sidecar MUST exist.
-    #[serde(default)]
-    pub signer_public_key: Option<String>,
-
-    /// Explicit opt-out for unsigned modules. Matches the field of the
-    /// same name on [`GuardManifest`]. Ignored when `signer_public_key`
-    /// is set.
-    #[serde(default)]
-    pub allow_unsigned: bool,
-}
-
-/// Source of the `.wasm` bytes for a [`PolicyCustomGuard`].
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
-pub enum PolicyModuleSource {
-    /// Load the module from disk. The signature sidecar (if any) lives
-    /// at `module_path + ".sig"`.
-    Path {
-        /// Filesystem path to the `.wasm` file.
-        module_path: String,
-    },
-    /// Inline raw WASM bytes. Useful for tests and for embedding small
-    /// modules in a policy file.
-    Inline {
-        /// Raw WASM bytes.
-        module_bytes: Vec<u8>,
-    },
-}
-
-impl PolicyModuleSource {
-    /// Borrow the module path, if this source is backed by a file.
-    pub fn path(&self) -> Option<&str> {
-        match self {
-            Self::Path { module_path } => Some(module_path.as_str()),
-            Self::Inline { .. } => None,
-        }
-    }
 }
 
 fn default_guard_version() -> String {
@@ -1036,12 +1001,12 @@ impl WasmGuardHandle {
 ///    rewritten via [`resolve_placeholders_in_json`] against `env`.
 ///    Undefined placeholders without a `:-default` fail closed.
 ///
-/// 3. **Signature verification.** If the guard declares
-///    `signer_public_key` (or `allow_unsigned = false` with no key), the
-///    signing path ([`crate::manifest::verify_guard_signature`])
-///    is invoked. For on-disk modules the `.wasm.sig` sidecar is
-///    consulted; for inline modules only `allow_unsigned = true` is
-///    accepted (there is no sidecar to check).
+/// 3. **Signature verification.** The `.wasm.sig` sidecar next to
+///    `module_path` must carry a signature over the module's bytes, the
+///    guard's name and version, by the pinned `signer`, which must be in
+///    the host's `trusted` guard module keys
+///    ([`crate::manifest::verify_signed_module`]). This holds even when the
+///    bytes hash to any other expected digest.
 ///
 /// 4. **Import check.** The module is compiled and its imports are
 ///    inspected: any `chio.*` import not in the guard's `capabilities`
@@ -1059,6 +1024,7 @@ pub fn load_guards_from_policy(
     env: &dyn PlaceholderEnv,
     policy_allowed_host_fns: &[String],
     engine: Arc<Engine>,
+    trusted: &crate::manifest::TrustedGuardModuleKeys,
 ) -> Result<Vec<WasmGuardHandle>, LoadError> {
     let mut handles: Vec<WasmGuardHandle> = Vec::with_capacity(policy.modules.len());
 
@@ -1092,78 +1058,49 @@ pub fn load_guards_from_policy(
             })?;
         let config_map = json_object_to_string_map(&resolved_config, &guard_spec.name)?;
 
-        // 3. Obtain bytes and enforce the signing policy.
-        let wasm_bytes = match &guard_spec.module {
-            PolicyModuleSource::Path { module_path } => {
-                let bytes = crate::input::read_file(
-                    std::path::Path::new(module_path),
-                    DEFAULT_MAX_MODULE_SIZE,
-                )
+        // 3. Read the bytes and admit them under the signing policy.
+        let module_path = guard_spec.module_path.as_str();
+        let bytes =
+            crate::input::read_file(std::path::Path::new(module_path), DEFAULT_MAX_MODULE_SIZE)
                 .map_err(|source| {
                     LoadError::Runtime(WasmGuardError::InputFile {
                         path: module_path.into(),
                         source,
                     })
                 })?;
-
-                // Build a transient GuardManifest describing just the
-                // identity + signer, so we can reuse the signing
-                // sidecar verification path.
-                let transient_manifest = GuardManifest {
-                    name: guard_spec.name.clone(),
-                    version: guard_spec.version.clone(),
-                    abi_version: "1".to_string(),
-                    wit_world: Some(crate::manifest::REQUIRED_WIT_WORLD.to_string()),
-                    wasm_path: module_path.clone(),
-                    wasm_sha256: hex::encode(sha2::Sha256::digest(&bytes)),
-                    config: std::collections::HashMap::new(),
-                    signer_public_key: guard_spec.signer_public_key.clone(),
-                    allow_unsigned: guard_spec.allow_unsigned,
-                };
-                crate::manifest::verify_guard_signature(module_path, &bytes, &transient_manifest)
-                    .map_err(LoadError::Runtime)?;
-
-                bytes
-            }
-            PolicyModuleSource::Inline { module_bytes } => {
-                // Inline modules have no sidecar. Require allow_unsigned.
-                if guard_spec.signer_public_key.is_some() {
-                    return Err(LoadError::Runtime(WasmGuardError::SignatureVerification(
-                        format!(
-                            "guard {:?} has signer_public_key but inline module_bytes have no sidecar",
-                            guard_spec.name
-                        ),
-                    )));
-                }
-                if !guard_spec.allow_unsigned {
-                    return Err(LoadError::Runtime(WasmGuardError::SignatureVerification(
-                        format!(
-                            "guard {:?} inline module_bytes require allow_unsigned=true",
-                            guard_spec.name
-                        ),
-                    )));
-                }
-                module_bytes.clone()
-            }
+        let Some(signed) = crate::manifest::load_signature_sidecar(module_path)? else {
+            return Err(LoadError::Runtime(WasmGuardError::SignatureVerification(
+                format!(
+                    "guard module {module_path} is not signed: no {} sidecar found",
+                    crate::manifest::SIGNATURE_SUFFIX
+                ),
+            )));
         };
+        let module = crate::manifest::verify_signed_module(
+            bytes,
+            &signed,
+            &guard_spec.name,
+            &guard_spec.version,
+            &guard_spec.signer,
+            trusted,
+        )?;
 
         // 4. Compile and check imports against the granted capability set.
-        verify_module_imports_within_capabilities(&engine, &wasm_bytes, guard_spec, &granted)?;
+        verify_module_imports_within_capabilities(&engine, module.bytes(), guard_spec, &granted)?;
 
         // 5. Construct the backend + guard.
         let mut backend =
             WasmtimeBackend::with_engine_and_config(engine.clone(), config_map.clone());
         backend
-            .load_module(&wasm_bytes, guard_spec.fuel_limit)
+            .load_module(module.bytes(), guard_spec.fuel_limit)
             .map_err(LoadError::Runtime)?;
 
-        let manifest_sha = hex::encode(sha2::Sha256::digest(&wasm_bytes));
         let guard = WasmGuard::new_with_metadata(
             guard_spec.name.clone(),
             guard_spec.version.clone(),
             Box::new(backend),
             guard_spec.advisory,
-            Some(manifest_sha),
+            Some(module.module_hash().to_string()),
         );
 
         handles.push(WasmGuardHandle {

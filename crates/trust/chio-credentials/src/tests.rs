@@ -1,8 +1,10 @@
+mod holder_binding;
 mod passport_credential_digests;
 mod portable_sd_jwt;
 
 use super::*;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chio_core::Keypair;
 use chio_reputation::{LocalReputationScorecard, MetricValue};
 use serde_json::{json, Value};
 
@@ -22,8 +24,100 @@ where
     }
 }
 
-fn did_from_public_key(public_key: chio_core::PublicKey) -> DidChio {
-    DidChio::from_public_key(public_key).expect("ed25519 key")
+fn did_for(public_key: chio_core::PublicKey) -> DidChio {
+    DidChio::for_public_key(&public_key)
+}
+
+fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, std::sync::Arc::new(key.clone()))
+}
+
+/// Credential issuers sign under `Capability`.
+fn capability_signer(key: &Keypair) -> RoleSigner {
+    role_signer(AuthorityRole::Capability, key)
+}
+
+/// Holders and verifier-policy signers sign under `Subject`.
+fn subject_signer(key: &Keypair) -> RoleSigner {
+    role_signer(AuthorityRole::Subject, key)
+}
+
+/// JOSE issuers, verifiers and holders sign under `ExemptJws`, with keys
+/// disjoint from their native keys.
+fn jws_signer(key: &Keypair) -> RoleSigner {
+    role_signer(AuthorityRole::ExemptJws, key)
+}
+
+/// The verifier's pins: `capability` keys issue credentials, `subject` keys
+/// hold passports or sign verifier policies.
+fn pins(capability: &[&Keypair], subject: &[&Keypair]) -> chio_core::crypto::DisjointRoleKeys {
+    chio_core::crypto::DisjointRoleKeys::from_pins(
+        capability
+            .iter()
+            .map(|key| (AuthorityRole::Capability, key.public_key()))
+            .chain(
+                subject
+                    .iter()
+                    .map(|key| (AuthorityRole::Subject, key.public_key())),
+            ),
+    )
+    .expect("disjoint test pins")
+}
+
+/// A pinned JWS key set.
+fn jws_keys(keys: &[&Keypair]) -> KeySet {
+    KeySet::from_untrusted_keys(keys.iter().map(|key| key.public_key())).expect("jws key set")
+}
+
+/// The holder's portable JWS key, the binding the native `subject` signs for
+/// it on `passport`, and pins that add the subject under Subject and the
+/// JWS key under ExemptJws to the `issuers` Capability pins.
+fn portable_holder(
+    issuers: &[&Keypair],
+    subject: &Keypair,
+    holder_jws: &Keypair,
+    passport: &AgentPassport,
+) -> (
+    PublicKey,
+    SignedHolderKeyBinding,
+    chio_core::crypto::DisjointRoleKeys,
+) {
+    let binding = sign_holder_key_binding(
+        &subject_signer(subject),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
+        &passport_artifact_id(passport).expect("passport id"),
+        "https://trust.example.com",
+        1_710_000_000,
+        1_710_086_400,
+    )
+    .expect("holder key binding");
+    let keys = chio_core::crypto::DisjointRoleKeys::from_pins(
+        issuers
+            .iter()
+            .map(|key| (AuthorityRole::Capability, key.public_key()))
+            .chain([
+                (AuthorityRole::Subject, subject.public_key()),
+                (AuthorityRole::ExemptJws, holder_jws.public_key()),
+            ]),
+    )
+    .expect("disjoint portable pins");
+    (holder_jws.public_key(), binding, keys)
+}
+
+/// Verify a presentation as the verifier that issued `challenge` and owns
+/// the policy it put in the challenge (or the default policy).
+fn verify_presentation(
+    response: &PassportPresentationResponse,
+    challenge: &PassportPresentationChallenge,
+    keys: &dyn RoleKeyResolver,
+    now: u64,
+) -> Result<PassportPresentationVerification, CredentialError> {
+    let default_policy = PassportVerifierPolicy::default();
+    let policy = challenge.policy.as_ref().unwrap_or(&default_policy);
+    verify_passport_presentation_response(response, challenge, policy, keys, now)
 }
 
 fn sample_scorecard(subject_key: &str) -> LocalReputationScorecard {
@@ -128,14 +222,14 @@ fn sample_passport(subject_seed: u8, issuer_seed: u8) -> AgentPassport {
     let subject = Keypair::from_seed(&[subject_seed; 32]);
     let issuer = Keypair::from_seed(&[issuer_seed; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport")
 }
 
@@ -171,7 +265,8 @@ fn rewrite_portable_compact(
                 chio_core::crypto::ExemptFormat::JwsSigningInput,
                 signing_input.as_bytes(),
             )
-            .to_bytes(),
+            .expect("sign jws")
+            .as_bytes(),
     );
     let compact_jwt = format!("{signing_input}.{signature_b64}");
     format!("{compact_jwt}~{}~", disclosures.join("~"))
@@ -193,19 +288,21 @@ fn enterprise_provenance_field_helper_rejects_blank_values() {
 fn new_passport_artifacts_use_chio_schema_ids() {
     let signer = Keypair::from_seed(&[1u8; 32]);
     let holder = Keypair::from_seed(&[7u8; 32]);
+    let policy_signer = Keypair::from_seed(&[11u8; 32]);
+    let keys = pins(&[&signer], &[&holder]);
     let credential = issue_reputation_credential(
-        &signer,
-        sample_scorecard(&holder.public_key().to_hex()),
+        &capability_signer(&signer),
+        sample_scorecard(&holder.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let holder_did = did_from_public_key(holder.public_key());
+    let holder_did = did_for(holder.public_key());
     let passport =
         build_agent_passport(&holder_did.to_string(), vec![credential]).expect("passport");
     let policy = create_signed_passport_verifier_policy(
-        &signer,
+        &subject_signer(&policy_signer),
         "rp-default",
         "https://rp.example.com",
         1_710_000_000,
@@ -222,9 +319,14 @@ fn new_passport_artifacts_use_chio_schema_ids() {
         Some(policy.body.policy.clone()),
     )
     .expect("challenge");
-    let response =
-        respond_to_passport_presentation_challenge(&holder, &passport, &challenge, 1_710_000_020)
-            .expect("response");
+    let response = respond_to_passport_presentation_challenge(
+        &subject_signer(&holder),
+        &passport,
+        &challenge,
+        &keys,
+        1_710_000_020,
+    )
+    .expect("response");
 
     assert_eq!(passport.schema, PASSPORT_SCHEMA);
     assert_eq!(policy.body.schema, PASSPORT_VERIFIER_POLICY_SCHEMA);
@@ -236,42 +338,53 @@ fn new_passport_artifacts_use_chio_schema_ids() {
 fn passport_artifacts_with_canonical_schema_verify() {
     let signer = Keypair::from_seed(&[1u8; 32]);
     let holder = Keypair::from_seed(&[7u8; 32]);
+    let keys = pins(&[&signer], &[&holder]);
     let credential = issue_reputation_credential(
-        &signer,
-        sample_scorecard(&holder.public_key().to_hex()),
+        &capability_signer(&signer),
+        sample_scorecard(&holder.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let holder_did = did_from_public_key(holder.public_key());
+    let holder_did = did_for(holder.public_key());
     let mut passport =
         build_agent_passport(&holder_did.to_string(), vec![credential]).expect("passport");
     passport.schema = PASSPORT_SCHEMA.to_string();
-    verify_agent_passport(&passport, 1_710_000_100).expect("passport verify");
+    verify_agent_passport(&passport, &keys, 1_710_000_100).expect("passport verify");
 
+    let policy_signer = Keypair::from_seed(&[11u8; 32]);
+    let policy_keys = pins(&[], &[&policy_signer]);
     let policy = PassportVerifierPolicy::default();
     let policy_body = SignedPassportVerifierPolicyBody {
         schema: PASSPORT_VERIFIER_POLICY_SCHEMA.to_string(),
         policy_id: "rp-default".to_string(),
         verifier: "https://rp.example.com".to_string(),
-        signer_public_key: signer.public_key(),
+        signer: policy_signer.public_key().id(),
         created_at: 1_710_000_000,
         expires_at: 1_710_086_400,
         policy: policy.clone(),
     };
-    let policy_signature = signer
-        .sign_wrapped(
-            PASSPORT_VERIFIER_POLICY_SCHEMA,
-            &chio_core::canonical::CanonicalBytes::from_serializable(&policy_body)
-                .expect("canonical verifier policy"),
-        )
-        .expect("sign verifier policy");
+    let (policy_signature, _) = chio_core::crypto::sign_wrapped(
+        &subject_signer(&policy_signer),
+        PASSPORT_VERIFIER_POLICY_SCHEMA,
+        &policy_body,
+    )
+    .expect("sign verifier policy");
     let signed_policy = SignedPassportVerifierPolicy {
         body: policy_body,
-        signature: policy_signature,
+        signature: policy_signature.signature,
     };
-    verify_signed_passport_verifier_policy(&signed_policy).test_ok("verifier policy verify");
+    verify_signed_passport_verifier_policy(&signed_policy, &policy_keys)
+        .test_ok("verifier policy verify");
+    // The same policy under a key pinned for another role is refused.
+    let wrong_role = pins(&[&policy_signer], &[]);
+    assert!(matches!(
+        verify_signed_passport_verifier_policy(&signed_policy, &wrong_role),
+        Err(CredentialError::Core(
+            chio_core::Error::UnresolvedSigner { .. }
+        ))
+    ));
 
     let mut challenge = create_passport_presentation_challenge(
         "https://rp.example.com",
@@ -285,33 +398,38 @@ fn passport_artifacts_with_canonical_schema_verify() {
     challenge.schema = PASSPORT_PRESENTATION_CHALLENGE_SCHEMA.to_string();
     verify_passport_presentation_challenge(&challenge, 1_710_000_020).expect("challenge verify");
 
-    let mut response =
-        respond_to_passport_presentation_challenge(&holder, &passport, &challenge, 1_710_000_020)
-            .expect("response");
+    let mut response = respond_to_passport_presentation_challenge(
+        &subject_signer(&holder),
+        &passport,
+        &challenge,
+        &keys,
+        1_710_000_020,
+    )
+    .expect("response");
     response.schema = PASSPORT_PRESENTATION_RESPONSE_SCHEMA.to_string();
     let unsigned = UnsignedPassportPresentationResponse {
         schema: response.schema.clone(),
         challenge: response.challenge.clone(),
         passport: response.passport.clone(),
     };
-    let response_signature = holder
-        .sign_wrapped(
-            PASSPORT_PRESENTATION_RESPONSE_SCHEMA,
-            &chio_core::canonical::CanonicalBytes::from_serializable(&unsigned)
-                .test_ok("canonical response"),
-        )
-        .test_ok("sign response");
-    response.proof.proof_value = response_signature.to_hex();
-    verify_passport_presentation_response(&response, Some(&challenge), 1_710_000_120)
-        .expect("response verify");
+    let (response_signature, _) = chio_core::crypto::sign_wrapped(
+        &subject_signer(&holder),
+        PASSPORT_PRESENTATION_RESPONSE_SCHEMA,
+        &unsigned,
+    )
+    .test_ok("sign response");
+    response.proof.proof_value = response_signature.signature;
+    verify_presentation(&response, &challenge, &keys, 1_710_000_120).expect("response verify");
 }
 
 #[test]
 fn issued_credential_verifies_against_issuer_did() {
     let issuer = Keypair::from_seed(&[9u8; 32]);
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
+    let keys = pins(&[&issuer], &[&holder]);
     let credential = issue_reputation_credential(
-        &issuer,
+        &capability_signer(&issuer),
         sample_scorecard(&subject),
         sample_evidence(),
         1_710_000_000,
@@ -319,14 +437,76 @@ fn issued_credential_verifies_against_issuer_did() {
     )
     .expect("credential");
 
-    verify_reputation_credential(&credential, 1_710_010_000).expect("verify");
+    verify_reputation_credential(&credential, &keys, 1_710_010_000).expect("verify");
+}
+
+#[test]
+fn reputation_credential_verifies_only_under_a_capability_pin() {
+    let issuer = Keypair::from_seed(&[9u8; 32]);
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let credential = issue_reputation_credential(
+        &capability_signer(&issuer),
+        sample_scorecard(&holder.public_key().id().to_string()),
+        sample_evidence(),
+        1_710_000_000,
+        1_710_086_400,
+    )
+    .expect("credential");
+
+    for keys in [pins(&[], &[&issuer, &holder]), pins(&[], &[&holder])] {
+        assert!(matches!(
+            verify_reputation_credential(&credential, &keys, 1_710_010_000),
+            Err(CredentialError::Core(chio_core::Error::UnresolvedSigner {
+                role: AuthorityRole::Capability
+            }))
+        ));
+    }
+    // A Subject signer cannot issue a reputation credential.
+    assert!(issue_reputation_credential(
+        &subject_signer(&issuer),
+        sample_scorecard(&holder.public_key().id().to_string()),
+        sample_evidence(),
+        1_710_000_000,
+        1_710_086_400,
+    )
+    .is_err());
+}
+
+#[test]
+fn passport_id_is_a_body_digest_independent_of_signature_bytes() {
+    let issuer = Keypair::from_seed(&[9u8; 32]);
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let keys = pins(&[&issuer], &[&holder]);
+    let passport = sample_passport(7, 9);
+    let id = passport_artifact_id(&passport).expect("passport id");
+
+    // Re-signing the same body (ML-DSA signing is hedged) keeps the id.
+    let mut resigned = passport.clone();
+    let (outcome, _) = chio_core::crypto::sign_wrapped(
+        &capability_signer(&issuer),
+        REPUTATION_CREDENTIAL_SCHEMA,
+        &resigned.credentials[0].unsigned,
+    )
+    .expect("re-sign");
+    resigned.credentials[0].proof.proof_value = outcome.signature;
+    verify_agent_passport(&resigned, &keys, 1_710_010_000).expect("re-signed verifies");
+    assert_eq!(passport_artifact_id(&resigned).expect("passport id"), id);
+
+    // Changing the body changes it.
+    let mut later = passport;
+    later.valid_until = "2030-01-01T00:00:00Z".to_string();
+    assert_ne!(passport_artifact_id(&later).expect("passport id"), id);
 }
 
 #[test]
 fn passport_verification_accepts_multi_issuer_bundle() {
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let issuer_b = Keypair::from_seed(&[2u8; 32]);
+    let issuer_a = Keypair::from_seed(&[1u8; 32]);
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
+    let keys = pins(&[&issuer_b, &issuer_a], &[&holder]);
     let credential_a = issue_reputation_credential(
-        &Keypair::from_seed(&[1u8; 32]),
+        &capability_signer(&issuer_a),
         sample_scorecard(&subject),
         sample_evidence(),
         1_710_000_000,
@@ -334,98 +514,32 @@ fn passport_verification_accepts_multi_issuer_bundle() {
     )
     .expect("credential");
     let credential_b = issue_reputation_credential(
-        &Keypair::from_seed(&[2u8; 32]),
+        &capability_signer(&issuer_b),
         sample_scorecard(&subject),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let did =
-        did_from_public_key(chio_core::PublicKey::from_hex(&subject).expect("subject public key"));
+    let did = did_for(holder.public_key());
 
     let passport = build_agent_passport(&did.to_string(), vec![credential_a, credential_b])
         .expect("multi-issuer passport");
-    let verification = verify_agent_passport(&passport, 1_710_010_000).expect("verify");
+    let verification = verify_agent_passport(&passport, &keys, 1_710_010_000).expect("verify");
     assert_eq!(verification.issuer, None);
     assert_eq!(verification.issuer_count, 2);
     assert_eq!(verification.issuers.len(), 2);
 }
 
 #[test]
-fn cross_issuer_portfolio_rejects_duplicate_migration_ids() {
-    let migrated_passport = sample_passport(5, 1);
-    let old_subject = migrated_passport.subject.clone();
-    let target_subject =
-        did_from_public_key(Keypair::from_seed(&[8u8; 32]).public_key()).to_string();
-    let issuer = migrated_passport.credentials[0].unsigned.issuer.clone();
-    let passport_id = passport_artifact_id(&migrated_passport).expect("passport id");
-    let migration_a = create_signed_cross_issuer_migration(
-        &Keypair::from_seed(&[9u8; 32]),
-        CreateSignedCrossIssuerMigrationArgs {
-            migration_id: "migration-dup".to_string(),
-            attester: "https://rp.example.com/migrations/a".to_string(),
-            from_issuer: issuer.clone(),
-            to_issuer: issuer.clone(),
-            from_subject: old_subject.clone(),
-            to_subject: target_subject.clone(),
-            prior_passport_ids: vec![passport_id.clone()],
-            reason: "issuer migration".to_string(),
-            continuity_ref: "ledger://continuity/a".to_string(),
-            issued_at: 1_710_000_000,
-            expires_at: Some(1_710_086_400),
-        },
-    )
-    .expect("migration");
-    let migration_b = create_signed_cross_issuer_migration(
-        &Keypair::from_seed(&[10u8; 32]),
-        CreateSignedCrossIssuerMigrationArgs {
-            migration_id: "migration-dup".to_string(),
-            attester: "https://rp.example.com/migrations/b".to_string(),
-            from_issuer: issuer.clone(),
-            to_issuer: issuer,
-            from_subject: old_subject,
-            to_subject: target_subject.clone(),
-            prior_passport_ids: vec![passport_id],
-            reason: "issuer migration".to_string(),
-            continuity_ref: "ledger://continuity/b".to_string(),
-            issued_at: 1_710_000_000,
-            expires_at: Some(1_710_086_400),
-        },
-    )
-    .expect("migration");
-    let portfolio = CrossIssuerPortfolio {
-        schema: CROSS_ISSUER_PORTFOLIO_SCHEMA.to_string(),
-        portfolio_id: "portfolio-4".to_string(),
-        subject: target_subject,
-        entries: vec![CrossIssuerPortfolioEntry {
-            entry_id: "migrated".to_string(),
-            profile_family: PASSPORT_SCHEMA.to_string(),
-            source_kind: CrossIssuerPortfolioEntryKind::Migrated,
-            source: Some("https://issuer-a.example/migration".to_string()),
-            passport: migrated_passport,
-            lifecycle: None,
-            certification_refs: vec!["cert-alpha".to_string()],
-            migration_id: Some("migration-dup".to_string()),
-        }],
-        migrations: vec![migration_a, migration_b],
-    };
-
-    let error = verify_cross_issuer_portfolio(&portfolio, 1_710_000_200)
-        .expect_err("duplicate migration ids");
-    assert!(matches!(
-        error,
-        CredentialError::InvalidCrossIssuerPortfolio(_)
-    ));
-}
-
-#[test]
 fn verifier_policy_reports_mixed_multi_issuer_results() {
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
     let issuer_a = Keypair::from_seed(&[1u8; 32]);
     let issuer_b = Keypair::from_seed(&[2u8; 32]);
+    let keys = pins(&[&issuer_a, &issuer_b], &[&holder]);
     let credential_a = issue_reputation_credential(
-        &issuer_a,
+        &capability_signer(&issuer_a),
         sample_scorecard(&subject),
         sample_evidence(),
         1_710_000_000,
@@ -433,15 +547,14 @@ fn verifier_policy_reports_mixed_multi_issuer_results() {
     )
     .expect("credential");
     let credential_b = issue_reputation_credential(
-        &issuer_b,
+        &capability_signer(&issuer_b),
         sample_scorecard(&subject),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did =
-        did_from_public_key(chio_core::PublicKey::from_hex(&subject).expect("subject public key"));
+    let subject_did = did_for(holder.public_key());
     let passport = build_agent_passport(&subject_did.to_string(), vec![credential_a, credential_b])
         .expect("passport");
     let accepted_issuer = passport.credentials[0].unsigned.issuer.clone();
@@ -449,6 +562,7 @@ fn verifier_policy_reports_mixed_multi_issuer_results() {
 
     let evaluation = evaluate_agent_passport(
         &passport,
+        &keys,
         1_710_010_000,
         &PassportVerifierPolicy {
             issuer_allowlist: [accepted_issuer.clone()].into_iter().collect(),
@@ -469,12 +583,14 @@ fn verifier_policy_reports_mixed_multi_issuer_results() {
 
 #[test]
 fn passport_verification_surfaces_enterprise_identity_provenance() {
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&holder]);
     let enterprise_identity =
         EnterpriseIdentityProvenance::from(&sample_enterprise_identity_context());
     let credential = issue_reputation_credential_with_enterprise_identity(
-        &issuer,
+        &capability_signer(&issuer),
         sample_scorecard(&subject),
         sample_evidence(),
         Some(enterprise_identity.clone()),
@@ -482,8 +598,7 @@ fn passport_verification_surfaces_enterprise_identity_provenance() {
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did =
-        did_from_public_key(chio_core::PublicKey::from_hex(&subject).expect("subject public key"));
+    let subject_did = did_for(holder.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
 
@@ -492,7 +607,7 @@ fn passport_verification_surfaces_enterprise_identity_provenance() {
         vec![enterprise_identity.clone()]
     );
 
-    let verification = verify_agent_passport(&passport, 1_710_010_000).expect("verify");
+    let verification = verify_agent_passport(&passport, &keys, 1_710_010_000).expect("verify");
     assert_eq!(
         verification.enterprise_identity_provenance,
         vec![enterprise_identity]
@@ -501,10 +616,12 @@ fn passport_verification_surfaces_enterprise_identity_provenance() {
 
 #[test]
 fn passport_verification_rejects_tampered_enterprise_identity_provenance() {
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&holder]);
     let credential = issue_reputation_credential_with_enterprise_identity(
-        &issuer,
+        &capability_signer(&issuer),
         sample_scorecard(&subject),
         sample_evidence(),
         Some(EnterpriseIdentityProvenance::from(
@@ -514,13 +631,13 @@ fn passport_verification_rejects_tampered_enterprise_identity_provenance() {
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did =
-        did_from_public_key(chio_core::PublicKey::from_hex(&subject).expect("subject public key"));
+    let subject_did = did_for(holder.public_key());
     let mut passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
     passport.enterprise_identity_provenance.clear();
 
-    let error = verify_agent_passport(&passport, 1_710_010_000).expect_err("tampered passport");
+    let error =
+        verify_agent_passport(&passport, &keys, 1_710_010_000).expect_err("tampered passport");
     assert!(matches!(
         error,
         CredentialError::PassportEnterpriseIdentityProvenanceMismatch
@@ -529,23 +646,25 @@ fn passport_verification_rejects_tampered_enterprise_identity_provenance() {
 
 #[test]
 fn verifier_policy_can_require_enterprise_identity_provenance() {
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&holder]);
     let credential = issue_reputation_credential(
-        &issuer,
+        &capability_signer(&issuer),
         sample_scorecard(&subject),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did =
-        did_from_public_key(chio_core::PublicKey::from_hex(&subject).expect("subject public key"));
+    let subject_did = did_for(holder.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
 
     let evaluation = evaluate_agent_passport(
         &passport,
+        &keys,
         1_710_010_000,
         &PassportVerifierPolicy {
             require_enterprise_identity_provenance: true,
@@ -564,9 +683,13 @@ fn verifier_policy_can_require_enterprise_identity_provenance() {
 
 #[test]
 fn verifier_policy_rejects_multi_issuer_bundle_when_no_credential_matches() {
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let issuer_b = Keypair::from_seed(&[2u8; 32]);
+    let issuer_a = Keypair::from_seed(&[1u8; 32]);
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
+    let keys = pins(&[&issuer_b, &issuer_a], &[&holder]);
     let credential_a = issue_reputation_credential(
-        &Keypair::from_seed(&[1u8; 32]),
+        &capability_signer(&issuer_a),
         sample_scorecard(&subject),
         sample_evidence(),
         1_900_000_000,
@@ -574,20 +697,20 @@ fn verifier_policy_rejects_multi_issuer_bundle_when_no_credential_matches() {
     )
     .expect("credential");
     let credential_b = issue_reputation_credential(
-        &Keypair::from_seed(&[2u8; 32]),
+        &capability_signer(&issuer_b),
         sample_scorecard(&subject),
         sample_evidence(),
         1_900_000_000,
         1_900_086_400,
     )
     .expect("credential");
-    let subject_did =
-        did_from_public_key(chio_core::PublicKey::from_hex(&subject).expect("subject public key"));
+    let subject_did = did_for(holder.public_key());
     let passport = build_agent_passport(&subject_did.to_string(), vec![credential_a, credential_b])
         .expect("passport");
 
     let evaluation = evaluate_agent_passport(
         &passport,
+        &keys,
         1_900_010_000,
         &PassportVerifierPolicy {
             issuer_allowlist: [
@@ -613,18 +736,19 @@ fn verifier_policy_rejects_multi_issuer_bundle_when_no_credential_matches() {
 
 #[test]
 fn presentation_can_filter_credentials_by_issuer() {
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&holder]);
     let credential = issue_reputation_credential(
-        &issuer,
+        &capability_signer(&issuer),
         sample_scorecard(&subject),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did =
-        did_from_public_key(chio_core::PublicKey::from_hex(&subject).expect("subject public key"));
+    let subject_did = did_for(holder.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential.clone()]).expect("passport");
 
@@ -638,28 +762,30 @@ fn presentation_can_filter_credentials_by_issuer() {
     .expect("presented passport");
 
     assert_eq!(presented.credentials.len(), 1);
-    verify_agent_passport(&presented, 1_710_010_000).expect("verify presented passport");
+    verify_agent_passport(&presented, &keys, 1_710_010_000).expect("verify presented passport");
 }
 
 #[test]
 fn verifier_policy_accepts_matching_single_issuer_passport() {
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&holder]);
     let credential = issue_reputation_credential(
-        &issuer,
+        &capability_signer(&issuer),
         sample_scorecard(&subject),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did =
-        did_from_public_key(chio_core::PublicKey::from_hex(&subject).expect("subject public key"));
+    let subject_did = did_for(holder.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
 
     let evaluation = evaluate_agent_passport(
         &passport,
+        &keys,
         1_710_010_000,
         &PassportVerifierPolicy {
             issuer_allowlist: [passport.credentials[0].unsigned.issuer.clone()]
@@ -686,26 +812,28 @@ fn verifier_policy_accepts_matching_single_issuer_passport() {
 
 #[test]
 fn verifier_policy_rejects_unknown_metric_and_stale_attestation() {
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&holder]);
     let mut evidence = sample_evidence();
     evidence.uncheckpointed_receipts = 1;
     evidence.receipt_log_urls.clear();
     let credential = issue_reputation_credential(
-        &issuer,
+        &capability_signer(&issuer),
         sample_scorecard(&subject),
         evidence,
         1_710_000_000,
         1_720_000_000,
     )
     .expect("credential");
-    let subject_did =
-        did_from_public_key(chio_core::PublicKey::from_hex(&subject).expect("subject public key"));
+    let subject_did = did_for(holder.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
 
     let evaluation = evaluate_agent_passport(
         &passport,
+        &keys,
         1_712_000_000,
         &PassportVerifierPolicy {
             min_composite_score: Some(0.90),
@@ -748,15 +876,17 @@ fn verifier_policy_rejects_unknown_metric_and_stale_attestation() {
 
 #[test]
 fn verifier_policy_accepts_if_any_credential_matches_without_fake_aggregation() {
-    let subject = Keypair::from_seed(&[7u8; 32]).public_key().to_hex();
+    let holder = Keypair::from_seed(&[7u8; 32]);
+    let subject = holder.public_key().id().to_string();
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&holder]);
     let mut weaker = sample_scorecard(&subject);
     weaker.composite_score = MetricValue::Known(0.40);
     weaker.reliability.score = MetricValue::Known(0.60);
     let stronger = sample_scorecard(&subject);
 
     let weak_credential = issue_reputation_credential(
-        &issuer,
+        &capability_signer(&issuer),
         weaker,
         sample_evidence(),
         1_710_000_000,
@@ -764,15 +894,14 @@ fn verifier_policy_accepts_if_any_credential_matches_without_fake_aggregation() 
     )
     .expect("weak credential");
     let strong_credential = issue_reputation_credential(
-        &issuer,
+        &capability_signer(&issuer),
         stronger,
         sample_evidence(),
         1_710_000_100,
         1_710_086_400,
     )
     .expect("strong credential");
-    let subject_did =
-        did_from_public_key(chio_core::PublicKey::from_hex(&subject).expect("subject public key"));
+    let subject_did = did_for(holder.public_key());
     let passport = build_agent_passport(
         &subject_did.to_string(),
         vec![weak_credential, strong_credential],
@@ -781,6 +910,7 @@ fn verifier_policy_accepts_if_any_credential_matches_without_fake_aggregation() 
 
     let evaluation = evaluate_agent_passport(
         &passport,
+        &keys,
         1_710_010_000,
         &PassportVerifierPolicy {
             min_composite_score: Some(0.80),
@@ -800,15 +930,16 @@ fn verifier_policy_accepts_if_any_credential_matches_without_fake_aggregation() 
 fn challenge_bound_presentation_verifies_and_evaluates_policy() {
     let subject = Keypair::from_seed(&[7u8; 32]);
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential.clone()]).expect("passport");
     let challenge = create_passport_presentation_challenge(
@@ -831,12 +962,16 @@ fn challenge_bound_presentation_verifies_and_evaluates_policy() {
     )
     .expect("challenge");
 
-    let response =
-        respond_to_passport_presentation_challenge(&subject, &passport, &challenge, 1_710_000_100)
-            .expect("response");
+    let response = respond_to_passport_presentation_challenge(
+        &subject_signer(&subject),
+        &passport,
+        &challenge,
+        &keys,
+        1_710_000_100,
+    )
+    .expect("response");
     let verification =
-        verify_passport_presentation_response(&response, Some(&challenge), 1_710_000_120)
-            .expect("verify");
+        verify_presentation(&response, &challenge, &keys, 1_710_000_120).expect("verify");
 
     assert_eq!(verification.subject, subject_did.to_string());
     assert_eq!(verification.verifier, "https://rp.example.com");
@@ -954,14 +1089,14 @@ fn challenge_bound_presentation_rejects_holder_mismatch() {
     let subject = Keypair::from_seed(&[7u8; 32]);
     let issuer = Keypair::from_seed(&[1u8; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
     let challenge = create_passport_presentation_challenge(
@@ -974,10 +1109,12 @@ fn challenge_bound_presentation_rejects_holder_mismatch() {
     )
     .expect("challenge");
 
+    let keys = pins(&[&issuer], &[&subject]);
     let error = respond_to_passport_presentation_challenge(
-        &Keypair::from_seed(&[8u8; 32]),
+        &subject_signer(&Keypair::from_seed(&[8u8; 32])),
         &passport,
         &challenge,
+        &keys,
         1_710_000_100,
     )
     .expect_err("holder mismatch should fail");
@@ -988,15 +1125,16 @@ fn challenge_bound_presentation_rejects_holder_mismatch() {
 fn challenge_bound_presentation_rejects_tampered_signature() {
     let subject = Keypair::from_seed(&[7u8; 32]);
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
     let challenge = create_passport_presentation_challenge(
@@ -1008,12 +1146,34 @@ fn challenge_bound_presentation_rejects_tampered_signature() {
         None,
     )
     .expect("challenge");
-    let mut response =
-        respond_to_passport_presentation_challenge(&subject, &passport, &challenge, 1_710_000_100)
-            .expect("response");
-    response.challenge.nonce = "tampered".to_string();
+    let mut response = respond_to_passport_presentation_challenge(
+        &subject_signer(&subject),
+        &passport,
+        &challenge,
+        &keys,
+        1_710_000_100,
+    )
+    .expect("response");
+    let other_challenge = create_passport_presentation_challenge(
+        "https://rp.example.com",
+        "nonce-456",
+        1_710_000_050,
+        1_710_000_350,
+        PassportPresentationOptions::default(),
+        None,
+    )
+    .expect("other challenge");
+    let other = respond_to_passport_presentation_challenge(
+        &subject_signer(&subject),
+        &passport,
+        &other_challenge,
+        &keys,
+        1_710_000_100,
+    )
+    .expect("other response");
+    response.proof.proof_value = other.proof.proof_value;
 
-    let error = verify_passport_presentation_response(&response, None, 1_710_000_120)
+    let error = verify_presentation(&response, &challenge, &keys, 1_710_000_120)
         .expect_err("tampered signature should fail");
     assert!(matches!(
         error,
@@ -1025,15 +1185,16 @@ fn challenge_bound_presentation_rejects_tampered_signature() {
 fn challenge_bound_presentation_rejects_expired_challenge() {
     let subject = Keypair::from_seed(&[7u8; 32]);
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
     let challenge = create_passport_presentation_challenge(
@@ -1045,11 +1206,16 @@ fn challenge_bound_presentation_rejects_expired_challenge() {
         None,
     )
     .expect("challenge");
-    let response =
-        respond_to_passport_presentation_challenge(&subject, &passport, &challenge, 1_710_000_100)
-            .expect("response");
+    let response = respond_to_passport_presentation_challenge(
+        &subject_signer(&subject),
+        &passport,
+        &challenge,
+        &keys,
+        1_710_000_100,
+    )
+    .expect("response");
 
-    let error = verify_passport_presentation_response(&response, Some(&challenge), 1_710_000_200)
+    let error = verify_presentation(&response, &challenge, &keys, 1_710_000_200)
         .expect_err("expired challenge should fail");
     assert!(matches!(error, CredentialError::ChallengeExpired));
 }
@@ -1058,15 +1224,16 @@ fn challenge_bound_presentation_rejects_expired_challenge() {
 fn challenge_bound_presentation_reports_policy_rejection_without_structural_failure() {
     let subject = Keypair::from_seed(&[7u8; 32]);
     let issuer = Keypair::from_seed(&[1u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential.clone()]).expect("passport");
     let challenge = create_passport_presentation_challenge(
@@ -1087,13 +1254,17 @@ fn challenge_bound_presentation_reports_policy_rejection_without_structural_fail
         }),
     )
     .expect("challenge");
-    let response =
-        respond_to_passport_presentation_challenge(&subject, &passport, &challenge, 1_710_000_100)
-            .expect("response");
+    let response = respond_to_passport_presentation_challenge(
+        &subject_signer(&subject),
+        &passport,
+        &challenge,
+        &keys,
+        1_710_000_100,
+    )
+    .expect("response");
 
     let verification =
-        verify_passport_presentation_response(&response, Some(&challenge), 1_710_000_120)
-            .expect("verify");
+        verify_presentation(&response, &challenge, &keys, 1_710_000_120).expect("verify");
 
     assert!(!verification.accepted);
     assert!(
@@ -1109,15 +1280,17 @@ fn challenge_bound_presentation_reports_policy_rejection_without_structural_fail
 fn oid4vci_passport_metadata_offer_and_response_validate() {
     let issuer = Keypair::from_seed(&[1u8; 32]);
     let subject = Keypair::from_seed(&[7u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
+    let issuer_jws = Keypair::from_seed(&[101u8; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
 
@@ -1128,6 +1301,7 @@ fn oid4vci_passport_metadata_offer_and_response_validate() {
         CHIO_PASSPORT_OID4VCI_CREDENTIAL_CONFIGURATION_ID,
         "pre-auth-code",
         &passport,
+        &keys,
         1_710_000_300,
     )
     .expect("offer");
@@ -1166,6 +1340,9 @@ fn oid4vci_passport_metadata_offer_and_response_validate() {
             1_710_000_100,
             Some(CHIO_PASSPORT_OID4VCI_FORMAT),
             Some(&passport.subject),
+            &keys,
+            &jws_keys(&[&issuer_jws]),
+            None,
         )
         .expect("credential response valid");
 }
@@ -1195,15 +1372,17 @@ fn oid4vci_credential_request_rejects_subject_and_format_mismatch() {
 fn oid4vci_metadata_and_response_can_carry_passport_status_distribution() {
     let issuer = Keypair::from_seed(&[2u8; 32]);
     let subject = Keypair::from_seed(&[8u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
+    let issuer_jws = Keypair::from_seed(&[102u8; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
     let passport_id = passport_artifact_id(&passport).expect("passport id");
@@ -1243,6 +1422,9 @@ fn oid4vci_metadata_and_response_can_carry_passport_status_distribution() {
             1_710_000_100,
             Some(CHIO_PASSPORT_OID4VCI_FORMAT),
             Some(&passport.subject),
+            &keys,
+            &jws_keys(&[&issuer_jws]),
+            None,
         )
         .expect("credential response with status reference valid");
 }
@@ -1364,40 +1546,59 @@ fn oid4vci_metadata_with_signing_key_advertises_portable_projection() {
         .iter()
         .any(|claim| claim == "vc.credentialSubject.chioIssuerDids"));
 
-    let jwks = build_portable_issuer_jwks("https://trust.example.com", &issuer.public_key())
-        .expect("jwks");
+    let jwks = build_portable_jwks(&[issuer.public_key()]);
     assert_eq!(jwks.keys.len(), 1);
-    assert_eq!(jwks.keys[0].alg, "EdDSA");
+    assert_eq!(jwks.keys[0].kid, issuer.public_key().id());
+    assert_eq!(jwks.keys[0].jwk.kty, "AKP");
+    assert_eq!(jwks.keys[0].jwk.alg, JOSE_ALG_ML_DSA_87);
+    assert_eq!(
+        jwks.keys[0].jwk.to_public_key().expect("jwk key"),
+        issuer.public_key()
+    );
 }
 
 #[test]
 fn portable_jwt_vc_json_passport_projection_roundtrip_verifies() {
     let issuer = Keypair::from_seed(&[31u8; 32]);
     let subject = Keypair::from_seed(&[32u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
+    let issuer_jws = Keypair::from_seed(&[131u8; 32]);
+    let holder_jws = Keypair::from_seed(&[181u8; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
     let passport_id = passport_artifact_id(&passport).expect("passport id");
 
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_jwt_vc_json(
         &passport,
         "https://trust.example.com",
-        &issuer,
+        &jws_signer(&issuer_jws),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
+        &keys,
         1_710_000_100,
         None,
     )
     .expect("portable jwt vc envelope");
-    let verification =
-        verify_chio_passport_jwt_vc_json(&envelope.compact, &issuer.public_key(), 1_710_000_200)
-            .expect("portable jwt vc verification");
+    let verification = verify_chio_passport_jwt_vc_json(
+        &envelope.compact,
+        &jws_keys(&[&issuer_jws]),
+        &binding,
+        &keys,
+        1_710_000_200,
+    )
+    .expect("portable jwt vc verification");
     assert_eq!(verification.passport_id, passport_id);
     assert_eq!(verification.subject_did, passport.subject);
     assert_eq!(verification.issuer, "https://trust.example.com");
@@ -1408,7 +1609,6 @@ fn portable_jwt_vc_json_passport_projection_roundtrip_verifies() {
         envelope.passport_id.clone(),
         envelope.subject_did.clone(),
         None,
-        envelope.issuer_jwk.clone(),
     )
     .expect("portable jwt vc response");
     response
@@ -1416,6 +1616,9 @@ fn portable_jwt_vc_json_passport_projection_roundtrip_verifies() {
             1_710_000_200,
             Some(CHIO_PASSPORT_JWT_VC_JSON_FORMAT),
             Some(&passport.subject),
+            &keys,
+            &jws_keys(&[&issuer_jws]),
+            Some(&binding),
         )
         .expect("portable jwt vc response valid");
     assert_eq!(response.subject_hint(), Some(passport.subject.as_str()));
@@ -1426,21 +1629,30 @@ fn portable_jwt_vc_json_passport_projection_roundtrip_verifies() {
 fn portable_response_rejects_mismatched_compact_profile_format() {
     let issuer = Keypair::from_seed(&[41u8; 32]);
     let subject = Keypair::from_seed(&[42u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
+    let issuer_jws = Keypair::from_seed(&[141u8; 32]);
+    let holder_jws = Keypair::from_seed(&[191u8; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_sd_jwt_vc(
         &passport,
         "https://trust.example.com",
-        &issuer,
+        &jws_signer(&issuer_jws),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
+        &keys,
         1_710_000_100,
         None,
     )
@@ -1452,7 +1664,6 @@ fn portable_response_rejects_mismatched_compact_profile_format() {
         passport_artifact_id(&passport).expect("passport id"),
         passport.subject.clone(),
         None,
-        envelope.issuer_jwk,
     )
     .expect("portable response");
     let error = response
@@ -1460,6 +1671,9 @@ fn portable_response_rejects_mismatched_compact_profile_format() {
             1_710_000_200,
             Some(CHIO_PASSPORT_JWT_VC_JSON_FORMAT),
             Some(&passport.subject),
+            &keys,
+            &jws_keys(&[&issuer_jws]),
+            Some(&binding),
         )
         .expect_err("mismatched compact profile should fail");
     match error {
@@ -1474,31 +1688,46 @@ fn portable_response_rejects_mismatched_compact_profile_format() {
 fn portable_sd_jwt_rejects_missing_holder_binding() {
     let issuer = Keypair::from_seed(&[11u8; 32]);
     let subject = Keypair::from_seed(&[12u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
+    let issuer_jws = Keypair::from_seed(&[111u8; 32]);
+    let holder_jws = Keypair::from_seed(&[161u8; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_sd_jwt_vc(
         &passport,
         "https://trust.example.com",
-        &issuer,
+        &jws_signer(&issuer_jws),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
+        &keys,
         1_710_000_100,
         None,
     )
     .expect("portable envelope");
-    let compact = rewrite_portable_compact(&envelope.compact, &issuer, |payload, _| {
+    let compact = rewrite_portable_compact(&envelope.compact, &issuer_jws, |payload, _| {
         payload.remove("cnf");
     });
 
-    let error = verify_chio_passport_sd_jwt_vc(&compact, &issuer.public_key(), 1_710_000_200)
-        .expect_err("missing holder binding should fail");
+    let error = verify_chio_passport_sd_jwt_vc(
+        &compact,
+        &jws_keys(&[&issuer_jws]),
+        &binding,
+        &keys,
+        1_710_000_200,
+    )
+    .expect_err("missing holder binding should fail");
     match error {
         CredentialError::InvalidOid4vciCredentialResponse(message) => {
             assert!(message.contains("cnf.jwk"));
@@ -1511,43 +1740,60 @@ fn portable_sd_jwt_rejects_missing_holder_binding() {
 fn portable_sd_jwt_rejects_unknown_disclosure_claims() {
     let issuer = Keypair::from_seed(&[13u8; 32]);
     let subject = Keypair::from_seed(&[14u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
+    let issuer_jws = Keypair::from_seed(&[113u8; 32]);
+    let holder_jws = Keypair::from_seed(&[163u8; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_sd_jwt_vc(
         &passport,
         "https://trust.example.com",
-        &issuer,
+        &jws_signer(&issuer_jws),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
+        &keys,
         1_710_000_100,
         None,
     )
     .expect("portable envelope");
-    let compact = rewrite_portable_compact(&envelope.compact, &issuer, |payload, disclosures| {
-        let (salt, _, value) = parse_sd_jwt_disclosure(&disclosures[0]).test_ok("parse disclosure");
-        let replacement = json!([salt, "chio_unknown_claim", value]);
-        disclosures[0] =
-            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&replacement).test_ok("encode disclosure"));
-        payload.insert(
-            "_sd".to_string(),
-            Value::Array(
-                disclosures
-                    .iter()
-                    .map(|disclosure| Value::String(sd_jwt_disclosure_digest(disclosure)))
-                    .collect(),
-            ),
-        );
-    });
+    let compact =
+        rewrite_portable_compact(&envelope.compact, &issuer_jws, |payload, disclosures| {
+            let (salt, _, value) =
+                parse_sd_jwt_disclosure(&disclosures[0]).test_ok("parse disclosure");
+            let replacement = json!([salt, "chio_unknown_claim", value]);
+            disclosures[0] = URL_SAFE_NO_PAD
+                .encode(serde_json::to_vec(&replacement).test_ok("encode disclosure"));
+            payload.insert(
+                "_sd".to_string(),
+                Value::Array(
+                    disclosures
+                        .iter()
+                        .map(|disclosure| Value::String(sd_jwt_disclosure_digest(disclosure)))
+                        .collect(),
+                ),
+            );
+        });
 
-    let error = verify_chio_passport_sd_jwt_vc(&compact, &issuer.public_key(), 1_710_000_200)
-        .expect_err("unknown disclosure claim should fail");
+    let error = verify_chio_passport_sd_jwt_vc(
+        &compact,
+        &jws_keys(&[&issuer_jws]),
+        &binding,
+        &keys,
+        1_710_000_200,
+    )
+    .expect_err("unknown disclosure claim should fail");
     match error {
         CredentialError::InvalidOid4vciCredentialResponse(message) => {
             assert!(message.contains("not part of the supported Chio profile"));
@@ -1560,30 +1806,44 @@ fn portable_sd_jwt_rejects_unknown_disclosure_claims() {
 fn portable_sd_jwt_allows_subset_disclosure_for_presentation() {
     let issuer = Keypair::from_seed(&[19u8; 32]);
     let subject = Keypair::from_seed(&[20u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
+    let issuer_jws = Keypair::from_seed(&[119u8; 32]);
+    let holder_jws = Keypair::from_seed(&[169u8; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_sd_jwt_vc(
         &passport,
         "https://trust.example.com",
-        &issuer,
+        &jws_signer(&issuer_jws),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
+        &keys,
         1_710_000_100,
         None,
     )
     .expect("portable envelope");
     let segments = envelope.compact.split('~').collect::<Vec<_>>();
     let filtered = format!("{}~{}~", segments[0], segments[1]);
-    let verification =
-        verify_chio_passport_sd_jwt_vc(&filtered, &issuer.public_key(), 1_710_000_200)
-            .test_ok("subset disclosure verification");
+    let verification = verify_chio_passport_sd_jwt_vc(
+        &filtered,
+        &jws_keys(&[&issuer_jws]),
+        &binding,
+        &keys,
+        1_710_000_200,
+    )
+    .test_ok("subset disclosure verification");
     assert_eq!(verification.disclosure_claims, vec!["chio_issuer_dids"]);
 }
 
@@ -1592,21 +1852,30 @@ fn oid4vp_request_and_direct_post_roundtrip_verifies() {
     let authority = Keypair::from_seed(&[21u8; 32]);
     let issuer = Keypair::from_seed(&[22u8; 32]);
     let subject = Keypair::from_seed(&[23u8; 32]);
+    let keys = pins(&[&issuer], &[&subject]);
+    let issuer_jws = Keypair::from_seed(&[122u8; 32]);
+    let holder_jws = Keypair::from_seed(&[172u8; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &capability_signer(&issuer),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_sd_jwt_vc(
         &passport,
         "https://trust.example.com",
-        &issuer,
+        &jws_signer(&issuer_jws),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
+        &keys,
         1_710_000_100,
         None,
     )
@@ -1636,16 +1905,23 @@ fn oid4vp_request_and_direct_post_roundtrip_verifies() {
         },
         identity_assertion: None,
     };
-    let request_jwt = sign_oid4vp_request_object(&request, &authority).expect("request jwt");
+    let request_jwt =
+        sign_oid4vp_request_object(&request, &jws_signer(&authority)).expect("request jwt");
     let verified_request =
-        verify_signed_oid4vp_request_object(&request_jwt, &authority.public_key(), 1_710_000_200)
+        verify_signed_oid4vp_request_object(&request_jwt, &jws_keys(&[&authority]), 1_710_000_200)
             .test_ok("verify request jwt");
     assert_eq!(verified_request, request);
-    let transport =
-        build_oid4vp_request_transport(&request, &authority).expect("request transport");
+    // A request signed by a key the verifier set does not pin is refused.
+    assert!(verify_signed_oid4vp_request_object(
+        &request_jwt,
+        &jws_keys(&[&issuer_jws]),
+        1_710_000_200,
+    )
+    .is_err());
+    let transport = build_oid4vp_request_transport(&request, &jws_signer(&authority))
+        .expect("request transport");
     let descriptor = build_wallet_exchange_descriptor_for_oid4vp(
         &request,
-        &transport.request_jwt,
         "https://verifier.example.com/v1/public/passport/wallet-exchanges/oid4vp-1",
         &transport.same_device_url,
         "https://verifier.example.com/v1/public/passport/oid4vp/launch/oid4vp-1",
@@ -1664,13 +1940,32 @@ fn oid4vp_request_and_direct_post_roundtrip_verifies() {
         .validate()
         .expect("issued wallet exchange transaction");
 
-    let response_jwt =
-        respond_to_oid4vp_request(&subject, &envelope.compact, &request, 1_710_000_200)
-            .expect("respond to oid4vp request");
+    assert_eq!(
+        descriptor.replay_anchors.request_object_ref,
+        wallet_exchange_request_object_ref(&request).expect("request object ref")
+    );
+
+    let response_jwt = respond_to_oid4vp_request(
+        &jws_signer(&holder_jws),
+        &envelope.compact,
+        &request,
+        1_710_000_200,
+    )
+    .expect("respond to oid4vp request");
+    // The holder's native key is not the bound JWS key.
+    assert!(respond_to_oid4vp_request(
+        &jws_signer(&subject),
+        &envelope.compact,
+        &request,
+        1_710_000_200,
+    )
+    .is_err());
     let verification = verify_oid4vp_direct_post_response(
         &response_jwt,
         &request,
-        &issuer.public_key(),
+        &jws_keys(&[&issuer_jws]),
+        &binding,
+        &keys,
         1_710_000_220,
     )
     .expect("verify oid4vp response");
@@ -1745,8 +2040,8 @@ fn passport_lifecycle_validation_rejects_contradictory_fields() {
     let issuer = Keypair::from_seed(&[4u8; 32]);
     let invalid_record = PassportLifecycleRecord {
         passport_id: "sha256:test".to_string(),
-        subject: did_from_public_key(subject.public_key()).to_string(),
-        issuers: vec![did_from_public_key(issuer.public_key()).to_string()],
+        subject: did_for(subject.public_key()).to_string(),
+        issuers: vec![did_for(issuer.public_key()).to_string()],
         issuer_count: 1,
         credential_digests: vec!["ab".repeat(32)],
         published_at: 1_710_000_000,
@@ -1820,8 +2115,8 @@ fn revoked_lifecycle_record_projects_into_oracle_bridge_event() {
     let issuer = Keypair::from_seed(&[6u8; 32]);
     let record = PassportLifecycleRecord {
         passport_id: "sha256:revoked-passport".to_string(),
-        subject: did_from_public_key(subject.public_key()).to_string(),
-        issuers: vec![did_from_public_key(issuer.public_key()).to_string()],
+        subject: did_for(subject.public_key()).to_string(),
+        issuers: vec![did_for(issuer.public_key()).to_string()],
         issuer_count: 1,
         credential_digests: vec!["ab".repeat(32)],
         published_at: 1_710_000_000,
@@ -1852,8 +2147,8 @@ fn non_revoked_lifecycle_record_projects_into_none() {
     let issuer = Keypair::from_seed(&[8u8; 32]);
     let record = PassportLifecycleRecord {
         passport_id: "sha256:active-passport".to_string(),
-        subject: did_from_public_key(subject.public_key()).to_string(),
-        issuers: vec![did_from_public_key(issuer.public_key()).to_string()],
+        subject: did_for(subject.public_key()).to_string(),
+        issuers: vec![did_for(issuer.public_key()).to_string()],
         issuer_count: 1,
         credential_digests: vec!["ab".repeat(32)],
         published_at: 1_710_000_000,
@@ -1869,22 +2164,4 @@ fn non_revoked_lifecycle_record_projects_into_none() {
         .to_revocation_event()
         .expect("active record never errors at the bridge");
     assert!(projection.is_none(), "active records do not produce events");
-}
-
-#[test]
-fn signed_input_rejects_duplicate_passport_and_nested_credential_members() {
-    let passport = sample_passport(21, 22);
-    let valid = serde_json::to_string(&passport).unwrap();
-    verify_agent_passport(&passport, 1_710_000_001).unwrap();
-    let duplicate_schema = format!("{{\"schema\":\"invalid\",{}", &valid[1..]);
-    let duplicate_issuer = valid.replacen("\"issuer\":", "\"issuer\":\"invalid\",\"issuer\":", 1);
-    assert_ne!(duplicate_issuer, valid);
-    for text in [duplicate_schema, duplicate_issuer] {
-        assert!(matches!(
-            decode_financial_agent_passport(text.as_bytes()),
-            Err(CredentialError::SignedJson(
-                chio_core::canonical::UntrustedJsonError::SignedInput(_)
-            ))
-        ));
-    }
 }

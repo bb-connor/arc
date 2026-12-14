@@ -50,8 +50,7 @@ impl Fixture {
         let caller = Keypair::from_seed(&[83; 32]);
         let receipt_signer = Keypair::from_seed(&[84; 32]);
         let authority_signer = Keypair::from_seed(&[87; 32]);
-        let receipt_signing_backend: Arc<dyn SigningBackend> =
-            Arc::new(Ed25519Backend::new(receipt_signer));
+        let receipt_signing_backend: Arc<dyn Signer> = Arc::new(receipt_signer);
         let authority = Arc::new(FakeAuthority {
             control_calls: AtomicU64::new(0),
             prepare_calls: AtomicU64::new(0),
@@ -246,7 +245,7 @@ impl Fixture {
                 issuer: self.issuer.public_key(),
                 capability_id: "broker-capability-production".to_string(),
                 parent_capability_id: "parent-capability-production".to_string(),
-                subject: self.caller.public_key(),
+                subject: self.caller.public_key().id(),
                 audience: "broker-service-production".to_string(),
                 issued_at_unix_seconds: 90,
                 not_before_unix_seconds: 90,
@@ -272,11 +271,10 @@ impl Fixture {
                 revocation_id: "broker-revocation-production".to_string(),
                 proof: ProofBinding {
                     mode: ProofMode::PublicKey,
-                    caller_public_key: self.caller.public_key(),
                     nonce_ttl_seconds: 30,
                 },
             },
-            &Ed25519Backend::new(self.issuer.clone()),
+            &self.issuer.clone(),
             true,
         )
         .test_expect("capability");
@@ -294,6 +292,11 @@ impl Fixture {
             capability,
             proof,
             request: broker_request,
+            keys: crate::protocol::SubjectKey::new(
+                self.caller.public_key().id(),
+                self.caller.public_key(),
+            )
+            .test_expect("subject key"),
         };
         let request_digest =
             crate::service::broker_request_digest(&execute).test_expect("broker request digest");
@@ -314,7 +317,7 @@ impl Fixture {
             request_canonical_digest: broker_execute_request_registration_digest(&execute)
                 .test_expect("canonical request digest"),
             proof_digest: proof_digest(&execute.proof).test_expect("proof digest"),
-            proof_key_id: execute.proof.body.authority_key.to_hex(),
+            proof_key_id: execute.proof.body.signer,
             proof_nonce: execute.proof.body.nonce.clone(),
             nonce_expires_at_unix_seconds: 130,
             quotas: vec![
@@ -353,7 +356,7 @@ impl Fixture {
                     "tenant-production".into(),
                     registration,
                     100,
-                    &Ed25519Backend::new(self.authority_signer.clone()),
+                    &self.authority_signer.clone(),
                 )
                 .test_expect("signed registration"),
             )

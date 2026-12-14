@@ -16,8 +16,7 @@ use super::{
 };
 use crate::passport_revocation::passport_revocation_oracle_path;
 use crate::passport_revocation_feed::{
-    passport_revocation_leaves_page, passport_revocation_root_signer_id,
-    sign_passport_revocation_root, PassportRevocationLeavesPage,
+    passport_revocation_leaves_page, sign_passport_revocation_root, PassportRevocationLeavesPage,
     MAX_PASSPORT_REVOCATION_PAGE_LEAVES, PASSPORT_REVOCATION_LEAVES_SCHEMA,
 };
 use crate::revocation_partner::{RevocationPartner, RevocationPartnerRegistry};
@@ -162,11 +161,12 @@ fn mirror(dir: &Path) -> Fallible<PartnerRevocationMirror> {
 }
 
 fn sign(root: EpochRoot, key: &Keypair) -> Fallible<SignedEpochRoot> {
-    let signer = chio_revocation_oracle::Ed25519RootSigner::new(
-        passport_revocation_root_signer_id(&key.public_key()),
-        key.clone(),
-    );
-    Ok(SignedEpochRoot::sign(root, &signer)?)
+    let signer =
+        chio_revocation_oracle::EpochRootAuthority::new(chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Revocation,
+            std::sync::Arc::new(key.clone()),
+        ))?;
+    Ok(signer.sign(&root)?)
 }
 
 fn accepted(mirror: &PartnerRevocationMirror) -> Fallible<SignedEpochRoot> {
@@ -852,7 +852,7 @@ fn registry_listing(partner_ids: &[&str]) -> Fallible<RevocationPartnerRegistry>
         .iter()
         .zip(40_u8..)
         .map(|(partner_id, seed)| {
-            let key = Keypair::from_seed(&[seed; 32]).public_key().to_hex();
+            let key = Keypair::from_seed(&[seed; 32]).public_key().to_text();
             (
                 (*partner_id).to_owned(),
                 serde_json::json!({

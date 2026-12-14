@@ -128,7 +128,6 @@ pub(super) fn validate_deployment(
         || profile.scope.tenant_id.as_str() != context.tenant_id().as_str()
         || profile.recipient.as_str() != profile.server_id.as_str()
         || profile.effect_cardinality.get() != 1
-        || profile.aggregate_issuer.algorithm() != chio_core::SigningAlgorithm::Ed25519
         || !(1..=MAX_RESPONSE_BYTES).contains(&profile.effect_contract.max_response_bytes.get())
         || !profile
             .effect_contract

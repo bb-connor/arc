@@ -237,10 +237,10 @@ impl Door {
         self.partners.push(serde_json::json!({
             "partnerId": partner_id,
             "issuer": issuer,
-            "authorityPublicKey": authority.public_key().to_hex(),
+            "authorityPublicKey": authority.public_key().to_text(),
             "issuerPublicKeys": issuer_keys
                 .iter()
-                .map(|key| key.public_key().to_hex())
+                .map(|key| key.public_key().id().to_hex())
                 .collect::<Vec<_>>(),
             "revocationFreshnessTtlSeconds": ttl_seconds,
         }));
@@ -304,9 +304,7 @@ impl Door {
     }
 
     fn passport_until(&self, issuers: &[&Keypair], valid_until: u64) -> AgentPassport {
-        let holder_did = chio_did::DidChio::from_public_key(self.holder.public_key())
-            .test_unwrap()
-            .to_string();
+        let holder_did = chio_did::DidChio::for_public_key(&self.holder.public_key()).to_string();
         let credentials = issuers
             .iter()
             .map(|issuer| issued_credential(issuer, &self.holder, valid_until))
@@ -451,7 +449,7 @@ fn issued_credential(
     issue_reputation_credential(
         issuer,
         chio_reputation::compute_local_scorecard(
-            &holder.public_key().to_hex(),
+            &holder.public_key().id().to_hex(),
             VALID_FROM,
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),
@@ -585,9 +583,7 @@ async fn the_native_door_refuses_a_filtered_view_of_a_partner_revoked_passport()
         .iter()
         .find(|credential| {
             credential.unsigned.issuer
-                == chio_did::DidChio::from_public_key(door.authority.public_key())
-                    .test_unwrap()
-                    .to_string()
+                == chio_did::DidChio::for_public_key(&door.authority.public_key()).to_string()
         })
         .test_unwrap();
     let digest = credential_digest(partner_credential).test_unwrap();
@@ -1054,7 +1050,7 @@ fn import_parent(
                 exported_at: BASE_UNIX_SECS - 50,
                 issuer: "https://upstream.example".to_owned(),
                 partner: ADVERTISE_URL.to_owned(),
-                signer_public_key: door.authority.public_key().to_hex(),
+                signer_public_key: door.authority.public_key().to_text(),
                 require_proofs: true,
                 query_json: "{}".to_owned(),
                 tool_receipts: Vec::new(),

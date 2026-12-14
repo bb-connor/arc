@@ -1888,7 +1888,7 @@ struct KeyId;
 
 impl KeyId {
     fn generate() -> String {
-        chio_core::Keypair::generate().public_key().to_hex()
+        chio_core::Keypair::generate().public_key().id().to_hex()
     }
 }
 

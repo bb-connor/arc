@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 13] = [
+const RETIRED: [&str; 24] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -26,6 +26,18 @@ const RETIRED: [&str; 13] = [
     "chio.frost.dkg-round2-sealed.v1",
     "chio.frost.epoch-checkpoint.v1",
     "chio.frost.roster.v1",
+    // W3d deletes the cross-issuer and financial agent passport flows.
+    "chio.cross-issuer-migration.v1",
+    "chio.financial-agent-passport-presentation-challenge.v1",
+    "chio.financial-agent-passport-presentation-response.v1",
+    "chio.financial-agent-passport.source-manifest.v1",
+    "chio.financial.cross-issuer-entry-activation-decision.v1",
+    "chio.financial.cross-issuer-migration.v1",
+    "chio.financial.cross-issuer-trust-pack.v1",
+    "chio.financial.cross-issuer.lifecycle-checkpoint-pin.v1",
+    "chio.financial.cross-issuer.lifecycle-checkpoint.v1",
+    "chio.financial.cross-issuer.lifecycle-generation-pin.v1",
+    "chio.financial.cross-issuer.lifecycle-result.v1",
 ];
 
 // Authenticate the entire original catalog before projecting the permitted
@@ -77,18 +89,20 @@ fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Err
     );
     assert_eq!(
         chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS.len(),
-        CATALOG_ROWS - RETIRED.len() + 5,
+        CATALOG_ROWS - RETIRED.len() + 6,
         "catalog row count changed"
     );
-    // Preserve the original catalog digest and pin the CR-7, B3 and CR-4 appends.
+    // Preserve the original catalog digest and pin the CR-7, B3, CR-4 and CR-1
+    // appends.
     let Some(current) = serialized.strip_suffix(concat!(
         "chio.authority-recovery.v1\t\t\n",
         "chio.channel.reservation-payer.v1\t\t\n",
         "chio.channel.reservation-authority.v1\t\t\n",
         "chio.web3-escrow-release-key-offer.v1\t\t\n",
         "chio.web3-bond-release-key-offer.v1\t\t\n",
+        "chio.holder-key-binding.v1\t\t\n",
     )) else {
-        panic!("expected the pending CR-7, B3 and CR-4 rows last");
+        panic!("expected the pending CR-7, B3, CR-4 and CR-1 rows last");
     };
     assert_eq!(
         current,

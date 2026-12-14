@@ -694,7 +694,7 @@ fn cancellation_typed_verifier_rejects_a_resigned_tampered_batch() -> Result<(),
     let mut batch = signed_channel_projection_batch(&fixture.ready_view, &projection, issued_at)?;
     batch.transitions[0].transition_proof_digest = digest("tampered-cancellation-proof");
     batch
-        .seal(&Keypair::from_seed(&[61; 32]))
+        .seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
 
     let verifier = ChannelCancellationTransitionVerifierV1::new(fixture.reservation.clone());
@@ -1074,22 +1074,7 @@ fn channel_reservation_replay_context_is_constructible_before_anchor_commit(
         &descriptor.canonical_bytes()?,
         &authorities,
     )?;
-    let actual_anchor_pins = authorities.anchor_pins();
-    let expected_anchor_pins = channel_anchor_pins();
-    assert_eq!(actual_anchor_pins.anchor_id, expected_anchor_pins.anchor_id);
-    assert_eq!(actual_anchor_pins.namespace, expected_anchor_pins.namespace);
-    assert_eq!(
-        actual_anchor_pins.signer_key_id,
-        expected_anchor_pins.signer_key_id
-    );
-    assert_eq!(
-        actual_anchor_pins.signer_key_epoch,
-        expected_anchor_pins.signer_key_epoch
-    );
-    assert_eq!(
-        actual_anchor_pins.signer_public_key.to_hex(),
-        expected_anchor_pins.signer_public_key.to_hex()
-    );
+    assert_eq!(authorities.anchor_pins(), channel_anchor_pins());
     assert_eq!(
         verifier.verified_reservation_proposal().artifact(),
         fixture.proposal.artifact()

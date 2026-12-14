@@ -1244,8 +1244,8 @@ fn bilateral_rejects_signing_algorithm_fields_even_on_resigned_statements() {
         .unwrap_err();
         assert_eq!(err.code(), "statement.malformed");
         let request = DsseCoSigningRequest::new(
-            "kernel.org-a",
-            "kernel.org-b",
+            "kernel.org-a".to_string(),
+            "kernel.org-b".to_string(),
             pae(PAYLOAD_TYPE_IN_TOTO, &bytes),
             Signature::from_bytes(&BASE64_STANDARD.decode(&envelope.signatures[1].sig).unwrap())
                 .unwrap(),
@@ -1293,8 +1293,8 @@ fn bilateral_origin_refuses_a_mismatched_receipt_pin_and_tampered_request_labels
     let b = Keypair::generate();
     let envelope = signed_slice(&a, &b);
     let mut request = DsseCoSigningRequest::new(
-        "kernel.org-a",
-        "kernel.org-b",
+        "kernel.org-a".to_string(),
+        "kernel.org-b".to_string(),
         envelope.pae_bytes().unwrap(),
         Signature::from_bytes(&BASE64_STANDARD.decode(&envelope.signatures[1].sig).unwrap())
             .unwrap(),

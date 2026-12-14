@@ -256,17 +256,23 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         channel_state_expected_version: 2,
         lifecycle_fence: 2,
     };
+    let parties = ChannelReservationPartiesV1 {
+        payer: ChannelReservationSignerV1 {
+            signer_id: "payer".to_owned(),
+            key_epoch: 2,
+            signer_key: payer_key.public_key(),
+        },
+        authority: ChannelReservationSignerV1 {
+            signer_id: "channel-authority".to_owned(),
+            key_epoch: 4,
+            signer_key: authority_key.public_key(),
+        },
+    };
     let reservation = SignedChannelReservationV1 {
-        payer_signature: ChannelSignatureV1::sign(
+        payer_signature: sign_channel_reservation_payer(&reservation_body, &parties, &payer_key)?,
+        authority_signature: sign_channel_reservation_authority(
             &reservation_body,
-            "payer".to_owned(),
-            2,
-            &payer_key,
-        )?,
-        authority_signature: ChannelSignatureV1::sign(
-            &reservation_body,
-            "channel-authority".to_owned(),
-            4,
+            &parties,
             &authority_key,
         )?,
         body: reservation_body,

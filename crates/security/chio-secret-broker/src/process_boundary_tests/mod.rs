@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use chio_core_types::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
 };
-use chio_core_types::{canonical_json_bytes, Ed25519Backend, Keypair, PublicKey};
+use chio_core_types::{canonical_json_bytes, Keypair, PublicKey};
 use chio_security_types::ports::{Digest32, RecordId};
 use chio_security_types::{
     EnterpriseMigrationControl, EnterpriseMigrationKey, EnterpriseMigrationScopeKind,

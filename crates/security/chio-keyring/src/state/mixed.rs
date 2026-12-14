@@ -29,7 +29,27 @@ impl<'a> KeyLogHistoryLeaf<'a> {
         }
     }
 
-    pub(super) fn merkle_leaf_input(self) -> Result<Vec<u8>> {
+    /// The leaf kind, which selects its hash domain.
+    pub(crate) fn kind(self) -> KeyLogLeafKind {
+        match self {
+            Self::KeyEvent(_) => KeyLogLeafKind::KeyEvent,
+            Self::QuorumRosterLink(_) => KeyLogLeafKind::QuorumRosterLink,
+            Self::QuorumEpochCheckpoint(_) => KeyLogLeafKind::QuorumEpochCheckpoint,
+            Self::QuorumCompletedSlot(_) => KeyLogLeafKind::QuorumCompletedSlot,
+        }
+    }
+
+    /// The canonical unsigned body of a quorum leaf. `None` for a key event.
+    pub(crate) fn quorum_body(self) -> Option<&'a CanonicalBytes> {
+        match self {
+            Self::KeyEvent(_) => None,
+            Self::QuorumRosterLink(body)
+            | Self::QuorumEpochCheckpoint(body)
+            | Self::QuorumCompletedSlot(body) => Some(body),
+        }
+    }
+
+    pub(crate) fn merkle_leaf_input(self) -> Result<Vec<u8>> {
         match self {
             Self::KeyEvent(event) => event.merkle_leaf_input(),
             Self::QuorumRosterLink(body) => {

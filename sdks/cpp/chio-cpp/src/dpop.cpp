@@ -3,7 +3,6 @@
 #include <chrono>
 #include <algorithm>
 #include <array>
-#include <sstream>
 #include <string_view>
 
 #include "chio/invariants.hpp"
@@ -19,22 +18,10 @@ std::uint64_t now_unix_secs() {
       std::chrono::duration_cast<std::chrono::seconds>(now).count());
 }
 
-std::string parsed_string_field(const std::string& json, std::string_view field) {
-  auto parsed = detail::parse_json(json);
-  if (!parsed || !parsed->is_object()) {
-    return {};
-  }
-  const auto* value = parsed->get(field);
-  if (value == nullptr || !value->is_string()) {
-    return {};
-  }
-  return value->as_string();
-}
-
 }  // namespace
 
 std::string DpopProof::to_json() const {
-  return "{\"body\":" + body_json + ",\"signature\":" + detail::quote(signature_hex) + "}";
+  return "{\"body\":" + body_json + ",\"signature\":" + detail::quote(signature) + "}";
 }
 
 namespace {
@@ -95,21 +82,6 @@ Result<DpopProof> sign_dpop_proof(const DpopSignParams& params,
   if (!canonical_args) {
     return Result<DpopProof>::failure(canonical_args.error());
   }
-  auto action_hash = invariants::sha256_hex_utf8(canonical_args.value());
-  if (!action_hash) {
-    return Result<DpopProof>::failure(action_hash.error());
-  }
-
-  auto derived_key = invariants::public_key_from_seed_ed25519(params.agent_seed_hex);
-  if (!derived_key) {
-    return Result<DpopProof>::failure(derived_key.error());
-  }
-  const auto agent_key = derived_key.value();
-  if (agent_key.empty()) {
-    return Result<DpopProof>::failure(
-        Error{ErrorCode::Protocol, "failed to derive DPoP agent public key"});
-  }
-
   const auto nonce = params.nonce.empty() ? detail::random_hex(16) : params.nonce;
   const auto issued_at = params.issued_at == 0 ? now_unix_secs() : params.issued_at;
   if (issued_at > 9007199254740ULL - authority.proof_ttl_secs ||
@@ -117,35 +89,9 @@ Result<DpopProof> sign_dpop_proof(const DpopSignParams& params,
     return Result<DpopProof>::failure(Error{ErrorCode::Protocol, "durable DPoP identity or clock bound exceeded"});
   }
 
-  std::ostringstream body;
-  body << "{"
-       << "\"action_hash\":" << detail::quote(action_hash.value()) << ","
-       << "\"agent_key\":" << detail::quote(agent_key) << ","
-       << "\"capability_id\":" << detail::quote(params.capability_id) << ","
-       << "\"issued_at\":" << issued_at << ","
-       << "\"nonce\":" << detail::quote(nonce) << ","
-       << "\"replay_authority\":{"
-       << "\"destination_store_uuid\":" << detail::quote(authority.destination_store_uuid) << ","
-       << "\"dpop_authority_id\":" << detail::quote(authority.dpop_authority_id) << ","
-       << "\"expectation_id\":" << detail::quote(authority.expectation_id) << ","
-       << "\"max_clock_skew_secs\":" << authority.max_clock_skew_secs << ","
-       << "\"proof_ttl_secs\":" << authority.proof_ttl_secs << "},"
-       << "\"schema\":" << detail::quote("chio.dpop_proof.v1") << ","
-       << "\"tool_name\":" << detail::quote(params.tool_name) << ","
-       << "\"tool_server\":" << detail::quote(params.tool_server) << "}";
-
-  auto signed_body = invariants::sign_wrapped_json_ed25519(
-      "chio.dpop_proof.v1", body.str(), params.agent_seed_hex);
-  if (!signed_body) {
-    return Result<DpopProof>::failure(signed_body.error());
-  }
-  const auto signature = parsed_string_field(signed_body.value(), "signature_hex");
-  if (signature.empty()) {
-    return Result<DpopProof>::failure(
-        Error{ErrorCode::Protocol, "failed to sign DPoP proof body"});
-  }
-
-  return Result<DpopProof>::success(DpopProof{body.str(), signature});
+  // Never route proof issuance through a caller-selected wrapper schema.
+  return Result<DpopProof>::failure(
+      Error{ErrorCode::SigningFailed, "typed DPoP signing is unavailable", "sign_dpop_proof"});
 }
 
 }  // namespace chio

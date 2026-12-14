@@ -15,20 +15,23 @@
 //! that the denied reveal moved no value, which is also why this branch can
 //! never manufacture a payout.
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::KeyId;
 use chio_core_types::receipt::body::ChioReceipt;
 use chio_core_types::receipt::decision::Decision;
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::{
     DeliveryContract, DeliveryResult, FindingDelivery, FindingDeliverySettlementMode,
     FindingMediaTypeCheck, FindingTransformProfile, DELIVERY_CONTRACT_METADATA_KEY,
     FINDING_DELIVERY_METADATA_KEY,
 };
 use chio_finding::{
-    signed_envelope_sha256, verify_signed_failed_delivery, FindingChallengeFacet,
-    FindingChallengeStanding, FindingCheckpointRef, FindingDigestMismatchFacet,
-    FindingHoldReleaseTerminal, FindingReceiptRef, FindingReceiptRole,
+    verify_signed_failed_delivery, FindingChallengeFacet, FindingChallengeStanding,
+    FindingCheckpointRef, FindingDigestMismatchFacet, FindingHoldReleaseTerminal,
+    FindingReceiptRef, FindingReceiptRole,
 };
-use chio_finding_verifier::{verify_checkpoint_membership, verify_receipt_strict};
+use chio_finding_verifier::{
+    verify_checkpoint_membership, verify_receipt_strict, ReceiptStrictError,
+};
 
 use crate::evaluate::EvaluationContext;
 use crate::input::{
@@ -49,9 +52,9 @@ enum MetadataBlock<T> {
 
 pub(crate) fn evaluate_digest_mismatch(
     context: &EvaluationContext<'_>,
-    pinned_authority_status_key: &PublicKey,
+    pinned_authority_status_key: &KeyId,
     evaluated_at: u64,
-    failed_delivery_envelope_sha256: &str,
+    failed_delivery_ref: SignedBodyRef,
     deny_receipt_ref: &FindingReceiptRef,
     deny_checkpoint_ref: &FindingCheckpointRef,
     evidence: &FindingDigestMismatchEvidence<'_>,
@@ -60,20 +63,26 @@ pub(crate) fn evaluate_digest_mismatch(
 
     // Standing first: an unbound or unauthenticated terminal is not a
     // submission this evaluator ever adjudicates.
-    let failed_delivery_digest = signed_envelope_sha256(evidence.failed_delivery)
-        .map_err(FindingChallengeInadmissible::StandingRejected)?;
-    if failed_delivery_digest != failed_delivery_envelope_sha256 {
+    let supplied_ref = evidence.failed_delivery.body_ref().map_err(|_| {
+        FindingChallengeInadmissible::StandingBindingMismatch("failed_delivery_ref")
+    })?;
+    if supplied_ref != failed_delivery_ref {
         return Err(FindingChallengeInadmissible::StandingBindingMismatch(
-            "failed_delivery_envelope_sha256",
+            "failed_delivery_ref",
         ));
     }
     let failed_delivery_authority = context.failed_delivery_authority;
-    verify_signed_failed_delivery(evidence.failed_delivery, &failed_delivery_authority.key)
-        .map_err(FindingChallengeInadmissible::StandingRejected)?;
+    verify_signed_failed_delivery(
+        evidence.failed_delivery,
+        &failed_delivery_authority.key,
+        context.keys,
+    )
+    .map_err(FindingChallengeInadmissible::StandingRejected)?;
     let terminal = &evidence.failed_delivery.body;
     if !authority_status_establishes_role(
         evidence.failed_delivery_authority_status,
         pinned_authority_status_key,
+        context.keys,
         failed_delivery_authority,
         terminal.recorded_at,
         evaluated_at,
@@ -90,15 +99,14 @@ pub(crate) fn evaluate_digest_mismatch(
             "listing_id",
         ));
     }
-    if terminal.venue_admission_envelope_sha256 != context.challenge.venue_admission_envelope_sha256
-    {
+    if terminal.venue_admission_ref != context.challenge.venue_admission_ref {
         return Err(FindingChallengeInadmissible::StandingBindingMismatch(
-            "venue_admission_envelope_sha256",
+            "venue_admission_ref",
         ));
     }
-    if terminal.seller_backing_envelope_sha256 != context.challenge.backing_envelope_sha256 {
+    if terminal.seller_backing_ref != context.challenge.backing_ref {
         return Err(FindingChallengeInadmissible::StandingBindingMismatch(
-            "seller_backing_envelope_sha256",
+            "seller_backing_ref",
         ));
     }
     if terminal.recorded_at < evidence.deny_receipt.receipt.timestamp {
@@ -183,14 +191,6 @@ pub(crate) fn evaluate_digest_mismatch(
             FindingChallengeReason::DeliveryCheckpointNotEstablished,
         ));
     }
-    if verify_receipt_strict(&evidence.deny_receipt.receipt).is_err()
-        || !matches!(evidence.deny_receipt.receipt.action.verify_hash(), Ok(true))
-    {
-        return Ok(unresolved(
-            committed,
-            FindingChallengeReason::DeliveryEvidenceNotEstablished,
-        ));
-    }
     let Some(delivery_policy) = role_policy(context.profile, FindingReceiptRole::Delivery) else {
         return Ok(unresolved(
             committed,
@@ -198,11 +198,32 @@ pub(crate) fn evaluate_digest_mismatch(
         ));
     };
     let receipt = &evidence.deny_receipt.receipt;
-    if receipt.kernel_key != delivery_policy.key
-        || !policy_covers(delivery_policy, receipt.timestamp)
+    match verify_receipt_strict(receipt, delivery_policy, context.keys) {
+        Ok(()) => {}
+        Err(ReceiptStrictError::SignerNotPinned | ReceiptStrictError::UnresolvedSigner) => {
+            return Ok(unresolved(
+                committed,
+                FindingChallengeReason::DeliveryAuthorityNotEstablished,
+            ))
+        }
+        Err(ReceiptStrictError::ReceiptIdMismatch | ReceiptStrictError::SignatureInvalid) => {
+            return Ok(unresolved(
+                committed,
+                FindingChallengeReason::DeliveryEvidenceNotEstablished,
+            ))
+        }
+    }
+    if !matches!(receipt.action.verify_hash(), Ok(true)) {
+        return Ok(unresolved(
+            committed,
+            FindingChallengeReason::DeliveryEvidenceNotEstablished,
+        ));
+    }
+    if !policy_covers(delivery_policy, receipt.timestamp)
         || !authority_status_establishes_role(
             evidence.delivery_authority_status,
             pinned_authority_status_key,
+            context.keys,
             delivery_policy,
             receipt.timestamp,
             evaluated_at,
@@ -219,6 +240,7 @@ pub(crate) fn evaluate_digest_mismatch(
         evidence.checkpoint_transparency,
         context.profile,
         &deny_checkpoint_ref.checkpoint_ref,
+        context.keys,
     )
     .is_err()
     {
@@ -270,8 +292,10 @@ pub(crate) fn evaluate_digest_mismatch(
     if overlay.validate().is_err()
         || overlay.finding_id != context.finding.finding_id
         || overlay.listing_id != context.challenge.listing_id
-        || overlay.venue_admission_envelope_sha256 != terminal.venue_admission_envelope_sha256
-        || overlay.accepted_bid_envelope_sha256 != terminal.accepted_bid_envelope_sha256
+        // Boundary: the kernel's delivery overlay still names these
+        // references by their legacy hex field names.
+        || overlay.venue_admission_envelope_sha256 != terminal.venue_admission_ref.to_hex()
+        || overlay.accepted_bid_envelope_sha256 != terminal.accepted_bid_ref.to_hex()
         || overlay.reservation_id != terminal.reservation_id
         || overlay.purchase_intent_id != terminal.purchase_intent_id
         || overlay.authoritative_payment_operation_id != terminal.authoritative_payment_operation_id

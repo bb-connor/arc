@@ -142,7 +142,7 @@ impl BrokerQuotaVerifier {
                 > crate::daemon::MAX_DAEMON_COMBINED_RESPONSE_BYTES
             || execute.invocation_id != context.request_id
             || body.parent_capability_id != context.capability_id
-            || body.subject != context.subject
+            || body.subject != context.subject.id()
             || body.provider_adapter_id != self.config.provider_adapter_id
             || body.provider_adapter_version != self.config.provider_adapter_version
             || execute.request.destination != body.destination
@@ -165,6 +165,7 @@ impl BrokerQuotaVerifier {
         crate::proof::verify_request_proof(
             &execute.proof,
             &execute.capability,
+            execute.subject_key()?,
             &execute.request,
             now,
             0,

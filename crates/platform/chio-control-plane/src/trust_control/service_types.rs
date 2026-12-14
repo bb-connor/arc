@@ -53,12 +53,13 @@ pub use self::cluster_budget::{
 };
 pub(crate) use self::config::validate_control_secret;
 pub use self::config::{TrustFiscalRuntimeConfig, TrustServiceConfig};
+pub use self::finding_market_config::{
+    kernel_receipt_verifies, FindingAuthorityPin, FindingMarketConfig, FindingPoolPin,
+    FindingStatusOperatorPin, FindingStatusServiceBond, FINDING_STATUS_KEY_DOMAIN_NONCE,
+    FINDING_STATUS_OPERATOR_ROLE,
+};
 pub(crate) use self::finding_market_config::{
     require_status_feed_through, FINDING_STATUS_MAX_EPOCH_AGE_SECS,
-};
-pub use self::finding_market_config::{
-    FindingAuthorityPin, FindingMarketConfig, FindingPoolPin, FindingStatusOperatorPin,
-    FindingStatusServiceBond, FINDING_STATUS_KEY_DOMAIN_NONCE, FINDING_STATUS_OPERATOR_ROLE,
 };
 pub use self::paths::FEDERATED_DELEGATION_POLICY_SCHEMA;
 pub(crate) use self::paths::{

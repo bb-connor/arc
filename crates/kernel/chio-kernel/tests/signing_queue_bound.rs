@@ -79,8 +79,8 @@ fn body_for_content(kernel_key: &Keypair, canonical_content: &[u8]) -> ChioRecei
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: kernel_key.public_key(),
-        bbs_projection_version: None,
+        signer: kernel_key.public_key().id(),
+        subject: None,
     }
 }
 

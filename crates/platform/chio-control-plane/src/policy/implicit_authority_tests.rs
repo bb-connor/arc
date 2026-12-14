@@ -95,7 +95,7 @@ impl Fixture {
     fn call(&self, capability: CapabilityToken, tool_name: &str) -> TestResult<ToolCallResponse> {
         let response = self.kernel.evaluate_tool_call_blocking(&ToolCallRequest {
             request_id: format!("kg5-{}-{tool_name}", capability.id),
-            agent_id: self.subject.to_hex(),
+            agent_id: self.subject.id().to_hex(),
             capability,
             tool_name: tool_name.to_owned(),
             server_id: "kg5-reader".to_owned(),

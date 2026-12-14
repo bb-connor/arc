@@ -15,7 +15,6 @@ use crate::credit::{
 };
 use crate::crypto::{ensure_schema_role, sha256_hex, AuthorityRole, KeyId, RoleKeyResolver};
 use crate::error::Web3ContractError;
-use crate::hashing::Hash;
 use crate::receipt::{
     body::ChioReceipt, lineage::VerifiedExport, signing::CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY,
 };
@@ -94,30 +93,6 @@ pub struct Web3SettlementDispatchArtifact {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Web3SettlementIdentityRegistryEvidence {
-    pub chain_id: String,
-    pub identity_registry_contract: String,
-    pub operator_address: String,
-    pub block_number: u64,
-    pub block_hash: String,
-    pub observed_at: u64,
-    pub operator_key_hash: String,
-    pub settlement_key: String,
-    pub registered_at: u64,
-    pub operator_epoch: u64,
-    pub active: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Web3SettlementIdentityRegistryEvidenceBinding {
-    pub identity_registry_contract: String,
-    pub operator_address: String,
-    pub settlement_key: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Web3SettlementExecutionReceiptArtifact {
@@ -130,10 +105,6 @@ pub struct Web3SettlementExecutionReceiptArtifact {
     pub settlement_reference: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconciled_anchor_proof: Option<AnchorInclusionProof>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity_registry_evidence: Option<Web3SettlementIdentityRegistryEvidence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity_registry_evidence_binding: Option<Web3SettlementIdentityRegistryEvidenceBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oracle_evidence: Option<OracleConversionEvidence>,
     pub settled_amount: MonetaryAmount,
@@ -238,13 +209,6 @@ fn verified_dispatch(
     if !dispatch.support_boundary.custody_boundary_explicit {
         return Err(Web3ContractError::invalid_settlement(
             "web3 settlement dispatch must keep custody boundaries explicit",
-        ));
-    }
-    if dispatch.settlement_path == Web3SettlementPath::MerkleProof
-        && !dispatch.support_boundary.anchor_proof_required
-    {
-        return Err(Web3ContractError::invalid_settlement(
-            "Merkle-proof settlement dispatch must require anchor proof reconciliation",
         ));
     }
     if dispatch.capital_instruction.body.schema != CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA {
@@ -411,13 +375,6 @@ pub fn validate_web3_settlement_execution_receipt(
             ));
         }
     }
-    if let Some(evidence) = receipt.identity_registry_evidence.as_ref() {
-        if evidence.operator_key_hash != receipt.dispatch.operator_key_hash {
-            return Err(Web3ContractError::invalid_settlement(
-                "identity registry evidence operator_key_hash must match dispatch operator_key_hash",
-            ));
-        }
-    }
     let verified = verified_dispatch(&receipt.dispatch, operator, keys, authority)?;
     let instruction = verified.body();
     let escrow_locked = receipt.lifecycle_state == Web3SettlementLifecycleState::EscrowLocked;
@@ -508,32 +465,6 @@ pub fn validate_web3_settlement_execution_receipt(
             ));
         }
     }
-    if let Some(registry_evidence) = receipt.identity_registry_evidence.as_ref() {
-        validate_identity_registry_evidence(receipt, registry_evidence)?;
-        if let Some(binding) = receipt.identity_registry_evidence_binding.as_ref() {
-            validate_identity_registry_evidence_binding(registry_evidence, binding)?;
-        }
-    } else if receipt.identity_registry_evidence_binding.is_some() {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity_registry_evidence_binding requires identity_registry_evidence",
-        ));
-    }
-    let requires_registry_evidence = receipt.dispatch.settlement_path
-        == Web3SettlementPath::DualSignature
-        && matches!(
-            receipt.lifecycle_state,
-            Web3SettlementLifecycleState::Settled | Web3SettlementLifecycleState::PartiallySettled
-        );
-    if requires_registry_evidence && receipt.identity_registry_evidence.is_none() {
-        return Err(Web3ContractError::invalid_settlement(
-            "dual-sign settlement receipts require identity_registry_evidence",
-        ));
-    }
-    if requires_registry_evidence && receipt.identity_registry_evidence_binding.is_none() {
-        return Err(Web3ContractError::invalid_settlement(
-            "dual-sign settlement receipts require identity_registry_evidence_binding",
-        ));
-    }
     if receipt
         .dispatch
         .support_boundary
@@ -615,115 +546,6 @@ pub fn validate_web3_settlement_execution_receipt(
         ));
     }
 
-    Ok(())
-}
-
-fn validate_identity_registry_evidence(
-    receipt: &Web3SettlementExecutionReceiptArtifact,
-    evidence: &Web3SettlementIdentityRegistryEvidence,
-) -> Result<(), Web3ContractError> {
-    if evidence.chain_id != receipt.dispatch.chain_id {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence chain_id must match settlement dispatch chain_id",
-        ));
-    }
-    ensure_non_zero_evm_address(
-        &evidence.identity_registry_contract,
-        "identity_registry_evidence.identity_registry_contract",
-    )?;
-    ensure_non_zero_evm_address(
-        &evidence.operator_address,
-        "identity_registry_evidence.operator_address",
-    )?;
-    ensure_non_zero_evm_address(
-        &evidence.settlement_key,
-        "identity_registry_evidence.settlement_key",
-    )?;
-    if evidence.block_number == 0 {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence block_number must be non-zero",
-        ));
-    }
-    if evidence.observed_at == 0 {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence observed_at must be non-zero",
-        ));
-    }
-    if evidence.registered_at == 0 {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence registered_at must be non-zero",
-        ));
-    }
-    if evidence.operator_epoch == 0 {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence operator_epoch must be non-zero",
-        ));
-    }
-    if !evidence.active {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence operator must be active",
-        ));
-    }
-    let block_hash = Hash::from_hex(&evidence.block_hash).map_err(|error| {
-        Web3ContractError::invalid_settlement(format!(
-            "identity_registry_evidence.block_hash must be a 32-byte hex hash: {error}"
-        ))
-    })?;
-    if block_hash.as_bytes().iter().all(|byte| *byte == 0) {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence block_hash must be non-zero",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_identity_registry_evidence_binding(
-    evidence: &Web3SettlementIdentityRegistryEvidence,
-    binding: &Web3SettlementIdentityRegistryEvidenceBinding,
-) -> Result<(), Web3ContractError> {
-    ensure_non_zero_evm_address(
-        &binding.identity_registry_contract,
-        "identity_registry_evidence_binding.identity_registry_contract",
-    )?;
-    ensure_non_zero_evm_address(
-        &binding.operator_address,
-        "identity_registry_evidence_binding.operator_address",
-    )?;
-    ensure_non_zero_evm_address(
-        &binding.settlement_key,
-        "identity_registry_evidence_binding.settlement_key",
-    )?;
-    if !evm_addresses_match(
-        &evidence.identity_registry_contract,
-        &binding.identity_registry_contract,
-    )? {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence contract must match binding",
-        ));
-    }
-    if !evm_addresses_match(&evidence.operator_address, &binding.operator_address)? {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence operator must match binding",
-        ));
-    }
-    if !evm_addresses_match(&evidence.settlement_key, &binding.settlement_key)? {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence settlement_key must match binding",
-        ));
-    }
-    Ok(())
-}
-
-fn ensure_non_zero_evm_address(value: &str, field: &'static str) -> Result<(), Web3ContractError> {
-    ensure_evm_address(value, field)?;
-    if value
-        .strip_prefix("0x")
-        .is_some_and(|hex| hex.bytes().all(|byte| byte == b'0'))
-    {
-        return Err(Web3ContractError::invalid_settlement(format!(
-            "{field} must be non-zero"
-        )));
-    }
     Ok(())
 }
 

@@ -58,14 +58,9 @@ pub use active_response_admission::{
     AuthoritativeCorrelatedFindingEvidence, VerifiedActiveResponseBindings,
     ACTIVE_RESPONSE_SUBMISSION_SCHEMA,
 };
-pub use active_response_artifact::ActiveResponseArtifactAuthorityAttestationInput;
 pub use active_response_artifact::{
-    active_response_admission_artifact_payload_digest,
-    active_response_artifact_authority_signing_body, active_response_submission_proof_digest,
-    ActiveResponseArtifactAuthorityAttestation, ActiveResponseArtifactAuthorityAttestationBody,
-    ActiveResponseArtifactAuthorityAttestationError,
-    ACTIVE_RESPONSE_ADMISSION_ARTIFACT_PAYLOAD_SCHEMA,
-    ACTIVE_RESPONSE_ARTIFACT_AUTHORITY_ATTESTATION_SCHEMA,
+    active_response_admission_artifact_payload_digest, active_response_submission_proof_digest,
+    ActiveResponseArtifactDigestError, ACTIVE_RESPONSE_ADMISSION_ARTIFACT_PAYLOAD_SCHEMA,
 };
 pub use active_response_committed_recovery::{
     DispatchCommittedActiveResponseResume, PreDispatchActiveResponseReconstruction,

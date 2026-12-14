@@ -7,7 +7,6 @@
 //! remain the owning handler's responsibility. Binary and Form routes stay with their
 //! existing format-specific readers.
 use super::config_and_public::load_passport_issuance_registry_for_admin;
-use super::frost::*;
 use super::ingress_lanes::IngressLane;
 use super::report_validation::bearer_token_from_headers;
 use super::*;
@@ -168,13 +167,6 @@ fn contract(method: &str, path: &str) -> Option<(Mode, usize)> {
         ("POST", FINDINGS_COLLATERAL_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", FINDING_ACTIVATE_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", FINDING_PARTICIPATION_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_CLAIM_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_RENEW_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_COMMITMENT_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_PACKAGE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_SHARE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_COMPLETE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_CANCEL_PATH) => Some((Mode::Signed, 1024 * 1024)),
         _ => None,
     }
 }

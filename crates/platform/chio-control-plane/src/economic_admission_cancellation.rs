@@ -472,7 +472,7 @@ mod tests {
             state,
             operation_id: Some(slot.operation_id.clone()),
             effect_idempotency_key: Some(slot.idempotency_key.clone()),
-            frost: None,
+            quorum: None,
             terminal_result: None,
             trusted_clock_high_water: 100 + version,
             predecessor_digest,
@@ -532,7 +532,7 @@ mod tests {
                 .as_str()
                 .to_owned(),
             resource_head_digest: digest(&format!("resource-head-{suffix}")),
-            frost: None,
+            quorum: None,
             idempotency_key: digest(&format!("idempotency-{suffix}")),
             state: EconomicEffectStateV1::Ready,
             terminal: None,

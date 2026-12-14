@@ -63,7 +63,7 @@ impl SignedExportPayload for RegulatoryReceiptExport {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RegulatoryReceiptsQuery {
-    /// Filter by agent subject (hex-encoded Ed25519 public key).
+    /// Filter by agent subject (KeyId, 64 lowercase hex).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// Include only receipts with `timestamp >= after`.

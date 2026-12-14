@@ -111,7 +111,7 @@ from pathlib import Path
 key = Path(sys.argv[1]).read_text(encoding="utf-8").strip()
 trust = {
     "schema": "chio.verifier-trust.v1",
-    "kernel_keys": [key],
+    "kernels": [{"receipt": key}],
     "exchange_keys": [],
     "root_policy_keys": [],
 }

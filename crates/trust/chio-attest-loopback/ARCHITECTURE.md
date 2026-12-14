@@ -37,10 +37,7 @@ steps. For artifact input, it retains supplied envelopes and steps after
 checking them against issued material and the preceding step hash.
 The aggregate workflow receives the buyer signature and vendor cosignatures.
 
-`fresh_proof_package` first assembles with an empty disclosure placeholder,
-then derives a BBS proof over the final workflow projection and fixed context.
-`build_proof_package` accepts a supplied proof and checks its subject.
-Neither subject check replaces full verification by the buyer core.
+Assembly does not replace full verification by the buyer core.
 
 ## Trust and invariants
 
@@ -51,21 +48,20 @@ DSSE hash and workflow step linkage to lease/governance material.
 The accepted runtime inputs therefore remain specific to this workflow.
 
 Trust-bundle assembly pins the generated intersection, fixed authority
-profiles, peer/vendor keys, disclosure policy, and signed revocation material.
+profiles, peer/vendor keys, and signed revocation material.
 Choosing those same generated pins is useful for tests. It does not establish
 an independent trust root for a deployment. The fixed timestamps require
 matching context; freshness against a current clock is outside this harness.
 
 `write_signed_negative_case_inputs` writes package, trust, and context files
-under a caller-selected directory. It regenerates signatures and disclosure
-after changing step links, output hashes, DSSE hashes, or consistency anchors.
+under a caller-selected directory. It regenerates signatures after changing
+step links, output hashes, DSSE hashes, or consistency anchors.
 
 ## Dependencies
 
 `chio-federation-authority` issues the fixture authority bundle and assembles
-trust documents. Federation, governance, workflow, selective disclosure, and
-core types supply the same signed artifact implementations used by the buyer
-core. The crate delegates final acceptance to that core verifier.
+trust documents. Federation, governance, workflow, and core types supply the
+same signed artifact implementations used by the buyer core. The crate delegates final acceptance to that core verifier.
 
 ## Verification
 

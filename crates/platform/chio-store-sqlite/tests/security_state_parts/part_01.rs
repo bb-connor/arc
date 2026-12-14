@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::hashing::sha256;
 use chio_core::{
-    crypto::{Ed25519Backend, Keypair},
+    crypto::Keypair,
     receipt::{
         body::{ChioReceipt, ChioReceiptBody},
         decision::{Decision, ToolCallAction},
@@ -157,9 +157,8 @@ fn authenticated_correlation_event_at(
     .unwrap_or_else(|error| panic!("security event body: {error}"));
     let canonical_body =
         canonical_json_bytes(&body).unwrap_or_else(|error| panic!("canonical event body: {error}"));
-    let signed =
-        SignedSecurityEvent::sign_with_backend(body, &Ed25519Backend::new(Keypair::generate()))
-            .unwrap_or_else(|error| panic!("sign correlation event: {error}"));
+    let signed = SignedSecurityEvent::sign(body, &Keypair::generate())
+        .unwrap_or_else(|error| panic!("sign correlation event: {error}"));
     let source_evidence = canonical_json_bytes(&signed)
         .unwrap_or_else(|error| panic!("canonical source evidence: {error}"));
     let mut evidence_preimage = b"chio.verified-security-event-evidence.v1\0".to_vec();

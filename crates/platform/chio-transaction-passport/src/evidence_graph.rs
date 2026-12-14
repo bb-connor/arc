@@ -1,16 +1,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
-use chio_core_types::crypto::{PublicKey, Signature};
-use chrono::{DateTime, Utc};
+use chio_core_types::crypto::PublicKey;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 
 use super::error::TransactionPassportError;
-use super::ids::{TRANSACTION_CLAIM_SET_SCHEMA_ID, TRANSACTION_EVIDENCE_GRAPH_SCHEMA_ID};
+use super::ids::{
+    FIRST_RUN_TRUST_ROOTS_SCHEMA_ID, TRANSACTION_CLAIM_SET_SCHEMA_ID,
+    TRANSACTION_EVIDENCE_GRAPH_SCHEMA_ID,
+};
+use super::trust_roots::verify_first_run_trust_roots;
 use super::validation::{require_non_empty, validate_bundle_relative_path, validate_sha256_hex};
 
-const DID_CHIO_PREFIX: &str = "did:chio:";
+/// Schemas of the artifacts that carry a signed minimal governed action
+/// role. Only the first-run trust roots remain; each is verified under the
+/// caller's pinned `ProofBundleIssuer` keys.
+pub const SIGNED_EVIDENCE_ROLE_SCHEMAS: &[&str] = &[FIRST_RUN_TRUST_ROOTS_SCHEMA_ID];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -418,15 +424,14 @@ fn required_graph_string<'a>(
     Ok(text)
 }
 
+/// The minimal governed action keeps one signed node, the first-run trust
+/// roots. The capability proof, guard decision and receipt-evidence nodes
+/// were removed with their ids (role-table-ruled section 8), so nothing in a
+/// graph stands in for them.
 pub(super) fn validate_minimal_governed_action_evidence(
     graph: &TransactionEvidenceGraph,
 ) -> Result<(), TransactionPassportError> {
     for (role, label) in [
-        (EvidenceNodeRole::Receipt, "receipt"),
-        (EvidenceNodeRole::Capability, "capability"),
-        (EvidenceNodeRole::GuardDecision, "guard decision"),
-        (EvidenceNodeRole::Request, "request digest"),
-        (EvidenceNodeRole::Response, "response digest"),
         (EvidenceNodeRole::TrustRoot, "trust root"),
         (EvidenceNodeRole::ClaimSet, "claim set"),
         (EvidenceNodeRole::VerifierPolicy, "verifier policy"),
@@ -437,73 +442,17 @@ pub(super) fn validate_minimal_governed_action_evidence(
             ))
         })?;
     }
-
-    for (from, to, predicate, label) in [
-        (
-            EvidenceNodeRole::Capability,
-            EvidenceNodeRole::Receipt,
-            EvidenceEdgePredicate::Authorizes,
-            "capability authorizes receipt",
-        ),
-        (
-            EvidenceNodeRole::GuardDecision,
-            EvidenceNodeRole::Receipt,
-            EvidenceEdgePredicate::Authorizes,
-            "guard decision authorizes receipt",
-        ),
-        (
-            EvidenceNodeRole::Request,
-            EvidenceNodeRole::Receipt,
-            EvidenceEdgePredicate::Binds,
-            "request digest binds receipt",
-        ),
-        (
-            EvidenceNodeRole::Response,
-            EvidenceNodeRole::Receipt,
-            EvidenceEdgePredicate::Binds,
-            "response digest binds receipt",
-        ),
-        (
-            EvidenceNodeRole::TrustRoot,
-            EvidenceNodeRole::Capability,
-            EvidenceEdgePredicate::Authorizes,
-            "trust root authorizes capability",
-        ),
-        (
-            EvidenceNodeRole::ClaimSet,
-            EvidenceNodeRole::VerifierPolicy,
-            EvidenceEdgePredicate::Binds,
-            "claim set binds verifier policy",
-        ),
-        (
-            EvidenceNodeRole::VerifierPolicy,
-            EvidenceNodeRole::Receipt,
-            EvidenceEdgePredicate::Binds,
-            "verifier policy binds receipt",
-        ),
-    ] {
-        if !has_role_edge(graph, from, to, predicate) {
-            return Err(TransactionPassportError::InvalidEvidenceGraphArtifact(
-                format!("minimal governed action evidence missing: {label}"),
-            ));
-        }
-    }
-
-    if governed_policy_anchor_node(graph).is_none() {
-        return Err(TransactionPassportError::InvalidEvidenceGraphArtifact(
-            "minimal governed action evidence missing: policy".to_string(),
-        ));
-    }
-    if !has_governed_policy_anchor_edge(
+    if !has_role_edge(
         graph,
-        EvidenceNodeRole::GuardDecision,
+        EvidenceNodeRole::ClaimSet,
+        EvidenceNodeRole::VerifierPolicy,
         EvidenceEdgePredicate::Binds,
     ) {
         return Err(TransactionPassportError::InvalidEvidenceGraphArtifact(
-            "minimal governed action evidence missing: policy binds guard decision".to_string(),
+            "minimal governed action evidence missing: claim set binds verifier policy"
+                .to_string(),
         ));
     }
-
     Ok(())
 }
 
@@ -596,162 +545,25 @@ pub(super) fn validate_evidence_graph_artifact_bytes(
     Ok(())
 }
 
+/// Verify the trust-roots node under the caller's pinned `ProofBundleIssuer`
+/// keys. Only `chio.proof.first-run.trust-roots.v1` is accepted.
 pub(super) fn validate_minimal_governed_action_artifact_bindings(
     graph: &TransactionEvidenceGraph,
     artifacts: &BTreeMap<String, Vec<u8>>,
     trusted_root_signer_keys: &[PublicKey],
 ) -> Result<(), TransactionPassportError> {
-    let capability: MinimalCapabilityProof =
-        parse_artifact_for_role(graph, artifacts, EvidenceNodeRole::Capability, "capability")?;
-    let guard: MinimalGuardDecision = parse_artifact_for_role(
-        graph,
-        artifacts,
-        EvidenceNodeRole::GuardDecision,
-        "guard decision",
-    )?;
-    let receipt: MinimalReceipt =
-        parse_artifact_for_role(graph, artifacts, EvidenceNodeRole::Receipt, "receipt")?;
-    let trust_root: MinimalTrustRoot =
-        parse_artifact_for_role(graph, artifacts, EvidenceNodeRole::TrustRoot, "trust root")?;
-    let request: MinimalDigestArtifact = parse_artifact_for_role(
-        graph,
-        artifacts,
-        EvidenceNodeRole::Request,
-        "request digest",
-    )?;
-    let response: MinimalDigestArtifact = parse_artifact_for_role(
-        graph,
-        artifacts,
-        EvidenceNodeRole::Response,
-        "response digest",
-    )?;
-    let policy_digest = artifact_digest_for_governed_policy_anchor(graph, artifacts)?;
-    let request_digest = declared_digest(request.sha256.as_deref(), "request digest")?;
-    let response_digest = declared_digest(response.sha256.as_deref(), "response digest")?;
-    let evidence_graph_issued_at = parse_rfc3339_utc(&graph.issued_at, "evidence graph issued_at")?;
-    let guard_id = first_present(
-        guard.id.as_deref(),
-        guard.guard_id.as_deref(),
-        "guard decision id",
-    )?;
-    let guard_policy_digest = first_present(
-        guard.policy_sha256.as_deref(),
-        guard.policy_digest.as_deref(),
-        "guard decision policy digest",
-    )?;
-    let guard_request_digest = first_present(
-        guard.request_sha256.as_deref(),
-        guard.request_digest.as_deref(),
-        "guard decision request digest",
-    )?;
-    let guard_response_digest = first_present(
-        guard.response_sha256.as_deref(),
-        guard.response_digest.as_deref(),
-        "guard decision response digest",
-    )?;
-
-    require_binding_value(&capability.capability_id, "capability_id")?;
-    require_binding_value(&capability.issuer, "capability issuer")?;
-    validate_capability_window(&capability, evidence_graph_issued_at)?;
-    require_binding_value(guard_id, "guard decision id")?;
-    require_binding_digest(guard_policy_digest, "guard decision policy digest")?;
-    require_binding_digest(guard_request_digest, "guard decision request digest")?;
-    require_binding_digest(guard_response_digest, "guard decision response digest")?;
-    require_binding_digest(&receipt.policy_digest, "receipt policy_digest")?;
-    require_binding_digest(&receipt.request_digest, "receipt request_digest")?;
-    require_binding_digest(&receipt.response_digest, "receipt response_digest")?;
-
-    if let Some(receipt_capability_id) = receipt.capability_id.as_deref() {
-        require_binding_value(receipt_capability_id, "receipt capability_id")?;
-        ensure_binding_equal(
-            &capability.capability_id,
-            receipt_capability_id,
-            "capability proof does not match receipt capability",
-        )?;
+    let node = node_for_role(graph, EvidenceNodeRole::TrustRoot).ok_or_else(|| {
+        TransactionPassportError::InvalidEvidenceGraphArtifact(
+            "minimal governed action evidence missing: trust root".to_string(),
+        )
+    })?;
+    if node.schema != FIRST_RUN_TRUST_ROOTS_SCHEMA_ID {
+        return Err(minimal_governed_action_binding_error(format!(
+            "trust root schema is not {FIRST_RUN_TRUST_ROOTS_SCHEMA_ID}"
+        )));
     }
-    if let Some(guard_capability_id) = guard.capability_id.as_deref() {
-        require_binding_value(guard_capability_id, "guard decision capability_id")?;
-        ensure_binding_equal(
-            guard_capability_id,
-            &capability.capability_id,
-            "guard decision does not match capability proof",
-        )?;
-    }
-    ensure_guard_receipt_binding(&guard, &receipt, guard_id)?;
-    ensure_binding_digest_equal(
-        &receipt.policy_digest,
-        &policy_digest,
-        "receipt policy digest mismatch",
-    )?;
-    ensure_binding_digest_equal(
-        guard_policy_digest,
-        &policy_digest,
-        "guard decision policy digest mismatch",
-    )?;
-    ensure_binding_digest_equal(
-        &receipt.request_digest,
-        request_digest,
-        "receipt request digest mismatch",
-    )?;
-    ensure_binding_digest_equal(
-        guard_request_digest,
-        request_digest,
-        "guard decision request digest mismatch",
-    )?;
-    ensure_binding_digest_equal(
-        &receipt.response_digest,
-        response_digest,
-        "receipt response digest mismatch",
-    )?;
-    ensure_binding_digest_equal(
-        guard_response_digest,
-        response_digest,
-        "guard decision response digest mismatch",
-    )?;
-    ensure_trust_root_authorizes_issuer(&trust_root, &capability.issuer)?;
-    let trust_root_signer = trust_root_signer_identity(&trust_root, &capability.issuer)?;
-    ensure_trust_root_signer_is_pinned(&trust_root_signer, trusted_root_signer_keys)?;
-    verify_signed_role_artifact(
-        graph,
-        artifacts,
-        EvidenceNodeRole::Capability,
-        Some(capability.issuer.as_str()),
-        capability.signature.as_deref(),
-        "capability proof",
-    )?;
-    verify_signed_role_artifact(
-        graph,
-        artifacts,
-        EvidenceNodeRole::TrustRoot,
-        Some(trust_root_signer.as_str()),
-        trust_root.signature.as_deref(),
-        "trust root",
-    )?;
-    let guard_signer = guard
-        .guard_key
-        .as_deref()
-        .unwrap_or(trust_root_signer.as_str());
-    ensure_trust_root_authorizes_signer(&trust_root, guard_signer, "guard decision")?;
-    verify_signed_role_artifact(
-        graph,
-        artifacts,
-        EvidenceNodeRole::GuardDecision,
-        Some(guard_signer),
-        guard.signature.as_deref(),
-        "guard decision",
-    )?;
-    if let Some(receipt_signer) = receipt.kernel_key.as_deref() {
-        ensure_trust_root_authorizes_signer(&trust_root, receipt_signer, "receipt")?;
-    }
-    verify_signed_role_artifact(
-        graph,
-        artifacts,
-        EvidenceNodeRole::Receipt,
-        receipt.kernel_key.as_deref(),
-        receipt.signature.as_deref(),
-        "receipt",
-    )?;
-
+    let bytes = artifact_bytes_for_node(node, artifacts)?;
+    verify_first_run_trust_roots(bytes, trusted_root_signer_keys)?;
     Ok(())
 }
 
@@ -842,63 +654,6 @@ fn validate_required_evidence_refs(
 }
 
 #[derive(Deserialize)]
-struct MinimalCapabilityProof {
-    capability_id: String,
-    not_before: Option<String>,
-    expires_at: String,
-    issuer: String,
-    signature: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct MinimalGuardDecision {
-    id: Option<String>,
-    guard_id: Option<String>,
-    capability_id: Option<String>,
-    policy_sha256: Option<String>,
-    policy_digest: Option<String>,
-    request_sha256: Option<String>,
-    request_digest: Option<String>,
-    response_sha256: Option<String>,
-    response_digest: Option<String>,
-    allow_receipt_ref: Option<String>,
-    guard_key: Option<String>,
-    signature: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct MinimalReceipt {
-    receipt_id: Option<String>,
-    capability_id: Option<String>,
-    guard_decision_id: Option<String>,
-    policy_digest: String,
-    request_digest: String,
-    response_digest: String,
-    kernel_key: Option<String>,
-    signature: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct MinimalTrustRoot {
-    authority: Option<String>,
-    #[serde(default)]
-    roots: Vec<MinimalTrustRootEntry>,
-    signature: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct MinimalTrustRootEntry {
-    subject: String,
-    key_id: Option<String>,
-    key_digest: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct MinimalDigestArtifact {
-    sha256: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct MinimalClaimSet {
     schema: String,
     id: String,
@@ -930,18 +685,6 @@ fn parse_artifact_for_role<T: DeserializeOwned>(
     crate::decode_evidence_json(bytes)
 }
 
-fn artifact_digest_for_governed_policy_anchor(
-    graph: &TransactionEvidenceGraph,
-    artifacts: &BTreeMap<String, Vec<u8>>,
-) -> Result<String, TransactionPassportError> {
-    let node = governed_policy_anchor_node(graph).ok_or_else(|| {
-        TransactionPassportError::InvalidEvidenceGraphArtifact(
-            "minimal governed action evidence missing".to_string(),
-        )
-    })?;
-    Ok(super::sha256_hex(artifact_bytes_for_node(node, artifacts)?))
-}
-
 fn artifact_bytes_for_role<'a>(
     graph: &TransactionEvidenceGraph,
     artifacts: &'a BTreeMap<String, Vec<u8>>,
@@ -970,352 +713,8 @@ fn require_binding_value(value: &str, field: &'static str) -> Result<(), Transac
         .map_err(|error| minimal_governed_action_binding_error(error.to_string()))
 }
 
-fn require_binding_digest(
-    value: &str,
-    field: &'static str,
-) -> Result<(), TransactionPassportError> {
-    validate_sha256_hex(value)
-        .map_err(|_| minimal_governed_action_binding_error(format!("invalid {field}: {value}")))
-}
-
-fn ensure_binding_equal(
-    actual: &str,
-    expected: &str,
-    message: &'static str,
-) -> Result<(), TransactionPassportError> {
-    if actual != expected {
-        return Err(minimal_governed_action_binding_error(message));
-    }
-    Ok(())
-}
-
-fn ensure_binding_digest_equal(
-    actual: &str,
-    expected: &str,
-    message: &'static str,
-) -> Result<(), TransactionPassportError> {
-    if actual != expected {
-        return Err(minimal_governed_action_digest_error(message));
-    }
-    Ok(())
-}
-
-fn first_present<'a>(
-    primary: Option<&'a str>,
-    secondary: Option<&'a str>,
-    field: &'static str,
-) -> Result<&'a str, TransactionPassportError> {
-    primary
-        .or(secondary)
-        .ok_or_else(|| minimal_governed_action_binding_error(format!("{field} missing")))
-}
-
-fn declared_digest<'a>(
-    declared_digest: Option<&'a str>,
-    field: &'static str,
-) -> Result<&'a str, TransactionPassportError> {
-    let declared_digest = declared_digest
-        .ok_or_else(|| minimal_governed_action_binding_error(format!("{field} missing")))?;
-    require_binding_digest(declared_digest, field)?;
-    Ok(declared_digest)
-}
-
-fn ensure_guard_receipt_binding(
-    guard: &MinimalGuardDecision,
-    receipt: &MinimalReceipt,
-    guard_id: &str,
-) -> Result<(), TransactionPassportError> {
-    if let Some(guard_decision_id) = receipt.guard_decision_id.as_deref() {
-        require_binding_value(guard_decision_id, "receipt guard_decision_id")?;
-        return ensure_binding_equal(
-            guard_decision_id,
-            guard_id,
-            "receipt does not reference guard decision",
-        );
-    }
-    if let (Some(allow_receipt_ref), Some(receipt_id)) = (
-        guard.allow_receipt_ref.as_deref(),
-        receipt.receipt_id.as_deref(),
-    ) {
-        require_binding_value(allow_receipt_ref, "guard allow_receipt_ref")?;
-        require_binding_value(receipt_id, "receipt_id")?;
-        return ensure_binding_equal(
-            allow_receipt_ref,
-            receipt_id,
-            "guard report does not reference receipt",
-        );
-    }
-    Err(minimal_governed_action_binding_error(
-        "guard-to-receipt binding missing",
-    ))
-}
-
-fn ensure_trust_root_authorizes_issuer(
-    trust_root: &MinimalTrustRoot,
-    issuer: &str,
-) -> Result<(), TransactionPassportError> {
-    if let Some(authority) = trust_root.authority.as_deref() {
-        require_binding_value(authority, "trust root authority")?;
-        if authority == issuer {
-            return Ok(());
-        }
-    }
-    if trust_root
-        .roots
-        .iter()
-        .any(|root| root.subject.as_str() == issuer)
-    {
-        return Ok(());
-    }
-    Err(minimal_governed_action_binding_error(
-        "trust root does not authorize capability issuer",
-    ))
-}
-
-fn ensure_trust_root_authorizes_signer(
-    trust_root: &MinimalTrustRoot,
-    signer_identity: &str,
-    label: &'static str,
-) -> Result<(), TransactionPassportError> {
-    require_binding_value(signer_identity, "artifact signer")?;
-    if trust_root.authority.as_deref() == Some(signer_identity)
-        || trust_root
-            .roots
-            .iter()
-            .any(|root| root.subject.as_str() == signer_identity)
-    {
-        Ok(())
-    } else {
-        Err(minimal_governed_action_binding_error(format!(
-            "{label} signer is not authorized"
-        )))
-    }
-}
-
-fn ensure_trust_root_signer_is_pinned(
-    signer_identity: &str,
-    trusted_root_signer_keys: &[PublicKey],
-) -> Result<(), TransactionPassportError> {
-    if trusted_root_signer_keys.is_empty() {
-        return Err(minimal_governed_action_binding_error(
-            "trusted transaction root keys missing",
-        ));
-    }
-    let signer_key = minimal_self_certifying_public_key(signer_identity, "trust root")?;
-    if trusted_root_signer_keys
-        .iter()
-        .any(|trusted_key| trusted_key == &signer_key)
-    {
-        Ok(())
-    } else {
-        Err(minimal_governed_action_binding_error(
-            "trust root signer is not trusted",
-        ))
-    }
-}
-
-fn trust_root_signer_identity(
-    trust_root: &MinimalTrustRoot,
-    issuer: &str,
-) -> Result<String, TransactionPassportError> {
-    if let Some(authority) = trust_root.authority.as_deref() {
-        require_binding_value(authority, "trust root authority")?;
-        return Ok(authority.to_string());
-    }
-    let root = trust_root
-        .roots
-        .iter()
-        .find(|root| root.subject == issuer)
-        .ok_or_else(|| {
-            minimal_governed_action_binding_error("trust root does not authorize capability issuer")
-        })?;
-    let key_id = root
-        .key_id
-        .as_deref()
-        .ok_or_else(|| minimal_governed_action_binding_error("trust root signer key missing"))?;
-    require_binding_value(key_id, "trust root signer key")?;
-    if let Some(key_digest) = root.key_digest.as_deref() {
-        require_binding_digest(key_digest, "trust root signer key digest")?;
-        let actual = super::sha256_hex(key_id.as_bytes());
-        if key_digest != actual {
-            return Err(minimal_governed_action_digest_error(
-                "trust root signer key digest mismatch",
-            ));
-        }
-    }
-    Ok(key_id.to_string())
-}
-
-const CAPABILITY_ROLE_SCHEMAS: &[&str] = &[
-    "chio.capability.proof.v1",
-    "chio.proof.first-run.capability-proof.v1",
-];
-const TRUST_ROOT_ROLE_SCHEMAS: &[&str] =
-    &["chio.trust.root.v1", "chio.proof.first-run.trust-roots.v1"];
-const GUARD_DECISION_ROLE_SCHEMAS: &[&str] = &[
-    "chio.guard.decision.v1",
-    "chio.proof.first-run.guard-report.v1",
-];
-const RECEIPT_ROLE_SCHEMAS: &[&str] =
-    &[chio_core_types::signed_artifact::CHIO_PROOF_ROOM_RECEIPT_EVIDENCE_V1_SCHEMA];
-
-/// Schemas of the artifacts that carry a signed minimal governed action
-/// role. Each artifact is signed through the signing wrapper under the
-/// schema its evidence graph node declares, which its `schema` member equals.
-pub const SIGNED_EVIDENCE_ROLE_SCHEMAS: &[&str] = &[
-    "chio.capability.proof.v1",
-    "chio.proof.first-run.capability-proof.v1",
-    "chio.trust.root.v1",
-    "chio.proof.first-run.trust-roots.v1",
-    "chio.guard.decision.v1",
-    "chio.proof.first-run.guard-report.v1",
-    chio_core_types::signed_artifact::CHIO_PROOF_ROOM_RECEIPT_EVIDENCE_V1_SCHEMA,
-];
-
-/// Schemas an evidence graph node may declare for a signed evidence role.
-fn signed_role_wrapper_schemas(role: EvidenceNodeRole) -> &'static [&'static str] {
-    match role {
-        EvidenceNodeRole::Capability => CAPABILITY_ROLE_SCHEMAS,
-        EvidenceNodeRole::TrustRoot => TRUST_ROOT_ROLE_SCHEMAS,
-        EvidenceNodeRole::GuardDecision => GUARD_DECISION_ROLE_SCHEMAS,
-        EvidenceNodeRole::Receipt => RECEIPT_ROLE_SCHEMAS,
-        _ => &[],
-    }
-}
-
-fn verify_signed_role_artifact(
-    graph: &TransactionEvidenceGraph,
-    artifacts: &BTreeMap<String, Vec<u8>>,
-    role: EvidenceNodeRole,
-    signer_identity: Option<&str>,
-    signature: Option<&str>,
-    label: &'static str,
-) -> Result<(), TransactionPassportError> {
-    let signer_identity = signer_identity
-        .ok_or_else(|| minimal_governed_action_binding_error(format!("{label} signer missing")))?;
-    require_binding_value(signer_identity, "artifact signer")?;
-    let signature = signature.ok_or_else(|| {
-        minimal_governed_action_binding_error(format!("{label} signature missing"))
-    })?;
-    require_binding_value(signature, "artifact signature")?;
-    let public_key = minimal_self_certifying_public_key(signer_identity, label)?;
-    let signature = Signature::from_hex(signature).map_err(|error| {
-        minimal_governed_action_signature_error(format!("{label} signature invalid: {error}"))
-    })?;
-    let node = node_for_role(graph, role).ok_or_else(|| {
-        TransactionPassportError::InvalidEvidenceGraphArtifact(
-            "minimal governed action evidence missing".to_string(),
-        )
-    })?;
-    let schemas = signed_role_wrapper_schemas(role);
-    if schemas.is_empty() {
-        return Err(minimal_governed_action_binding_error(format!(
-            "{label} role is not a signed artifact"
-        )));
-    }
-    // The wrapper schema comes from the evidence graph node that binds this
-    // role; the artifact's own `schema` member is only checked for equality.
-    let schema_id = schemas
-        .iter()
-        .copied()
-        .find(|known| *known == node.schema)
-        .ok_or_else(|| {
-            let expected = match schemas {
-                [only] => (*only).to_string(),
-                _ => format!("one of {}", schemas.join(", ")),
-            };
-            minimal_governed_action_binding_error(format!("{label} schema is not {expected}"))
-        })?;
-    let bytes = artifact_bytes_for_node(node, artifacts)?;
-    let mut artifact: serde_json::Value = crate::decode_evidence_json(bytes)?;
-    let object = artifact.as_object_mut().ok_or_else(|| {
-        minimal_governed_action_binding_error(format!("{label} artifact must be an object"))
-    })?;
-    object.remove("signature");
-    if object.get("schema").and_then(serde_json::Value::as_str) != Some(schema_id) {
-        return Err(minimal_governed_action_binding_error(format!(
-            "{label} schema is not {schema_id}"
-        )));
-    }
-    let verified =
-        chio_core_types::crypto::verify_wrapped(&public_key, schema_id, &artifact, &signature)
-            .is_ok();
-    if verified {
-        Ok(())
-    } else {
-        Err(minimal_governed_action_signature_error(format!(
-            "{label} signature invalid"
-        )))
-    }
-}
-
-fn minimal_self_certifying_public_key(
-    identity: &str,
-    label: &'static str,
-) -> Result<PublicKey, TransactionPassportError> {
-    let public_key_hex = if let Some(public_key_hex) = identity.strip_prefix(DID_CHIO_PREFIX) {
-        if validate_sha256_hex(public_key_hex).is_err() {
-            return Err(minimal_governed_action_binding_error(format!(
-                "{label} signer is not self-certifying"
-            )));
-        }
-        public_key_hex
-    } else {
-        identity
-    };
-    PublicKey::from_hex(public_key_hex).map_err(|error| {
-        minimal_governed_action_binding_error(format!("{label} signer key invalid: {error}"))
-    })
-}
-
-fn validate_capability_window(
-    capability: &MinimalCapabilityProof,
-    evidence_graph_issued_at: DateTime<Utc>,
-) -> Result<(), TransactionPassportError> {
-    if let Some(not_before) = capability.not_before.as_deref() {
-        require_binding_value(not_before, "capability not_before")?;
-        let not_before = parse_rfc3339_utc(not_before, "capability not_before")?;
-        if not_before > evidence_graph_issued_at {
-            return Err(minimal_governed_action_binding_error(
-                "capability proof not valid at evidence graph issuance",
-            ));
-        }
-    }
-    require_binding_value(&capability.expires_at, "capability expires_at")?;
-    let expires_at = parse_rfc3339_utc(&capability.expires_at, "capability expires_at")?;
-    if expires_at <= evidence_graph_issued_at {
-        return Err(minimal_governed_action_binding_error(
-            "capability proof expired before evidence graph issuance",
-        ));
-    }
-    Ok(())
-}
-
-fn parse_rfc3339_utc(
-    value: &str,
-    field: &'static str,
-) -> Result<DateTime<Utc>, TransactionPassportError> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|timestamp| timestamp.with_timezone(&Utc))
-        .map_err(|_| minimal_governed_action_binding_error(format!("invalid {field}: {value}")))
-}
-
 fn minimal_governed_action_binding_error(message: impl Into<String>) -> TransactionPassportError {
     TransactionPassportError::InvalidEvidenceGraphArtifact(format!(
-        "minimal governed action evidence invalid: {}",
-        message.into()
-    ))
-}
-
-fn minimal_governed_action_signature_error(message: impl Into<String>) -> TransactionPassportError {
-    TransactionPassportError::EvidenceGraphBindingSignatureInvalid(format!(
-        "minimal governed action evidence invalid: {}",
-        message.into()
-    ))
-}
-
-fn minimal_governed_action_digest_error(message: impl Into<String>) -> TransactionPassportError {
-    TransactionPassportError::EvidenceGraphBindingDigestMismatch(format!(
         "minimal governed action evidence invalid: {}",
         message.into()
     ))
@@ -1328,11 +727,6 @@ fn node_for_role(
     graph.nodes.iter().find(|node| node.role == role)
 }
 
-fn governed_policy_anchor_node(graph: &TransactionEvidenceGraph) -> Option<&EvidenceNode> {
-    node_for_role(graph, EvidenceNodeRole::Policy)
-        .or_else(|| node_for_role(graph, EvidenceNodeRole::VerifierPolicy))
-}
-
 fn has_role_edge(
     graph: &TransactionEvidenceGraph,
     from: EvidenceNodeRole,
@@ -1340,22 +734,6 @@ fn has_role_edge(
     predicate: EvidenceEdgePredicate,
 ) -> bool {
     let Some(from_node) = node_for_role(graph, from) else {
-        return false;
-    };
-    let Some(to_node) = node_for_role(graph, to) else {
-        return false;
-    };
-    graph.edges.iter().any(|edge| {
-        edge.from == from_node.id && edge.to == to_node.id && edge.predicate == predicate
-    })
-}
-
-fn has_governed_policy_anchor_edge(
-    graph: &TransactionEvidenceGraph,
-    to: EvidenceNodeRole,
-    predicate: EvidenceEdgePredicate,
-) -> bool {
-    let Some(from_node) = governed_policy_anchor_node(graph) else {
         return false;
     };
     let Some(to_node) = node_for_role(graph, to) else {
@@ -1572,106 +950,4 @@ fn is_authority_edge_predicate_value(predicate: &str) -> bool {
         predicate,
         "authorizes" | "executes" | "leases" | "attenuates" | "settles"
     )
-}
-
-#[cfg(test)]
-mod signed_role_tests {
-    use super::*;
-    use chio_core_types::canonical::CanonicalBytes;
-    use chio_core_types::crypto::Keypair;
-    use chio_test_support::prelude::*;
-
-    const CAPABILITY_PROOF: &str = "chio.capability.proof.v1";
-    const FIRST_RUN_CAPABILITY_PROOF: &str = "chio.proof.first-run.capability-proof.v1";
-
-    fn graph_with_capability_node(schema: &str) -> TransactionEvidenceGraph {
-        let digest = "a".repeat(64);
-        serde_json::from_value(serde_json::json!({
-            "schema": TRANSACTION_EVIDENCE_GRAPH_SCHEMA_ID,
-            "id": "graph",
-            "issued_at": "2026-10-01T00:00:00Z",
-            "nodes": [{"id": digest, "sha256": digest, "schema": schema,
-                "path": "capability-proof.json", "role": "capability"}],
-            "edges": [],
-        }))
-        .test_expect("graph decodes")
-    }
-
-    fn signed_capability_artifact(
-        keypair: &Keypair,
-        schema: &str,
-    ) -> (BTreeMap<String, Vec<u8>>, String) {
-        let body = serde_json::json!({"schema": schema, "id": "capability-1"});
-        let canonical = CanonicalBytes::from_serializable(&body).test_expect("body canonicalizes");
-        let signature = keypair
-            .sign_wrapped(schema, &canonical)
-            .test_expect("body signs")
-            .to_hex();
-        let mut artifact = body;
-        artifact["signature"] = Value::String(signature.clone());
-        let bytes = serde_json::to_vec(&artifact).test_expect("artifact encodes");
-        (
-            BTreeMap::from([("capability-proof.json".to_string(), bytes)]),
-            signature,
-        )
-    }
-
-    #[test]
-    fn signed_role_verifies_under_the_graph_node_schema() {
-        let keypair = Keypair::from_seed(&[41; 32]);
-        let signer = keypair.public_key().to_hex();
-        let (artifacts, signature) = signed_capability_artifact(&keypair, CAPABILITY_PROOF);
-        verify_signed_role_artifact(
-            &graph_with_capability_node(CAPABILITY_PROOF),
-            &artifacts,
-            EvidenceNodeRole::Capability,
-            Some(&signer),
-            Some(&signature),
-            "capability proof",
-        )
-        .test_expect("artifact signed under its graph node schema verifies");
-    }
-
-    #[test]
-    fn signed_role_refuses_an_artifact_claiming_another_allowlisted_schema() {
-        let keypair = Keypair::from_seed(&[41; 32]);
-        let signer = keypair.public_key().to_hex();
-        let (artifacts, signature) =
-            signed_capability_artifact(&keypair, FIRST_RUN_CAPABILITY_PROOF);
-        let error = verify_signed_role_artifact(
-            &graph_with_capability_node(CAPABILITY_PROOF),
-            &artifacts,
-            EvidenceNodeRole::Capability,
-            Some(&signer),
-            Some(&signature),
-            "capability proof",
-        )
-        .test_expect_err("artifact schema must equal its graph node schema");
-        assert!(
-            error.to_string().contains("capability proof schema"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn signed_role_refuses_a_graph_node_schema_outside_the_role_allowlist() {
-        let keypair = Keypair::from_seed(&[41; 32]);
-        let signer = keypair.public_key().to_hex();
-        let (artifacts, signature) = signed_capability_artifact(&keypair, "chio.trust.root.v1");
-        let error = verify_signed_role_artifact(
-            &graph_with_capability_node("chio.trust.root.v1"),
-            &artifacts,
-            EvidenceNodeRole::Capability,
-            Some(&signer),
-            Some(&signature),
-            "capability proof",
-        )
-        .test_expect_err("capability node schema must be a capability schema");
-        assert!(
-            error
-                .to_string()
-                .contains("capability proof schema is not one of"),
-            "{error}"
-        );
-    }
 }

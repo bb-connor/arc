@@ -545,6 +545,9 @@ pub(crate) fn verify_epoch_record(
     verify_signed_status_epoch(
         &signed,
         &authorization(operator).map_err(FindingDenial::authority_invalid)?,
+        &operator
+            .role_keys()
+            .map_err(|error| FindingDenial::authority_invalid(error.to_string()))?,
     )
     .map_err(|error| FindingDenial::authority_invalid(error.to_string()))?;
     verify_epoch_freshness(&signed, now, max_epoch_age_secs)?;

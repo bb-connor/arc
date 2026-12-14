@@ -1,6 +1,7 @@
 use chio_core::receipt::lineage::{
     ReceiptLineageStatement, SignedExportEnvelope, SignedExportPayload,
 };
+use chio_core::crypto::RoleKeyResolver;
 use serde::de::DeserializeOwned;
 
 use super::*;
@@ -13,24 +14,63 @@ fn decode_signed_json<T: DeserializeOwned>(raw: &str) -> Result<T, ReceiptStoreE
         .map_err(ReceiptStoreError::from)
 }
 
+/// Verify a signed export under the service's role-scoped keys. The schema
+/// table names the role; a key the artifact carries is never trusted.
+pub(crate) fn verify_signed_export<T>(
+    envelope: &SignedExportEnvelope<T>,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), ReceiptStoreError>
+where
+    T: SignedExportPayload + Clone,
+{
+    envelope
+        .clone()
+        .verify(keys)
+        .map(|_| ())
+        .map_err(|error| {
+            ReceiptStoreError::Conflict(format!("signed export verification failed: {error}"))
+        })
+}
+
 /// Recheck persisted economy artifacts before reports or workflow comparisons
-/// consume them. A valid embedded signer proves integrity, not authorization.
+/// consume them.
 pub(crate) fn decode_verified_signed_export<T>(
     raw: &str,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<SignedExportEnvelope<T>, ReceiptStoreError>
 where
     T: DeserializeOwned + SignedExportPayload + Clone,
 {
     let envelope: SignedExportEnvelope<T> = decode_signed_json(raw)?;
-    if !envelope
-        .verify_signature(&envelope.signer_key)
-        .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-    {
-        return Err(ReceiptStoreError::Conflict(
-            "persisted signed export signature verification failed".to_owned(),
-        ));
-    }
+    verify_signed_export(&envelope, keys)?;
     Ok(envelope)
+}
+
+impl SqliteReceiptStore {
+    /// Pin the service's role-scoped keys for signed export artifacts
+    /// (market, claim, underwriting and credit records).
+    ///
+    /// Fail closed: a store opened without this builder refuses every signed
+    /// export write and every signed export read, so no artifact is accepted
+    /// or returned on the strength of a key it carries. Each artifact is
+    /// verified under the key these resolve for the role the schema table
+    /// names.
+    #[must_use]
+    pub fn with_export_signer_keys(
+        mut self,
+        keys: Arc<dyn RoleKeyResolver + Send + Sync>,
+    ) -> Self {
+        self.export_signer_keys = Some(keys);
+        self
+    }
+
+    pub(crate) fn export_signer_keys(
+        &self,
+    ) -> Result<Arc<dyn RoleKeyResolver + Send + Sync>, ReceiptStoreError> {
+        self.export_signer_keys.clone().ok_or_else(|| {
+            ReceiptStoreError::Conflict("signed export signer keys are not configured".to_owned())
+        })
+    }
 }
 
 pub(crate) fn decode_verified_lineage_statement(

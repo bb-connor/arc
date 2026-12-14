@@ -11,9 +11,6 @@
 //! - The verbatim trait surface ([`ProviderId`], [`Principal`],
 //!   [`ProvenanceStamp`], [`ToolInvocation`], [`VerdictResult`],
 //!   [`DenyReason`], [`ProviderError`], [`ProviderAdapter`]).
-//! - A [`provenance::sign_provenance`] helper that produces a stand-alone
-//!   [`provenance::SignedProvenance`] so downstream auditors can attest to a
-//!   stamp's identity without pulling the surrounding receipt.
 //! - The streaming state machine ([`stream`]) that gates buffered tool-call
 //!   blocks against a kernel verdict before they are forwarded.
 
@@ -21,13 +18,11 @@
 
 pub mod adapter;
 pub mod error;
-pub mod provenance;
 pub mod stream;
 pub mod types;
 
 pub use adapter::{ProviderAdapter, ProviderRequest, ProviderResponse, ToolResult};
 pub use error::ProviderError;
-pub use provenance::{sign_provenance, verify_signed_provenance, SignedProvenance};
 pub use stream::{
     BlockKind, BufferedBlock, StreamError, StreamEvent, StreamPhase,
     DEFAULT_MAX_BUFFERED_BLOCK_BYTES, DEFAULT_MAX_BUFFERED_RAW_FRAMES,

@@ -132,6 +132,9 @@ pub struct SqliteReceiptStore {
     pub(crate) receipt_sink_qualification: Option<Arc<ReceiptSinkQualification>>,
     /// Staged-rollout flag: read-only after open.
     pub(crate) incremental_verification: bool,
+    /// The service's role-scoped keys for signed export artifacts. Absent,
+    /// every signed export write and read refuses.
+    export_signer_keys: Option<Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync>>,
 }
 
 type FederatedShareSubjectCorpus = (
@@ -2173,7 +2176,7 @@ fn build_due_checkpoints_and_record(
 ) -> Option<ReceiptStoreError> {
     let signer = checkpoint_signer.as_ref()?;
     // Panic isolation: a panic mid-build
-    // (Merkle build, Ed25519 sign, serde) must not kill the writer thread.
+    // (Merkle build, ML-DSA sign, serde) must not kill the writer thread.
     // A committed or peer-adopted checkpoint can advance the verified head
     // before a later panic drops its frontier. Record `last_error` and rebuild.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

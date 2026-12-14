@@ -1315,7 +1315,7 @@ fn bind_durable_admission_kernel_identity(
     public_key: &PublicKey,
 ) -> Result<(), CliError> {
     let identity_path = durable_admission_kernel_identity_path(database_path)?;
-    let expected = public_key.to_hex();
+    let expected = public_key.id().to_hex();
     match std::fs::read_to_string(&identity_path) {
         Ok(stored) if stored.trim() == expected => Ok(()),
         Ok(_) => Err(CliError::cli_other_error(
@@ -1328,8 +1328,8 @@ fn bind_durable_admission_kernel_identity(
     }
 }
 
-fn write_durable_admission_kernel_identity(path: &Path, public_key: &str) -> Result<(), CliError> {
-    write_private_file_atomically(path, format!("{public_key}\n").as_bytes())
+fn write_durable_admission_kernel_identity(path: &Path, key_id: &str) -> Result<(), CliError> {
+    write_private_file_atomically(path, format!("{key_id}\n").as_bytes())
 }
 
 #[cfg(all(test, unix))]

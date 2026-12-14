@@ -58,7 +58,7 @@ impl HolderSubmissions {
         let now = unix_timestamp_now().test_unwrap();
         let holder = Keypair::from_seed(&[61; 32]);
         let scorecard = chio_reputation::compute_local_scorecard(
-            &holder.public_key().to_hex(),
+            &holder.public_key().id().to_hex(),
             now,
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),

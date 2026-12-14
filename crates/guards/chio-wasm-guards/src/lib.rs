@@ -119,9 +119,10 @@ pub use hot_reload::{
 pub use incident::{EvalTrace, IncidentError, IncidentWriter, ReloadIncident};
 #[cfg(not(loom))]
 pub use manifest::{
-    load_signature_sidecar, signature_sidecar_path, signed_module_message, verify_guard_signature,
+    load_signature_sidecar, sign_module, signature_sidecar_path, verify_guard_signature,
     verify_signed_module, write_signature_sidecar, GuardManifest, SignedWasmModule,
-    MANIFEST_FILENAME, SIGNATURE_SUFFIX, SUPPORTED_ABI_VERSIONS,
+    TrustedGuardModuleKeys, VerifiedModule, MANIFEST_FILENAME, SIGNATURE_SUFFIX,
+    SUPPORTED_ABI_VERSIONS, WASM_MODULE_SCHEMA,
 };
 #[cfg(not(loom))]
 pub use metrics::{
@@ -149,7 +150,7 @@ pub use observability::{
     HOST_GET_TIME_UNIX_SECS, HOST_LOG, RELOAD_APPLIED, RELOAD_CANARY_FAILED, RELOAD_ROLLED_BACK,
     SPAN_GUARD_EVALUATE, SPAN_GUARD_FETCH_BLOB, SPAN_GUARD_HOST_CALL, SPAN_GUARD_RELOAD,
     SPAN_GUARD_VERIFY, UNKNOWN_GUARD_DIGEST, VERDICT_ALLOW, VERDICT_DENY, VERDICT_ERROR,
-    VERDICT_REWRITE, VERIFY_MODE_ED25519, VERIFY_RESULT_FAIL, VERIFY_RESULT_OK,
+    VERDICT_REWRITE, VERIFY_MODE_ML_DSA_87, VERIFY_RESULT_FAIL, VERIFY_RESULT_OK,
 };
 #[cfg(not(loom))]
 pub use placeholders::{
@@ -159,8 +160,7 @@ pub use placeholders::{
 #[cfg(all(not(loom), feature = "wasmtime-runtime"))]
 pub use runtime::wasmtime_backend::{
     create_backend, detect_wasm_format, load_guards_from_policy, load_signed_guard, LoadError,
-    PolicyCustomGuard, PolicyCustomGuards, PolicyModuleSource, WasmFormat, WasmGuardHandle,
-    KNOWN_HOST_FUNCTIONS,
+    PolicyCustomGuard, PolicyCustomGuards, WasmFormat, WasmGuardHandle, KNOWN_HOST_FUNCTIONS,
 };
 #[cfg(not(loom))]
 pub use runtime::{backend::WasmGuardRuntime, guard::WasmGuard, module::LoadedModule};

@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 
 use chio_core::Keypair;
 use chio_revocation_oracle::{
-    Ed25519RootSigner, EpochRoot, PassportRevocationLeaf, PassportRevocationLeafKind,
-    SignedEpochRoot,
+    EpochRoot, PassportRevocationLeaf, PassportRevocationLeafKind, SignedEpochRoot,
 };
 use chio_security_types::clock::FixedClock;
 
@@ -21,8 +20,8 @@ use crate::passport_revocation_feed::{
     passport_revocation_leaves_page, sign_passport_revocation_root,
 };
 use crate::passport_revocation_feed::{
-    passport_revocation_root_signer_id, PassportRevocationFeedError, PassportRevocationLeavesPage,
-    PassportRevocationRootDocument, PASSPORT_REVOCATION_LEAVES_SCHEMA,
+    PassportRevocationFeedError, PassportRevocationLeavesPage, PassportRevocationRootDocument,
+    PASSPORT_REVOCATION_LEAVES_SCHEMA,
 };
 use crate::passport_revocation_mirror::PartnerRevocationSource;
 use crate::passport_revocation_mirror::{
@@ -53,8 +52,12 @@ fn revocation_partner(issuer: &str) -> RevocationPartner {
 
 fn signed(root: EpochRoot) -> Fallible<SignedEpochRoot> {
     let key = authority();
-    let signer = Ed25519RootSigner::new(passport_revocation_root_signer_id(&key.public_key()), key);
-    Ok(SignedEpochRoot::sign(root, &signer)?)
+    let signer =
+        chio_revocation_oracle::EpochRootAuthority::new(chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Revocation,
+            std::sync::Arc::new(key.clone()),
+        ))?;
+    Ok(signer.sign(&root)?)
 }
 
 struct Mirror {

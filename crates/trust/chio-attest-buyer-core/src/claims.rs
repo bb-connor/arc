@@ -12,9 +12,7 @@ pub const LEASE_SCOPE_BINDING_SCHEMA: &str = "chio.federation.lease-scope-bindin
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChioProofClaims {
-    pub bbs_reveal_set: bool,
     pub hidden_range_predicates: bool,
-    pub vc_data_integrity_bbs: bool,
     pub zkvm: bool,
 }
 
@@ -22,9 +20,7 @@ impl ChioProofClaims {
     #[must_use]
     pub fn supported() -> Self {
         Self {
-            bbs_reveal_set: true,
             hidden_range_predicates: false,
-            vc_data_integrity_bbs: false,
             zkvm: false,
         }
     }
@@ -34,7 +30,10 @@ impl ChioProofClaims {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PeerLadderBinding {
     pub kernel_id: String,
+    /// The peer's ExemptDsse passport key for bilateral envelopes.
     pub public_key: PublicKey,
+    /// The peer's independent Receipt key for the tool receipts it hosts.
+    pub receipt_public_key: PublicKey,
     pub ladder_manifest_ref: LadderManifestRef,
 }
 

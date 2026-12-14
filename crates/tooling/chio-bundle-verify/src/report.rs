@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::KeyId;
 use chio_core_types::receipt::body::ChioReceipt;
 use chio_core_types::receipt::evidence::EvidenceImportPackage;
 use chio_core_types::receipt::kinds::ReceiptKind;
@@ -98,7 +98,7 @@ pub struct ReceiptReport {
 #[serde(deny_unknown_fields)]
 pub struct VerificationReport {
     pub schema: String,
-    pub envelope_signer: PublicKey,
+    pub envelope_signer: KeyId,
     pub manifest_sha256: String,
     pub required_columns: Vec<ReportColumn>,
     pub receipts: Vec<ReceiptReport>,
@@ -227,7 +227,7 @@ fn column_report(
         .collect();
     let mut report = VerificationReport {
         schema: BUNDLE_VERIFY_REPORT_SCHEMA.to_string(),
-        envelope_signer: package.envelope.signer_key.clone(),
+        envelope_signer: package.envelope.signer,
         manifest_sha256,
         required_columns: trust.required_columns.clone(),
         receipts,

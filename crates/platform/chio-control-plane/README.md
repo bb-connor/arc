@@ -65,7 +65,6 @@ authenticated client; `build_public_client` supports public discovery reads.
 | Feature | Default | Effect |
 |---------|---------|--------|
 | `default` | Enabled, empty | Enables no optional crate features. |
-| `fuzz` | Disabled | Exposes the Unix active-response authority protocol fuzz entrypoint. |
 
 The kernel dependency always enables its `finding-market` feature. This crate
 has no finding-market Cargo switch; serving depends on configured authorities

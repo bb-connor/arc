@@ -53,9 +53,9 @@ and action lists. The caller executes the declared rollback actions.
 
 ## Status
 
-The artifact and validation surface is implemented. `SignedAutonomous*` and
-`SignedCapitalPool*` aliases use `SignedExportEnvelope`; callers must verify
-signatures and resolve referenced authority independently. Validators do not
+The artifact and validation surface is implemented. The bodies are unsigned:
+their schema ids are registered as `unsigned-body`, and no signer exists for
+them. Callers resolve referenced authority independently. Validators do not
 prove that an action ran, a reserve exists, or a rollback occurred. Authority
 limits such as daily decision counts require runtime accounting by the caller.
 
