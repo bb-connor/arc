@@ -435,7 +435,7 @@ fn two_checkpoints(
 
 #[test]
 fn checkpoint_transparency_records_match_derived_chain() {
-    let checkpoints = two_checkpoints(&Keypair::generate());
+    let checkpoints = two_checkpoints(&kernel_checkpoint_keypair(2));
     let summary =
         verify_transparency(&checkpoints, None, &carried_keys(&checkpoints)).test_unwrap();
     verify_transparency(&checkpoints, Some(&summary), &carried_keys(&checkpoints)).test_unwrap();
@@ -443,7 +443,7 @@ fn checkpoint_transparency_records_match_derived_chain() {
 
 #[test]
 fn checkpoint_transparency_verification_fails_closed_on_duplicate_checkpoint_fork() {
-    let keypair = Keypair::generate();
+    let keypair = kernel_checkpoint_keypair(2);
     let mut checkpoints = two_checkpoints(&keypair);
     let fork = build_checkpoint_with_previous(
         2,

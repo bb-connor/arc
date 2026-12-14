@@ -234,12 +234,18 @@ pub fn manifest_for_bundle(bundle: &EvidenceExportBundle) -> EvidenceExportManif
     }
 }
 
-/// The distinct keys `checkpoints` carry, pinned as Checkpoint keys.
+/// The fixture Checkpoint keys the signers of `checkpoints` name, pinned as
+/// Checkpoint keys. A checkpoint names its signer by id only, so each id is
+/// looked up among [`kernel_checkpoint_keypair`]s.
 pub fn carried_keys(checkpoints: &[KernelCheckpoint]) -> DisjointRoleKeys {
     let mut keys: Vec<PublicKey> = Vec::new();
     for checkpoint in checkpoints {
-        if !keys.contains(&checkpoint.body.kernel_key) {
-            keys.push(checkpoint.body.kernel_key.clone());
+        let key = (0..8)
+            .map(|index| kernel_checkpoint_keypair(index).public_key())
+            .find(|key| key.id() == checkpoint.body.signer)
+            .test_unwrap();
+        if !keys.contains(&key) {
+            keys.push(key);
         }
     }
     DisjointRoleKeys::from_pins(keys.into_iter().map(|key| (AuthorityRole::Checkpoint, key)))
