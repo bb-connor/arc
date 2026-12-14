@@ -7,9 +7,8 @@ use chio_core_types::{
 use serde::{Deserialize, Serialize};
 
 use crate::schema::{
-    CHIO_PHEROMONE_QUERY_REPORT_SCHEMA, CHIO_RUNTIME_ADMISSION_REPORT_SCHEMA,
-    CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA, CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA,
-    CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA,
+    CHIO_PHEROMONE_QUERY_REPORT_SCHEMA, CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA,
+    CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA, CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,6 +413,9 @@ pub struct BuyerAttestationReviewSource {
 pub struct BuyerAttestationReviewTrustContext<'a> {
     pub verifier_trust_bundle: &'a serde_json::Value,
     pub verification_context: &'a serde_json::Value,
+    /// The buyer's independently configured Receipt keys. Packaged receipts
+    /// verify only under these pins, never under a key the package carries.
+    pub trusted_receipt_keys: &'a chio_kernel::receipt_store::TrustedKernelKeys,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -493,12 +495,6 @@ pub struct RuntimeAdmissionReport {
     pub pheromone_policy_decision: Option<RuntimePheromonePolicyDecision>,
     pub receipt_metadata: serde_json::Value,
 }
-
-impl SignedExportPayload for RuntimeAdmissionReport {
-    const SCHEMA_ID: &'static str = CHIO_RUNTIME_ADMISSION_REPORT_SCHEMA;
-}
-
-pub type SignedRuntimeAdmissionReport = SignedExportEnvelope<RuntimeAdmissionReport>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

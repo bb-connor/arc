@@ -137,7 +137,7 @@ fn default_service_name() -> String {
 /// Pre-computed authority for a receipt.
 ///
 /// Receipt signing already performs (or can perform) the three crypto
-/// checks below: SHA-256 canonical receipt id, Ed25519 signature
+/// checks below: SHA-256 canonical receipt id, signature
 /// verification, and SHA-256 action parameter hash. Stashing the
 /// results into this struct at sign time lets hot-path consumers
 /// (notably the telemetry span exporter, which receives every signed
@@ -148,11 +148,11 @@ fn default_service_name() -> String {
 pub struct ReceiptAuthorityFields {
     /// Whether the receipt id matches `chio_receipt_id(receipt.body())`.
     pub receipt_id_valid: bool,
-    /// Whether the Ed25519 signature over the canonical body verifies.
+    /// Whether the signature verifies under a configured Receipt key.
     pub signature_valid: bool,
     /// Whether the action parameter hash matches the canonical action.
     pub parameter_hash_valid: bool,
-    /// Whether the receipt's kernel key is in the operator trust set.
+    /// Whether the receipt's signer is in the operator trust set.
     pub signer_trusted: bool,
 }
 
@@ -168,16 +168,19 @@ impl ReceiptAuthorityFields {
     /// `verify`, to keep the work off the hot path.
     pub fn verify(
         receipt: &ChioReceipt,
-        trusted_kernel_keys: Option<&std::collections::BTreeSet<String>>,
+        trusted_kernel_keys: Option<&chio_kernel::receipt_store::TrustedKernelKeys>,
     ) -> Self {
         let receipt_id_valid = chio_receipt_id(&receipt.body())
             .map(|id| id == receipt.id)
             .unwrap_or(false);
-        let signature_valid = receipt.verify_integrity_embedded_key().unwrap_or(false);
+        // The receipt names its signer by id only. Without an operator-pinned
+        // Receipt key there is nothing to verify against.
+        let pinned = trusted_kernel_keys
+            .and_then(|trusted| trusted.keys().find(|key| key.id() == receipt.signer));
+        let signer_trusted = pinned.is_some();
+        let signature_valid =
+            pinned.is_some_and(|key| receipt.verify_signature(key).unwrap_or(false));
         let parameter_hash_valid = receipt.action.verify_hash().unwrap_or(false);
-        let signer_trusted = trusted_kernel_keys
-            .map(|trusted| trusted.contains(&receipt.kernel_key.to_hex()))
-            .unwrap_or(false);
         Self {
             receipt_id_valid,
             signature_valid,
@@ -197,7 +200,7 @@ impl ReceiptAuthorityFields {
 ///
 /// # Hot-path consideration
 ///
-/// This entry point runs three SHA-256 / Ed25519 verifications per
+/// This entry point runs three SHA-256 and signature verifications per
 /// receipt on every call. Span export typically runs in batches with
 /// high throughput, so callers that already know the authority verdict
 /// (for example, the kernel signer right after a successful sign)
@@ -206,7 +209,7 @@ impl ReceiptAuthorityFields {
 pub fn receipt_to_span(
     receipt: &ChioReceipt,
     session_trace_id: &str,
-    trusted_kernel_keys: Option<&std::collections::BTreeSet<String>>,
+    trusted_kernel_keys: Option<&chio_kernel::receipt_store::TrustedKernelKeys>,
 ) -> ReceiptSpan {
     let authority = ReceiptAuthorityFields::verify(receipt, trusted_kernel_keys);
     receipt_to_span_with_authority(receipt, session_trace_id, &authority)
@@ -218,7 +221,7 @@ pub fn receipt_to_span(
 /// Callers that already know the receipt is signature-, id-, and
 /// parameter-hash-valid (typically because they just signed it) can
 /// pass a populated `ReceiptAuthorityFields` here to avoid re-running
-/// the three SHA-256 / Ed25519 verifications on every span export.
+/// the three SHA-256 and signature verifications on every span export.
 ///
 /// Note: the only fields the authority struct contributes to the span
 /// are `chio.authorized`, `chio.signer_trusted`,
@@ -316,7 +319,8 @@ pub fn receipt_to_span_with_authority(
     ];
 
     // Add deny reason if applicable.
-    if let Some(chio_core::receipt::decision::Decision::Deny { reason, guard }) = &receipt.decision {
+    if let Some(chio_core::receipt::decision::Decision::Deny { reason, guard }) = &receipt.decision
+    {
         attributes.push(SpanAttribute {
             key: "chio.deny_reason".to_string(),
             value: reason.clone(),
@@ -345,11 +349,7 @@ pub fn receipt_to_span_with_authority(
                 },
                 SpanAttribute {
                     key: "guard.details".to_string(),
-                    value: ev
-                        .details
-                        .as_deref()
-                        .unwrap_or("")
-                        .to_string(),
+                    value: ev.details.as_deref().unwrap_or("").to_string(),
                 },
             ],
         })
@@ -370,9 +370,7 @@ pub fn receipt_to_span_with_authority(
 }
 
 /// Convert a compliance certificate event into a span event on the session root span.
-pub fn compliance_certificate_event(
-    cert: &ComplianceCertificateBody,
-) -> SpanEvent {
+pub fn compliance_certificate_event(cert: &ComplianceCertificateBody) -> SpanEvent {
     let timestamp_nanos = cert.issued_at.saturating_mul(1_000_000_000);
 
     SpanEvent {
@@ -518,27 +516,24 @@ impl JsonFileExporter {
 
 impl ReceiptSpanExporter for JsonFileExporter {
     fn export(&self, spans: &[ReceiptSpan]) -> Result<usize, TelemetryExportError> {
-        let path = self.path.lock().map_err(|e| {
-            TelemetryExportError::ExportFailed(format!("lock poisoned: {e}"))
-        })?;
+        let path = self
+            .path
+            .lock()
+            .map_err(|e| TelemetryExportError::ExportFailed(format!("lock poisoned: {e}")))?;
 
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(path.as_str())
-            .map_err(|e| {
-                TelemetryExportError::ExportFailed(format!("failed to open file: {e}"))
-            })?;
+            .map_err(|e| TelemetryExportError::ExportFailed(format!("failed to open file: {e}")))?;
 
         let mut count = 0;
         for span in spans {
-            let json = serde_json::to_string(span).map_err(|e| {
-                TelemetryExportError::SerializationFailed(format!("{e}"))
-            })?;
+            let json = serde_json::to_string(span)
+                .map_err(|e| TelemetryExportError::SerializationFailed(format!("{e}")))?;
             use std::io::Write;
-            writeln!(file, "{json}").map_err(|e| {
-                TelemetryExportError::ExportFailed(format!("write failed: {e}"))
-            })?;
+            writeln!(file, "{json}")
+                .map_err(|e| TelemetryExportError::ExportFailed(format!("write failed: {e}")))?;
             count += 1;
         }
 

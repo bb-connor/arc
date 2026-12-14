@@ -40,9 +40,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use chio_core_types::capability::attenuation::{scope_hash, validate_attenuation};
+use chio_core_types::capability::attenuation::DelegationLink;
 use chio_core_types::capability::token::CapabilityToken;
 use chio_core_types::crypto::{canonical_json_bytes, sha256_hex};
-use chio_kernel::{ChioKernel, ToolCallRequest, ToolCallResponse, Verdict};
+use chio_kernel::authority::Clock;
+use chio_kernel::{ChioKernel, KernelAuthoritySnapshot, ToolCallRequest, ToolCallResponse, Verdict};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -217,7 +219,11 @@ impl ProcessRuntime {
         validate_id(id)?;
         limits.validate()?;
         self.require_trusted_issuer(capability)?;
-        verify_capability(capability)?;
+        verify_capability(
+            capability,
+            &self.kernel.authority_snapshot(),
+            self.kernel.authority_clock().as_ref(),
+        )?;
         if !capability.delegation_chain.is_empty() {
             return Err(ProcessError::Invalid(
                 "a root process requires a root capability",
@@ -237,7 +243,11 @@ impl ProcessRuntime {
     ) -> Result<ProcessSnapshot, ProcessError> {
         validate_id(child_id)?;
         self.require_trusted_issuer(capability)?;
-        verify_capability(capability)?;
+        verify_capability(
+            capability,
+            &self.kernel.authority_snapshot(),
+            self.kernel.authority_clock().as_ref(),
+        )?;
         self.with_store(|store| store.spawn(parent_id, child_id, capability, validate_child))
     }
 
@@ -654,12 +664,48 @@ fn validate_id(id: &str) -> Result<(), ProcessError> {
     Ok(())
 }
 
-fn verify_capability(capability: &CapabilityToken) -> Result<(), ProcessError> {
+/// Verify the issuer signature under a current kernel Capability key, every
+/// delegation hop and the validity window through the kernel's role-aware path.
+fn verify_capability(
+    capability: &CapabilityToken,
+    authorities: &KernelAuthoritySnapshot,
+    clock: &dyn Clock,
+) -> Result<(), ProcessError> {
     capability.validate_schema()?;
-    if !capability.verify_integrity_embedded_key()? {
-        return Err(ProcessError::Invalid("invalid capability signature"));
+    if authorities
+        .current_capability_issuer(&capability.issuer)
+        .is_none()
+    {
+        return Err(ProcessError::Invalid(
+            "capability issuer is not a current kernel Capability key",
+        ));
     }
+    chio_kernel_core::verify_capability(capability, authorities, clock)
+        .map_err(|_| ProcessError::Invalid("invalid capability signature"))?;
     Ok(())
+}
+
+/// Verify the shape and every signed delegation hop of a host-issued child
+/// under the key each hop's delegator id names. The issuer signature is
+/// verified by the kernel when the child is presented.
+fn verify_capability_links(capability: &CapabilityToken) -> Result<(), ProcessError> {
+    capability.validate_schema()?;
+    capability.validate_ordinary_delegation()?;
+    Ok(())
+}
+
+/// Verify the final hop under the trusted parent Subject.
+fn verify_parent_link(
+    parent: &CapabilityToken,
+    child: &CapabilityToken,
+    link: &DelegationLink,
+) -> Result<bool, ProcessError> {
+    let delegator = child
+        .keys
+        .as_ref()
+        .and_then(|keys| keys.get(&parent.subject))
+        .ok_or(ProcessError::Invalid("missing parent Subject key"))?;
+    Ok(link.verify_signature(delegator)?)
 }
 
 fn validate_child(parent: &CapabilityToken, child: &CapabilityToken) -> Result<(), ProcessError> {
@@ -685,8 +731,8 @@ fn validate_child(parent: &CapabilityToken, child: &CapabilityToken) -> Result<(
         || link.capability_id != parent.id
         || link.delegator != parent.subject
         || link.delegatee != child.subject
-        || link.scope_hash.as_ref() != Some(&scope_hash(&parent.scope)?)
-        || !link.verify_integrity_embedded_key()?
+        || link.scope_hash != scope_hash(&parent.scope)?
+        || !verify_parent_link(parent, child, link)?
     {
         return Err(ProcessError::Invalid(
             "child is not a signed direct delegation of this parent",

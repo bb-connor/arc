@@ -48,7 +48,7 @@ fn cold_adapter() -> Result<BedrockAdapter, ProviderError> {
         "bedrock-latency",
         "Bedrock Converse Latency",
         "0.1.0",
-        "deadbeef",
+        chio_core::Keypair::generate().public_key().id(),
         "arn:aws:iam::123456789012:role/ChioLatencyBenchRole",
         "123456789012",
     )

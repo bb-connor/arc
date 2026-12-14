@@ -66,8 +66,14 @@ fn ordinary_and_nested_fallback_retire_the_denied_grants_runtime_episode() -> Te
         body.scope.grants[0].max_invocations = Some(0);
         body.scope.grants.push(fallback);
         let signer = Keypair::generate();
-        body.issuer = signer.public_key();
-        fixture.request.capability = CapabilityToken::sign(body, &signer)?;
+        body.issuer = signer.public_key().id();
+        fixture.request.capability = CapabilityToken::sign(
+            body,
+            &chio_core_types::crypto::RoleSigner::new(
+                chio_core_types::crypto::AuthorityRole::Capability,
+                std::sync::Arc::new(signer.clone()),
+            ),
+        )?;
         let kernel = fixture.kernel(fixture.hook()?, true, false)?;
         let response = if nested {
             let request = &fixture.request;
