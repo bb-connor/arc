@@ -60,7 +60,8 @@ impl ChioKernel {
             session_roots,
         } = selection;
         let snapshot = authority.snapshot.as_ref();
-        let response_authority = ResponseAuthority::authenticated(snapshot, verified);
+        let response_authority =
+            ResponseAuthority::authenticated(snapshot, authority.tenant, verified);
         // Keep each refusal paired with the candidate that failed. Only
         // a completed validation can authenticate an ungoverned request.
         let mut budget_error = None;

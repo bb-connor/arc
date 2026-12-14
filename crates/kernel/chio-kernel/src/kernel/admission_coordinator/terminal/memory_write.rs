@@ -1,5 +1,6 @@
 //! Historical verification cannot authorize a new lineage signature.
 use super::*;
+use crate::kernel::receipt_identity::ReceiptTenant;
 use crate::kernel::responses::{FindingWriteAuthority, ResponseAuthority};
 use crate::memory_provenance::{
     classify_memory_action, MemoryActionKind, FINDING_DELIVERY_RECEIPT_ID_ARGUMENT,
@@ -36,8 +37,10 @@ impl ChioKernel {
         if !verified.same_verified_body(admitted) {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }
+        let persisted = binding.to_persisted();
+        let tenant = ReceiptTenant::from_bound(persisted.authenticated_tenant_id.as_str());
         let authority = FindingWriteAuthority::Durable {
-            authority: ResponseAuthority::authenticated(snapshot, admitted),
+            authority: ResponseAuthority::authenticated(snapshot, tenant, admitted),
             binding,
             fresh: &fresh,
         };
