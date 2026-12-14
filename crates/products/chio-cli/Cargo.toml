@@ -23,7 +23,6 @@ async-trait = { workspace = true }
 chio-appraisal = { workspace = true }
 chio-arena = { workspace = true }
 chio-api-protect = { workspace = true }
-chio-active-response-authority = { workspace = true }
 chio-attest-buyer-core = { workspace = true }
 chio-federation-authority = { workspace = true }
 chio-attest-loopback = { workspace = true }
@@ -63,6 +62,7 @@ chio-listing = { workspace = true }
 chio-log-redact = { workspace = true }
 chio-metrics-spec = { workspace = true }
 chio-manifest = { workspace = true }
+chio-pki = { workspace = true }
 chio-policy = { workspace = true }
 chio-process = { workspace = true, features = ["worker-server", "mailboxes"] }
 chio-proof-room = { workspace = true }

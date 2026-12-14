@@ -8,16 +8,14 @@ mod room;
 mod transaction_error;
 use super::*;
 use artifacts::*;
-use chio_errors::_generated::error_codes::TRANSACTION_TRANSPARENCY_PREVIEW_NOT_ALLOWED;
 use escrow_ledger::load_commerce_escrow_ledger_bytes;
 use std::collections::{BTreeMap, BTreeSet};
 use transaction_error::{
     artifact_digest_mismatch, artifact_schema_invalid, claim_rejected, graph_not_closed,
-    is_transparency_preview_not_allowed_code, map_commerce_proof_error,
-    map_crypto_context_proof_error, map_disclosure_lineage_proof_error, map_proof_error,
-    map_public_settlement_proof_error, map_runtime_proof_error,
-    map_selective_disclosure_proof_error, map_swarm_proof_error, proof_verify_exit_code,
-    required_claim_missing, runtime_proof_rejected, verifier_feature_unsupported,
+    map_commerce_proof_error, map_disclosure_lineage_proof_error, map_proof_error,
+    map_public_settlement_proof_error, map_runtime_proof_error, map_swarm_proof_error,
+    proof_verify_exit_code, required_claim_missing, runtime_proof_rejected,
+    verifier_feature_unsupported,
 };
 
 #[path = "proof/env.rs"]
@@ -28,7 +26,7 @@ use proof_env::{
     cognition_market_proof_trust_from_env,
     commerce_trusted_event_authority_receipt_kernel_keys_from_env,
     commerce_trusted_payment_signer_keys_from_env, commerce_trusted_provider_keys_from_env,
-    disclosure_lineage_verifier_trust_from_env, enterprise_trusted_approval_signer_keys_from_env,
+    enterprise_trusted_approval_signer_keys_from_env,
     enterprise_trusted_receipt_kernel_keys_from_env,
     enterprise_trusted_risk_comptroller_signer_keys_from_env,
     public_settlement_verifier_trust_from_env, runtime_trust_from_env,
@@ -62,7 +60,6 @@ const CLAIM_PREFIX_COMMERCE: &str = "claim.commerce.";
 const CLAIM_PREFIX_TRANSACTION: &str = "claim.transaction.";
 const CLAIM_PREFIX_MARKET: &str = "claim.market.";
 const CLAIM_PREFIX_FINDING: &str = "claim.finding.";
-const CLAIM_DISCLOSURE_CRYPTO_CONTEXT_BOUND: &str = "claim.disclosure.crypto_context_bound";
 const STANDALONE_TRANSACTION_VERIFIED_CLAIMS: [&str; 6] = [
     "claim.transaction.passport_root_verified",
     "claim.transaction.evidence_graph_digest_bound",
@@ -1231,16 +1228,14 @@ fn push_local_proof_family_report(
             push_checked_local_family_report(family_reports, claim_requirements, spec, report)
         }
         LocalProofFamilyRoute::DisclosureLineage => {
-            let bundle = load_disclosure_lineage_bundle_from_graph(
-                bundle_dir,
-                evidence_graph_bytes,
-                claim_requirements.requires_claim(CLAIM_DISCLOSURE_CRYPTO_CONTEXT_BOUND),
-            )?;
-            let trust = disclosure_lineage_verifier_trust_from_env()?;
-            let report = chio_selective_disclosure::verify_disclosure_lineage_bundle_with_trust(
-                &bundle, &trust,
-            )
-            .map_err(map_disclosure_lineage_proof_error)?;
+            // The lineage and its crypto context report are unsigned and the
+            // BBS proof path is deleted: the verifier binds structure only and
+            // never reports a crypto context claim, so a policy requiring one
+            // is refused as a missing claim.
+            let bundle =
+                load_disclosure_lineage_bundle_from_graph(bundle_dir, evidence_graph_bytes)?;
+            let report = chio_selective_disclosure::verify_disclosure_lineage_bundle(&bundle)
+                .map_err(map_disclosure_lineage_proof_error)?;
             push_checked_local_family_report(family_reports, claim_requirements, spec, report)
         }
         LocalProofFamilyRoute::Swarm => {
@@ -2276,7 +2271,6 @@ fn transaction_report_verifies_claim(report: &serde_json::Value, required_claim:
 fn load_disclosure_lineage_bundle_from_graph(
     bundle_dir: &Path,
     evidence_graph_bytes: &[u8],
-    require_crypto_context_material: bool,
 ) -> Result<chio_selective_disclosure::DisclosureLineageBundle, CliError> {
     let graph = parse_graph_artifact_paths(evidence_graph_bytes)?;
     let capsule: chio_selective_disclosure::DisclosureCapsule = load_required_graph_json_artifact(
@@ -2318,39 +2312,6 @@ fn load_disclosure_lineage_bundle_from_graph(
             chio_selective_disclosure::DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
             "disclosure lineage",
         )?;
-    let report_claims_crypto_context = crypto_context_report.as_ref().is_some_and(|report| {
-        report
-            .verified_claims
-            .iter()
-            .any(|claim| claim == CLAIM_DISCLOSURE_CRYPTO_CONTEXT_BOUND)
-    });
-    if require_crypto_context_material || report_claims_crypto_context {
-        if let Some(report) = &crypto_context_report {
-            let context =
-                load_required_disclosure_crypto_verification_context(bundle_dir, &graph.nodes)?;
-            ensure_disclosure_crypto_context_matches_report(&context, report)?;
-            let proof =
-                load_required_disclosure_selective_disclosure_proof(bundle_dir, &graph.nodes)?;
-            let projection_manifest =
-                load_required_disclosure_bbs_projection_manifest(bundle_dir, &graph.nodes)?;
-            let transparency_inclusion =
-                load_required_disclosure_transparency_inclusion_proof_for_anchored_context(
-                    bundle_dir,
-                    &graph.nodes,
-                    &context,
-                    &privacy_profile,
-                )?;
-            ensure_disclosure_selective_disclosure_proof_matches_context(
-                &capsule,
-                &proof,
-                &projection_manifest,
-                transparency_inclusion.as_ref(),
-                &context,
-                &privacy_profile,
-                report,
-            )?;
-        }
-    }
 
     Ok(chio_selective_disclosure::DisclosureLineageBundle {
         capsule,
@@ -2359,314 +2320,6 @@ fn load_disclosure_lineage_bundle_from_graph(
         leakage_ledger,
         crypto_context_report,
     })
-}
-
-fn load_required_disclosure_crypto_verification_context(
-    bundle_dir: &Path,
-    nodes: &[GraphArtifactNode],
-) -> Result<chio_selective_disclosure::CryptoVerificationContext, CliError> {
-    let matches = graph_nodes_by_role(nodes, "crypto-verification-context");
-    match matches.as_slice() {
-        [node] => load_graph_json_artifact(
-            bundle_dir,
-            node,
-            chio_selective_disclosure::CRYPTO_VERIFICATION_CONTEXT_SCHEMA_V1,
-            "disclosure lineage",
-        ),
-        [] => Err(verifier_feature_unsupported(
-            "proof verify: missing disclosure crypto verification context".to_string(),
-        )),
-        _ => Err(artifact_schema_invalid(
-            "proof verify: multiple disclosure crypto verification contexts".to_string(),
-        )),
-    }
-}
-
-fn ensure_disclosure_crypto_context_matches_report(
-    context: &chio_selective_disclosure::CryptoVerificationContext,
-    report: &chio_selective_disclosure::DisclosureCryptoContextReport,
-) -> Result<(), CliError> {
-    if context.context_id != report.context_id {
-        return Err(claim_rejected(
-            "proof verify: disclosure crypto verification context id mismatch".to_string(),
-        ));
-    }
-    if context.artifact_ref != report.artifact_ref {
-        return Err(claim_rejected(
-            "proof verify: disclosure crypto verification context artifact mismatch".to_string(),
-        ));
-    }
-    if context.proof_mechanism != "bbs" {
-        return Err(verifier_feature_unsupported(
-            "proof verify: disclosure crypto verification context must use bbs".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn load_required_disclosure_selective_disclosure_proof(
-    bundle_dir: &Path,
-    nodes: &[GraphArtifactNode],
-) -> Result<chio_selective_disclosure::SelectiveDisclosureProof, CliError> {
-    let matches = graph_nodes_by_role(nodes, "selective-disclosure-proof");
-    match matches.as_slice() {
-        [node] => load_graph_json_artifact(
-            bundle_dir,
-            node,
-            chio_selective_disclosure::SELECTIVE_DISCLOSURE_PROOF_SCHEMA_V1,
-            "disclosure lineage",
-        ),
-        [] => Err(verifier_feature_unsupported(
-            "proof verify: missing disclosure selective disclosure proof".to_string(),
-        )),
-        _ => Err(artifact_schema_invalid(
-            "proof verify: multiple disclosure selective disclosure proofs".to_string(),
-        )),
-    }
-}
-
-fn load_required_disclosure_bbs_projection_manifest(
-    bundle_dir: &Path,
-    nodes: &[GraphArtifactNode],
-) -> Result<chio_selective_disclosure::BbsProjectionManifest, CliError> {
-    let matches = graph_nodes_by_role(nodes, "bbs-projection-manifest");
-    match matches.as_slice() {
-        [node] => load_graph_json_artifact(
-            bundle_dir,
-            node,
-            chio_selective_disclosure::BBS_PROJECTION_MANIFEST_SCHEMA_V1,
-            "disclosure lineage",
-        ),
-        [] => Err(graph_not_closed(
-            "proof verify: missing disclosure BBS projection manifest".to_string(),
-        )),
-        _ => Err(artifact_schema_invalid(
-            "proof verify: multiple disclosure BBS projection manifests".to_string(),
-        )),
-    }
-}
-
-fn load_required_disclosure_transparency_inclusion_proof_for_anchored_context(
-    bundle_dir: &Path,
-    nodes: &[GraphArtifactNode],
-    context: &chio_selective_disclosure::CryptoVerificationContext,
-    profile: &chio_selective_disclosure::DisclosureVerifierPrivacyProfile,
-) -> Result<Option<chio_selective_disclosure::TransparencyInclusionProof>, CliError> {
-    if context.transparency_state < chio_selective_disclosure::TransparencyState::Anchored
-        && profile.required_transparency_state
-            < chio_selective_disclosure::TransparencyState::Anchored
-    {
-        return Ok(None);
-    }
-    let matches = graph_nodes_by_role(nodes, "transparency-inclusion-proof");
-    match matches.as_slice() {
-        [node] => load_graph_json_artifact(
-            bundle_dir,
-            node,
-            chio_selective_disclosure::TRANSPARENCY_INCLUSION_PROOF_SCHEMA_V1,
-            "disclosure lineage",
-        )
-        .map(Some),
-        [] => Err(graph_not_closed(
-            "proof verify: missing disclosure transparency inclusion proof".to_string(),
-        )),
-        _ => Err(artifact_schema_invalid(
-            "proof verify: multiple disclosure transparency inclusion proofs".to_string(),
-        )),
-    }
-}
-
-fn ensure_disclosure_selective_disclosure_proof_matches_context(
-    capsule: &chio_selective_disclosure::DisclosureCapsule,
-    proof: &chio_selective_disclosure::SelectiveDisclosureProof,
-    projection_manifest: &chio_selective_disclosure::BbsProjectionManifest,
-    transparency_inclusion: Option<&chio_selective_disclosure::TransparencyInclusionProof>,
-    context: &chio_selective_disclosure::CryptoVerificationContext,
-    profile: &chio_selective_disclosure::DisclosureVerifierPrivacyProfile,
-    report: &chio_selective_disclosure::DisclosureCryptoContextReport,
-) -> Result<(), CliError> {
-    ensure_projection_manifest_declares_capsule_hidden_predicates(capsule, projection_manifest)?;
-    chio_selective_disclosure::verify_bbs_projection_manifest(proof, projection_manifest).map_err(
-        |error| map_selective_disclosure_proof_error(&error, format!("proof verify: {error}")),
-    )?;
-    if let Some(inclusion) = transparency_inclusion {
-        chio_selective_disclosure::verify_transparency_inclusion_proof(proof, inclusion).map_err(
-            |error| map_selective_disclosure_proof_error(&error, format!("proof verify: {error}")),
-        )?;
-    }
-    if report.projection_manifest_ref != projection_manifest.manifest_id {
-        return Err(claim_rejected(
-            "proof verify: disclosure crypto report projection manifest ref mismatch".to_string(),
-        ));
-    }
-
-    let public_key_bytes = hex::decode(&proof.issuer_public_key_hex).map_err(|error| {
-        claim_rejected(format!(
-            "proof verify: malformed disclosure proof issuer public key: {error}"
-        ))
-    })?;
-    let issuer_fingerprint = chio_core::sha256_hex(&public_key_bytes);
-    if issuer_fingerprint != proof.issuer_fingerprint {
-        return Err(claim_rejected(
-            "proof verify: disclosure proof issuer public key fingerprint mismatch".to_string(),
-        ));
-    }
-
-    let mut registry = chio_selective_disclosure::InMemoryIssuerRegistry::default();
-    registry.insert(
-        proof.issuer_fingerprint.clone(),
-        proof.issuer_public_key_hex.clone(),
-    );
-
-    let mut proof_context = context.clone();
-    proof_context.artifact_ref = proof.subject_sha256_hex.clone();
-    let recomputed = chio_selective_disclosure::verify_selective_disclosure_with_context(
-        proof,
-        &registry,
-        &proof_context,
-        profile,
-    )
-    .map_err(|error| {
-        map_crypto_context_proof_error(
-            &error,
-            format!("proof verify: disclosure selective disclosure proof rejected: {error}"),
-        )
-    })?;
-
-    if recomputed.verdict != chio_selective_disclosure::DisclosureContextVerdict::Verified {
-        let rejected_codes = recomputed
-            .rejected_checks
-            .iter()
-            .map(|check| check.code.as_str())
-            .collect::<Vec<_>>();
-        let message = format!(
-            "proof verify: {}: disclosure crypto context rejected",
-            rejected_codes.join(", ")
-        );
-        return if rejected_codes
-            .iter()
-            .any(|code| is_transparency_preview_not_allowed_code(code))
-        {
-            Err(CliError::registry_error(
-                &TRANSACTION_TRANSPARENCY_PREVIEW_NOT_ALLOWED,
-                message,
-            ))
-        } else {
-            Err(claim_rejected(message))
-        };
-    }
-    if !recomputed.cryptographic_proof_verified {
-        return Err(claim_rejected(
-            "proof verify: disclosure cryptographic proof was not verified".to_string(),
-        ));
-    }
-    if report.projection_manifest_ref != recomputed.projection_manifest_ref {
-        return Err(claim_rejected(
-            "proof verify: disclosure crypto report projection manifest ref mismatch".to_string(),
-        ));
-    }
-
-    ensure_same_string_set(
-        "disclosure crypto report verified claims",
-        &report.verified_claims,
-        &recomputed.verified_claims,
-    )?;
-    ensure_same_string_set(
-        "disclosure crypto report disclosed fields",
-        &report.disclosed_fields,
-        &recomputed.disclosed_fields,
-    )?;
-    Ok(())
-}
-
-fn ensure_projection_manifest_declares_capsule_hidden_predicates(
-    capsule: &chio_selective_disclosure::DisclosureCapsule,
-    projection_manifest: &chio_selective_disclosure::BbsProjectionManifest,
-) -> Result<(), CliError> {
-    let declared = projection_manifest
-        .hidden_predicates
-        .iter()
-        .map(|predicate| (predicate.predicate_id.as_str(), predicate))
-        .collect::<BTreeMap<_, _>>();
-    if declared.len() != projection_manifest.hidden_predicates.len() {
-        return Err(claim_rejected(
-            "proof verify: disclosure projection manifest has duplicate hidden predicates"
-                .to_string(),
-        ));
-    }
-    for predicate in &capsule.hidden_predicates {
-        let Some(declared_predicate) = declared.get(predicate.predicate_id.as_str()) else {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate missing from projection manifest: {}",
-                predicate.predicate_id
-            )));
-        };
-        if declared_predicate.field != predicate.field {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate field mismatch with projection manifest: {}",
-                predicate.predicate_id
-            )));
-        }
-        if declared_predicate.operator != predicate.operator {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate operator mismatch with projection manifest: {}",
-                predicate.predicate_id
-            )));
-        }
-        let projection_slot = u16::try_from(predicate.projection_slot).map_err(|_| {
-            claim_rejected(format!(
-                "proof verify: disclosure hidden predicate projection slot out of range: {}",
-                predicate.predicate_id
-            ))
-        })?;
-        let Some(slot) = projection_manifest
-            .message_slots
-            .iter()
-            .find(|slot| slot.slot == projection_slot)
-        else {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate projection slot missing from projection manifest: {}",
-                predicate.predicate_id
-            )));
-        };
-        if slot.field != predicate.field {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate projection slot field mismatch with projection manifest: {}",
-                predicate.predicate_id
-            )));
-        }
-        if slot.disclosure != chio_selective_disclosure::BbsProjectionDisclosure::Hidden {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate projection slot is not hidden in projection manifest: {}",
-                predicate.predicate_id
-            )));
-        }
-        if let Some(expected_value_sha256) = declared_predicate.value_sha256.as_deref() {
-            let actual_value_sha256 = chio_core::sha256_hex(predicate.operand.as_bytes());
-            if expected_value_sha256 != actual_value_sha256 {
-                return Err(artifact_digest_mismatch(format!(
-                    "proof verify: disclosure hidden predicate value hash mismatch with projection manifest: {}",
-                    predicate.predicate_id
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn ensure_same_string_set(
-    label: &str,
-    actual: &[String],
-    expected: &[String],
-) -> Result<(), CliError> {
-    let actual = actual.iter().map(String::as_str).collect::<BTreeSet<_>>();
-    let expected = expected.iter().map(String::as_str).collect::<BTreeSet<_>>();
-    if actual != expected {
-        return Err(claim_rejected(format!(
-            "proof verify: {label} did not match recomputed BBS verification"
-        )));
-    }
-    Ok(())
 }
 
 fn load_swarm_authority_bundle_from_graph(

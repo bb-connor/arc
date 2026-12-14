@@ -18,7 +18,6 @@
 //   MCP-compatible edge over stdio for stock MCP clients.
 
 mod active_defense_migration;
-mod active_response_authority;
 mod admin;
 mod archive;
 mod cert;
@@ -96,26 +95,25 @@ use crate::policy::load_policy;
 #[path = "cli/types.rs"]
 mod types_cli;
 pub(crate) use types_cli::{
-    ApiCommands, ArenaCommands, AuthorityDeploymentCommands, AuthorityStoreCommands, CertCommands,
-    CertifyCommands, CertifyRegistryCommands, CheckMode, ChioAttestCommands, ChioBuyerCommands,
-    ChioFederationCommands, ChioRuntimeQuoteCommands, ChioSupplyChainCommands, Cli, Commands,
-    CommerceCommands, ConformanceCommands, DidCommands, EvidenceCommands,
+    ApiCommands, ArenaCommands, CertCommands, CertifyCommands, CertifyRegistryCommands, CheckMode,
+    ChioAttestCommands, ChioBuyerCommands, ChioFederationCommands, ChioRuntimeQuoteCommands, Cli,
+    Commands, CommerceCommands, ConformanceCommands, DidCommands, EvidenceCommands,
     EvidenceFederationPolicyCommands, GuardBlocklistCommands, GuardCommands, GuardMarketCommands,
     LineageCommands, McpCommands, OutputFormat, PassportChallengeCommands, PassportCommands,
     PassportIssuanceCommands, PassportOid4vpCommands, PassportPolicyCommands,
-    PassportStatusCommands, PolicyAnalysisFailOn, PolicyCommands, ProofCollectKind, ProofCommands,
-    ProofDoctorScenario, ProofExportRedactProfile, ProofFixtureCommands, ProofVerifyRequirement,
-    ReceiptCheckpointCommands, ReceiptCommands, ReceiptRetentionCommands, ReplayArgs,
-    ReplaySubcommand, ReputationCommands, SecurityCommands, SettleCommands, TrafficArgs,
-    TrustAuthorizationContextCommands, TrustBehavioralFeedCommands, TrustCapitalAllocationCommands,
-    TrustCapitalBookCommands, TrustCapitalInstructionCommands, TrustCommands, TrustConfigCommands,
-    TrustCreditBacktestCommands, TrustCreditBondCommands, TrustCreditFacilityCommands,
-    TrustCreditLossLifecycleCommands, TrustCreditScorecardCommands, TrustEmergencyCommands,
-    TrustEvidenceShareCommands, TrustExposureLedgerCommands, TrustFederationPolicyCommands,
-    TrustLiabilityMarketCommands, TrustLiabilityProviderCommands, TrustProviderCommands,
-    TrustProviderRiskPackageCommands, TrustRuntimeAttestationAppraisalCommands,
-    TrustUnderwritingAppealCommands, TrustUnderwritingDecisionCommands,
-    TrustUnderwritingInputCommands, WorkflowCommands,
+    PassportStatusCommands, PkiCommands, PkiLeafUsage, PolicyAnalysisFailOn, PolicyCommands,
+    ProofCollectKind, ProofCommands, ProofDoctorScenario, ProofExportRedactProfile,
+    ProofFixtureCommands, ProofVerifyRequirement, ReceiptCheckpointCommands, ReceiptCommands,
+    ReceiptRetentionCommands, ReplayArgs, ReplaySubcommand, ReputationCommands, SecurityCommands,
+    SettleCommands, TrafficArgs, TrustAuthorizationContextCommands, TrustBehavioralFeedCommands,
+    TrustCapitalAllocationCommands, TrustCapitalBookCommands, TrustCapitalInstructionCommands,
+    TrustCommands, TrustConfigCommands, TrustCreditBacktestCommands, TrustCreditBondCommands,
+    TrustCreditFacilityCommands, TrustCreditLossLifecycleCommands, TrustCreditScorecardCommands,
+    TrustEmergencyCommands, TrustEvidenceShareCommands, TrustExposureLedgerCommands,
+    TrustFederationPolicyCommands, TrustLiabilityMarketCommands, TrustLiabilityProviderCommands,
+    TrustProviderCommands, TrustProviderRiskPackageCommands,
+    TrustRuntimeAttestationAppraisalCommands, TrustUnderwritingAppealCommands,
+    TrustUnderwritingDecisionCommands, TrustUnderwritingInputCommands, WorkflowCommands,
 };
 pub(crate) use types_cli::{
     FindingChallengeClassArg, FindingCommands, FindingOperatorCommands, FindingPackageCommands,
@@ -187,7 +185,8 @@ mod runtime_cli;
 pub(crate) use runtime_cli::{
     cmd_api_protect, cmd_check, cmd_mcp_serve, cmd_mcp_serve_http, cmd_run, cmd_start,
     cmd_trust_revoke, cmd_trust_serve, cmd_trust_status, load_roster_policy,
-    parse_capital_authority_keys, require_local_capital_authority, require_receipt_db_path,
+    parse_capital_authority_keys, require_federation_identity_keys,
+    require_local_capital_authority, require_receipt_db_path,
 };
 #[path = "cli/runtime/trust_reports.rs"]
 mod runtime_trust_reports;

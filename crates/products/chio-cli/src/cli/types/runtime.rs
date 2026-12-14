@@ -61,12 +61,6 @@ pub(crate) enum ChioAttestCommands {
         command: ChioBuyerCommands,
     },
 
-    /// Verify Sigstore-backed supply-chain attestations.
-    SupplyChain {
-        #[command(subcommand)]
-        command: ChioSupplyChainCommands,
-    },
-
     /// Verify runtime quote evidence.
     RuntimeQuote {
         #[command(subcommand)]
@@ -165,32 +159,6 @@ pub(crate) enum ChioBuyerCommands {
         /// Output path for explanation.
         #[arg(long, value_name = "PATH")]
         out: PathBuf,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ChioSupplyChainCommands {
-    /// Verify a Sigstore bundle against the artifact bytes and expected identity.
-    Verify {
-        /// Artifact bytes covered by the Sigstore bundle.
-        #[arg(long, value_name = "PATH")]
-        artifact: PathBuf,
-
-        /// Sigstore bundle JSON.
-        #[arg(long, value_name = "PATH")]
-        bundle: PathBuf,
-
-        /// Fulcio certificate identity SAN regex expected on the signing cert.
-        #[arg(long = "issuer-san-regex", value_name = "REGEX")]
-        issuer_san_regex: String,
-
-        /// Fulcio certificate OIDC issuer expected on the signing cert.
-        #[arg(long = "issuer-oidc", value_name = "URL")]
-        issuer_oidc: String,
-
-        /// Optional output path for a verification report. Defaults to stdout.
-        #[arg(long, value_name = "PATH")]
-        report: Option<PathBuf>,
     },
 }
 
@@ -524,15 +492,6 @@ pub(crate) enum GuardCommands {
         /// Registry host allowed to use HTTP instead of HTTPS.
         #[arg(long = "allow-http-registry")]
         allow_http_registry: Vec<String>,
-        /// Optional Sigstore bundle JSON to cache alongside the pulled artifact.
-        #[arg(long = "sigstore-bundle", value_name = "PATH")]
-        sigstore_bundle: Option<PathBuf>,
-        /// Fulcio certificate identity SAN regex required for Sigstore cache admission.
-        #[arg(long = "sigstore-identity-regex", value_name = "REGEX")]
-        sigstore_identity_regex: Option<String>,
-        /// OIDC issuer expected on the Sigstore certificate.
-        #[arg(long = "sigstore-oidc-issuer", value_name = "URL")]
-        sigstore_oidc_issuer: Option<String>,
     },
 
     /// Manage the local guard digest blocklist.
