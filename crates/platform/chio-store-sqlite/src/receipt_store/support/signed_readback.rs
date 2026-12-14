@@ -48,8 +48,13 @@ where
 
 impl SqliteReceiptStore {
     /// Pin the service's role-scoped keys for signed export artifacts
-    /// (market, claim, underwriting and credit records). Without them every
-    /// signed export write and read refuses.
+    /// (market, claim, underwriting and credit records).
+    ///
+    /// Fail closed: a store opened without this builder refuses every signed
+    /// export write and every signed export read, so no artifact is accepted
+    /// or returned on the strength of a key it carries. Each artifact is
+    /// verified under the key these resolve for the role the schema table
+    /// names.
     #[must_use]
     pub fn with_export_signer_keys(
         mut self,

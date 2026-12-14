@@ -36,14 +36,13 @@ const MAX_RUNTIME_IDENTIFIER_BYTES: usize = 128;
 const MAX_LEASE_TTL_MS: u64 = 5 * 60 * 1_000;
 const MAX_BURN_REASON_BYTES: usize = 256;
 
-/// One coordinator call. `quorum_now` is the trusted clock in the unit of
-/// the authorization body's `issuedAt` and `expiresAt`.
+/// One coordinator call. Quorum checks take the store's trusted clock,
+/// converted once by [`quorum_time`].
 pub struct QuorumCollectionRequest<'a> {
     pub body: &'a QuorumAuthorizationBodyV1,
     pub context: &'a QuorumExecutionContext<'a>,
     pub slot_anchor: &'a dyn QuorumSlotAnchorWriter,
     pub coordinator_id: &'a str,
-    pub quorum_now: u64,
 }
 
 struct ValidatedRequest {
@@ -175,7 +174,7 @@ impl SqliteQuorumStore {
         let bind = verify_quorum_authorization_slot_bind(
             request.body,
             request.context,
-            request.quorum_now,
+            quorum_time(trusted_now_unix_ms),
         )?;
         let anchored = request
             .slot_anchor
@@ -184,7 +183,7 @@ impl SqliteQuorumStore {
         let bound = verify_bound_quorum_authorization_slot(
             request.body,
             request.context,
-            request.quorum_now,
+            quorum_time(trusted_now_unix_ms),
         )?;
         let bound_checkpoint_id = bound.checkpoint().checkpoint_id()?;
         if anchored.checkpoint.checkpoint_id()? != bound_checkpoint_id {
@@ -366,7 +365,7 @@ impl SqliteQuorumStore {
                     &proof,
                     request.context,
                     availability_receipt,
-                    request.quorum_now,
+                    quorum_time(trusted_now_unix_ms),
                 )?;
                 let previous_version = stored.row_version;
                 stored.state = QuorumCollectionState::CertificateReady;
@@ -394,7 +393,7 @@ impl SqliteQuorumStore {
                     &proof,
                     request.context,
                     availability_receipt,
-                    request.quorum_now,
+                    quorum_time(trusted_now_unix_ms),
                 )?;
                 (proof, completion)
             }
@@ -412,7 +411,7 @@ impl SqliteQuorumStore {
             &proof,
             &bound,
             request.context,
-            request.quorum_now,
+            quorum_time(trusted_now_unix_ms),
         )?;
         let previous_version = stored.row_version;
         stored.state = QuorumCollectionState::Completed;
@@ -451,7 +450,7 @@ impl SqliteQuorumStore {
                 "completed collection session cannot be canceled",
             ));
         }
-        self.burn_external_slot(&stored, request)?;
+        self.burn_external_slot(&stored, request, trusted_now_unix_ms)?;
         if stored.state != QuorumCollectionState::Burned {
             self.mark_burned(
                 &mut stored,
@@ -500,6 +499,7 @@ impl SqliteQuorumStore {
         &self,
         stored: &StoredCollection,
         request: &QuorumCollectionRequest<'_>,
+        trusted_now_unix_ms: u64,
     ) -> Result<(), QuorumStoreError> {
         let bound = stored_bound_checkpoint(stored)?;
         let trust = request.context.history.trust;
@@ -520,7 +520,7 @@ impl SqliteQuorumStore {
                     request.body,
                     &bound,
                     trust,
-                    request.quorum_now,
+                    quorum_time(trusted_now_unix_ms),
                 )?;
                 request
                     .slot_anchor
@@ -534,7 +534,7 @@ impl SqliteQuorumStore {
             &bound,
             &burned,
             trust,
-            request.quorum_now,
+            quorum_time(trusted_now_unix_ms),
         )?;
         Ok(())
     }
@@ -652,7 +652,7 @@ impl SqliteQuorumStore {
                 let verified = verify_bound_quorum_authorization_slot(
                     request.body,
                     request.context,
-                    request.quorum_now,
+                    quorum_time(trusted_now_unix_ms),
                 )?;
                 if verified.checkpoint().checkpoint_id()?.to_hex() != stored.bound_checkpoint_id {
                     return Err(QuorumStoreError::Conflict(
@@ -674,7 +674,7 @@ impl SqliteQuorumStore {
                     &bound,
                     &anchored,
                     request.context.history.trust,
-                    request.quorum_now,
+                    quorum_time(trusted_now_unix_ms),
                 )?;
                 if stored.state == QuorumCollectionState::Completed {
                     return Err(invalid(
@@ -704,7 +704,7 @@ impl SqliteQuorumStore {
                     &proof,
                     &bound,
                     request.context,
-                    request.quorum_now,
+                    quorum_time(trusted_now_unix_ms),
                 )?;
                 match stored.state {
                     QuorumCollectionState::CertificateReady | QuorumCollectionState::Completed => {
@@ -766,9 +766,8 @@ impl SqliteQuorumStore {
             context: request.context,
             slot_anchor: request.slot_anchor,
             coordinator_id: request.coordinator_id,
-            quorum_now: request.quorum_now,
         };
-        self.burn_external_slot(&stored, &original)?;
+        self.burn_external_slot(&stored, &original, trusted_now_unix_ms)?;
         if stored.state != QuorumCollectionState::Burned {
             self.mark_burned(
                 &mut stored,
@@ -942,6 +941,13 @@ fn advance_record(
     stored.updated_at_unix_ms = trusted_now_unix_ms;
     stored.record_digest = collection_record_digest(stored)?;
     Ok(())
+}
+
+/// Quorum bodies, rosters and checkpoints count whole seconds. This is the
+/// one place the store's millisecond clock enters them, rounded down so a
+/// window never opens early.
+pub(super) const fn quorum_time(trusted_now_unix_ms: u64) -> u64 {
+    trusted_now_unix_ms / 1_000
 }
 
 fn lease_expiry(now: u64, ttl: u64) -> Result<u64, QuorumStoreError> {
