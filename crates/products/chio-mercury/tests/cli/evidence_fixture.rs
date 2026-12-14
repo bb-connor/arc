@@ -78,7 +78,7 @@ pub(super) fn kernel_trust_file(key: &chio_core::crypto::PublicKey) -> PathBuf {
     let path = unique_path("chio-mercury-verifier-trust", ".json");
     let trust = serde_json::json!({
         "schema": "chio.verifier-trust.v1",
-        "kernel_keys": [key.to_hex()],
+        "kernels": [{"receipt": key.to_hex()}],
         "exchange_keys": [],
         "root_policy_keys": [],
     });

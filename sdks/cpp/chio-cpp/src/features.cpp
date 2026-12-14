@@ -99,18 +99,6 @@ Result<std::string> RandomNonceGenerator::generate_nonce() {
   return Result<std::string>::success(detail::random_hex(16));
 }
 
-StaticSeedKeyProvider::StaticSeedKeyProvider(std::string seed_hex)
-    : seed_hex_(std::move(seed_hex)) {}
-
-Result<std::string> StaticSeedKeyProvider::ed25519_seed_hex() {
-  if (seed_hex_.empty()) {
-    return Result<std::string>::failure(
-        Error{ErrorCode::Protocol, "seed is empty",
-              "StaticSeedKeyProvider::ed25519_seed_hex"});
-  }
-  return Result<std::string>::success(seed_hex_);
-}
-
 DpopProofBuilder::DpopProofBuilder(DpopReplayAuthority authority)
     : authority_(std::move(authority)) {}
 
@@ -134,11 +122,6 @@ DpopProofBuilder& DpopProofBuilder::action_args_json(std::string value) {
   return *this;
 }
 
-DpopProofBuilder& DpopProofBuilder::key_provider(KeyProviderPtr value) {
-  key_provider_ = std::move(value);
-  return *this;
-}
-
 DpopProofBuilder& DpopProofBuilder::nonce_generator(NonceGeneratorPtr value) {
   nonce_generator_ = std::move(value);
   return *this;
@@ -150,16 +133,7 @@ DpopProofBuilder& DpopProofBuilder::clock(ClockPtr value) {
 }
 
 Result<DpopProof> DpopProofBuilder::build() const {
-  if (!key_provider_) {
-    return Result<DpopProof>::failure(
-        Error{ErrorCode::Protocol, "key provider is required", "DpopProofBuilder::build"});
-  }
   auto params = params_;
-  auto seed = key_provider_->ed25519_seed_hex();
-  if (!seed) {
-    return Result<DpopProof>::failure(seed.error());
-  }
-  params.agent_seed_hex = seed.value();
   if (params.nonce.empty()) {
     auto generator = nonce_generator_ ? nonce_generator_
                                       : std::make_shared<RandomNonceGenerator>();
@@ -176,27 +150,19 @@ Result<DpopProof> DpopProofBuilder::build() const {
   return sign_dpop_proof(params, authority_);
 }
 
-ReceiptVerifier::ReceiptVerifier(std::shared_ptr<ReceiptQueryClient> remote_query)
-    : remote_query_(std::move(remote_query)) {}
+ReceiptVerifier::ReceiptVerifier(invariants::TrustInputs trust)
+    : trust_(std::move(trust)) {}
 
-Result<std::string> ReceiptVerifier::verify_local(std::string receipt_json) const {
-  return invariants::verify_receipt_json(receipt_json);
+Result<std::string> ReceiptVerifier::verify(const std::string& receipt_json) const {
+  return invariants::verify_receipt_json(receipt_json, trust_);
 }
 
-Result<std::string> ReceiptVerifier::verify(
-    std::string receipt_json,
-    const std::map<std::string, std::string>& fallback_query) const {
-  auto local = verify_local(std::move(receipt_json));
-  if (local || !remote_query_) {
-    return local;
-  }
-  return remote_query_->query(fallback_query);
-}
-
-CapabilityVerifier::CapabilityVerifier(ClockPtr clock,
+CapabilityVerifier::CapabilityVerifier(invariants::TrustInputs trust,
+                                       ClockPtr clock,
                                        std::uint32_t max_delegation_depth,
                                        RevocationHook revocation_hook)
-    : clock_(std::move(clock)),
+    : trust_(std::move(trust)),
+      clock_(std::move(clock)),
       max_delegation_depth_(max_delegation_depth),
       revocation_hook_(std::move(revocation_hook)) {}
 
@@ -214,7 +180,7 @@ Result<std::string> CapabilityVerifier::verify(std::string capability_json) cons
     }
   }
   const auto now = clock_ ? clock_->now_unix_secs() : SystemClock().now_unix_secs();
-  return invariants::verify_capability_json(capability_json, now, max_delegation_depth_);
+  return invariants::verify_capability_json(capability_json, trust_, now, max_delegation_depth_);
 }
 
 ToolClient::ToolClient(Session& session, std::string name)

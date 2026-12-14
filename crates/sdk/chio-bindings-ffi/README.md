@@ -18,7 +18,7 @@ use chio_bindings_ffi::{
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(chio_ffi_abi_version(), 1);
+    assert_eq!(chio_ffi_abi_version(), 2);
     let input = CString::new(r#"{"z":1,"a":2}"#)?;
     let result = chio_canonicalize_json(input.as_ptr());
     // SAFETY: this live Rust-owned result contains result.data.len bytes.
@@ -46,8 +46,8 @@ arbitrary pointer addresses.
 
 `ChioFfiResult` carries status `0` (success), `1` (error), `2` (caught panic), or
 `3` (null argument), plus a numeric error code and data buffer. Success data may
-be canonical text, a hex digest, a boolean string, or a JSON report. A successful
-verification call can return false validity fields. Always inspect its payload.
+be canonical text, a hex digest, a boolean string, or a JSON report. A verified
+receipt may carry a denial. Inspect its decision before using the evidence.
 
 Every returned nonempty buffer, including an error message, must be released
 exactly once with `chio_buffer_free`, retaining the original pointer and length.
@@ -58,13 +58,25 @@ across threads; the ABI owns no shared session or callback state.
 release, and the two hash functions execute outside that wrapper; invalid pointer
 use and aborting panics remain outside its containment guarantee.
 
-## Status
+## ABI 2 verification inputs
 
-Implemented as an internal library with `publish = false` and no declared Cargo
-features. Capability checks return signature, chain-shape, and time evidence.
-Receipt verification needs the trusted-signers entrypoint for `ok` or
-`authorized` to become true. Run `cargo test -p chio-bindings-ffi` for ABI buffer,
-error, signing, receipt-trust, and symbol-snapshot tests.
+Pass each key table as a JSON array of two-string arrays
+`[[key_id, public_key_text], ...]`. Pass independent pins separately as
+`[[role, key_id], ...]`. Both inputs have a 1 MiB limit each. Use the closed
+snake_case role names, 64 lowercase hex digits per KeyId, and canonical
+`pk1.` and `sig1.` text. Scope manifest pins to the configured server.
+Do not derive pins, expected role, signer, schema or server from the artifact.
+
+- `chio_verify_json` verifies detached single-role wrapper evidence. It
+  refuses generic custody statements. It does not validate application fields.
+- `chio_verify_capability_json` checks direct issuer and time evidence.
+  Delegated inputs require independent parent evidence and currently fail.
+- `chio_verify_receipt_json` checks signature and body integrity. It supplies
+  no sealed history, replay permission or execution authority.
+- `chio_verify_signed_manifest_json` checks a pinned manifest for the expected server.
+
+There is no seed, signing or custody issuance export. Integration requires
+the migrated artifact types and approved cross-language vectors.
 
 ## Related
 
