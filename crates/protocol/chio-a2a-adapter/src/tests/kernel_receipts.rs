@@ -1,6 +1,55 @@
 use super::*;
 
-use chio_kernel::{RuntimeAdmissionContext, RuntimeAdmissionDecision, RuntimeAdmissionHook};
+use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
+use chio_kernel::{
+    AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, RuntimeAdmissionContext,
+    RuntimeAdmissionDecision, RuntimeAdmissionHook,
+};
+
+/// A kernel with one generated signing key per authority role that pins
+/// `issuer` as its only capability issuer.
+fn test_kernel(issuer: &Keypair) -> ChioKernel {
+    let signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: signer(AuthorityRole::Receipt),
+            dispatch: signer(AuthorityRole::Dispatch),
+            capability: signer(AuthorityRole::Capability),
+            checkpoint: Some(signer(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .expect("install test authorities");
+    ChioKernel::new(KernelConfig {
+        authorities: Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: KeySet::from_untrusted_keys([issuer.public_key()])
+            .expect("pin capability issuer"),
+        capability_trust_roots: Default::default(),
+        max_delegation_depth: 5,
+        policy_hash: "test-policy".to_string(),
+        allow_sampling: false,
+        allow_sampling_tool_use: false,
+        allow_elicitation: false,
+        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
+        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
+        require_web3_evidence: false,
+        allow_ephemeral_receipt_log: true,
+        allow_ephemeral_revocation_store: true,
+        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+        retention_config: None,
+        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
+        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
+    })
+    .expect("build test kernel")
+}
+
+/// `issuer` as a Capability-role signer.
+fn capability_signer(issuer: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone()))
+}
 
 struct DenyingA2aRuntimeAdmissionHook;
 
@@ -41,31 +90,14 @@ async fn kernel_e2e_a2a_invocation_produces_allow_receipt() {
     let server_id = adapter.server_id().to_string();
     let expected_server_id = server_id.clone();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-a2a".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: server_id.clone(),
@@ -84,7 +116,7 @@ async fn kernel_e2e_a2a_invocation_produces_allow_receipt() {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .expect("sign capability");
 
@@ -94,7 +126,7 @@ async fn kernel_e2e_a2a_invocation_produces_allow_receipt() {
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "Summarize the current blood pressure guidance",
                 "metadata": { "origin": "kernel-test" }
@@ -142,24 +174,7 @@ async fn kernel_e2e_a2a_runtime_admission_denies_before_send_message() {
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.set_runtime_admission_hook(Arc::new(DenyingA2aRuntimeAdmissionHook));
     kernel.register_tool_server(Box::new(adapter));
 
@@ -169,7 +184,7 @@ async fn kernel_e2e_a2a_runtime_admission_denies_before_send_message() {
             capability: test_capability(&issuer, &subject, &server_id, "cap-a2a-runtime-denied"),
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "this must not reach the remote A2A server"
             }),
@@ -219,24 +234,7 @@ async fn kernel_e2e_a2a_query_api_key_invocation_produces_allow_receipt() {
     .expect("discover query-auth adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-query-auth");
@@ -246,7 +244,7 @@ async fn kernel_e2e_a2a_query_api_key_invocation_produces_allow_receipt() {
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "answer the question"
             }),
@@ -293,24 +291,7 @@ async fn kernel_e2e_a2a_basic_auth_invocation_produces_allow_receipt() {
     .expect("discover basic-auth adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-basic-auth");
@@ -320,7 +301,7 @@ async fn kernel_e2e_a2a_basic_auth_invocation_produces_allow_receipt() {
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "answer the question"
             }),
@@ -375,24 +356,7 @@ async fn kernel_e2e_a2a_mtls_invocation_produces_allow_receipt() {
     let server_id = adapter.server_id().to_string();
     let expected_server_id = server_id.clone();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-mtls");
@@ -402,7 +366,7 @@ async fn kernel_e2e_a2a_mtls_invocation_produces_allow_receipt() {
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "Summarize the current blood pressure guidance"
             }),
@@ -451,31 +415,14 @@ async fn kernel_e2e_a2a_get_task_follow_up_produces_allow_receipt() {
     let server_id = adapter.server_id().to_string();
     let expected_server_id = server_id.clone();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-a2a-follow-up".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: server_id.clone(),
@@ -494,7 +441,7 @@ async fn kernel_e2e_a2a_get_task_follow_up_produces_allow_receipt() {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .expect("sign capability");
 
@@ -504,7 +451,7 @@ async fn kernel_e2e_a2a_get_task_follow_up_produces_allow_receipt() {
             capability: capability.clone(),
             tool_name: "research".to_string(),
             server_id: server_id.clone(),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "Begin longer research task",
                 "return_immediately": true
@@ -536,7 +483,7 @@ async fn kernel_e2e_a2a_get_task_follow_up_produces_allow_receipt() {
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "get_task": {
                     "id": "task-1",
@@ -591,24 +538,7 @@ async fn kernel_e2e_a2a_deferred_get_task_runtime_admission_denies_before_remote
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-follow-up-denied");
@@ -618,7 +548,7 @@ async fn kernel_e2e_a2a_deferred_get_task_runtime_admission_denies_before_remote
             capability: capability.clone(),
             tool_name: "research".to_string(),
             server_id: server_id.clone(),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "Begin longer research task",
                 "return_immediately": true
@@ -649,7 +579,7 @@ async fn kernel_e2e_a2a_deferred_get_task_runtime_admission_denies_before_remote
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "get_task": {
                     "id": "task-1",
@@ -717,24 +647,7 @@ async fn kernel_e2e_a2a_cancel_task_produces_allow_receipt() {
     let server_id = adapter.server_id().to_string();
     seed_a2a_task(&adapter, "research", "task-1");
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-cancel");
@@ -744,7 +657,7 @@ async fn kernel_e2e_a2a_cancel_task_produces_allow_receipt() {
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "cancel_task": {
                     "id": "task-1",
@@ -792,24 +705,7 @@ async fn kernel_e2e_a2a_streaming_invocation_produces_allow_receipt() {
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-stream");
@@ -819,7 +715,7 @@ async fn kernel_e2e_a2a_streaming_invocation_produces_allow_receipt() {
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "Stream the answer",
                 "stream": true
@@ -864,24 +760,7 @@ async fn kernel_e2e_a2a_incomplete_streaming_invocation_produces_incomplete_rece
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-stream-incomplete");
@@ -891,7 +770,7 @@ async fn kernel_e2e_a2a_incomplete_streaming_invocation_produces_incomplete_rece
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "Stream the answer",
                 "stream": true
@@ -941,24 +820,7 @@ async fn kernel_e2e_a2a_subscribe_task_produces_allow_receipt() {
     let server_id = adapter.server_id().to_string();
     seed_a2a_task(&adapter, "research", "task-1");
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-subscribe");
@@ -968,7 +830,7 @@ async fn kernel_e2e_a2a_subscribe_task_produces_allow_receipt() {
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "subscribe_task": { "id": "task-1" }
             }),
@@ -1015,24 +877,7 @@ async fn kernel_e2e_a2a_incomplete_subscribe_task_produces_incomplete_receipt() 
     let server_id = adapter.server_id().to_string();
     seed_a2a_task(&adapter, "research", "task-1");
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(
@@ -1047,7 +892,7 @@ async fn kernel_e2e_a2a_incomplete_subscribe_task_produces_incomplete_receipt() 
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "subscribe_task": { "id": "task-1" }
             }),
@@ -1093,24 +938,7 @@ async fn kernel_e2e_missing_required_bearer_security_denies_request() {
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-auth-deny");
@@ -1120,7 +948,7 @@ async fn kernel_e2e_missing_required_bearer_security_denies_request() {
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "answer the question"
             }),
@@ -1164,24 +992,7 @@ async fn kernel_e2e_oauth_client_credentials_allows_request() {
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![issuer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel(&issuer);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-oauth");
@@ -1191,7 +1002,7 @@ async fn kernel_e2e_oauth_client_credentials_allows_request() {
             capability,
             tool_name: "research".to_string(),
             server_id,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({
                 "message": "answer the question"
             }),
