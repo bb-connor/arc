@@ -643,10 +643,8 @@ fn validate_request(request: &SealedDecoyCasRequest) -> PortResult<()> {
     if ciphertext_len == 0 || ciphertext_len > MAX_ENCRYPTED_DECOY_ENVELOPE_BYTES {
         return Err(PortError::invalid_data());
     }
-    if !valid_public_ref_binding(
-        request.record.surface,
-        request.record.public_ref_token.as_ref(),
-    ) {
+    // Public marker references were retired with the signed watermark surface.
+    if request.record.public_ref_token.is_some() {
         return Err(PortError::invalid_data());
     }
     Ok(())
@@ -1358,7 +1356,7 @@ fn decode_record(raw: RawRecord) -> PortResult<SealedDecoyRecord> {
     let artifact_token = decode_digest(raw.artifact_token)?;
     let public_ref_token = raw.public_ref_token.map(decode_digest).transpose()?;
     let surface = decode_surface(&raw.surface)?;
-    if !valid_public_ref_binding(surface, public_ref_token.as_ref()) {
+    if public_ref_token.is_some() {
         return Err(PortError::integrity_failure());
     }
     let marker_token = decode_digest(raw.marker_token)?;
@@ -1463,16 +1461,8 @@ fn decode_surface(value: &str) -> PortResult<DecoySurface> {
         "file_marker" => Ok(DecoySurface::FileMarker),
         "browser_cookie" => Ok(DecoySurface::BrowserCookie),
         "internal_hostname" => Ok(DecoySurface::InternalHostname),
-        "signed_watermark" => Ok(DecoySurface::SignedWatermark),
         _ => Err(PortError::integrity_failure()),
     }
-}
-
-fn valid_public_ref_binding(surface: DecoySurface, public_ref_token: Option<&Digest32>) -> bool {
-    matches!(
-        (surface, public_ref_token),
-        (DecoySurface::SignedWatermark, Some(_))
-    ) || (surface != DecoySurface::SignedWatermark && public_ref_token.is_none())
 }
 
 fn canonical_request_hash<T: serde::Serialize>(value: &T) -> PortResult<[u8; 32]> {

@@ -4148,12 +4148,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/kernel/signed-admission-terminal-projection.schema.json"
     },
     {
-      "schema": "chio.signed-watermark-envelope.v1",
-      "artifactKind": "signed_watermark_envelope",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/security/signed-watermark-envelope.schema.json"
-    },
-    {
       "schema": "chio.signer-readiness-probe.v1",
       "artifactKind": "signer_readiness_probe",
       "introducedBy": "signing-wrapper-v1",

@@ -409,22 +409,6 @@ pub(crate) const STEPS: &[Step] = &[
         owns: &["tests/bindings/vectors/security/cage/**"],
     },
     Step {
-        name: "watermark conformance vector",
-        regenerate: cargo(&[
-            "test",
-            "-p",
-            "chio-decoy",
-            "--test",
-            "watermark_vectors",
-            "--",
-            "--ignored",
-            "--exact",
-            "regenerate_watermark_vectors",
-        ]),
-        check: cargo(&["test", "-p", "chio-decoy", "--test", "watermark_vectors"]),
-        owns: &["crates/tooling/chio-conformance/vectors/security/watermark/**"],
-    },
-    Step {
         name: "recovery authority vectors",
         regenerate: Invocation::Internal(InternalGenerator::RecoveryAuthorityVectors),
         check: Invocation::Internal(InternalGenerator::RecoveryAuthorityVectors),

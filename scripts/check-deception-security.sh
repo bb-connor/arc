@@ -62,41 +62,15 @@ run_exact_target --label "sealed decoy registry API" --expected \
   privileged_export_derives_tenant_from_the_configured_authorizer \
   rotation_arms_the_distinct_successor_before_retiring_the_old_version \
   rows_contain_only_keyed_tokens_and_authenticated_ciphertext \
-  signed_watermark_public_reference_is_generated_and_never_stored_raw \
   tenant_tokens_are_domain_separated_and_ciphertext_transplant_fails \
   -- cargo test -p chio-decoy --test registry
 
 run_exact_target --label "decoy registry key rotation" --expected \
-  overlap_opens_retired_private_public_and_marker_lookups_and_writes_active \
+  overlap_opens_retired_private_and_marker_lookups_and_writes_active \
   private_envelope_without_key_version_is_refused \
   shared_index_key_continues_to_the_matching_retired_encryption_version \
   unknown_version_overlap_expiry_and_tenant_boundaries_fail_closed \
   -- cargo test -p chio-decoy --test registry_key_rotation
-
-run_exact_target --label "signed watermark lifecycle" --expected \
-  a_rescan_of_two_inactive_tokens_with_changed_attribution_conflicts \
-  a_retried_scan_of_two_inactive_tokens_returns_both_first_observations \
-  a_verified_active_hit_survives_observation_store_failure_and_cross_tenant_replay \
-  active_and_overlap_keys_verify_only_inside_receipt_anchored_windows \
-  an_inactive_hit_retried_later_is_a_duplicate_with_the_first_time \
-  an_inactive_hit_whose_observation_conflicts_is_a_typed_scan_error \
-  an_inactive_hit_whose_observation_store_fails_is_a_typed_scan_error \
-  an_inactive_hit_whose_store_returns_a_mismatched_duplicate_is_an_integrity_failure \
-  canonical_payload_signature_and_safe_integer_tampering_are_advisory_not_clear \
-  clean_output_is_clear_and_malformed_or_duplicate_candidates_cannot_mask_a_valid_hit \
-  detector_dependency_failure_is_never_reported_as_clear \
-  future_issued_watermarks_are_invalid_until_their_issuance_time \
-  issuer_requires_verified_recent_context_an_active_key_and_an_armed_registry_entry \
-  observation_deduplication_binds_token_and_first_complete_attribution \
-  replay_is_reserved_before_signing_and_exact_operation_retry_is_idempotent \
-  retired_and_expired_entries_are_verified_inactive_advisories \
-  two_inactive_tokens_under_one_public_ref_record_two_observations \
-  -- cargo test -p chio-decoy --test watermark
-
-run_exact_target --label "signed watermark vectors" --expected \
-  shared_watermark_vector_pins_rust_bytes_and_signature \
-  unsafe_integer_rejection_vector_is_fail_closed_in_rust \
-  -- cargo test -p chio-decoy --test watermark_vectors
 
 run_exact_target --label "pre-dispatch tripwire adapters" --allow-filtered --expected \
   tripwire_arguments::argument_detector_failure_prevents_dispatch_without_fabricating_a_hit \
@@ -114,22 +88,12 @@ run_exact_target --label "pre-dispatch tripwire adapters" --allow-filtered --exp
   tripwire_arguments::oversized_argument_work_is_refused_before_detector_or_dispatch \
   tripwire_arguments::padded_credentials_next_to_command_delimiters_are_denied \
   tripwire_arguments::padded_credentials_preserve_slashes_and_padding \
-  tripwire_content_digest_separates_identity_and_replays_exactly \
   tripwire_emits_canonical_event_with_existing_observation_receipt_lineage \
   tripwire_event_outage_still_emits_closed_native_observation_receipt \
   tripwire_event_store_outage_preserves_pre_dispatch_deny \
   tripwire_receipt_outage_is_explicit_and_never_allows_dispatch \
   tripwire_signing_failure_is_fail_closed_before_unverified_ingress \
   -- cargo test -p chio-security-kernel --test adapters tripwire
-
-run_exact_target --label "post-response watermark tripwire" --allow-filtered --expected \
-  post_output_match_blocks_delivery_after_server_execution \
-  post_output_watermark::a_retried_request_with_two_inactive_tokens_keeps_both_first_observations \
-  post_output_watermark::a_retry_by_the_second_principal_is_a_duplicate_of_its_own_first_observations \
-  post_output_watermark::an_inactive_token_whose_attribution_changes_for_the_same_principal_still_blocks \
-  post_output_watermark::two_inactive_tokens_under_one_public_ref_are_two_observations_and_do_not_block \
-  post_output_watermark::two_principals_reusing_one_request_id_each_record_their_own_observations \
-  -- cargo test -p chio-security-kernel --test adapters post_output
 
 run_exact_target --label "sealed private registry store" --expected \
   cas_rejects_immutable_mutation_stale_state_and_generation_skips \
@@ -145,8 +109,7 @@ run_exact_target --label "sealed private registry store" --expected \
   malformed_watermark_state_fails_closed \
   marker_collision_is_tenant_and_surface_scoped \
   operation_reuse_across_artifacts_and_transition_mutation_conflict \
-  public_reference_lookup_is_keyed_unique_and_tenant_scoped \
-  public_reference_shape_follows_surface_lifecycle \
+  public_reference_tokens_are_refused_for_every_surface \
   scan_uses_byte_ordered_opaque_cursor_without_duplicates \
   sqlite_fixture_contains_tokens_and_ciphertext_but_no_raw_secrets \
   stable_operation_can_record_distinct_retry_transitions_for_one_artifact \

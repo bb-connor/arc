@@ -127,16 +127,6 @@ expected = {
         rust_tests("crates/security/chio-decoy/tests/registry_key_rotation.rs"),
         ["cargo", "test", "-p", "chio-decoy", "--test", "registry_key_rotation"],
     ),
-    "signed watermark lifecycle": (
-        False,
-        rust_tests("crates/security/chio-decoy/tests/watermark.rs"),
-        ["cargo", "test", "-p", "chio-decoy", "--test", "watermark"],
-    ),
-    "signed watermark vectors": (
-        False,
-        rust_tests("crates/security/chio-decoy/tests/watermark_vectors.rs"),
-        ["cargo", "test", "-p", "chio-decoy", "--test", "watermark_vectors"],
-    ),
     "pre-dispatch tripwire adapters": (
         True,
         [name for name in adapters if "tripwire" in name],
@@ -148,19 +138,6 @@ expected = {
             "--test",
             "adapters",
             "tripwire",
-        ],
-    ),
-    "post-response watermark tripwire": (
-        True,
-        [name for name in adapters if "post_output" in name],
-        [
-            "cargo",
-            "test",
-            "-p",
-            "chio-security-kernel",
-            "--test",
-            "adapters",
-            "post_output",
         ],
     ),
     "sealed private registry store": (
@@ -340,7 +317,7 @@ runner = Path(sys.argv[1])
 work = Path(sys.argv[2])
 source = runner.read_text(encoding="utf-8")
 inventory_line = "  honey_tool_pre_dispatch_denial \\\n"
-missing_line = "  tripwire_content_digest_separates_identity_and_replays_exactly \\\n"
+missing_line = "  tripwire_emits_canonical_event_with_existing_observation_receipt_lineage \\\n"
 if source.count(inventory_line) != 1:
     raise SystemExit("honey-tool inventory line is absent or ambiguous")
 if source.count(missing_line) != 1:

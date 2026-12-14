@@ -8,7 +8,7 @@ use chio_security_types::ports::{
 };
 use chio_security_types::{
     DecoyAeadNonce, DecoyArtifactLookup, DecoyScan, DecoySurface, EncryptedDecoyEnvelope,
-    SealedDecoyCasRequest, SealedDecoyRecord, SealedMarkerLookup, SealedPublicRefLookup,
+    SealedDecoyCasRequest, SealedDecoyRecord, SealedMarkerLookup,
     WatermarkObservation, WatermarkObservationResult, WatermarkSequenceKey,
     WatermarkSequenceReservation, WatermarkSequenceReservationResult,
 };
@@ -61,8 +61,7 @@ fn record(
     SealedDecoyRecord {
         tenant_id: tenant_id.clone(),
         artifact_token: token(artifact),
-        public_ref_token: (surface == DecoySurface::SignedWatermark)
-            .then(|| token(artifact ^ 0x80)),
+        public_ref_token: None,
         surface,
         marker_token: token(marker),
         version_hash: token(version),
@@ -313,95 +312,22 @@ fn marker_collision_is_tenant_and_surface_scoped() {
         PortErrorKind::Conflict,
     );
 
-    let other_surface = record(
-        &tenant_id,
-        3,
-        DecoySurface::SignedWatermark,
-        9,
-        4,
-        0,
-        (5, 6),
-    );
+    let other_surface = record(&tenant_id, 3, DecoySurface::BrowserCookie, 9, 4, 0, (5, 6));
     store
         .compare_and_swap(&request(other_surface, None, 3, 13))
         .test_unwrap();
 }
 
 #[test]
-fn public_reference_lookup_is_keyed_unique_and_tenant_scoped() {
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let store = open(&database(&temp, "public-reference"));
-    let tenant_a = tenant("tenant-a");
-    let tenant_b = tenant("tenant-b");
-    let first = record(&tenant_a, 1, DecoySurface::SignedWatermark, 2, 3, 0, (4, 5));
-    let public_ref_token = first.public_ref_token.test_expect("public reference");
-    store
-        .compare_and_swap(&request(first.clone(), None, 10, 20))
-        .test_unwrap();
-    assert_eq!(
-        store
-            .load_by_public_ref(&SealedPublicRefLookup {
-                tenant_id: tenant_a.clone(),
-                public_ref_token,
-            })
-            .test_unwrap(),
-        Some(first)
-    );
-    assert_eq!(
-        store
-            .load_by_public_ref(&SealedPublicRefLookup {
-                tenant_id: tenant_b.clone(),
-                public_ref_token,
-            })
-            .test_unwrap(),
-        None
-    );
-
-    let mut collision = record(&tenant_a, 2, DecoySurface::SignedWatermark, 3, 4, 0, (5, 6));
-    collision.public_ref_token = Some(public_ref_token);
-    assert_error_kind(
-        store.compare_and_swap(&request(collision, None, 11, 21)),
-        PortErrorKind::Conflict,
-    );
-
-    let mut cross_tenant = record(&tenant_b, 2, DecoySurface::SignedWatermark, 3, 4, 0, (5, 6));
-    cross_tenant.public_ref_token = Some(public_ref_token);
-    store
-        .compare_and_swap(&request(cross_tenant, None, 10, 20))
-        .test_unwrap();
-
-    let mut without_public_ref = record(&tenant_a, 3, DecoySurface::FileMarker, 4, 5, 0, (6, 7));
-    without_public_ref.public_ref_token = None;
-    store
-        .compare_and_swap(&request(without_public_ref, None, 12, 22))
-        .test_unwrap();
-}
-
-#[test]
-fn public_reference_shape_follows_surface_lifecycle() {
+fn public_reference_tokens_are_refused_for_every_surface() {
     let temp = tempfile::tempdir().test_expect("temporary directory");
     let store = open(&database(&temp, "public-reference-shape"));
     let tenant_id = tenant("tenant-a");
 
-    let mut unsigned_with_ref = record(&tenant_id, 1, DecoySurface::BrowserCookie, 2, 3, 0, (4, 5));
-    unsigned_with_ref.public_ref_token = Some(token(80));
+    let mut with_ref = record(&tenant_id, 1, DecoySurface::BrowserCookie, 2, 3, 0, (4, 5));
+    with_ref.public_ref_token = Some(token(80));
     assert_error_kind(
-        store.compare_and_swap(&request(unsigned_with_ref, None, 10, 20)),
-        PortErrorKind::InvalidData,
-    );
-
-    let mut watermark_without_ref = record(
-        &tenant_id,
-        2,
-        DecoySurface::SignedWatermark,
-        3,
-        4,
-        0,
-        (5, 6),
-    );
-    watermark_without_ref.public_ref_token = None;
-    assert_error_kind(
-        store.compare_and_swap(&request(watermark_without_ref, None, 11, 21)),
+        store.compare_and_swap(&request(with_ref, None, 10, 20)),
         PortErrorKind::InvalidData,
     );
 }
@@ -467,26 +393,6 @@ fn cas_rejects_immutable_mutation_stale_state_and_generation_skips() {
             PortErrorKind::Conflict,
         );
     }
-
-    let watermark = record(
-        &tenant_id,
-        9,
-        DecoySurface::SignedWatermark,
-        10,
-        11,
-        0,
-        (12, 13),
-    );
-    store
-        .compare_and_swap(&request(watermark.clone(), None, 70, 80))
-        .test_unwrap();
-    let mut changed_public_ref = watermark;
-    changed_public_ref.public_ref_token = Some(token(99));
-    changed_public_ref.generation = 1;
-    assert_error_kind(
-        store.compare_and_swap(&request(changed_public_ref, Some(0), 71, 81)),
-        PortErrorKind::Conflict,
-    );
 
     let mut skipped = initial.clone();
     skipped.generation = 2;
@@ -1403,8 +1309,8 @@ fn sqlite_fixture_contains_tokens_and_ciphertext_but_no_raw_secrets() {
     let sealed = SealedDecoyRecord {
         tenant_id: tenant_id.clone(),
         artifact_token,
-        public_ref_token: Some(public_ref_token),
-        surface: DecoySurface::SignedWatermark,
+        public_ref_token: None,
+        surface: DecoySurface::FileMarker,
         marker_token,
         version_hash: token(88),
         generation: 0,

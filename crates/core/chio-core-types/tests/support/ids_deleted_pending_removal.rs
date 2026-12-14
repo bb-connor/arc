@@ -98,7 +98,6 @@ pub const IDS_DELETED_PENDING_REMOVAL: &[(&str, &str, Owner)] = &[
     ("chio.runtime.trusted-time-proof.v1", "DELETE (body tag)", Owner::Wave(5, "chio-transaction-passport")),
     ("chio.settlement-closure.v1", "DELETE (schema only)", Owner::Wave(3, "chio-core-types")),
     ("chio.signed-security-event.v1", "DELETE (D2; no SecurityEventProducer role)", Owner::Wave(5, "chio-security-kernel")),
-    ("chio.signed-watermark-envelope.v1", "DELETE (D1)", Owner::Wave(5, "chio-decoy")),
     ("chio.signer-readiness-probe.v1", "DELETE (lead ruling, 2026-12-12: readiness comes from the fail-closed post-sign self-check)", Owner::Wave(5, "chio-control-plane")),
     ("chio.swarm.route-plan-receipt-signature.v1", "DELETE (D2)", Owner::Wave(5, "chio-transaction-passport")),
     ("chio.tee-bless-audit.v1", "DELETE (D1)", Owner::Wave(7, "chio-replay-corpus")),

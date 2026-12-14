@@ -465,7 +465,6 @@ Wrapper schema ids, one per signed artifact type:
 | Operator approval `SignedRecord` | `chio.mcp.operator-approval.v1` |
 | Session credential row | `chio.mcp.session-credential.v1` |
 | Session credential call row | `chio.mcp.session-credential-call.v1` |
-| `SignedWatermarkEnvelope` | `chio.signed-watermark-envelope.v1` |
 | `SignedKeyLogCheckpoint` | `chio.key-log.checkpoint.v1` |
 | `SignedKeyActivationCommit` | `chio.key-log.activation-commit.v1` |
 | Key-log witness signature | `chio.key-log.witness-statement.v1` |

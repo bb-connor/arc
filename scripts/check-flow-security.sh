@@ -231,7 +231,6 @@ run_exact_target --label "strict manifest" --expected \
   -- cargo test -p chio-manifest --test manifest_admission
 
 run_exact_target --label "security kernel adapters" --expected \
-  atomic_post_evidence_remains_bound_to_each_concurrent_response \
   clear_paths_preserve_allow_decisions \
   concurrent_post_invocation::concurrent_pipeline_calls_keep_their_own_results_and_evidence \
   containment_active_and_store_error_both_prevent_dispatch \
@@ -244,12 +243,6 @@ run_exact_target --label "security kernel adapters" --expected \
   flow_pre_dispatch_hook_maps_outcome_persistence_to_non_retryable_recovery \
   generic_pre_invocation_adapter_fails_closed_without_declassification_store \
   pinned_workload_capability_requires_exact_signed_live_context \
-  post_output_match_blocks_delivery_after_server_execution \
-  post_output_watermark::a_retried_request_with_two_inactive_tokens_keeps_both_first_observations \
-  post_output_watermark::a_retry_by_the_second_principal_is_a_duplicate_of_its_own_first_observations \
-  post_output_watermark::an_inactive_token_whose_attribution_changes_for_the_same_principal_still_blocks \
-  post_output_watermark::two_inactive_tokens_under_one_public_ref_are_two_observations_and_do_not_block \
-  post_output_watermark::two_principals_reusing_one_request_id_each_record_their_own_observations \
   public_entrypoint_propagates_authoritative_context_pre_and_post \
   request_lifecycle_linearizes_release_after_post_invocation_block \
   security_callbacks::caller_reservation_rejects_live_security_hook_before_acquiring_it \
@@ -280,7 +273,6 @@ run_exact_target --label "security kernel adapters" --expected \
   tripwire_arguments::oversized_argument_work_is_refused_before_detector_or_dispatch \
   tripwire_arguments::padded_credentials_next_to_command_delimiters_are_denied \
   tripwire_arguments::padded_credentials_preserve_slashes_and_padding \
-  tripwire_content_digest_separates_identity_and_replays_exactly \
   tripwire_emits_canonical_event_with_existing_observation_receipt_lineage \
   tripwire_event_outage_still_emits_closed_native_observation_receipt \
   tripwire_event_store_outage_preserves_pre_dispatch_deny \

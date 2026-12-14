@@ -3593,13 +3593,6 @@
       "title": "Chio signed admission terminal projection signed body"
     },
     {
-      "schema": "chio.signed-watermark-envelope.v1",
-      "artifactKind": "signed_watermark_envelope",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/security/signed-watermark-envelope.schema.json",
-      "title": "Chio signed watermark envelope signed body"
-    },
-    {
       "schema": "chio.signer-readiness-probe.v1",
       "artifactKind": "signer_readiness_probe",
       "introducedBy": "signing-wrapper-v1",

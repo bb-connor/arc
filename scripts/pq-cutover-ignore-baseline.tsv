@@ -36,7 +36,6 @@ crates/products/chio-cli/tests/trust_cluster.rs	3
 crates/products/chio-proof-room/tests/minimal_passport_fixtures.rs	1
 crates/sdk/chio-binding-helpers/tests/vector_fixtures.rs	9
 crates/security/chio-active-response-authority/src/runtime.rs	2
-crates/security/chio-decoy/tests/watermark_vectors.rs	1
 crates/security/chio-keyring/src/router/signed_wire_vector_tests.rs	1
 crates/security/chio-keyring/tests/semantic_vectors.rs	1
 crates/security/chio-secret-broker/src/audit/broker_positive_vector_tests.rs	1
