@@ -7,17 +7,20 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::CapabilityToken,
 };
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::GuardEvidence,
 };
 use chio_core::session::{OperationContext, RequestId, SessionId};
 use chio_kernel::{
-    capability_matches_request, BudgetStore, ChioKernel, Guard, GuardContext, GuardDecision,
-    GuardEvidenceDeclaration, InMemoryBudgetStore, InMemoryRevocationStore, KernelConfig,
-    KernelError, NestedFlowBridge, ReceiptLog, RevocationStore, Session, ToolCallRequest,
-    ToolServerConnection, Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    capability_matches_request, AuthorityProfile, BudgetStore, ChioKernel, Guard, GuardContext,
+    GuardDecision, GuardEvidenceDeclaration, InMemoryBudgetStore, InMemoryRevocationStore,
+    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, KernelError, NestedFlowBridge,
+    ReceiptLog, RevocationStore, Session, ToolCallRequest, ToolServerConnection, Verdict,
+    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_test_support::prelude::*;
@@ -32,7 +35,8 @@ pub struct DispatchAllowFixture {
     request: ToolCallRequest,
     deny_request: ToolCallRequest,
     runtime: Runtime,
-    receipt_keypair: Keypair,
+    receipt_signer: RoleSigner,
+    receipt_key: PublicKey,
     receipt_body: ChioReceiptBody,
     signed_receipt: ChioReceipt,
     receipt_log: RefCell<ReceiptLog>,
@@ -52,7 +56,10 @@ pub struct DispatchAllowFixture {
 
 impl DispatchAllowFixture {
     pub fn new() -> Self {
-        let mut kernel = ChioKernel::new(make_config());
+        let mut kernel = match ChioKernel::new(make_config()) {
+            Ok(kernel) => kernel,
+            Err(error) => panic!("failed to build dispatch_allow benchmark kernel: {error}"),
+        };
         kernel.register_tool_server(Box::new(BenchToolServer));
 
         let subject = Keypair::generate();
@@ -64,8 +71,10 @@ impl DispatchAllowFixture {
             Err(error) => panic!("failed to build dispatch_allow benchmark runtime: {error}"),
         };
         let receipt_keypair = Keypair::generate();
-        let receipt_body = make_receipt_body(&receipt_keypair, &capability);
-        let receipt = sign_receipt(&receipt_body, &receipt_keypair);
+        let receipt_key = receipt_keypair.public_key();
+        let receipt_signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt_keypair));
+        let receipt_body = make_receipt_body(&receipt_key, &capability);
+        let receipt = sign_receipt(&receipt_body, &receipt_signer);
         let receipt_log = RefCell::new(ReceiptLog::new());
         let budget_store = InMemoryBudgetStore::new();
         let revocation_store = InMemoryRevocationStore::new();
@@ -110,7 +119,8 @@ impl DispatchAllowFixture {
             request,
             deny_request,
             runtime,
-            receipt_keypair,
+            receipt_signer,
+            receipt_key,
             receipt_body,
             signed_receipt: receipt.clone(),
             receipt_log,
@@ -272,19 +282,19 @@ impl DispatchAllowFixture {
     }
 
     pub fn receipt_sign_once(&self) -> ChioReceipt {
-        sign_receipt(&self.receipt_body, &self.receipt_keypair)
+        sign_receipt(&self.receipt_body, &self.receipt_signer)
     }
 
     pub fn receipt_verify_once(&self) -> bool {
         self.signed_receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(&self.receipt_key)
             .unwrap_or(false)
     }
 
     pub fn signed_receipt_with_id(&self, id: String) -> ChioReceipt {
         let mut body = self.receipt_body.clone();
         body.id = id;
-        sign_receipt(&body, &self.receipt_keypair)
+        sign_receipt(&body, &self.receipt_signer)
     }
 
     pub fn receipt_append_once(&self) -> usize {
@@ -323,9 +333,26 @@ impl Default for DispatchAllowFixture {
 }
 
 fn make_config() -> KernelConfig {
+    let fresh = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let authorities = match KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: fresh(AuthorityRole::Receipt),
+            dispatch: fresh(AuthorityRole::Dispatch),
+            capability: fresh(AuthorityRole::Capability),
+            checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    ) {
+        Ok(authorities) => Arc::new(authorities),
+        Err(error) => panic!("failed to build dispatch_allow benchmark authorities: {error}"),
+    };
     KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
+        authorities,
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: "bench-dispatch-allow-policy".to_string(),
         allow_sampling: false,
@@ -439,7 +466,7 @@ fn make_guard_request(capability: &CapabilityToken) -> ToolCallRequest {
     }
 }
 
-fn make_receipt_body(keypair: &Keypair, capability: &CapabilityToken) -> ChioReceiptBody {
+fn make_receipt_body(receipt_key: &PublicKey, capability: &CapabilityToken) -> ChioReceiptBody {
     ChioReceiptBody {
         id: "bench-receipt".to_string(),
         timestamp: capability.issued_at.saturating_add(1),
@@ -475,8 +502,8 @@ fn make_receipt_body(keypair: &Keypair, capability: &CapabilityToken) -> ChioRec
         metadata: Some(buyer_closure_metadata()),
         trust_level: chio_core::receipt::kinds::TrustLevel::default(),
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: receipt_key.id(),
+        subject: None,
     }
 }
 
@@ -498,8 +525,8 @@ fn buyer_closure_metadata() -> serde_json::Value {
     }
 }
 
-fn sign_receipt(body: &ChioReceiptBody, keypair: &Keypair) -> ChioReceipt {
-    match ChioReceipt::sign(body.clone(), keypair) {
+fn sign_receipt(body: &ChioReceiptBody, signer: &RoleSigner) -> ChioReceipt {
+    match ChioReceipt::sign(body.clone(), signer) {
         Ok(receipt) => receipt,
         Err(error) => panic!("receipt signing benchmark failed: {error}"),
     }
