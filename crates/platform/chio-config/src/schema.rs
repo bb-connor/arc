@@ -3,6 +3,7 @@
 //! Every struct uses `deny_unknown_fields` so that typos in config keys
 //! are caught at parse time rather than silently ignored.
 
+use chio_core::crypto::Signer as _;
 use serde::Deserialize;
 
 /// Root configuration parsed from `chio.yaml`.
