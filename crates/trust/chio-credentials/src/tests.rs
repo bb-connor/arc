@@ -3,6 +3,7 @@ mod portable_sd_jwt;
 
 use super::*;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chio_core::Keypair;
 use chio_reputation::{LocalReputationScorecard, MetricValue};
 use serde_json::{json, Value};
 
@@ -1242,7 +1243,6 @@ fn oid4vci_passport_metadata_offer_and_response_validate() {
     let subject = Keypair::from_seed(&[7u8; 32]);
     let keys = pins(&[&issuer], &[&subject]);
     let issuer_jws = Keypair::from_seed(&[101u8; 32]);
-    let holder_jws = Keypair::from_seed(&[151u8; 32]);
     let credential = issue_reputation_credential(
         &capability_signer(&issuer),
         sample_scorecard(&subject.public_key().id().to_string()),
@@ -1334,7 +1334,6 @@ fn oid4vci_metadata_and_response_can_carry_passport_status_distribution() {
     let subject = Keypair::from_seed(&[8u8; 32]);
     let keys = pins(&[&issuer], &[&subject]);
     let issuer_jws = Keypair::from_seed(&[102u8; 32]);
-    let holder_jws = Keypair::from_seed(&[152u8; 32]);
     let credential = issue_reputation_credential(
         &capability_signer(&issuer),
         sample_scorecard(&subject.public_key().id().to_string()),

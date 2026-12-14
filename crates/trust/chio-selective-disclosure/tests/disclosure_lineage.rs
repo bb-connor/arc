@@ -297,15 +297,15 @@ fn disclosure_lineage_verifies_valid_bundle() -> Result<(), Box<dyn std::error::
     assert_eq!(report.schema, DISCLOSURE_LINEAGE_VERIFIER_REPORT_SCHEMA_V1);
     assert_eq!(report.verdict, "verified");
     assert_eq!(report.capsule_id, "disclosure-capsule-valid");
-    assert!(report
-        .verified_claims
-        .contains(&"claim.disclosure.lineage_subgraph_bound".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.disclosure.leakage_ledger_complete".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.disclosure.crypto_context_bound".to_string()));
+    // The lineage and crypto context report are unsigned, so the verifier
+    // claims only the structural bindings and never a crypto context bound.
+    assert_eq!(
+        report.verified_claims,
+        vec![
+            "claim.disclosure.lineage_subgraph_bound".to_string(),
+            "claim.disclosure.leakage_ledger_complete".to_string(),
+        ]
+    );
     Ok(())
 }
 
