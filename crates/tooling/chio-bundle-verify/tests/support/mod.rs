@@ -39,7 +39,12 @@ pub fn package_keypair() -> Keypair {
 
 /// The Checkpoint key: it signs checkpoint statements.
 pub fn checkpoint_keypair() -> Keypair {
-    Keypair::from_seed(&[73; 32])
+    kernel_checkpoint_keypair(0)
+}
+
+/// The Checkpoint key paired with the `index`th pinned kernel.
+pub fn kernel_checkpoint_keypair(index: u8) -> Keypair {
+    Keypair::from_seed(&[73 + index; 32])
 }
 
 pub fn receipt_signer(keypair: &Keypair) -> RoleSigner {
@@ -50,10 +55,13 @@ pub fn package_signer() -> RoleSigner {
     receipt_signer(&package_keypair())
 }
 
-/// `kernel_keys` pinned for receipts, the fixture checkpoint key for
-/// checkpoints.
+/// One pinned kernel per key in `kernel_keys`, the `i`th paired with
+/// [`kernel_checkpoint_keypair`]`(i)` for checkpoints.
 pub fn trust_for(kernel_keys: Vec<PublicKey>) -> VerifierTrust {
-    trust_with(kernel_keys, vec![checkpoint_keypair().public_key()])
+    let checkpoint_keys = (0..kernel_keys.len())
+        .map(|index| kernel_checkpoint_keypair(u8::try_from(index).test_unwrap()).public_key())
+        .collect();
+    trust_with(kernel_keys, checkpoint_keys)
 }
 
 pub fn trust_with(kernel_keys: Vec<PublicKey>, checkpoint_keys: Vec<PublicKey>) -> VerifierTrust {
@@ -228,11 +236,8 @@ pub fn carried_keys(checkpoints: &[KernelCheckpoint]) -> DisjointRoleKeys {
             keys.push(checkpoint.body.kernel_key.clone());
         }
     }
-    DisjointRoleKeys::from_pins(
-        keys.into_iter()
-            .map(|key| (AuthorityRole::Checkpoint, key)),
-    )
-    .test_unwrap()
+    DisjointRoleKeys::from_pins(keys.into_iter().map(|key| (AuthorityRole::Checkpoint, key)))
+        .test_unwrap()
 }
 
 /// Write `bundle` as a package signed by `signer`, with the transparency the

@@ -27,7 +27,7 @@ pub use report::{
     verify_bundle, verify_decoded_bundle, ColumnResult, EvidenceClass, ReceiptColumns,
     ReceiptReport, VerificationReport, VerifiedBundle, BUNDLE_VERIFY_REPORT_SCHEMA,
 };
-pub use trust::read_trust_file;
+pub use trust::{read_trust_file, PinnedKernel, PinnedKernels};
 pub use verify::{
     read_package, verify_decoded_package, verify_package, EmbeddedHttpError,
     EmbeddedHttpReceiptVerifier, VerifiedPackage,

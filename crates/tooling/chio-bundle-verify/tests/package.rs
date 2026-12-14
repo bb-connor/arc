@@ -10,11 +10,11 @@ use std::fs;
 use chio_bundle_verify::package::{sign_envelope, verify_inventory};
 use chio_bundle_verify::read::{read_bytes, MAX_FILE_BYTES};
 use chio_bundle_verify::verify::{
-    read_package, trusted_keys, verify_checkpoints, verify_decoded_package,
-    verify_disclosure_notice, verify_manifest_counts, verify_package, verify_query_scope,
+    read_package, verify_checkpoints, verify_decoded_package, verify_disclosure_notice,
+    verify_inclusion_proofs, verify_manifest_counts, verify_package, verify_query_scope,
     verify_tool_receipts, verify_transparency, verify_transparency_claim_boundary,
 };
-use chio_bundle_verify::{BundleVerifyErrorKind, ExitClass};
+use chio_bundle_verify::{BundleVerifyErrorKind, ExitClass, PinnedKernels};
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::crypto::Keypair;
 use chio_core_types::receipt::body::ChioReceipt;
@@ -87,7 +87,7 @@ fn package_round_trips_under_its_pinned_kernel_key() {
 fn package_rejects_receipt_checkpoint_signer_substitution() {
     let mut bundle = sample_bundle();
     let bytes = canonical_json_bytes(&bundle.tool_receipts[0].receipt).test_unwrap();
-    let keys = trusted_keys(&package_trust()).test_unwrap();
+    let keys = PinnedKernels::from_trust(&package_trust()).test_unwrap();
     verify_tool_receipts(&bundle.tool_receipts, &keys, None).test_unwrap();
     // A trusted Receipt key cannot sign a checkpoint, nor can a fresh key.
     for substitute in [package_keypair(), Keypair::generate()] {
@@ -424,8 +424,7 @@ fn two_checkpoints(
         &[b"three".to_vec(), b"four".to_vec()],
         keypair,
         Some(
-            &validate_checkpoint(&first, &carried_keys(std::slice::from_ref(&first)))
-                .test_unwrap(),
+            &validate_checkpoint(&first, &carried_keys(std::slice::from_ref(&first))).test_unwrap(),
         ),
         &[checkpoint_chain_leaf_hash(&first.body).test_unwrap()],
     )
@@ -734,13 +733,82 @@ fn tenant_scoped_disclosure_notice_names_the_shared_batch_fields() {
 }
 
 #[test]
+fn receipt_from_one_kernel_in_another_kernels_checkpoint_is_refused() {
+    let kernel_b = Keypair::from_seed(&[91; 32]);
+    let kernels = PinnedKernels::from_trust(&trust_for(vec![
+        package_keypair().public_key(),
+        kernel_b.public_key(),
+    ]))
+    .test_unwrap();
+    let mut bundle = sample_bundle();
+    let bytes = canonical_json_bytes(&bundle.tool_receipts[0].receipt).test_unwrap();
+    let receipts = verify_tool_receipts(&bundle.tool_receipts, &kernels, None).test_unwrap();
+
+    // Kernel A's own checkpoint proves its receipt.
+    let checkpoints = verify_checkpoints(&bundle.checkpoints, &kernels).test_unwrap();
+    verify_inclusion_proofs(
+        &receipts,
+        &checkpoints,
+        &bundle.inclusion_proofs,
+        &kernels,
+        0,
+    )
+    .test_unwrap();
+
+    // Kernel B's checkpoint over the same receipt is pinned and valid, but it
+    // belongs to another kernel.
+    bundle.checkpoints[0] = build_checkpoint(
+        1,
+        1,
+        1,
+        std::slice::from_ref(&bytes),
+        &kernel_checkpoint_keypair(1),
+    )
+    .test_unwrap();
+    let checkpoints = verify_checkpoints(&bundle.checkpoints, &kernels).test_unwrap();
+    let error = verify_inclusion_proofs(
+        &receipts,
+        &checkpoints,
+        &bundle.inclusion_proofs,
+        &kernels,
+        0,
+    )
+    .test_unwrap_err();
+    assert!(error.message().contains("signer"), "{error}");
+    assert_eq!(error.kind(), BundleVerifyErrorKind::SignatureInvalid);
+}
+
+#[test]
+fn checkpoint_keys_must_pair_with_kernel_keys() {
+    let trust = trust_with(
+        vec![
+            package_keypair().public_key(),
+            Keypair::from_seed(&[91; 32]).public_key(),
+        ],
+        vec![checkpoint_keypair().public_key()],
+    );
+    let error = PinnedKernels::from_trust(&trust).err().test_unwrap();
+    assert!(error.message().contains("pair one to one"), "{error}");
+    assert_eq!(error.kind(), BundleVerifyErrorKind::TrustInvalid);
+
+    // No checkpoint keys: receipts are trusted, every checkpoint is refused.
+    let kernels = PinnedKernels::from_trust(&trust_with(
+        vec![package_keypair().public_key()],
+        Vec::new(),
+    ))
+    .test_unwrap();
+    let error = verify_checkpoints(&sample_bundle().checkpoints, &kernels).test_unwrap_err();
+    assert_eq!(error.exit_class(), ExitClass::VerifierContext);
+}
+
+#[test]
 fn receipt_embedding_an_http_receipt_needs_an_embedded_verifier() {
     let keypair = package_keypair();
     let mut body = sample_receipt_with_key(&keypair).body();
     body.metadata = Some(serde_json::json!({"chio_http_receipt_v1": {"id": "http-1"}}));
     let receipt = ChioReceipt::sign(body, &keypair).test_unwrap();
     let records = vec![EvidenceToolReceiptRecord { seq: 1, receipt }];
-    let keys = trusted_keys(&package_trust()).test_unwrap();
+    let keys = PinnedKernels::from_trust(&package_trust()).test_unwrap();
     let error = verify_tool_receipts(&records, &keys, None).test_unwrap_err();
     assert_eq!(error.kind(), BundleVerifyErrorKind::FeatureUnsupported);
     assert_eq!(error.exit_class(), ExitClass::VerifierContext);
@@ -754,7 +822,7 @@ fn http_tool_server_receipt_without_embedded_evidence_is_refused() {
     let receipt = ChioReceipt::sign(body, &keypair).test_unwrap();
     let id = receipt.id.clone();
     let records = vec![EvidenceToolReceiptRecord { seq: 1, receipt }];
-    let keys = trusted_keys(&package_trust()).test_unwrap();
+    let keys = PinnedKernels::from_trust(&package_trust()).test_unwrap();
     let error = verify_tool_receipts(&records, &keys, None).test_unwrap_err();
     assert_eq!(
         error.message(),

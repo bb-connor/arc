@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
+use chio_core_types::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
+
+use crate::trust::PinnedKernels;
 use chio_core_types::hashing::sha256_hex;
 use chio_core_types::receipt::body::{chio_receipt_id, ChioReceipt};
 use chio_core_types::receipt::checkpoint::{
@@ -78,22 +80,6 @@ pub struct VerifiedPackage {
 
 const UNTRUSTED_SIGNER: &str = "evidence signer is outside the trusted kernel key set";
 
-/// The trust file's pins by role: `kernel_keys` sign receipts and the export
-/// envelope (Receipt), `checkpoint_keys` sign checkpoints (Checkpoint). No
-/// key is trusted in both roles.
-pub fn trusted_keys(trust: &VerifierTrust) -> Result<DisjointRoleKeys, BundleVerifyError> {
-    trust
-        .validate()
-        .map_err(|error| BundleVerifyError::trust_invalid(error.to_string()))?;
-    let receipt = trust.kernel_keys.iter().map(|key| (AuthorityRole::Receipt, key.clone()));
-    let checkpoint = trust
-        .checkpoint_keys
-        .iter()
-        .map(|key| (AuthorityRole::Checkpoint, key.clone()));
-    DisjointRoleKeys::from_pins(receipt.chain(checkpoint))
-        .map_err(|error| BundleVerifyError::trust_invalid(error.to_string()))
-}
-
 /// The pinned Receipt key `signer` names, or a missing-trust refusal.
 fn receipt_key(keys: &dyn RoleKeyResolver, signer: &KeyId) -> Result<PublicKey, BundleVerifyError> {
     keys.resolve(AuthorityRole::Receipt, signer)
@@ -107,7 +93,7 @@ pub fn verify_package(
     trust: &VerifierTrust,
     embedded_http: Option<&dyn EmbeddedHttpReceiptVerifier>,
 ) -> Result<VerifiedPackage, BundleVerifyError> {
-    trusted_keys(trust)?;
+    PinnedKernels::from_trust(trust)?;
     let package = read_package(dir)?;
     let (transparency, claims) = verify_decoded_package(&package, trust, embedded_http)?;
     let manifest_sha256 = manifest_sha256(&package.manifest)?;
@@ -254,7 +240,7 @@ pub fn verify_decoded_package(
     trust: &VerifierTrust,
     embedded_http: Option<&dyn EmbeddedHttpReceiptVerifier>,
 ) -> Result<(CheckpointTransparencySummary, EvidenceTransparencyClaims), BundleVerifyError> {
-    let keys = trusted_keys(trust)?;
+    let keys = PinnedKernels::from_trust(trust)?;
     verify_envelope(&package.envelope, &package.manifest, &keys)?;
     let actual_payload = payload_sha256(
         &package.bundle,
@@ -332,6 +318,7 @@ pub fn verify_decoded_package(
         &tool_receipts_by_seq,
         &checkpoints_by_seq,
         &package.bundle.inclusion_proofs,
+        &keys,
         package.manifest.counts.uncheckpointed_receipts,
     )?;
     let proved: BTreeSet<u64> = package
@@ -635,17 +622,20 @@ pub fn verify_checkpoints<'a>(
                 checkpoint.body.schema
             )));
         }
-        let checkpoint = verify_checkpoint_signature(checkpoint, keys).map_err(|error| match error {
-            CheckpointError::UntrustedSigner => BundleVerifyError::trust_missing(UNTRUSTED_SIGNER),
-            CheckpointError::InvalidSignature => BundleVerifyError::signature(format!(
-                "checkpoint signature verification failed: {}",
-                checkpoint.body.checkpoint_seq
-            )),
-            error => BundleVerifyError::signature(format!(
-                "checkpoint signature verification failed: {}: {error}",
-                checkpoint.body.checkpoint_seq
-            )),
-        })?;
+        let checkpoint =
+            verify_checkpoint_signature(checkpoint, keys).map_err(|error| match error {
+                CheckpointError::UntrustedSigner => {
+                    BundleVerifyError::trust_missing(UNTRUSTED_SIGNER)
+                }
+                CheckpointError::InvalidSignature => BundleVerifyError::signature(format!(
+                    "checkpoint signature verification failed: {}",
+                    checkpoint.body.checkpoint_seq
+                )),
+                error => BundleVerifyError::signature(format!(
+                    "checkpoint signature verification failed: {}: {error}",
+                    checkpoint.body.checkpoint_seq
+                )),
+            })?;
         if let Some(existing) = by_seq.get(&checkpoint.body.checkpoint_seq) {
             let digest = |checkpoint: &KernelCheckpoint| {
                 checkpoint_body_sha256(&checkpoint.body).map_err(|error| {
@@ -698,13 +688,13 @@ pub fn verify_lineage<'a>(
     Ok(by_capability)
 }
 
-/// Every inclusion proof binds a known receipt to a known checkpoint, and the
-/// unproved receipts match the manifest count. Receipt and checkpoint keys
-/// are pinned in disjoint roles, so the two signers always differ.
+/// Every inclusion proof binds a known receipt to a known checkpoint of the
+/// same pinned kernel, and the unproved receipts match the manifest count.
 pub fn verify_inclusion_proofs(
     tool_receipts_by_seq: &BTreeMap<u64, &ChioReceipt>,
     checkpoints_by_seq: &BTreeMap<u64, SignatureVerifiedCheckpoint<'_>>,
     inclusion_proofs: &[ReceiptInclusionProof],
+    kernels: &PinnedKernels,
     expected_uncheckpointed_receipts: u64,
 ) -> Result<(), BundleVerifyError> {
     let mut proved_receipt_seqs = BTreeSet::new();
@@ -725,6 +715,11 @@ pub fn verify_inclusion_proofs(
                     proof.receipt_seq
                 ))
             })?;
+        if !kernels.same_kernel(&receipt.signer, &checkpoint.body.kernel_key.id()) {
+            return Err(BundleVerifyError::signature(
+                "receipt signer does not match its checkpoint signer",
+            ));
+        }
         if proof.merkle_root != checkpoint.body.merkle_root {
             return Err(BundleVerifyError::inconsistent(format!(
                 "inclusion proof root mismatch for receipt seq {}",
