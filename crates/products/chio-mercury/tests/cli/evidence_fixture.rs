@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner, Signer};
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 
 use super::*;

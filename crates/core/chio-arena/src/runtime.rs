@@ -291,7 +291,7 @@ fn response_was_rewritten(response: &ToolCallResponse) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
+    use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner, Signer};
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         kinds::TrustLevel,

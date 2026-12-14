@@ -29,7 +29,7 @@ use chio_arena::{
     VirtualClock,
 };
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::decision::ToolCallAction;
 use chio_kernel::receipt_store::TrustedKernelKeys;
