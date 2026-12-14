@@ -49,14 +49,11 @@ fn kernel_hook_preserves_millisecond_admission_time() -> Result<(), Box<dyn std:
         body: Default::default(),
     });
 
-    let (signed_trust, trusted, advisory, signed_policy, signed_weights) =
-        signed_policy_inputs(0.10)?;
+    let (signed_trust, trusted) = signed_trust_inputs()?;
     let mut expiring_profile = profile();
     expiring_profile.expires_at_unix_ms = 1_800_000_001_500;
     let hook = ChioRuntimeAdmissionHook::new(expiring_profile, store, uninstalled_binding()?)
-        .with_runtime_trust_input(signed_trust, trusted)
-        .with_pheromone_query_report(advisory)
-        .with_runtime_pheromone_policy(signed_policy, signed_weights);
+        .with_runtime_trust_input(signed_trust, trusted);
     let decision = prepare_denial(
         &hook,
         &RuntimeAdmissionContext {

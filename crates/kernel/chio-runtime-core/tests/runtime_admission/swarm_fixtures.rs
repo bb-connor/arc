@@ -104,7 +104,7 @@ pub(crate) fn runtime_swarm_capability(
     Ok(CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
+            issuer: issuer.public_key().id(),
             subject: Keypair::from_seed(&[seed; 32]).public_key(),
             scope: runtime_swarm_scope(limit),
             issued_at: 1_800_000_000,
@@ -112,7 +112,10 @@ pub(crate) fn runtime_swarm_capability(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     )?)
 }
 
@@ -125,7 +128,10 @@ pub(crate) fn trusted_swarm_witness_keys() -> Vec<PublicKey> {
 }
 
 pub(crate) fn swarm_witness_issuer() -> String {
-    format!("did:chio:{}", swarm_witness_keypair().public_key().to_hex())
+    format!(
+        "did:chio:{}",
+        swarm_witness_keypair().public_key().id().to_hex()
+    )
 }
 
 pub(crate) fn runtime_swarm_join_parent_set_hash(

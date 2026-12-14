@@ -32,7 +32,6 @@ validate = [
   { schema = "admission-bundle.schema.json", doc = "examples/chio-3vendor/fixtures/runtime-spine/bundle.json" },
   { schema = "verifier-trust-bundle.schema.json", doc = "examples/chio-3vendor/fixtures/runtime-spine/runtime-trust-schema-only.json" },
   { schema = "trusted-verifiers.schema.json", doc = "examples/chio-3vendor/fixtures/runtime-spine/trusted-verifiers-schema-only.json" },
-  { schema = "spec/schemas/chio-pheromone/v1/query-report.schema.json", doc = "examples/chio-3vendor/fixtures/runtime-spine/pheromone-query-report.json" },
   { schema = "step-evidence.schema.json", doc = "examples/chio-3vendor/fixtures/runtime-spine/runtime-step-evidence.json" },
   { schema = "evidence-manifest.schema.json", doc = "examples/chio-3vendor/fixtures/runtime-spine/runtime-evidence-manifest.json" },
   { schema = "proof-regeneration-input.schema.json", doc = "examples/chio-3vendor/fixtures/runtime-spine/runtime-proof-regeneration-input.json" },
@@ -71,7 +70,6 @@ name = "runtime-policy"
 kind = "policy"
 fixture_dir = "examples/chio-3vendor/fixtures/runtime-spine"
 cargo_tests = [
-  ["-p", "chio-runtime-core", "chio_native_runtime_policy_material_emits_chio_decision", "--test", "runtime_pheromone_policy"],
   ["-p", "chio-runtime-core", "runtime_trust_floor", "--test", "runtime_trust"],
   ["-p", "chio-cli", "chio_runtime", "--bin", "chio"],
 ]

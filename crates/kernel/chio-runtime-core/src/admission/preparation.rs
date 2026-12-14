@@ -1,10 +1,9 @@
 use super::{
     is_runtime_admission_bundle_schema, is_runtime_admission_profile_schema, passed,
-    rejected_report, rejected_report_with_policy, runtime_admission_report_schema,
-    validate_runtime_trust_input, RuntimeAdmissionInput,
+    rejected_report, runtime_admission_report_schema, validate_runtime_trust_input,
+    RuntimeAdmissionInput,
 };
 use crate::error::ChioRuntimeError;
-use crate::pheromone_policy::{evaluate_runtime_pheromone_policy, RuntimePolicyEvaluationInput};
 use crate::types::*;
 
 #[cfg(test)]
@@ -25,8 +24,6 @@ pub(crate) struct PreparedRuntimeAdmission {
     pub(super) admission_id: String,
     pub(super) bundle: Box<RuntimeAdmissionBundle>,
     pub(super) checks: Vec<RuntimeAdmissionCheck>,
-    pub(super) pheromone_advisory: Option<RuntimePheromoneAdvisory>,
-    pub(super) policy_decision: Option<RuntimePheromonePolicyDecision>,
     pub(super) trust_floor_update: Option<(RuntimeTrustFloorEntry, Option<String>)>,
 }
 
@@ -170,62 +167,6 @@ fn prepare_with_bundle_loader(
     }
     checks.push(passed("request.binding"));
 
-    if input.pheromone_query_report.is_some() {
-        checks.push(passed("pheromone.query_report_signed"));
-    }
-    let (policy_decision, pheromone_advisory) =
-        match evaluate_runtime_pheromone_policy(RuntimePolicyEvaluationInput {
-            policy: input.runtime_pheromone_policy,
-            peer_weights: input.runtime_peer_weights,
-            query_report: input.pheromone_query_report,
-            runtime_trust_input: input.runtime_trust_input,
-            trusted_verifier_keys: input.trusted_verifier_keys,
-            bundle: &bundle,
-            action_class_id: input.action_class_id,
-            now_unix_ms: input.now_unix_ms,
-            checks: &mut checks,
-        }) {
-            Ok(result) => result,
-            Err(code) => {
-                return Ok(RuntimeAdmissionPreparation::Rejected(
-                    rejected_report_with_policy(
-                        report_schema,
-                        input.admission_id,
-                        code,
-                        checks,
-                        None,
-                    ),
-                ));
-            }
-        };
-    if pheromone_advisory.is_some() {
-        checks.push(passed("pheromone.observe_only"));
-    }
-    if let Some(decision) = policy_decision.as_ref() {
-        if decision.decision == "deny" {
-            return Ok(RuntimeAdmissionPreparation::Rejected(
-                rejected_report_with_policy(
-                    report_schema,
-                    input.admission_id,
-                    "runtime_pheromone_policy_deny",
-                    checks,
-                    Some(decision.clone()),
-                ),
-            ));
-        }
-        if decision.decision == "escalate" {
-            return Ok(RuntimeAdmissionPreparation::Rejected(
-                rejected_report_with_policy(
-                    report_schema,
-                    input.admission_id,
-                    "runtime_pheromone_policy_escalate",
-                    checks,
-                    Some(decision.clone()),
-                ),
-            ));
-        }
-    }
-
     if bundle.destructive {
         if bundle.lease_id.is_none() {
             return Ok(RuntimeAdmissionPreparation::Rejected(rejected_report(
@@ -243,6 +184,14 @@ fn prepare_with_bundle_loader(
                 checks,
             )));
         }
+        // No destructive-admission gate exists until its replacement lands,
+        // so destructive admission is refused here and never allowed.
+        return Ok(RuntimeAdmissionPreparation::Rejected(rejected_report(
+            report_schema,
+            input.admission_id,
+            "destructive_admission_gate_unavailable",
+            checks,
+        )));
     }
 
     let bundle_digest = crate::hash::runtime_admission_bundle_sha256(&bundle)?;
@@ -254,12 +203,7 @@ fn prepare_with_bundle_loader(
         "action_class_id": input.action_class_id,
         "runtime_trust_input": input.runtime_trust_input,
         "trusted_verifier_keys": input.trusted_verifier_keys,
-        "pheromone_query_report": input.pheromone_query_report,
-        "runtime_pheromone_policy": input.runtime_pheromone_policy,
-        "runtime_peer_weights": input.runtime_peer_weights,
         "checks": &checks,
-        "pheromone_advisory": &pheromone_advisory,
-        "policy_decision": &policy_decision,
         "trust_floor_update": &trust_floor_update,
     }))?;
     Ok(RuntimeAdmissionPreparation::Prepared(
@@ -270,8 +214,6 @@ fn prepare_with_bundle_loader(
             admission_id: input.admission_id.to_string(),
             bundle: Box::new(bundle),
             checks,
-            pheromone_advisory,
-            policy_decision,
             trust_floor_update,
         },
     ))

@@ -28,8 +28,7 @@ pub use proof::{
 };
 
 pub(crate) use common::{
-    ensure_sha256_hash, is_sha256_hex, rejected, required_f64_any, required_string_any,
-    required_u64_any, validate_non_empty, validate_state_label,
+    ensure_sha256_hash, is_sha256_hex, rejected, validate_non_empty, validate_state_label,
 };
 pub(crate) use evidence::validate_relative_evidence_path;
 pub(crate) use orchestration::validate_runtime_orchestration_step_state;

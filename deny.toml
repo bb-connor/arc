@@ -190,21 +190,6 @@ allow = ["MPL-2.0"]
 name = "minicbor"
 allow = ["BlueOak-1.0.0"]
 
-[[licenses.exceptions]]
-# last-checked = 2026-07-16. These Unlicense crates implement the browser
-# WebSocket transport pulled by iroh-relay. Keep the approval local to the
-# three transitive crates instead of widening the workspace allow-list.
-name = "async_io_stream"
-allow = ["Unlicense"]
-
-[[licenses.exceptions]]
-name = "pharos"
-allow = ["Unlicense"]
-
-[[licenses.exceptions]]
-name = "ws_stream_wasm"
-allow = ["Unlicense"]
-
 # Duplicate-version policy.
 #
 # `multiple-versions = "deny"` is the gate: any NEW duplicated crate name fails
@@ -243,6 +228,19 @@ name = "chrono"
 version = "<0.4.31"
 
 [[bans.deny]]
+# The iroh transport is deleted (MASTER-PLAN register row 11, card w4i).
+name = "iroh"
+
+[[bans.deny]]
+name = "iroh-blobs"
+
+[[bans.deny]]
+name = "iroh-gossip"
+
+[[bans.deny]]
+name = "iroh-relay"
+
+[[bans.deny]]
 # RustCrypto `lms-signature` is the cross-check oracle of chio-lms's tests
 # and a dev-dependency of chio-lms only. No other crate may depend on it.
 # chio-lms's tests/differential.rs fails if it leaves [dev-dependencies].
@@ -272,13 +270,6 @@ name = "mio"
 name = "windows-targets"
 
 [[bans.skip]]
-# last-checked = 2026-07-10. `core-foundation` resolves to 0.9.x through
-# iroh -> hickory-resolver -> system-configuration and 0.10.x through
-# alloy/reqwest -> rustls-platform-verifier. This is an upstream macOS
-# platform dependency split.
-name = "core-foundation"
-
-[[bans.skip]]
 # `hashbrown` resolves to 0.12 (tonic 0.12 -> tower 0.4 -> indexmap 1),
 # 0.14 (wasmtime/cranelift 29.x), and 0.15/0.16 (everything else). Cannot
 # unify without bumping tonic or wasmtime, both gated on separate roadmap
@@ -304,39 +295,9 @@ name = "getrandom"
 name = "rand"
 
 [[bans.skip]]
-# last-checked = 2026-07-10. Ed25519/Curve25519 ecosystem split: stable
-# ed25519-dalek still depends on curve25519-dalek 4.x while newer transitive
-# stacks have started adopting the 5.0.0 release-candidate line.
-name = "curve25519-dalek"
-
-[[bans.skip]]
-name = "ed25519"
-
-[[bans.skip]]
-name = "ed25519-dalek"
-
-[[bans.skip]]
-name = "fiat-crypto"
-
-[[bans.skip]]
 # last-checked = 2026-07-10. Transitive utility splits introduced by the
 # iroh, rustls-platform-verifier, and wasm streaming dependency stacks.
 name = "lru"
-
-[[bans.skip]]
-name = "pem-rfc7468"
-
-[[bans.skip]]
-name = "rustls-platform-verifier"
-
-[[bans.skip]]
-name = "spin"
-
-[[bans.skip]]
-name = "strum"
-
-[[bans.skip]]
-name = "strum_macros"
 
 [[bans.skip]]
 name = "toml_edit"
@@ -360,9 +321,6 @@ version = "1"
 
 [[bans.skip]]
 name = "dashmap"
-
-[[bans.skip]]
-name = "half"
 
 [[bans.skip]]
 name = "redox_users"
@@ -582,51 +540,9 @@ name = "toml"
 name = "toml_datetime"
 
 [[bans.skip]]
-# last-checked = 2026-07-16. Apple platform bindings still split across
-# security-framework 2.x and 3.x consumers.
-name = "core-foundation"
-
-[[bans.skip]]
-# last-checked = 2026-07-16. The credential and Iroh stacks are migrating
-# between the stable and release-candidate RustCrypto signature families.
-name = "curve25519-dalek"
-
-[[bans.skip]]
-name = "ed25519"
-
-[[bans.skip]]
-name = "ed25519-dalek"
-
-[[bans.skip]]
-name = "fiat-crypto"
-
-[[bans.skip]]
 # last-checked = 2026-07-16. Iroh and the existing cache users require
 # different lru majors until their upstream dependency ranges converge.
 name = "lru"
-
-[[bans.skip]]
-# last-checked = 2026-07-16. RustCrypto 0.10 and 0.11 release families
-# currently require different PEM and PKCS dependency generations.
-name = "pem-rfc7468"
-
-[[bans.skip]]
-# last-checked = 2026-07-16. Iroh and direct TLS consumers have not yet
-# converged on one rustls-platform-verifier release.
-name = "rustls-platform-verifier"
-
-[[bans.skip]]
-# last-checked = 2026-07-16. futures-buffered requires spin 0.10 while
-# lazy_static's no-std feature remains on spin 0.9.
-name = "spin"
-
-[[bans.skip]]
-# last-checked = 2026-07-16. Cargo tooling and runtime dependencies still
-# span adjacent strum and toml_edit release families.
-name = "strum"
-
-[[bans.skip]]
-name = "strum_macros"
 
 [[bans.skip]]
 name = "toml_edit"

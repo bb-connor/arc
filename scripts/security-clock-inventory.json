@@ -1301,12 +1301,6 @@
     "crates/trust/chio-custody-hw/src/revocation.rs::unique_db_path": 1,
     "crates/trust/chio-custody-hw/tests/attestation_play_integrity.rs::future_exp": 1,
     "crates/trust/chio-custody-hw/tests/replay_resistance.rs::record_outcome_distinguishes_fresh_and_replay": 1,
-    "crates/trust/chio-federation-transport-iroh/examples/revocation_catchup.rs::scratch_dir": 1,
-    "crates/trust/chio-federation-transport-iroh/src/catchup.rs::fsstore_publish_read_verify_round_trip": 1,
-    "crates/trust/chio-federation-transport-iroh/src/catchup.rs::temp_fs_store": 1,
-    "crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::now_unix_ms": 1,
-    "crates/trust/chio-federation-transport-iroh/src/lanes/revocation/tests.rs::temp_fs_store": 1,
-    "crates/trust/chio-pheromone-relay/src/service.rs::system_unix_ms": 1,
     "crates/trust/chio-tee/src/main.rs::default_run_id": 1
   },
   "composition_sites": [

@@ -8,15 +8,6 @@ chio_dlq_depth|gauge|exporter||Dead-letter queue depth by exporter.
 chio_fail_open_suspected_total|counter|surface||Total suspected fail-open paths detected by SRE guards.
 chio_federation_hop_latency_seconds|histogram|result|0.01,0.025,0.05,0.1,0.25,0.5,1.0|Federation hop latency in seconds.
 chio_federation_hop_total|counter|result||Total federation hop outcomes.
-chio_federation_transport_accept_duration_seconds|histogram|lane|0.01,0.025,0.05,0.1,0.25,0.5,1.0|Iroh federation-transport per-lane accept handler duration in seconds.
-chio_federation_transport_accept_open|gauge|lane||Iroh federation-transport in-flight accept handlers by lane (slowloris gauge).
-chio_federation_transport_admission_total|counter|outcome||Total iroh federation-transport admission-gate outcomes at after_handshake.
-chio_federation_transport_catchup_epoch_gap_total|counter|source||Total iroh federation-transport revocation catch-up epoch gaps detected.
-chio_federation_transport_directory_reload_total|counter|outcome||Total iroh federation-transport directory reload outcomes.
-chio_federation_transport_lane_total|counter|lane,outcome||Total iroh federation-transport per-lane accept outcomes.
-chio_federation_transport_outbox_total|counter|outcome||Total iroh federation-transport pheromone outbox drain outcomes.
-chio_federation_transport_router_alive|gauge|||Iroh federation-transport router liveness (1 alive, 0 the router died).
-chio_federation_transport_verify_failures_total|counter|seam,reason||Total iroh federation-transport verification failures by seam and bounded reason.
 chio_finding_market_edge_requests_total|counter|outcome||Requests the hosted market edge admitted, refused, or shed.
 chio_guard_deny_total|counter|guard_id,reason_class||Total WASM guard denies by reason class.
 chio_guard_eval_duration_seconds|histogram|guard_id,verdict|0.0001,0.0005,0.001,0.005,0.01,0.025,0.05,0.1,0.25,0.5,1.0|WASM guard evaluation duration in seconds.
@@ -32,22 +23,6 @@ chio_guard_verdict_total|counter|guard_id,verdict||Total WASM guard verdicts by 
 chio_kernel_decision_latency_seconds|histogram|surface,outcome|0.025,0.05,0.075,0.1,0.25,0.5,1.0,2.5|Kernel mediation decision latency in seconds.
 chio_otel_ingress_drop_total|counter|||Total OTEL ingress batches dropped by bounded queue admission.
 chio_otel_sink_drop_total|counter|||Total OTEL receipt sink batches dropped before append.
-chio_pheromone_queue_overflow_total|counter|treaty,recipient||Total local pheromone gossip queue overflows.
-chio_pheromone_receiver_deposits_total|counter|outcome||Total local pheromone receiver deposit admission outcomes.
-chio_pheromone_receiver_latency_seconds|histogram|outcome|0.001,0.005,0.01,0.025,0.05,0.1,0.25,0.5,1.0|Local pheromone receiver batch verification latency in seconds.
-chio_pheromone_receiver_rejections_total|counter|reason||Total local pheromone receiver rejections by bounded reason.
-chio_pheromone_relay_catchup_bytes_served_total|counter|responder,treaty||Total bounded catch-up bytes served by relay.
-chio_pheromone_relay_catchup_denies_total|counter|reason||Total bounded catch-up requests denied by reason.
-chio_pheromone_relay_dead_letters_total|counter|reason||Total relay outbox batches moved to dead letter.
-chio_pheromone_relay_delivery_total|counter|recipient,outcome||Total live pheromone relay delivery outcomes.
-chio_pheromone_relay_endpoint_denied_total|counter|profile,reason||Total relay endpoints denied by profile lint or delivery policy.
-chio_pheromone_relay_latency_seconds|histogram|outcome|0.001,0.005,0.01,0.025,0.05,0.1,0.25,0.5,1.0|Live pheromone relay delivery latency in seconds.
-chio_pheromone_relay_nonce_replay_conflicts_total|counter|peer||Total relay nonce replay conflicts.
-chio_pheromone_relay_oldest_pending_age_seconds|gauge|||Oldest pending relay outbox age in seconds.
-chio_pheromone_relay_queue_depth|gauge|status||Relay outbox depth by bounded status.
-chio_pheromone_relay_rejections_total|counter|reason||Total live pheromone relay rejections by bounded reason.
-chio_pheromone_relay_stale_directories_total|counter|profile||Total stale peer-directory bundles or documents rejected.
-chio_pheromone_relay_stale_leases|gauge|||Relay scheduler leases past their expiry.
 chio_receipt_seconds_since_last_checkpoint|gauge|||Seconds since the receipt-store checkpoint last advanced while data was pending on the local store.
 chio_receipt_uncheckpointed_seq_range|gauge|||Uncheckpointed receipt entry_seq range (end - start) on the local store.
 chio_receipt_write_latency_seconds|histogram|store,outcome|0.01,0.025,0.05,0.1,0.25,0.5,1.0|Receipt write latency at the local store boundary in seconds.

@@ -111,7 +111,7 @@ jobs:
     if: needs.classify.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     # Failsafe above the healthy-lane ceiling. A cold-cache serial run reached
-    # the final Tokio smoke compile only after the full workspace, Iroh,
+    # the final Tokio smoke compile only after the full workspace,
     # cognition-market, and Wasm suites had consumed 4h55. Keep the explicit
     # 6h bound so a healthy final smoke is not cancelled while it compiles.
     timeout-minutes: 360
@@ -220,8 +220,6 @@ jobs:
           run_gate python3 scripts/tests/msrv-cache-target.test.py
           run_gate python3 scripts/check-native-protocol-ci.py
           run_gate python3 scripts/tests/check-native-protocol-ci.test.py
-          run_gate python3 scripts/check-pheromone-ci.py
-          run_gate python3 scripts/tests/check-pheromone-ci.test.py
           run_gate python3 scripts/tests/process-consumer-jobs.test.py
           run_gate python3 scripts/tests/prepare-enforced-native-fixture.test.py
           run_gate python3 -m unittest discover -s integrations/required-agents/qualification -p 'test_*.py'
@@ -516,18 +514,6 @@ jobs:
           RUSTFLAGS: "${{ env.CHIO_CI_RUSTFLAGS }} -C debuginfo=0"
         run: ./scripts/check-authenticated-caller-delivery.sh
 
-      - name: chio-cli default build excludes iroh
-        env:
-          CARGO_BUILD_JOBS: "1"
-          RUSTFLAGS: "${{ env.CHIO_CI_RUSTFLAGS }} -C debuginfo=0"
-        run: |
-          if cargo tree -p chio-cli -e normal 2>/dev/null | grep -qE '[[:space:]]iroh v'; then
-            echo "ERROR: iroh is present in the default chio-cli dependency tree" >&2
-            echo "The default shipped binary must not link iroh; use --features iroh to opt in." >&2
-            exit 1
-          fi
-          echo "OK: iroh is not linked into the default chio-cli binary"
-
       - name: chio-kernel default build excludes the finding-market lane
         env:
           CARGO_BUILD_JOBS: "1"
@@ -551,20 +537,6 @@ jobs:
           # back on and would leave the fail-closed stand-ins unchecked.
           cargo clippy -p chio-kernel --lib -- -D warnings
           cargo clippy -p chio-kernel --features finding-market --all-targets -- -D warnings
-
-      - name: chio-cli iroh feature build and clippy
-        env:
-          CARGO_BUILD_JOBS: "1"
-          RUSTFLAGS: "${{ env.CHIO_CI_RUSTFLAGS }} -C debuginfo=0"
-        run: |
-          cargo build -p chio-cli --features iroh
-          cargo clippy -p chio-cli --features iroh -- -D warnings
-
-      - name: chio-cli iroh feature tests (keep the ~17 gated iroh_mount/relay tests alive)
-        env:
-          CARGO_BUILD_JOBS: "1"
-          RUSTFLAGS: "${{ env.CHIO_CI_RUSTFLAGS }} -C debuginfo=0"
-        run: cargo test -p chio-cli --features iroh --bin chio
 
       - name: control-plane default build includes the qualified cognition market
         env:

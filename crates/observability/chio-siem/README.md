@@ -41,8 +41,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: key.public_key(),
-        bbs_projection_version: None,
+        signer: key.public_key().id(),
+        subject: None,
     }, &key)?;
     let event = SiemEvent::from_receipt(receipt);
     assert!(!event.is_authorized()); // No independently configured signer pin.

@@ -229,30 +229,3 @@ requires both the exact-source MSRV job and Release Qualification
 > Note (firmware/console): the Chio workspace is Rust-only; the firmware and
 > console build pipelines referenced by the PR build/lint/test gate live in their own repos and
 > are out of scope for this workflow.
-
-## The pheromone fixture gates run in two workflows
-
-The 15 facets of `cargo xtask check fixtures` (`KNOWN_FACETS` in
-`xtask/src/fixtures.rs`, described in `ci-gates/pheromone.toml`) run as steps in
-two workflows, one per setup group. Each job builds `xtask` and `chio` once and
-runs every facet of its group as its own step.
-
-| Workflow | Job | Setup | Facets |
-| -------- | --- | ----- | ------ |
-| `chio-pheromone-pinned.yml` | `pinned-fixture-gates` | `dtolnay/rust-toolchain`, `Swatinem/rust-cache`, `actions/setup-node` 22 and `npm ci` in the dashboard | directory-lifecycle, the five archive, export and external-retention facets, relay-observability, relay-ops, relay, runtime, transit |
-| `chio-pheromone-composite.yml` | `composite-fixture-gates` | `./.github/actions/setup-rust` and `./.github/actions/setup-node` 24 | relay-alert-assurance, relay-alert-delivery, relay-alert-handoff, relay-alert-routing |
-
-Both groups compile with the toolchain pinned by `rust-toolchain.toml`: the
-toolchain actions install and default `stable`, and the repository override
-selects the pinned channel for every cargo invocation. The groups differ in the
-environment their setup actions export and in the Node major they install, so
-they stay separate jobs.
-
-Every facet step runs with `if: ${{ !cancelled() }}`, so one failing facet still
-lets the remaining facets report while failing the job. Each workflow triggers
-on the union of the paths its facets used, plus its own file and the coverage
-checker. Token scope is `contents: read`, the repository default.
-
-`scripts/check-pheromone-ci.py` runs in the build-lint structural gates and
-requires exactly one step per known facet across the two jobs, the exact setup
-prefixes, triggers, permissions and concurrency, and no per-facet workflow file.
