@@ -1,13 +1,17 @@
-//! Local settlement inputs with independently selected operator and issuer keys.
+//! A signed settlement dispatch with independently selected operator and
+//! issuer keys, and the authorities its execution receipts are checked against.
 
 use super::*;
+use chio_core::credit::TrustedCapitalAuthority;
 use chio_core::crypto::RoleKeyResolver;
-use chio_core::merkle::MerkleTree;
+use chio_core::merkle::{leaf_hash, MerkleTree};
 use chio_core::receipt::{receipt_body_ref, signing::CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY};
 use chio_core::web3::anchors::{
-    checkpoint_statement_body, Web3ChainAnchorRecord, Web3CheckpointStatement, Web3OperatorPins,
-    Web3ReceiptInclusion, CHIO_ANCHOR_INCLUSION_PROOF_SCHEMA, CHIO_CHECKPOINT_STATEMENT_SCHEMA,
+    checkpoint_statement_body, verify_anchor_inclusion_proof, AnchorInclusionProof,
+    Web3ChainAnchorRecord, Web3CheckpointStatement, Web3OperatorPins, Web3ReceiptInclusion,
+    CHIO_ANCHOR_INCLUSION_PROOF_SCHEMA, CHIO_CHECKPOINT_STATEMENT_SCHEMA,
 };
+use chio_core::web3::settlement::settlement_anchor_receipt_content_hash_parts;
 use chio_core::Web3ContractError;
 
 fn checkpoint_keypair() -> Keypair {
@@ -31,12 +35,51 @@ fn anchor_keys() -> DisjointRoleKeys {
     .test_expect("disjoint operator roles")
 }
 
+/// Operator pins, enrolled role keys and capital authority owned together so
+/// a test can lend them to [`SettlementReceiptTrust`].
+pub(crate) struct ReceiptTrustFixture {
+    pins: Web3OperatorPins,
+    keys: DisjointRoleKeys,
+    capital: TrustedCapitalAuthority,
+}
+
+impl ReceiptTrustFixture {
+    pub(crate) fn new() -> Self {
+        Self {
+            pins: operator_pins(),
+            keys: DisjointRoleKeys::from_pins([
+                (
+                    AuthorityRole::Capability,
+                    instruction_keypair().public_key(),
+                ),
+                (
+                    AuthorityRole::TrustServiceAttestation,
+                    bond_keypair().public_key(),
+                ),
+                (AuthorityRole::Subject, operator_keypair().public_key()),
+                (AuthorityRole::Receipt, receipt_keypair().public_key()),
+                (AuthorityRole::Checkpoint, checkpoint_keypair().public_key()),
+            ])
+            .test_expect("distinct receipt trust roles"),
+            capital: capital_authority(),
+        }
+    }
+
+    pub(crate) fn trust(&self) -> SettlementReceiptTrust<'_> {
+        SettlementReceiptTrust {
+            operator: &self.pins,
+            keys: &self.keys,
+            capital: &self.capital,
+        }
+    }
+}
+
 pub(super) fn operator_key_hash() -> String {
     // The retained EVM field contains the raw Subject KeyId.
     format!("0x{}", operator_keypair().public_key().id().to_hex())
 }
 
-pub(super) fn sample_dispatch() -> Web3SettlementDispatchArtifact {
+pub(crate) fn sample_dispatch() -> Web3SettlementDispatchArtifact {
     let config = sample_config();
     let beneficiary = "0x1000000000000000000000000000000000000002";
     let instruction = sample_capital_instruction(&config, beneficiary, "cei-evm-anchor", 150);
@@ -79,10 +122,20 @@ pub(super) fn sample_dispatch() -> Web3SettlementDispatchArtifact {
     dispatch
 }
 
-fn anchor_proof(batched: bool) -> AnchorInclusionProof {
+/// Execution identifiers committed in the anchored receipt's content hash.
+pub(crate) struct AnchorContent<'a> {
+    pub(crate) execution_receipt_id: &'a str,
+    pub(crate) settlement_reference: &'a str,
+}
+
+const SAMPLE_CONTENT: AnchorContent<'static> = AnchorContent {
+    execution_receipt_id: "receipt-web3-1",
+    settlement_reference: "settlement-web3-1",
+};
+
+fn anchor_proof(batched: bool, content: &AnchorContent<'_>) -> AnchorInclusionProof {
     let config = sample_config();
     let dispatch = sample_dispatch();
-    let content = sample_anchor_content_binding();
     let governed = dispatch
         .capital_instruction
         .body
@@ -90,8 +143,8 @@ fn anchor_proof(batched: bool) -> AnchorInclusionProof {
         .as_deref()
         .test_expect("verified instruction names its governed receipt");
     let content_hash = settlement_anchor_receipt_content_hash_parts(
-        &content.execution_receipt_id,
-        &content.settlement_reference,
+        content.execution_receipt_id,
+        content.settlement_reference,
         &dispatch.dispatch_id,
         governed,
     )
@@ -173,7 +226,7 @@ fn anchor_proof(batched: bool) -> AnchorInclusionProof {
         key_binding_certificate: sample_binding_for_config(&config),
         chain_anchor: Some(Web3ChainAnchorRecord {
             chain_id: config.chain_id,
-            contract_address: config.root_registry_contract,
+            contract_address: config.anchor_registry_contract,
             operator_address: config.operator_address,
             tx_hash: format_b256(B256::from([0xab; 32])),
             block_number: 21_000_001,
@@ -191,15 +244,21 @@ fn anchor_proof(batched: bool) -> AnchorInclusionProof {
     proof
 }
 
-pub(super) fn sample_primary_proof() -> AnchorInclusionProof {
-    anchor_proof(false)
+/// A single-receipt anchor proof for the sample dispatch and the given
+/// execution identifiers.
+pub(crate) fn anchor_proof_for(content: &AnchorContent<'_>) -> AnchorInclusionProof {
+    anchor_proof(false, content)
 }
 
-pub(super) fn batched_primary_proof() -> AnchorInclusionProof {
-    anchor_proof(true)
+fn sample_primary_proof() -> AnchorInclusionProof {
+    anchor_proof(false, &SAMPLE_CONTENT)
 }
 
-pub(super) fn verify_proof(proof: &AnchorInclusionProof) -> Result<(), Web3ContractError> {
+fn batched_primary_proof() -> AnchorInclusionProof {
+    anchor_proof(true, &SAMPLE_CONTENT)
+}
+
+fn verify_proof(proof: &AnchorInclusionProof) -> Result<(), Web3ContractError> {
     verify_anchor_inclusion_proof(proof, &operator_pins(), &anchor_keys())
 }
 
@@ -249,7 +308,7 @@ fn anchor_rejects_swapped_role_pins_and_a_checkpoint_for_another_root() {
 fn anchor_commits_the_governed_nonce_and_settlement_content_in_the_signed_leaf() {
     let proof = sample_primary_proof();
     let dispatch = sample_dispatch();
-    let content = sample_anchor_content_binding();
+    let content = SAMPLE_CONTENT;
     let expected = dispatch
         .capital_instruction
         .body
@@ -266,8 +325,8 @@ fn anchor_commits_the_governed_nonce_and_settlement_content_in_the_signed_leaf()
     assert_eq!(
         receipt.content_hash,
         settlement_anchor_receipt_content_hash_parts(
-            &content.execution_receipt_id,
-            &content.settlement_reference,
+            content.execution_receipt_id,
+            content.settlement_reference,
             &dispatch.dispatch_id,
             expected,
         )

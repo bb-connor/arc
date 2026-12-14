@@ -194,10 +194,7 @@ mod tests {
     use chio_test_support::prelude::*;
 
     fn sample_dispatch() -> Web3SettlementDispatchArtifact {
-        serde_json::from_str(include_str!(
-            "../../../../docs/standards/CHIO_WEB3_SETTLEMENT_DISPATCH_EXAMPLE.json"
-        ))
-        .test_unwrap()
+        crate::evm::tests::sample_dispatch()
     }
 
     #[test]
