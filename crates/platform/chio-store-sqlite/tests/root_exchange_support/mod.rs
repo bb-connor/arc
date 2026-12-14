@@ -1,8 +1,10 @@
 #![allow(dead_code)]
 
+use std::sync::Arc;
+
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::root_authority::{
     DelegationContext, EnterpriseProviderIdentity, IdpKeySnapshot, LoadedRootPolicy, RootPolicy,
     SaltRef, Sha256Digest,
@@ -261,15 +263,15 @@ impl Case {
         Ok(CapabilityToken::sign(
             CapabilityTokenBody {
                 id: self.capability_id.clone(),
-                issuer: self.signer.public_key(),
-                subject: holder_keypair().public_key(),
+                issuer: self.signer.public_key().id(),
+                subject: holder_keypair().public_key().id(),
                 scope: scope(&self.tools),
                 issued_at: NOW - 5,
                 expires_at: self.expires_at,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &self.signer,
+            &RoleSigner::new(AuthorityRole::Capability, Arc::new(self.signer.clone())),
         )?)
     }
 

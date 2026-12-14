@@ -110,6 +110,8 @@ fn insert_raw_row(
     transition_digest: Digest32,
 ) -> rusqlite::Result<usize> {
     let body = &transition.body;
+    let trusted_at_unix_ms = i64::try_from(body.trusted_at_unix_ms)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     connection.execute(
         r#"
         INSERT INTO enterprise_migration_transitions (
@@ -128,7 +130,7 @@ fn insert_raw_row(
             body.evidence_digest.as_bytes().as_slice(),
             body.authorization_digest.as_bytes().as_slice(),
             body.intent_digest.as_bytes().as_slice(),
-            body.trusted_at_unix_ms,
+            trusted_at_unix_ms,
             body.signer_public_key,
             transition.signature,
             transition_digest.as_bytes().as_slice(),
