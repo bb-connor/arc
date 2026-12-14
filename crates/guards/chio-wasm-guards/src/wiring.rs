@@ -28,7 +28,7 @@ use wasmtime::Engine;
 
 use crate::abi::WasmGuardAbi;
 use crate::error::WasmGuardError;
-use crate::manifest;
+use crate::manifest::{self, TrustedGuardModuleKeys};
 use crate::runtime::guard::WasmGuard;
 use crate::runtime::wasmtime_backend::{WasmtimeBackend, DEFAULT_MAX_MODULE_SIZE};
 
@@ -36,9 +36,15 @@ use crate::runtime::wasmtime_backend::{WasmtimeBackend, DEFAULT_MAX_MODULE_SIZE}
 ///
 /// Entries are sorted by priority (lower first) before loading. Non-advisory
 /// guards are loaded before advisory guards at equal priority.
+///
+/// Each module is admitted under its manifest pin, its `.wasm.sig` sidecar
+/// and the host's `trusted` guard module keys before a backend is built from
+/// the verified bytes. The configured entry name must equal the verified
+/// module name.
 pub fn load_wasm_guards(
     entries: &[WasmGuardEntry],
     engine: Arc<Engine>,
+    trusted: &TrustedGuardModuleKeys,
 ) -> Result<Vec<WasmGuard>, WasmGuardError> {
     let mut sorted: Vec<WasmGuardEntry> = entries.to_vec();
     // Priority ascending first, advisory flag as tie-breaker so the documented
@@ -61,11 +67,19 @@ pub fn load_wasm_guards(
                 })?;
 
         manifest::verify_wasm_hash(&wasm_bytes, &guard_manifest.wasm_sha256)?;
-        manifest::verify_guard_signature(&entry.path, &wasm_bytes, &guard_manifest)?;
+        let module =
+            manifest::verify_guard_signature(&entry.path, wasm_bytes, &guard_manifest, trusted)?;
+        if module.name() != entry.name {
+            return Err(WasmGuardError::SignatureVerification(format!(
+                "configured guard name {:?} does not match verified module name {:?}",
+                entry.name,
+                module.name()
+            )));
+        }
 
         let mut backend =
             WasmtimeBackend::with_engine_and_config(engine.clone(), guard_manifest.config.clone());
-        backend.load_module(&wasm_bytes, entry.fuel_limit)?;
+        backend.load_module(module.bytes(), entry.fuel_limit)?;
 
         let guard = WasmGuard::new_with_metadata(
             entry.name.clone(),
@@ -111,7 +125,7 @@ pub fn build_guard_pipeline(
 mod tests {
     use super::*;
     use chio_kernel::{GuardContext, GuardDecision, KernelError};
-    use ed25519_dalek::Signer;
+    use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
     use sha2::{Digest, Sha256};
     use std::io::Write;
 
@@ -125,44 +139,64 @@ mod tests {
         hex::encode(hasher.finalize())
     }
 
-    /// Write a guard manifest YAML to the given directory.
-    fn write_manifest(dir: &std::path::Path, wasm_filename: &str, wasm_sha256: &str) {
-        write_manifest_with_config(
-            dir,
-            wasm_filename,
-            wasm_sha256,
-            "1",
-            "allow_unsigned: true\n",
-        );
+    fn publisher(seed: u8) -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::GuardModule,
+            Arc::new(Keypair::from_seed(&[seed; 32])),
+        )
+    }
+
+    fn pin(signer: &RoleSigner) -> chio_core::crypto::PublicKey {
+        chio_core::crypto::Signer::public_key(signer).unwrap()
+    }
+
+    /// The host trust used by every test: the seed-41 publisher.
+    fn host_trust() -> TrustedGuardModuleKeys {
+        TrustedGuardModuleKeys::new([pin(&publisher(41))]).unwrap()
+    }
+
+    /// Write a guard manifest YAML pinned to the seed-41 publisher.
+    fn write_manifest(dir: &std::path::Path, name: &str, wasm_filename: &str, wasm_sha256: &str) {
+        write_manifest_with_config(dir, name, wasm_filename, wasm_sha256, "1", "");
     }
 
     /// Write a guard manifest YAML to the given directory with custom ABI
     /// version and optional config block.
     fn write_manifest_with_config(
         dir: &std::path::Path,
+        name: &str,
         wasm_filename: &str,
         wasm_sha256: &str,
         abi_version: &str,
         config_yaml: &str,
     ) {
         let manifest_content = format!(
-            "name: test-guard\n\
+            "name: {name}\n\
              version: \"1.0.0\"\n\
              abi_version: \"{abi_version}\"\n\
              wit_world: \"{wit_world}\"\n\
              wasm_path: {wasm_filename}\n\
              wasm_sha256: {wasm_sha256}\n\
+             signer: \"{signer}\"\n\
              {config_yaml}",
             wit_world = crate::manifest::REQUIRED_WIT_WORLD,
+            signer = pin(&publisher(41)).id().to_hex(),
         );
         let manifest_path = dir.join(crate::manifest::MANIFEST_FILENAME);
         let mut f = std::fs::File::create(&manifest_path).unwrap();
         f.write_all(manifest_content.as_bytes()).unwrap();
     }
 
-    /// Create a temp directory with a minimal WASM module and valid manifest.
+    /// Sign `bytes` as `name` 1.0.0 and write the sidecar next to `wasm_path`.
+    fn write_sidecar(wasm_path: &str, bytes: &[u8], name: &str, signer: &RoleSigner) {
+        let signed = crate::manifest::sign_module(signer, bytes, name, "1.0.0").unwrap();
+        crate::manifest::write_signature_sidecar(wasm_path, &signed).unwrap();
+    }
+
+    /// Create a temp directory with a minimal WASM module, a valid manifest
+    /// and a sidecar signed by the trusted publisher.
     /// Returns (dir, wasm_path, wasm_sha256).
-    fn create_guard_dir(suffix: &str) -> (tempfile::TempDir, String, String) {
+    fn create_guard_dir(suffix: &str, name: &str) -> (tempfile::TempDir, String, String) {
         let dir = tempfile::Builder::new()
             .prefix(&format!("chio_wiring_{suffix}_"))
             .tempdir()
@@ -170,8 +204,9 @@ mod tests {
         let wasm_path = dir.path().join("guard.wasm");
         std::fs::write(&wasm_path, MINIMAL_WASM).unwrap();
         let hash = sha256_hex(MINIMAL_WASM);
-        write_manifest(dir.path(), "guard.wasm", &hash);
+        write_manifest(dir.path(), name, "guard.wasm", &hash);
         let path_str = wasm_path.to_str().unwrap().to_string();
+        write_sidecar(&path_str, MINIMAL_WASM, name, &publisher(41));
         (dir, path_str, hash)
     }
 
@@ -191,9 +226,9 @@ mod tests {
 
     #[test]
     fn entries_sorted_by_priority_before_loading() {
-        let (_d1, p1, _) = create_guard_dir("prio_500");
-        let (_d2, p2, _) = create_guard_dir("prio_100");
-        let (_d3, p3, _) = create_guard_dir("prio_300");
+        let (_d1, p1, _) = create_guard_dir("prio_500", "guard-500");
+        let (_d2, p2, _) = create_guard_dir("prio_100", "guard-100");
+        let (_d3, p3, _) = create_guard_dir("prio_300", "guard-300");
 
         let entries = vec![
             make_entry("guard-500", &p1, 500, false),
@@ -202,7 +237,7 @@ mod tests {
         ];
 
         let engine = Arc::new(Engine::default());
-        let guards = load_wasm_guards(&entries, engine).unwrap();
+        let guards = load_wasm_guards(&entries, engine, &host_trust()).unwrap();
 
         assert_eq!(guards.len(), 3);
         assert_eq!(guards[0].name(), "guard-100");
@@ -216,8 +251,8 @@ mod tests {
 
     #[test]
     fn advisory_guards_placed_after_non_advisory_at_same_priority() {
-        let (_d1, p1, _) = create_guard_dir("adv_yes");
-        let (_d2, p2, _) = create_guard_dir("adv_no");
+        let (_d1, p1, _) = create_guard_dir("adv_yes", "advisory-guard");
+        let (_d2, p2, _) = create_guard_dir("adv_no", "normal-guard");
 
         let entries = vec![
             make_entry("advisory-guard", &p1, 100, true),
@@ -225,7 +260,7 @@ mod tests {
         ];
 
         let engine = Arc::new(Engine::default());
-        let guards = load_wasm_guards(&entries, engine).unwrap();
+        let guards = load_wasm_guards(&entries, engine, &host_trust()).unwrap();
 
         assert_eq!(guards.len(), 2);
         assert_eq!(guards[0].name(), "normal-guard");
@@ -247,10 +282,17 @@ mod tests {
         let hash = sha256_hex(MINIMAL_WASM);
         write_manifest_with_config(
             dir.path(),
+            "config-guard",
             "guard.wasm",
             &hash,
             "1",
-            "allow_unsigned: true\nconfig:\n  threshold: \"0.8\"\n  mode: strict\n",
+            "config:\n  threshold: \"0.8\"\n  mode: strict\n",
+        );
+        write_sidecar(
+            wasm_path.to_str().unwrap(),
+            MINIMAL_WASM,
+            "config-guard",
+            &publisher(41),
         );
 
         let entries = vec![make_entry(
@@ -261,7 +303,7 @@ mod tests {
         )];
 
         let engine = Arc::new(Engine::default());
-        let guards = load_wasm_guards(&entries, engine).unwrap();
+        let guards = load_wasm_guards(&entries, engine, &host_trust()).unwrap();
 
         assert_eq!(guards.len(), 1);
         // The guard was loaded successfully with the manifest config.
@@ -285,6 +327,7 @@ mod tests {
         // Write manifest with wrong hash
         write_manifest(
             dir.path(),
+            "bad-hash-guard",
             "guard.wasm",
             "0000000000000000000000000000000000000000000000000000000000000000",
         );
@@ -297,7 +340,7 @@ mod tests {
         )];
 
         let engine = Arc::new(Engine::default());
-        let result = load_wasm_guards(&entries, engine);
+        let result = load_wasm_guards(&entries, engine, &host_trust());
 
         assert!(result.is_err());
         let err = result.unwrap_err();
@@ -320,7 +363,7 @@ mod tests {
         let wasm_path = dir.path().join("guard.wasm");
         std::fs::write(&wasm_path, MINIMAL_WASM).unwrap();
         let hash = sha256_hex(MINIMAL_WASM);
-        write_manifest_with_config(dir.path(), "guard.wasm", &hash, "99", "");
+        write_manifest_with_config(dir.path(), "bad-abi-guard", "guard.wasm", &hash, "99", "");
 
         let entries = vec![make_entry(
             "bad-abi-guard",
@@ -330,7 +373,7 @@ mod tests {
         )];
 
         let engine = Arc::new(Engine::default());
-        let result = load_wasm_guards(&entries, engine);
+        let result = load_wasm_guards(&entries, engine, &host_trust());
 
         assert!(result.is_err());
         let err = result.unwrap_err();
@@ -364,7 +407,7 @@ mod tests {
         )];
 
         let engine = Arc::new(Engine::default());
-        let result = load_wasm_guards(&entries, engine);
+        let result = load_wasm_guards(&entries, engine, &host_trust());
 
         assert!(result.is_err());
         let err = result.unwrap_err();
@@ -381,58 +424,68 @@ mod tests {
         }
     }
 
+    fn load_refused(entry_name: &str, path: &str) -> WasmGuardError {
+        let entries = vec![make_entry(entry_name, path, 100, false)];
+        match load_wasm_guards(&entries, Arc::new(Engine::default()), &host_trust()) {
+            Err(error) => error,
+            Ok(guards) => panic!("load must be refused, loaded {}", guards.len()),
+        }
+    }
+
     #[test]
-    fn load_wasm_guards_rejects_unpinned_sidecar_without_opt_out() {
-        let dir = tempfile::Builder::new()
-            .prefix("chio_wiring_unpinned_sidecar_")
-            .tempdir()
-            .unwrap();
+    fn unsigned_module_is_refused() {
+        let (_dir, path, _) = create_guard_dir("unsigned", "test-guard");
+        std::fs::remove_file(crate::manifest::signature_sidecar_path(&path)).unwrap();
+        let err = load_refused("test-guard", &path);
+        assert!(
+            matches!(&err, WasmGuardError::SignatureVerification(msg) if msg.contains("not signed")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn untrusted_guard_module_signer_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
         let wasm_path = dir.path().join("guard.wasm");
         std::fs::write(&wasm_path, MINIMAL_WASM).unwrap();
-        let hash = sha256_hex(MINIMAL_WASM);
-        write_manifest_with_config(
-            dir.path(),
-            "guard.wasm",
-            &hash,
-            "1",
-            "allow_unsigned: false\n",
+        let foreign = publisher(42);
+        let manifest = format!(
+            "name: test-guard\nversion: \"1.0.0\"\nabi_version: \"1\"\nwit_world: \"{}\"\n\
+             wasm_path: guard.wasm\nwasm_sha256: {}\nsigner: \"{}\"\n",
+            crate::manifest::REQUIRED_WIT_WORLD,
+            sha256_hex(MINIMAL_WASM),
+            pin(&foreign).id().to_hex(),
         );
+        std::fs::write(dir.path().join(crate::manifest::MANIFEST_FILENAME), manifest).unwrap();
+        let path = wasm_path.to_str().unwrap();
+        write_sidecar(path, MINIMAL_WASM, "test-guard", &foreign);
 
-        let sk = ed25519_dalek::SigningKey::generate(&mut rand_core::OsRng);
-        let module_hash = sha256_hex(MINIMAL_WASM);
-        let signer_public_key = hex::encode(sk.verifying_key().to_bytes());
-        let message = crate::manifest::signed_module_message(
-            &module_hash,
-            "test-guard",
-            "1.0.0",
-            &signer_public_key,
-        )
-        .unwrap();
-        let signature = sk.sign(&message);
-        let signed = crate::manifest::SignedWasmModule {
-            module_hash,
-            module_name: "test-guard".to_string(),
-            version: "1.0.0".to_string(),
-            signer_public_key,
-            signature: hex::encode(signature.to_bytes()),
-        };
-        crate::manifest::write_signature_sidecar(wasm_path.to_str().unwrap(), &signed).unwrap();
+        let err = load_refused("test-guard", path);
+        assert!(
+            matches!(err, WasmGuardError::GuardModuleSignerUntrusted(_)),
+            "{err:?}"
+        );
+    }
 
-        let entries = vec![make_entry(
-            "unpinned-sidecar-guard",
-            wasm_path.to_str().unwrap(),
-            100,
-            false,
-        )];
+    #[test]
+    fn sidecar_signed_by_a_key_other_than_the_manifest_pin_is_refused() {
+        let (_dir, path, _) = create_guard_dir("swap", "test-guard");
+        write_sidecar(&path, MINIMAL_WASM, "test-guard", &publisher(42));
+        let err = load_refused("test-guard", &path);
+        assert!(
+            matches!(&err, WasmGuardError::SignatureVerification(msg) if msg.contains("pinned signer")),
+            "{err:?}"
+        );
+    }
 
-        let engine = Arc::new(Engine::default());
-        let err = load_wasm_guards(&entries, engine).unwrap_err();
-        match err {
-            WasmGuardError::SignatureVerification(msg) => {
-                assert!(msg.contains("unpinned"), "{msg}");
-            }
-            other => panic!("expected SignatureVerification, got {other:?}"),
-        }
+    #[test]
+    fn configured_name_other_than_the_verified_name_is_refused() {
+        let (_dir, path, _) = create_guard_dir("rename", "test-guard");
+        let err = load_refused("other-guard", &path);
+        assert!(
+            matches!(&err, WasmGuardError::SignatureVerification(msg) if msg.contains("configured guard name")),
+            "{err:?}"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -458,12 +511,12 @@ mod tests {
 
     #[test]
     fn build_pipeline_places_hushspec_guards_before_wasm_guards() {
-        let (_d1, p1, _) = create_guard_dir("pipeline");
+        let (_d1, p1, _) = create_guard_dir("pipeline", "wasm-guard-1");
 
         let entries = vec![make_entry("wasm-guard-1", &p1, 100, false)];
 
         let engine = Arc::new(Engine::default());
-        let wasm_guards = load_wasm_guards(&entries, engine).unwrap();
+        let wasm_guards = load_wasm_guards(&entries, engine, &host_trust()).unwrap();
 
         let hushspec_guards: Vec<Box<dyn Guard>> = vec![
             Box::new(MockGuard {
@@ -484,12 +537,12 @@ mod tests {
 
     #[test]
     fn build_pipeline_with_no_hushspec_guards() {
-        let (_d1, p1, _) = create_guard_dir("nohush");
+        let (_d1, p1, _) = create_guard_dir("nohush", "wasm-only");
 
         let entries = vec![make_entry("wasm-only", &p1, 100, false)];
 
         let engine = Arc::new(Engine::default());
-        let wasm_guards = load_wasm_guards(&entries, engine).unwrap();
+        let wasm_guards = load_wasm_guards(&entries, engine, &host_trust()).unwrap();
 
         let pipeline = build_guard_pipeline(Vec::new(), wasm_guards);
 
@@ -516,7 +569,7 @@ mod tests {
             100,
             false,
         )];
-        match load_wasm_guards(&entries, Arc::new(Engine::default())) {
+        match load_wasm_guards(&entries, Arc::new(Engine::default()), &host_trust()) {
             Err(WasmGuardError::InputFile { path, source }) => {
                 assert_eq!(path, entry_path);
                 source
@@ -527,7 +580,7 @@ mod tests {
 
     #[test]
     fn load_wasm_guards_refuses_module_over_size_bound() {
-        let (_dir, path, _) = create_guard_dir("oversized");
+        let (_dir, path, _) = create_guard_dir("oversized", "bounded-module");
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.set_len(u64::try_from(DEFAULT_MAX_MODULE_SIZE).unwrap() + 1)
             .unwrap();
@@ -539,7 +592,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn load_wasm_guards_refuses_symlinked_module() {
-        let (dir, path, _) = create_guard_dir("symlink");
+        let (dir, path, _) = create_guard_dir("symlink", "bounded-module");
         let target = dir.path().join("real.wasm");
         std::fs::rename(&path, &target).unwrap();
         std::os::unix::fs::symlink(&target, &path).unwrap();
@@ -551,7 +604,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn load_wasm_guards_refuses_fifo_module() {
-        let (_dir, path, _) = create_guard_dir("fifo");
+        let (_dir, path, _) = create_guard_dir("fifo", "bounded-module");
         std::fs::remove_file(&path).unwrap();
         let created = std::process::Command::new("mkfifo")
             .arg(&path)

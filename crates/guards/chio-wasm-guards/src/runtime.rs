@@ -912,17 +912,79 @@ mod tests {
         }
     }
 
-    fn load_refused_before_factory(config: &crate::WasmGuardConfig) -> std::io::Error {
+    fn test_trust() -> (chio_core::crypto::RoleSigner, crate::TrustedGuardModuleKeys) {
+        guard_module_signer(31)
+    }
+
+    fn guard_module_signer(
+        seed: u8,
+    ) -> (chio_core::crypto::RoleSigner, crate::TrustedGuardModuleKeys) {
+        let keypair = chio_core::crypto::Keypair::from_seed(&[seed; 32]);
+        let trusted = crate::TrustedGuardModuleKeys::new([keypair.public_key()]).unwrap();
+        (
+            chio_core::crypto::RoleSigner::new(
+                chio_core::crypto::AuthorityRole::GuardModule,
+                Arc::new(keypair),
+            ),
+            trusted,
+        )
+    }
+
+    fn signer_id(signer: &chio_core::crypto::RoleSigner) -> chio_core::crypto::KeyId {
+        chio_core::crypto::Signer::public_key(signer).unwrap().id()
+    }
+
+    /// Write a manifest and, when `signer` is given, a sidecar for `module`
+    /// at `path`.
+    fn write_signed_module(
+        path: &std::path::Path,
+        module: &[u8],
+        name: &str,
+        signer: Option<&chio_core::crypto::RoleSigner>,
+        pin: chio_core::crypto::KeyId,
+    ) {
+        use sha2::Digest as _;
+        std::fs::write(path, module).unwrap();
+        let manifest = format!(
+            "name: {name}\nversion: \"1.0.0\"\nabi_version: \"1\"\nwit_world: \"{}\"\n\
+             wasm_path: guard.wasm\nwasm_sha256: {}\nsigner: \"{}\"\n",
+            crate::manifest::REQUIRED_WIT_WORLD,
+            hex::encode(sha2::Sha256::digest(module)),
+            pin.to_hex(),
+        );
+        std::fs::write(
+            path.parent().unwrap().join(crate::manifest::MANIFEST_FILENAME),
+            manifest,
+        )
+        .unwrap();
+        if let Some(signer) = signer {
+            let signed = crate::manifest::sign_module(signer, module, name, "1.0.0").unwrap();
+            crate::manifest::write_signature_sidecar(path.to_str().unwrap(), &signed).unwrap();
+        }
+    }
+
+    fn load_with_factory_probe(
+        config: &crate::WasmGuardConfig,
+        trusted: &crate::TrustedGuardModuleKeys,
+    ) -> WasmGuardError {
         let mut runtime = WasmGuardRuntime::new();
         let mut factory_ran = false;
-        let result = runtime.load_guard(config, |_, _| {
+        let result = runtime.load_guard(config, trusted, |_, _| {
             factory_ran = true;
             Err(WasmGuardError::BackendUnavailable)
         });
         assert!(!factory_ran);
         assert_eq!(runtime.guard_count(), 0);
         match result {
-            Err(WasmGuardError::InputFile { path, source }) => {
+            Err(error) => error,
+            Ok(()) => panic!("load must be refused"),
+        }
+    }
+
+    fn load_refused_before_factory(config: &crate::WasmGuardConfig) -> std::io::Error {
+        let (_, trusted) = test_trust();
+        match load_with_factory_probe(config, &trusted) {
+            WasmGuardError::InputFile { path, source } => {
                 assert_eq!(path, std::path::PathBuf::from(&config.path));
                 source
             }
@@ -946,18 +1008,81 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("guard.wasm");
         let module = b"\x00asm\x01\x00\x00\x00";
-        std::fs::write(&path, module).unwrap();
+        let (signer, trusted) = test_trust();
+        write_signed_module(&path, module, "bounded-module", Some(&signer), signer_id(&signer));
 
         let mut runtime = WasmGuardRuntime::new();
         let mut loaded = Vec::new();
         runtime
-            .load_guard(&module_config(&path, module.len()), |bytes, _| {
+            .load_guard(&module_config(&path, module.len()), &trusted, |bytes, _| {
                 loaded = bytes.to_vec();
                 Ok(Box::new(MockWasmBackend::allowing()))
             })
             .unwrap();
         assert_eq!(loaded, module);
         assert_eq!(runtime.guard_count(), 1);
+    }
+
+    #[test]
+    fn runtime_factory_is_not_called_for_unverified_bytes() {
+        let module = b"\x00asm\x01\x00\x00\x00";
+        let (signer, trusted) = test_trust();
+        let pin = signer_id(&signer);
+
+        // Unsigned module.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("guard.wasm");
+        write_signed_module(&path, module, "bounded-module", None, pin);
+        let error = load_with_factory_probe(&module_config(&path, 1024), &trusted);
+        assert!(
+            matches!(&error, WasmGuardError::SignatureVerification(msg) if msg.contains("not signed")),
+            "{error:?}"
+        );
+
+        // Signed by a key outside the trusted set.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("guard.wasm");
+        let (foreign, _) = guard_module_signer(32);
+        write_signed_module(
+            &path,
+            module,
+            "bounded-module",
+            Some(&foreign),
+            signer_id(&foreign),
+        );
+        let error = load_with_factory_probe(&module_config(&path, 1024), &trusted);
+        assert!(
+            matches!(error, WasmGuardError::GuardModuleSignerUntrusted(_)),
+            "{error:?}"
+        );
+
+        // Bytes changed after signing.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("guard.wasm");
+        write_signed_module(&path, module, "bounded-module", Some(&signer), pin);
+        let mut changed = module.to_vec();
+        changed.push(0);
+        std::fs::write(&path, &changed).unwrap();
+        let error = load_with_factory_probe(&module_config(&path, 1024), &trusted);
+        assert!(
+            matches!(error, WasmGuardError::HashMismatch { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn load_guard_refuses_configured_name_other_than_the_verified_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("guard.wasm");
+        let module = b"\x00asm\x01\x00\x00\x00";
+        let (signer, trusted) = test_trust();
+        write_signed_module(&path, module, "other-module", Some(&signer), signer_id(&signer));
+
+        let error = load_with_factory_probe(&module_config(&path, 1024), &trusted);
+        assert!(
+            matches!(&error, WasmGuardError::SignatureVerification(msg) if msg.contains("configured guard name")),
+            "{error:?}"
+        );
     }
 
     #[test]
