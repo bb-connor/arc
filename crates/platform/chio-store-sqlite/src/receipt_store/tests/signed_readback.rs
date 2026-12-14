@@ -28,7 +28,7 @@ fn replace_raw(store: &SqliteReceiptStore, table: &str, raw: &str) {
 #[test]
 fn signed_readback_underwriting_rejects_precision_alias_before_verification() {
     let (_directory, path) = temp_db("signed-underwriting-alias").test_unwrap();
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = with_export_keys(SqliteReceiptStore::open(&path).test_unwrap());
     let decision = underwriting_fixture();
     store.record_underwriting_decision(&decision).test_unwrap();
     let raw = serde_json::to_string(&decision).test_unwrap();
@@ -36,7 +36,7 @@ fn signed_readback_underwriting_rejects_precision_alias_before_verification() {
     let aliased = raw.replacen("0.8", "0.80000000000000004", 1);
     // The old typed reader silently erased the extra precision and verified it.
     let decoded: SignedUnderwritingDecision = serde_json::from_str(&aliased).test_unwrap();
-    assert!(decoded.verify_signature(&decoded.signer_key).test_unwrap());
+    assert!(decoded.verify(export_signer_keys().as_ref()).is_ok());
     replace_raw(&store, "underwriting_decisions", &aliased);
     assert!(matches!(
         store.query_underwriting_decisions(&UnderwritingDecisionQuery::default()),
@@ -47,14 +47,13 @@ fn signed_readback_underwriting_rejects_precision_alias_before_verification() {
 #[test]
 fn signed_readback_preserves_historical_encodings_and_full_width_premiums() {
     let (_directory, path) = temp_db("signed-underwriting-encoding").test_unwrap();
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let keypair = Keypair::from_seed(&[71; 32]);
+    let store = with_export_keys(SqliteReceiptStore::open(&path).test_unwrap());
     let original = underwriting_fixture();
     store.record_underwriting_decision(&original).test_unwrap();
     for units in [(1_u64 << 53) - 1, 1_u64 << 53, (1_u64 << 53) + 1, u64::MAX] {
         let mut body = original.body.clone();
         body.premium.quoted_amount = Some(usd(units));
-        let signed = SignedExportEnvelope::sign(body, &keypair).test_unwrap();
+        let signed = sign_export(body);
         for raw in [
             serde_json::to_string(&signed).test_unwrap(),
             serde_json::to_string_pretty(&signed).test_unwrap(),
@@ -73,7 +72,7 @@ fn signed_readback_preserves_historical_encodings_and_full_width_premiums() {
 #[test]
 fn signed_readback_reports_reject_changed_signed_bodies() {
     let (_directory, path) = temp_db("signed-report-tamper").test_unwrap();
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = with_export_keys(SqliteReceiptStore::open(&path).test_unwrap());
     let mut decision = underwriting_fixture();
     store.record_underwriting_decision(&decision).test_unwrap();
     decision.body.premium.quoted_amount = Some(usd(999_999));
@@ -112,7 +111,7 @@ fn signed_readback_reports_reject_changed_signed_bodies() {
 #[test]
 fn signed_readback_provider_resolution_and_successor_reject_damaged_signature() {
     let (_directory, path) = temp_db("signed-provider-tamper").test_unwrap();
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = with_export_keys(SqliteReceiptStore::open(&path).test_unwrap());
     let mut provider = signed_liability_provider(
         "provider-record",
         "carrier-alpha",
@@ -164,7 +163,7 @@ fn signed_readback_provider_resolution_and_successor_reject_damaged_signature() 
 #[test]
 fn signed_readback_quote_workflow_rejects_corrupt_persisted_predecessor() {
     let (_directory, path) = temp_db("signed-quote-tamper").test_unwrap();
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = with_export_keys(SqliteReceiptStore::open(&path).test_unwrap());
     let provider = signed_liability_provider(
         "provider-record",
         "carrier-alpha",
@@ -228,7 +227,7 @@ fn lineage_fixture(child_id: &str) -> ReceiptLineageStatement {
 #[test]
 fn signed_readback_lineage_verifies_signature_and_binds_requested_child() {
     let (_directory, path) = temp_db("signed-lineage-tamper").test_unwrap();
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = with_export_keys(SqliteReceiptStore::open(&path).test_unwrap());
     let statement = lineage_fixture("child");
     store
         .record_session_anchor_record(
@@ -289,10 +288,9 @@ fn signed_readback_lineage_verifies_signature_and_binds_requested_child() {
 
 #[test]
 fn signed_readback_rejects_nested_duplicate_map_keys() {
-    let keypair = Keypair::from_seed(&[73; 32]);
     let mut body = underwriting_fixture().body;
     body.premium.quoted_amount = Some(usd(500));
-    let signed = SignedExportEnvelope::sign(body, &keypair).test_unwrap();
+    let signed = sign_export(body);
     let raw = serde_json::to_string(&signed).test_unwrap();
     let aliased = raw.replacen(r#""units":500"#, r#""units":0,"units":500"#, 1);
     assert_ne!(raw, aliased);

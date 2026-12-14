@@ -12,7 +12,7 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::lineage::{ChildRequestReceipt, ChildRequestReceiptBody};
@@ -50,11 +50,32 @@ pub fn keypair() -> Keypair {
     Keypair::from_seed(&[0x42; 32])
 }
 
-pub fn signer(keypair: &Keypair) -> BackgroundCheckpointSigner {
+/// The Checkpoint-role key, distinct from the Receipt key.
+pub fn checkpoint_keypair() -> Keypair {
+    Keypair::from_seed(&[0x43; 32])
+}
+
+pub fn signer() -> BackgroundCheckpointSigner {
     BackgroundCheckpointSigner {
-        keypair: Arc::new(keypair.clone()),
+        signer: Arc::new(RoleSigner::new(
+            AuthorityRole::Checkpoint,
+            Arc::new(checkpoint_keypair()),
+        )),
         max_batch: CHECKPOINT_BATCH,
     }
+}
+
+/// Open `path` under the workload's pinned Receipt and Checkpoint keys.
+pub fn open_store(path: &Path) -> Result<SqliteReceiptStore, String> {
+    let trust = super::receipt_trust::receipt_trust(&keypair()).map_err(|error| error.to_string())?;
+    let checkpoints = DisjointRoleKeys::from_pins([(
+        AuthorityRole::Checkpoint,
+        checkpoint_keypair().public_key(),
+    )])
+    .map_err(|error| error.to_string())?;
+    Ok(SqliteReceiptStore::open(path, trust)
+        .map_err(|error| error.to_string())?
+        .with_checkpoint_signer_keys(Arc::new(checkpoints)))
 }
 
 pub fn tool_receipt(id: &str, timestamp: u64, keypair: &Keypair) -> ChioReceipt {
@@ -80,10 +101,10 @@ pub fn tool_receipt(id: &str, timestamp: u64, keypair: &Keypair) -> ChioReceipt 
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        keypair,
+        &RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone())),
     )
     .test_expect("signed tool receipt")
 }
@@ -103,7 +124,7 @@ pub fn child_receipt(id: &str, timestamp: u64, keypair: &Keypair) -> ChildReques
             metadata: None,
             kernel_key: keypair.public_key(),
         },
-        keypair,
+        &RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone())),
     )
     .test_expect("signed child receipt")
 }
@@ -286,11 +307,11 @@ pub fn run_case(ops: &[Op], files: &CaseFiles, watchdog: &Watchdog<'_>) -> CaseR
         let live = files.live.clone();
         let store = Arc::new(
             watchdog
-                .step("open-live", move || SqliteReceiptStore::open(&live))
+                .step("open-live", move || open_store(&live))
                 .test_expect("open live store"),
         );
         store
-            .enable_background_checkpoints(signer(&keypair))
+            .enable_background_checkpoints(signer())
             .test_expect("install signer");
         // Bootstrap and last-connection cleanup are separate from receipt
         // commits. Public flushes can also checkpoint the WAL on their caller.
@@ -377,7 +398,7 @@ pub fn run_case(ops: &[Op], files: &CaseFiles, watchdog: &Watchdog<'_>) -> CaseR
         watchdog.step("teardown-original", move || drop(store));
     }
     let live = files.live.clone();
-    let reopened = watchdog.step("reopen", move || SqliteReceiptStore::open(&live));
+    let reopened = watchdog.step("reopen", move || open_store(&live));
     let reopened = Arc::new(reopened.test_expect("reopen live store"));
     let flushing = Arc::clone(&reopened);
     watchdog

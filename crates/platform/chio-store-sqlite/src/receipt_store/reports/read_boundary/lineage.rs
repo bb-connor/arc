@@ -79,7 +79,11 @@ pub(super) fn local(
     if !preflight(connection, capability_id, budget, false)? {
         return Ok(None);
     }
-    SqliteReceiptStore::get_lineage_on_connection(connection, capability_id)
+    SqliteReceiptStore::get_lineage_on_connection(
+        connection,
+        capability_id,
+        &*budget.capability_keys,
+    )
         .map_err(crate::receipt_store::support::capability_lineage_store_error)
 }
 
@@ -106,7 +110,9 @@ pub(super) fn chain(
             Some(snapshot) => Some(snapshot),
             None if preflight(connection, &id, budget, true)? => {
                 SqliteReceiptStore::get_federated_share_for_capability_on_connection(
-                    connection, &id,
+                    connection,
+                    &id,
+                    &*budget.capability_keys,
                 )?
                 .map(|(_, snapshot)| snapshot)
             }

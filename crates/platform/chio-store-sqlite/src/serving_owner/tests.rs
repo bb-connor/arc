@@ -128,7 +128,7 @@ fn a_legacy_global_projection_constraint_is_rejected_rather_than_migrated() {
         )
         .expect("global commit table SQL");
     let legacy_table_sql = table_sql.replace(
-        "'baseline', 'admission', 'budget', 'revocation', 'frost', 'payment', 'economic', 'channel_release_publication', 'factor_assignment_authority_set', 'fiscal', 'finding_challenge'",
+        "'baseline', 'admission', 'budget', 'revocation', 'quorum', 'payment', 'economic', 'channel_release_publication', 'factor_assignment_authority_set', 'fiscal', 'finding_challenge'",
         "'baseline', 'admission', 'budget', 'revocation'",
     );
     let transaction = connection

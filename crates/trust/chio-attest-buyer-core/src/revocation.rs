@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 
@@ -25,8 +26,12 @@ impl chio_core_types::receipt::lineage::SignedExportPayload for ChioRevocationCh
     const SCHEMA_ID: &'static str = REVOCATION_CHECKPOINT_SCHEMA;
 }
 
+/// Verify a revocation checkpoint under the operator's independently
+/// configured Revocation keys. The checkpoint never supplies its own pin.
 pub(crate) fn validate_revocation_checkpoint(
     checkpoint: &SignedChioRevocationCheckpoint,
+    revocation_authorities: &BTreeSet<KeyId>,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), ChioPackageError> {
     if checkpoint.body.schema != REVOCATION_CHECKPOINT_SCHEMA {
         return Err(ChioPackageError::TrustBundle(format!(
@@ -44,24 +49,31 @@ pub(crate) fn validate_revocation_checkpoint(
         ));
     }
     revoked_key_fingerprints(&checkpoint.body.revoked_key_fingerprints)?;
-    if !checkpoint
-        .verify_signature(&checkpoint.signer_key)
-        .map_err(|error| ChioPackageError::TrustBundle(error.to_string()))?
-    {
+    if !revocation_authorities.contains(&checkpoint.signer) {
         return Err(ChioPackageError::TrustBundle(
-            "revocation checkpoint signature is invalid".to_string(),
+            "revocation checkpoint signer is not a configured revocation authority".to_string(),
         ));
     }
+    checkpoint.clone().verify(keys).map_err(|error| {
+        ChioPackageError::TrustBundle(format!(
+            "revocation checkpoint signature is invalid: {error}"
+        ))
+    })?;
     Ok(())
 }
 
 pub(crate) fn revoked_key_fingerprints(
     values: &[String],
-) -> Result<BTreeSet<String>, ChioPackageError> {
+) -> Result<BTreeSet<KeyId>, ChioPackageError> {
     let mut fingerprints = BTreeSet::new();
     for fingerprint in values {
         validate_sha256_hex(fingerprint, "revocationCheckpoint.revokedKeyFingerprints")?;
-        if !fingerprints.insert(fingerprint.clone()) {
+        let key_id = KeyId::from_hex(fingerprint).map_err(|error| {
+            ChioPackageError::TrustBundle(format!(
+                "revocationCheckpoint.revokedKeyFingerprints: {error}"
+            ))
+        })?;
+        if !fingerprints.insert(key_id) {
             return Err(ChioPackageError::TrustBundle(format!(
                 "duplicate revoked key fingerprint {fingerprint}"
             )));

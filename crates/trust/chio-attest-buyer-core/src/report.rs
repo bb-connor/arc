@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use chio_core_types::crypto::{ensure_schema_role, AuthorityRole};
 use chio_federation::{
     bilateral_verifier::verify_chio_bilateral_invocation,
     bilateral_verifier::ChioBilateralVerifierConfig,
@@ -10,18 +11,16 @@ use chio_federation::{
     bilateral_verifier::VerifierConfig,
 };
 use chio_governance::authorization::{
-    verify_destructive_authorization, verify_step_governance_boundary, SignedGovernanceReceipt,
+    verify_destructive_authorization, SignedGovernanceReceipt, GOVERNANCE_RECEIPT_SCHEMA_V1,
 };
 use chio_governance::lease::{
     verify_capability_lease, CapabilityLeaseActionClass, SignedCapabilityLease,
 };
-use chio_selective_disclosure::{verify_selective_disclosure_proof, InMemoryIssuerRegistry};
 use chio_workflow::receipt::VendorSignatureRequirement;
 use serde::{Deserialize, Serialize};
 
 use crate::claims::WORKFLOW_INTERSECTION_SCHEMA;
 use crate::context::{verification_context_sha256, ChioVerificationContext};
-use crate::disclosure::{disclosure_projection_for_proof, verify_disclosure_contract};
 use crate::error::ChioPackageError;
 use crate::oracle::OfflineRevocationOracle;
 use crate::proof_package::{package_sha256, verify_claims, ChioProofPackage, PROOF_PACKAGE_SCHEMA};
@@ -161,6 +160,16 @@ fn verify_package_inner(
     verify_workflow_intersection(package, trust_bundle)?;
     add_check(checks, "workflow.intersection", "workflow-intersection");
 
+    // a8p-1: a workflow with no required vendor co-signer is unauthenticated.
+    if package
+        .workflow_intersection
+        .required_vendor_signers
+        .is_empty()
+    {
+        return Err(ChioPackageError::Workflow(
+            "workflow intersection names no required vendor signer".to_string(),
+        ));
+    }
     let vendor_requirements = package
         .workflow_intersection
         .required_vendor_signers
@@ -246,6 +255,7 @@ fn verify_package_inner(
         peer_pin_set.insert(PinnedPeer {
             kernel_id: peer.kernel_id.clone(),
             public_key: peer.public_key.clone(),
+            receipt_public_key: peer.receipt_public_key.clone(),
             ladder_manifest_ref: Some(peer.ladder_manifest_ref.clone()),
         });
     }
@@ -281,51 +291,6 @@ fn verify_package_inner(
         checks,
         "federation.strict_bilateral_invocations",
         "strict-bilateral-invocations",
-    );
-
-    let disclosure_projection =
-        disclosure_projection_for_proof(package, &package.selective_disclosure_proof)?;
-    let trusted_issuer_key = trust_bundle
-        .issuer_public_key_hex(&package.selective_disclosure_proof.issuer_fingerprint)
-        .ok_or_else(|| {
-            ChioPackageError::TrustedIssuer(format!(
-                "issuer {} is not trusted",
-                package.selective_disclosure_proof.issuer_fingerprint
-            ))
-        })?;
-    trust_bundle.ensure_not_revoked(
-        &package.selective_disclosure_proof.issuer_fingerprint,
-        "BBS issuer",
-    )?;
-    if trusted_issuer_key != package.selective_disclosure_proof.issuer_public_key_hex {
-        return Err(ChioPackageError::TrustedIssuer(format!(
-            "issuer public key for {} does not match trusted registry",
-            package.selective_disclosure_proof.issuer_fingerprint
-        )));
-    }
-    add_check(checks, "trust.bbs_issuer", "trusted-bbs-issuer");
-
-    verify_disclosure_contract(
-        &package.selective_disclosure_proof,
-        &disclosure_projection,
-        &trust_bundle.disclosure_policy,
-        context,
-    )?;
-
-    let mut issuer_registry = InMemoryIssuerRegistry::default();
-    issuer_registry.insert(
-        package
-            .selective_disclosure_proof
-            .issuer_fingerprint
-            .clone(),
-        trusted_issuer_key.to_string(),
-    );
-    verify_selective_disclosure_proof(&package.selective_disclosure_proof, &issuer_registry)
-        .map_err(|error| ChioPackageError::SelectiveDisclosure(error.to_string()))?;
-    add_check(
-        checks,
-        "bbs.selective_disclosure",
-        "bbs-selective-disclosure",
     );
 
     Ok(())
@@ -381,11 +346,6 @@ fn failure_code(error: &ChioPackageError) -> &'static str {
         ChioPackageError::Workflow(_) => "workflow",
         ChioPackageError::Governance(_) => "governance",
         ChioPackageError::Federation(_) => "federation",
-        ChioPackageError::SelectiveDisclosure(message) if message.contains("proof nonce") => {
-            "bbs.context_nonce"
-        }
-        ChioPackageError::SelectiveDisclosure(_) => "bbs",
-        ChioPackageError::TrustedIssuer(_) => "trust.bbs_issuer",
         ChioPackageError::TrustBundle(_) => "trust.bundle",
         ChioPackageError::WorkflowIntersection(_) => "workflow.intersection",
         ChioPackageError::LeaseScopeBinding(_) => "lease.scope_binding",
@@ -403,15 +363,12 @@ fn failure_phase(error: &ChioPackageError) -> &'static str {
         ChioPackageError::UnsupportedSchema(_)
         | ChioPackageError::UnsupportedClaim(_)
         | ChioPackageError::Inconsistent(_) => "package",
-        ChioPackageError::TrustBundle(_)
-        | ChioPackageError::TrustedIssuer(_)
-        | ChioPackageError::VerificationContext(_) => "trust",
+        ChioPackageError::TrustBundle(_) | ChioPackageError::VerificationContext(_) => "trust",
         ChioPackageError::Workflow(_)
         | ChioPackageError::WorkflowIntersection(_)
         | ChioPackageError::LeaseScopeBinding(_) => "workflow",
         ChioPackageError::Governance(_) => "governance",
         ChioPackageError::Federation(_) => "federation",
-        ChioPackageError::SelectiveDisclosure(_) => "bbs",
     }
 }
 
@@ -1026,7 +983,7 @@ fn verify_trusted_capability_lease(
             lease.body.lease_id
         )));
     }
-    if lease.signer_key != authority.public_key {
+    if lease.signer != authority.public_key.id() {
         return Err(ChioPackageError::Governance(format!(
             "lease authority {} signer key mismatch",
             lease.body.issuer
@@ -1041,7 +998,7 @@ fn verify_trusted_capability_lease(
             lease.body.issuer, lease.body.action_class
         )));
     }
-    verify_capability_lease(lease, now_unix_ms, Some(scope_digest.to_string()))
+    verify_capability_lease(lease, &trust_bundle.role_keys()?, scope_digest, now_unix_ms)
         .map_err(|error| ChioPackageError::Governance(error.to_string()))
 }
 
@@ -1083,7 +1040,7 @@ fn verify_trusted_governance_receipt(
             receipt.body.receipt_id
         )));
     }
-    if receipt.signer_key != authority.public_key {
+    if receipt.signer != authority.public_key.id() {
         return Err(ChioPackageError::Governance(format!(
             "governance authority {} signer key mismatch",
             receipt.body.authorizing_kernel
@@ -1098,8 +1055,24 @@ fn verify_trusted_governance_receipt(
             receipt.body.authorizing_kernel, receipt.body.case_kind
         )));
     }
-    verify_step_governance_boundary(true, Some(receipt), now_unix_ms)
-        .map_err(|error| ChioPackageError::Governance(error.to_string()))
+    if receipt.body.expires_at_unix_ms <= now_unix_ms {
+        return Err(ChioPackageError::Governance(format!(
+            "governance receipt {} is expired",
+            receipt.body.receipt_id
+        )));
+    }
+    receipt
+        .body
+        .validate()
+        .map_err(|error| ChioPackageError::Governance(error.to_string()))?;
+    let role_keys = trust_bundle.role_keys()?;
+    ensure_schema_role(
+        GOVERNANCE_RECEIPT_SCHEMA_V1,
+        AuthorityRole::GovernanceAuthority,
+    )
+    .and_then(|()| receipt.clone().verify(&role_keys))
+    .map(|_| ())
+    .map_err(|error| ChioPackageError::Governance(error.to_string()))
 }
 
 fn verify_destructive_steps(
@@ -1122,6 +1095,7 @@ fn verify_destructive_steps(
         .iter()
         .map(|receipt| (receipt.id.clone(), receipt))
         .collect::<HashMap<_, _>>();
+    let role_keys = trust_bundle.role_keys()?;
     for step in &package.workflow_receipt.steps {
         if !step.destructive.unwrap_or(false) {
             continue;
@@ -1167,8 +1141,9 @@ fn verify_destructive_steps(
             })?;
         verify_capability_lease(
             lease,
+            &role_keys,
+            scope_digest,
             trust_bundle.verification_time_unix_ms(),
-            Some(scope_digest.clone()),
         )
         .map_err(|error| ChioPackageError::Governance(error.to_string()))?;
         if governance_receipt.body.issued_at_unix_ms < lease.body.issued_at_unix_ms
@@ -1181,6 +1156,7 @@ fn verify_destructive_steps(
         }
         verify_destructive_authorization(
             governance_receipt,
+            &role_keys,
             &lease.body.lease_id,
             &package.workflow_id,
             &step_sha256,

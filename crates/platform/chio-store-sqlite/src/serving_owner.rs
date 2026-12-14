@@ -56,7 +56,7 @@ pub(crate) const SERVING_NAMESPACES: &[&str] = &[
     "serving_owner",
     "budget",
     "revocation",
-    "frost",
+    "quorum",
     "economic_state_cache",
     "fiscal",
     "admission_operation",
@@ -939,8 +939,8 @@ impl SqliteAuthorityStore {
     }
 
     #[must_use]
-    pub fn frost_store(&self) -> crate::frost_store::SqliteFrostStore {
-        crate::frost_store::SqliteFrostStore::open_alongside(
+    pub fn quorum_store(&self) -> crate::quorum_store::SqliteQuorumStore {
+        crate::quorum_store::SqliteQuorumStore::open_alongside(
             self.connection.clone(),
             self.owner.clone(),
         )
@@ -1014,7 +1014,7 @@ fn initialize_serving_components(
     SqliteBudgetStore::initialize_schema(schema).map_err(SqliteServingOwnerError::BudgetSchema)?;
     initialize_revocation_schema(schema, true)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
-    crate::frost_store::initialize_frost_schema(schema)
+    crate::quorum_store::initialize_quorum_schema(schema)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
     crate::economic_state_cache::initialize_economic_state_cache_schema(schema)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
@@ -1755,7 +1755,7 @@ fn verify_authority_store_invariants_in_snapshot(
     .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
     crate::tool_outcome_store::verify_tool_outcome_invariants(connection, authorities)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
-    crate::frost_store::verify_frost_store_invariants(connection)
+    crate::quorum_store::verify_quorum_store_invariants(connection)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
     crate::economic_state_cache::verify_cache_sql_invariants(connection)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;

@@ -9,7 +9,8 @@
 //!
 //! - Fail closed. Empty trust inputs deny; they never widen acceptance.
 //! - No loose helpers as authority boundaries: receipts verify strictly
-//!   with weak-key rejection over the reconstructed signing body, and
+//!   under the expected profile policy and a Receipt-role key resolved
+//!   from caller configuration, over the reconstructed signing body, and
 //!   `ReceiptInclusionProof::verify` is never used without the full
 //!   wrapper cross-check (checkpoint identity, sequences, range, both
 //!   leaf indexes, both tree sizes, canonical leaf, signer).

@@ -1,7 +1,7 @@
 //! Authentication of the committed draw behind a bondless venue audit.
 
 use chio_finding::{
-    audit_epoch_precommitment_sha256, signed_envelope_sha256, verify_signed_audit_epoch,
+    audit_epoch_precommitment_sha256, verify_signed_audit_epoch,
     verify_signed_audit_round_authorization, FindingChallenge, FindingChallengeAuthorization,
 };
 use chio_open_market::finding_audit::select_audit_targets;
@@ -43,32 +43,37 @@ fn require_exact_round(
     {
         return Err(reject("audit trust roots"));
     }
-    if evidence.epoch.body.fee_schedule_envelope_sha256
-        != input.pinned_admission_fee_schedule_envelope_sha256
-    {
-        return Err(reject("fee_schedule_envelope_sha256"));
+    let epoch = &evidence.epoch.statement.body;
+    if epoch.fee_schedule_ref != input.pinned_admission_fee_schedule_ref {
+        return Err(reject("fee_schedule_ref"));
     }
-    let epoch_digest =
-        signed_envelope_sha256(evidence.epoch).map_err(|_| reject("epoch digest"))?;
-    if epoch_digest != audit.audit_epoch_envelope_sha256 {
-        return Err(reject("audit_epoch_envelope_sha256"));
+    let epoch_ref = evidence
+        .epoch
+        .statement
+        .body_ref()
+        .map_err(|_| reject("epoch reference"))?;
+    if epoch_ref != audit.audit_epoch_ref {
+        return Err(reject("audit_epoch_ref"));
     }
     verify_signed_audit_epoch(
         evidence.epoch,
         input.pinned_audit_authority,
         evidence.pinned_randomness_witness,
+        input.keys,
     )
     .map_err(|_| reject("epoch signature"))?;
-    let authorization_digest = signed_envelope_sha256(evidence.authorization)
-        .map_err(|_| reject("authorization digest"))?;
-    if authorization_digest != audit.authorization_digest
-        || authorization_digest != evidence.epoch.body.authorization_digest
+    let authorization_ref = evidence
+        .authorization
+        .body_ref()
+        .map_err(|_| reject("authorization reference"))?;
+    if authorization_ref != audit.authorization_ref || authorization_ref != epoch.authorization_ref
     {
-        return Err(reject("authorization_digest"));
+        return Err(reject("authorization_ref"));
     }
     verify_signed_audit_round_authorization(
         evidence.authorization,
         evidence.pinned_governance_authority,
+        input.keys,
     )
     .map_err(|_| reject("authorization signature"))?;
     evidence
@@ -76,18 +81,19 @@ fn require_exact_round(
         .body
         .validate()
         .map_err(|_| reject("authorization body"))?;
-    if evidence.authorization.body.authorized_at > evidence.epoch.body.committed_at
-        || evidence.authorization.body.expires_at <= evidence.epoch.body.committed_at
+    if evidence.authorization.body.authorized_at > epoch.committed_at
+        || evidence.authorization.body.expires_at <= epoch.committed_at
         || evidence.authorization.body.epoch_precommitment_sha256
-            != audit_epoch_precommitment_sha256(&evidence.epoch.body)
-                .map_err(|_| reject("epoch precommitment"))?
-        || challenge.filed_at <= evidence.epoch.body.committed_at
+            != audit_epoch_precommitment_sha256(epoch).map_err(|_| reject("epoch precommitment"))?
+        || challenge.filed_at <= epoch.committed_at
     {
         return Err(reject("authorization epoch"));
     }
     let selection = select_audit_targets(
-        &evidence.epoch.body,
+        evidence.epoch,
+        input.pinned_audit_authority,
         evidence.pinned_randomness_witness,
+        input.keys,
         evidence.revealed_seed,
         evidence.eligible,
     )

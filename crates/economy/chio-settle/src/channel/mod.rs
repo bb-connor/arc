@@ -46,6 +46,10 @@ pub enum ChannelError {
     InexactAmount,
     #[error("channel authority verification failed")]
     AuthorityVerification,
+    #[error("channel signer is not enrolled for role {role}")]
+    UnresolvedSigner {
+        role: chio_core::crypto::AuthorityRole,
+    },
     #[error("illegal channel lifecycle transition")]
     IllegalTransition,
     #[error("channel canonicalization failed: {0}")]

@@ -106,15 +106,22 @@ pub(crate) struct SignedToolProjection {
 
 impl SignedToolProjection {
     /// Derive the projection. `lineage` must be the live store connection:
-    /// unsigned archive lineage never selects a subject.
+    /// unsigned archive lineage never selects a subject. Lineage is validated
+    /// under the pinned `Capability` issuer keys.
     pub(crate) fn derive(
         receipt: &ChioReceipt,
         lineage: &Connection,
+        capability_keys: &dyn chio_core::crypto::RoleKeyResolver,
     ) -> Result<Self, ReceiptStoreError> {
         let cost = receipt_cost_projection(receipt)?;
         let attribution = extract_receipt_attribution(receipt);
         let lineage_row = if attribution.subject_key.is_none() || attribution.issuer_key.is_none() {
-            SqliteReceiptStore::get_lineage_on_connection(lineage, &receipt.capability_id).map_err(
+            SqliteReceiptStore::get_lineage_on_connection(
+                lineage,
+                &receipt.capability_id,
+                capability_keys,
+            )
+            .map_err(
                 |error| match error {
                     chio_kernel::CapabilityLineageError::Sqlite(error) => {
                         crate::capability_lineage::lineage_reader_error(

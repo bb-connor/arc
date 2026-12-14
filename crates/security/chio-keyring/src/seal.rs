@@ -7,11 +7,13 @@
 //! checkpoint hash. This crate never makes a seal and has no `Signer` on a
 //! seal key.
 //!
-//! [`SealedKeyLog::verify`] is the only way to accept a seal: it replays the
-//! complete history, then verifies the cold root's delegation, its binding
-//! to this log and to the head's position, every revocation of it, and the
-//! seal over the head. A retained store or verifier does not import seals
-//! yet: [`SealedKeyLogHead::check_names`] backs their refusal.
+//! A seal is accepted only with its [`SealEvidence`]: the cold root's
+//! delegation of the seal key, its binding to this log and to the head's
+//! position, every known revocation of it, and the seal over a witnessed
+//! head. [`SealedKeyLog::verify`] checks that evidence over a complete
+//! history it replays; a retained store or verifier checks it over the
+//! retained checkpoint the head names, stores it, and checks it again
+//! whenever it rebuilds state.
 
 use chio_core_types::crypto::{
     verify_seal, SealDelegationAction, SealKeyClass, SignedSealDelegation, VerifiedSealDelegation,
@@ -60,16 +62,74 @@ impl SealedKeyLogHead {
         Ok(())
     }
 
-    /// A retained store or verifier refuses every seal after
-    /// [`Self::check_names`]: seal import into retained state is not
-    /// implemented, so no retained head is marked sealed.
-    pub(crate) fn refuse_import(
+}
+
+/// A sealed head with the cold-root statements that make its seal key
+/// valid at the head's position: the grant, and every revocation of that
+/// grant known when the seal is presented.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SealEvidence {
+    pub head: SealedKeyLogHead,
+    pub delegation: SignedSealDelegation,
+    pub revocations: Vec<SignedSealDelegation>,
+}
+
+impl SealEvidence {
+    /// Verify this evidence over `checkpoint`, the witnessed checkpoint the
+    /// head names, and return the sealed position and the verified grant.
+    pub(crate) fn verify_over(
         &self,
+        policy: &KeyLogPolicy,
         checkpoint: &SignedKeyLogCheckpoint,
-        cold_root: &SealPublicKey,
-    ) -> Result<()> {
-        self.check_names(checkpoint, cold_root)?;
-        Err(KeyringError::SealDelegationUnavailable)
+    ) -> Result<(LogPosition, VerifiedSealDelegation)> {
+        let head = &self.head;
+        head.check_names(checkpoint, &policy.cold_root)?;
+        checkpoint.verify_operator(&policy.operator_key)?;
+        checkpoint.verify_witnesses(&policy.witness_keys)?;
+        let position = LogPosition::including_sequence(head.checkpoint_sequence)?;
+        if checkpoint.body.tree_size != position.tree_size() {
+            return Err(KeyringError::InvalidCheckpoint(
+                "sealed head size is not its sequence plus one",
+            ));
+        }
+        let grant = verify_grant(policy, &self.delegation, &head.seal_key_id, position)?;
+        check_revocations(policy, &grant, &self.revocations, position)?;
+        verify_seal(&grant.body().seal_key, &checkpoint.seal_wrapper()?, &head.seal).map_err(
+            |_| KeyringError::SealRejected("seal does not verify under the delegated key"),
+        )?;
+        Ok((position, grant))
+    }
+
+    /// Verify `evidence` over the retained `checkpoints` and return the
+    /// highest sealed position. Any seal that no longer verifies refuses the
+    /// whole set: stored evidence is never skipped.
+    pub(crate) fn sealed_through(
+        policy: &KeyLogPolicy,
+        checkpoints: &[SignedKeyLogCheckpoint],
+        evidence: &[Self],
+    ) -> Result<Option<LogPosition>> {
+        let mut sealed = None;
+        for seal in evidence {
+            let checkpoint = seal.retained_checkpoint(checkpoints)?;
+            let (position, _) = seal.verify_over(policy, checkpoint)?;
+            sealed = sealed.max(Some(position));
+        }
+        Ok(sealed)
+    }
+
+    /// The retained checkpoint the head names by sequence.
+    pub(crate) fn retained_checkpoint<'a>(
+        &self,
+        checkpoints: &'a [SignedKeyLogCheckpoint],
+    ) -> Result<&'a SignedKeyLogCheckpoint> {
+        usize::try_from(self.head.checkpoint_sequence)
+            .ok()
+            .and_then(|index| checkpoints.get(index))
+            .filter(|checkpoint| checkpoint.body.checkpoint_sequence == self.head.checkpoint_sequence)
+            .ok_or(KeyringError::SealRejected(
+                "seal names a checkpoint outside this history",
+            ))
     }
 }
 
@@ -186,28 +246,13 @@ impl SealedKeyLog {
         revocations: &[SignedSealDelegation],
     ) -> Result<Self> {
         KeyLogState::replay_complete(leaves, checkpoints, activation_commits, policy)?;
-        let checkpoint = usize::try_from(head.checkpoint_sequence)
-            .ok()
-            .and_then(|index| checkpoints.get(index))
-            .ok_or(KeyringError::SealRejected(
-                "seal names a checkpoint outside this history",
-            ))?;
-        head.check_names(checkpoint, &policy.cold_root)?;
-        checkpoint.verify_witnesses(&policy.witness_keys)?;
-        let position = LogPosition::including_sequence(head.checkpoint_sequence)?;
-        if checkpoint.body.tree_size != position.tree_size() {
-            return Err(KeyringError::InvalidCheckpoint(
-                "sealed head size is not its sequence plus one",
-            ));
-        }
-        let grant = verify_grant(policy, delegation, &head.seal_key_id, position)?;
-        check_revocations(policy, &grant, revocations, position)?;
-        verify_seal(
-            &grant.body().seal_key,
-            &checkpoint.seal_wrapper()?,
-            &head.seal,
-        )
-        .map_err(|_| KeyringError::SealRejected("seal does not verify under the delegated key"))?;
+        let evidence = SealEvidence {
+            head: head.clone(),
+            delegation: delegation.clone(),
+            revocations: revocations.to_vec(),
+        };
+        let checkpoint = evidence.retained_checkpoint(checkpoints)?;
+        let (position, grant) = evidence.verify_over(policy, checkpoint)?;
 
         let size = usize::try_from(position.tree_size()).map_err(|_| KeyringError::NumericRange)?;
         let sealed = leaves.get(..size).ok_or(KeyringError::NumericRange)?;
@@ -327,4 +372,103 @@ fn snapshot_id(
     input.extend_from_slice(SEALED_VIEW_DOMAIN);
     input.extend_from_slice(&canonical);
     Ok(chio_core_types::sha256(&input))
+}
+
+/// The retained tables that hold seal evidence, one row per sealed
+/// checkpoint. The table name comes only from this closed set.
+#[derive(Clone, Copy)]
+pub(crate) enum SealTable {
+    Store,
+    Verifier,
+}
+
+impl SealTable {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Store => "key_seals",
+            Self::Verifier => "verifier_seals",
+        }
+    }
+
+    /// Every stored seal, with its index columns checked against its body.
+    pub(crate) fn load(self, connection: &rusqlite::Connection) -> Result<Vec<SealEvidence>> {
+        let sql = format!(
+            "SELECT checkpoint_sequence, checkpoint_hash, seal_key_id,
+             CASE WHEN length(canonical_seal) <= ?1 THEN canonical_seal END
+             FROM {} ORDER BY checkpoint_sequence",
+            self.name()
+        );
+        let limit = i64::try_from(crate::MAX_CANONICAL_RECORD_BYTES)
+            .map_err(|_| KeyringError::NumericRange)?;
+        let mut statement = connection.prepare(&sql)?;
+        let mut rows = statement.query([limit])?;
+        let mut seals = Vec::new();
+        while let Some(row) = rows.next()? {
+            let bytes: Option<Vec<u8>> = row.get(3)?;
+            let bytes = bytes.ok_or(KeyringError::StateInvariant("stored seal is oversized"))?;
+            let seal: SealEvidence = crate::from_bounded_json(&bytes)?;
+            let sequence = u64::try_from(row.get::<_, i64>(0)?)
+                .map_err(|_| KeyringError::NumericRange)?;
+            if sequence != seal.head.checkpoint_sequence
+                || row.get::<_, String>(1)? != seal.head.checkpoint_hash.to_string()
+                || row.get::<_, String>(2)? != seal.head.seal_key_id.to_string()
+            {
+                return Err(KeyringError::StateInvariant(
+                    "seal index differs from its body",
+                ));
+            }
+            seals.push(seal);
+        }
+        Ok(seals)
+    }
+
+    /// Store verified `seal`. The same evidence again is a no-op; other
+    /// evidence for an already sealed checkpoint is refused.
+    pub(crate) fn store(self, connection: &rusqlite::Connection, seal: &SealEvidence) -> Result<()> {
+        let bytes = chio_core_types::canonical_json_bytes(seal)?;
+        if bytes.len() > crate::MAX_CANONICAL_RECORD_BYTES {
+            return Err(KeyringError::SealRejected("seal evidence is oversized"));
+        }
+        let sequence = i64::try_from(seal.head.checkpoint_sequence)
+            .map_err(|_| KeyringError::NumericRange)?;
+        let existing: Option<Vec<u8>> = connection
+            .query_row(
+                &format!(
+                    "SELECT canonical_seal FROM {} WHERE checkpoint_sequence = ?1",
+                    self.name()
+                ),
+                [sequence],
+                |row| row.get(0),
+            )
+            .map(Some)
+            .or_else(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other),
+            })?;
+        match existing {
+            Some(stored) if stored == bytes => Ok(()),
+            Some(_) => Err(KeyringError::SealRejected(
+                "another seal is stored for this checkpoint",
+            )),
+            None => {
+                let written = connection.execute(
+                    &format!(
+                        "INSERT INTO {} (checkpoint_sequence, checkpoint_hash, seal_key_id, canonical_seal)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        self.name()
+                    ),
+                    rusqlite::params![
+                        sequence,
+                        seal.head.checkpoint_hash.to_string(),
+                        seal.head.seal_key_id.to_string(),
+                        bytes,
+                    ],
+                )?;
+                if written != 1 {
+                    return Err(KeyringError::StateInvariant("seal row was not written"));
+                }
+                Ok(())
+            }
+        }
+    }
 }

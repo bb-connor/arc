@@ -21,6 +21,7 @@ pub(super) fn verify_prefix(
     transaction: &rusqlite::Transaction<'_>,
     watermark: u64,
     trusted: &TrustedKernelKeys,
+    checkpoint_keys: &CheckpointKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
     let boundary = sqlite_i64(watermark, "archive verification watermark")?;
     let count: i64 = transaction.query_row(
@@ -54,7 +55,7 @@ pub(super) fn verify_prefix(
             return Err(incomplete());
         }
         let persisted = load_persisted_checkpoint_row(transaction, seq)?.ok_or_else(incomplete)?;
-        let checkpoint = parse_persisted_checkpoint_row(persisted)?;
+        let checkpoint = parse_persisted_checkpoint_row(persisted, checkpoint_keys)?;
         if checkpoint.body.batch_start_seq != covered + 1
             || checkpoint.body.batch_end_seq < checkpoint.body.batch_start_seq
         {
