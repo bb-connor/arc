@@ -105,11 +105,12 @@ async fn request_on(mut stream: tokio_rustls::client::TlsStream<TcpStream>) -> T
 }
 
 async fn request(addr: SocketAddr, connector: &tokio_rustls::TlsConnector) -> TestResult<String> {
-    request_on(connect(addr, connector).await?).await
+    let stream = connect(addr, connector).await?;
+    request_on(stream).await
 }
 
 /// The rustls error a failed client handshake carries, if any.
-fn handshake_error(error: &(dyn std::error::Error + 'static)) -> Option<&rustls::Error> {
+fn handshake_error<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a rustls::Error> {
     error
         .downcast_ref::<std::io::Error>()
         .and_then(std::io::Error::get_ref)
@@ -253,8 +254,8 @@ fn tls_identity_refuses_malformed_mismatched_and_multiple_keys() -> TestResult {
 
 #[tokio::test]
 async fn tls_preserves_peer_and_refuses_plaintext_untrusted_and_wrong_name() -> TestResult {
-    let identity = identity()?;
     let unrelated = identity()?;
+    let identity = identity()?;
     let prepared = prepare(ListenerProfile::Chio, &identity)?;
     let listener = prepared.bind("127.0.0.1:0".parse()?).await?;
     let addr = listener.local_addr()?;
