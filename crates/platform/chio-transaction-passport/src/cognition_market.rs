@@ -9,13 +9,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, PublicKey, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_core_types::receipt::metadata::{DeliveryResult, FindingMediaTypeCheck};
 use chio_core_types::receipt::MEDIATED_SPEND_PROFILE;
 use chio_core_types::{canonical_json_bytes, canonical_json_bytes_from_str};
 use chio_finding::{
-    signed_envelope_sha256, verify_finding, verify_pinned_envelope, verify_signed_authority_status,
+    verify_finding, verify_pinned_envelope, verify_signed_authority_status,
     verify_signed_profile, verify_signed_purchase_record, verify_signed_verifier_report,
     verify_status_proof_input, Finding, FindingAuthorityKeyPolicy, FindingEvidenceClass,
     FindingFacetKind, FindingFacetOutcome, FindingGuaranteeClass, FindingReplayRecipeInput,
@@ -56,7 +56,7 @@ pub struct CognitionMarketStatusObservation<'a> {
     pub signed_epoch_bytes: &'a [u8],
     pub proof: &'a FindingStatusProofInput,
     pub proof_bytes: &'a [u8],
-    pub operator_authorization_sha256: &'a str,
+    pub operator_authorization_ref: &'a SignedBodyRef,
     pub max_epoch_age_secs: u64,
     pub recorded_at: u64,
 }
@@ -81,15 +81,20 @@ pub trait CognitionMarketStatusTrustStore: Send + Sync {
 pub struct CognitionMarketProofTrust {
     pub trusted_passport_signer_keys: Vec<PublicKey>,
     pub trusted_checkpoint_signer_keys: Vec<PublicKey>,
+    /// Role key enrollments from deployment configuration. Every finding
+    /// signer resolves here under its schema role; nothing is taken from the
+    /// evidence under verification.
+    pub keys: Arc<dyn RoleKeyResolver + Send + Sync>,
     pub profile_governance_authority: FindingAuthorityKeyPolicy,
     pub profile_governance_authority_status: CognitionMarketVerifierAuthorityStatusTrust,
-    pub finding_verifier_authority: PublicKey,
+    pub finding_verifier_authority: KeyId,
     /// Deployment-pinned signer for settled Finding purchase records.
-    pub purchase_authority: PublicKey,
+    pub purchase_authority: KeyId,
     /// Fresh, independently signed standing for the purchase-record signer.
     /// Required whenever the delivery-bound claim is selected.
     pub purchase_authority_status: Option<CognitionMarketVerifierAuthorityStatusTrust>,
-    pub trusted_verifier_profile_envelope_sha256: String,
+    /// Deployment-pinned body reference of the admitted verifier profile.
+    pub trusted_verifier_profile_ref: SignedBodyRef,
     pub trusted_verifier_profile: SignedFindingChallengeVerifierProfile,
     pub trusted_trust_root_snapshot_sha256: String,
     pub trusted_resolver_policy_sha256: String,
@@ -117,9 +122,9 @@ pub struct CognitionMarketStatusTrust {
     /// before using its body to verify any status proof.
     pub signed_status_operator_authorization:
         SignedExportEnvelope<FindingStatusOperatorAuthorization>,
-    /// Digest of the governance-signed authorization envelope retained by
-    /// the durable status floor. This is not the digest of the bare body.
-    pub status_operator_authorization_sha256: String,
+    /// Body reference of the governance-signed authorization retained by
+    /// the durable status floor.
+    pub status_operator_authorization_ref: SignedBodyRef,
     /// Fresh, independently signed standing for the operator policy above.
     /// The static authorization alone cannot prove that governance has not
     /// retired the key since it was issued.
@@ -202,7 +207,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
     if trust
         .trusted_passport_signer_keys
         .iter()
-        .any(|key| key == &trust.finding_verifier_authority)
+        .any(|key| key.id() == trust.finding_verifier_authority)
     {
         return Err(claim_failed(
             "passport signer and finding verifier authorities must be distinct",
@@ -211,7 +216,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
     if trust
         .trusted_passport_signer_keys
         .iter()
-        .any(|key| key == &trust.purchase_authority)
+        .any(|key| key.id() == trust.purchase_authority)
     {
         return Err(claim_failed(
             "passport signer and purchase-record authorities must be distinct",
@@ -327,7 +332,8 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
     let finding_bytes = artifact_bytes(artifacts, finding_node.path)?;
     require_exact_canonical_json(finding_node.path, finding_bytes)?;
     let finding: Finding = crate::decode_evidence_json(finding_bytes)?;
-    verify_finding(&finding)
+    let keys: &dyn RoleKeyResolver = &*trust.keys;
+    let finding_artifact_ref = verify_finding(&finding, &finding.issuer, keys)
         .map_err(|error| finding_invalid_artifact(finding_node.path, &error))?;
 
     let recipe_binding_required = selected_claims.contains(COGNITION_MARKET_CLAIMS[1])
@@ -402,14 +408,10 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
             "pinned verifier profile signer and authority key disagree",
         ));
     }
-    let trusted_profile_digest =
-        signed_envelope_sha256(&trust.trusted_verifier_profile).map_err(|error| {
-            finding_claim_failed(
-                &error,
-                format!("trusted verifier profile is invalid: {error}"),
-            )
-        })?;
-    if trusted_profile_digest != trust.trusted_verifier_profile_envelope_sha256 {
+    let trusted_profile_ref = trust.trusted_verifier_profile.body_ref().map_err(|error| {
+        claim_failed(format!("trusted verifier profile is invalid: {error}"))
+    })?;
+    if trusted_profile_ref != trust.trusted_verifier_profile_ref {
         return Err(claim_failed(
             "trusted verifier profile bytes do not match the deployment-pinned digest",
         ));
@@ -433,6 +435,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
     verify_signed_profile(
         &trust.trusted_verifier_profile,
         &trust.profile_governance_authority.key,
+        keys,
     )
     .map_err(|error| {
         finding_claim_failed(
@@ -462,6 +465,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
             ));
         }
         verify_purchase_authority_status(
+            keys,
             &trust.trusted_verifier_profile.body.purchase_authority,
             purchase_authority_status,
             trust.verifier_authority_status.checked_at,
@@ -471,6 +475,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
         None
     };
     verify_profile_governance_authority_status(
+        keys,
         &trust.profile_governance_authority,
         &trust.profile_governance_authority_status,
         trust.trusted_verifier_profile.body.issued_at,
@@ -502,7 +507,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
     validate_supported_finding_verifier_profile(&trust.trusted_verifier_profile.body).map_err(
         |_| claim_failed("trusted verifier profile requires unsupported verifier features"),
     )?;
-    verify_signed_verifier_report(&report, &trust.finding_verifier_authority)
+    verify_signed_verifier_report(&report, &trust.finding_verifier_authority, keys)
         .map_err(|error| finding_invalid_artifact(report_node.path, &error))?;
     if report.body.verifier_key_epoch != finding_verifier_signer.key_epoch {
         return Err(claim_failed(
@@ -517,6 +522,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
         ));
     }
     verify_verifier_authority_status(
+        keys,
         finding_verifier_signer,
         &trust.verifier_authority_status,
         report.body.evaluation_time,
@@ -546,11 +552,14 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
             "unanchored signed verifier report cannot be accepted after Finding expiration",
         ));
     }
-    if report.body.verifier_profile_envelope_sha256
-        != trust.trusted_verifier_profile_envelope_sha256
-    {
+    if report.body.verifier_profile_ref != trust.trusted_verifier_profile_ref {
         return Err(claim_failed(
             "signed verifier report does not bind the deployment-pinned verifier profile",
+        ));
+    }
+    if report.body.finding_artifact_ref != finding_artifact_ref {
+        return Err(claim_failed(
+            "signed verifier report does not bind the verified Finding body",
         ));
     }
     if report.body.verifier_profile_id != trust.trusted_verifier_profile.body.profile_id {
@@ -592,7 +601,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
                 "signed Finding purchase record bytes do not match the typed canonical encoding",
             ));
         }
-        verify_signed_purchase_record(&purchase_record, &trust.purchase_authority)
+        verify_signed_purchase_record(&purchase_record, &trust.purchase_authority, keys)
             .map_err(|error| finding_invalid_artifact(purchase_record_node.path, &error))?;
         let purchase_policy = &trust.trusted_verifier_profile.body.purchase_authority;
         if purchase_record.body.recorded_at < purchase_policy.valid_from
@@ -632,7 +641,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
         {
             return Err(claim_failed("replay-recipe typed digest drift"));
         }
-        if recipe.verifier_profile_envelope_sha256 != report.body.verifier_profile_envelope_sha256 {
+        if recipe.verifier_profile_ref != report.body.verifier_profile_ref {
             return Err(claim_failed(
                 "replay recipe and signed report bind different verifier profiles",
             ));
@@ -640,7 +649,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
         verify_recipe_semantics(
             &finding,
             &trust.trusted_verifier_profile,
-            &trust.trusted_verifier_profile_envelope_sha256,
+            &trust.trusted_verifier_profile_ref,
             recipe_bytes,
             &recipe,
         )?;
@@ -661,6 +670,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
             &status_trust.signed_status_operator_authorization,
             &trust.profile_governance_authority.key,
             "status_operator_authorization",
+            keys,
         )
         .map_err(|error| {
             finding_claim_failed(
@@ -668,27 +678,17 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
                 format!("status operator authorization envelope is invalid: {error}"),
             )
         })?;
-        if crate::validation::validate_sha256_hex(
-            &status_trust.status_operator_authorization_sha256,
-        )
-        .is_err()
-        {
+        let actual_authorization_ref = status_trust
+            .signed_status_operator_authorization
+            .body_ref()
+            .map_err(|error| {
+                claim_failed(format!(
+                    "status operator authorization cannot be referenced: {error}"
+                ))
+            })?;
+        if actual_authorization_ref != status_trust.status_operator_authorization_ref {
             return Err(claim_failed(
-                "status operator authorization envelope digest is invalid",
-            ));
-        }
-        let actual_authorization_sha256 = signed_envelope_sha256(
-            &status_trust.signed_status_operator_authorization,
-        )
-        .map_err(|error| {
-            finding_claim_failed(
-                &error,
-                format!("status operator authorization envelope cannot be hashed: {error}"),
-            )
-        })?;
-        if actual_authorization_sha256 != status_trust.status_operator_authorization_sha256 {
-            return Err(claim_failed(
-                "status operator authorization digest does not bind the signed envelope",
+                "status operator authorization reference does not bind the signed envelope",
             ));
         }
         let status_bytes = artifact_bytes(artifacts, status_node.path)?;
@@ -725,9 +725,11 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
             &status,
             status_operator_authorization,
             status_trust.status_freshness,
+            keys,
         )
         .map_err(|error| finding_invalid_artifact(status_node.path, &error))?;
         verify_status_operator_authority_status(
+            keys,
             &status_operator_authorization.operator,
             &status_trust.operator_authority_status,
             signed_epoch.body.generated_at,
@@ -742,8 +744,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
                     signed_epoch_bytes: &signed_epoch_bytes,
                     proof: &status,
                     proof_bytes: status_bytes,
-                    operator_authorization_sha256: &status_trust
-                        .status_operator_authorization_sha256,
+                    operator_authorization_ref: &status_trust.status_operator_authorization_ref,
                     max_epoch_age_secs: status_trust.status_freshness.max_epoch_age_secs,
                     recorded_at: status_trust.status_freshness.now,
                 },
@@ -813,7 +814,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
                 signed_epoch_bytes: &signed_epoch_bytes,
                 proof: &status,
                 proof_bytes: status_bytes,
-                operator_authorization_sha256: &status_trust.status_operator_authorization_sha256,
+                operator_authorization_ref: &status_trust.status_operator_authorization_ref,
                 max_epoch_age_secs: status_trust.status_freshness.max_epoch_age_secs,
                 recorded_at: status_trust.status_freshness.now,
             })
@@ -827,6 +828,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
 }
 
 fn verify_verifier_authority_status(
+    keys: &dyn RoleKeyResolver,
     policy: &FindingAuthorityKeyPolicy,
     trust: &CognitionMarketVerifierAuthorityStatusTrust,
     report_evaluation_time: u64,
@@ -857,7 +859,7 @@ fn verify_verifier_authority_status(
             "verifier status authority is not live at the current trusted verification time",
         ));
     }
-    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key).map_err(
+    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys).map_err(
         |error| {
             finding_claim_failed(
                 &error,
@@ -910,6 +912,7 @@ fn verify_verifier_authority_status(
 }
 
 fn verify_purchase_authority_status(
+    keys: &dyn RoleKeyResolver,
     policy: &FindingAuthorityKeyPolicy,
     trust: &CognitionMarketVerifierAuthorityStatusTrust,
     expected_checked_at: u64,
@@ -946,7 +949,7 @@ fn verify_purchase_authority_status(
             "purchase standing authority is not live at the current trusted verification time",
         ));
     }
-    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key).map_err(
+    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys).map_err(
         |error| {
             finding_claim_failed(
                 &error,
@@ -992,6 +995,7 @@ fn verify_purchase_authority_status(
 }
 
 fn verify_status_operator_authority_status(
+    keys: &dyn RoleKeyResolver,
     policy: &FindingAuthorityKeyPolicy,
     trust: &CognitionMarketVerifierAuthorityStatusTrust,
     epoch_generated_at: u64,
@@ -1023,7 +1027,7 @@ fn verify_status_operator_authority_status(
             "status operator standing authority is not live at the current trusted verification time",
         ));
     }
-    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key).map_err(
+    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys).map_err(
         |error| {
             finding_claim_failed(
                 &error,
@@ -1070,6 +1074,7 @@ fn verify_status_operator_authority_status(
 }
 
 fn verify_profile_governance_authority_status(
+    keys: &dyn RoleKeyResolver,
     policy: &FindingAuthorityKeyPolicy,
     trust: &CognitionMarketVerifierAuthorityStatusTrust,
     profile_issued_at: u64,
@@ -1105,7 +1110,7 @@ fn verify_profile_governance_authority_status(
             "profile governance status authority is not live at the current trusted verification time",
         ));
     }
-    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key).map_err(
+    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys).map_err(
         |error| {
             finding_claim_failed(
                 &error,
@@ -1417,8 +1422,8 @@ fn require_delivery_transaction_binding(
     if receipt_id != purchase.delivery_receipt_id
         || delivery.finding_id != purchase.finding_id
         || delivery.listing_id != purchase.listing_id
-        || delivery.accepted_bid_envelope_sha256 != purchase.accepted_bid_envelope_sha256
-        || delivery.venue_admission_envelope_sha256 != purchase.venue_admission_envelope_sha256
+        || delivery.accepted_bid_envelope_sha256 != purchase.accepted_bid_ref.to_hex()
+        || delivery.venue_admission_envelope_sha256 != purchase.venue_admission_ref.to_hex()
         || delivery.purchase_intent_id != purchase.purchase_intent_id
         || delivery.authoritative_payment_operation_id
             != purchase.authoritative_payment_operation_id
@@ -1473,14 +1478,15 @@ fn validate_finding_claim_subject(
             "ClaimSet subject names a different Finding than the signed verifier report",
         ));
     }
-    if subject.artifact_sha256 != report.body.finding_artifact_sha256 {
+    // The report binds the Finding by signed body reference, checked against
+    // the verified Finding before this call. The subject binds the exact
+    // graph artifact bytes.
+    if subject.artifact_sha256 != finding_artifact_sha256 {
         return Err(claim_failed(
-            "ClaimSet subject artifact digest does not match the signed verifier report",
+            "ClaimSet subject artifact digest does not match the resolved Finding",
         ));
     }
-    if finding.finding_id != report.body.finding_id
-        || finding_artifact_sha256 != report.body.finding_artifact_sha256
-    {
+    if finding.finding_id != report.body.finding_id {
         return Err(claim_failed(
             "resolved Finding does not match the signed verifier report",
         ));
@@ -1587,7 +1593,7 @@ fn parse_recipe(
 fn verify_recipe_semantics(
     finding: &Finding,
     profile: &SignedFindingChallengeVerifierProfile,
-    profile_envelope_sha256: &str,
+    profile_ref: &SignedBodyRef,
     recipe_bytes: &[u8],
     recipe: &FindingReplayRecipeInput,
 ) -> Result<(), TransactionPassportError> {
@@ -1604,7 +1610,7 @@ fn verify_recipe_semantics(
             "replay recipe does not bind the signed Finding context and payload",
         ));
     }
-    if recipe.verifier_profile_envelope_sha256 != profile_envelope_sha256 {
+    if recipe.verifier_profile_ref != *profile_ref {
         return Err(claim_failed(
             "replay recipe does not bind the deployment-pinned verifier profile",
         ));
@@ -1707,5 +1713,6 @@ fn is_finding_signature_failure(error: &chio_finding::FindingError) -> bool {
         error,
         chio_finding::FindingError::EnvelopeSignatureInvalid(_)
             | chio_finding::FindingError::SignatureInvalid
+            | chio_finding::FindingError::UnresolvedSigner(_)
     )
 }

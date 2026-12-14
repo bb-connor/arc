@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+use crate::kernel::receipt_identity::ReceiptTenant;
 use chio_core_types::capability::{
     attenuation::scope_hash,
     features::CapabilityNegotiation,
@@ -107,7 +108,7 @@ fn fixture_with_subject(issuer_seed: u8, subject_seed: u8) -> TestResult<Fixture
 #[test]
 fn unverified_refusal_cannot_claim_a_subject_or_authorize_an_allow() -> TestResult {
     let fixture = fixture(64)?;
-    let authority = ResponseAuthority::unverified(&fixture.snapshot);
+    let authority = ResponseAuthority::unverified(&fixture.snapshot, ReceiptTenant::LocalSystem);
     assert!(std::ptr::eq(authority.snapshot(), &fixture.snapshot));
     assert!(authority.verified(&fixture.request)?.is_none());
     assert!(authority.require_verified(&fixture.request).is_err());
@@ -125,21 +126,31 @@ fn receipt_selection_rejects_a_different_issuer_or_only_local_verification() -> 
         &FixedClock::new(100),
     )
     .map_err(|e| format!("{e:?}"))?;
-    assert!(ResponseAuthority::authenticated(&fixture.snapshot, &local)
-        .verified(request)
-        .is_err());
-    assert!(
-        ResponseAuthority::authenticated(&other.snapshot, &fixture.verified)
-            .verified(request)
-            .is_err()
-    );
+    assert!(ResponseAuthority::authenticated(
+        &fixture.snapshot,
+        ReceiptTenant::LocalSystem,
+        &local
+    )
+    .verified(request)
+    .is_err());
+    assert!(ResponseAuthority::authenticated(
+        &other.snapshot,
+        ReceiptTenant::LocalSystem,
+        &fixture.verified
+    )
+    .verified(request)
+    .is_err());
     Ok(())
 }
 
 #[test]
 fn a_changed_token_cannot_be_downgraded_to_an_unverified_refusal() -> TestResult {
     let fixture = fixture(64)?;
-    let authority = ResponseAuthority::authenticated(&fixture.snapshot, &fixture.verified);
+    let authority = ResponseAuthority::authenticated(
+        &fixture.snapshot,
+        ReceiptTenant::LocalSystem,
+        &fixture.verified,
+    );
     assert!(std::ptr::eq(
         authority.require_verified(&fixture.request)?,
         &fixture.verified
@@ -164,7 +175,11 @@ fn another_valid_subject_with_the_same_capability_id_cannot_replace_the_original
     assert_eq!(original.verified.id(), other.verified.id());
     assert_eq!(original.verified.issuer(), other.verified.issuer());
     assert_ne!(original.verified.subject(), other.verified.subject());
-    let selected = ResponseAuthority::authenticated(&original.snapshot, &original.verified);
+    let selected = ResponseAuthority::authenticated(
+        &original.snapshot,
+        ReceiptTenant::LocalSystem,
+        &original.verified,
+    );
     assert!(selected.require_verified(&other.request).is_err());
     let reissued = fixture(64)?;
     assert!(selected.require_verified(&reissued.request).is_ok());
@@ -216,7 +231,11 @@ fn signed_decision(
 fn publication_requires_the_original_request_and_receipt_slot() -> TestResult {
     use chio_core_types::receipt::decision::Decision;
     let mut original = fixture(64)?;
-    let authority = ResponseAuthority::authenticated(&original.snapshot, &original.verified);
+    let authority = ResponseAuthority::authenticated(
+        &original.snapshot,
+        ReceiptTenant::LocalSystem,
+        &original.verified,
+    );
     let subject = Some(original.verified.subject());
     let receipt = signed_decision(&original.request, 61, subject, Decision::Allow)?;
     let other = signed_decision(&original.request, 67, subject, Decision::Allow)?;
@@ -249,7 +268,7 @@ fn publication_requires_the_original_request_and_receipt_slot() -> TestResult {
 fn only_a_subjectless_refusal_can_precede_verification() -> TestResult {
     use chio_core_types::receipt::decision::Decision;
     let original = fixture(64)?;
-    let authority = ResponseAuthority::unverified(&original.snapshot);
+    let authority = ResponseAuthority::unverified(&original.snapshot, ReceiptTenant::LocalSystem);
     let request = &original.request;
     let deny = || Decision::Deny {
         reason: "initial admission refused".into(),
@@ -261,10 +280,12 @@ fn only_a_subjectless_refusal_can_precede_verification() -> TestResult {
     authority.require_receipt(request, &omitted)?;
     assert!(authority.require_receipt(request, &attributed).is_err());
     assert!(authority.require_receipt(request, &allow).is_err());
-    assert!(
-        ResponseAuthority::authenticated(&original.snapshot, &original.verified)
-            .require_receipt(request, &omitted)
-            .is_err()
-    );
+    assert!(ResponseAuthority::authenticated(
+        &original.snapshot,
+        ReceiptTenant::LocalSystem,
+        &original.verified
+    )
+    .require_receipt(request, &omitted)
+    .is_err());
     Ok(())
 }

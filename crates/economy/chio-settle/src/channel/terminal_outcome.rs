@@ -84,9 +84,7 @@ impl ChannelTerminalOutcomeCommitmentBodyV1 {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedChannelTerminalOutcomeCommitmentV1 {
     pub body: ChannelTerminalOutcomeCommitmentBodyV1,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
     pub kernel_key: PublicKey,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_signature")]
     pub kernel_signature: Signature,
 }
 
@@ -175,9 +173,9 @@ pub fn verify_channel_terminal_outcome_commitment(
     artifact.verify_integrity_embedded_key()?;
     let reservation = reservation.artifact();
     if &artifact.kernel_key != trusted_kernel_key
-        || &receipt.kernel_key != trusted_kernel_key
+        || receipt.signer != trusted_kernel_key.id()
         || !receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(trusted_kernel_key)
             .map_err(|_| ChannelError::AuthorityVerification)?
         || artifact.body.operation_id != reservation.body.operation_id
         || artifact.body.reservation_id != reservation.body.reservation_id

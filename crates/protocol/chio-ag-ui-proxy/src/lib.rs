@@ -1,8 +1,8 @@
 //! AG-UI Proxy for Chio.
 //!
-//! This crate intercepts agent-to-UI event streams, validating capability
-//! tokens for UI-facing actions and producing receipts that include event
-//! type, target component, and action classification.
+//! This crate intercepts agent-to-UI event streams and validates capability
+//! tokens for UI-facing actions by event type, target component, and action
+//! classification.
 //!
 //! # Transports
 //!
@@ -17,7 +17,6 @@
 //! Agent -> [AG-UI Proxy] -> UI Client
 //!               |
 //!          Capability validation
-//!          Receipt signing
 //!          Event classification
 //! ```
 
@@ -26,10 +25,8 @@
 
 pub mod event;
 pub mod proxy;
-pub mod receipt;
 pub mod transport;
 
 pub use event::{AgUiEvent, EventClassification, TargetComponent};
 pub use proxy::{AgUiProxy, AgUiProxyConfig, ProxyDecision};
-pub use receipt::{AgUiReceipt, AgUiReceiptBody, AgUiReceiptVerification};
 pub use transport::{Transport, TransportKind};

@@ -1,16 +1,10 @@
 use std::collections::BTreeMap;
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{Keypair, Signature, SIGNATURE_LEN};
 use chio_test_support::prelude::*;
 use serde_json::{json, Value};
 
-use chio_core_types::receipt::{
-    body::{ChioReceipt, ChioReceiptBody, CHIO_RECEIPT_SCHEMA},
-    decision::ToolCallAction,
-    kinds::{
-        BoundaryClass, ObservationOutcome, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
-    },
-};
+use chio_core_types::receipt::body::CHIO_RECEIPT_SCHEMA;
 use chio_enterprise_export::{verify_enterprise_export, EnterpriseExportBundle};
 use chio_transaction_passport::TransactionPassport;
 
@@ -72,14 +66,6 @@ fn json_bytes(value: Value) -> Vec<u8> {
     serde_json::to_vec(&value).test_expect("test json serializes")
 }
 
-fn approval_keypair() -> Keypair {
-    Keypair::from_seed(&[61u8; 32])
-}
-
-fn risk_comptroller_keypair() -> Keypair {
-    Keypair::from_seed(&[63u8; 32])
-}
-
 fn transaction_passport_keypair() -> Keypair {
     Keypair::from_seed(&TRANSACTION_PASSPORT_SIGNATURE_SEED)
 }
@@ -88,98 +74,30 @@ fn receipt_kernel_keypair() -> Keypair {
     Keypair::from_seed(&[23u8; 32])
 }
 
-fn untrusted_receipt_kernel_keypair() -> Keypair {
-    Keypair::from_seed(&[24u8; 32])
-}
-
 fn sign_transaction_passport(passport: &mut TransactionPassport) {
     let keypair = transaction_passport_keypair();
-    passport.issuer = format!("did:chio:{}", keypair.public_key().to_hex());
-    passport.signature = String::new();
+    passport.issuer = format!("did:chio:{}", keypair.public_key().id().to_hex());
     passport.signature = chio_transaction_passport::sign_transaction_passport(passport, &keypair)
         .test_expect("transaction passport signs");
 }
 
+fn placeholder_signature() -> Signature {
+    Signature::from_bytes(&[0; SIGNATURE_LEN])
+        .test_expect("placeholder signature has the suite length")
+}
+
 fn approval_approver() -> String {
-    format!("did:chio:{}", approval_keypair().public_key().to_hex())
+    "did:chio:approver-enterprise".to_string()
 }
 
-fn signed_approval_case(value: Value) -> Value {
-    signed_approval_case_with_key(value, &approval_keypair())
-}
-
-fn signed_approval_case_with_key(value: Value, keypair: &Keypair) -> Value {
-    signed_value_with_key(value, keypair)
-}
-
-fn signed_risk_comptroller_report(value: Value) -> Value {
-    signed_value_with_key(value, &risk_comptroller_keypair())
-}
-
-fn signed_value_with_key(mut value: Value, keypair: &Keypair) -> Value {
+/// The approval case and risk report are D2: their retired `signature`
+/// member is dropped and no key signs them.
+fn retired_signed_artifact(mut value: Value) -> Value {
     value
         .as_object_mut()
-        .test_expect("signed artifact is an object")
+        .test_expect("retired signed artifact is an object")
         .remove("signature");
-    let schema_id = value["schema"]
-        .as_str()
-        .test_expect("signed artifact names its schema")
-        .to_string();
-    let signature = keypair
-        .sign_wrapped(
-            &schema_id,
-            &chio_core_types::CanonicalBytes::from_serializable(&value)
-                .test_expect("artifact canonicalizes"),
-        )
-        .test_expect("artifact signs");
-    value["signature"] = Value::String(format!(
-        "sig-ed25519:{}:{}",
-        keypair.public_key().to_hex(),
-        signature.to_hex()
-    ));
     value
-}
-
-fn signed_telemetry_receipt(
-    event_id: &str,
-    event_kind: &str,
-    artifact_ref: &str,
-    artifact_sha256: &str,
-    content_hash: &str,
-    keypair: &Keypair,
-) -> ChioReceipt {
-    ChioReceipt::sign(
-        ChioReceiptBody {
-            id: String::new(),
-            timestamp: 1_765_324_800,
-            capability_id: "cap-enterprise-telemetry".to_string(),
-            tool_server: "enterprise-export".to_string(),
-            tool_name: event_kind.to_string(),
-            action: ToolCallAction::from_parameters(json!({
-                "event_id": event_id,
-                "artifact_ref": artifact_ref,
-                "artifact_sha256": artifact_sha256
-            }))
-            .test_expect("telemetry receipt action builds"),
-            decision: None,
-            receipt_kind: ReceiptKind::TraceObservation,
-            boundary_class: BoundaryClass::DetectOnly,
-            observation_outcome: Some(ObservationOutcome::Observed),
-            tool_origin: ToolOrigin::HostExecutedProviderReported,
-            redaction_mode: RedactionMode::Summary,
-            actor_chain: Vec::new(),
-            content_hash: content_hash.to_string(),
-            policy_hash: "0".repeat(64),
-            evidence: Vec::new(),
-            metadata: None,
-            trust_level: TrustLevel::Verified,
-            tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
-        },
-        keypair,
-    )
-    .test_expect("telemetry receipt signs")
 }
 
 fn artifact_ref(role: &str, path: &str, bytes: &[u8]) -> Value {
@@ -386,7 +304,7 @@ fn enterprise_bundle(case: EnterpriseCase) -> EnterpriseExportBundle {
         verifier_policy_sha256: String::new(),
         verifier_policy_path: "verifier-policy.json".to_string(),
         omission_policy: Vec::new(),
-        signature: "0".repeat(128),
+        signature: placeholder_signature(),
     };
 
     let mut artifacts = BTreeMap::new();
@@ -1013,7 +931,7 @@ fn enterprise_bundle(case: EnterpriseCase) -> EnterpriseExportBundle {
         } else {
             None
         };
-    let risk_report = json_bytes(signed_risk_comptroller_report(risk_report_value));
+    let risk_report = json_bytes(retired_signed_artifact(risk_report_value));
     push_artifact(
         &mut artifacts,
         &mut graph_nodes,
@@ -1026,7 +944,7 @@ fn enterprise_bundle(case: EnterpriseCase) -> EnterpriseExportBundle {
     push_reserve_ledger_ref_artifacts(&mut artifacts, &mut graph_nodes, &reserve_ledger);
     if let Some(secondary_risk_report_value) = secondary_risk_report_value {
         let secondary_risk_report =
-            json_bytes(signed_risk_comptroller_report(secondary_risk_report_value));
+            json_bytes(retired_signed_artifact(secondary_risk_report_value));
         push_artifact(
             &mut artifacts,
             &mut graph_nodes,
@@ -1204,7 +1122,7 @@ fn enterprise_bundle(case: EnterpriseCase) -> EnterpriseExportBundle {
         EnterpriseCase::ExportDigestMismatch => "f".repeat(64),
         _ => export_bundle_digest(&export_artifacts),
     };
-    let approval_artifact = json_bytes(signed_approval_case(json!({
+    let approval_artifact = json_bytes(retired_signed_artifact(json!({
         "schema": "chio.enterprise.approval-case.v1",
         "id": "approval-case-enterprise-valid",
         "issued_at": "2026-06-10T00:00:00Z",
@@ -1453,301 +1371,13 @@ fn enterprise_bundle(case: EnterpriseCase) -> EnterpriseExportBundle {
         artifacts,
         trusted_passport_signer_keys: vec![transaction_passport_keypair().public_key()],
         trusted_receipt_kernel_keys: vec![receipt_kernel_keypair().public_key()],
-        trusted_approval_signer_keys: vec![approval_keypair().public_key()],
-        trusted_risk_comptroller_signer_keys: vec![risk_comptroller_keypair().public_key()],
     }
-}
-
-fn enterprise_bundle_with_required_claim(claim: &str) -> EnterpriseExportBundle {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let mut policy: Value =
-        serde_json::from_slice(&bundle.verifier_policy_bytes).test_expect("verifier policy parses");
-    policy["required_claims"]
-        .as_array_mut()
-        .test_expect("required claims are an array")
-        .push(Value::String(claim.to_string()));
-    replace_graph_artifact(
-        &mut bundle,
-        "verifier-policy.json",
-        "verifier-policy",
-        policy,
-    );
-    bundle
-}
-
-fn replace_graph_artifact(
-    bundle: &mut EnterpriseExportBundle,
-    path: &str,
-    node_id: &str,
-    artifact: Value,
-) {
-    let artifact_bytes = json_bytes(artifact);
-    replace_graph_artifact_bytes(bundle, path, node_id, artifact_bytes);
-}
-
-fn replace_graph_artifact_bytes(
-    bundle: &mut EnterpriseExportBundle,
-    path: &str,
-    node_selector: &str,
-    artifact_bytes: Vec<u8>,
-) {
-    let artifact_sha256 = chio_core_types::sha256_hex(&artifact_bytes);
-    bundle
-        .artifacts
-        .insert(path.to_string(), artifact_bytes.clone());
-    if path == "verifier-policy.json" {
-        bundle.verifier_policy_bytes = artifact_bytes;
-        bundle.passport.verifier_policy_sha256 = artifact_sha256.clone();
-    }
-
-    let mut graph: Value =
-        serde_json::from_slice(&bundle.evidence_graph_bytes).test_expect("evidence graph parses");
-    let nodes = graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes are an array");
-    let old_id = {
-        let node = nodes
-            .iter_mut()
-            .find(|node| {
-                node.get("id").and_then(Value::as_str) == Some(node_selector)
-                    || node.get("role").and_then(Value::as_str) == Some(node_selector)
-                    || node.get("path").and_then(Value::as_str) == Some(path)
-            })
-            .test_expect("graph node exists");
-        let old_id = node["id"]
-            .as_str()
-            .test_expect("graph node id exists")
-            .to_string();
-        node["id"] = Value::String(artifact_sha256.clone());
-        node["sha256"] = Value::String(artifact_sha256.clone());
-        old_id
-    };
-    for edge in graph["edges"]
-        .as_array_mut()
-        .test_expect("evidence graph edges are an array")
-    {
-        if edge["from"] == old_id {
-            edge["from"] = Value::String(artifact_sha256.clone());
-        }
-        if edge["to"] == old_id {
-            edge["to"] = Value::String(artifact_sha256.clone());
-        }
-    }
-    bundle.evidence_graph_bytes = json_bytes(graph);
-    bundle.passport.evidence_graph_sha256 =
-        chio_core_types::sha256_hex(&bundle.evidence_graph_bytes);
-    sign_transaction_passport(&mut bundle.passport);
-}
-
-fn add_siem_telemetry_event_with_receipt(
-    bundle: &mut EnterpriseExportBundle,
-    keypair: &Keypair,
-    receipt_content_hash: String,
-) {
-    let event_id = "siem-export-event";
-    let event_kind = "siem_export";
-    let artifact_ref = "data-governance-report.json";
-    let artifact_bytes = bundle
-        .artifacts
-        .get(artifact_ref)
-        .test_expect("data governance artifact exists");
-    let artifact_sha256 = chio_core_types::sha256_hex(artifact_bytes);
-    let receipt = signed_telemetry_receipt(
-        event_id,
-        event_kind,
-        artifact_ref,
-        &artifact_sha256,
-        &receipt_content_hash,
-        keypair,
-    );
-    let receipt_path = "siem-receipt.json";
-    bundle.artifacts.insert(
-        receipt_path.to_string(),
-        json_bytes(serde_json::to_value(receipt).test_expect("receipt serializes")),
-    );
-
-    let mut telemetry: Value = serde_json::from_slice(
-        bundle
-            .artifacts
-            .get("telemetry-projection.json")
-            .test_expect("telemetry artifact exists"),
-    )
-    .test_expect("telemetry artifact parses");
-    telemetry["events"]
-        .as_array_mut()
-        .test_expect("telemetry events are an array")
-        .push(json!({
-            "event_id": event_id,
-            "event_kind": event_kind,
-            "artifact_ref": artifact_ref,
-            "artifact_sha256": artifact_sha256,
-            "receipt_ref": receipt_path
-        }));
-    replace_graph_artifact(
-        bundle,
-        "telemetry-projection.json",
-        "telemetry-projection",
-        telemetry,
-    );
-}
-
-fn current_export_bundle_digest(bundle: &EnterpriseExportBundle) -> String {
-    let export_bundle: Value = serde_json::from_slice(
-        bundle
-            .artifacts
-            .get("evidence-export-bundle.json")
-            .test_expect("evidence export bundle artifact exists"),
-    )
-    .test_expect("evidence export bundle parses");
-    export_bundle
-        .get("bundle_digest")
-        .and_then(Value::as_str)
-        .test_expect("evidence export bundle digest exists")
-        .to_string()
-}
-
-fn prepend_unreferenced_risk_report(bundle: &mut EnterpriseExportBundle) {
-    let source = bundle
-        .artifacts
-        .get("risk-comptroller-report.json")
-        .test_expect("risk report artifact exists");
-    let mut risk_report: Value =
-        serde_json::from_slice(source).test_expect("risk report artifact parses");
-    risk_report["id"] = json!("risk-comptroller-enterprise-unreferenced");
-    risk_report["order_id"] = json!("order-commerce-unreferenced");
-    risk_report["subject"] = json!("did:chio:buyer-unreferenced");
-    risk_report["facility"]["facility_id"] = json!("facility-enterprise-unreferenced");
-    risk_report["facility"]["reserve_ref"] = json!("reserve-enterprise-unreferenced");
-    risk_report["coverage"]["coverage_id"] = json!("coverage-enterprise-unreferenced");
-    risk_report["coverage"]["order_id"] = json!("order-commerce-unreferenced");
-    risk_report["coverage"]["subject"] = json!("did:chio:buyer-unreferenced");
-    risk_report["coverage"]["covered_claim_ids"] = json!(["claim-enterprise-unreferenced"]);
-    risk_report["coverage"]["reserve_ref"] = json!("reserve-enterprise-unreferenced");
-    risk_report["premium"]["coverage_id"] = json!("coverage-enterprise-unreferenced");
-    risk_report["premium"]["order_id"] = json!("order-commerce-unreferenced");
-    risk_report["premium"]["subject"] = json!("did:chio:buyer-unreferenced");
-    risk_report["reconciliation"]["order_id"] = json!("order-commerce-unreferenced");
-
-    let risk_report_bytes = json_bytes(signed_risk_comptroller_report(risk_report));
-    let risk_report_sha256 = chio_core_types::sha256_hex(&risk_report_bytes);
-    bundle.artifacts.insert(
-        "risk-comptroller-report-unreferenced.json".to_string(),
-        risk_report_bytes,
-    );
-
-    let mut graph: Value =
-        serde_json::from_slice(&bundle.evidence_graph_bytes).test_expect("evidence graph parses");
-    let nodes = graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes are an array");
-    let risk_node_index = nodes
-        .iter()
-        .position(|node| {
-            node.get("role").and_then(Value::as_str) == Some("risk-comptroller-report")
-        })
-        .test_expect("risk report graph node exists");
-    nodes.insert(
-        risk_node_index,
-        json!({
-            "id": risk_report_sha256,
-            "schema": "chio.risk.comptroller-report.v1",
-            "path": "risk-comptroller-report-unreferenced.json",
-            "sha256": risk_report_sha256,
-            "role": "risk-comptroller-report"
-        }),
-    );
-    bundle.evidence_graph_bytes = json_bytes(graph);
-    bundle.passport.evidence_graph_sha256 =
-        chio_core_types::sha256_hex(&bundle.evidence_graph_bytes);
-    sign_transaction_passport(&mut bundle.passport);
-}
-
-fn replace_exported_bundle_artifact(
-    bundle: &mut EnterpriseExportBundle,
-    path: &str,
-    role: &str,
-    artifact: Value,
-) {
-    let artifact_bytes = json_bytes(artifact);
-    let artifact_sha256 = chio_core_types::sha256_hex(&artifact_bytes);
-    bundle.artifacts.insert(path.to_string(), artifact_bytes);
-
-    let mut export_bundle: Value = serde_json::from_slice(
-        bundle
-            .artifacts
-            .get("evidence-export-bundle.json")
-            .test_expect("evidence export bundle artifact exists"),
-    )
-    .test_expect("evidence export bundle parses");
-    let artifacts = export_bundle["artifacts"]
-        .as_array_mut()
-        .test_expect("export artifacts are an array");
-    let exported_ref = artifacts
-        .iter_mut()
-        .find(|artifact_ref| {
-            artifact_ref.get("role").and_then(Value::as_str) == Some(role)
-                && artifact_ref.get("path").and_then(Value::as_str) == Some(path)
-        })
-        .test_expect("export artifact ref exists");
-    exported_ref["sha256"] = Value::String(artifact_sha256);
-    export_bundle["bundle_digest"] = Value::String(export_bundle_digest(artifacts));
-    replace_graph_artifact(
-        bundle,
-        "evidence-export-bundle.json",
-        "evidence-export-bundle",
-        export_bundle,
-    );
-}
-
-#[test]
-fn enterprise_export_accepts_valid_autonomous_commerce_fixture() {
-    let bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let export_bundle: Value = serde_json::from_slice(
-        bundle
-            .artifacts
-            .get("evidence-export-bundle.json")
-            .test_expect("evidence export bundle exists"),
-    )
-    .test_expect("evidence export bundle parses");
-    let export_roles = export_bundle["artifacts"]
-        .as_array()
-        .test_expect("export artifacts are an array")
-        .iter()
-        .filter_map(|artifact| artifact.get("role").and_then(Value::as_str))
-        .collect::<Vec<_>>();
-    assert!(export_roles.contains(&"verifier_report"));
-
-    let report = verify_enterprise_export(&bundle)
-        .test_expect("valid enterprise export evidence should verify");
-
-    assert_eq!(report.schema, "chio.transaction.verifier-report.v1");
-    assert_eq!(report.verdict, "verified");
-    assert_eq!(report.passport_id, "passport-enterprise-valid");
-    assert_eq!(
-        report.risk_comptroller_report_ref,
-        "risk-comptroller-enterprise-valid"
-    );
-    assert!(report
-        .verified_claims
-        .contains(&CLAIM_DATA_GOVERNANCE_BOUND.to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&CLAIM_EVIDENCE_EXPORT_DIGEST_BOUND.to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&CLAIM_TELEMETRY_PROJECTION_BOUND.to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&CLAIM_EXPORT_APPROVAL_BOUND.to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&CLAIM_CONTROL_MAP_BOUND.to_string()));
 }
 
 #[test]
 fn enterprise_export_rejects_tampered_transaction_passport_signature() {
     let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    bundle.passport.signature = "00".repeat(64);
+    bundle.passport.signature = placeholder_signature();
 
     let error = verify_enterprise_export(&bundle)
         .test_expect_err("enterprise verifier must reject a forged passport root");
@@ -1758,947 +1388,76 @@ fn enterprise_export_rejects_tampered_transaction_passport_signature() {
 }
 
 #[test]
-fn enterprise_export_rejects_unsigned_risk_comptroller_report() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let mut risk_report: Value = serde_json::from_slice(
-        bundle
-            .artifacts
-            .get("risk-comptroller-report.json")
-            .test_expect("risk report artifact exists"),
-    )
-    .test_expect("risk report parses");
-    risk_report
-        .as_object_mut()
-        .test_expect("risk report is object")
-        .remove("signature");
-    replace_graph_artifact(
-        &mut bundle,
-        "risk-comptroller-report.json",
-        "risk-comptroller-report",
-        risk_report,
-    );
+fn enterprise_export_refuses_retired_signed_evidence() {
+    let bundle = enterprise_bundle(EnterpriseCase::Valid);
 
     let error = verify_enterprise_export(&bundle)
-        .test_expect_err("unsigned risk comptroller report must not verify");
+        .test_expect_err("an export bound to retired signed evidence must not verify");
 
-    assert!(error
-        .to_string()
-        .contains("risk comptroller report signature"));
-}
-
-#[test]
-fn enterprise_export_selects_referenced_risk_report_when_unrelated_report_precedes_it() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    prepend_unreferenced_risk_report(&mut bundle);
-
-    let report = verify_enterprise_export(&bundle)
-        .test_expect("enterprise evidence should bind to its referenced risk report");
-
-    assert_eq!(
-        report.risk_comptroller_report_ref,
-        "risk-comptroller-enterprise-valid"
-    );
-}
-
-#[test]
-fn enterprise_export_rejects_duplicate_approvers_for_quorum() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let export_bundle_digest = current_export_bundle_digest(&bundle);
-    replace_graph_artifact(
-        &mut bundle,
-        "approval-case.json",
-        "approval-case",
-        signed_approval_case(json!({
-            "schema": "chio.enterprise.approval-case.v1",
-            "id": "approval-case-enterprise-valid",
-            "issued_at": "2026-06-10T00:00:00Z",
-            "passport_id": "passport-enterprise-valid",
-            "risk_comptroller_report_ref": "risk-comptroller-enterprise-valid",
-            "evidence_export_bundle_digest": export_bundle_digest,
-            "decision": "approved",
-            "decision_subject": "evidence-export",
-            "approvers": ["did:chio:enterprise-reviewer", "did:chio:enterprise-reviewer"],
-            "required_quorum": 2,
-            "expires_at": "2026-06-11T00:00:00Z"
-        })),
-    );
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("duplicate approvers must not satisfy quorum");
-
-    assert!(error.to_string().contains("approval quorum not satisfied"));
-}
-
-#[test]
-fn enterprise_export_rejects_padded_duplicate_approvers_for_quorum() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let export_bundle_digest = current_export_bundle_digest(&bundle);
-    replace_graph_artifact(
-        &mut bundle,
-        "approval-case.json",
-        "approval-case",
-        signed_approval_case(json!({
-            "schema": "chio.enterprise.approval-case.v1",
-            "id": "approval-case-enterprise-valid",
-            "issued_at": "2026-06-10T00:00:00Z",
-            "passport_id": "passport-enterprise-valid",
-            "risk_comptroller_report_ref": "risk-comptroller-enterprise-valid",
-            "evidence_export_bundle_digest": export_bundle_digest,
-            "decision": "approved",
-            "decision_subject": "evidence-export",
-            "approvers": ["did:chio:enterprise-reviewer", " did:chio:enterprise-reviewer "],
-            "required_quorum": 2,
-            "expires_at": "2026-06-11T00:00:00Z"
-        })),
-    );
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("padded duplicate approvers must not satisfy quorum");
-
-    assert!(error.to_string().contains("approval quorum not satisfied"));
-}
-
-#[test]
-fn enterprise_export_rejects_blank_approvers() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let export_bundle_digest = current_export_bundle_digest(&bundle);
-    replace_graph_artifact(
-        &mut bundle,
-        "approval-case.json",
-        "approval-case",
-        signed_approval_case(json!({
-            "schema": "chio.enterprise.approval-case.v1",
-            "id": "approval-case-enterprise-valid",
-            "issued_at": "2026-06-10T00:00:00Z",
-            "passport_id": "passport-enterprise-valid",
-            "risk_comptroller_report_ref": "risk-comptroller-enterprise-valid",
-            "evidence_export_bundle_digest": export_bundle_digest,
-            "decision": "approved",
-            "decision_subject": "evidence-export",
-            "approvers": [""],
-            "required_quorum": 1,
-            "expires_at": "2026-06-11T00:00:00Z"
-        })),
-    );
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("blank approver identity must not satisfy quorum");
-
-    assert!(error
-        .to_string()
-        .contains("approval approver identity missing"));
-}
-
-#[test]
-fn enterprise_export_rejects_forged_approval_signature() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let mut approval: Value = serde_json::from_slice(
-        bundle
-            .artifacts
-            .get("approval-case.json")
-            .test_expect("approval case artifact exists"),
-    )
-    .test_expect("approval case parses");
-    approval["signature"] = Value::String(format!(
-        "sig-ed25519:{}:{}",
-        approval_keypair().public_key().to_hex(),
-        "0".repeat(128)
-    ));
-    replace_graph_artifact(&mut bundle, "approval-case.json", "approval-case", approval);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("forged approval signature must not authorize export");
-
-    assert!(error.to_string().contains("approval signature invalid"));
-}
-
-#[test]
-fn enterprise_export_rejects_untrusted_approval_signer() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let attacker = Keypair::from_seed(&[62u8; 32]);
-    let export_bundle_digest = current_export_bundle_digest(&bundle);
-    replace_graph_artifact(
-        &mut bundle,
-        "approval-case.json",
-        "approval-case",
-        signed_approval_case_with_key(
-            json!({
-                "schema": "chio.enterprise.approval-case.v1",
-                "id": "approval-case-enterprise-valid",
-                "issued_at": "2026-06-10T00:00:00Z",
-                "passport_id": "passport-enterprise-valid",
-                "risk_comptroller_report_ref": "risk-comptroller-enterprise-valid",
-                "evidence_export_bundle_digest": export_bundle_digest,
-                "decision": "approved",
-                "decision_subject": "evidence-export",
-                "approvers": [format!("did:chio:{}", attacker.public_key().to_hex())],
-                "required_quorum": 1,
-                "expires_at": "2026-06-11T00:00:00Z"
-            }),
-            &attacker,
-        ),
-    );
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("untrusted approval signer must not authorize export");
-
-    assert!(error.to_string().contains("approval signer untrusted"));
-}
-
-#[test]
-fn enterprise_export_rejects_approval_expired_before_export_issued() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let mut export_bundle: Value = serde_json::from_slice(
-        bundle
-            .artifacts
-            .get("evidence-export-bundle.json")
-            .test_expect("evidence export bundle artifact exists"),
-    )
-    .test_expect("evidence export bundle parses");
-    export_bundle["issued_at"] = Value::String("2026-06-12T00:00:00Z".to_string());
-    replace_graph_artifact(
-        &mut bundle,
-        "evidence-export-bundle.json",
-        "evidence-export-bundle",
-        export_bundle,
-    );
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("expired approval must not authorize later export");
-
-    assert!(error
-        .to_string()
-        .contains("approval case expired before export issuance"));
-}
-
-#[test]
-fn enterprise_export_rejects_export_issued_before_approval() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let export_bundle_digest = current_export_bundle_digest(&bundle);
-    replace_graph_artifact(
-        &mut bundle,
-        "approval-case.json",
-        "approval-case",
-        signed_approval_case(json!({
-            "schema": "chio.enterprise.approval-case.v1",
-            "id": "approval-case-enterprise-valid",
-            "issued_at": "2026-06-10T00:01:00Z",
-            "passport_id": "passport-enterprise-valid",
-            "risk_comptroller_report_ref": "risk-comptroller-enterprise-valid",
-            "evidence_export_bundle_digest": export_bundle_digest,
-            "decision": "approved",
-            "decision_subject": "evidence-export",
-            "approvers": ["did:chio:enterprise-reviewer"],
-            "required_quorum": 1,
-            "expires_at": "2026-06-11T00:00:00Z"
-        })),
-    );
-
-    let error =
-        verify_enterprise_export(&bundle).test_expect_err("approval must predate evidence export");
-
-    assert!(error
-        .to_string()
-        .contains("approval case issued after export issuance"));
-}
-
-#[test]
-fn enterprise_export_ignores_non_enterprise_required_claims() {
-    let bundle =
-        enterprise_bundle_with_required_claim("claim.runtime.security_receipt_totality_bound");
-
-    let report = verify_enterprise_export(&bundle)
-        .test_expect("enterprise verifier should leave runtime claims to runtime verifier");
-
-    assert_eq!(report.verdict, "verified");
-    assert!(!report
-        .verified_claims
-        .contains(&"claim.runtime.security_receipt_totality_bound".to_string()));
-}
-
-#[test]
-fn enterprise_export_rejects_missing_approval_case() {
-    let bundle = enterprise_bundle(EnterpriseCase::MissingApproval);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("sensitive export without approval must fail");
-
-    assert!(error.to_string().contains("missing approval case"));
-}
-
-#[test]
-fn enterprise_export_rejects_export_bundle_digest_mismatch() {
-    let bundle = enterprise_bundle(EnterpriseCase::ExportDigestMismatch);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("tampered export bundle digest must fail");
-
-    assert!(error.to_string().contains("export bundle digest mismatch"));
-    assert!(matches!(
-        error,
-        chio_transaction_passport::TransactionPassportError::EnterpriseExportDigestMismatch(_)
-    ));
-}
-
-#[test]
-fn enterprise_export_rejects_approval_replay_over_recomputed_export_bundle() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let audit_trail = json_bytes(json!({
-        "schema": "chio.enterprise.audit-trail.v1",
-        "id": "audit-trail-enterprise-valid"
-    }));
-    let audit_trail_sha256 = chio_core_types::sha256_hex(&audit_trail);
-    bundle
-        .artifacts
-        .insert("audit-trail.json".to_string(), audit_trail);
-    let mut export_bundle: Value = serde_json::from_slice(
-        bundle
-            .artifacts
-            .get("evidence-export-bundle.json")
-            .test_expect("evidence export bundle artifact exists"),
-    )
-    .test_expect("evidence export bundle parses");
-    let artifacts = export_bundle["artifacts"]
-        .as_array_mut()
-        .test_expect("export artifacts are an array");
-    artifacts.push(json!({
-        "role": "audit_trail",
-        "path": "audit-trail.json",
-        "sha256": audit_trail_sha256
-    }));
-    export_bundle["bundle_digest"] = Value::String(export_bundle_digest(artifacts));
-    replace_graph_artifact(
-        &mut bundle,
-        "evidence-export-bundle.json",
-        "evidence-export-bundle",
-        export_bundle,
-    );
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("recomputed export bundle needs a fresh approval");
-
-    assert!(error
-        .to_string()
-        .contains("approval case export bundle digest mismatch"));
-    assert!(matches!(
-        error,
-        chio_transaction_passport::TransactionPassportError::EnterpriseExportDigestMismatch(_)
-    ));
-}
-
-#[test]
-fn enterprise_export_rejects_passport_export_bound_to_other_passport() {
-    let bundle = enterprise_bundle(EnterpriseCase::PassportExportPassportMismatch);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("exported passport artifact must bind to current passport");
-
-    assert!(error
-        .to_string()
-        .contains("export artifact passport mismatch for role: transaction_passport"));
-}
-
-#[test]
-fn enterprise_export_rejects_disclosure_capsule_export_bound_to_other_ref() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    replace_exported_bundle_artifact(
-        &mut bundle,
-        "disclosure-capsule.json",
-        "disclosure_capsule",
-        json!({
-            "schema": "chio.disclosure.crypto-context-report.v1",
-            "id": "disclosure-report-enterprise-other",
-            "context_id": "crypto-context-buyer-auditor",
-            "artifact_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "verdict": "verified",
-            "evidence_class": "verifier_context",
-            "cryptographic_proof_verified": true,
-            "verified_claims": [
-                "claim.disclosure.crypto_context_bound",
-                "claim.disclosure.profile_context_policy_enforced"
-            ],
-            "rejected_checks": [],
-            "disclosed_fields": ["capability_id", "id", "tool_name"]
-        }),
-    );
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("exported disclosure capsule must match governance ref");
-
-    assert!(error
-        .to_string()
-        .contains("export artifact id mismatch for role: disclosure_capsule"));
-}
-
-#[test]
-fn enterprise_export_rejects_leakage_ledger_export_bound_to_other_ref() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    replace_exported_bundle_artifact(
-        &mut bundle,
-        "leakage-ledger.json",
-        "leakage_ledger",
-        json!({
-            "schema": "chio.enterprise.leakage-ledger.v1",
-            "id": "leakage-ledger-enterprise-other",
-            "passport_id": "passport-enterprise-valid",
-            "disclosed_fields": ["capability_id", "id", "tool_name"],
-            "redacted_fields": ["customer_email", "card_last4"]
-        }),
-    );
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("exported leakage ledger must match governance ref");
-
-    assert!(error
-        .to_string()
-        .contains("export artifact id mismatch for role: leakage_ledger"));
-}
-
-#[test]
-fn enterprise_export_rejects_pii_overdisclosure() {
-    let bundle = enterprise_bundle(EnterpriseCase::OverdisclosedPii);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("PII field disclosed against governance policy must fail");
-
-    assert!(error.to_string().contains("PII field was not redacted"));
-}
-
-#[test]
-fn enterprise_export_rejects_data_governance_legal_hold() {
-    let bundle = enterprise_bundle(EnterpriseCase::DataGovernanceLegalHold);
-
-    let error = verify_enterprise_export(&bundle).test_expect_err("legal hold must block export");
-
-    let error = error.to_string();
     assert!(
-        error.contains("data governance legal hold blocks export"),
+        error.to_string().contains("is retired signed evidence (D2)"),
         "{error}"
     );
 }
 
+// #2054: the approval case and risk report signed paths are D2
+// (f2-proof-bundles P1, core deleted-pending-removal list). The risk report
+// refuses before any approval, data governance, telemetry, control map or
+// risk portfolio check runs, so the case-specific tests for those retained
+// checks were removed with the signed approval and risk signature tests. The
+// profile disposition is held for B4. Every former case must still fail
+// closed.
 #[test]
-fn enterprise_export_rejects_data_governance_region_not_allowed() {
-    let bundle = enterprise_bundle(EnterpriseCase::DataGovernanceRegionNotAllowed);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("observed region outside policy must block export");
-
-    let error = error.to_string();
-    assert!(
-        error.contains("data governance region not allowed"),
-        "{error}"
-    );
-}
-
-#[test]
-fn enterprise_export_rejects_data_governance_retention_shorter_than_policy() {
-    let bundle = enterprise_bundle(EnterpriseCase::DataGovernanceRetentionTooShort);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("retention shorter than policy must block export");
-
-    let error = error.to_string();
-    assert!(
-        error.contains("data governance retention shorter than policy"),
-        "{error}"
-    );
-}
-
-#[test]
-fn enterprise_export_rejects_telemetry_digest_mismatch() {
-    let bundle = enterprise_bundle(EnterpriseCase::TelemetryDigestMismatch);
-
-    let error =
-        verify_enterprise_export(&bundle).test_expect_err("telemetry digest mismatch must fail");
-
-    assert!(error
-        .to_string()
-        .contains("telemetry artifact digest mismatch"));
-    assert!(matches!(
-        error,
-        chio_transaction_passport::TransactionPassportError::EnterpriseExportDigestMismatch(_)
-    ));
-}
-
-#[test]
-fn enterprise_export_rejects_telemetry_passport_mismatch() {
-    let bundle = enterprise_bundle(EnterpriseCase::TelemetryPassportMismatch);
-
-    let error =
-        verify_enterprise_export(&bundle).test_expect_err("telemetry passport mismatch must fail");
-
-    assert!(error
-        .to_string()
-        .contains("telemetry projection passport mismatch"));
-}
-
-#[test]
-fn enterprise_export_rejects_telemetry_siem_without_receipt() {
-    let bundle = enterprise_bundle(EnterpriseCase::TelemetrySiemWithoutReceipt);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("telemetry SIEM export without receipt must fail");
-
-    assert!(error
-        .to_string()
-        .contains("telemetry SIEM event missing receipt"));
-}
-
-#[test]
-fn enterprise_export_rejects_telemetry_signed_untrusted_receipt_ref() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let artifact_sha256 = chio_core_types::sha256_hex(
-        bundle
-            .artifacts
-            .get("data-governance-report.json")
-            .test_expect("data governance artifact exists"),
-    );
-    add_siem_telemetry_event_with_receipt(
-        &mut bundle,
-        &untrusted_receipt_kernel_keypair(),
-        artifact_sha256,
-    );
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("untrusted telemetry receipt signer must fail closed");
-
-    assert!(error
-        .to_string()
-        .contains("telemetry receipt signer untrusted"));
-}
-
-#[test]
-fn enterprise_export_rejects_telemetry_receipt_content_hash_mismatch() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    add_siem_telemetry_event_with_receipt(&mut bundle, &receipt_kernel_keypair(), "f".repeat(64));
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("telemetry receipt must bind exported artifact digest");
-
-    assert!(error
-        .to_string()
-        .contains("telemetry receipt content hash mismatch"));
-}
-
-#[test]
-fn enterprise_export_rejects_control_map_missing_gate() {
-    let bundle = enterprise_bundle(EnterpriseCase::ControlMapMissingGate);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("control map cannot cite a verifier gate that did not run");
-
-    assert!(error.to_string().contains("control gate did not run"));
-}
-
-#[test]
-fn enterprise_export_rejects_control_map_gate_for_wrong_claim() {
-    let bundle = enterprise_bundle(EnterpriseCase::ControlMapWrongGateForClaim);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("control map gate must prove the cited claim");
-
-    assert!(error
-        .to_string()
-        .contains("control gate does not prove cited claim"));
-}
-
-#[test]
-fn enterprise_export_rejects_control_map_gate_without_artifact() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::Valid);
-    let mut control_map: Value = serde_json::from_slice(
-        bundle
-            .artifacts
-            .get("control-evidence-map.json")
-            .test_expect("control map artifact exists"),
-    )
-    .test_expect("control map parses");
-    control_map["controls"][0]["gate_ref"] = json!("fake-data-governance-report");
-    replace_graph_artifact(
-        &mut bundle,
-        "control-evidence-map.json",
-        "control-evidence-map",
-        control_map,
-    );
-
-    let mut graph: Value =
-        serde_json::from_slice(&bundle.evidence_graph_bytes).test_expect("evidence graph parses");
-    graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes are an array")
-        .push(json!({
-            "id": "a".repeat(64),
-            "schema": "chio.enterprise.data-governance-report.v1",
-            "path": "fake-data-governance-report.json",
-            "sha256": "a".repeat(64),
-            "role": "data-governance-report"
-        }));
-    bundle.evidence_graph_bytes = json_bytes(graph);
-    bundle.passport.evidence_graph_sha256 =
-        chio_core_types::sha256_hex(&bundle.evidence_graph_bytes);
-    sign_transaction_passport(&mut bundle.passport);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("control map gate must resolve to an artifact");
-
-    assert!(error.to_string().contains("control gate did not run"));
-}
-
-#[test]
-fn enterprise_export_rejects_missing_risk_reserve_state() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskMissingReserve);
-
-    let error =
-        verify_enterprise_export(&bundle).test_expect_err("risk report without reserve must fail");
-
-    assert!(error.to_string().contains("risk reserve state missing"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_coverage_subject_mismatch() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskCoverageSubjectMismatch);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk report with mismatched coverage subject must fail");
-
-    assert!(error.to_string().contains("risk coverage subject mismatch"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_double_consumed_reserve() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskDoubleConsumedReserve);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk report cannot pay and release the same reserve");
-
-    assert!(error
-        .to_string()
-        .contains("risk reserve double consumption"));
-}
-
-#[test]
-fn enterprise_export_rejects_duplicate_risk_reserve_receipt_id() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskDuplicateReserveReceiptId);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk reserve ledger receipt ids must be unique");
-
-    assert!(error
-        .to_string()
-        .contains("risk reserve ledger duplicate receipt"));
-}
-
-#[test]
-fn enterprise_export_rejects_missing_risk_ref_artifact() {
-    let mut bundle = enterprise_bundle(EnterpriseCase::RiskSettlementCounterpartyBound);
-    bundle.artifacts.remove("settlement-enterprise-valid.json");
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk evidence refs must resolve to artifact bytes");
-
-    assert!(error
-        .to_string()
-        .contains("risk reserve ledger settlement missing"));
-}
-
-#[test]
-fn enterprise_export_rejects_market_slash_consuming_facility_reserve() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskMarketSlashFacilityReserve);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("market slash cannot consume facility reserve without sanction bridge");
-
-    assert!(error
-        .to_string()
-        .contains("risk market slash requires sanction bridge"));
-}
-
-#[test]
-fn enterprise_export_accepts_market_slash_with_sanction_bridge() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskMarketSlashWithSanctionBridge);
-
-    let report = verify_enterprise_export(&bundle)
-        .test_expect("sanction-bridged market slash should verify");
-
-    assert_eq!(report.verdict, "verified");
-    assert_eq!(
-        report.risk_comptroller_report_ref,
-        "risk-comptroller-enterprise-valid"
-    );
-}
-
-#[test]
-fn enterprise_export_rejects_market_slash_missing_jurisdiction_ref() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskMarketSlashMissingJurisdiction);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("market slash jurisdiction ref must resolve");
-
-    assert!(error
-        .to_string()
-        .contains("risk market slash jurisdiction missing"));
-}
-
-#[test]
-fn enterprise_export_rejects_open_appeal_reserve_release() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskOpenAppealReserveRelease);
-
-    let error =
-        verify_enterprise_export(&bundle).test_expect_err("open appeal must block reserve release");
-
-    assert!(error
-        .to_string()
-        .contains("risk open appeal blocks reserve action"));
-}
-
-#[test]
-fn enterprise_export_rejects_open_appeal_claim_payout() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskOpenAppealClaimPayout);
-
-    let error =
-        verify_enterprise_export(&bundle).test_expect_err("open appeal must block claim payout");
-
-    assert!(error
-        .to_string()
-        .contains("risk open appeal blocks reserve action"));
-}
-
-#[test]
-fn enterprise_export_rejects_open_appeal_write_off() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskOpenAppealWriteOff);
-
-    let error =
-        verify_enterprise_export(&bundle).test_expect_err("open appeal must block write-off");
-
-    assert!(error
-        .to_string()
-        .contains("risk open appeal blocks reserve action"));
-}
-
-#[test]
-fn enterprise_export_rejects_reverse_slash_without_prior_penalty() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskReverseSlashWithoutPriorPenalty);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("reverse slash must reference a prior reserve slash");
-
-    assert!(error
-        .to_string()
-        .contains("risk reverse slash missing prior reserve slash"));
-}
-
-#[test]
-fn enterprise_export_rejects_reverse_slash_exceeding_prior_penalty() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskReverseSlashExceedsPriorPenalty);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("reverse slash cannot exceed the prior reserve slash");
-
-    assert!(error
-        .to_string()
-        .contains("risk reverse slash exceeds prior reserve slash"));
-}
-
-#[test]
-fn enterprise_export_accepts_reverse_slash_net_reconciliation() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskReverseSlashNetReconciled);
-
-    let report =
-        verify_enterprise_export(&bundle).test_expect("reverse slash should net reserve usage");
-
-    assert_eq!(report.verdict, "verified");
-    assert_eq!(
-        report.risk_comptroller_report_ref,
-        "risk-comptroller-enterprise-valid"
-    );
-}
-
-#[test]
-fn enterprise_export_accepts_risk_settlement_counterparty_bound_claim_payout() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskSettlementCounterpartyBound);
-
-    let report = verify_enterprise_export(&bundle)
-        .test_expect("counterparty-bound claim payout should verify");
-
-    assert_eq!(report.verdict, "verified");
-    assert_eq!(
-        report.risk_comptroller_report_ref,
-        "risk-comptroller-enterprise-valid"
-    );
-}
-
-#[test]
-fn enterprise_export_accepts_risk_payout_matched_lifecycle() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskPayoutMatchedLifecycle);
-
-    let report = verify_enterprise_export(&bundle)
-        .test_expect("claim payout lifecycle should replay to payout_matched");
-
-    assert_eq!(report.verdict, "verified");
-    assert_eq!(
-        report.risk_comptroller_report_ref,
-        "risk-comptroller-enterprise-valid"
-    );
-}
-
-#[test]
-fn enterprise_export_rejects_risk_claim_payout_without_counterparties() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskSettlementCounterpartyMissing);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk claim payout must bind payer and payee subjects");
-
-    assert!(error
-        .to_string()
-        .contains("risk settlement counterparty mismatch"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_settlement_counterparty_mismatch() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskSettlementCounterpartyMismatch);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk claim payout must settle to the coverage beneficiary");
-
-    assert!(error
-        .to_string()
-        .contains("risk settlement counterparty mismatch"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_settlement_counterparty_unbound_payee() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskSettlementCounterpartyUnboundPayee);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk claim payout payee must be coverage-bound");
-
-    assert!(error
-        .to_string()
-        .contains("risk settlement counterparty mismatch"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_claim_outside_coverage() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskClaimOutsideCoverage);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk claim payout must be listed by coverage evidence");
-
-    assert!(error.to_string().contains("risk claim outside coverage"));
-}
-
-#[test]
-fn enterprise_export_rejects_duplicate_risk_coverage_claim_id() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskDuplicateCoveredClaimId);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk coverage claim scope must be unambiguous");
-
-    assert!(error
-        .to_string()
-        .contains("risk coverage duplicate claim id"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_facility_lifecycle_missing_evidence() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskFacilityLifecycleMissingEvidence);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk facility lifecycle transition evidence must be graph-bound");
-
-    assert!(error
-        .to_string()
-        .contains("risk facility lifecycle evidence missing"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_facility_lifecycle_missing_authority() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskFacilityLifecycleMissingAuthority);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk facility lifecycle transition authority must be graph-bound");
-
-    assert!(error
-        .to_string()
-        .contains("risk facility lifecycle authority missing"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_capital_allocatable_without_lifecycle_replay() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskCapitalAllocatableWithoutLifecycle);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("capital-allocatable risk facility must include lifecycle replay");
-
-    assert!(error
-        .to_string()
-        .contains("risk facility lifecycle replay missing"));
-}
-
-#[test]
-fn enterprise_export_rejects_closed_risk_facility_with_unreconciled_reserve() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskClosedFacilityUnreconciledReserve);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("closed risk facility must reconcile its reserve");
-
-    assert!(error
-        .to_string()
-        .contains("risk facility closure reserve unreconciled"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_insurance_copy_exceeding_actuarial_support() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskInsuranceCopyExceedsActuarialEvidence);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk insurance copy cannot exceed actuarial support");
-
-    assert!(error
-        .to_string()
-        .contains("risk insurance copy exceeds actuarial support"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_exposure_exceeding_capital() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskExposureExceedsCapital);
-
-    let error =
-        verify_enterprise_export(&bundle).test_expect_err("risk exposure must be capital-backed");
-
-    assert!(error.to_string().contains("risk exposure exceeds capital"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_capital_adequacy_breach() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskCapitalAdequacyBreach);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk capital must cover exposure plus held reserve");
-
-    assert!(error.to_string().contains("risk capital adequacy breach"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_portfolio_capital_overallocation() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskPortfolioCapitalOverallocated);
-
-    let error = verify_enterprise_export(&bundle)
-        .test_expect_err("risk portfolio must not over-allocate shared capital");
-
-    assert!(error
-        .to_string()
-        .contains("risk portfolio capital adequacy breach"));
-}
-
-#[test]
-fn enterprise_export_rejects_risk_actuarial_backtest_breach() {
-    let bundle = enterprise_bundle(EnterpriseCase::RiskActuarialBacktestBreach);
-
-    let error =
-        verify_enterprise_export(&bundle).test_expect_err("risk actuarial backtest must pass");
-
-    assert!(error.to_string().contains("risk actuarial backtest breach"));
+fn no_enterprise_case_reaches_a_verified_report() {
+    for case in [
+        EnterpriseCase::Valid,
+        EnterpriseCase::MissingApproval,
+        EnterpriseCase::ExportDigestMismatch,
+        EnterpriseCase::PassportExportPassportMismatch,
+        EnterpriseCase::OverdisclosedPii,
+        EnterpriseCase::DataGovernanceLegalHold,
+        EnterpriseCase::DataGovernanceRegionNotAllowed,
+        EnterpriseCase::DataGovernanceRetentionTooShort,
+        EnterpriseCase::TelemetryDigestMismatch,
+        EnterpriseCase::TelemetryPassportMismatch,
+        EnterpriseCase::TelemetrySiemWithoutReceipt,
+        EnterpriseCase::ControlMapMissingGate,
+        EnterpriseCase::ControlMapWrongGateForClaim,
+        EnterpriseCase::RiskMissingReserve,
+        EnterpriseCase::RiskCoverageSubjectMismatch,
+        EnterpriseCase::RiskDuplicateReserveReceiptId,
+        EnterpriseCase::RiskDoubleConsumedReserve,
+        EnterpriseCase::RiskMarketSlashFacilityReserve,
+        EnterpriseCase::RiskMarketSlashWithSanctionBridge,
+        EnterpriseCase::RiskMarketSlashMissingJurisdiction,
+        EnterpriseCase::RiskOpenAppealReserveRelease,
+        EnterpriseCase::RiskOpenAppealClaimPayout,
+        EnterpriseCase::RiskOpenAppealWriteOff,
+        EnterpriseCase::RiskReverseSlashWithoutPriorPenalty,
+        EnterpriseCase::RiskReverseSlashExceedsPriorPenalty,
+        EnterpriseCase::RiskReverseSlashNetReconciled,
+        EnterpriseCase::RiskSettlementCounterpartyBound,
+        EnterpriseCase::RiskPayoutMatchedLifecycle,
+        EnterpriseCase::RiskSettlementCounterpartyMissing,
+        EnterpriseCase::RiskSettlementCounterpartyMismatch,
+        EnterpriseCase::RiskSettlementCounterpartyUnboundPayee,
+        EnterpriseCase::RiskClaimOutsideCoverage,
+        EnterpriseCase::RiskDuplicateCoveredClaimId,
+        EnterpriseCase::RiskFacilityLifecycleMissingEvidence,
+        EnterpriseCase::RiskFacilityLifecycleMissingAuthority,
+        EnterpriseCase::RiskCapitalAllocatableWithoutLifecycle,
+        EnterpriseCase::RiskClosedFacilityUnreconciledReserve,
+        EnterpriseCase::RiskInsuranceCopyExceedsActuarialEvidence,
+        EnterpriseCase::RiskExposureExceedsCapital,
+        EnterpriseCase::RiskCapitalAdequacyBreach,
+        EnterpriseCase::RiskPortfolioCapitalOverallocated,
+        EnterpriseCase::RiskActuarialBacktestBreach,
+    ] {
+        assert!(
+            verify_enterprise_export(&enterprise_bundle(case)).is_err(),
+            "{case:?} must fail closed"
+        );
+    }
 }
 
 #[path = "enterprise_export/original_input.rs"]

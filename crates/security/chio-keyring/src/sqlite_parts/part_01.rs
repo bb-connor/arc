@@ -8,11 +8,14 @@ use chio_core_types::{
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
+use crate::seal::SealTable;
+
 use crate::{
     AnchorId, ArtifactTimeAnchorBody, ArtifactTimeAnchorKind, CheckpointStage, Clock, EventId,
+    EventReason, KeyLogEventBody, KeyLogOperation,
     KeyActivationCommitBody, KeyEnterpriseReceiptStage, KeyLogCheckpointBody, KeyLogHead,
     KeyLogPin, KeyLogPolicy, KeyLogState, KeyLogSyncResponse, KeyStatusVerification,
-    KeyringArtifactSignature, KeyringError, Result, SealedKeyLogHead, SignedArtifactTimeAnchor,
+    KeyringArtifactSignature, KeyringError, Result, SealEvidence, SignedArtifactTimeAnchor,
     SignedKeyActivationCommit, SignedKeyEnterpriseReceipt, SignedKeyLogCheckpoint,
     SignedKeyLogEvent, SigningTopology, StoredCheckpoint, SystemClock, WitnessId, WitnessSignature,
     WitnessedActivationSet, ARTIFACT_TIME_ANCHOR_SCHEMA, KEY_ACTIVATION_COMMIT_SCHEMA,
@@ -20,6 +23,12 @@ use crate::{
 };
 
 const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS key_seals (
+    checkpoint_sequence INTEGER PRIMARY KEY CHECK (checkpoint_sequence >= 0),
+    checkpoint_hash TEXT NOT NULL,
+    seal_key_id TEXT NOT NULL,
+    canonical_seal BLOB NOT NULL CHECK (typeof(canonical_seal) = 'blob' AND length(canonical_seal) <= 1048576)
+);
 CREATE TABLE IF NOT EXISTS keyring_policy_binding (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     witness_roster_binding TEXT NOT NULL,
@@ -324,16 +333,22 @@ impl SqliteKeyLogStore {
         stored.checkpoint.seal_wrapper()
     }
 
-    /// Verifies `head` against the local checkpoint it names before storing
-    /// it. Every seal is refused until seal delegations exist (w2a B1).
-    pub fn attach_seal(&self, head: SealedKeyLogHead) -> Result<()> {
-        let stored = load_checkpoints_from(&*self.connection()?)?
+    /// Verify `seal` over the local witnessed checkpoint its head names,
+    /// then store it. Nothing is written when any check fails. The same
+    /// evidence again is a no-op; other evidence for a sealed checkpoint is
+    /// refused.
+    pub fn attach_seal(&self, seal: SealEvidence) -> Result<()> {
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let checkpoints = load_checkpoints_from(&transaction)?
             .into_iter()
-            .find(|stored| stored.checkpoint.body.checkpoint_sequence == head.checkpoint_sequence)
-            .ok_or(KeyringError::SealRejected(
-                "seal names a checkpoint the local store does not hold",
-            ))?;
-        head.verify(&stored.checkpoint, &self.policy.cold_root)
+            .map(|stored| stored.checkpoint)
+            .collect::<Vec<_>>();
+        let checkpoint = seal.retained_checkpoint(&checkpoints)?;
+        seal.verify_over(&self.policy, checkpoint)?;
+        SealTable::Store.store(&transaction, &seal)?;
+        transaction.commit()?;
+        Ok(())
     }
 
     #[must_use]
@@ -850,11 +865,40 @@ impl SqliteKeyLogStore {
             &activation_commits,
             &self.policy,
         )?;
-        Ok(Some(KeyLogState::replay(
-            events.iter(),
-            &history,
+        let mut state = KeyLogState::replay(events.iter(), &history, &self.policy)?;
+        let seals = SealTable::Store.load(&connection)?;
+        state.set_sealed_through(SealEvidence::sealed_through(
             &self.policy,
-        )?))
+            &checkpoint_envelopes,
+            &seals,
+        )?)?;
+        Ok(Some(state))
+    }
+
+    /// The unsigned body of the next event of this log (card w8k): the
+    /// replayed log supplies the sequence, predecessor and ids, and the body
+    /// is refused when replay would refuse it for its position or
+    /// lifecycle. A log with no Genesis uses
+    /// [`KeyLogEventBody::prepare_genesis`].
+    pub fn prepare_next_event(
+        &self,
+        operation: KeyLogOperation,
+        public_key: chio_core_types::PublicKey,
+        reason: Option<EventReason>,
+        verify_until: Option<u64>,
+        issued_at: u64,
+    ) -> Result<KeyLogEventBody> {
+        let state = self.load_state()?.ok_or(KeyringError::StateInvariant(
+            "the key log has no Genesis to follow",
+        ))?;
+        state.prepare_next(
+            &self.policy,
+            operation,
+            public_key,
+            reason,
+            verify_until,
+            issued_at,
+        )
     }
 
     pub fn head(&self) -> Result<Option<KeyLogHead>> {

@@ -122,7 +122,6 @@ pub(in crate::kernel::effect_obligation) fn prepare(
         .filter(|armed| armed.failure.is_none())
         .and_then(|armed| armed.reserved.live.take())
         .ok_or_else(mismatch)?;
-    inputs.prepared.close_allow_for_cancellation()?;
     let original = inputs.original_binding()?;
     let reserved = &original
         .cancellation

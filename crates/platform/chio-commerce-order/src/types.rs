@@ -307,10 +307,9 @@ pub struct CommerceOrderVerificationBundle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escrow_ledger_bytes: Option<Vec<u8>>,
     pub verified_trust_market_context: Option<CommerceVerifiedTrustMarketContext>,
+    /// Pinned `Receipt` role keys for the event authority and settlement
+    /// dispatch receipts.
     pub trusted_event_authority_receipt_kernel_keys: Vec<chio_core_types::crypto::PublicKey>,
-    pub trusted_payment_signer_keys: Vec<chio_core_types::crypto::PublicKey>,
-    pub trusted_provider_trust_signer_keys: Vec<chio_core_types::crypto::PublicKey>,
-    pub trusted_risk_comptroller_signer_keys: Vec<chio_core_types::crypto::PublicKey>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

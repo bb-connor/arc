@@ -22,7 +22,6 @@ mod native_capture_checkpoint;
 mod nested_flow_evaluation;
 mod nested_flow_grant_selection;
 mod original;
-pub(in crate::kernel) mod receipt_permit;
 mod return_recording;
 #[cfg(feature = "admission-test-support")]
 use native_capture_checkpoint::{NativeCaptureCheckpointContext, NativeCaptureCheckpointOutcome};

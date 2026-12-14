@@ -61,8 +61,6 @@ pub enum KeyringError {
     NotArchiveVerified,
     #[error("key-log seal is invalid: {0}")]
     SealRejected(&'static str),
-    #[error("no seal delegation id is registered; every key-log seal is refused")]
-    SealDelegationUnavailable,
     #[error("authority role refused for this schema or signer")]
     RoleRefused,
 }

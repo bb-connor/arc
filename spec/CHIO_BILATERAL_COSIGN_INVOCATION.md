@@ -255,7 +255,7 @@ predicate validates against the schema below.
     },
     "consistency_anchor": {
       "type": "string",
-      "enum": ["chio-anchor", "hash-chain", "frost-quorum"],
+      "enum": ["chio-anchor", "hash-chain", "quorum-certificate"],
       "description": "REQUIRED for `totally-ordered` and `quorum-required` consistency models."
     },
     "cross_org_visibility": {

@@ -1,27 +1,28 @@
 # Chio C++ SDK
 
 `chio-cpp` is the first-class C++17 SDK for Chio hosted MCP sessions, receipt
-queries, DPoP signing, deterministic invariant checks, and HTTP substrate
+queries, deterministic invariant checks, and HTTP substrate
 sidecar evaluation.
 
 The public API is native C++: `std::string`, `std::string_view`, `std::vector`,
 RAII-owned objects, and a user-supplied `HttpTransport`. Rust is used only
 behind a narrow C ABI for deterministic security invariants such as canonical
-JSON, SHA-256, Ed25519 signing, and signed Chio artifact verification.
+JSON, SHA-256, and ML-DSA-87 signature verification.
 
 ## Public Surface
 
 - `chio::Client` and `chio::Session` for hosted MCP session lifecycle and tool,
   resource, prompt, and task calls.
 - `chio::ReceiptQueryClient` for receipt query API calls.
-- `chio::invariants::*` for canonical JSON, SHA-256, Ed25519, capability,
-  receipt, and manifest verification.
-- `chio::DpopProof` and `chio::sign_dpop_proof(params, authority)` for
-  `chio.dpop_proof.v1` request proofs. The required `DpopReplayAuthority`
-  binds the independently configured destination, generation and freshness
-  policy. Obtain it from authenticated configuration. `DpopProofBuilder`
-  requires the same authority in its constructor. Signing does not prove
-  activation, reserve a replay nonce or authorize execution.
+- `chio::invariants::*` for canonical JSON, SHA-256, single-role wrappers,
+  capabilities, receipts and signed manifests. ABI 2 requires separate key
+  tables and configured role pins in `chio::invariants::TrustInputs`.
+  See the [ABI input contract](../../../crates/sdk/chio-bindings-ffi/README.md).
+  A receipt query cannot override local verification failure.
+- DPoP issuance is blocked. The builder and direct call validate replay
+  parameters and return `SigningFailed` for otherwise valid requests until
+  typed signing is available. The SDK accepts no signing seed.
+
 - `chio::http::Evaluator` and HTTP request models for `spec/HTTP-SUBSTRATE.md`.
 
 ## Build

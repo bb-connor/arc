@@ -1,19 +1,19 @@
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::PublicKey;
-use chio_core::economic_continuity::EconomicFrostBindingV1;
+use chio_core::crypto::{KeyId, RoleKeyResolver};
+use chio_core::economic_continuity::EconomicQuorumBindingV1;
 #[cfg(test)]
 use chio_core::economic_continuity::{
     EconomicAdmissionHandoffStateV1, EconomicEffectSlotV1, EconomicEffectStateV1,
 };
 use chio_core::signed_artifact::CHIO_CHANNEL_RELEASE_AUTHORIZATION_V1_SCHEMA;
-use chio_federation::frost::VerifiedFrostAuthorization;
+use chio_federation::quorum_cert::{QuorumAuthorizationDomain, VerifiedQuorumAuthorization};
 use serde::{Deserialize, Serialize};
 
 use super::validation::{
     digest, parse_base_units, validate_digest, validate_positive, validate_text,
 };
 use super::{
-    channel_close_frost_action, ChannelCloseKindV1, ChannelError, ChannelEscrowReferenceV1,
+    channel_close_quorum_action, ChannelCloseKindV1, ChannelError, ChannelEscrowReferenceV1,
     VerifiedEffectiveChannelCloseV1,
 };
 
@@ -54,14 +54,14 @@ pub struct ChannelReleaseAuthorizationBindingV1 {
     escrow_deadline_unix_ms: u64,
     publisher_fence: u64,
     authorized_at_unix_ms: u64,
-    frost: EconomicFrostBindingV1,
-    frost_scope_id: String,
-    frost_resource_id: String,
-    frost_resource_version: u64,
-    frost_resource_fence: u64,
-    frost_roster_digest: String,
-    frost_key_epoch: u64,
-    frost_issued_at_unix_ms: u64,
+    quorum: EconomicQuorumBindingV1,
+    quorum_scope_id: String,
+    quorum_resource_id: String,
+    quorum_resource_version: u64,
+    quorum_resource_fence: u64,
+    quorum_roster_digest: String,
+    quorum_key_epoch: u64,
+    quorum_issued_at_unix_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +108,8 @@ pub struct ChannelReleaseAuthorizationBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelReleaseAuthorizationBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHIO_CHANNEL_RELEASE_AUTHORIZATION_V1_SCHEMA;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
+        chio_core::crypto::AuthorityRole::ChannelReleasePublisher;
 }
 
 impl ChannelReleaseAuthorizationBodyV1 {
@@ -124,8 +126,8 @@ impl ChannelReleaseAuthorizationBodyV1 {
             || self.root_publication.effect_slot_id == self.release_broadcast.effect_slot_id
             || self.root_publication.idempotency_key == self.release_broadcast.idempotency_key
             || self.root_publication.call_digest == self.release_broadcast.call_digest
-            || self.root_publication.scope_id != self.authority.frost_scope_id
-            || self.release_broadcast.scope_id != self.authority.frost_scope_id
+            || self.root_publication.scope_id != self.authority.quorum_scope_id
+            || self.release_broadcast.scope_id != self.authority.quorum_scope_id
         {
             return Err(ChannelError::AuthorityVerification);
         }
@@ -171,7 +173,7 @@ impl SignedChannelReleaseAuthorizationV1 {
 pub struct ChannelReleasePublisherTrustV1 {
     pub publisher_id: String,
     pub publisher_key_epoch: u64,
-    pub publisher_key: PublicKey,
+    pub publisher_key_id: KeyId,
 }
 
 impl ChannelReleasePublisherTrustV1 {
@@ -313,43 +315,43 @@ impl ChannelReleaseAuthorizationBindingV1 {
     }
 
     #[must_use]
-    pub const fn frost(&self) -> &EconomicFrostBindingV1 {
-        &self.frost
+    pub const fn quorum(&self) -> &EconomicQuorumBindingV1 {
+        &self.quorum
     }
 
     #[must_use]
-    pub fn frost_scope_id(&self) -> &str {
-        &self.frost_scope_id
+    pub fn quorum_scope_id(&self) -> &str {
+        &self.quorum_scope_id
     }
 
     #[must_use]
-    pub fn frost_resource_id(&self) -> &str {
-        &self.frost_resource_id
+    pub fn quorum_resource_id(&self) -> &str {
+        &self.quorum_resource_id
     }
 
     #[must_use]
-    pub const fn frost_resource_version(&self) -> u64 {
-        self.frost_resource_version
+    pub const fn quorum_resource_version(&self) -> u64 {
+        self.quorum_resource_version
     }
 
     #[must_use]
-    pub const fn frost_resource_fence(&self) -> u64 {
-        self.frost_resource_fence
+    pub const fn quorum_resource_fence(&self) -> u64 {
+        self.quorum_resource_fence
     }
 
     #[must_use]
-    pub fn frost_roster_digest(&self) -> &str {
-        &self.frost_roster_digest
+    pub fn quorum_roster_digest(&self) -> &str {
+        &self.quorum_roster_digest
     }
 
     #[must_use]
-    pub const fn frost_key_epoch(&self) -> u64 {
-        self.frost_key_epoch
+    pub const fn quorum_key_epoch(&self) -> u64 {
+        self.quorum_key_epoch
     }
 
     #[must_use]
-    pub const fn frost_issued_at_unix_ms(&self) -> u64 {
-        self.frost_issued_at_unix_ms
+    pub const fn quorum_issued_at_unix_ms(&self) -> u64 {
+        self.quorum_issued_at_unix_ms
     }
 }
 
@@ -419,16 +421,16 @@ pub(crate) fn verify_channel_release_dispatch_slot(
         || slot.operation_id != release.operation_id
         || slot.resource_key.resource_family != "channel_escrow_reservation"
         || slot.resource_key.scope_id != release.scope_id
-        || slot.resource_key.scope_id != authority.frost_scope_id()
+        || slot.resource_key.scope_id != authority.quorum_scope_id()
         || slot.resource_key.resource_id != authority.channel_id()
-        || slot.resource_key.resource_id != authority.frost_resource_id()
+        || slot.resource_key.resource_id != authority.quorum_resource_id()
         || slot.effect_kind != release.effect_kind
         || slot.effect_kind != CHANNEL_RELEASE_BROADCAST_EFFECT_KIND
         || slot.idempotency_key != release.idempotency_key
         || slot.parameters_digest != release.call_digest
         || slot.resource_head_digest != release.resource_head_digest
-        || slot.action_digest != authority.frost().action_digest
-        || slot.frost.as_ref() != Some(authority.frost())
+        || slot.action_digest != authority.quorum().action_digest
+        || slot.quorum.as_ref() != Some(authority.quorum())
         || slot.admission_handoff.state != EconomicAdmissionHandoffStateV1::MutationSubmitted
         || slot.state != EconomicEffectStateV1::DispatchCommitted
     {
@@ -459,6 +461,7 @@ pub fn verify_signed_channel_release_authorization(
     authority: &VerifiedChannelReleaseAuthorizationV1,
     trust: &ChannelReleasePublisherTrustV1,
     trusted_time_unix_ms: u64,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedSignedChannelReleaseAuthorizationV1, ChannelError> {
     trust.validate()?;
     artifact.body.validate()?;
@@ -474,7 +477,8 @@ pub fn verify_signed_channel_release_authorization(
         &artifact.body,
         &trust.publisher_id,
         trust.publisher_key_epoch,
-        &trust.publisher_key,
+        &trust.publisher_key_id,
+        keys,
     )?;
     let digest = artifact.digest()?;
     Ok(VerifiedSignedChannelReleaseAuthorizationV1 {
@@ -485,11 +489,11 @@ pub fn verify_signed_channel_release_authorization(
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct ChannelReleaseFrostFacts {
+pub(super) struct ChannelReleaseQuorumFacts {
     pub(super) authorization_slot_id: String,
     pub(super) authorization_id: String,
     pub(super) action_digest: String,
-    pub(super) signed_envelope_digest: String,
+    pub(super) signer_set_digest: String,
     pub(super) scope_id: String,
     pub(super) resource_id: String,
     pub(super) resource_version: u64,
@@ -518,31 +522,40 @@ pub(crate) struct ChannelReleasePreparationFacts {
     pub(crate) release_token_base_units: String,
 }
 
+/// Bind a channel release to a live quorum certificate for the channel close
+/// domain. Only the verifier can construct `VerifiedQuorumAuthorization`.
 pub fn verify_channel_release_authorization(
     close: &VerifiedEffectiveChannelCloseV1,
-    frost: &VerifiedFrostAuthorization,
+    quorum: &VerifiedQuorumAuthorization,
     publisher_fence: u64,
     trusted_time_unix_ms: u64,
 ) -> Result<VerifiedChannelReleaseAuthorizationV1, ChannelError> {
-    let action = channel_close_frost_action(close, publisher_fence)?;
-    if frost.verify_action_preimage(&action).is_err() {
+    let action = channel_close_quorum_action(close, publisher_fence)?;
+    if quorum.domain() != QuorumAuthorizationDomain::ChannelClose
+        || quorum.verify_action_preimage(&action).is_err()
+    {
         return Err(ChannelError::AuthorityVerification);
     }
+    // Quorum certificates carry Unix seconds; channel deadlines are in milliseconds.
+    let issued_at_unix_ms = quorum
+        .issued_at()
+        .checked_mul(1_000)
+        .ok_or(ChannelError::ArithmeticOverflow)?;
     verify_channel_release_authorization_parts(
         close,
-        &ChannelReleaseFrostFacts {
-            authorization_slot_id: frost.authorization_slot_id().to_owned(),
-            authorization_id: frost.authorization_id().to_owned(),
-            action_digest: frost.action_digest().to_owned(),
-            signed_envelope_digest: frost.proof_digest().to_owned(),
-            scope_id: frost.scope_id().to_owned(),
-            resource_id: frost.resource_id().to_owned(),
-            resource_version: frost.resource_version(),
-            resource_fence: frost.resource_fence(),
-            roster_digest: frost.roster_digest().to_owned(),
-            key_epoch: frost.key_epoch(),
-            issued_at_unix_ms: frost.issued_at(),
-            current: frost.is_current_at(trusted_time_unix_ms),
+        &ChannelReleaseQuorumFacts {
+            authorization_slot_id: quorum.authorization_slot_id().to_hex(),
+            authorization_id: quorum.authorization_id().to_hex(),
+            action_digest: quorum.action_digest().to_hex(),
+            signer_set_digest: quorum.signer_set_digest().to_hex(),
+            scope_id: quorum.scope_id().to_owned(),
+            resource_id: quorum.resource_id().to_owned(),
+            resource_version: quorum.resource_version(),
+            resource_fence: quorum.resource_fence(),
+            roster_digest: quorum.roster_digest().to_hex(),
+            key_epoch: quorum.key_epoch(),
+            issued_at_unix_ms,
+            current: quorum.is_current_at(trusted_time_unix_ms / 1_000),
         },
         publisher_fence,
         trusted_time_unix_ms,
@@ -551,29 +564,29 @@ pub fn verify_channel_release_authorization(
 
 pub(super) fn verify_channel_release_authorization_parts(
     close: &VerifiedEffectiveChannelCloseV1,
-    frost: &ChannelReleaseFrostFacts,
+    quorum: &ChannelReleaseQuorumFacts,
     publisher_fence: u64,
     trusted_time_unix_ms: u64,
 ) -> Result<VerifiedChannelReleaseAuthorizationV1, ChannelError> {
     validate_positive("release_publisher_fence", publisher_fence)?;
     validate_positive("release_trusted_time", trusted_time_unix_ms)?;
     for (field, value) in [
-        ("release_frost_slot_id", &frost.authorization_slot_id),
-        ("release_frost_authorization_id", &frost.authorization_id),
-        ("release_frost_action_digest", &frost.action_digest),
+        ("release_quorum_slot_id", &quorum.authorization_slot_id),
+        ("release_quorum_authorization_id", &quorum.authorization_id),
+        ("release_quorum_action_digest", &quorum.action_digest),
         (
-            "release_frost_signed_envelope_digest",
-            &frost.signed_envelope_digest,
+            "release_quorum_signer_set_digest",
+            &quorum.signer_set_digest,
         ),
-        ("release_frost_roster_digest", &frost.roster_digest),
+        ("release_quorum_roster_digest", &quorum.roster_digest),
     ] {
         validate_digest(field, value)?;
     }
-    validate_text("release_frost_scope_id", &frost.scope_id)?;
-    validate_text("release_frost_resource_id", &frost.resource_id)?;
-    validate_positive("release_frost_resource_version", frost.resource_version)?;
-    validate_positive("release_frost_resource_fence", frost.resource_fence)?;
-    validate_positive("release_frost_key_epoch", frost.key_epoch)?;
+    validate_text("release_quorum_scope_id", &quorum.scope_id)?;
+    validate_text("release_quorum_resource_id", &quorum.resource_id)?;
+    validate_positive("release_quorum_resource_version", quorum.resource_version)?;
+    validate_positive("release_quorum_resource_fence", quorum.resource_fence)?;
+    validate_positive("release_quorum_key_epoch", quorum.key_epoch)?;
 
     let verified_close = close.close();
     let close_body = &verified_close.artifact().body;
@@ -586,10 +599,11 @@ pub(super) fn verify_channel_release_authorization_parts(
     let close_digest = verified_close.artifact().digest()?;
     let close_body_digest = close_body.digest()?;
     let final_state_digest = close.effective_state().digest()?;
-    let action = channel_close_frost_action(close, publisher_fence)?;
+    let action = channel_close_quorum_action(close, publisher_fence)?;
     let expected_action_digest = action
         .action_digest()
-        .map_err(|_| ChannelError::AuthorityVerification)?;
+        .map_err(|_| ChannelError::AuthorityVerification)?
+        .to_hex();
     let channel_expiry_unix_ms = intent
         .channel_expiry_unix_secs
         .checked_mul(1_000)
@@ -606,24 +620,24 @@ pub(super) fn verify_channel_release_authorization_parts(
     let release = parse_base_units(close.expected_release_token_base_units())?;
     let refund = parse_base_units(close.expected_refund_after_release_token_base_units())?;
     let bound = parse_base_units(&intent.bound_token_base_units)?;
-    let frost_binding = EconomicFrostBindingV1 {
-        authorization_slot_id: frost.authorization_slot_id.clone(),
-        authorization_id: frost.authorization_id.clone(),
-        action_digest: frost.action_digest.clone(),
-        signed_envelope_digest: frost.signed_envelope_digest.clone(),
+    let quorum_binding = EconomicQuorumBindingV1 {
+        authorization_slot_id: quorum.authorization_slot_id.clone(),
+        authorization_id: quorum.authorization_id.clone(),
+        action_digest: quorum.action_digest.clone(),
+        signer_set_digest: quorum.signer_set_digest.clone(),
     };
-    frost_binding
+    quorum_binding
         .validate()
         .map_err(|_| ChannelError::AuthorityVerification)?;
 
-    if !frost.current
-        || frost.scope_id != snapshot.settlement_authority_scope_id()
-        || frost.resource_id != close_body.channel_id
-        || frost.resource_version != lifecycle.state_version
-        || frost.resource_fence != lifecycle.lifecycle_fence
-        || frost.action_digest != expected_action_digest
-        || frost.issued_at_unix_ms < snapshot.observed_at_unix_ms()
-        || frost.issued_at_unix_ms > trusted_time_unix_ms
+    if !quorum.current
+        || quorum.scope_id != snapshot.settlement_authority_scope_id()
+        || quorum.resource_id != close_body.channel_id
+        || quorum.resource_version != lifecycle.state_version
+        || quorum.resource_fence != lifecycle.lifecycle_fence
+        || quorum.action_digest != expected_action_digest
+        || quorum.issued_at_unix_ms < snapshot.observed_at_unix_ms()
+        || quorum.issued_at_unix_ms > trusted_time_unix_ms
         || snapshot.observed_at_unix_ms() > trusted_time_unix_ms
         || trusted_time_unix_ms >= close_submission_cutoff_unix_ms
         || trusted_time_unix_ms >= escrow_deadline_unix_ms
@@ -679,14 +693,14 @@ pub(super) fn verify_channel_release_authorization_parts(
         escrow_deadline_unix_ms,
         publisher_fence,
         authorized_at_unix_ms: trusted_time_unix_ms,
-        frost: frost_binding,
-        frost_scope_id: frost.scope_id.clone(),
-        frost_resource_id: frost.resource_id.clone(),
-        frost_resource_version: frost.resource_version,
-        frost_resource_fence: frost.resource_fence,
-        frost_roster_digest: frost.roster_digest.clone(),
-        frost_key_epoch: frost.key_epoch,
-        frost_issued_at_unix_ms: frost.issued_at_unix_ms,
+        quorum: quorum_binding,
+        quorum_scope_id: quorum.scope_id.clone(),
+        quorum_resource_id: quorum.resource_id.clone(),
+        quorum_resource_version: quorum.resource_version,
+        quorum_resource_fence: quorum.resource_fence,
+        quorum_roster_digest: quorum.roster_digest.clone(),
+        quorum_key_epoch: quorum.key_epoch,
+        quorum_issued_at_unix_ms: quorum.issued_at_unix_ms,
     };
     let authorization_digest = digest(CHANNEL_RELEASE_AUTHORIZATION_DIGEST_DOMAIN, &binding)?;
     Ok(VerifiedChannelReleaseAuthorizationV1 {

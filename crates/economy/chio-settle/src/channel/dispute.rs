@@ -1,4 +1,4 @@
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, RoleKeyResolver};
 use serde::{Deserialize, Serialize};
 
 use super::validation::{
@@ -118,6 +118,8 @@ pub struct ChannelDisputeBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelDisputeBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_DISPUTE_SCHEMA;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
+        chio_core::crypto::AuthorityRole::Subject;
 }
 
 impl ChannelDisputeBodyV1 {
@@ -171,7 +173,7 @@ impl SignedChannelDisputeV1 {
 pub struct ChannelDisputeSubmitterV1 {
     pub submitter_id: String,
     pub submitter_key_epoch: u64,
-    pub submitter_key: PublicKey,
+    pub submitter_key_id: KeyId,
     pub trusted_time_unix_ms: u64,
 }
 
@@ -250,6 +252,7 @@ pub fn verify_channel_dispute(
     close: &VerifiedChannelCloseV1,
     chain: &VerifiedChannelStateChainV1,
     submitter: &ChannelDisputeSubmitterV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedChannelDisputeV1, ChannelError> {
     dispute.body.validate()?;
     submitter.validate()?;
@@ -257,7 +260,8 @@ pub fn verify_channel_dispute(
         &dispute.body,
         &submitter.submitter_id,
         submitter.submitter_key_epoch,
-        &submitter.submitter_key,
+        &submitter.submitter_key_id,
+        keys,
     )?;
     let expected = build_channel_dispute_body(
         close,

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey};
 use chio_federation::{bilateral_verifier::ActionClassKind, bilateral_verifier::PinnedEpoch};
 use chio_governance::authorization::GovernanceReceiptCaseKind;
 use chio_governance::lease::CapabilityLeaseActionClass;
@@ -8,18 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::claims::{PeerLadderBinding, VendorKeyBinding};
 use crate::context::ChioVerificationContext;
-use crate::disclosure::{validate_disclosure_policy, ChioDisclosurePolicy};
 use crate::error::ChioPackageError;
-use crate::issuer::{
-    TrustedBbsIssuer, TrustedIssuerRegistry, TrustedIssuerRegistryDocument,
-    TRUSTED_ISSUER_REGISTRY_SCHEMA,
-};
 use crate::revocation::{
     revoked_key_fingerprints, validate_revocation_checkpoint, SignedChioRevocationCheckpoint,
 };
 use crate::validation::{
-    canonical_sha256, key_fingerprint, validate_sha256_hex, validate_trust_field,
-    validate_unique_action_classes, validate_unique_case_kinds,
+    canonical_sha256, validate_sha256_hex, validate_trust_field, validate_unique_action_classes,
+    validate_unique_case_kinds,
 };
 
 pub const VERIFIER_TRUST_BUNDLE_SCHEMA: &str = "chio.federation.verifier-trust-bundle.v1";
@@ -101,7 +96,6 @@ pub struct ChioTrustedGovernanceAuthority {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChioVerifierTrustBundleDocument {
     pub schema: String,
-    pub trusted_bbs_issuers: Vec<TrustedBbsIssuer>,
     pub peers: Vec<PeerLadderBinding>,
     pub vendors: Vec<VendorKeyBinding>,
     pub action_classes: Vec<ChioTrustedActionClass>,
@@ -109,14 +103,17 @@ pub struct ChioVerifierTrustBundleDocument {
     pub runtime_policy_issuer_public_keys: Vec<PublicKey>,
     pub lease_authorities: Vec<ChioTrustedLeaseAuthority>,
     pub governance_authorities: Vec<ChioTrustedGovernanceAuthority>,
-    pub disclosure_policy: ChioDisclosurePolicy,
+    /// Independently configured Revocation keys. The revocation checkpoint
+    /// is verified only under one of these, never under a key it carries.
+    pub revocation_authorities: Vec<PublicKey>,
     pub revocation: SignedChioRevocationCheckpoint,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChioVerifierTrustBundle {
     pub(crate) document_sha256: String,
-    pub(crate) issuer_registry: TrustedIssuerRegistry,
+    /// Operator role pins, validated disjoint at construction.
+    pub(crate) role_pins: Vec<(AuthorityRole, PublicKey)>,
     pub(crate) peers: BTreeMap<String, PeerLadderBinding>,
     pub(crate) vendors: BTreeMap<String, VendorKeyBinding>,
     pub(crate) action_classes: BTreeMap<String, ChioTrustedActionClass>,
@@ -124,9 +121,8 @@ pub struct ChioVerifierTrustBundle {
     pub(crate) lease_authorities: BTreeMap<String, ChioTrustedLeaseAuthority>,
     pub(crate) governance_authorities: BTreeMap<String, ChioTrustedGovernanceAuthority>,
     pub(crate) runtime_policy_issuer_public_keys: Vec<PublicKey>,
-    pub(crate) disclosure_policy: ChioDisclosurePolicy,
     pub(crate) revocation: SignedChioRevocationCheckpoint,
-    pub(crate) revoked_key_fingerprints: BTreeSet<String>,
+    pub(crate) revoked_key_fingerprints: BTreeSet<KeyId>,
 }
 
 impl ChioVerifierTrustBundle {
@@ -150,32 +146,49 @@ impl ChioVerifierTrustBundle {
                 document.schema
             )));
         }
-        if document.trusted_bbs_issuers.is_empty()
-            || document.peers.is_empty()
+        if document.peers.is_empty()
             || document.vendors.is_empty()
             || document.action_classes.is_empty()
             || document.workflow_intersections.is_empty()
             || document.runtime_policy_issuer_public_keys.is_empty()
             || document.lease_authorities.is_empty()
             || document.governance_authorities.is_empty()
+            || document.revocation_authorities.is_empty()
         {
             return Err(ChioPackageError::TrustBundle(
-                "verifier trust bundle must contain issuers, peers, vendors, action classes, workflow intersections, runtime policy issuers, lease authorities, and governance authorities"
+                "verifier trust bundle must contain peers, vendors, action classes, workflow intersections, runtime policy issuers, lease authorities, governance authorities, and revocation authorities"
                     .to_string(),
             ));
         }
-        let disclosure_policy = document.disclosure_policy;
-        validate_disclosure_policy(&disclosure_policy)?;
+
+        // Every operator key is pinned to exactly one role. A key reused
+        // across roles, or repeated, is refused here.
+        let mut role_pins = Vec::new();
+        for peer in &document.peers {
+            role_pins.push((AuthorityRole::ExemptDsse, peer.public_key.clone()));
+            role_pins.push((AuthorityRole::Receipt, peer.receipt_public_key.clone()));
+        }
+        for authority in &document.lease_authorities {
+            role_pins.push((AuthorityRole::Capability, authority.public_key.clone()));
+        }
+        for authority in &document.governance_authorities {
+            role_pins.push((
+                AuthorityRole::GovernanceAuthority,
+                authority.public_key.clone(),
+            ));
+        }
+        let mut revocation_authorities = BTreeSet::new();
+        for key in &document.revocation_authorities {
+            revocation_authorities.insert(key.id());
+            role_pins.push((AuthorityRole::Revocation, key.clone()));
+        }
+        let keys = DisjointRoleKeys::from_pins(role_pins.iter().cloned())
+            .map_err(|error| ChioPackageError::TrustBundle(error.to_string()))?;
+
         let revocation = document.revocation;
-        validate_revocation_checkpoint(&revocation)?;
+        validate_revocation_checkpoint(&revocation, &revocation_authorities, &keys)?;
         let revoked_key_fingerprints =
             revoked_key_fingerprints(&revocation.body.revoked_key_fingerprints)?;
-
-        let issuer_registry = TrustedIssuerRegistry::from_document(TrustedIssuerRegistryDocument {
-            schema: TRUSTED_ISSUER_REGISTRY_SCHEMA.to_string(),
-            issuers: document.trusted_bbs_issuers,
-        })
-        .map_err(|error| ChioPackageError::TrustBundle(error.to_string()))?;
 
         let mut peers = BTreeMap::new();
         for peer in document.peers {
@@ -302,7 +315,7 @@ impl ChioVerifierTrustBundle {
 
         Ok(Self {
             document_sha256,
-            issuer_registry,
+            role_pins,
             peers,
             vendors,
             action_classes,
@@ -310,14 +323,16 @@ impl ChioVerifierTrustBundle {
             lease_authorities,
             governance_authorities,
             runtime_policy_issuer_public_keys: document.runtime_policy_issuer_public_keys,
-            disclosure_policy,
             revocation,
             revoked_key_fingerprints,
         })
     }
 
-    pub(crate) fn issuer_public_key_hex(&self, issuer_fingerprint: &str) -> Option<&str> {
-        self.issuer_registry.public_key_hex(issuer_fingerprint)
+    /// The operator's role pins as a resolver. Package contents never add
+    /// a key here.
+    pub(crate) fn role_keys(&self) -> Result<DisjointRoleKeys, ChioPackageError> {
+        DisjointRoleKeys::from_pins(self.role_pins.iter().cloned())
+            .map_err(|error| ChioPackageError::TrustBundle(error.to_string()))
     }
 
     pub(crate) fn peer(&self, kernel_id: &str) -> Option<&PeerLadderBinding> {
@@ -365,7 +380,7 @@ impl ChioVerifierTrustBundle {
 
     pub(crate) fn ensure_not_revoked(
         &self,
-        fingerprint: &str,
+        fingerprint: &KeyId,
         label: &str,
     ) -> Result<(), ChioPackageError> {
         if self.revoked_key_fingerprints.contains(fingerprint) {
@@ -382,7 +397,7 @@ impl ChioVerifierTrustBundle {
         public_key: &PublicKey,
         label: &str,
     ) -> Result<(), ChioPackageError> {
-        self.ensure_not_revoked(&key_fingerprint(public_key), label)
+        self.ensure_not_revoked(&public_key.id(), label)
     }
 
     pub(crate) fn ensure_checkpoint_active_at(
@@ -425,8 +440,7 @@ fn validate_authority_lifecycle(
             "{label}.keyId is required"
         )));
     };
-    let expected = key_fingerprint(public_key);
-    if key_id != expected {
+    if KeyId::from_hex(key_id).ok() != Some(public_key.id()) {
         return Err(ChioPackageError::TrustBundle(format!(
             "{label}.keyId does not match public key fingerprint"
         )));

@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use chio_core_types::{AuthorityRole, Hash, Keypair, MerkleTree, PublicKey, RoleSigner, Signer};
 use chio_keyring::{
@@ -23,11 +23,16 @@ use chio_keyring::{
 };
 use chio_test_support::prelude::*;
 
-use crate::support::{cold_root, keypair, role_signer, LOG_ROLE};
+use chio_core_types::crypto::SignedSealDelegation;
+use chio_keyring::test_support::{delegate_seal_key, seal_key_log_head, TestSealKey};
+use chio_keyring::{LogPosition, SealEvidence};
+
+use crate::support::{cold_root, cold_root_key, keypair, role_signer, LOG_ROLE};
 
 pub const TIME_ANCHOR_SEED: u8 = 70;
 pub const ANCHOR_ID: &str = "timestamp.service.v1";
-pub const LOG_ID: &str = "log.revocation.test";
+/// A checkpoint-seal delegation names its log as `0x` and 64 hex digits.
+pub const LOG_ID: &str = "0x7265766f636174696f6e2e746573742e6c6f672e69642e763100000000000000";
 pub const AUTHORITY_ID: &str = "authority.revocation.test";
 pub const ROSTER_ID: &str = "roster.revocation.v1";
 pub const RECOVERY_POLICY_ID: &str = "recovery.revocation.v1";
@@ -486,5 +491,35 @@ impl LogFixture {
                 .test_unwrap();
         }
         checkpoint
+    }
+}
+
+/// The checkpoint-seal key the cold root delegates for [`LOG_ID`].
+pub fn seal_key() -> &'static TestSealKey {
+    static KEY: OnceLock<TestSealKey> = OnceLock::new();
+    KEY.get_or_init(|| TestSealKey::from_seed(0xc1).test_unwrap())
+}
+
+/// The cold root's grant of [`seal_key`] for [`LOG_ID`] from position 1,
+/// made once per test binary.
+pub fn seal_grant() -> &'static SignedSealDelegation {
+    static GRANT: OnceLock<SignedSealDelegation> = OnceLock::new();
+    GRANT.get_or_init(|| {
+        delegate_seal_key(
+            cold_root_key(),
+            seal_key().public_key(),
+            &LogId::new(LOG_ID).test_unwrap(),
+            LogPosition::from_tree_size(1),
+        )
+        .test_unwrap()
+    })
+}
+
+/// A real seal over `checkpoint` under [`seal_grant`], with no revocation.
+pub fn seal_evidence(checkpoint: &SignedKeyLogCheckpoint) -> SealEvidence {
+    SealEvidence {
+        head: seal_key_log_head(seal_key(), checkpoint).test_unwrap(),
+        delegation: seal_grant().clone(),
+        revocations: Vec::new(),
     }
 }

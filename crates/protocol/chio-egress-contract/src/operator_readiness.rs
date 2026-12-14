@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use crate::reqwest_helper::{external_tls, refuse_tls};
+
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -12,6 +14,10 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Preparation fixes the URL and bearer; probing accepts no replacement client,
 /// target, method or body and returns no response data. Redirects and proxies
 /// are disabled, and DNS, transport and body reads share a two-second timeout.
+/// An `https` target is reached with the `External` TLS profile of
+/// `chio-tls`; a listener on the `Chio` profile (the trust service control
+/// listener when it has a certificate) refuses it, so probe that service's
+/// web listener, which also serves `/health`.
 pub struct OperatorReadinessProbe {
     client: reqwest::Client,
     request: reqwest::Request,
@@ -89,10 +95,16 @@ impl OperatorReadinessProbe {
 }
 
 fn client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(PROBE_TIMEOUT)
+        .timeout(PROBE_TIMEOUT);
+    match external_tls() {
+        Ok(config) => builder.tls_backend_preconfigured(config),
+        // `prepare` returns `OperatorReadinessError::Client`, which wraps a
+        // `reqwest::Error`; the refused builder fails at `.build()` with one.
+        Err(_) => refuse_tls(builder),
+    }
 }
 
 #[cfg(test)]

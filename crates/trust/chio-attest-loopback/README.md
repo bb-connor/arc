@@ -1,8 +1,8 @@
 # chio-attest-loopback
 
 Repository support for a fixed three-vendor Chio proof workflow. It builds
-signed receipts, leases, governance, bilateral DSSE, aggregate workflow
-receipts, and BBS disclosure for offline verification and runtime harnesses.
+signed receipts, leases, governance, bilateral DSSE, and aggregate workflow
+receipts for offline verification and runtime harnesses.
 
 ## Usage
 
@@ -24,12 +24,11 @@ assert_eq!(package.tool_receipts.len(), 3);
 ```
 
 The generated package and trust material use committed fixture keys and a
-fixed verification window. A fresh BBS proof can vary its proof bytes.
+fixed verification window. Each role signs with its own fixture key: tool
+receipts use a Receipt key that is separate from the vendor's DSSE key.
 
 ## Guarantees
 
-- `fresh_proof_package` regenerates a disclosure proof over the assembled
-  workflow body and checks that its subject matches that body.
 - `proof_package_from_runtime_receipts` requires three fixture-bound receipts:
   matching tool/server/capability, allow decision, action hash, metadata,
   vendor key, and valid signature.

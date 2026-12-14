@@ -1,14 +1,18 @@
-use chio_core::canonical::CanonicalBytes;
-use chio_core::crypto::{verify_wrapped, Keypair, PublicKey, Signature};
-use serde::{Deserialize, Deserializer, Serialize};
+use chio_core::crypto::{
+    ensure_schema_role, sign_wrapped, verify_wrapped, AuthorityRole, KeyId, RoleKeyResolver,
+    RoleSigner, Signature, Signer,
+};
+use serde::{Deserialize, Serialize};
 
 use super::validation::{validate_positive, validate_text};
 use super::ChannelError;
 
 /// A channel body a party signs. Its `schema` id is the signing-wrapper id, so
-/// a signature over one body kind never verifies as another.
+/// a signature over one body kind never verifies as another. The role is the
+/// one the signed-artifact registry assigns to that id.
 pub trait ChannelSignedBody: Serialize {
     const SIGNATURE_SCHEMA: &'static str;
+    const SIGNER_ROLE: AuthorityRole;
 }
 
 #[derive(Serialize)]
@@ -16,47 +20,19 @@ pub trait ChannelSignedBody: Serialize {
 struct ChannelSignaturePayloadV1<'a, T> {
     signer_id: &'a str,
     key_epoch: u64,
-    signer_key: &'a PublicKey,
+    signer: KeyId,
     body: &'a T,
 }
 
+/// One party signature: the party id, its key epoch and the signing key's
+/// `KeyId`. The key itself comes from the verifier's role resolver.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChannelSignatureV1 {
     pub signer_id: String,
     pub key_epoch: u64,
-    #[serde(deserialize_with = "deserialize_canonical_public_key")]
-    pub signer_key: PublicKey,
-    #[serde(deserialize_with = "deserialize_canonical_signature")]
+    pub signer: KeyId,
     pub signature: Signature,
-}
-
-pub(super) fn deserialize_canonical_public_key<'de, D>(
-    deserializer: D,
-) -> Result<PublicKey, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let encoded = String::deserialize(deserializer)?;
-    let key = PublicKey::from_hex(&encoded).map_err(serde::de::Error::custom)?;
-    if key.to_hex() != encoded {
-        return Err(serde::de::Error::custom("noncanonical public key"));
-    }
-    Ok(key)
-}
-
-pub(super) fn deserialize_canonical_signature<'de, D>(
-    deserializer: D,
-) -> Result<Signature, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let encoded = String::deserialize(deserializer)?;
-    let signature = Signature::from_hex(&encoded).map_err(serde::de::Error::custom)?;
-    if signature.to_hex() != encoded {
-        return Err(serde::de::Error::custom("noncanonical signature"));
-    }
-    Ok(signature)
 }
 
 impl ChannelSignatureV1 {
@@ -64,25 +40,48 @@ impl ChannelSignatureV1 {
         body: &T,
         signer_id: String,
         key_epoch: u64,
-        keypair: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<Self, ChannelError> {
-        validate_text("signer_id", &signer_id)?;
-        validate_positive("signer_key_epoch", key_epoch)?;
-        let signer_key = keypair.public_key();
+        let key_id = signer_key_id(signer)?;
         let payload = ChannelSignaturePayloadV1 {
             signer_id: &signer_id,
             key_epoch,
-            signer_key: &signer_key,
+            signer: key_id,
             body,
         };
-        let signature = CanonicalBytes::from_serializable(&payload)
-            .and_then(|canonical| keypair.sign_wrapped(T::SIGNATURE_SCHEMA, &canonical))
+        Self::sign_detached(
+            T::SIGNATURE_SCHEMA,
+            &payload,
+            signer_id.clone(),
+            key_epoch,
+            key_id,
+            signer,
+        )
+    }
+
+    /// Sign `payload` under the fixed wrapper `schema`. The payload already
+    /// binds the signer tuple, including `key_id`; the signer must hold that
+    /// key.
+    pub(super) fn sign_detached<P: Serialize>(
+        schema: &'static str,
+        payload: &P,
+        signer_id: String,
+        key_epoch: u64,
+        key_id: KeyId,
+        signer: &RoleSigner,
+    ) -> Result<Self, ChannelError> {
+        validate_text("signer_id", &signer_id)?;
+        validate_positive("signer_key_epoch", key_epoch)?;
+        let (outcome, _) = sign_wrapped(signer, schema, payload)
             .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
+        if outcome.public_key.id() != key_id {
+            return Err(ChannelError::AuthorityVerification);
+        }
         Ok(Self {
             signer_id,
             key_epoch,
-            signer_key,
-            signature,
+            signer: key_id,
+            signature: outcome.signature,
         })
     }
 
@@ -91,23 +90,61 @@ impl ChannelSignatureV1 {
         body: &T,
         expected_signer_id: &str,
         expected_key_epoch: u64,
-        expected_key: &PublicKey,
+        expected_key_id: &KeyId,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<(), ChannelError> {
+        self.ensure_pinned(expected_signer_id, expected_key_epoch, expected_key_id)?;
+        let payload = ChannelSignaturePayloadV1 {
+            signer_id: &self.signer_id,
+            key_epoch: self.key_epoch,
+            signer: self.signer,
+            body,
+        };
+        self.verify_detached(T::SIGNATURE_SCHEMA, T::SIGNER_ROLE, &payload, keys)
+    }
+
+    /// Compare the carried signer tuple with the independently pinned one.
+    /// No signature work happens here.
+    pub(super) fn ensure_pinned(
+        &self,
+        expected_signer_id: &str,
+        expected_key_epoch: u64,
+        expected_key_id: &KeyId,
     ) -> Result<(), ChannelError> {
         validate_text("signer_id", &self.signer_id)?;
         validate_positive("signer_key_epoch", self.key_epoch)?;
         if self.signer_id != expected_signer_id
             || self.key_epoch != expected_key_epoch
-            || &self.signer_key != expected_key
+            || &self.signer != expected_key_id
         {
             return Err(ChannelError::AuthorityVerification);
         }
-        let payload = ChannelSignaturePayloadV1 {
-            signer_id: &self.signer_id,
-            key_epoch: self.key_epoch,
-            signer_key: &self.signer_key,
-            body,
-        };
-        verify_wrapped(expected_key, T::SIGNATURE_SCHEMA, &payload, &self.signature)
+        Ok(())
+    }
+
+    /// Resolve the pinned signer under `role`, then verify the signature over
+    /// `payload` under the fixed wrapper `schema`. Call
+    /// [`Self::ensure_pinned`] first. An unresolved signer returns
+    /// [`ChannelError::UnresolvedSigner`] without calling the verifier.
+    pub(super) fn verify_detached<P: Serialize>(
+        &self,
+        schema: &'static str,
+        role: AuthorityRole,
+        payload: &P,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<(), ChannelError> {
+        ensure_schema_role(schema, role).map_err(|_| ChannelError::AuthorityVerification)?;
+        let key = keys
+            .resolve(role, &self.signer)
+            .ok_or(ChannelError::UnresolvedSigner { role })?;
+        verify_wrapped(&key, schema, payload, &self.signature)
             .map_err(|_| ChannelError::AuthorityVerification)
     }
+}
+
+pub(super) fn signer_key_id(signer: &RoleSigner) -> Result<KeyId, ChannelError> {
+    signer
+        .public_key()
+        .map(|key| key.id())
+        .map_err(|error| ChannelError::Canonicalization(error.to_string()))
 }

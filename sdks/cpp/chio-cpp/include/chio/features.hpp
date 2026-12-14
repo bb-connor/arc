@@ -9,7 +9,7 @@
 
 #include "chio/dpop.hpp"
 #include "chio/models.hpp"
-#include "chio/receipt_query.hpp"
+#include "chio/invariants.hpp"
 #include "chio/result.hpp"
 #include "chio/session.hpp"
 
@@ -43,23 +43,6 @@ class RandomNonceGenerator final : public NonceGenerator {
   Result<std::string> generate_nonce() override;
 };
 
-class KeyProvider {
- public:
-  virtual ~KeyProvider() = default;
-  virtual Result<std::string> ed25519_seed_hex() = 0;
-};
-
-using KeyProviderPtr = std::shared_ptr<KeyProvider>;
-
-class StaticSeedKeyProvider final : public KeyProvider {
- public:
-  explicit StaticSeedKeyProvider(std::string seed_hex);
-  Result<std::string> ed25519_seed_hex() override;
-
- private:
-  std::string seed_hex_;
-};
-
 class DpopProofBuilder {
  public:
   explicit DpopProofBuilder(DpopReplayAuthority authority);
@@ -68,7 +51,6 @@ class DpopProofBuilder {
   DpopProofBuilder& tool_server(std::string value);
   DpopProofBuilder& tool_name(std::string value);
   DpopProofBuilder& action_args_json(std::string value);
-  DpopProofBuilder& key_provider(KeyProviderPtr value);
   DpopProofBuilder& nonce_generator(NonceGeneratorPtr value);
   DpopProofBuilder& clock(ClockPtr value);
 
@@ -77,34 +59,32 @@ class DpopProofBuilder {
  private:
   DpopSignParams params_;
   DpopReplayAuthority authority_;
-  KeyProviderPtr key_provider_;
   NonceGeneratorPtr nonce_generator_;
   ClockPtr clock_;
 };
 
 class ReceiptVerifier {
  public:
-  explicit ReceiptVerifier(std::shared_ptr<ReceiptQueryClient> remote_query = {});
-
-  Result<std::string> verify_local(std::string receipt_json) const;
-  Result<std::string> verify(std::string receipt_json,
-                             const std::map<std::string, std::string>& fallback_query = {}) const;
+  explicit ReceiptVerifier(invariants::TrustInputs trust);
+  Result<std::string> verify(const std::string& receipt_json) const;
 
  private:
-  std::shared_ptr<ReceiptQueryClient> remote_query_;
+  invariants::TrustInputs trust_;
 };
 
 using RevocationHook = std::function<Result<bool>(const std::string& capability_id)>;
 
 class CapabilityVerifier {
  public:
-  CapabilityVerifier(ClockPtr clock = std::make_shared<SystemClock>(),
-                     std::uint32_t max_delegation_depth = UINT32_MAX,
-                     RevocationHook revocation_hook = {});
+  explicit CapabilityVerifier(invariants::TrustInputs trust,
+                              ClockPtr clock = std::make_shared<SystemClock>(),
+                              std::uint32_t max_delegation_depth = UINT32_MAX,
+                              RevocationHook revocation_hook = {});
 
   Result<std::string> verify(std::string capability_json) const;
 
  private:
+  invariants::TrustInputs trust_;
   ClockPtr clock_;
   std::uint32_t max_delegation_depth_;
   RevocationHook revocation_hook_;

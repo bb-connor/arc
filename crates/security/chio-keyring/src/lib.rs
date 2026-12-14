@@ -38,6 +38,8 @@ mod state;
 mod storage_identity_tests;
 mod store;
 mod sync;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 mod time;
 mod verification;
 mod verifier;
@@ -53,7 +55,7 @@ pub use position::LogPosition;
 pub use provisioning::open_or_provision_once;
 pub use router::*;
 pub use runtime::*;
-pub use seal::SealedKeyLogHead;
+pub use seal::{SealEvidence, SealedKeyLog, SealedKeyLogHead};
 pub use service::*;
 pub use sqlite::{KeyLogSyncSnapshot, SqliteKeyLogStore};
 pub use state::*;

@@ -63,7 +63,7 @@ fn funding_evidence_binds_terms_event_operator_asset_and_finality() -> Result<()
     let authority_key = Keypair::from_seed(&[11; 32]);
     let body = funding_body();
     let evidence = SignedChannelFundingEvidenceV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &body,
             "funding-authority".to_owned(),
             4,
@@ -72,27 +72,27 @@ fn funding_evidence_binds_terms_event_operator_asset_and_finality() -> Result<()
         body,
     };
     let trust = funding_authority(&authority_key, 1_500, &evidence.body);
-    verify_channel_funding_evidence(&evidence, &trust)?;
+    verify_channel_funding_evidence(&evidence, &trust, &channel_keys())?;
 
     let mut mismatched = evidence.clone();
     mismatched.body.creation_event.beneficiary =
         "0x7777777777777777777777777777777777777777".to_owned();
     assert_eq!(
-        verify_channel_funding_evidence(&mismatched, &trust).err(),
+        verify_channel_funding_evidence(&mismatched, &trust, &channel_keys()).err(),
         Some(ChannelError::InvalidField("funding_evidence_binding"))
     );
 
     let mut stale = trust.clone();
     stale.trusted_time_unix_ms = 1_901;
     assert_eq!(
-        verify_channel_funding_evidence(&evidence, &stale).err(),
+        verify_channel_funding_evidence(&evidence, &stale, &channel_keys()).err(),
         Some(ChannelError::AuthorityVerification)
     );
 
     let mut exact_expiry = stale.clone();
     exact_expiry.trusted_time_unix_ms = 1_900;
     assert_eq!(
-        verify_channel_funding_evidence(&evidence, &exact_expiry).err(),
+        verify_channel_funding_evidence(&evidence, &exact_expiry, &channel_keys()).err(),
         Some(ChannelError::AuthorityVerification)
     );
 
@@ -100,7 +100,7 @@ fn funding_evidence_binds_terms_event_operator_asset_and_finality() -> Result<()
     wrong_contract_body.creation_event.transaction_to =
         "0x7777777777777777777777777777777777777777".to_owned();
     let wrong_contract = SignedChannelFundingEvidenceV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &wrong_contract_body,
             trust.authority_id.clone(),
             trust.authority_key_epoch,
@@ -109,14 +109,14 @@ fn funding_evidence_binds_terms_event_operator_asset_and_finality() -> Result<()
         body: wrong_contract_body,
     };
     assert_eq!(
-        verify_channel_funding_evidence(&wrong_contract, &trust).err(),
+        verify_channel_funding_evidence(&wrong_contract, &trust, &channel_keys()).err(),
         Some(ChannelError::InvalidField("funding_evidence_binding"))
     );
 
     let mut fabricated_finality_body = evidence.body.clone();
     fabricated_finality_body.block_pin.observed_confirmations = 13;
     let fabricated_finality = SignedChannelFundingEvidenceV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &fabricated_finality_body,
             trust.authority_id.clone(),
             trust.authority_key_epoch,
@@ -125,14 +125,14 @@ fn funding_evidence_binds_terms_event_operator_asset_and_finality() -> Result<()
         body: fabricated_finality_body,
     };
     assert_eq!(
-        verify_channel_funding_evidence(&fabricated_finality, &trust).err(),
+        verify_channel_funding_evidence(&fabricated_finality, &trust, &channel_keys()).err(),
         Some(ChannelError::InvalidField("funding_finality"))
     );
 
     let mut relabeled_asset_body = evidence.body.clone();
     relabeled_asset_body.asset_binding.currency = "EUR".to_owned();
     let relabeled_asset = SignedChannelFundingEvidenceV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &relabeled_asset_body,
             trust.authority_id.clone(),
             trust.authority_key_epoch,
@@ -141,7 +141,7 @@ fn funding_evidence_binds_terms_event_operator_asset_and_finality() -> Result<()
         body: relabeled_asset_body,
     };
     assert_eq!(
-        verify_channel_funding_evidence(&relabeled_asset, &trust).err(),
+        verify_channel_funding_evidence(&relabeled_asset, &trust, &channel_keys()).err(),
         Some(ChannelError::AuthorityVerification)
     );
 
@@ -190,7 +190,7 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
     let mut funding_body = funding_body();
     funding_body.asset_binding.settlement_policy_digest = policy.digest()?;
     let funding = SignedChannelFundingEvidenceV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &funding_body,
             "funding-authority".to_owned(),
             4,
@@ -201,10 +201,10 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
     let authority = funding_authority(&authority_key, 1_700, &funding.body);
     let trust = ChannelOpenTrustV1 {
         payer_id: "payer".to_owned(),
-        payer_key: payer_key.public_key(),
+        payer_key_id: payer_key.public_key().id(),
         payer_key_epoch: 2,
         payee_id: "payee".to_owned(),
-        payee_key: payee_key.public_key(),
+        payee_key_id: payee_key.public_key().id(),
         payee_key_epoch: 3,
         settlement_authority_scope_id: "channel-settlement".to_owned(),
         original_web3_dispatch_digest: digest("web3-dispatch"),
@@ -215,11 +215,11 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
         schema: CHANNEL_OPEN_INTENT_SCHEMA.to_owned(),
         open_intent_id: digest("open-intent"),
         payer_id: trust.payer_id.clone(),
-        payer_key: trust.payer_key.clone(),
+        payer_key_id: trust.payer_key_id,
         payer_key_epoch: trust.payer_key_epoch,
         payer_refund_address: funding.body.escrow_terms.depositor.clone(),
         payee_id: trust.payee_id.clone(),
-        payee_key: trust.payee_key.clone(),
+        payee_key_id: trust.payee_key_id,
         payee_key_epoch: trust.payee_key_epoch,
         payee_beneficiary_address: funding.body.escrow_terms.beneficiary.clone(),
         settlement_authority_scope_id: trust.settlement_authority_scope_id.clone(),
@@ -245,13 +245,13 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
         participant_snapshot_digest: trust.participant_snapshot_digest.clone(),
     };
     let intent = SignedChannelOpenIntentV1 {
-        payer_signature: ChannelSignatureV1::sign(
+        payer_signature: sign_as(
             &intent_body,
             trust.payer_id.clone(),
             trust.payer_key_epoch,
             &payer_key,
         )?,
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &intent_body,
             trust.payee_id.clone(),
             trust.payee_key_epoch,
@@ -260,7 +260,7 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
         body: intent_body,
     };
     let verified_intent =
-        verify_channel_open_intent(&intent, &funding, &authority, &policy, &trust)?;
+        verify_channel_open_intent(&intent, &funding, &authority, &policy, &trust, &channel_keys())?;
 
     let acknowledgement_body = ChannelFundingAcknowledgementBodyV1 {
         schema: CHANNEL_FUNDING_ACKNOWLEDGEMENT_SCHEMA.to_owned(),
@@ -276,7 +276,7 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
         expires_at_unix_ms: 1_800,
     };
     let acknowledgement = SignedChannelFundingAcknowledgementV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &acknowledgement_body,
             authority.authority_id.clone(),
             authority.authority_key_epoch,
@@ -301,13 +301,13 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
         opened_at_unix_ms: 1_700,
     };
     let open = SignedChannelOpenV1 {
-        payer_signature: ChannelSignatureV1::sign(
+        payer_signature: sign_as(
             &open_body,
             trust.payer_id.clone(),
             trust.payer_key_epoch,
             &payer_key,
         )?,
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &open_body,
             trust.payee_id.clone(),
             trust.payee_key_epoch,
@@ -321,6 +321,7 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
         &acknowledgement,
         &authority,
         &trust,
+        &channel_keys(),
     )?;
     assert_eq!(verified_open.initial_state().body(), &initial_state);
 
@@ -333,6 +334,7 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
             &acknowledgement,
             &substituted_authority,
             &trust,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -347,6 +349,7 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
             &acknowledgement,
             &authority,
             &substituted_trust,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -363,6 +366,7 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
             &acknowledgement,
             &expired_authority,
             &expired_trust,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -377,20 +381,20 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
 
     let mut mutable_tier = intent.clone();
     mutable_tier.body.dispute_window_secs = 200;
-    mutable_tier.payer_signature = ChannelSignatureV1::sign(
+    mutable_tier.payer_signature = sign_as(
         &mutable_tier.body,
         trust.payer_id.clone(),
         trust.payer_key_epoch,
         &payer_key,
     )?;
-    mutable_tier.payee_signature = ChannelSignatureV1::sign(
+    mutable_tier.payee_signature = sign_as(
         &mutable_tier.body,
         trust.payee_id.clone(),
         trust.payee_key_epoch,
         &payee_key,
     )?;
     assert_eq!(
-        verify_channel_open_intent(&mutable_tier, &funding, &authority, &policy, &trust).err(),
+        verify_channel_open_intent(&mutable_tier, &funding, &authority, &policy, &trust, &channel_keys()).err(),
         Some(ChannelError::AuthorityVerification)
     );
     Ok(())

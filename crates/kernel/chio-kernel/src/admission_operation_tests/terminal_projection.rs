@@ -958,8 +958,8 @@ fn denied_after_delivery_projection_round_trips_through_the_signed_envelope() {
             })),
             trust_level: Default::default(),
             tenant_id: Some("tenant-123".to_string()),
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
         &kernel,
     )

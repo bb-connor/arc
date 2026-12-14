@@ -45,12 +45,10 @@ pub enum FindingVaultRejection {
     EvidenceAlreadyUsed,
     /// The vault holds no live bond for the target vault id.
     BondNotLive,
-    /// The proof did not verify against the published root.
+    /// The vault refused the evidence hash or the release key signature.
     InvalidEvidence,
     /// The distribution violated the vault's beneficiary and share rules.
     InvalidSlashDistribution,
-    /// The identity registry does not qualify the calling operator.
-    OperatorNotQualified,
     /// The vault is paused.
     VaultPaused,
     /// A payout token transfer failed, reverting the whole call.
@@ -248,18 +246,15 @@ fn match_stored_transaction(
         .ok_or(FindingImpairmentQuarantine::EvidenceProvenanceUnavailable)?;
     let bytes = decode_call_data(input_data, "stored transaction input")
         .map_err(|_| FindingImpairmentQuarantine::UndecodableInput)?;
-    let call = IChioBondVault::impairBondDetailedCall::abi_decode(&bytes)
+    let call = IChioBondVault::settleBondCall::abi_decode(&bytes)
         .map_err(|_| FindingImpairmentQuarantine::UndecodableInput)?;
 
     let vault_id = parse_chain_hash(&intent.vault_id, "intent.vault_id")
         .map_err(|_| FindingImpairmentQuarantine::DecodedInputMismatch)?;
     let evidence_hash = parse_chain_hash(&intent.evidence_hash, "intent.evidence_hash")
         .map_err(|_| FindingImpairmentQuarantine::DecodedInputMismatch)?;
-    let merkle_root = parse_chain_hash(&intent.merkle_root, "intent.merkle_root")
-        .map_err(|_| FindingImpairmentQuarantine::DecodedInputMismatch)?;
     if call.vaultId != vault_id
         || call.evidenceHash != evidence_hash
-        || call.root != merkle_root
         || call.slashAmount != U256::from(intent.slash_amount_minor_units)
     {
         return Err(FindingImpairmentQuarantine::DecodedInputMismatch);
