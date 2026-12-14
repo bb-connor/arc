@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use sha2::{Sha256, Sha384, Sha512};
 
 use super::error::RootExchangeError;
-use crate::jws_algorithm::{JwsAlgorithm, RsaModulusFloor};
+use crate::jws_algorithm::{rsa_modulus_admitted, JwsAlgorithm};
 
 /// Upper bound on a compact JWS and on each decoded JSON part.
 pub const MAX_JWS_BYTES: usize = 16 * 1024;
@@ -180,8 +180,8 @@ enum KeyMaterial {
 }
 
 /// Verification material for one admitted algorithm family. A JWK decodes
-/// only to RSA or P-384 material. A Chio ML-DSA-87 key is pinned directly
-/// and verifies through the exempt JWS signing-input path.
+/// only to RSA, P-384 or AKP ML-DSA-87 material. ML-DSA-87 verifies through
+/// the exempt JWS signing-input path.
 #[derive(Debug, Clone)]
 pub struct VerifyingKey {
     material: KeyMaterial,
@@ -198,10 +198,10 @@ fn fixed<const N: usize>(value: &str) -> Option<[u8; N]> {
 
 impl VerifyingKey {
     /// Decode `jwk`. `None` when the key is unusable: a key type or curve
-    /// outside RSA and P-384, a JWK `alg` this boundary refuses, undecodable
-    /// material or an RSA modulus under `floor`.
+    /// outside RSA, P-384 and AKP ML-DSA-87, a JWK `alg` this boundary
+    /// refuses, undecodable material or an RSA modulus under 3072 bits.
     #[must_use]
-    pub fn from_jwk(jwk: &Jwk, floor: RsaModulusFloor) -> Option<Self> {
+    pub fn from_jwk(jwk: &Jwk) -> Option<Self> {
         let alg = match &jwk.alg {
             Some(label) => Some(JwsAlgorithm::from_label(label).ok()?),
             None => None,
@@ -211,7 +211,7 @@ impl VerifyingKey {
                 let n = BigUint::from_bytes_be(&component(jwk.n.as_ref()?.as_str())?);
                 let e = BigUint::from_bytes_be(&component(jwk.e.as_ref()?.as_str())?);
                 let key = RsaPublicKey::new(n, e).ok()?;
-                if !floor.admits(key.n().bits()) {
+                if !rsa_modulus_admitted(key.n().bits()) {
                     return None;
                 }
                 KeyMaterial::Rsa(key)
@@ -219,6 +219,10 @@ impl VerifyingKey {
             (JwkKeyType::Ec, Some(JwkCurve::P384)) => {
                 let point = sec1_point::<48, 97>(jwk)?;
                 KeyMaterial::P384(P384VerifyingKey::from_sec1_bytes(&point).ok()?)
+            }
+            (JwkKeyType::Akp, None) if alg == Some(JwsAlgorithm::MlDsa87) => {
+                let public = component(jwk.akp_public.as_ref()?.as_str())?;
+                KeyMaterial::MlDsa87(PublicKey::from_bytes(&public).ok()?)
             }
             _ => return None,
         };
@@ -229,10 +233,10 @@ impl VerifyingKey {
         Some(key)
     }
 
-    /// RSA material under `floor`. `None` below the floor.
+    /// RSA material. `None` under 3072 bits.
     #[must_use]
-    pub fn rsa(key: RsaPublicKey, floor: RsaModulusFloor) -> Option<Self> {
-        floor.admits(key.n().bits()).then_some(Self {
+    pub fn rsa(key: RsaPublicKey) -> Option<Self> {
+        rsa_modulus_admitted(key.n().bits()).then_some(Self {
             material: KeyMaterial::Rsa(key),
             alg: None,
         })

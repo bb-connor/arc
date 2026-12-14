@@ -6,7 +6,6 @@ use super::claims::{audience_is, required_seconds, required_string, seconds};
 use super::error::RootExchangeError;
 use super::jws::{CompactJws, VerifyingKey};
 use super::replay::{ExchangeReplayStore, ReplayBinding, ReplayKey, ReplayNamespace};
-use crate::jws_algorithm::RsaModulusFloor;
 use crate::{OAuthClientRegistration, TokenEndpointAuth};
 
 pub const CLIENT_ASSERTION_TYPE_JWT_BEARER: &str =
@@ -53,7 +52,7 @@ impl ClientRegistry {
             let TokenEndpointAuth::PrivateKeyJwt(jwk) = auth else {
                 continue;
             };
-            let key = VerifyingKey::from_jwk(jwk, RsaModulusFloor::default()).ok_or(
+            let key = VerifyingKey::from_jwk(jwk).ok_or(
                 RootExchangeError::ClientAssertionInvalid("registered key is unusable"),
             )?;
             let registered = RegisteredClient {

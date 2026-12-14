@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{MAX_ADMITTED_KEYS, MAX_JWKS_DOCUMENT_BYTES};
-use crate::jws_algorithm::{JwsAlgorithm, RsaModulusFloor};
+use crate::jws_algorithm::JwsAlgorithm;
 use crate::root_exchange::jws::VerifyingKey;
 
 /// Why a JWKS document is refused as a whole.
@@ -35,8 +35,8 @@ struct JwksDocument {
 /// A key is dropped when it does not decode as a public [`Jwk`] once its
 /// `key_ops` and `x5u` members are checked ([`external_jwk`]), declares a
 /// `use` other than `sig`, declares an `alg` this boundary refuses or its
-/// key type cannot carry, is an RSA key below the default
-/// [`RsaModulusFloor`], or has no verification material the exchange can
+/// key type cannot carry, is an RSA key below 3072 bits, or has no
+/// verification material the exchange can
 /// use ([`VerifyingKey::from_jwk`]: off-curve points, P-256, P-521 and OKP
 /// keys). A `kid` named by
 /// more than one entry of the document is dropped with every entry that
@@ -116,10 +116,10 @@ pub(super) fn admit_keys(candidates: Vec<Jwk>) -> Result<Vec<Jwk>, JwksDocumentE
 }
 
 fn key_is_admissible(key: &Jwk) -> bool {
-    VerifyingKey::from_jwk(key, RsaModulusFloor::default()).is_some()
+    VerifyingKey::from_jwk(key).is_some()
 }
 
 /// Whether `key` decodes to material that verifies `alg`.
 pub(super) fn key_supports(key: &Jwk, alg: JwsAlgorithm) -> bool {
-    VerifyingKey::from_jwk(key, RsaModulusFloor::default()).is_some_and(|key| key.admits(alg))
+    VerifyingKey::from_jwk(key).is_some_and(|key| key.admits(alg))
 }

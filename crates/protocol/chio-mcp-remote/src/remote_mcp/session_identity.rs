@@ -262,7 +262,7 @@ fn resolve_jwk_public_key(
                     jwks_uri
                 ))
             })?;
-            let Some(key) = JwsVerifyingKey::rsa(public_key, RsaModulusFloor::default()) else {
+            let Some(key) = JwsVerifyingKey::rsa(public_key) else {
                 return Ok(None);
             };
             key

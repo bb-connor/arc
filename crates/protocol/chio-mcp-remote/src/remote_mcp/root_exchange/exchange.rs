@@ -29,7 +29,7 @@ use super::key_lookup::IdpKeyLookup;
 use super::kinds::entra_jwt;
 use super::provider::ProviderRecord;
 use super::replay::{ExchangeReplayStore, ReplayBinding, ReplayKey, ReplayNamespace};
-use crate::jws_algorithm::{JwsAlgorithm, RsaModulusFloor};
+use crate::jws_algorithm::JwsAlgorithm;
 
 /// Retention of a spent replay key past the assertion's `exp`: the load-time
 /// cap on `max_clock_skew_secs`, whatever the matched rule's own skew.
@@ -595,7 +595,7 @@ impl RootExchange {
                 now,
             )
             .await?;
-        let key = VerifyingKey::from_jwk(&resolved.jwk, RsaModulusFloor::default())
+        let key = VerifyingKey::from_jwk(&resolved.jwk)
             .ok_or(RootExchangeError::IdpKeyUnusable)?;
         let jws = jws.verify_with(&key)?;
         let verified = verify_id_jag_claims(

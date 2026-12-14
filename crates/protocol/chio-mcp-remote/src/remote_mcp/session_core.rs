@@ -51,7 +51,7 @@ use chio_mcp_adapter::edge::{AdapterError, ChioMcpEdge, McpEdgeConfig, McpTransp
 use chio_mcp_adapter::server::AdaptedMcpServer;
 use chio_mcp_adapter::transport::StdioMcpTransport;
 use hmac::{Hmac, Mac};
-use jws_algorithm::{JwsAlgorithm, RsaModulusFloor};
+use jws_algorithm::JwsAlgorithm;
 use p384::ecdsa::VerifyingKey as P384VerifyingKey;
 use root_exchange::jws::VerifyingKey as JwsVerifyingKey;
 use rsa::{BigUint, RsaPublicKey as JwtRsaPublicKey};

@@ -82,47 +82,14 @@ impl std::fmt::Display for JwsAlgorithm {
     }
 }
 
-/// Default RSA modulus floor.
-pub const DEFAULT_MIN_RSA_MODULUS_BITS: usize = 3072;
+/// The smallest RSA modulus an external key may carry. The floor is fixed:
+/// no policy lowers it.
+pub const MIN_RSA_MODULUS_BITS: usize = 3072;
 
-/// The lowest floor an explicit policy may set.
-pub const LOWEST_RSA_MODULUS_BITS: usize = 2048;
-
-/// The smallest RSA modulus an external key may carry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RsaModulusFloor(usize);
-
-/// An explicit floor below the lowest admitted value.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("RSA modulus floor {0} is below {LOWEST_RSA_MODULUS_BITS} bits")]
-pub struct RsaModulusFloorRefused(pub usize);
-
-impl RsaModulusFloor {
-    /// A floor set by explicit operator policy. Values below 2048 bits are
-    /// refused.
-    pub fn explicit(bits: usize) -> Result<Self, RsaModulusFloorRefused> {
-        if bits < LOWEST_RSA_MODULUS_BITS {
-            return Err(RsaModulusFloorRefused(bits));
-        }
-        Ok(Self(bits))
-    }
-
-    #[must_use]
-    pub const fn bits(self) -> usize {
-        self.0
-    }
-
-    /// Whether a modulus of `bits` meets this floor.
-    #[must_use]
-    pub const fn admits(self, bits: usize) -> bool {
-        bits >= self.0
-    }
-}
-
-impl Default for RsaModulusFloor {
-    fn default() -> Self {
-        Self(DEFAULT_MIN_RSA_MODULUS_BITS)
-    }
+/// Whether an RSA modulus of `bits` meets the fixed floor.
+#[must_use]
+pub const fn rsa_modulus_admitted(bits: usize) -> bool {
+    bits >= MIN_RSA_MODULUS_BITS
 }
 
 #[cfg(test)]
@@ -177,17 +144,11 @@ mod tests {
     }
 
     #[test]
-    fn rsa_floor_defaults_to_3072_and_explicit_policy_may_lower_it_to_2048() {
-        let default = RsaModulusFloor::default();
-        assert_eq!(default.bits(), 3072);
-        assert!(!default.admits(2048));
-        assert!(!default.admits(3071));
-        assert!(default.admits(3072));
-        let explicit = RsaModulusFloor::explicit(2048);
-        assert_eq!(explicit.map(RsaModulusFloor::bits), Ok(2048));
-        assert_eq!(
-            RsaModulusFloor::explicit(2047),
-            Err(RsaModulusFloorRefused(2047))
-        );
+    fn rsa_floor_is_fixed_at_3072_bits() {
+        assert_eq!(MIN_RSA_MODULUS_BITS, 3072);
+        assert!(!rsa_modulus_admitted(2048));
+        assert!(!rsa_modulus_admitted(3071));
+        assert!(rsa_modulus_admitted(3072));
+        assert!(rsa_modulus_admitted(4096));
     }
 }

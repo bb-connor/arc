@@ -13,7 +13,6 @@ use super::super::jws::{CompactJws, VerifiedJws, VerifyingKey};
 use super::super::key_lookup::IdpKeyLookup;
 use super::super::replay::{ReplayKey, ReplayNamespace};
 use super::sender;
-use crate::jws_algorithm::RsaModulusFloor;
 
 /// Reads the scope values of a bearer JWT's claims.
 pub(super) type ScopeValues = fn(&Map<String, Value>) -> Result<Vec<String>, RootExchangeError>;
@@ -63,7 +62,7 @@ pub(super) async fn verify(
             now,
         )
         .await?;
-    let key = VerifyingKey::from_jwk(&resolved.jwk, RsaModulusFloor::default())
+    let key = VerifyingKey::from_jwk(&resolved.jwk)
         .ok_or(RootExchangeError::IdpKeyUnusable)?;
     let jws: VerifiedJws = jws.verify_with(&key)?;
     let claims = jws.claims();
