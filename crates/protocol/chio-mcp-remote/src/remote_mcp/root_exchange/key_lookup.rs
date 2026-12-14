@@ -1,7 +1,9 @@
 //! The identity-provider key source the exchange verifies assertions against.
 
 use async_trait::async_trait;
-use chio_core::root_authority::{EnterpriseProviderIdentity, Jwk, JwsAlgorithm, Sha256Digest};
+use chio_core::root_authority::{EnterpriseProviderIdentity, Jwk, Sha256Digest};
+
+use crate::jws_algorithm::JwsAlgorithm;
 
 use super::error::RootExchangeError;
 

@@ -2,7 +2,9 @@
 
 use chio_core::capability::anchor::AnchorKind;
 use chio_core::capability::scope::ChioScope;
-use chio_core::root_authority::{HolderClass, Identifier, JwsAlgorithm, Sha256Digest};
+use chio_core::root_authority::{HolderClass, Identifier, Sha256Digest};
+
+use crate::jws_algorithm::JwsAlgorithm;
 use serde_json::{Map, Value};
 
 use super::replay::ReplayKey;

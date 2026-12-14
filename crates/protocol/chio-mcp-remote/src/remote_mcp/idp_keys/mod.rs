@@ -35,8 +35,5 @@ pub use source::{
 /// Largest JWKS document admitted, in bytes.
 pub const MAX_JWKS_DOCUMENT_BYTES: usize = 64 * 1024;
 
-/// Smallest admitted RSA modulus, in bits.
-pub const MIN_RSA_MODULUS_BITS: usize = 2048;
-
 /// Most keys one admitted key set may hold; the `chio.idp-key-snapshot.v1` bound.
 pub const MAX_ADMITTED_KEYS: usize = 64;

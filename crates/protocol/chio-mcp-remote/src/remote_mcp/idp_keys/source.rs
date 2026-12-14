@@ -5,7 +5,7 @@ use std::sync::Arc;
 use chio_core::crypto::{sign_wrapped_for_identity, PublicKey, SigningBackend};
 use chio_core::root_authority::idp_key_snapshot::IdpKeySnapshotSigningBody;
 use chio_core::root_authority::{
-    EnterpriseProviderIdentity, HttpsUrl, IdpKeySnapshot, IdpKeySnapshotFields, Jwk, JwsAlgorithm,
+    EnterpriseProviderIdentity, HttpsUrl, IdpKeySnapshot, IdpKeySnapshotFields, Jwk,
     KeySnapshotSource, ProviderRecordKind, RootAuthorityShapeError, Uri,
     CHIO_IDP_KEY_SNAPSHOT_SCHEMA,
 };
@@ -13,6 +13,7 @@ use tokio::sync::Mutex;
 
 use super::document::{admit_jwks_document, admit_keys, key_supports, JwksDocumentError};
 use super::fetch::{JwksFetchError, JwksFetcher};
+use crate::jws_algorithm::JwsAlgorithm;
 
 pub const DEFAULT_MIN_FETCH_INTERVAL_SECS: u64 = 60;
 pub const DEFAULT_SCHEDULED_REFRESH_SECS: u64 = 900;
@@ -296,7 +297,11 @@ impl PinnedIdpKeys {
             .as_ref()
             .ok_or(KeyResolutionError::KeySetUnavailable)?;
         let key = set.find(kid).ok_or(KeyResolutionError::UnknownKid)?;
-        if key.alg.is_some_and(|key_alg| key_alg != alg) {
+        if key
+            .alg
+            .as_ref()
+            .is_some_and(|key_alg| key_alg.as_str() != alg.as_str())
+        {
             return Err(KeyResolutionError::KeyAlgorithmMismatch);
         }
         if !key_supports(key, alg) {

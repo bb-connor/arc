@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chio_core::root_authority::{EnterpriseProviderIdentity, JwsAlgorithm};
+use chio_core::root_authority::EnterpriseProviderIdentity;
+
+use crate::jws_algorithm::JwsAlgorithm;
 
 use super::fetch::JwksFetcher;
 use super::source::{

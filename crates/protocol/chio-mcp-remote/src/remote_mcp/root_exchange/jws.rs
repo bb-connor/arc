@@ -2,12 +2,9 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use chio_core::crypto::{PublicKey, Signature as ChioSignature};
-use chio_core::root_authority::{
-    Identifier, Jwk, JwkCurve, JwkKeyType, JwsAlgorithm, Sha256Digest,
-};
+use chio_core::crypto::{verify_exempt, ExemptFormat, PublicKey, Signature as ChioSignature};
+use chio_core::root_authority::{Identifier, Jwk, JwkCurve, JwkKeyType, Sha256Digest};
 use chio_core::sha256;
-use p256::ecdsa::{Signature as P256Signature, VerifyingKey as P256VerifyingKey};
 use p384::ecdsa::{Signature as P384Signature, VerifyingKey as P384VerifyingKey};
 use rsa::pkcs1v15::{Signature as Pkcs1v15Signature, VerifyingKey as Pkcs1v15VerifyingKey};
 use rsa::pss::{Signature as PssSignature, VerifyingKey as PssVerifyingKey};
@@ -18,12 +15,10 @@ use serde_json::{Map, Value};
 use sha2::{Sha256, Sha384, Sha512};
 
 use super::error::RootExchangeError;
+use crate::jws_algorithm::{JwsAlgorithm, RsaModulusFloor};
 
 /// Upper bound on a compact JWS and on each decoded JSON part.
 pub const MAX_JWS_BYTES: usize = 16 * 1024;
-
-/// Smallest admitted RSA modulus.
-pub const MIN_RSA_MODULUS_BITS: usize = 2048;
 
 const FORBIDDEN_HEADER_MEMBERS: [&str; 5] = ["jku", "x5u", "jwk", "x5c", "crit"];
 
@@ -96,7 +91,7 @@ fn decode_part(part: &str, what: &'static str) -> Result<Map<String, Value>, Roo
 
 impl CompactJws {
     /// Parse `token`, refusing key-location and `crit` header members and
-    /// any `alg` outside the asymmetric set.
+    /// any `alg` outside the admitted set.
     pub fn parse(token: &str) -> Result<Self, RootExchangeError> {
         if token.len() > MAX_JWS_BYTES {
             return Err(RootExchangeError::MalformedJws(
@@ -115,12 +110,12 @@ impl CompactJws {
                 return Err(RootExchangeError::ForbiddenHeaderMember(member));
             }
         }
-        let alg = header
-            .get("alg")
-            .cloned()
-            .and_then(|alg| serde_json::from_value::<JwsAlgorithm>(alg).ok())
-            .filter(|alg| *alg != JwsAlgorithm::ES512)
-            .ok_or(RootExchangeError::AlgorithmNotAdmitted)?;
+        let alg = match header.get("alg") {
+            Some(Value::String(alg)) => {
+                JwsAlgorithm::parse(alg).map_err(|_| RootExchangeError::AlgorithmNotAdmitted)?
+            }
+            _ => return Err(RootExchangeError::AlgorithmNotAdmitted),
+        };
         let kid = match header.get("kid") {
             Some(Value::String(kid)) => Identifier::new(kid.as_str())
                 .map_err(|_| RootExchangeError::MalformedJws("kid is not an identifier"))?,
@@ -180,12 +175,13 @@ impl CompactJws {
 #[derive(Debug, Clone)]
 enum KeyMaterial {
     Rsa(RsaPublicKey),
-    P256(P256VerifyingKey),
     P384(P384VerifyingKey),
-    Ed25519(PublicKey),
+    MlDsa87(PublicKey),
 }
 
-/// A JWK decoded into verification material.
+/// Verification material for one admitted algorithm family. A JWK decodes
+/// only to RSA or P-384 material. A Chio ML-DSA-87 key is pinned directly
+/// and verifies through the exempt JWS signing-input path.
 #[derive(Debug, Clone)]
 pub struct VerifyingKey {
     material: KeyMaterial,
@@ -201,38 +197,71 @@ fn fixed<const N: usize>(value: &str) -> Option<[u8; N]> {
 }
 
 impl VerifyingKey {
-    /// Decode `jwk`. `None` when the key is unusable: an unsupported curve,
-    /// undecodable material or an RSA modulus under 2048 bits.
+    /// Decode `jwk`. `None` when the key is unusable: a key type or curve
+    /// outside RSA and P-384, a JWK `alg` this boundary refuses, undecodable
+    /// material or an RSA modulus under `floor`.
     #[must_use]
-    pub fn from_jwk(jwk: &Jwk) -> Option<Self> {
+    pub fn from_jwk(jwk: &Jwk, floor: RsaModulusFloor) -> Option<Self> {
+        let alg = match &jwk.alg {
+            Some(label) => Some(JwsAlgorithm::from_label(label).ok()?),
+            None => None,
+        };
         let material = match (jwk.kty, jwk.crv) {
             (JwkKeyType::Rsa, None) => {
                 let n = BigUint::from_bytes_be(&component(jwk.n.as_ref()?.as_str())?);
                 let e = BigUint::from_bytes_be(&component(jwk.e.as_ref()?.as_str())?);
                 let key = RsaPublicKey::new(n, e).ok()?;
-                if key.n().bits() < MIN_RSA_MODULUS_BITS {
+                if !floor.admits(key.n().bits()) {
                     return None;
                 }
                 KeyMaterial::Rsa(key)
-            }
-            (JwkKeyType::Ec, Some(JwkCurve::P256)) => {
-                let point = sec1_point::<32, 65>(jwk)?;
-                KeyMaterial::P256(P256VerifyingKey::from_sec1_bytes(&point).ok()?)
             }
             (JwkKeyType::Ec, Some(JwkCurve::P384)) => {
                 let point = sec1_point::<48, 97>(jwk)?;
                 KeyMaterial::P384(P384VerifyingKey::from_sec1_bytes(&point).ok()?)
             }
-            (JwkKeyType::Okp, Some(JwkCurve::Ed25519)) => {
-                let x = fixed::<32>(jwk.x.as_ref()?.as_str())?;
-                KeyMaterial::Ed25519(PublicKey::from_bytes(&x).ok()?)
-            }
             _ => return None,
         };
-        Some(Self {
-            material,
-            alg: jwk.alg,
+        let key = Self { material, alg };
+        if alg.is_some_and(|alg| !key.material_admits(alg)) {
+            return None;
+        }
+        Some(key)
+    }
+
+    /// RSA material under `floor`. `None` below the floor.
+    #[must_use]
+    pub fn rsa(key: RsaPublicKey, floor: RsaModulusFloor) -> Option<Self> {
+        floor.admits(key.n().bits()).then_some(Self {
+            material: KeyMaterial::Rsa(key),
+            alg: None,
         })
+    }
+
+    /// P-384 material. It admits only `ES384`.
+    #[must_use]
+    pub fn p384(key: P384VerifyingKey) -> Self {
+        Self {
+            material: KeyMaterial::P384(key),
+            alg: None,
+        }
+    }
+
+    /// Pin a Chio ML-DSA-87 key. It admits only `ML-DSA-87`.
+    #[must_use]
+    pub fn ml_dsa_87(key: PublicKey) -> Self {
+        Self {
+            material: KeyMaterial::MlDsa87(key),
+            alg: Some(JwsAlgorithm::MlDsa87),
+        }
+    }
+
+    fn material_admits(&self, alg: JwsAlgorithm) -> bool {
+        match &self.material {
+            KeyMaterial::Rsa(_) => alg.is_rsa(),
+            KeyMaterial::P384(_) => alg == JwsAlgorithm::Es384,
+            KeyMaterial::MlDsa87(_) => alg == JwsAlgorithm::MlDsa87,
+        }
     }
 
     /// Whether this key verifies `alg`, honouring the JWK's own `alg`.
@@ -241,50 +270,36 @@ impl VerifyingKey {
         if self.alg.is_some_and(|pinned| pinned != alg) {
             return false;
         }
-        matches!(
-            (&self.material, alg),
-            (
-                KeyMaterial::Rsa(_),
-                JwsAlgorithm::RS256
-                    | JwsAlgorithm::RS384
-                    | JwsAlgorithm::RS512
-                    | JwsAlgorithm::PS256
-                    | JwsAlgorithm::PS384
-                    | JwsAlgorithm::PS512
-            ) | (KeyMaterial::P256(_), JwsAlgorithm::ES256)
-                | (KeyMaterial::P384(_), JwsAlgorithm::ES384)
-                | (KeyMaterial::Ed25519(_), JwsAlgorithm::EdDSA)
-        )
+        self.material_admits(alg)
     }
 
-    fn verify(&self, alg: JwsAlgorithm, input: &[u8], signature: &[u8]) -> bool {
+    /// Verify `signature` over the exact compact signing `input`. False
+    /// when this key does not admit `alg`.
+    #[must_use]
+    pub fn verify(&self, alg: JwsAlgorithm, input: &[u8], signature: &[u8]) -> bool {
+        if !self.admits(alg) {
+            return false;
+        }
         match (&self.material, alg) {
-            (KeyMaterial::Rsa(key), JwsAlgorithm::RS256) => {
+            (KeyMaterial::Rsa(key), JwsAlgorithm::Rs256) => {
                 pkcs1v15::<Sha256>(key, input, signature)
             }
-            (KeyMaterial::Rsa(key), JwsAlgorithm::RS384) => {
+            (KeyMaterial::Rsa(key), JwsAlgorithm::Rs384) => {
                 pkcs1v15::<Sha384>(key, input, signature)
             }
-            (KeyMaterial::Rsa(key), JwsAlgorithm::RS512) => {
+            (KeyMaterial::Rsa(key), JwsAlgorithm::Rs512) => {
                 pkcs1v15::<Sha512>(key, input, signature)
             }
-            (KeyMaterial::Rsa(key), JwsAlgorithm::PS256) => pss::<Sha256>(key, input, signature),
-            (KeyMaterial::Rsa(key), JwsAlgorithm::PS384) => pss::<Sha384>(key, input, signature),
-            (KeyMaterial::Rsa(key), JwsAlgorithm::PS512) => pss::<Sha512>(key, input, signature),
-            (KeyMaterial::P256(key), JwsAlgorithm::ES256) => P256Signature::from_slice(signature)
+            (KeyMaterial::Rsa(key), JwsAlgorithm::Ps256) => pss::<Sha256>(key, input, signature),
+            (KeyMaterial::Rsa(key), JwsAlgorithm::Ps384) => pss::<Sha384>(key, input, signature),
+            (KeyMaterial::Rsa(key), JwsAlgorithm::Ps512) => pss::<Sha512>(key, input, signature),
+            (KeyMaterial::P384(key), JwsAlgorithm::Es384) => P384Signature::from_slice(signature)
                 .is_ok_and(|signature| key.verify(input, &signature).is_ok()),
-            (KeyMaterial::P384(key), JwsAlgorithm::ES384) => P384Signature::from_slice(signature)
-                .is_ok_and(|signature| key.verify(input, &signature).is_ok()),
-            (KeyMaterial::Ed25519(key), JwsAlgorithm::EdDSA) => <[u8; 64]>::try_from(signature)
-                .is_ok_and(|bytes| {
-                    chio_core::crypto::verify_exempt(
-                        key,
-                        chio_core::crypto::ExemptFormat::JwsSigningInput,
-                        input,
-                        &ChioSignature::from_bytes(&bytes),
-                    )
-                    .is_ok()
-                }),
+            (KeyMaterial::MlDsa87(key), JwsAlgorithm::MlDsa87) => {
+                ChioSignature::from_bytes(signature).is_ok_and(|signature| {
+                    verify_exempt(key, ExemptFormat::JwsSigningInput, input, &signature).is_ok()
+                })
+            }
             _ => false,
         }
     }

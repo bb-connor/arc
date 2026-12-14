@@ -2,14 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine;
 use chio_core::canonical::UntrustedJsonText;
-use chio_core::root_authority::{Jwk, JwkCurve, JwkKeyType, JwsAlgorithm};
+use chio_core::root_authority::Jwk;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{MAX_ADMITTED_KEYS, MAX_JWKS_DOCUMENT_BYTES, MIN_RSA_MODULUS_BITS};
+use super::{MAX_ADMITTED_KEYS, MAX_JWKS_DOCUMENT_BYTES};
+use crate::jws_algorithm::{JwsAlgorithm, RsaModulusFloor};
 use crate::root_exchange::jws::VerifyingKey;
 
 /// Why a JWKS document is refused as a whole.
@@ -35,10 +34,11 @@ struct JwksDocument {
 ///
 /// A key is dropped when it does not decode as a public [`Jwk`] once its
 /// `key_ops` and `x5u` members are checked ([`external_jwk`]), declares a
-/// `use` other than `sig`, declares an `alg` its key type cannot carry, is
-/// an RSA key with a modulus below [`MIN_RSA_MODULUS_BITS`], or has no
-/// verification material the exchange can use ([`VerifyingKey::from_jwk`]:
-/// off-curve points, unsupported curves such as P-521). A `kid` named by
+/// `use` other than `sig`, declares an `alg` this boundary refuses or its
+/// key type cannot carry, is an RSA key below the default
+/// [`RsaModulusFloor`], or has no verification material the exchange can
+/// use ([`VerifyingKey::from_jwk`]: off-curve points, P-256, P-521 and OKP
+/// keys). A `kid` named by
 /// more than one entry of the document is dropped with every entry that
 /// names it, whether or not those entries decode or are admissible.
 pub fn admit_jwks_document(bytes: &[u8]) -> Result<Vec<Jwk>, JwksDocumentError> {
@@ -116,39 +116,10 @@ pub(super) fn admit_keys(candidates: Vec<Jwk>) -> Result<Vec<Jwk>, JwksDocumentE
 }
 
 fn key_is_admissible(key: &Jwk) -> bool {
-    if key.alg.is_some_and(|alg| !key_supports(key, alg)) || VerifyingKey::from_jwk(key).is_none() {
-        return false;
-    }
-    match key.kty {
-        JwkKeyType::Rsa => key
-            .n
-            .as_ref()
-            .and_then(|modulus| rsa_modulus_bits(modulus.as_str()))
-            .is_some_and(|bits| bits >= MIN_RSA_MODULUS_BITS),
-        JwkKeyType::Ec | JwkKeyType::Okp => true,
-    }
+    VerifyingKey::from_jwk(key, RsaModulusFloor::default()).is_some()
 }
 
-/// Whether `key` has the type and curve that `alg` signs with.
+/// Whether `key` decodes to material that verifies `alg`.
 pub(super) fn key_supports(key: &Jwk, alg: JwsAlgorithm) -> bool {
-    match alg {
-        JwsAlgorithm::RS256
-        | JwsAlgorithm::RS384
-        | JwsAlgorithm::RS512
-        | JwsAlgorithm::PS256
-        | JwsAlgorithm::PS384
-        | JwsAlgorithm::PS512 => key.kty == JwkKeyType::Rsa,
-        JwsAlgorithm::ES256 => key.kty == JwkKeyType::Ec && key.crv == Some(JwkCurve::P256),
-        JwsAlgorithm::ES384 => key.kty == JwkKeyType::Ec && key.crv == Some(JwkCurve::P384),
-        JwsAlgorithm::ES512 => key.kty == JwkKeyType::Ec && key.crv == Some(JwkCurve::P521),
-        JwsAlgorithm::EdDSA => key.kty == JwkKeyType::Okp && key.crv == Some(JwkCurve::Ed25519),
-    }
-}
-
-/// Significant bits of a base64url big-endian modulus.
-fn rsa_modulus_bits(encoded: &str) -> Option<usize> {
-    let bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
-    let start = bytes.iter().position(|byte| *byte != 0)?;
-    let leading = bytes.get(start)?.leading_zeros() as usize;
-    Some((bytes.len() - start) * 8 - leading)
+    VerifyingKey::from_jwk(key, RsaModulusFloor::default()).is_some_and(|key| key.admits(alg))
 }
