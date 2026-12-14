@@ -1561,6 +1561,120 @@ fn pre_invocation_tripwire_fires_with_an_empty_post_invocation_pipeline() {
         .any(|evidence| evidence.guard_name == "chio-tripwire-pre-invocation"));
 }
 
+/// Retargeted from the deleted post-output scan: the pre-invocation tripwire
+/// derives its event and receipt identity from the presented content and the
+/// request, so distinct arguments separate and an identical call replays
+/// exactly.
+#[test]
+fn tripwire_content_digest_separates_identity_and_replays_exactly() {
+    let events = Arc::new(FakeEvents::new(false));
+    let receipts = Arc::new(FakeSecurityReceipts::new(false));
+    let guard = TripwireGuard::new(
+        Arc::new(FakeDetector {
+            behavior: DetectorBehavior::Match(Digest32::new([25; 32]), Digest32::new([26; 32])),
+        }),
+        tripwire_publisher_with_receipts(events.clone(), receipts.clone()),
+        MissingContextPolicy::Deny,
+    );
+    let base = request();
+    for marker in ["value-first", "value-second", "value-first"] {
+        let mut request = base.clone();
+        request.arguments = serde_json::json!({ "note": marker });
+        let security = security_context(&request);
+        let context = GuardContext::new(&request, &request.capability.scope)
+            .with_security_context(Some(&security));
+        assert_eq!(
+            guard.evaluate(&context).test_unwrap().verdict,
+            Verdict::Deny
+        );
+    }
+
+    let event_bodies = events
+        .events()
+        .into_iter()
+        .map(|event| {
+            serde_json::from_slice::<SecurityEventBody>(event.canonical_body.as_bytes())
+                .unwrap_or_else(|error| panic!("tripwire event body: {error}"))
+        })
+        .collect::<Vec<_>>();
+    let receipt_bodies = receipts.bodies();
+    assert_eq!(event_bodies.len(), 3);
+    assert_eq!(receipt_bodies.len(), 3);
+    assert_ne!(event_bodies[0].event_id, event_bodies[1].event_id);
+    assert_eq!(event_bodies[0], event_bodies[2]);
+    assert_ne!(
+        receipt_bodies[0].evidence_id().test_unwrap(),
+        receipt_bodies[1].evidence_id().test_unwrap()
+    );
+    assert_eq!(receipt_bodies[0], receipt_bodies[2]);
+    for (event, receipt) in event_bodies.iter().zip(receipt_bodies.iter()) {
+        assert_eq!(event.source_receipt_id, receipt.evidence_id().test_unwrap());
+    }
+}
+
+/// Denies odd-numbered responses with one flow denial and even-numbered ones
+/// with another, so each verdict's evidence names its own response.
+struct ParityPostFlow;
+
+impl FlowPostInvocationPort for ParityPostFlow {
+    fn evaluate(&self, input: &FlowPostInvocationInput<'_>) -> Result<(), FlowDenial> {
+        match input.response.get("call").and_then(serde_json::Value::as_u64) {
+            Some(call) if call % 2 == 1 => Err(FlowDenial::PolicyFlowViolation),
+            Some(_) => Err(FlowDenial::ManifestFlowViolation),
+            None => Err(FlowDenial::StateChanged),
+        }
+    }
+}
+
+/// Retargeted from the deleted post-output scan to the surviving flow
+/// post-invocation hook: under concurrency each response keeps its own
+/// verdict and evidence.
+#[test]
+fn atomic_post_evidence_remains_bound_to_each_concurrent_response() {
+    let mut pipeline = PostInvocationPipeline::new();
+    pipeline.add(Box::new(FlowPostInvocationHook::new(
+        Arc::new(ParityPostFlow),
+        MissingContextPolicy::Deny,
+    )));
+    let pipeline = Arc::new(pipeline);
+    let mut workers = Vec::new();
+    for index in 0..16_u64 {
+        let pipeline = Arc::clone(&pipeline);
+        workers.push(std::thread::spawn(move || {
+            let request = request();
+            let security = security_context(&request);
+            let response = serde_json::json!({ "call": index });
+            let context = PostInvocationContext::from_request_with_security_context(
+                &request,
+                Some(0),
+                Some(&security),
+            );
+            let outcome = pipeline.evaluate_with_context_and_evidence(&context, &response);
+            let expected = if index % 2 == 1 {
+                FlowDenial::PolicyFlowViolation
+            } else {
+                FlowDenial::ManifestFlowViolation
+            };
+            let reason = format!("flow blocked: {expected}");
+            assert!(
+                matches!(&outcome.verdict, PostInvocationVerdict::Block(actual) if *actual == reason),
+                "call {index}: {:?}",
+                outcome.verdict
+            );
+            let evidence = outcome.evidence.first().test_unwrap();
+            assert_eq!(outcome.evidence.len(), 1);
+            assert_eq!(evidence.guard_name, "chio-flow-post-invocation");
+            assert_eq!(evidence.details.as_deref(), Some(reason.as_str()));
+        }));
+    }
+    for worker in workers {
+        match worker.join() {
+            Ok(()) => {}
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
+}
+
 #[test]
 fn detector_failure_is_fail_closed() {
     let request = request();

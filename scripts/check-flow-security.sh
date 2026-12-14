@@ -231,6 +231,7 @@ run_exact_target --label "strict manifest" --expected \
   -- cargo test -p chio-manifest --test manifest_admission
 
 run_exact_target --label "security kernel adapters" --expected \
+  atomic_post_evidence_remains_bound_to_each_concurrent_response \
   clear_paths_preserve_allow_decisions \
   concurrent_post_invocation::concurrent_pipeline_calls_keep_their_own_results_and_evidence \
   containment_active_and_store_error_both_prevent_dispatch \
@@ -274,6 +275,7 @@ run_exact_target --label "security kernel adapters" --expected \
   tripwire_arguments::oversized_argument_work_is_refused_before_detector_or_dispatch \
   tripwire_arguments::padded_credentials_next_to_command_delimiters_are_denied \
   tripwire_arguments::padded_credentials_preserve_slashes_and_padding \
+  tripwire_content_digest_separates_identity_and_replays_exactly \
   tripwire_emits_canonical_event_with_existing_observation_receipt_lineage \
   tripwire_event_outage_still_emits_closed_native_observation_receipt \
   tripwire_event_store_outage_preserves_pre_dispatch_deny \

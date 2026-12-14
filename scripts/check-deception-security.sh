@@ -89,6 +89,7 @@ run_exact_target --label "pre-dispatch tripwire adapters" --allow-filtered --exp
   tripwire_arguments::oversized_argument_work_is_refused_before_detector_or_dispatch \
   tripwire_arguments::padded_credentials_next_to_command_delimiters_are_denied \
   tripwire_arguments::padded_credentials_preserve_slashes_and_padding \
+  tripwire_content_digest_separates_identity_and_replays_exactly \
   tripwire_emits_canonical_event_with_existing_observation_receipt_lineage \
   tripwire_event_outage_still_emits_closed_native_observation_receipt \
   tripwire_event_store_outage_preserves_pre_dispatch_deny \

@@ -317,7 +317,7 @@ runner = Path(sys.argv[1])
 work = Path(sys.argv[2])
 source = runner.read_text(encoding="utf-8")
 inventory_line = "  honey_tool_pre_dispatch_denial \\\n"
-missing_line = "  tripwire_emits_canonical_event_with_existing_observation_receipt_lineage \\\n"
+missing_line = "  tripwire_content_digest_separates_identity_and_replays_exactly \\\n"
 if source.count(inventory_line) != 1:
     raise SystemExit("honey-tool inventory line is absent or ambiguous")
 if source.count(missing_line) != 1:
