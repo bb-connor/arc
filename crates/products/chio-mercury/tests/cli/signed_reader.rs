@@ -16,22 +16,25 @@ pub(super) struct SignedEvidence {
     pub(super) cleanup: Vec<PathBuf>,
 }
 
-/// One checkpointed Mercury receipt signed by the `[58; 32]` kernel, exported
-/// with an envelope from the same key, plus its bundle manifest and a trust
-/// file pinning that key.
+/// One checkpointed Mercury receipt signed under the registered Receipt key
+/// and checkpointed under the separate Checkpoint key, exported with a
+/// commitment from the Receipt key, plus its bundle manifest and a trust file
+/// pinning both keys.
 pub(super) fn export_signed_evidence(prefix: &str) -> SignedEvidence {
     let receipt_db_path = unique_path(&format!("{prefix}-db"), ".sqlite3");
     let evidence_dir = unique_path(&format!("{prefix}-export"), "");
     let bundle_manifest = unique_path(&format!("{prefix}-bundle"), ".json");
-    let issuer = Keypair::from_seed(&[58; 32]);
+    let receipt_signer = role_signer(AuthorityRole::Receipt, RECEIPT_SEED);
+    let checkpoint_signer = role_signer(AuthorityRole::Checkpoint, CHECKPOINT_SEED);
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open store");
+        let store =
+            SqliteReceiptStore::open(&receipt_db_path, receipt_trust()).expect("open store");
         let seq = store
             .append_chio_receipt_returning_seq(&mercury_receipt_with_ts(
                 "rcpt-mercury-1",
                 "cap-mercury-proof",
                 100,
-                &issuer,
+                &receipt_signer,
             ))
             .expect("append mercury receipt");
         let canonical = store
@@ -45,7 +48,7 @@ pub(super) fn export_signed_evidence(prefix: &str) -> SignedEvidence {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &issuer,
+            CheckpointSigner::new(&checkpoint_signer).expect("checkpoint signer"),
         )
         .expect("build checkpoint");
         store
@@ -54,7 +57,7 @@ pub(super) fn export_signed_evidence(prefix: &str) -> SignedEvidence {
     }
     export_fixture_package(&receipt_db_path, &evidence_dir);
     write_mercury_bundle_manifest(&bundle_manifest);
-    let trust = kernel_trust_file(&issuer.public_key());
+    let trust = operator_trust_file();
     SignedEvidence {
         cleanup: vec![
             trust.clone(),
@@ -74,9 +77,8 @@ pub(super) fn mercury_proof_export(
     manifests: &[&Path],
     output: &Path,
 ) -> std::process::Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mercury"));
+    let mut command = mercury_command();
     command
-        .current_dir(workspace_root())
         .arg("proof")
         .arg("export")
         .arg("--trust")
@@ -109,7 +111,7 @@ pub(super) fn export_signed_proof_package(prefix: &str) -> (PathBuf, Vec<PathBuf
 pub(super) fn first_signed_receipt(value: &serde_json::Value) -> Option<&serde_json::Value> {
     match value {
         serde_json::Value::Object(map) => {
-            if ["action", "kernel_key", "signature"]
+            if ["action", "signer", "signature"]
                 .iter()
                 .all(|key| map.contains_key(*key))
             {
@@ -125,9 +127,8 @@ pub(super) fn first_signed_receipt(value: &serde_json::Value) -> Option<&serde_j
 fn mercury_verify_succeeds(text: &str, label: &str) -> bool {
     let path = unique_path(&format!("chio-mercury-{label}"), ".json");
     fs::write(&path, text).expect("write package variant");
-    let trust = kernel_trust_file(&Keypair::from_seed(&[58; 32]).public_key());
-    let verify = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let trust = operator_trust_file();
+    let verify = mercury_command()
         .arg("--json")
         .arg("verify")
         .arg("--input")

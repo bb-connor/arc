@@ -1,4 +1,5 @@
 use super::*;
+use crate::proxy::test_custody::VerifiesUnderCustody as _;
 use axum::body::to_bytes;
 use chio_core_types::capability::{
     attenuation::{DelegationLink, DelegationLinkBody},
@@ -6,6 +7,7 @@ use chio_core_types::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
+use chio_core_types::crypto::{Keypair, RoleSigner, Signer};
 use chio_http_core::{
     http_status_scope, AuthMethod, CHIO_HTTP_STATUS_SCOPE_DECISION, CHIO_HTTP_STATUS_SCOPE_FINAL,
 };
@@ -89,13 +91,14 @@ paths:
           description: Deleted
 "#;
 
-fn signed_capability_token_json(issuer: &Keypair, id: &str) -> String {
+fn signed_capability_token_json(issuer: &RoleSigner, id: &str) -> String {
     let now = chrono::Utc::now().timestamp() as u64;
+    let issuer_id = issuer.public_key().test_unwrap().id();
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer_id,
+            subject: issuer_id,
             scope: ChioScope {
                 grants: vec![chio_http_core::http_authority_tool_grant()],
                 ..ChioScope::default()
@@ -180,7 +183,7 @@ fn test_state_with_receipt_db(
     upstream: String,
     receipt_db: Option<&str>,
 ) -> Arc<ProxyState> {
-    let keypair = Keypair::generate();
+    let signers = test_custody::signers();
     let approval_store: Arc<dyn ApprovalStore> = if let Some(path) = receipt_db {
         chio_store_sqlite::initialize_receipt_approval_database(path).test_unwrap();
         Arc::new(SqliteApprovalStore::open_colocated_with_receipt_store(path).test_unwrap())
@@ -189,7 +192,8 @@ fn test_state_with_receipt_db(
     };
     let (receipt_store, receipts, tool_receipts, revoked_capability_ids) =
         if let Some(path) = receipt_db {
-            let store = SqliteReceiptStore::open(path).test_unwrap();
+            let store =
+                SqliteReceiptStore::open(path, signers.receipt_trust().test_unwrap()).test_unwrap();
             let receipts = store.load_receipts().test_unwrap();
             let tool_receipts = store.load_tool_receipts().test_unwrap();
             (
@@ -211,16 +215,18 @@ fn test_state_with_receipt_db(
         ) as Arc<dyn chio_kernel::RevocationStore>,
         None => Arc::new(chio_kernel::InMemoryRevocationStore::new()),
     });
-    let signer_public_key = keypair.public_key();
-    let trusted_capability_issuers = vec![signer_public_key.clone()];
-    let trusted_receipt_signers = vec![signer_public_key];
-    let evaluator = RequestEvaluator::new_ephemeral_with_approval_store(
-        routes,
-        keypair.clone(),
-        "test-policy".to_string(),
-        Arc::clone(&approval_store),
-    )
-    .with_anonymous_reads(true);
+    let trusted_capability_issuers = vec![test_custody::issuer_key()];
+    let receipt_signers = signers.receipt_signers().test_unwrap();
+    let evaluator =
+        RequestEvaluator::new_ephemeral_with_approval_store_and_trusted_capability_issuers(
+            routes,
+            signers.http_authority_signers(),
+            "test-policy".to_string(),
+            Arc::clone(&approval_store),
+            trusted_capability_issuers.clone(),
+        )
+        .test_unwrap()
+        .with_anonymous_reads(true);
     let egress_contract = default_upstream_egress_contract(&upstream).test_unwrap();
     let http_client = client_builder_with_contract(&egress_contract)
         .build()
@@ -229,7 +235,7 @@ fn test_state_with_receipt_db(
         clock: clock::ProxyClock::default(),
         stop: evaluator.stop_control().clone(),
         evaluator,
-        signer_keypair: keypair,
+        signers,
         upstream,
         http_client,
         egress_contract,
@@ -243,7 +249,7 @@ fn test_state_with_receipt_db(
         revocation_store,
         revoked_capability_ids: Mutex::new(revoked_capability_ids),
         trusted_capability_issuers,
-        trusted_receipt_signers,
+        receipt_signers,
         sidecar_control_token: Some(TEST_CONTROL_TOKEN.to_owned()),
         budget_store: None,
         mediation_hold_capable: false,
@@ -291,8 +297,8 @@ fn signed_approval_response_token(
     GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: format!("tok-{approval_id}"),
-            approver: approver.public_key(),
-            subject: subject.public_key(),
+            approver: approver.public_key().id(),
+            subject: subject.public_key().id(),
             governed_intent_hash: "hash-1".to_string(),
             request_id: approval_id.to_string(),
             threshold_proposal_hash: None,
@@ -300,7 +306,10 @@ fn signed_approval_response_token(
             expires_at: now + 600,
             decision,
         },
-        approver,
+        &RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Subject,
+            Arc::new(approver.clone()),
+        ),
     )
     .test_unwrap()
 }
@@ -524,7 +533,10 @@ paths:
 
 #[test]
 fn forwarded_query_string_strips_chio_capability() {
-    let token = signed_capability_token_json(&Keypair::generate(), "cap-query");
+    let token = signed_capability_token_json(
+        &test_custody::role_signer(chio_core_types::crypto::AuthorityRole::Capability, 0x63),
+        "cap-query",
+    );
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("source", "test")
         .append_pair("chio_capability", &token)
@@ -562,7 +574,10 @@ fn extract_caller_identity_rejects_blank_or_padded_credentials() {
 
 #[test]
 fn chio_transport_header_helpers_are_case_insensitive() {
-    let token = signed_capability_token_json(&Keypair::generate(), "cap-header-case");
+    let token = signed_capability_token_json(
+        &test_custody::role_signer(chio_core_types::crypto::AuthorityRole::Capability, 0x63),
+        "cap-header-case",
+    );
     let mut headers = HashMap::new();
     headers.insert("X-CHIO-CAPABILITY".to_string(), token.clone());
     let query = HashMap::new();
@@ -728,7 +743,7 @@ async fn legacy_id_only_approval_submission_is_rejected() -> Result<(), Box<dyn 
         .uri("/approvals/submit").header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(&serde_json::json!({
             "capability_id": "cap-submit-1", "tool_server": "shell", "tool_name": "run_command",
-            "parameter_hash": "a".repeat(64), "requested_by": Keypair::generate().public_key().to_hex(),
+            "parameter_hash": "a".repeat(64), "requested_by": Keypair::generate().public_key().to_text(),
         }))?))?);
     let response = build_app(state.clone()).oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -868,9 +883,7 @@ async fn proxy_handler_denies_without_capability_and_records_receipt() {
         http_status_scope(log.receipts[0].metadata.as_ref()),
         Some(CHIO_HTTP_STATUS_SCOPE_FINAL)
     );
-    assert!(log.receipts[0]
-        .verify_integrity_embedded_key()
-        .test_unwrap());
+    assert!(log.receipts[0].verifies_under_custody());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -901,7 +914,7 @@ async fn proxy_handler_forwards_allowed_requests_and_end_to_end_headers() {
         .header("x-request-id", "req-123")
         .header(
             "x-chio-capability",
-            signed_capability_token_json(&state.signer_keypair, "cap-proxy"),
+            signed_capability_token_json(&test_custody::issuer(), "cap-proxy"),
         )
         .header("x-custom-app", "secret")
         .header("connection", "keep-alive")
@@ -972,7 +985,7 @@ async fn proxy_handler_strips_query_capability_before_forwarding_upstream() {
         }],
         server.base_url(),
     );
-    let token = signed_capability_token_json(&state.signer_keypair, "cap-query");
+    let token = signed_capability_token_json(&test_custody::issuer(), "cap-query");
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("source", "test")
         .append_pair("chio_capability", &token)
@@ -1112,10 +1125,7 @@ async fn sidecar_evaluate_returns_200_with_deny_verdict() {
         .await
         .test_unwrap();
     let evaluation: EvaluateResponse = serde_json::from_slice(&bytes).test_unwrap();
-    assert!(evaluation
-        .receipt
-        .verify_integrity_embedded_key()
-        .test_unwrap());
+    assert!(evaluation.receipt.verifies_under_custody());
     assert!(evaluation.verdict.is_denied());
     assert!(evaluation.receipt.is_denied());
     assert_eq!(
@@ -1135,7 +1145,7 @@ async fn sidecar_evaluate_validates_transport_capability_header() {
         }],
         "http://127.0.0.1:1".to_string(),
     );
-    let token = signed_capability_token_json(&state.signer_keypair, "cap-sidecar");
+    let token = signed_capability_token_json(&test_custody::issuer(), "cap-sidecar");
     let mut body = ChioHttpRequest::new(
         "req-sidecar-allow".to_string(),
         HttpMethod::Post,
@@ -1171,109 +1181,6 @@ async fn sidecar_evaluate_validates_transport_capability_header() {
 }
 
 #[tokio::test]
-async fn sidecar_verify_reports_signature_validity() {
-    let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
-    let receipt = HttpReceipt::sign(
-        chio_http_core::HttpReceiptBody {
-            id: "receipt-verify".to_string(),
-            request_id: "req-verify".to_string(),
-            route_pattern: "/pets".to_string(),
-            method: HttpMethod::Get,
-            caller_identity_hash: "caller-hash".to_string(),
-            session_id: None,
-            verdict: chio_http_core::Verdict::Allow,
-            receipt_kind: chio_core_types::receipt::kinds::ReceiptKind::MediatedDecision,
-            boundary_class: chio_core_types::receipt::kinds::BoundaryClass::Prevent,
-            observation_outcome: None,
-            tool_origin: chio_core_types::receipt::kinds::ToolOrigin::CallerExecuted,
-            redaction_mode: chio_core_types::receipt::kinds::RedactionMode::None,
-            actor_chain: Vec::new(),
-            evidence: Vec::new(),
-            response_status: 200,
-            timestamp: 1_700_000_000,
-            content_hash: chio_core_types::sha256_hex(b"test-content"),
-            policy_hash: "policy".to_string(),
-            trust_level: chio_core_types::receipt::kinds::TrustLevel::Mediated,
-            capability_id: None,
-            metadata: None,
-            kernel_key: state.signer_keypair.public_key(),
-        },
-        &state.signer_keypair,
-    )
-    .test_unwrap();
-    let request = Request::builder()
-        .method("POST")
-        .uri("/chio/verify")
-        .header("content-type", "application/json")
-        .body(Body::from(serde_json::to_vec(&receipt).test_unwrap()))
-        .test_unwrap();
-
-    let response = sidecar_verify_handler(State(state), request).await;
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let bytes = to_bytes(response.into_body(), 1024 * 1024)
-        .await
-        .test_unwrap();
-    let verification: VerifyReceiptResponse = serde_json::from_slice(&bytes).test_unwrap();
-    assert!(verification.signature_valid);
-    assert!(verification.signer_trusted);
-    assert!(verification.authorized);
-    assert!(verification.ok);
-}
-
-#[tokio::test]
-async fn sidecar_verify_does_not_authorize_self_signed_receipts() {
-    let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
-    let keypair = Keypair::generate();
-    let receipt = HttpReceipt::sign(
-        chio_http_core::HttpReceiptBody {
-            id: "receipt-self-signed".to_string(),
-            request_id: "req-self-signed".to_string(),
-            route_pattern: "/pets".to_string(),
-            method: HttpMethod::Get,
-            caller_identity_hash: "caller-hash".to_string(),
-            session_id: None,
-            verdict: chio_http_core::Verdict::Allow,
-            receipt_kind: chio_core_types::receipt::kinds::ReceiptKind::MediatedDecision,
-            boundary_class: chio_core_types::receipt::kinds::BoundaryClass::Prevent,
-            observation_outcome: None,
-            tool_origin: chio_core_types::receipt::kinds::ToolOrigin::CallerExecuted,
-            redaction_mode: chio_core_types::receipt::kinds::RedactionMode::None,
-            actor_chain: Vec::new(),
-            evidence: Vec::new(),
-            response_status: 200,
-            timestamp: 1_700_000_000,
-            content_hash: chio_core_types::sha256_hex(b"test-content"),
-            policy_hash: "policy".to_string(),
-            trust_level: chio_core_types::receipt::kinds::TrustLevel::Mediated,
-            capability_id: None,
-            metadata: None,
-            kernel_key: keypair.public_key(),
-        },
-        &keypair,
-    )
-    .test_unwrap();
-    let request = Request::builder()
-        .method("POST")
-        .uri("/chio/verify")
-        .header("content-type", "application/json")
-        .body(Body::from(serde_json::to_vec(&receipt).test_unwrap()))
-        .test_unwrap();
-
-    let response = sidecar_verify_handler(State(state), request).await;
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let bytes = to_bytes(response.into_body(), 1024 * 1024)
-        .await
-        .test_unwrap();
-    let verification: VerifyReceiptResponse = serde_json::from_slice(&bytes).test_unwrap();
-    assert!(verification.signature_valid);
-    assert!(!verification.signer_trusted);
-    assert!(!verification.authorized);
-    assert!(!verification.ok);
-}
-
-#[tokio::test]
 async fn sidecar_mint_returns_canonical_capability_tokens() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let request = with_authenticated_control_peer(
@@ -1283,7 +1190,7 @@ async fn sidecar_mint_returns_canonical_capability_tokens() {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search", "tool:server-a:fetch:invoke"],
                     "job_uid": "job-uid-1",
                 }))
@@ -1300,13 +1207,13 @@ async fn sidecar_mint_returns_canonical_capability_tokens() {
         .test_unwrap();
     let mint: SidecarMintResponse = serde_json::from_slice(&bytes).test_unwrap();
 
-    assert_eq!(mint.capability.issuer, state.signer_keypair.public_key());
+    assert_eq!(mint.capability.issuer, state.signers.capability_key().id());
     assert_eq!(mint.capability.scope.grants.len(), 2);
     assert_eq!(mint.capability.scope.grants[0].server_id, "*");
     assert_eq!(mint.capability.scope.grants[0].tool_name, "search");
     assert!(mint
         .capability
-        .verify_integrity_embedded_key()
+        .verify_signature(state.signers.capability_key())
         .test_unwrap());
 }
 
@@ -1314,7 +1221,7 @@ async fn sidecar_mint_returns_canonical_capability_tokens() {
 async fn sidecar_mint_reuses_capability_id_for_retry_requests() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let request_body = serde_json::to_vec(&serde_json::json!({
-        "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+        "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
         "scopes": ["tools:search", "tool:server-a:fetch:invoke"],
         "job_uid": "job-uid-1",
         "ttl_seconds": 300,
@@ -1369,7 +1276,7 @@ async fn sidecar_mint_changes_capability_id_for_different_scope_requests() {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -1384,7 +1291,7 @@ async fn sidecar_mint_changes_capability_id_for_different_scope_requests() {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tool:server-a:fetch:invoke"],
                     "job_uid": "job-uid-1",
                 }))
@@ -1509,7 +1416,7 @@ async fn sidecar_release_persists_revocation_and_blocks_reuse() {
         .uri("/pets")
         .header(
             "x-chio-capability",
-            signed_capability_token_json(&reloaded.signer_keypair, "cap-revoked"),
+            signed_capability_token_json(&test_custody::issuer(), "cap-revoked"),
         )
         .body(Body::from(r#"{"name":"fido"}"#))
         .test_unwrap();
@@ -1596,7 +1503,7 @@ async fn sidecar_validate_capability_honors_a_durable_only_revocation() {
         .oneshot(loopback_post(
             "/v1/capabilities",
             serde_json::json!({
-                "subject": Keypair::generate().public_key().to_hex(),
+                "subject": Keypair::generate().public_key().to_text(),
                 "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
                 "ttl_seconds": 600,
             }),
@@ -1728,8 +1635,7 @@ async fn run_refuses_to_start_without_durable_receipts_unless_opted_in() {
         sidecar_control_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(crate::proxy::test_custody::shared_custody()),
         trusted_capability_issuers: Vec::new(),
         approval: None,
         control_url: None,
@@ -1769,8 +1675,7 @@ async fn run_refuses_to_start_with_an_in_memory_receipt_path_unless_opted_in() {
             sidecar_control_token: None,
             dpop_replay_authority: None,
             receipt_retention: None,
-            signer_seed_file: None,
-            signer_seed_hex: None,
+            role_custody: Some(crate::proxy::test_custody::shared_custody()),
             trusted_capability_issuers: Vec::new(),
             approval: None,
             control_url: None,
@@ -1910,7 +1815,7 @@ async fn sidecar_submit_receipt_persists_submitted_job_receipt() {
         stored.metadata.as_ref().test_unwrap()["steps"][0]["pod_name"],
         "demo-pod"
     );
-    assert!(stored.verify_integrity_embedded_key().test_unwrap());
+    assert!(stored.verifies_under_custody());
     // The returned id must be the content-addressed signed id (64-char
     // SHA-256 hex), not the pre-sign UUID. This guarantees clients can
     // look up the submitted job receipt in the receipt log.
@@ -1938,7 +1843,7 @@ async fn sidecar_control_endpoints_reject_non_loopback_callers() {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -2020,7 +1925,7 @@ async fn sidecar_control_endpoints_allow_authenticated_non_loopback_callers() {
             .header("authorization", "Bearer cluster-control-token")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -2089,7 +1994,7 @@ async fn sidecar_control_endpoints_accept_lowercase_bearer_scheme() {
             .header("authorization", "bearer cluster-control-token")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -2116,7 +2021,7 @@ async fn sidecar_control_endpoints_require_bearer_auth_for_loopback_when_configu
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -2153,7 +2058,7 @@ async fn sidecar_control_endpoints_reject_blank_control_token_configuration() {
             .header("authorization", "Bearer ")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -2241,9 +2146,7 @@ async fn proxy_handler_persists_receipts_when_receipt_db_configured() {
     );
     let log = reloaded.receipt_log.lock().await;
     assert_eq!(log.receipts.len(), 1);
-    assert!(log.receipts[0]
-        .verify_integrity_embedded_key()
-        .test_unwrap());
+    assert!(log.receipts[0].verifies_under_custody());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2346,7 +2249,7 @@ async fn sidecar_capabilities_alias_accepts_sdk_body_shape() {
     let subject = Keypair::generate();
 
     let body = serde_json::json!({
-        "subject": subject.public_key().to_hex(),
+        "subject": subject.public_key().to_text(),
         "scope": {
             "grants": [],
             "resource_grants": [],
@@ -2366,7 +2269,7 @@ async fn sidecar_capabilities_alias_accepts_sdk_body_shape() {
         .test_unwrap();
     let token: CapabilityToken = serde_json::from_slice(&bytes).test_unwrap();
     assert!(!token.id.is_empty());
-    assert!(token.verify_integrity_embedded_key().test_unwrap());
+    assert!(token.verifies_under_custody());
 }
 
 #[tokio::test]
@@ -2374,7 +2277,7 @@ async fn sidecar_capabilities_alias_accepts_canonical_body_shape() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
 
     let body = serde_json::json!({
-        "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+        "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
         "scopes": ["filesystem:read"],
         "ttl_seconds": 600,
         "job_uid": "job-canonical-1",
@@ -2390,7 +2293,7 @@ async fn sidecar_capabilities_alias_accepts_canonical_body_shape() {
         .await
         .test_unwrap();
     let token: CapabilityToken = serde_json::from_slice(&bytes).test_unwrap();
-    assert!(token.verify_integrity_embedded_key().test_unwrap());
+    assert!(token.verifies_under_custody());
 }
 
 #[tokio::test]
@@ -2412,7 +2315,7 @@ async fn sidecar_capabilities_alias_rejects_blank_subject() {
 async fn sidecar_validate_capability_returns_valid_for_freshly_minted_token() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
         "ttl_seconds": 600,
     });
@@ -2445,7 +2348,7 @@ async fn sidecar_validate_capability_returns_valid_for_freshly_minted_token() {
 async fn sidecar_validate_capability_refuses_a_padded_token() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
         "ttl_seconds": 600,
     });
@@ -2485,7 +2388,7 @@ async fn sidecar_validate_capability_refuses_a_padded_token() {
 async fn sidecar_validate_capability_rejects_relaxed_expected_scope_constraints() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": {
             "grants": [{
                 "server_id": "files",
@@ -2539,7 +2442,7 @@ async fn sidecar_validate_capability_rejects_relaxed_expected_scope_constraints(
 async fn sidecar_validate_capability_refuses_token_without_schema() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
         "ttl_seconds": 600,
     });
@@ -2584,7 +2487,7 @@ async fn sidecar_validate_capability_reports_revoked_capability() {
     );
 
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
         "ttl_seconds": 600,
     });
@@ -2628,22 +2531,19 @@ async fn sidecar_validate_capability_reports_revoked_capability() {
 /// an ancestor. The leaf is signed by the trusted issuer so it passes the
 /// issuer-trust, signature, and expiry gates; only the ancestor's revocation
 /// status is left for the validate handler to weigh.
-fn child_token_with_chain_ancestor(
-    state: &ProxyState,
-    leaf_id: &str,
-    parent_id: &str,
-) -> CapabilityToken {
+fn chained_token(issuer: &RoleSigner, leaf_id: &str, parent_id: &str) -> CapabilityToken {
     let now = chrono::Utc::now().timestamp() as u64;
-    let delegator = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let delegator =
+        test_custody::role_signer(chio_core_types::crypto::AuthorityRole::Subject, 0x61);
+    let delegatee = test_custody::pin(0x62);
     let link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: parent_id.to_string(),
-            delegator: delegator.public_key(),
-            delegatee: delegatee.public_key(),
+            delegator: delegator.public_key().test_unwrap().id(),
+            delegatee: delegatee.id(),
             attenuations: Vec::new(),
             timestamp: now,
-            scope_hash: None,
+            scope_hash: chio_core_types::sha256_hex(b"parent-scope"),
             aggregate_budget: None,
             cumulative_approval: None,
         },
@@ -2653,17 +2553,27 @@ fn child_token_with_chain_ancestor(
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: leaf_id.to_string(),
-            issuer: state.signer_keypair.public_key(),
-            subject: delegatee.public_key(),
+            issuer: issuer.public_key().test_unwrap().id(),
+            subject: delegatee.id(),
             scope: ChioScope::default(),
             issued_at: now.saturating_sub(60),
             expires_at: now + 3600,
             delegation_chain: vec![link],
             aggregate_invocation_budget: None,
         },
-        &state.signer_keypair,
+        issuer,
     )
     .test_unwrap()
+}
+
+fn child_token_with_chain_ancestor(
+    state: &ProxyState,
+    leaf_id: &str,
+    parent_id: &str,
+) -> CapabilityToken {
+    let _ = state;
+    let issuer = test_custody::issuer();
+    chained_token(&issuer, leaf_id, parent_id)
 }
 
 #[tokio::test]
@@ -2724,40 +2634,11 @@ async fn sidecar_validate_capability_accepts_live_delegation_chain() {
 #[tokio::test]
 async fn sidecar_validate_capability_checks_issuer_trust_before_walking_chain() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
-    let untrusted_issuer = Keypair::generate();
+    let untrusted_issuer =
+        test_custody::role_signer(chio_core_types::crypto::AuthorityRole::Capability, 0x60);
     let parent_id = "cap-parent-untrusted";
 
-    let now = chrono::Utc::now().timestamp() as u64;
-    let delegator = Keypair::generate();
-    let delegatee = Keypair::generate();
-    let link = DelegationLink::sign(
-        DelegationLinkBody {
-            capability_id: parent_id.to_string(),
-            delegator: delegator.public_key(),
-            delegatee: delegatee.public_key(),
-            attenuations: Vec::new(),
-            timestamp: now,
-            scope_hash: None,
-            aggregate_budget: None,
-            cumulative_approval: None,
-        },
-        &delegator,
-    )
-    .test_unwrap();
-    let child = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "cap-child-untrusted".to_string(),
-            issuer: untrusted_issuer.public_key(),
-            subject: delegatee.public_key(),
-            scope: ChioScope::default(),
-            issued_at: now.saturating_sub(60),
-            expires_at: now + 3600,
-            delegation_chain: vec![link],
-            aggregate_invocation_budget: None,
-        },
-        &untrusted_issuer,
-    )
-    .test_unwrap();
+    let child = chained_token(&untrusted_issuer, "cap-child-untrusted", parent_id);
 
     // Revoke the ancestor. A handler that walks the chain before the issuer
     // gate would surface this; the correct order never reaches it.
@@ -2793,7 +2674,8 @@ async fn sidecar_validate_capability_checks_issuer_trust_before_walking_chain() 
 #[tokio::test]
 async fn sidecar_validate_capability_rejects_untrusted_issuer() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
-    let untrusted_issuer = Keypair::generate();
+    let untrusted_issuer =
+        test_custody::role_signer(chio_core_types::crypto::AuthorityRole::Capability, 0x60);
     let token_json = signed_capability_token_json(&untrusted_issuer, "cap-untrusted");
     let validate_body: serde_json::Value = serde_json::from_str(&token_json).test_unwrap();
 
@@ -2837,88 +2719,6 @@ async fn sidecar_attenuate_capability_fails_closed_without_subject_signer() {
 }
 
 #[tokio::test]
-async fn sidecar_verify_receipt_round_trips_a_signed_chio_receipt() {
-    let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
-
-    let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
-        "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
-        "ttl_seconds": 600,
-    });
-    let mint_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/capabilities", mint_body))
-        .await
-        .test_unwrap();
-    let token: CapabilityToken = serde_json::from_slice(
-        &to_bytes(mint_response.into_body(), 1024 * 1024)
-            .await
-            .test_unwrap(),
-    )
-    .test_unwrap();
-
-    let evaluate_body = serde_json::json!({
-        "capability_id": token.id,
-        "tool_server": "fs",
-        "tool_name": "read",
-        "parameters": {"path": "/etc/hostname"},
-    });
-    let evaluate_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/evaluate/advisory", evaluate_body))
-        .await
-        .test_unwrap();
-    assert_eq!(evaluate_response.status(), StatusCode::OK);
-    assert_eq!(
-        evaluate_response
-            .headers()
-            .get(CHIO_TRUST_LEVEL_HEADER)
-            .and_then(|value| value.to_str().ok()),
-        Some("advisory")
-    );
-    let receipt_bytes = to_bytes(evaluate_response.into_body(), 1024 * 1024)
-        .await
-        .test_unwrap();
-    let (_body, receipt) = parse_advisory_evaluation_body(&receipt_bytes);
-    assert!(receipt.verify_integrity_embedded_key().test_unwrap());
-    assert_eq!(receipt.capability_id, token.id);
-    // The sidecar advisory path emits advisory receipts (no decision)
-    // so v1 authority gates cannot mistake the result for a kernel-
-    // mediated authorization.
-    assert!(receipt.decision.is_none());
-    assert_eq!(receipt.receipt_kind, ReceiptKind::AdvisoryEvaluation);
-    assert_eq!(receipt.boundary_class, BoundaryClass::AdvisoryOnly);
-    assert_eq!(receipt.trust_level, TrustLevel::Advisory);
-    assert_eq!(
-        receipt.observation_outcome,
-        Some(ObservationOutcome::Evaluated)
-    );
-    assert!(!receipt.is_allowed());
-
-    // Now feed it back through `/v1/receipts/verify`.
-    let verify_body = serde_json::to_value(&receipt).test_unwrap();
-    let verify_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/receipts/verify", verify_body))
-        .await
-        .test_unwrap();
-    assert_eq!(verify_response.status(), StatusCode::OK);
-    let verify_json: serde_json::Value = serde_json::from_slice(
-        &to_bytes(verify_response.into_body(), 1024 * 1024)
-            .await
-            .test_unwrap(),
-    )
-    .test_unwrap();
-    assert_eq!(verify_json["valid"], false);
-    let verification: VerifyReceiptResponse = serde_json::from_value(verify_json).test_unwrap();
-    assert!(verification.signature_valid);
-    assert!(verification.signer_trusted);
-    assert!(!verification.authorized);
-    assert!(!verification.ok);
-    assert_eq!(verification.receipt_kind, "advisory_evaluation");
-    assert_eq!(verification.boundary_class, "advisory_only");
-    assert_eq!(verification.trust_level, "advisory");
-    assert_eq!(verification.result, "none");
-}
-
-#[tokio::test]
 async fn sidecar_evaluate_advisory_route_wraps_non_authorization_response() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let evaluate_body = serde_json::json!({
@@ -2959,7 +2759,10 @@ async fn sidecar_evaluate_advisory_route_wraps_non_authorization_response() {
 
 #[tokio::test]
 async fn sidecar_advisory_json_fallback_preserves_trust_header() {
-    let signer = Keypair::generate();
+    let signer = test_custody::role_signer(
+        chio_core_types::crypto::AuthorityRole::Receipt,
+        test_custody::RECEIPT,
+    );
     let parameters = serde_json::json!({"path": "/etc/hostname"});
     let parameter_hash = chio_core_types::canonical_json_bytes(&parameters)
         .map(|canonical| chio_core_types::sha256_hex(&canonical))
@@ -2990,8 +2793,8 @@ async fn sidecar_advisory_json_fallback_preserves_trust_header() {
             metadata: None,
             trust_level: TrustLevel::Advisory,
             tenant_id: None,
-            kernel_key: signer.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key().test_unwrap().id(),
+            subject: None,
         },
         &signer,
     )
@@ -3015,256 +2818,6 @@ async fn sidecar_advisory_json_fallback_preserves_trust_header() {
 }
 
 #[tokio::test]
-async fn sidecar_verify_receipt_rejects_untrusted_signer() {
-    let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
-    let attacker = Keypair::generate();
-    let parameters = serde_json::json!({"path": "/etc/hostname"});
-    let parameter_hash = chio_core_types::canonical_json_bytes(&parameters)
-        .map(|canonical| chio_core_types::sha256_hex(&canonical))
-        .test_unwrap();
-    let receipt = ChioReceipt::sign(
-        ChioReceiptBody {
-            id: uuid::Uuid::now_v7().to_string(),
-            timestamp: chrono::Utc::now().timestamp() as u64,
-            capability_id: "cap-attacker".to_string(),
-            tool_server: "fs".to_string(),
-            tool_name: "read".to_string(),
-            action: ToolCallAction {
-                parameters,
-                parameter_hash,
-            },
-            decision: Some(Decision::Allow),
-            receipt_kind: ReceiptKind::MediatedDecision,
-            boundary_class: BoundaryClass::Prevent,
-            observation_outcome: None,
-            tool_origin: ToolOrigin::CallerExecuted,
-            redaction_mode: RedactionMode::None,
-            actor_chain: Vec::new(),
-            content_hash: chio_core_types::sha256_hex(b"forged-request-body"),
-            policy_hash: manual_receipt_policy_hash("forged_sidecar_receipt_test"),
-            evidence: Vec::new(),
-            metadata: None,
-            trust_level: TrustLevel::Mediated,
-            tenant_id: None,
-            kernel_key: attacker.public_key(),
-            bbs_projection_version: None,
-        },
-        &attacker,
-    )
-    .test_unwrap();
-    assert!(receipt.verify_integrity_embedded_key().test_unwrap());
-
-    let verify_body = serde_json::to_value(&receipt).test_unwrap();
-    let verify_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/receipts/verify", verify_body))
-        .await
-        .test_unwrap();
-    assert_eq!(verify_response.status(), StatusCode::OK);
-    let verify_json: serde_json::Value = serde_json::from_slice(
-        &to_bytes(verify_response.into_body(), 1024 * 1024)
-            .await
-            .test_unwrap(),
-    )
-    .test_unwrap();
-    assert_eq!(verify_json["valid"], false);
-    assert!(verify_json["reason"]
-        .as_str()
-        .test_unwrap()
-        .contains("signer is not trusted"));
-
-    let verification: VerifyReceiptResponse = serde_json::from_value(verify_json).test_unwrap();
-    assert!(verification.signature_valid);
-    assert!(!verification.signer_trusted);
-    assert!(!verification.authorized);
-    assert!(!verification.ok);
-}
-
-#[tokio::test]
-async fn sidecar_verify_receipt_rejects_capability_issuer_as_receipt_signer() {
-    let attacker = Keypair::generate();
-    let mut state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
-    Arc::get_mut(&mut state)
-        .test_expect("state is not shared yet")
-        .trusted_capability_issuers
-        .push(attacker.public_key());
-
-    let parameters = serde_json::json!({"path": "/etc/hostname"});
-    let action = ToolCallAction::from_parameters(parameters).test_unwrap();
-    let receipt = ChioReceipt::sign(
-        ChioReceiptBody {
-            id: uuid::Uuid::now_v7().to_string(),
-            timestamp: chrono::Utc::now().timestamp() as u64,
-            capability_id: "cap-attacker".to_string(),
-            tool_server: "fs".to_string(),
-            tool_name: "read".to_string(),
-            action,
-            decision: Some(Decision::Allow),
-            receipt_kind: ReceiptKind::MediatedDecision,
-            boundary_class: BoundaryClass::Prevent,
-            observation_outcome: None,
-            tool_origin: ToolOrigin::CallerExecuted,
-            redaction_mode: RedactionMode::None,
-            actor_chain: Vec::new(),
-            content_hash: chio_core_types::sha256_hex(b"forged-request-body"),
-            policy_hash: manual_receipt_policy_hash("forged_capability_issuer_receipt_test"),
-            evidence: Vec::new(),
-            metadata: None,
-            trust_level: TrustLevel::Mediated,
-            tenant_id: None,
-            kernel_key: attacker.public_key(),
-            bbs_projection_version: None,
-        },
-        &attacker,
-    )
-    .test_unwrap();
-
-    let verify_body = serde_json::to_value(&receipt).test_unwrap();
-    let verify_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/receipts/verify", verify_body))
-        .await
-        .test_unwrap();
-    assert_eq!(verify_response.status(), StatusCode::OK);
-    let verify_json: serde_json::Value = serde_json::from_slice(
-        &to_bytes(verify_response.into_body(), 1024 * 1024)
-            .await
-            .test_unwrap(),
-    )
-    .test_unwrap();
-    assert_eq!(verify_json["valid"], false);
-    assert!(verify_json["reason"]
-        .as_str()
-        .test_unwrap()
-        .contains("signer is not trusted"));
-
-    let verification: VerifyReceiptResponse = serde_json::from_value(verify_json).test_unwrap();
-    assert!(verification.signature_valid);
-    assert!(!verification.signer_trusted);
-    assert!(!verification.authorized);
-    assert!(!verification.ok);
-}
-
-#[tokio::test]
-async fn sidecar_verify_receipt_rejects_action_parameter_hash_mismatch() {
-    let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
-    let parameters = serde_json::json!({"path": "/etc/hostname"});
-    let receipt = ChioReceipt::sign(
-        ChioReceiptBody {
-            id: uuid::Uuid::now_v7().to_string(),
-            timestamp: chrono::Utc::now().timestamp() as u64,
-            capability_id: "cap-sidecar".to_string(),
-            tool_server: "fs".to_string(),
-            tool_name: "read".to_string(),
-            action: ToolCallAction {
-                parameters,
-                parameter_hash: "0".repeat(64),
-            },
-            decision: Some(Decision::Allow),
-            receipt_kind: ReceiptKind::MediatedDecision,
-            boundary_class: BoundaryClass::Prevent,
-            observation_outcome: None,
-            tool_origin: ToolOrigin::CallerExecuted,
-            redaction_mode: RedactionMode::None,
-            actor_chain: Vec::new(),
-            content_hash: chio_core_types::sha256_hex(b"trusted-request-body"),
-            policy_hash: manual_receipt_policy_hash("bad_action_hash_receipt_test"),
-            evidence: Vec::new(),
-            metadata: None,
-            trust_level: TrustLevel::Mediated,
-            tenant_id: None,
-            kernel_key: state.signer_keypair.public_key(),
-            bbs_projection_version: None,
-        },
-        &state.signer_keypair,
-    )
-    .test_unwrap();
-    assert!(receipt.verify_integrity_embedded_key().test_unwrap());
-
-    let verify_body = serde_json::to_value(&receipt).test_unwrap();
-    let verify_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/receipts/verify", verify_body))
-        .await
-        .test_unwrap();
-    assert_eq!(verify_response.status(), StatusCode::OK);
-    let verify_json: serde_json::Value = serde_json::from_slice(
-        &to_bytes(verify_response.into_body(), 1024 * 1024)
-            .await
-            .test_unwrap(),
-    )
-    .test_unwrap();
-    assert_eq!(verify_json["valid"], false);
-    assert!(verify_json["reason"]
-        .as_str()
-        .test_unwrap()
-        .contains("parameter_hash"));
-
-    let verification: VerifyReceiptResponse = serde_json::from_value(verify_json).test_unwrap();
-    assert!(verification.signature_valid);
-    assert!(verification.signer_trusted);
-    assert!(verification.receipt_id_valid);
-    assert!(!verification.parameter_hash_valid);
-    assert!(!verification.authorized);
-    assert!(!verification.ok);
-}
-
-#[tokio::test]
-async fn sidecar_verify_receipt_rejects_expected_decision_mismatch() {
-    let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
-
-    let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
-        "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
-        "ttl_seconds": 600,
-    });
-    let mint_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/capabilities", mint_body))
-        .await
-        .test_unwrap();
-    let token: CapabilityToken = serde_json::from_slice(
-        &to_bytes(mint_response.into_body(), 1024 * 1024)
-            .await
-            .test_unwrap(),
-    )
-    .test_unwrap();
-
-    let evaluate_body = serde_json::json!({
-        "capability_id": token.id,
-        "tool_server": "fs",
-        "tool_name": "read",
-        "parameters": {"path": "/etc/hostname"},
-    });
-    let evaluate_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/evaluate/advisory", evaluate_body))
-        .await
-        .test_unwrap();
-    let receipt_bytes = to_bytes(evaluate_response.into_body(), 1024 * 1024)
-        .await
-        .test_unwrap();
-    let (_body, receipt) = parse_advisory_evaluation_body(&receipt_bytes);
-
-    let mut verify_body = serde_json::to_value(&receipt).test_unwrap();
-    verify_body
-        .as_object_mut()
-        .test_unwrap()
-        .insert("expected_decision".to_string(), serde_json::json!("deny"));
-
-    let verify_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/receipts/verify", verify_body))
-        .await
-        .test_unwrap();
-    let verify_json: serde_json::Value = serde_json::from_slice(
-        &to_bytes(verify_response.into_body(), 1024 * 1024)
-            .await
-            .test_unwrap(),
-    )
-    .test_unwrap();
-    assert_eq!(verify_json["valid"], false);
-    assert!(verify_json["reason"]
-        .as_str()
-        .test_unwrap()
-        .contains("does not match"));
-}
-
-#[tokio::test]
 async fn sidecar_evaluate_tool_call_denies_revoked_capability() {
     let (_receipt_dir, receipt_db) = temp_receipt_db_path();
     let state = test_state_with_receipt_db(
@@ -3274,7 +2827,7 @@ async fn sidecar_evaluate_tool_call_denies_revoked_capability() {
     );
 
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
         "ttl_seconds": 600,
     });
@@ -3332,7 +2885,7 @@ async fn sidecar_evaluate_tool_call_denies_revoked_capability() {
         .and_then(|m| m.get("advisory_check_outcome"))
         .and_then(|v| v.as_str());
     assert_eq!(alias_outcome, Some("capability_revoked"));
-    assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+    assert!(receipt.verifies_under_custody());
 
     let log = state.tool_receipt_log.lock().await;
     assert_eq!(log.receipts.len(), 1);
@@ -3404,7 +2957,7 @@ async fn ap23_invalid_approval_requester_is_rejected() -> Result<(), Box<dyn std
             .uri("/approvals/submit")
             .header("content-type", "application/json")
             .body(Body::from(serde_json::to_vec(&serde_json::json!({
-                "capability": serde_json::from_str::<serde_json::Value>(&signed_capability_token_json(&state.signer_keypair, "cap-invalid-requester"))?,
+                "capability": serde_json::from_str::<serde_json::Value>(&signed_capability_token_json(&test_custody::issuer(), "cap-invalid-requester"))?,
                 "tool_server": "shell",
                 "tool_name": "run_command",
                 "parameters": {},
@@ -3436,3 +2989,9 @@ mod path_authority;
 
 #[path = "tests/receipt_evidence.rs"]
 mod receipt_evidence;
+
+#[path = "tests/receipt_verification.rs"]
+mod receipt_verification;
+
+#[path = "tests/sidecar_roles.rs"]
+mod sidecar_roles;

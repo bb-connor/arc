@@ -351,7 +351,6 @@ chio-settle = { version = "=0.1.0", path = "crates/economy/chio-settle" }
 chio-security-types = { version = "=0.1.0", path = "crates/security/chio-security-types" }
 chio-security-kernel = { version = "=0.1.0", path = "crates/security/chio-security-kernel" }
 chio-semantic-contracts = { version = "=0.1.0", path = "crates/security/chio-semantic-contracts" }
-chio-active-response-authority = { version = "=0.1.0", path = "crates/security/chio-active-response-authority" }
 chio-secure-ipc = { version = "=0.1.0", path = "crates/security/chio-secure-ipc" }
 chio-tls = { version = "=0.1.0", path = "crates/security/chio-tls" }
 chio-pki = { version = "=0.1.0", path = "crates/security/chio-pki" }
