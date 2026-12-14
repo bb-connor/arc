@@ -243,6 +243,7 @@ run_exact_target --label "security kernel adapters" --expected \
   flow_pre_dispatch_hook_maps_outcome_persistence_to_non_retryable_recovery \
   generic_pre_invocation_adapter_fails_closed_without_declassification_store \
   pinned_workload_capability_requires_exact_signed_live_context \
+  pre_invocation_tripwire_fires_with_an_empty_post_invocation_pipeline \
   public_entrypoint_propagates_authoritative_context_pre_and_post \
   request_lifecycle_linearizes_release_after_post_invocation_block \
   security_callbacks::caller_reservation_rejects_live_security_hook_before_acquiring_it \

@@ -1532,6 +1532,35 @@ fn containment_active_and_store_error_both_prevent_dispatch() {
     }
 }
 
+/// The signed watermark post-output scan is deleted (role table D1). Active
+/// defense keeps its pre-invocation tripwire: with an empty post-invocation
+/// pipeline a registered decoy still denies before the server runs.
+#[test]
+fn pre_invocation_tripwire_fires_with_an_empty_post_invocation_pipeline() {
+    let (mut kernel, request, invocations) = kernel_with_server();
+    let events = Arc::new(FakeEvents::new(false));
+    kernel.add_guard(Box::new(TripwireGuard::new(
+        Arc::new(FakeDetector {
+            behavior: DetectorBehavior::Match(Digest32::new([7; 32]), Digest32::new([8; 32])),
+        }),
+        tripwire_publisher(events.clone()),
+        MissingContextPolicy::Deny,
+    )));
+    assert!(kernel.post_invocation_hook_names().is_empty());
+    let response = kernel
+        .evaluate_tool_call_blocking_with_security_context(&request, &security_context(&request))
+        .test_unwrap();
+    assert_eq!(response.verdict, Verdict::Deny);
+    assert_eq!(response.output, None);
+    assert_eq!(invocations.load(Ordering::SeqCst), 0);
+    assert_eq!(events.appends.load(Ordering::SeqCst), 1);
+    assert!(response
+        .receipt
+        .evidence
+        .iter()
+        .any(|evidence| evidence.guard_name == "chio-tripwire-pre-invocation"));
+}
+
 #[test]
 fn detector_failure_is_fail_closed() {
     let request = request();

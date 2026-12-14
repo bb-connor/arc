@@ -73,6 +73,7 @@ run_exact_target --label "decoy registry key rotation" --expected \
   -- cargo test -p chio-decoy --test registry_key_rotation
 
 run_exact_target --label "pre-dispatch tripwire adapters" --allow-filtered --expected \
+  pre_invocation_tripwire_fires_with_an_empty_post_invocation_pipeline \
   tripwire_arguments::argument_detector_failure_prevents_dispatch_without_fabricating_a_hit \
   tripwire_arguments::argument_object_keys_are_inspected \
   tripwire_arguments::browser_cookie_argument_is_denied_before_dispatch_with_evidence \
