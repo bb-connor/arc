@@ -88,10 +88,22 @@ pub enum WasmGuardError {
     #[error("unrecognized WASM format: neither core module nor component")]
     UnrecognizedFormat,
 
-    /// Ed25519 signature verification (or the surrounding envelope check)
-    /// failed for a WASM guard module. Emitted by the signing path.
+    /// Module signature verification (or the surrounding statement check)
+    /// failed for a WASM guard module.
     #[error("signature verification failed: {0}")]
     SignatureVerification(String),
+
+    /// The host configured no trusted guard module keys.
+    #[error("guard_module_trusted_signers_unconfigured configure at least one guard module publisher key")]
+    GuardModuleTrustedSignersUnconfigured,
+
+    /// The pinned module signer is not a trusted guard module key.
+    #[error("guard_module_signer_untrusted guard module signer {0} is not pinned")]
+    GuardModuleSignerUntrusted(String),
+
+    /// Signing a module statement failed or was refused.
+    #[error("module signing failed: {0}")]
+    ModuleSigning(String),
 }
 
 #[cfg(test)]

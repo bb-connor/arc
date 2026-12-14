@@ -1,45 +1,25 @@
-//! Sigstore verification wiring for cached and streamed guard artifacts.
+//! Guard module admission for cached and pulled guard artifacts.
 //!
-//! This module is intentionally thin. It receives the shared
-//! `chio_attest_verify::AttestVerifier` trait object, forwards bytes to that
-//! trait, and maps every verifier failure into a fail-closed registry error.
+//! The registry has no signature verifier of its own. It passes the exact
+//! module bytes it read, once, and the config's signed statement to
+//! [`chio_wasm_guards::verify_signed_module`], the one guard module verifier,
+//! and builds a [`GuardModuleAdmission`] only from the
+//! [`VerifiedModule`] that verifier returns. Trusted keys and the expected
+//! signer, name and version come from the host, never from downloaded
+//! material.
 
-use chio_attest_verify::AttestError;
+use chio_core_types::crypto::KeyId;
+use chio_wasm_guards::{
+    parse_manifest, verify_signed_module, TrustedGuardModuleKeys, VerifiedModule,
+};
 use serde::Serialize;
 
-use crate::cache::GuardCacheLayout;
+use crate::cache::ValidatedCacheEntry;
 use crate::oci::{GuardRegistryError, Result};
-use crate::{AttestVerifier, ExpectedIdentity, VerifiedAttestation};
+use crate::publish::GuardArtifactConfig;
 
 /// Structured event name emitted for every guard load verification path.
 pub const CHIO_GUARD_VERIFY_EVENT: &str = "chio.guard.verify";
-
-/// Stable reason used when Sigstore metadata was verified but Rekor inclusion
-/// was not independently verified by Chio.
-pub const REKOR_INCLUSION_UNVERIFIED_REASON: &str = "rekor-inclusion-unverified";
-
-/// Verification path selected for a guard load.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum GuardVerificationKind {
-    /// Ed25519 manifest signature verification only.
-    Ed25519Only,
-    /// Sigstore bundle verification only.
-    SigstoreOnly,
-    /// Ed25519 and Sigstore both verified and reconciled.
-    DualVerified,
-}
-
-impl GuardVerificationKind {
-    /// Stable wire label for structured load events.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Ed25519Only => "ed25519-only",
-            Self::SigstoreOnly => "sigstore-only",
-            Self::DualVerified => "dual-verified",
-        }
-    }
-}
 
 /// Result carried by a structured guard load event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -88,339 +68,170 @@ pub struct GuardLoadEvent {
     pub event: &'static str,
     /// Allow or deny result.
     pub result: GuardLoadEventResult,
-    /// Verification path selected for the load.
-    pub verification: GuardVerificationKind,
     /// Network or offline cache source.
     pub source: GuardLoadSource,
-    /// Pinned cache or OCI digest associated with the load.
+    /// Pinned OCI manifest digest associated with the load.
     pub digest: String,
-    /// Verified artifact digest, when verification reached a signed artifact.
-    pub subject_digest_sha256: Option<String>,
-    /// Verified signer identity, when verification reached a signer identity.
-    pub identity: Option<String>,
-    /// Whether Chio independently verified Rekor inclusion for a Sigstore path.
-    pub rekor_inclusion_verified: Option<bool>,
+    /// Verified module SHA-256 (lowercase hex), on allow only.
+    pub module_sha256: Option<String>,
+    /// Verified publisher key id (lowercase hex), on allow only.
+    pub signer: Option<String>,
     /// Stable denial reason for fail-closed events.
     pub reason: Option<String>,
 }
 
 impl GuardLoadEvent {
-    /// Build an allow event from a verified signature assertion.
+    /// Build an allow event from a module admission.
     pub fn allow(
-        verification: GuardVerificationKind,
         source: GuardLoadSource,
         digest: impl Into<String>,
-        assertion: &GuardVerifiedSignature,
+        admission: &GuardModuleAdmission,
     ) -> Self {
         Self {
             event: CHIO_GUARD_VERIFY_EVENT,
             result: GuardLoadEventResult::Allow,
-            verification,
             source,
             digest: digest.into(),
-            subject_digest_sha256: Some(sha256_hex(&assertion.digest_sha256)),
-            identity: Some(assertion.identity.clone()),
-            rekor_inclusion_verified: None,
-            reason: None,
-        }
-    }
-
-    /// Build an allow event from a complete verification report.
-    pub fn allow_report(
-        source: GuardLoadSource,
-        digest: impl Into<String>,
-        report: &GuardVerificationReport,
-    ) -> Self {
-        Self {
-            event: CHIO_GUARD_VERIFY_EVENT,
-            result: GuardLoadEventResult::Allow,
-            verification: report.kind,
-            source,
-            digest: digest.into(),
-            subject_digest_sha256: Some(sha256_hex(&report.assertion.digest_sha256)),
-            identity: Some(report.assertion.identity.clone()),
-            rekor_inclusion_verified: report.rekor_inclusion_verified,
+            module_sha256: Some(admission.module_sha256().to_owned()),
+            signer: Some(admission.signer().to_hex()),
             reason: None,
         }
     }
 
     /// Build a deny event for a fail-closed load path.
-    pub fn deny(
-        verification: GuardVerificationKind,
-        source: GuardLoadSource,
-        digest: impl Into<String>,
-        reason: impl Into<String>,
-    ) -> Self {
+    pub fn deny(source: GuardLoadSource, digest: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
             event: CHIO_GUARD_VERIFY_EVENT,
             result: GuardLoadEventResult::Deny,
-            verification,
             source,
             digest: digest.into(),
-            subject_digest_sha256: None,
-            identity: None,
-            rekor_inclusion_verified: None,
-            reason: Some(reason.into()),
-        }
-    }
-
-    /// Build a deny event from a verification report that reached signer
-    /// metadata but did not satisfy the admission contract.
-    pub fn deny_report(
-        source: GuardLoadSource,
-        digest: impl Into<String>,
-        report: &GuardVerificationReport,
-        reason: impl Into<String>,
-    ) -> Self {
-        Self {
-            event: CHIO_GUARD_VERIFY_EVENT,
-            result: GuardLoadEventResult::Deny,
-            verification: report.kind,
-            source,
-            digest: digest.into(),
-            subject_digest_sha256: Some(sha256_hex(&report.assertion.digest_sha256)),
-            identity: Some(report.assertion.identity.clone()),
-            rekor_inclusion_verified: report.rekor_inclusion_verified,
+            module_sha256: None,
+            signer: None,
             reason: Some(reason.into()),
         }
     }
 }
 
-/// Normalized assertion produced by one verified signing mode.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GuardVerifiedSignature {
-    /// SHA-256 digest of the verified artifact bytes.
-    pub digest_sha256: [u8; 32],
-    /// Normalized signer identity for reconciliation and audit.
-    pub identity: String,
-}
-
-impl GuardVerifiedSignature {
-    /// Build a normalized assertion from a Sigstore attestation.
-    pub fn from_sigstore(attestation: &VerifiedAttestation) -> Self {
-        Self {
-            digest_sha256: attestation.subject_digest_sha256,
-            identity: attestation.certificate_identity.clone(),
-        }
-    }
-}
-
-/// Successful verification report for one load path.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GuardVerificationReport {
-    /// Verification path that produced this report.
-    pub kind: GuardVerificationKind,
-    /// Normalized verified signature assertion.
-    pub assertion: GuardVerifiedSignature,
-    /// Whether Chio independently verified Rekor inclusion for Sigstore paths.
-    ///
-    /// `None` means the path has no Sigstore component.
-    pub rekor_inclusion_verified: Option<bool>,
-}
-
-impl GuardVerificationReport {
-    /// Report a successful Ed25519-only verification.
-    pub fn ed25519_only(assertion: GuardVerifiedSignature) -> Self {
-        Self {
-            kind: GuardVerificationKind::Ed25519Only,
-            assertion,
-            rekor_inclusion_verified: None,
-        }
-    }
-
-    /// Report a successful Sigstore-only verification.
-    pub fn sigstore_only(attestation: &VerifiedAttestation) -> Self {
-        Self {
-            kind: GuardVerificationKind::SigstoreOnly,
-            assertion: GuardVerifiedSignature::from_sigstore(attestation),
-            rekor_inclusion_verified: Some(attestation.rekor_inclusion_verified),
-        }
-    }
-
-    /// Whether this report satisfies the default guard load admission contract.
-    ///
-    /// Ed25519-only loads have no Sigstore component. Sigstore-only and
-    /// dual-verified loads must carry Chio-verified Rekor inclusion.
-    pub fn admits_guard_load(&self) -> bool {
-        match self.kind {
-            GuardVerificationKind::Ed25519Only => true,
-            GuardVerificationKind::SigstoreOnly | GuardVerificationKind::DualVerified => {
-                self.rekor_inclusion_verified == Some(true)
-            }
-        }
-    }
-}
-
-/// Guard-registry wrapper around the shared attestation verifier.
-pub struct GuardSigstoreVerifier<'a> {
-    verifier: &'a dyn AttestVerifier,
-    expected: &'a ExpectedIdentity,
-}
-
-impl<'a> GuardSigstoreVerifier<'a> {
-    /// Create a verifier wrapper from injected trust-boundary dependencies.
-    pub fn new(verifier: &'a dyn AttestVerifier, expected: &'a ExpectedIdentity) -> Self {
-        Self { verifier, expected }
-    }
-
-    /// Verify cached `module.wasm` and `sigstore-bundle.json` bytes for
-    /// admission.
-    ///
-    /// This is the normal on-disk cache path. The shared attestation verifier
-    /// validates the Fulcio chain, expected identity, artifact signature, and
-    /// Rekor transparency-entry consistency. Chio denies admission unless
-    /// [`VerifiedAttestation::rekor_inclusion_verified`] is `true`.
-    pub fn verify_bundle(
-        &self,
-        artifact: &[u8],
-        bundle_json: &[u8],
-    ) -> Result<VerifiedAttestation> {
-        let attestation = self.verify_bundle_report_only(artifact, bundle_json)?;
-        require_rekor_inclusion_verified(&attestation)?;
-        Ok(attestation)
-    }
-
-    /// Verify cached bundle material only for reporting or diagnostics.
-    ///
-    /// This method preserves the shared verifier's honest metadata even when
-    /// Rekor inclusion is not Chio-verified. It is not an admission API.
-    pub fn verify_bundle_report_only(
-        &self,
-        artifact: &[u8],
-        bundle_json: &[u8],
-    ) -> Result<VerifiedAttestation> {
-        self.verifier
-            .verify_bundle(artifact, bundle_json, self.expected)
-            .map_err(map_attest_error)
-    }
-
-    /// Read `module.wasm` and `sigstore-bundle.json` from a cache layout and
-    /// verify them through [`Self::verify_bundle`].
-    pub fn verify_cached_layout(&self, layout: &GuardCacheLayout) -> Result<VerifiedAttestation> {
-        let artifact = read_cache_file(&layout.module_wasm_path())?;
-        let bundle_json = read_cache_file(&layout.sigstore_bundle_json_path())?;
-        self.verify_bundle(&artifact, &bundle_json)
-    }
-
-    /// Read and verify a cache layout only for reporting or diagnostics.
-    ///
-    /// This method is intentionally not an admission API. It can return a
-    /// report with `rekor_inclusion_verified = Some(false)`.
-    pub fn verify_cached_layout_report_only(
-        &self,
-        layout: &GuardCacheLayout,
-    ) -> Result<GuardVerificationReport> {
-        let artifact = read_cache_file(&layout.module_wasm_path())?;
-        let bundle_json = read_cache_file(&layout.sigstore_bundle_json_path())?;
-        let attestation = self.verify_bundle_report_only(&artifact, &bundle_json)?;
-        Ok(GuardVerificationReport::sigstore_only(&attestation))
-    }
-
-    /// Verify a cached layout and return a Sigstore-only structured report.
-    pub fn verify_cached_layout_report(
-        &self,
-        layout: &GuardCacheLayout,
-    ) -> Result<GuardVerificationReport> {
-        let attestation = self.verify_cached_layout(layout)?;
-        Ok(GuardVerificationReport::sigstore_only(&attestation))
-    }
-
-    /// Verify streamed artifact bytes with detached signature and PEM cert.
-    ///
-    /// Streamed verification does not have a bundle yet, so the returned
-    /// attestation can legitimately carry `rekor_inclusion_verified = false`.
-    pub fn verify_bytes(
-        &self,
-        artifact: &[u8],
-        signature: &[u8],
-        certificate_pem: &[u8],
-    ) -> Result<VerifiedAttestation> {
-        self.verifier
-            .verify_bytes(artifact, signature, certificate_pem, self.expected)
-            .map_err(map_attest_error)
-    }
-}
-
-/// Reconcile Ed25519 manifest verification with Sigstore bundle verification.
+/// Host-supplied expectations for one guard module.
 ///
-/// Both closures are invoked. The load is allowed only when both verifiers
-/// succeed and their normalized identities and artifact digests agree.
-pub fn verify_dual_mode<Ed25519Verify, SigstoreVerify>(
-    verify_ed25519: Ed25519Verify,
-    verify_sigstore: SigstoreVerify,
-) -> Result<GuardVerificationReport>
-where
-    Ed25519Verify: FnOnce() -> Result<GuardVerifiedSignature>,
-    SigstoreVerify: FnOnce() -> Result<VerifiedAttestation>,
-{
-    let ed25519 = verify_ed25519();
-    let sigstore = verify_sigstore();
+/// Every member comes from host configuration. The registry never fills one
+/// from a pulled config, manifest or sidecar.
+#[derive(Debug, Clone, Copy)]
+pub struct GuardModuleExpectation<'a> {
+    /// Expected module name.
+    pub name: &'a str,
+    /// Expected module version.
+    pub version: &'a str,
+    /// Expected publisher key id (the operator pin).
+    pub signer: &'a KeyId,
+    /// Host `trusted_guard_module_keys`. Never empty by construction.
+    pub trusted: &'a TrustedGuardModuleKeys,
+}
 
-    let ed25519 = ed25519?;
-    let sigstore = sigstore?;
-    require_rekor_inclusion_verified(&sigstore)?;
-    let sigstore_assertion = GuardVerifiedSignature::from_sigstore(&sigstore);
+/// A guard module admitted by the guard module verifier, bound to the exact
+/// module bytes that were verified.
+///
+/// The fields are private and the only constructor is the registry's
+/// admission path, which takes them from a [`VerifiedModule`]. A cache hit,
+/// a matching digest or a caller report alone never produces one.
+#[derive(Debug, Clone)]
+pub struct GuardModuleAdmission {
+    module: VerifiedModule,
+}
 
-    if ed25519.digest_sha256 != sigstore_assertion.digest_sha256 {
-        return Err(GuardRegistryError::VerifyFailedClosed {
-            message: "dual-mode verification digest mismatch".to_owned(),
+impl GuardModuleAdmission {
+    /// The verified module, carrying the immutable byte snapshot to pass to
+    /// the backend. Never reread the cache path after admission.
+    #[must_use]
+    pub fn module(&self) -> &VerifiedModule {
+        &self.module
+    }
+
+    /// Lowercase hex SHA-256 of the admitted module bytes.
+    #[must_use]
+    pub fn module_sha256(&self) -> &str {
+        self.module.module_hash()
+    }
+
+    /// Key id of the trusted publisher that signed the module.
+    #[must_use]
+    pub fn signer(&self) -> &KeyId {
+        self.module.signer()
+    }
+
+    /// Consume the admission and return the verified module.
+    #[must_use]
+    pub fn into_module(self) -> VerifiedModule {
+        self.module
+    }
+}
+
+/// Admit one validated cache entry.
+pub(crate) fn admit_cache_entry(
+    entry: ValidatedCacheEntry,
+    expected: &GuardModuleExpectation<'_>,
+) -> Result<GuardModuleAdmission> {
+    admit_module(
+        &entry.config,
+        entry.module,
+        &entry.guard_manifest,
+        &entry.module_descriptor_digest,
+        expected,
+    )
+}
+
+/// Admit `module` under the config's signed statement.
+///
+/// Checks, in order: the guard manifest layer decodes strictly and pins the
+/// expected signer, name and version; the verifier admits the module (sidecar
+/// signer equals the pin, the pin resolves in the trusted set, name, version,
+/// digest and signature); the verified digest equals the module layer
+/// descriptor digest and the manifest's `wasm_sha256`.
+pub(crate) fn admit_module(
+    config: &GuardArtifactConfig,
+    module: Vec<u8>,
+    guard_manifest: &[u8],
+    module_descriptor_digest: &str,
+    expected: &GuardModuleExpectation<'_>,
+) -> Result<GuardModuleAdmission> {
+    let manifest = parse_manifest(guard_manifest)
+        .map_err(|error| GuardRegistryError::GuardModuleRefused(Box::new(error)))?;
+    if manifest.signer != *expected.signer {
+        return Err(GuardRegistryError::GuardManifestMismatch(format!(
+            "manifest signer {} is not the pinned signer {}",
+            manifest.signer, expected.signer
+        )));
+    }
+    if manifest.name != expected.name || manifest.version != expected.version {
+        return Err(GuardRegistryError::GuardManifestMismatch(
+            "manifest name or version differs from the expected module".to_owned(),
+        ));
+    }
+
+    let verified = verify_signed_module(
+        module,
+        &config.module_signature,
+        expected.name,
+        expected.version,
+        expected.signer,
+        expected.trusted,
+    )
+    .map_err(|error| GuardRegistryError::GuardModuleRefused(Box::new(error)))?;
+
+    let descriptor_hex = module_descriptor_digest
+        .strip_prefix("sha256:")
+        .unwrap_or(module_descriptor_digest);
+    if descriptor_hex != verified.module_hash() {
+        return Err(GuardRegistryError::GuardModuleAdmissionDigestMismatch {
+            expected: module_descriptor_digest.to_owned(),
+            actual: verified.module_hash().to_owned(),
         });
     }
-
-    if ed25519.identity != sigstore_assertion.identity {
-        return Err(GuardRegistryError::VerifyFailedClosed {
-            message: "dual-mode verification identity mismatch".to_owned(),
-        });
+    if manifest.wasm_sha256 != verified.module_hash() {
+        return Err(GuardRegistryError::GuardManifestMismatch(
+            "manifest wasm_sha256 differs from the verified module digest".to_owned(),
+        ));
     }
 
-    Ok(GuardVerificationReport {
-        kind: GuardVerificationKind::DualVerified,
-        assertion: ed25519,
-        rekor_inclusion_verified: Some(sigstore.rekor_inclusion_verified),
-    })
-}
-
-fn require_rekor_inclusion_verified(attestation: &VerifiedAttestation) -> Result<()> {
-    if attestation.rekor_inclusion_verified {
-        return Ok(());
-    }
-
-    Err(GuardRegistryError::VerifyMissingRekorProof)
-}
-
-fn read_cache_file(path: &std::path::Path) -> Result<Vec<u8>> {
-    crate::input::read_file(path, crate::input::MAX_ARTIFACT_BYTES).map_err(|source| {
-        GuardRegistryError::CacheIo {
-            operation: "read",
-            path: path.to_path_buf(),
-            source,
-        }
-    })
-}
-
-fn map_attest_error(error: AttestError) -> GuardRegistryError {
-    match error {
-        AttestError::Input(source) => GuardRegistryError::Input(source),
-        AttestError::Io(source) => GuardRegistryError::VerifyIo { source },
-        AttestError::SignatureMismatch => GuardRegistryError::VerifySignatureMismatch,
-        AttestError::IdentityMismatch => GuardRegistryError::VerifyWrongSubject,
-        AttestError::IssuerMismatch => GuardRegistryError::VerifyWrongOidcIssuer,
-        AttestError::RekorInclusion => GuardRegistryError::VerifyMissingRekorProof,
-        AttestError::CertificateExpired => GuardRegistryError::VerifyCertificateExpired,
-        AttestError::TrustRoot => GuardRegistryError::VerifyTrustRoot,
-        AttestError::Malformed(message) => GuardRegistryError::VerifyMalformedBundle { message },
-        _ => GuardRegistryError::VerifyFailedClosed {
-            message: error.to_string(),
-        },
-    }
-}
-
-fn sha256_hex(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(64);
-    for byte in bytes {
-        output.push(HEX[(byte >> 4) as usize] as char);
-        output.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    output
+    Ok(GuardModuleAdmission { module: verified })
 }

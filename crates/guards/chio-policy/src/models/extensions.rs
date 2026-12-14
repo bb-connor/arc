@@ -62,7 +62,6 @@ pub struct ChioMarketHours {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChioSigning {
-    pub algo: String,
     #[serde(default = "default_true")]
     pub required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

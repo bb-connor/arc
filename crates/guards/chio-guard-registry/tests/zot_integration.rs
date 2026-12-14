@@ -1,16 +1,20 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
 use std::convert::TryFrom;
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use chio_guard_registry::{
-    load_guard_with_policy, AttestError, AttestVerifier, ExpectedIdentity, GuardArtifactConfig,
-    GuardCache, GuardLoadEventResult, GuardLoadSource, GuardNetworkState, GuardOciRef,
+    load_guard_with_policy, GuardArtifactConfig, GuardCache, GuardLoadEventResult,
+    GuardLoadSource, GuardModuleExpectation, GuardNetworkState, GuardOciRef,
     GuardOfflineLoadError, GuardOfflineLoadRequest, GuardPublishArtifact,
-    GuardPublishArtifactInput, GuardPublishRef, GuardRegistryClient, GuardRegistryConfig,
-    GuardRegistryError, GuardSigstoreVerifier, GuardVerificationKind, RegistryCredentials,
-    Sha256Digest, VerifiedAttestation,
+    GuardPublishArtifactInput, GuardPublishRef, GuardPullRequest, GuardRegistryClient,
+    GuardRegistryConfig, GuardRegistryError, RegistryCredentials, Sha256Digest,
 };
+use common::{Publisher, NAME, PUBLISHER_SEED, VERSION};
 use oci_distribution::client::{Client, ClientConfig, ClientProtocol};
 use oci_distribution::secrets::RegistryAuth;
 use oci_distribution::Reference;
@@ -28,19 +32,10 @@ const ZOT_TAG: &str = "v2.1.10";
 const ZOT_PORT: u16 = 5000;
 const REPOSITORY: &str = "chio/guard-registry/zot-integration";
 const TAG: &str = "suite";
-const SIGNER_SUBJECT: &str =
-    "https://github.com/backbay-labs/chio/.github/workflows/release-binaries.yml@refs/tags/v1.0.0";
 const OFFLINE_MISS_DIGEST: &str =
     "sha256:9999999999999999999999999999999999999999999999999999999999999999";
 const WIT_BYTES: &[u8] = b"package chio:guard@0.2.0;";
 const MODULE_BYTES: &[u8] = b"\0asm\x01\0\0\0zot integration module";
-const MANIFEST_BYTES: &[u8] = br#"{
-  "name": "zot-integration-guard",
-  "version": "1.0.0",
-  "wit_world": "chio:guard/guard@0.2.0",
-  "wasm_path": "zot_integration.wasm"
-}"#;
-const BUNDLE_BYTES: &[u8] = br#"{"bundle":"zot-integration"}"#;
 
 #[ignore = "requires a Docker daemon and pulls ghcr.io/project-zot/zot"]
 #[tokio::test]
@@ -49,7 +44,8 @@ async fn zot_publish_pull_verify_and_offline_paths() -> TestResult<()> {
     let credentials = RegistryCredentials::Anonymous;
     let client = registry.guard_client()?;
     let publish_ref = registry.publish_ref()?;
-    let artifact = guard_artifact()?;
+    let publisher = Publisher::from_seed(PUBLISHER_SEED);
+    let artifact = guard_artifact(&publisher)?;
 
     let publish = client
         .publish_guard_artifact(&publish_ref, artifact, &credentials)
@@ -59,74 +55,85 @@ async fn zot_publish_pull_verify_and_offline_paths() -> TestResult<()> {
 
     let digest = registry.manifest_digest().await?;
     let pull_ref = registry.pull_ref(&digest)?;
+    let trusted = publisher.trust();
+    let expected = GuardModuleExpectation {
+        name: NAME,
+        version: VERSION,
+        signer: &publisher.id,
+        trusted: &trusted,
+    };
+
+    // An untrusted publisher is refused at pull and nothing is cached.
+    let refused_temp = tempfile::tempdir()?;
+    let refused_cache = GuardCache::from_cache_home(refused_temp.path());
+    let other_trust = Publisher::from_seed(42).trust();
+    let refused = client
+        .pull_guard_to_cache(GuardPullRequest {
+            reference: &pull_ref,
+            credentials: &credentials,
+            cache: &refused_cache,
+            expected: GuardModuleExpectation {
+                trusted: &other_trust,
+                ..expected
+            },
+        })
+        .await;
+    assert!(matches!(
+        refused,
+        Err(GuardRegistryError::GuardModuleRefused(_))
+    ));
+    assert!(!refused_cache.root().exists());
+
     let cache_temp = tempfile::tempdir()?;
     let cache = GuardCache::from_cache_home(cache_temp.path());
     let pull = client
-        .pull_guard_to_cache(chio_guard_registry::GuardPullRequest {
+        .pull_guard_to_cache(GuardPullRequest {
             reference: &pull_ref,
             credentials: &credentials,
             cache: &cache,
-            sigstore_bundle_json: None,
-            sigstore_verifier: None,
-            sigstore_expected_identity: None,
+            expected,
         })
         .await?;
 
     assert_eq!(pull.registry_manifest_digest, digest);
     assert_eq!(read(&pull.cached.layout.wit_bin_path())?, WIT_BYTES);
     assert_eq!(read(&pull.cached.layout.module_wasm_path())?, MODULE_BYTES);
-    assert!(!pull.cached.layout.sigstore_bundle_json_path().exists());
-    fs::write(pull.cached.layout.sigstore_bundle_json_path(), BUNDLE_BYTES)?;
+    assert_eq!(pull.admission.module().bytes(), MODULE_BYTES);
+    assert_eq!(pull.admission.signer(), &publisher.id);
 
-    let expected = expected_identity();
-    let verifier = StaticVerifier::allow(MODULE_BYTES, SIGNER_SUBJECT);
-    let sigstore = GuardSigstoreVerifier::new(&verifier, &expected);
-    let report = sigstore.verify_cached_layout_report(&pull.cached.layout)?;
-    assert_eq!(report.kind, GuardVerificationKind::SigstoreOnly);
-
-    let mut tampered = MODULE_BYTES.to_vec();
-    tampered.push(b'!');
-    let tampered_result = sigstore.verify_bundle(&tampered, BUNDLE_BYTES);
-    assert!(matches!(
-        tampered_result,
-        Err(GuardRegistryError::VerifySignatureMismatch)
-    ));
-
-    let wrong_subject = StaticVerifier::wrong_subject();
-    let wrong_subject_result = GuardSigstoreVerifier::new(&wrong_subject, &expected)
-        .verify_bundle(MODULE_BYTES, BUNDLE_BYTES);
-    assert!(matches!(
-        wrong_subject_result,
-        Err(GuardRegistryError::VerifyWrongSubject)
-    ));
-
-    let load = load_guard_with_policy(
-        GuardOfflineLoadRequest {
-            cache: &cache,
-            digest: pull_ref.digest(),
-            network: GuardNetworkState::Offline,
-            verification: GuardVerificationKind::SigstoreOnly,
-        },
-        |layout| sigstore.verify_cached_layout_report(layout),
-    )?;
+    let load = load_guard_with_policy(GuardOfflineLoadRequest {
+        cache: &cache,
+        digest: pull_ref.digest(),
+        network: GuardNetworkState::Offline,
+        expected,
+    })?;
     assert_eq!(load.event.result, GuardLoadEventResult::Allow);
     assert_eq!(load.event.source, GuardLoadSource::OfflineCache);
     assert_eq!(load.event.reason, None);
+    assert_eq!(load.admission.module().bytes(), MODULE_BYTES);
+
+    // Changed cached bytes are refused on the next load.
+    let mut tampered = MODULE_BYTES.to_vec();
+    tampered.push(b'!');
+    fs::write(pull.cached.layout.module_wasm_path(), &tampered)?;
+    let reload = load_guard_with_policy(GuardOfflineLoadRequest {
+        cache: &cache,
+        digest: pull_ref.digest(),
+        network: GuardNetworkState::Offline,
+        expected,
+    });
+    assert!(matches!(
+        reload,
+        Err(GuardOfflineLoadError::CacheIntegrityDenied { .. })
+    ));
 
     let miss_digest = parse_digest(OFFLINE_MISS_DIGEST)?;
-    let miss = load_guard_with_policy(
-        GuardOfflineLoadRequest {
-            cache: &cache,
-            digest: &miss_digest,
-            network: GuardNetworkState::Offline,
-            verification: GuardVerificationKind::SigstoreOnly,
-        },
-        |_layout| {
-            Err(GuardRegistryError::VerifyFailedClosed {
-                message: "offline cache miss must not invoke verifier".to_owned(),
-            })
-        },
-    );
+    let miss = load_guard_with_policy(GuardOfflineLoadRequest {
+        cache: &cache,
+        digest: &miss_digest,
+        network: GuardNetworkState::Offline,
+        expected,
+    });
     match miss {
         Err(GuardOfflineLoadError::OfflineCacheMiss { digest, event, .. }) => {
             assert_eq!(digest, OFFLINE_MISS_DIGEST);
@@ -242,29 +249,18 @@ fn log_text(log_result: Result<Vec<u8>, testcontainers::TestcontainersError>) ->
     }
 }
 
-fn guard_artifact() -> Result<GuardPublishArtifact, GuardRegistryError> {
+fn guard_artifact(publisher: &Publisher) -> Result<GuardPublishArtifact, GuardRegistryError> {
     GuardPublishArtifact::build(GuardPublishArtifactInput {
         wit: WIT_BYTES.to_vec(),
         module: MODULE_BYTES.to_vec(),
-        manifest: MANIFEST_BYTES.to_vec(),
+        manifest: common::guard_manifest_yaml(MODULE_BYTES, &publisher.id),
         config: GuardArtifactConfig::new(
-            "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            publisher.sign(MODULE_BYTES, NAME, VERSION),
             5_000_000,
             16_777_216,
             "01HX0000000000000000000000",
         ),
-        signer_subject: Some(SIGNER_SUBJECT.to_owned()),
     })
-}
-
-fn expected_identity() -> ExpectedIdentity
-where
-    ExpectedIdentity: Sized,
-{
-    ExpectedIdentity::doc_hidden_inline(
-        "https://github\\.com/backbay-labs/chio/\\.github/workflows/release-binaries\\.yml@refs/tags/v.*",
-        "https://token.actions.githubusercontent.com",
-    )
 }
 
 fn parse_digest(input: &str) -> Result<Sha256Digest, GuardRegistryError> {
@@ -273,83 +269,4 @@ fn parse_digest(input: &str) -> Result<Sha256Digest, GuardRegistryError> {
 
 fn read(path: &Path) -> std::io::Result<Vec<u8>> {
     fs::read(path)
-}
-
-enum VerifierMode {
-    Allow {
-        expected_artifact: &'static [u8],
-        identity: &'static str,
-    },
-    WrongSubject,
-}
-
-struct StaticVerifier {
-    mode: VerifierMode,
-}
-
-impl StaticVerifier {
-    fn allow(expected_artifact: &'static [u8], identity: &'static str) -> Self {
-        Self {
-            mode: VerifierMode::Allow {
-                expected_artifact,
-                identity,
-            },
-        }
-    }
-
-    fn wrong_subject() -> Self {
-        Self {
-            mode: VerifierMode::WrongSubject,
-        }
-    }
-}
-
-impl AttestVerifier for StaticVerifier {
-    fn verify_bytes(
-        &self,
-        _artifact: &[u8],
-        _signature: &[u8],
-        _certificate_pem: &[u8],
-        _expected: &ExpectedIdentity,
-    ) -> Result<VerifiedAttestation, AttestError> {
-        Err(AttestError::Malformed("verify_bytes unused".to_owned()))
-    }
-
-    fn verify_bundle(
-        &self,
-        artifact: &[u8],
-        bundle_json: &[u8],
-        _expected: &ExpectedIdentity,
-    ) -> Result<VerifiedAttestation, AttestError> {
-        match self.mode {
-            VerifierMode::Allow {
-                expected_artifact,
-                identity,
-            } => {
-                if artifact != expected_artifact || bundle_json != BUNDLE_BYTES {
-                    return Err(AttestError::SignatureMismatch);
-                }
-
-                Ok(VerifiedAttestation {
-                    subject_digest_sha256: sha256_array(artifact),
-                    certificate_identity: identity.to_owned(),
-                    certificate_oidc_issuer: "https://token.actions.githubusercontent.com"
-                        .to_owned(),
-                    rekor_log_index: 42,
-                    rekor_inclusion_verified: true,
-                    signed_at: SystemTime::UNIX_EPOCH,
-                })
-            }
-            VerifierMode::WrongSubject => Err(AttestError::IdentityMismatch),
-        }
-    }
-}
-
-fn sha256_array(bytes: &[u8]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-
-    let digest = Sha256::digest(bytes);
-    let mut output = [0_u8; 32];
-    output.copy_from_slice(&digest);
-    output
 }
