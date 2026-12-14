@@ -78,6 +78,35 @@ fn jwk_decode_refuses_an_unbounded_alg_label() {
 }
 
 #[test]
+fn jwk_decode_admits_an_akp_key_with_alg_and_pub_only() {
+    let public = "A".repeat(3456);
+    let key = json!({ "kid": "k-1", "kty": "AKP", "alg": "ML-DSA-87", "pub": public });
+    let decoded = Jwk::deserialize(key.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), key);
+
+    let mut no_alg = key.clone();
+    no_alg.as_object_mut().unwrap().remove("alg");
+    assert!(refused!(Jwk, no_alg).contains("alg"));
+    let mut no_pub = key.clone();
+    no_pub.as_object_mut().unwrap().remove("pub");
+    assert!(refused!(Jwk, no_pub).contains("pub"));
+    for (member, value) in [("n", "AQAB"), ("crv", "P-384"), ("x", "AQAB")] {
+        let mut extra = key.clone();
+        extra[member] = json!(value);
+        assert!(
+            refused!(Jwk, extra).contains(member),
+            "{member} must be refused"
+        );
+    }
+    let mut oversized = key.clone();
+    oversized["pub"] = json!("A".repeat(3457));
+    assert!(Jwk::deserialize(oversized).is_err());
+    let rsa_with_pub =
+        json!({ "kid": "k-2", "kty": "RSA", "n": "AQAB", "e": "AQAB", "pub": "AQAB" });
+    assert!(refused!(Jwk, rsa_with_pub).contains("pub"));
+}
+
+#[test]
 fn delegation_anchor_decode_applies_its_kind_rules() {
     let anchor =
         example("invalid", "delegation-context.static-bearer-issuer.json")["anchor"].clone();

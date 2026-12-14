@@ -199,7 +199,8 @@
           "enum": [
             "RSA",
             "EC",
-            "OKP"
+            "OKP",
+            "AKP"
           ]
         },
         "alg": {
@@ -238,6 +239,11 @@
         "y": {
           "type": "string",
           "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "pub": {
+          "type": "string",
+          "maxLength": 3456,
           "pattern": "^[A-Za-z0-9_-]+$"
         },
         "x5c": {
@@ -299,6 +305,11 @@
                   "required": [
                     "y"
                   ]
+                },
+                {
+                  "required": [
+                    "pub"
+                  ]
                 }
               ]
             }
@@ -331,6 +342,11 @@
                 {
                   "required": [
                     "e"
+                  ]
+                },
+                {
+                  "required": [
+                    "pub"
                   ]
                 }
               ]
@@ -378,6 +394,11 @@
                   "required": [
                     "y"
                   ]
+                },
+                {
+                  "required": [
+                    "pub"
+                  ]
                 }
               ]
             },
@@ -385,6 +406,53 @@
               "crv": {
                 "const": "Ed25519"
               }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kty": {
+                "const": "AKP"
+              }
+            },
+            "required": [
+              "kty"
+            ]
+          },
+          "then": {
+            "required": [
+              "alg",
+              "pub"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "n"
+                  ]
+                },
+                {
+                  "required": [
+                    "e"
+                  ]
+                },
+                {
+                  "required": [
+                    "crv"
+                  ]
+                },
+                {
+                  "required": [
+                    "x"
+                  ]
+                },
+                {
+                  "required": [
+                    "y"
+                  ]
+                }
+              ]
             }
           }
         }

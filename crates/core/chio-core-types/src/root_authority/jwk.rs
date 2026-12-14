@@ -75,6 +75,10 @@ pub enum JwkKeyType {
     Ec,
     #[serde(rename = "OKP")]
     Okp,
+    /// An algorithm key pair (ML-DSA): the `alg` names the scheme and `pub`
+    /// carries the encoded public key.
+    #[serde(rename = "AKP")]
+    Akp,
 }
 
 impl JwkKeyType {
@@ -83,6 +87,7 @@ impl JwkKeyType {
             Self::Rsa => "RSA",
             Self::Ec => "EC",
             Self::Okp => "OKP",
+            Self::Akp => "AKP",
         }
     }
 }
@@ -125,6 +130,9 @@ pub struct JwkFields {
     pub x: Option<Base64UrlText<128>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y: Option<Base64UrlText<128>>,
+    /// The `AKP` public key. 3456 characters holds an unpadded ML-DSA-87 key.
+    #[serde(rename = "pub", default, skip_serializing_if = "Option::is_none")]
+    pub akp_public: Option<Base64UrlText<3456>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x5c: Option<Vec<Base64Text<16384>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -141,7 +149,8 @@ validated_type!(
     /// A public JSON Web Key. Private key members are not admitted.
     ///
     /// `RSA` keys carry `n` and `e` and no curve members; `EC` keys carry a
-    /// NIST curve, `x` and `y`; `OKP` keys carry `Ed25519` and `x` only.
+    /// NIST curve, `x` and `y`; `OKP` keys carry `Ed25519` and `x` only; `AKP`
+    /// keys carry `alg` and `pub` only.
     #[derive(Debug, Clone, PartialEq, Eq)]
     Jwk(JwkFields)
 );
@@ -180,6 +189,7 @@ impl JwkFields {
                 forbidden("crv", self.crv.is_some())?;
                 forbidden("x", self.x.is_some())?;
                 forbidden("y", self.y.is_some())?;
+                forbidden("pub", self.akp_public.is_some())?;
             }
             JwkKeyType::Ec => {
                 required("crv", self.crv.is_some())?;
@@ -187,6 +197,7 @@ impl JwkFields {
                 required("y", self.y.is_some())?;
                 forbidden("n", self.n.is_some())?;
                 forbidden("e", self.e.is_some())?;
+                forbidden("pub", self.akp_public.is_some())?;
                 curve_admitted(self.crv != Some(JwkCurve::Ed25519))?;
             }
             JwkKeyType::Okp => {
@@ -195,7 +206,17 @@ impl JwkFields {
                 forbidden("n", self.n.is_some())?;
                 forbidden("e", self.e.is_some())?;
                 forbidden("y", self.y.is_some())?;
+                forbidden("pub", self.akp_public.is_some())?;
                 curve_admitted(self.crv == Some(JwkCurve::Ed25519))?;
+            }
+            JwkKeyType::Akp => {
+                required("alg", self.alg.is_some())?;
+                required("pub", self.akp_public.is_some())?;
+                forbidden("n", self.n.is_some())?;
+                forbidden("e", self.e.is_some())?;
+                forbidden("crv", self.crv.is_some())?;
+                forbidden("x", self.x.is_some())?;
+                forbidden("y", self.y.is_some())?;
             }
         }
         Ok(())
