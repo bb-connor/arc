@@ -82,6 +82,7 @@ impl BindingFixture {
         kernel.set_revocation_store(Box::new(inner.authority.revocation_store()));
         let receipts = chio_store_sqlite::SqliteReceiptStore::open(
             inner.directory().join("binding-receipts.sqlite3"),
+            crate::kernel_receipt_trust(&kernel)?,
         )?;
         receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
         kernel.set_receipt_store(Box::new(receipts))?;

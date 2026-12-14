@@ -175,8 +175,10 @@ impl CombinedFixture {
             .kernel_with_authorities(hook, true, false, authorities)?
             .with_federation_peers(vec![peer]);
         kernel.require_swarm_admission();
-        let receipts =
-            SqliteReceiptStore::open(self.inner._directory.path().join("receipts.sqlite3"))?;
+        let receipts = SqliteReceiptStore::open(
+            self.inner._directory.path().join("receipts.sqlite3"),
+            crate::kernel_receipt_trust(&kernel)?,
+        )?;
         receipts.flush_receipt_writes()?;
         kernel.set_receipt_store(Box::new(receipts))?;
         kernel.set_federation_cosigner(Arc::new(InProcessCoSigner::new(

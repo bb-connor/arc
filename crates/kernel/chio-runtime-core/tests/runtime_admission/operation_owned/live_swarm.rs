@@ -45,6 +45,7 @@ fn live_swarm_without_future_results_uses_durable_continuation_custody() -> Test
     kernel.set_revocation_store(Box::new(fixture.authority.revocation_store()));
     let receipts = chio_store_sqlite::SqliteReceiptStore::open(
         fixture._directory.path().join("receipts.sqlite3"),
+        crate::kernel_receipt_trust(&kernel)?,
     )?;
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
     kernel.set_receipt_store(Box::new(receipts))?;
