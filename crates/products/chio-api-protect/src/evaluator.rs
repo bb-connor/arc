@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::PublicKey;
 use chio_core_types::receipt::metadata::GuardEvidence;
 use chio_http_core::{
     AuthMethod, CallerIdentity, ChioHttpRequest, HttpAuthority, HttpAuthorityError,
-    HttpAuthorityEvaluation, HttpAuthorityInput, HttpAuthorityPolicy, HttpMethod, HttpReceipt,
-    Verdict,
+    HttpAuthorityEvaluation, HttpAuthorityInput, HttpAuthorityPolicy, HttpAuthoritySigners,
+    HttpMethod, HttpReceipt, Verdict,
 };
 use chio_kernel::stop::StopControl;
 use chio_kernel::{ApprovalStore, ReceiptStore, RevocationStore, SignedExecutionNonce};
@@ -88,75 +88,76 @@ impl RequestEvaluator {
     /// opted into through the constructor name so an embedder never gets
     /// in-memory audit state by mistake. Durable-by-default construction goes
     /// through [`RequestEvaluator::new_with_durable_stores`].
-    pub fn new_ephemeral(routes: Vec<RouteEntry>, keypair: Keypair, policy_hash: String) -> Self {
-        Self::new_ephemeral_with_trusted_capability_issuers(
+    pub fn new_ephemeral(
+        routes: Vec<RouteEntry>,
+        signers: HttpAuthoritySigners,
+        policy_hash: String,
+    ) -> Result<Self, HttpAuthorityError> {
+        Self::new_ephemeral_with_approval_store_and_trusted_capability_issuers(
             routes,
-            keypair,
+            signers,
             policy_hash,
+            Arc::new(chio_kernel::InMemoryApprovalStore::new()),
             Vec::new(),
         )
     }
 
-    /// Ephemeral evaluator with additional trusted capability issuers; see
+    /// Ephemeral evaluator with explicitly trusted capability issuers; see
     /// [`RequestEvaluator::new_ephemeral`].
     pub fn new_ephemeral_with_trusted_capability_issuers(
         routes: Vec<RouteEntry>,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
         trusted_capability_issuers: Vec<PublicKey>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, HttpAuthorityError> {
+        Self::new_ephemeral_with_approval_store_and_trusted_capability_issuers(
             routes,
-            allow_anonymous_reads: false,
-            authority: HttpAuthority::new_ephemeral_with_approval_store_and_trusted_issuers(
-                keypair,
-                policy_hash,
-                Arc::new(chio_kernel::InMemoryApprovalStore::new()),
-                trusted_capability_issuers,
-            ),
-            receipt_backend: BACKEND_EPHEMERAL,
-            revocation_backend: BACKEND_EPHEMERAL,
-        }
+            signers,
+            policy_hash,
+            Arc::new(chio_kernel::InMemoryApprovalStore::new()),
+            trusted_capability_issuers,
+        )
     }
 
     /// Ephemeral evaluator with a caller-provided approval store; see
     /// [`RequestEvaluator::new_ephemeral`].
     pub fn new_ephemeral_with_approval_store(
         routes: Vec<RouteEntry>,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
         approval_store: Arc<dyn ApprovalStore>,
-    ) -> Self {
+    ) -> Result<Self, HttpAuthorityError> {
         Self::new_ephemeral_with_approval_store_and_trusted_capability_issuers(
             routes,
-            keypair,
+            signers,
             policy_hash,
             approval_store,
             Vec::new(),
         )
     }
 
-    /// Ephemeral evaluator with a caller-provided approval store and additional
+    /// Ephemeral evaluator with a caller-provided approval store and explicitly
     /// trusted capability issuers; see [`RequestEvaluator::new_ephemeral`].
     pub fn new_ephemeral_with_approval_store_and_trusted_capability_issuers(
         routes: Vec<RouteEntry>,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
         approval_store: Arc<dyn ApprovalStore>,
         trusted_capability_issuers: Vec<PublicKey>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, HttpAuthorityError> {
+        let authority = HttpAuthority::builder()
+            .approval_store(approval_store)
+            .trusted_capability_issuers(trusted_capability_issuers)
+            .allow_ephemeral_receipt_log(true)
+            .allow_ephemeral_revocation_store(true)
+            .build(signers, policy_hash)?;
+        Ok(Self {
             routes,
             allow_anonymous_reads: false,
-            authority: HttpAuthority::new_ephemeral_with_approval_store_and_trusted_issuers(
-                keypair,
-                policy_hash,
-                approval_store,
-                trusted_capability_issuers,
-            ),
+            authority,
             receipt_backend: BACKEND_EPHEMERAL,
             revocation_backend: BACKEND_EPHEMERAL,
-        }
+        })
     }
 
     /// Build an evaluator whose embedded kernel is backed by durable stores when
@@ -168,7 +169,7 @@ impl RequestEvaluator {
     #[allow(clippy::too_many_arguments)]
     pub fn new_with_durable_stores(
         routes: Vec<RouteEntry>,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
         approval_store: Arc<dyn ApprovalStore>,
         trusted_capability_issuers: Vec<PublicKey>,
@@ -178,7 +179,7 @@ impl RequestEvaluator {
     ) -> Result<Self, HttpAuthorityError> {
         Self::new_with_durable_stores_and_admission(
             routes,
-            keypair,
+            signers,
             policy_hash,
             approval_store,
             trusted_capability_issuers,
@@ -194,7 +195,7 @@ impl RequestEvaluator {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_with_durable_stores_and_admission(
         routes: Vec<RouteEntry>,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
         approval_store: Arc<dyn ApprovalStore>,
         trusted_capability_issuers: Vec<PublicKey>,
@@ -250,7 +251,7 @@ impl RequestEvaluator {
         if let Some(authority) = dpop_replay_authority {
             builder = builder.dpop_replay_authority(authority);
         }
-        let authority = builder.build(keypair, policy_hash)?;
+        let authority = builder.build(signers, policy_hash)?;
 
         Ok(Self {
             routes,

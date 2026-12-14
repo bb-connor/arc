@@ -50,9 +50,13 @@ fn authority_sibling_paths(receipt_path: &str) -> (PathBuf, PathBuf) {
 
 /// Install the kernel settlement ledger for a configured payment adapter.
 /// Startup refuses when the durable receipt store cannot carry it.
+///
+/// The drain trusts the enrolled Receipt key from operator custody, the key
+/// every settlement receipt of this sidecar is signed under.
 fn install_settlement_ledger(
     kernel: &mut chio_kernel::ChioKernel,
     receipt_store: Option<&Arc<chio_store_sqlite::SqliteReceiptStore>>,
+    enrolled_receipt_key: &PublicKey,
 ) -> Result<(), ProtectError> {
     let Some(receipt_store) = receipt_store else {
         return Err(ProtectError::Config(
@@ -71,7 +75,7 @@ fn install_settlement_ledger(
         .install_settlement_ledger(
             Arc::new(outcome_store),
             Default::default(),
-            chio_kernel::SettlementDrainTrust::from(kernel.public_key()),
+            chio_kernel::SettlementDrainTrust::from(enrolled_receipt_key.clone()),
         )
         .map_err(|error| {
             ProtectError::Config(format!("failed to install the settlement ledger: {error}"))
@@ -151,7 +155,8 @@ pub(crate) struct ProxyState {
     pub(crate) evaluator: RequestEvaluator,
     /// The stop control every kernel of this sidecar enforces.
     pub(crate) stop: chio_kernel::stop::StopControl,
-    pub(crate) signer_keypair: Keypair,
+    /// The Receipt, Dispatch and Capability signers loaded from custody.
+    pub(crate) signers: ProtectSigners,
     pub(crate) upstream: String,
     pub(crate) http_client: chio_http_core::ContractClient,
     pub(crate) egress_contract: HttpEgressContract,
@@ -170,8 +175,12 @@ pub(crate) struct ProxyState {
     /// token live until it expires.
     pub(crate) revocation_store: Option<Arc<dyn chio_kernel::RevocationStore>>,
     pub(crate) revoked_capability_ids: Mutex<HashSet<String>>,
+    /// Operator-configured capability issuers. The sidecar's own Capability
+    /// key is not among them unless the operator configured it.
     pub(crate) trusted_capability_issuers: Vec<PublicKey>,
-    pub(crate) trusted_receipt_signers: Vec<PublicKey>,
+    /// Role resolver of the installed authority snapshot, read once per verify
+    /// request. It resolves the Receipt role to the installed Receipt key.
+    pub(crate) receipt_signers: Arc<dyn chio_core_types::crypto::RoleKeyResolver + Send + Sync>,
     pub(crate) sidecar_control_token: Option<String>,
     pub(crate) budget_store: Option<Arc<dyn chio_kernel::budget_store::BudgetStore>>,
     /// Whether the configured `budget_store` implements the pre-execution hold
@@ -260,7 +269,20 @@ pub struct ProtectProxy {
     /// configured adapter enables prepayment.
     payment_adapter: Option<Box<dyn chio_kernel::PaymentAdapter>>,
     caller_executor: Option<chio_kernel::caller_delivery::CallerExecutorIdentityV1>,
-    threshold_approval_context_resolver: Option<Arc<dyn ThresholdApprovalContextResolver>>,
+    threshold_approvals: Option<ProtectThresholdApprovals>,
+}
+
+/// Threshold approval collection, configured independently of the sidecar's
+/// signing custody. No local signing key is ever enrolled as an approver.
+#[derive(Clone)]
+pub struct ProtectThresholdApprovals {
+    /// The policy authority the active policy selects for threshold proposals.
+    pub policy_authority: chio_core_types::crypto::KeyId,
+    /// The role snapshot that pins the policy authority and the approvers.
+    pub keys: Arc<dyn chio_core_types::crypto::RoleKeyResolver + Send + Sync>,
+    /// The operator's authenticated request source. HTTP bodies cannot
+    /// configure approval policy or submitter identity.
+    pub context_resolver: Arc<dyn ThresholdApprovalContextResolver>,
 }
 
 impl ProtectProxy {
@@ -269,7 +291,7 @@ impl ProtectProxy {
             config,
             payment_adapter: None,
             caller_executor: None,
-            threshold_approval_context_resolver: None,
+            threshold_approvals: None,
         }
     }
 
@@ -299,15 +321,12 @@ impl ProtectProxy {
         self
     }
 
-    /// Enable threshold collection with the operator's authenticated request
-    /// source. HTTP bodies cannot configure approval policy or submitter identity.
-    /// Without this source the threshold endpoints remain unavailable.
+    /// Enable threshold collection with an independently configured policy
+    /// authority, approver pins and authenticated request source. Without
+    /// this configuration the threshold endpoints remain unavailable.
     #[must_use]
-    pub fn with_threshold_approval_context_resolver(
-        mut self,
-        resolver: Arc<dyn ThresholdApprovalContextResolver>,
-    ) -> Self {
-        self.threshold_approval_context_resolver = Some(resolver);
+    pub fn with_threshold_approvals(mut self, approvals: ProtectThresholdApprovals) -> Self {
+        self.threshold_approvals = Some(approvals);
         self
     }
 
@@ -444,7 +463,7 @@ impl ProtectProxy {
             .as_ref()
             .map(|policy| policy.validate(durable_receipt_db))
             .transpose()?;
-        let keypair = super::evidence::load_signer(&self.config, durable_receipt_db.is_some())?;
+        let signers = ProtectSigners::load(&self.config)?;
 
         let spec_content = self.load_spec_content().await?;
         let routes = Self::build_routes(spec_content.content(), spec_content.is_pinned())?;
@@ -459,7 +478,7 @@ impl ProtectProxy {
         let durable_receipt_store: Option<Arc<chio_store_sqlite::SqliteReceiptStore>> =
             match durable_receipt_db {
                 Some(path) => Some(Arc::new(
-                    chio_store_sqlite::SqliteReceiptStore::open(path)
+                    chio_store_sqlite::SqliteReceiptStore::open(path, signers.receipt_trust()?)
                         .map_err(|error| ProtectError::ReceiptStore(error.to_string()))?,
                 )),
                 None => None,
@@ -478,33 +497,29 @@ impl ProtectProxy {
         } else {
             Arc::new(InMemoryApprovalStore::new())
         };
-        let threshold_collector =
-            if let Some(context_resolver) = &self.threshold_approval_context_resolver {
-                let threshold_collector_store: Arc<dyn ThresholdApprovalCollectorStore> =
-                    if let Some(path) = durable_receipt_db {
-                        Arc::new(
-                            SqliteApprovalStore::open_colocated_with_receipt_store(path)
-                                .map_err(|error| ProtectError::ReceiptStore(error.to_string()))?,
-                        )
-                    } else {
-                        Arc::new(InMemoryThresholdApprovalCollectorStore::new())
-                    };
-                Some(ThresholdApprovalCollector::new(
-                    threshold_collector_store,
-                    policy_hash.clone(),
-                    vec![keypair.public_key()],
-                    Arc::clone(context_resolver),
-                ))
-            } else {
-                None
-            };
+        let threshold_collector = if let Some(approvals) = &self.threshold_approvals {
+            let threshold_collector_store: Arc<dyn ThresholdApprovalCollectorStore> =
+                if let Some(path) = durable_receipt_db {
+                    Arc::new(
+                        SqliteApprovalStore::open_colocated_with_receipt_store(path)
+                            .map_err(|error| ProtectError::ReceiptStore(error.to_string()))?,
+                    )
+                } else {
+                    Arc::new(InMemoryThresholdApprovalCollectorStore::new())
+                };
+            Some(ThresholdApprovalCollector::new(
+                threshold_collector_store,
+                policy_hash.clone(),
+                approvals.policy_authority,
+                Arc::clone(&approvals.keys),
+                Arc::clone(&approvals.context_resolver),
+            ))
+        } else {
+            None
+        };
 
-        let mut trusted_capability_issuers = self.config.trusted_capability_issuers.clone();
-        let signer_public_key = keypair.public_key();
-        if !trusted_capability_issuers.contains(&signer_public_key) {
-            trusted_capability_issuers.push(signer_public_key.clone());
-        }
-        let trusted_receipt_signers = vec![signer_public_key];
+        let trusted_capability_issuers = self.config.trusted_capability_issuers.clone();
+        let receipt_signers = signers.receipt_signers()?;
 
         // The revocation store lives in a sibling file so a revoked capability
         // survives a restart. In ephemeral mode there is no durable file, but a
@@ -534,7 +549,7 @@ impl ProtectProxy {
 
         let evaluator = RequestEvaluator::new_with_durable_stores_and_admission(
             routes,
-            keypair.clone(),
+            signers.http_authority_signers(),
             policy_hash.clone(),
             Arc::clone(&approval_store),
             self.config.trusted_capability_issuers.clone(),
@@ -633,7 +648,7 @@ impl ProtectProxy {
         let mediation_kernel = match mediation_budget {
             Some(budget) => {
                 let mut kernel = build_mediation_kernel(
-                    &keypair,
+                    &signers,
                     budget,
                     super::mediated::MediationPolicy {
                         dpop_replay_authority: self.config.dpop_replay_authority.as_ref(),
@@ -648,7 +663,11 @@ impl ProtectProxy {
                     Arc::new(clock.clone()),
                 )?;
                 if settlement_ledger_required {
-                    install_settlement_ledger(&mut kernel, durable_receipt_store.as_ref())?;
+                    install_settlement_ledger(
+                        &mut kernel,
+                        durable_receipt_store.as_ref(),
+                        signers.receipt_key(),
+                    )?;
                 }
                 kernel.set_stop_control(stop.clone());
                 if let Some(store) = revocation_store.as_ref() {
@@ -704,7 +723,7 @@ impl ProtectProxy {
             clock,
             stop,
             evaluator,
-            signer_keypair: keypair,
+            signers,
             upstream: self.config.upstream.clone(),
             http_client,
             egress_contract,
@@ -727,7 +746,7 @@ impl ProtectProxy {
             revocation_store,
             revoked_capability_ids: Mutex::new(revoked_capability_ids),
             trusted_capability_issuers,
-            trusted_receipt_signers,
+            receipt_signers,
             sidecar_control_token: self.config.sidecar_control_token.clone(),
             budget_store,
             mediation_hold_capable,
@@ -900,8 +919,7 @@ mod windows_authority_tests {
             sidecar_control_token: None,
             dpop_replay_authority: None,
             receipt_retention: None,
-            signer_seed_file: None,
-            signer_seed_hex: None,
+            role_custody: None,
             trusted_capability_issuers: Vec::new(),
             approval: None,
             control_url: None,
