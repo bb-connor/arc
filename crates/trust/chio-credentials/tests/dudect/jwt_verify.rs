@@ -33,10 +33,15 @@
 #![cfg(feature = "dudect")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use chio_core::{crypto::KeySet, Keypair};
-use chio_credentials::verify_chio_passport_jwt_vc_json;
+use chio_core::{
+    crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleSigner},
+    Keypair,
+};
+use chio_credentials::{
+    sign_holder_key_binding, verify_chio_passport_jwt_vc_json, SignedHolderKeyBinding,
+};
 use dudect_bencher::rand::{Rng, RngExt};
 use dudect_bencher::{ctbench_main, BenchRng, Class, CtRunner};
 
@@ -59,6 +64,32 @@ fn issuer_keys() -> &'static KeySet {
     ISSUER.get_or_init(|| {
         KeySet::from_untrusted_keys([Keypair::from_seed(&DUDECT_ISSUER_SEED).public_key()])
             .unwrap_or_default()
+    })
+}
+
+/// The holder key binding sidecar and its pins (native holder under
+/// Subject, its JWS key under ExemptJws), built once per process. Every
+/// input fails before the binding is read, so it never shapes the timing.
+fn holder_fixture() -> &'static (SignedHolderKeyBinding, DisjointRoleKeys) {
+    static HOLDER: OnceLock<(SignedHolderKeyBinding, DisjointRoleKeys)> = OnceLock::new();
+    HOLDER.get_or_init(|| {
+        let native = Keypair::from_seed(&[0x21; 32]);
+        let jws = Keypair::from_seed(&[0x22; 32]);
+        let binding = sign_holder_key_binding(
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(native.clone())),
+            &jws.public_key(),
+            "dudect-passport",
+            "https://issuer.example",
+            0,
+            u64::MAX,
+        )
+        .expect("holder key binding");
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Subject, native.public_key()),
+            (AuthorityRole::ExemptJws, jws.public_key()),
+        ])
+        .expect("holder pins");
+        (binding, keys)
     })
 }
 
@@ -112,6 +143,7 @@ fn zero_compact_ascii() -> String {
 /// consecutive CI runs) flags a regression in the verifier's parse path.
 fn jwt_verify_bench(runner: &mut CtRunner, rng: &mut BenchRng) {
     let issuer = issuer_keys();
+    let (binding, keys) = holder_fixture();
 
     // Pre-generate inputs so the per-iteration work measured by `run_one`
     // contains only the verify call, not the input synthesis.
@@ -128,7 +160,7 @@ fn jwt_verify_bench(runner: &mut CtRunner, rng: &mut BenchRng) {
         runner.run_one(class, || {
             // Result intentionally discarded; we are measuring the time the
             // fail-closed path takes, not the verdict (which is always Err).
-            let _ = verify_chio_passport_jwt_vc_json(&compact, issuer, DUDECT_NOW);
+            let _ = verify_chio_passport_jwt_vc_json(&compact, issuer, binding, keys, DUDECT_NOW);
         });
     }
 }

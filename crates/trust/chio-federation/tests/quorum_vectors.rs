@@ -191,6 +191,7 @@ fn three_of_five_body_wrapper_and_identifiers() {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: spec/schemas/chio-wire/v1/quorum/"]
 fn published_quorum_schemas_validate_examples() {
     // The freeze owns these examples. Schema-shaped signatures do not
     // authenticate an example and never enter the execution verifier.

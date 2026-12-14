@@ -4,7 +4,6 @@ use super::*;
 use crate::kernel::receipt_identity::{
     with_identity_disposition, IdentityDisposition, ReceiptTenant,
 };
-use crate::kernel::responses::PreparedResponse;
 
 pub(super) const FAULT_RESERVE_HEADROOM: usize = 64 * 1024;
 const FAULT_REASON: &str = "post-effect finalization failed; output withheld";

@@ -80,6 +80,10 @@ impl ChioKernel {
     }
 
     /// Non-durable preflight reservation has no operation-owned nonce participant.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     pub(super) fn reject_preflight_reservation_for_durable_nonce(
         &self,
         request: &ToolCallRequest,

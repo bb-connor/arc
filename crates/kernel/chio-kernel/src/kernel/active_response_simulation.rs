@@ -13,7 +13,6 @@ use super::{
 use crate::threshold_approval::ThresholdApprovalProposal;
 
 pub(super) trait ActiveResponseApprovalInputs {
-    fn response_plan(&self) -> &ResponsePlan;
     fn authorization(&self) -> &ActiveResponseAuthorizationRequest;
     fn admission_artifact_ref(&self) -> &AdmissionArtifactRef;
     fn threshold_proposal_option(&self) -> &Option<ThresholdApprovalProposal>;
@@ -24,9 +23,6 @@ pub(super) trait ActiveResponseApprovalInputs {
 }
 
 impl ActiveResponseApprovalInputs for ActiveResponseAdmissionRequest {
-    fn response_plan(&self) -> &ResponsePlan {
-        self.response_plan()
-    }
     fn authorization(&self) -> &ActiveResponseAuthorizationRequest {
         self.authorization()
     }
@@ -79,9 +75,6 @@ impl ActiveResponseSimulationRequest {
 }
 
 impl ActiveResponseApprovalInputs for ActiveResponseSimulationRequest {
-    fn response_plan(&self) -> &ResponsePlan {
-        &self.response_plan
-    }
     fn authorization(&self) -> &ActiveResponseAuthorizationRequest {
         &self.authorization
     }

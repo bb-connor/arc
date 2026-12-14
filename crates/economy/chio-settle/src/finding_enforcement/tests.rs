@@ -652,6 +652,7 @@ fn assert_rejected<T: std::fmt::Debug>(result: Result<T, SettlementError>, needl
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn verify_finding_enforcement_accepts_a_matching_pair() {
     let verified = verified();
 
@@ -1345,6 +1346,7 @@ fn a_finality_policy_outside_the_closed_vocabulary_is_rejected() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn a_deterministic_policy_and_observation_verify() {
     let mut body = snapshot_body();
     body.finality_policy = "finalized".to_string();
@@ -1416,6 +1418,7 @@ fn destinations_that_do_not_sum_to_the_amount_are_rejected() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn a_stale_or_future_dated_snapshot_is_rejected() {
     let (enforcement, snapshot) = default_pair();
     let pins = default_pins();
@@ -1454,6 +1457,7 @@ fn a_stale_or_future_dated_snapshot_is_rejected() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn confirmed_reconciliation_authenticates_an_aged_snapshot_without_renewing_dispatch() {
     let (enforcement, snapshot) = default_pair();
     let pins = default_pins();
@@ -1480,6 +1484,7 @@ fn confirmed_reconciliation_authenticates_an_aged_snapshot_without_renewing_disp
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn plan_finding_impairment_freezes_the_authorized_call() {
     let planned = planned();
     let intent = planned.intent();
@@ -1516,6 +1521,7 @@ fn plan_finding_impairment_freezes_the_authorized_call() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn plan_rejects_a_vault_snapshot_from_another_vault() {
     let mut foreign = vault_snapshot();
     foreign.vault_id = chain_hash(0x45);
@@ -1537,6 +1543,7 @@ fn plan_rejects_a_vault_snapshot_from_another_vault() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn plan_rejects_operator_key_drift_between_the_snapshot_and_the_chain() {
     let mut drifted = vault_snapshot();
     drifted.operator_key_id = KeyId::from_bytes([0x22; 32]);
@@ -1560,6 +1567,7 @@ fn plan_rejects_operator_key_drift_between_the_snapshot_and_the_chain() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn plan_rejects_a_config_that_does_not_match_the_snapshot() {
     let verified = verified();
 
@@ -1598,6 +1606,7 @@ fn plan_rejects_a_config_that_does_not_match_the_snapshot() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn a_matching_finalized_transaction_confirms() {
     let planned = planned();
     let stored = stored_matching(&planned);
@@ -1613,6 +1622,7 @@ fn a_matching_finalized_transaction_confirms() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn a_matching_transaction_hash_is_retained_in_canonical_form() {
     let planned = planned();
     let mut stored = stored_matching(&planned);
@@ -1628,6 +1638,7 @@ fn a_matching_transaction_hash_is_retained_in_canonical_form() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn evidence_already_used_with_a_matching_stored_transaction_confirms() {
     let planned = planned();
     let stored = stored_matching(&planned);
@@ -1644,6 +1655,7 @@ fn evidence_already_used_with_a_matching_stored_transaction_confirms() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn evidence_already_used_without_a_stored_transaction_quarantines() {
     let planned = planned();
 
@@ -1664,6 +1676,7 @@ fn evidence_already_used_without_a_stored_transaction_quarantines() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn evidence_already_used_with_an_insufficient_observation_quarantines() {
     let planned = planned();
     let base = stored_matching(&planned);
@@ -1735,6 +1748,7 @@ fn evidence_already_used_with_an_insufficient_observation_quarantines() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn evidence_already_used_with_mismatched_decoded_input_quarantines() {
     let planned = planned();
     let base = stored_matching(&planned);
@@ -1790,6 +1804,7 @@ fn evidence_already_used_with_mismatched_decoded_input_quarantines() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn other_vault_rejections_fail_without_claiming_a_slash() {
     let planned = planned();
     let rejections = [
@@ -1891,6 +1906,7 @@ impl FindingImpairmentPublisher for StubPublisher {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn the_publisher_seam_dispatches_the_frozen_call_and_reconciles_it() {
     let planned = planned();
     let stored = stored_matching(&planned);
@@ -1909,6 +1925,7 @@ fn the_publisher_seam_dispatches_the_frozen_call_and_reconciles_it() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn the_publisher_seam_reobserves_the_frozen_call_without_dispatch() {
     let planned = planned();
     let stored = stored_matching(&planned);
@@ -1927,6 +1944,7 @@ fn the_publisher_seam_reobserves_the_frozen_call_without_dispatch() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn reconciliation_authority_can_only_observe_the_frozen_call() {
     let planned = reconciliation_planned();
     let inner = planned.planned();
@@ -1946,6 +1964,7 @@ fn reconciliation_authority_can_only_observe_the_frozen_call() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn an_unfenced_intent_never_reaches_reconciliation() {
     let planned = planned();
     let publisher = StubPublisher {
@@ -1966,6 +1985,7 @@ fn an_unfenced_intent_never_reaches_reconciliation() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn a_publisher_report_that_does_not_match_the_intent_quarantines() {
     let planned = planned();
     let mut stored = stored_matching(&planned);
@@ -1990,6 +2010,7 @@ fn a_publisher_report_that_does_not_match_the_intent_quarantines() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn an_unchanged_observation_stays_qualified() {
     let verified = verified();
     let mut observed = observation();

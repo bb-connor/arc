@@ -58,7 +58,8 @@ workspace = true
 
 [dev-dependencies]
 tempfile = { workspace = true }
-rcgen = "0.13.2"
+chio-tls = { workspace = true }
+chio-pki = { workspace = true, features = ["fixtures"] }
 chio-siem = { workspace = true }
 chio-test-support = { workspace = true }
 reqwest = { workspace = true, features = ["blocking"] }

@@ -127,6 +127,8 @@ async def run() -> None:
 asyncio.run(run())
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 Transactional semantics (atomic):
 
 - **Allow**: offset commit + receipt publish visible together or not at all.

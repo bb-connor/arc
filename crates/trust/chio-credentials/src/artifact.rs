@@ -190,6 +190,9 @@ pub enum CredentialError {
 
     #[error("invalid portable reputation contract: {0}")]
     InvalidPortableReputation(String),
+
+    #[error("invalid holder key binding: {0}")]
+    InvalidHolderKeyBinding(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

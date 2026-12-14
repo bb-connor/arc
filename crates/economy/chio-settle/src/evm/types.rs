@@ -35,7 +35,8 @@ pub struct EscrowDispatchRequest {
     pub depositor_address: String,
     pub beneficiary_address: String,
     pub capital_instruction: SignedCapitalExecutionInstruction,
-    pub settlement_path: Web3SettlementPath,
+    /// Whether the settled receipt must carry a reconciled anchor proof.
+    pub anchor_proof_required: bool,
     pub oracle_evidence_required_for_fx: bool,
     pub note: Option<String>,
 }
@@ -56,8 +57,7 @@ impl PreparedEscrowCreate {
         SettlementCommitment {
             chain_id: self.dispatch.chain_id.clone(),
             lane_kind: match self.dispatch.settlement_path {
-                Web3SettlementPath::DualSignature => "evm_dual_signature",
-                Web3SettlementPath::MerkleProof => "evm_merkle_proof",
+                Web3SettlementPath::ReleaseAuthorization => "evm_release_authorization",
             }
             .to_string(),
             capability_commitment: self.capability_commitment.clone(),

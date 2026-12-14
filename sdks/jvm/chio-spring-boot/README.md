@@ -37,6 +37,7 @@ Or to `pom.xml`:
 
 Requires Java 17 or newer, Spring Boot 3.2+, and a running Chio sidecar
 (defaults to `http://127.0.0.1:9090`).
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
 
 ## Quickstart
 

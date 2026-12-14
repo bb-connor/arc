@@ -165,8 +165,7 @@ pub async fn prepare_web3_escrow_dispatch(
     let terms = offer.terms();
     if terms.capabilityId != hash_string_id(&request.capability_id)
         || terms.depositor != parse_address(&request.depositor_address, "depositor_address")?
-        || terms.beneficiary
-            != parse_address(&request.beneficiary_address, "beneficiary_address")?
+        || terms.beneficiary != parse_address(&request.beneficiary_address, "beneficiary_address")?
         || terms.token
             != parse_address(&config.settlement_token_address, "settlement_token_address")?
         || terms.maxAmount != U256::from(amount_minor_units)
@@ -214,7 +213,7 @@ pub async fn prepare_web3_escrow_dispatch(
         chain_id: config.chain_id.clone(),
         capital_instruction: request.capital_instruction.clone(),
         bond: None,
-        settlement_path: request.settlement_path,
+        settlement_path: Web3SettlementPath::ReleaseAuthorization,
         settlement_amount: settlement_amount.clone(),
         escrow_id: expected_escrow_id.clone(),
         escrow_contract: config.escrow_contract.clone(),
@@ -225,7 +224,7 @@ pub async fn prepare_web3_escrow_dispatch(
         operator_key_hash: format_b256(operator_key_id),
         support_boundary: Web3SettlementSupportBoundary {
             real_dispatch_supported: true,
-            anchor_proof_required: request.settlement_path == Web3SettlementPath::MerkleProof,
+            anchor_proof_required: request.anchor_proof_required,
             oracle_evidence_required_for_fx: request.oracle_evidence_required_for_fx,
             custody_boundary_explicit: true,
             reversal_supported: true,
@@ -390,8 +389,10 @@ pub async fn prepare_authorized_channel_escrow_release(
         return Ok(None);
     }
     if release.amount.to_string() != release_token_base_units
-        || U256::from(scale_chio_amount_to_token_minor_units(&release_amount, config)?)
-            != release.amount
+        || U256::from(scale_chio_amount_to_token_minor_units(
+            &release_amount,
+            config,
+        )?) != release.amount
     {
         return Err(SettlementError::Verification(
             "release authorization does not match channel release authority".to_owned(),
@@ -549,7 +550,6 @@ pub async fn prepare_bond_lock(
         },
     })
 }
-
 
 /// Read the live bond and compare its complete terms and locked collateral
 /// with the verified offer. Fails closed for a settled or withdrawn bond.

@@ -79,6 +79,8 @@ converges without additional sidecar calls.
 | `--chio-request-timeout`      | `10s`                                                     | HTTP timeout for sidecar calls.     |
 | `--max-concurrent-reconciles`| `4`                                                       | Parallelism.                        |
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 The sidecar URL can also be provided via the `CHIO_SIDECAR_URL` environment
 variable. The control token can be provided via
 `CHIO_SIDECAR_CONTROL_TOKEN`.

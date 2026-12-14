@@ -75,6 +75,7 @@ chio-core = { package = "chio-core-types", version = "0.1.0", path = "../../core
 chio-kernel = { workspace = true }
 chio-trace-validate = { workspace = true }
 chio-store-sqlite = { workspace = true }
+chio-tls = { workspace = true }
 async-trait = { workspace = true }
 base64ct = { workspace = true, features = ["alloc"] }
 serde = { workspace = true, features = ["derive"] }

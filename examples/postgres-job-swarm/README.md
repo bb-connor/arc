@@ -62,11 +62,20 @@ or an atomic transaction across Chio and PostgreSQL.
 
 ## Local resource component check
 
-Requires Docker, OpenSSL and Rust. This command checks the TLS/database component
+Requires Docker, OpenSSL and Rust. OpenSSL supplies the database certificate.
+The adapter uses a one-day ML-DSA-87 certificate from `chio pki pinned-leaf`.
+The six endpoints run in two groups of three to fit the gateway configuration
+limit. `qualify_resource.py` uses the Rust bridge to verify the adapter name
+and pin, including a wrong-pin refusal. The test bridge forwards plaintext
+on loopback and must never be deployed.
+
+This command checks the TLS/database component
 on the local host; complete native qualification still requires the workflow.
 
 ```sh
 cargo build --locked -p chio-finding-market-store-postgres --example agent_jobs
+cargo build --locked -p chio-cli --bin chio
+cargo build --locked -p chio-secret-broker --example loopback_tls_bridge
 umask 077
 job_root=$(mktemp -d)
 cp target/debug/examples/agent_jobs "$job_root/agent-jobs"
@@ -74,6 +83,7 @@ docker pull postgres:17.11
 python3 examples/postgres-job-swarm/postgres.py start \
   --binary "$job_root/agent-jobs" --output "$job_root/database"
 python3 examples/postgres-job-swarm/qualify_resource.py \
+  --chio target/debug/chio --tls-bridge target/debug/examples/loopback_tls_bridge \
   --database-state "$job_root/database/state.json" --output "$job_root/component"
 python3 examples/postgres-job-swarm/postgres.py stop \
   --state "$job_root/database/state.json"

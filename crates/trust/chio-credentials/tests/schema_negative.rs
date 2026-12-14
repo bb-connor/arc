@@ -134,7 +134,7 @@ fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
 
 /// The verifier pins for [`sample_passport`] and the policy signer.
 fn sample_keys() -> DisjointRoleKeys {
-    DisjointRoleKeys::from_pins([
+    match DisjointRoleKeys::from_pins([
         (
             AuthorityRole::Capability,
             Keypair::from_seed(&[11_u8; 32]).public_key(),
@@ -147,8 +147,10 @@ fn sample_keys() -> DisjointRoleKeys {
             AuthorityRole::Subject,
             Keypair::from_seed(&[23_u8; 32]).public_key(),
         ),
-    ])
-    .test_ok("disjoint pins")
+    ]) {
+        Ok(keys) => keys,
+        Err(error) => panic!("disjoint pins: {error}"),
+    }
 }
 
 fn sample_passport() -> (Keypair, AgentPassport) {

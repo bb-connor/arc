@@ -1,6 +1,5 @@
 use chio_core::capability::scope::MonetaryAmount;
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleSigner};
-use std::sync::Arc;
 use chio_core::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_batch_commit,
     verify_economic_state_view, EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1,
@@ -26,6 +25,7 @@ use chio_core::receipt::kinds::{
 use chio_credit::obligation::{
     ObligationAtomInputV1, ObligationAtomV1, ObligationCreditElectionV1,
 };
+use std::sync::Arc;
 
 use super::super::*;
 use crate::SettlementError;
@@ -270,7 +270,7 @@ fn anchored_channel_view_with_heads(
     view.seal(&channel_anchor_signer(), &channel_anchor_pins())
         .map_err(|_| ChannelError::AuthorityVerification)?;
     verify_economic_state_view(view, &channel_anchor_pins())
-    .map_err(|_| ChannelError::AuthorityVerification)
+        .map_err(|_| ChannelError::AuthorityVerification)
 }
 
 fn anchored_channel_successor_view(
@@ -930,21 +930,19 @@ fn terminal_advance_fixture_with_charge(
         channel_state_expected_version: 1,
         lifecycle_fence: 2,
     };
-    let signed_reservation = SignedChannelReservationV1 {
-        payer_signature: ChannelSignatureV1::sign(
-            &reservation_body,
-            fixture.trust.payer_id.clone(),
+    let signed_reservation = sign_reservation(
+        reservation_body,
+        (
+            &fixture.trust.payer_id,
             fixture.trust.payer_key_epoch,
             &fixture.payer_key,
-        )?,
-        authority_signature: ChannelSignatureV1::sign(
-            &reservation_body,
-            authority.authority_id.clone(),
+        ),
+        (
+            &authority.authority_id,
             authority.authority_key_epoch,
             &authority_key,
-        )?,
-        body: reservation_body,
-    };
+        ),
+    )?;
     let available = ChannelLifecycleViewV1 {
         schema: CHANNEL_LIFECYCLE_SCHEMA.to_owned(),
         channel_id: fixture.open.artifact().body.channel_id.clone(),
@@ -2041,3 +2039,27 @@ mod state_and_dispute;
 mod terminal_projection;
 #[path = "terminal_rejection.rs"]
 mod terminal_rejection;
+
+pub(super) fn sign_reservation(
+    body: ChannelReservationBodyV1,
+    payer: (&str, u64, &Keypair),
+    authority: (&str, u64, &Keypair),
+) -> Result<SignedChannelReservationV1, ChannelError> {
+    let parties = ChannelReservationPartiesV1 {
+        payer: ChannelReservationSignerV1 {
+            signer_id: payer.0.to_owned(),
+            key_epoch: payer.1,
+            signer_key: payer.2.public_key(),
+        },
+        authority: ChannelReservationSignerV1 {
+            signer_id: authority.0.to_owned(),
+            key_epoch: authority.1,
+            signer_key: authority.2.public_key(),
+        },
+    };
+    Ok(SignedChannelReservationV1 {
+        payer_signature: sign_channel_reservation_payer(&body, &parties, payer.2)?,
+        authority_signature: sign_channel_reservation_authority(&body, &parties, authority.2)?,
+        body,
+    })
+}

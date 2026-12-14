@@ -687,7 +687,7 @@ fn pricing_decision_rejects_future_training_cutoff() {
 /// mismatched schema, has exactly one `unsigned-body` registry row, and every
 /// signing path refuses its id. An unsigned body carries no signer evidence.
 #[test]
-fn nine_autonomy_bodies_are_unsigned_and_validate() {
+fn nine_autonomy_bodies_are_unsigned_and_validate() -> Result<(), Box<dyn std::error::Error>> {
     use chio_core_types::crypto::{sign_wrapped, Keypair};
     use chio_core_types::{
         registered_wrapper_schema, registered_wrapper_schema_role, Error, UNSIGNED_BODY_SCHEMAS,
@@ -760,11 +760,10 @@ fn nine_autonomy_bodies_are_unsigned_and_validate() {
     ];
 
     let registry: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../spec/schemas/registry.json"))
-            .expect("registry.json parses");
+        serde_json::from_str(include_str!("../../../../spec/schemas/registry.json"))?;
     let rows = registry["artifacts"]
         .as_array()
-        .expect("registry artifacts");
+        .ok_or("registry has no artifacts array")?;
     let keypair = Keypair::from_seed(&[7u8; 32]);
     let body = serde_json::json!({"k": 1});
     for id in ids {
@@ -783,4 +782,5 @@ fn nine_autonomy_bodies_are_unsigned_and_validate() {
             "{id}: signing is refused"
         );
     }
+    Ok(())
 }

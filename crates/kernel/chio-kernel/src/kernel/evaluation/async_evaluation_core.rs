@@ -9,6 +9,10 @@ use crate::kernel::validation::{ambiguous_payment_authorization_metadata, Budget
 use crate::{finding_denial::denied_metadata, kernel::dispatch::dispatch_admission_error_reason};
 
 impl ChioKernel {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     pub(super) async fn evaluate_tool_call_async_with_session_context_scoped(
         &self,
         authority: super::EvaluationAuthority<'_>,
@@ -2164,7 +2168,7 @@ impl ChioKernel {
                 evaluation_started_at: now_unix_ms,
             })
         };
-        let mut prepared_post_effect = match preparation {
+        let prepared_post_effect = match preparation {
             Ok(prepared) => prepared,
             Err(error) => {
                 if let Some(admission) = durable_admission.as_ref() {

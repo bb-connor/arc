@@ -96,7 +96,7 @@ pub(crate) fn sample_dispatch() -> Web3SettlementDispatchArtifact {
         chain_id: config.chain_id,
         capital_instruction: instruction,
         bond: None,
-        settlement_path: Web3SettlementPath::MerkleProof,
+        settlement_path: Web3SettlementPath::ReleaseAuthorization,
         settlement_amount: verified
             .body()
             .amount

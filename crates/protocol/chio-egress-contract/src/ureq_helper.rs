@@ -2,14 +2,19 @@
 
 use crate::transport_failure::contract_refusal;
 use crate::{HttpEgressContract, HttpEgressError, PreparedHttpEgressContract, RequestFailure};
+use chio_tls::rustls::pki_types::pem::PemObject as _;
+use chio_tls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use chio_tls::{ChioTrust, ExternalTrust, Identity, Profile, ProviderParts, TlsError};
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
-use ureq::rustls::pki_types::pem::PemObject as _;
-use ureq::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use ureq::tls::{Certificate, ClientCert, PrivateKey, RootCerts, TlsConfig, TlsProvider};
+use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use url::Url;
 
 type ResolveFn = dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync;
@@ -162,18 +167,22 @@ impl Drop for FlightLanding {
 type PinnedAnswers = BTreeMap<(String, u16), Vec<SocketAddr>>;
 
 /// Server trust and an optional client identity for a
-/// [`BlockingContractAgent`]. The agent verifies every server certificate
-/// chain against the public web roots plus the configured roots, and presents
-/// the identity when a server asks for one. Verification cannot be disabled.
+/// [`BlockingContractAgent`], on one TLS profile of `chio-tls`. The agent
+/// speaks TLS 1.3 only, with the profile's key exchange groups, verifies every
+/// server certificate chain against the profile's roots, and presents the
+/// identity when a server asks for one. Verification cannot be disabled, and
+/// no caller can pass a rustls configuration.
 #[derive(Clone)]
 pub struct BlockingContractTls {
-    config: Arc<ureq::rustls::ClientConfig>,
+    profile: Profile,
+    config: TlsConfig,
 }
 
 impl std::fmt::Debug for BlockingContractTls {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("BlockingContractTls")
+            .field("profile", &self.profile)
             .finish_non_exhaustive()
     }
 }
@@ -190,55 +199,189 @@ pub struct ClientIdentityPem<'a> {
 #[error("{0}")]
 pub struct InvalidTlsMaterial(String);
 
+/// A client certificate chain and its PKCS#8 private key, parsed from PEM.
+struct ClientIdentityDer {
+    chain: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+    /// The same key for ureq. ureq 3.6 does not export the key kind its DER
+    /// constructor needs, so the key is read from the PEM again.
+    ureq_key: PrivateKey<'static>,
+}
+
 impl BlockingContractTls {
-    /// Trust `root_ca_pems` in addition to the public web roots, and present
-    /// `client_identity` to servers that request a client certificate.
-    pub fn from_pem(
+    /// The `External` profile for third-party servers: TLS 1.3 with a hybrid
+    /// key exchange group, trusting the Mozilla roots, `root_ca_pems` and the
+    /// operator roots named by `CHIO_TLS_EXTRA_ROOTS`. `client_identity` is
+    /// presented when a server asks for a client certificate. A set
+    /// `CHIO_TLS_EXTRA_ROOTS` whose file cannot be loaded is an error, never
+    /// the other roots alone.
+    pub fn external(
         root_ca_pems: &[String],
         client_identity: Option<ClientIdentityPem<'_>>,
     ) -> Result<Self, InvalidTlsMaterial> {
-        let mut roots = ureq::rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
-        for root_ca_pem in root_ca_pems {
-            for certificate in pem_certificates(root_ca_pem, "custom TLS root CA")? {
-                roots.add(certificate).map_err(|error| {
-                    InvalidTlsMaterial(format!(
-                        "failed to add custom TLS root CA certificate: {error}"
-                    ))
-                })?;
-            }
-        }
-        let builder = ureq::rustls::ClientConfig::builder_with_provider(Arc::new(
-            ureq::rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|error| InvalidTlsMaterial(format!("failed to select TLS versions: {error}")))?
-        .with_root_certificates(roots);
-        let config = match client_identity {
-            None => builder.with_no_client_auth(),
-            Some(identity) => {
-                let chain = pem_certificates(
-                    identity.cert_chain_pem,
-                    "mutual TLS client certificate chain",
-                )?;
-                let key = PrivateKeyDer::from_pem_slice(identity.private_key_pem.as_bytes())
-                    .map_err(|_| {
-                        InvalidTlsMaterial(
-                            "failed to parse mutual TLS client private key".to_string(),
-                        )
-                    })?;
-                builder.with_client_auth_cert(chain, key).map_err(|error| {
-                    InvalidTlsMaterial(format!(
-                        "failed to build mutual TLS client identity: {error}"
-                    ))
-                })?
-            }
-        };
-        Ok(Self {
-            config: Arc::new(config),
-        })
+        let mut roots = custom_roots(root_ca_pems)?;
+        roots.extend(
+            chio_tls::operator_extra_roots()
+                .map_err(|error| InvalidTlsMaterial(error_chain(&error)))?,
+        );
+        let trust = ExternalTrust::web_pki_with(roots).map_err(root_error)?;
+        let identity = client_identity.map(parse_identity).transpose()?;
+        // Building the whole client configuration once refuses material that
+        // ureq would otherwise drop or panic on: a key that does not match
+        // the leaf, or a chain rustls cannot use.
+        chio_tls::external_client(
+            &trust,
+            identity.as_ref().map(identity_for_check).transpose()?,
+            &[],
+        )
+        .map_err(|error| configuration_error(&error, identity.is_some()))?;
+        let parts = chio_tls::external_provider_parts(&trust)
+            .map_err(|error| configuration_error(&error, false))?;
+        Ok(Self::from_parts(Profile::External, parts, identity))
     }
+
+    /// The `Chio` profile for another Chio process: TLS 1.3 with `MLKEM1024`
+    /// and ML-DSA-87 certificates only, trusting `root_ca_pems` alone (at
+    /// least one). The operator roots and the Mozilla roots are never added.
+    pub fn chio(
+        root_ca_pems: &[String],
+        client_identity: Option<ClientIdentityPem<'_>>,
+    ) -> Result<Self, InvalidTlsMaterial> {
+        let trust = ChioTrust::from_roots(custom_roots(root_ca_pems)?).map_err(root_error)?;
+        let identity = client_identity.map(parse_identity).transpose()?;
+        chio_tls::chio_client(
+            &trust,
+            identity.as_ref().map(identity_for_check).transpose()?,
+            &[],
+        )
+        .map_err(|error| configuration_error(&error, identity.is_some()))?;
+        let parts = chio_tls::chio_provider_parts(&trust)
+            .map_err(|error| configuration_error(&error, false))?;
+        Ok(Self::from_parts(Profile::Chio, parts, identity))
+    }
+
+    /// The profile this setting speaks.
+    #[must_use]
+    pub fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    fn from_parts(
+        profile: Profile,
+        parts: ProviderParts,
+        identity: Option<ClientIdentityDer>,
+    ) -> Self {
+        let roots: Vec<Certificate<'static>> = parts
+            .roots
+            .iter()
+            .map(|root| Certificate::from_der(root.as_ref()).to_owned())
+            .collect();
+        let client = identity.map(|identity| {
+            let chain: Vec<Certificate<'static>> = identity
+                .chain
+                .iter()
+                .map(|certificate| Certificate::from_der(certificate.as_ref()).to_owned())
+                .collect();
+            ClientCert::new_with_certs(&chain, identity.ureq_key)
+        });
+        let config = TlsConfig::builder()
+            .provider(TlsProvider::Rustls)
+            .root_certs(RootCerts::new_with_certs(&roots))
+            .client_cert(client)
+            .unversioned_rustls_crypto_provider(parts.provider)
+            .build();
+        Self { profile, config }
+    }
+}
+
+/// The same setting as a ureq 3 TLS configuration, for crates that hold a
+/// ureq agent of their own. It carries the profile's crypto provider, so the
+/// agent never falls back to a process default or to ureq's own provider.
+#[must_use]
+pub fn ureq_tls_config(tls: &BlockingContractTls) -> TlsConfig {
+    tls.config.clone()
+}
+
+fn custom_roots(
+    root_ca_pems: &[String],
+) -> Result<Vec<CertificateDer<'static>>, InvalidTlsMaterial> {
+    let mut roots = Vec::new();
+    for root_ca_pem in root_ca_pems {
+        roots.extend(pem_certificates(root_ca_pem, "custom TLS root CA")?);
+    }
+    Ok(roots)
+}
+
+fn parse_identity(
+    identity: ClientIdentityPem<'_>,
+) -> Result<ClientIdentityDer, InvalidTlsMaterial> {
+    let chain = pem_certificates(
+        identity.cert_chain_pem,
+        "mutual TLS client certificate chain",
+    )?;
+    let key = PrivateKeyDer::from_pem_slice(identity.private_key_pem.as_bytes()).map_err(|_| {
+        InvalidTlsMaterial("failed to parse mutual TLS client private key".to_string())
+    })?;
+    if !matches!(key, PrivateKeyDer::Pkcs8(_)) {
+        return Err(InvalidTlsMaterial(
+            "mutual TLS client private key is not PKCS#8".to_string(),
+        ));
+    }
+    let ureq_key = PrivateKey::from_pem(identity.private_key_pem.as_bytes()).map_err(|_| {
+        InvalidTlsMaterial("failed to parse mutual TLS client private key".to_string())
+    })?;
+    Ok(ClientIdentityDer {
+        chain,
+        key,
+        ureq_key,
+    })
+}
+
+fn identity_for_check(identity: &ClientIdentityDer) -> Result<Identity, InvalidTlsMaterial> {
+    Identity::new(identity.chain.clone(), identity.key.clone_key()).map_err(|error| {
+        InvalidTlsMaterial(format!(
+            "failed to build mutual TLS client identity: {}",
+            error_chain(&error)
+        ))
+    })
+}
+
+fn root_error(error: TlsError) -> InvalidTlsMaterial {
+    match error {
+        TlsError::EmptyTrust => InvalidTlsMaterial(
+            "the Chio TLS profile needs at least one custom TLS root CA".to_string(),
+        ),
+        error => InvalidTlsMaterial(format!(
+            "failed to add custom TLS root CA certificate: {}",
+            error_chain(&error)
+        )),
+    }
+}
+
+fn configuration_error(error: &TlsError, with_identity: bool) -> InvalidTlsMaterial {
+    if with_identity {
+        InvalidTlsMaterial(format!(
+            "failed to build mutual TLS client identity: {}",
+            error_chain(error)
+        ))
+    } else {
+        InvalidTlsMaterial(format!(
+            "failed to build the TLS client configuration: {}",
+            error_chain(error)
+        ))
+    }
+}
+
+/// `error` and each of its sources, joined by `: `.
+fn error_chain(error: &(dyn Error + 'static)) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    message
 }
 
 fn pem_certificates(
@@ -261,7 +404,9 @@ fn pem_certificates(
 /// resolves it within that request's deadline and checks every address in the
 /// answer against the contract; that request and every later request to the
 /// host, on this agent or its clones, dial only those addresses. It never
-/// follows redirects and ignores proxy environment variables.
+/// follows redirects and ignores proxy environment variables. It speaks the
+/// `External` TLS profile unless [`BlockingContractAgent::with_tls`] sets
+/// another [`BlockingContractTls`]; there is no agent without a TLS setting.
 #[derive(Clone)]
 pub struct BlockingContractAgent {
     prepared: PreparedHttpEgressContract,
@@ -269,7 +414,7 @@ pub struct BlockingContractAgent {
     deadline: Duration,
     lookup: ContractLookup,
     pinned: Arc<Mutex<PinnedAnswers>>,
-    tls: Option<BlockingContractTls>,
+    tls: BlockingContractTls,
 }
 
 impl std::fmt::Debug for BlockingContractAgent {
@@ -279,6 +424,7 @@ impl std::fmt::Debug for BlockingContractAgent {
             .field("prepared", &self.prepared)
             .field("timeout", &self.timeout)
             .field("deadline", &self.deadline)
+            .field("tls", &self.tls)
             .finish_non_exhaustive()
     }
 }
@@ -294,7 +440,10 @@ impl BlockingContractAgent {
         Self::with_lookup(contract, timeout, deadline, system_lookup())
     }
 
-    /// As [`Self::new`], resolving names through `lookup`.
+    /// As [`Self::new`], resolving names through `lookup`. The agent speaks
+    /// the `External` profile, trusting the Mozilla roots and the operator
+    /// roots named by `CHIO_TLS_EXTRA_ROOTS`; a set variable whose file
+    /// cannot be loaded refuses the agent.
     pub fn with_lookup(
         contract: &HttpEgressContract,
         timeout: Duration,
@@ -303,13 +452,15 @@ impl BlockingContractAgent {
     ) -> Result<Self, HttpEgressError> {
         let prepared = contract.prepare()?;
         prepared.validate_dispatchable_with_pinned_dns()?;
+        let tls = BlockingContractTls::external(&[], None)
+            .map_err(|error| HttpEgressError::InvalidContract(error.to_string()))?;
         Ok(Self {
             prepared,
             timeout,
             deadline,
             lookup,
             pinned: Arc::new(Mutex::new(BTreeMap::new())),
-            tls: None,
+            tls,
         })
     }
 
@@ -317,7 +468,7 @@ impl BlockingContractAgent {
     /// `tls` configures.
     #[must_use]
     pub fn with_tls(mut self, tls: BlockingContractTls) -> Self {
-        self.tls = Some(tls);
+        self.tls = tls;
         self
     }
 
@@ -429,31 +580,53 @@ impl BlockingContractRequest {
         let (host, port) = target_host_and_port(&self.url)?;
         let addresses = resolve_within(&self.agent, &host, port, ends)?;
         let remaining = remaining_before(ends, &host)?;
-        let mut builder = ureq::AgentBuilder::new()
-            .timeout(remaining)
-            .timeout_connect(self.agent.timeout.min(remaining))
-            .timeout_read(self.agent.timeout)
-            .timeout_write(self.agent.timeout)
-            .redirects(0)
-            .try_proxy_from_env(false)
-            .resolver(PinnedResolver { host, addresses });
-        if let Some(tls) = &self.agent.tls {
-            builder = builder.tls_config(Arc::clone(&tls.config));
-        }
-        let agent = builder.build();
-        let mut request = agent.request(self.method, &self.url);
-        for (name, value) in &self.headers {
-            request = request.set(name, value);
-        }
-        for (name, value) in &self.query {
-            request = request.query(name, value);
-        }
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(remaining))
+            .timeout_connect(Some(self.agent.timeout.min(remaining)))
+            .timeout_per_read(Some(self.agent.timeout))
+            .timeout_per_write(Some(self.agent.timeout))
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .proxy(None)
+            .http_status_as_error(false)
+            .tls_config(ureq_tls_config(&self.agent.tls))
+            .build();
+        let agent = ureq::Agent::with_parts(
+            config,
+            DefaultConnector::new(),
+            PinnedResolver { host, addresses },
+        );
+        let request = ureq::http::Request::builder()
+            .method(self.method)
+            .uri(request_uri(&self.url, &self.query)?);
+        let request = self.headers.iter().fold(request, |request, (name, value)| {
+            request.header(name.as_str(), value.as_str())
+        });
         let outcome = match body {
-            Some(body) => request.send_bytes(body),
-            None => request.call(),
+            Some(body) => agent.run(request.body(body).map_err(invalid_request)?),
+            None => agent.run(request.body(()).map_err(invalid_request)?),
         };
         open_capped_response(outcome, self.body_limit)
     }
+}
+
+/// `url` with `query` appended, without its fragment, as an HTTP request
+/// target.
+fn request_uri(url: &str, query: &[(String, String)]) -> Result<String, HttpEgressError> {
+    let mut url =
+        Url::parse(url).map_err(|error| HttpEgressError::InvalidUrl(error.to_string()))?;
+    if !query.is_empty() {
+        let mut pairs = url.query_pairs_mut();
+        for (name, value) in query {
+            pairs.append_pair(name, value);
+        }
+    }
+    url.set_fragment(None);
+    Ok(url.into())
+}
+
+fn invalid_request(error: ureq::http::Error) -> HttpEgressError {
+    HttpEgressError::InvalidUrl(error.to_string())
 }
 
 /// Status and body of a contract dispatch. A redirect status is returned
@@ -590,20 +763,16 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
 }
 
 fn open_capped_response(
-    outcome: Result<ureq::Response, ureq::Error>,
+    outcome: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     limit: u64,
 ) -> Result<BlockingContractStream, HttpEgressError> {
-    let response = match outcome {
-        Ok(response) | Err(ureq::Error::Status(_, response)) => response,
-        Err(ureq::Error::Transport(transport)) => return Err(transport_failure(transport)),
-    };
-    let status = response.status();
+    let response = outcome.map_err(transport_failure)?;
+    let status = response.status().as_u16();
     let headers: Vec<(String, String)> = response
-        .headers_names()
-        .into_iter()
-        .filter_map(|name| {
-            let value = response.header(&name)?.to_string();
-            Some((name, value))
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
         })
         .collect();
     if let Some(declared) =
@@ -620,15 +789,34 @@ fn open_capped_response(
         status,
         headers,
         body: CappedBody {
-            reader: response.into_reader(),
+            reader: Box::new(response.into_body().into_reader()),
             remaining: limit,
             limit,
         },
     })
 }
 
-fn transport_failure(transport: ureq::Transport) -> HttpEgressError {
-    contract_refusal(&transport).unwrap_or_else(|| RequestFailure::new(transport).into())
+/// The contract refusal `error` carries, or a transport failure. A failure
+/// whose cause is a server certificate from an unknown root carries the
+/// `chio_tls::unknown_root_hint` text.
+fn transport_failure(error: ureq::Error) -> HttpEgressError {
+    let cause = ureq_cause(&error);
+    if let Some(refusal) = cause.and_then(contract_refusal) {
+        return refusal;
+    }
+    let hint = cause.and_then(chio_tls::unknown_root_hint);
+    RequestFailure::with_hint(error, hint).into()
+}
+
+/// The error a `ureq::Error` wraps. `ureq::Error` reports no `source()`, so
+/// the I/O error (which carries a resolver refusal or a TLS alert) and the
+/// rustls error are reached here.
+fn ureq_cause(error: &ureq::Error) -> Option<&(dyn Error + 'static)> {
+    match error {
+        ureq::Error::Io(cause) => Some(cause),
+        ureq::Error::Rustls(cause) => Some(cause),
+        _ => None,
+    }
 }
 
 fn target_host_and_port(url: &str) -> Result<(String, u16), HttpEgressError> {
@@ -708,27 +896,53 @@ fn deadline_refusal(host: &str) -> HttpEgressError {
     }
 }
 
+/// The most addresses a ureq resolver answer holds.
+const RESOLVED_ADDRESSES: usize = 16;
+
 /// Answers only for the request host, with the addresses already checked
 /// against the contract.
+#[derive(Debug)]
 struct PinnedResolver {
     host: String,
     addresses: Vec<SocketAddr>,
 }
 
-impl ureq::Resolver for PinnedResolver {
-    fn resolve(&self, netloc: &str) -> io::Result<Vec<SocketAddr>> {
-        let host = netloc
-            .rsplit_once(':')
-            .map(|(host, _port)| host.trim_start_matches('[').trim_end_matches(']'));
-        if host == Some(self.host.as_str()) {
+impl PinnedResolver {
+    /// The pinned addresses for `host`, or a refusal for any other host.
+    fn answer(&self, host: &str) -> Result<Vec<SocketAddr>, HttpEgressError> {
+        if host == self.host {
             return Ok(self.addresses.clone());
         }
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            HttpEgressError::AuthorityDenied {
-                authority: netloc.to_string(),
-            },
-        ))
+        Err(HttpEgressError::AuthorityDenied {
+            authority: host.to_string(),
+        })
+    }
+}
+
+/// A resolver refusal as ureq carries it: inside an `io::Error`, where
+/// [`transport_failure`] finds it.
+fn resolver_refusal(refusal: HttpEgressError) -> ureq::Error {
+    ureq::Error::Io(io::Error::new(io::ErrorKind::PermissionDenied, refusal))
+}
+
+impl Resolver for PinnedResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        _config: &ureq::config::Config,
+        _timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let host = uri
+            .host()
+            .unwrap_or_default()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        let addresses = self.answer(host).map_err(resolver_refusal)?;
+        let mut resolved = self.empty();
+        for address in addresses.into_iter().take(RESOLVED_ADDRESSES) {
+            resolved.push(address);
+        }
+        Ok(resolved)
     }
 }
 

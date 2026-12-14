@@ -588,8 +588,10 @@ fn authorized_channel_escrow_release_requires_verified_release_authority() {
         release: &chio_web3_release::EscrowReleaseAuthorization,
     ) -> Result<Option<crate::PreparedAuthorizedChannelEscrowReleaseV1>, crate::SettlementError>
     {
-        crate::prepare_authorized_channel_escrow_release(config, dispatch, authority, offer, release)
-            .await
+        crate::prepare_authorized_channel_escrow_release(
+            config, dispatch, authority, offer, release,
+        )
+        .await
     }
     let _ = prepare;
 }

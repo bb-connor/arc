@@ -149,10 +149,10 @@ pub(super) fn validate_financial_evidence(
     {
         return invalid_financial("financial source completeness attestation count is invalid");
     }
-    let disclosure_digest = domain_digest(
-        FINANCIAL_SOURCE_DISCLOSURE_DIGEST_DOMAIN,
-        &evidence.source_disclosure,
-    )?;
+    let disclosure_digest = evidence
+        .source_disclosure
+        .statement_digest()
+        .map_err(|error| invalid_financial_error(error.to_string()))?;
     let mut covered_digests = BTreeSet::new();
     let mut attestation_keys = BTreeSet::new();
     for attestation in &evidence.source_completeness_attestations {
@@ -478,14 +478,6 @@ const fn evidence_class_rank(
         ProvenanceEvidenceClass::Observed => 1,
         ProvenanceEvidenceClass::Verified => 2,
     }
-}
-
-fn domain_digest<T: Serialize>(domain: &[u8], value: &T) -> Result<String, CredentialError> {
-    let canonical = canonical_json_bytes(value)?;
-    let mut preimage = Vec::with_capacity(domain.len() + canonical.len());
-    preimage.extend_from_slice(domain);
-    preimage.extend_from_slice(&canonical);
-    Ok(sha256_hex(&preimage))
 }
 
 fn validate_money_groups(groups: &[ExposureHistoryPositionV1]) -> Result<(), CredentialError> {

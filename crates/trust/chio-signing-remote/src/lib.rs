@@ -257,7 +257,7 @@ impl HttpBackend {
             base_url,
             key,
             bearer,
-            http: build_agent(timeout),
+            http: build_agent(timeout)?,
         })
     }
 
@@ -284,7 +284,7 @@ impl HttpBackend {
         read_json(
             self.http
                 .get(&self.key_endpoint())
-                .set("Authorization", &authorization)
+                .header("Authorization", &*authorization)
                 .call(),
         )
     }
@@ -295,7 +295,7 @@ impl HttpBackend {
         send_json(
             self.http
                 .post(&self.sign_endpoint())
-                .set("Authorization", &authorization),
+                .header("Authorization", &*authorization),
             request,
         )
     }
@@ -506,20 +506,37 @@ fn validate_base_url(raw: &str) -> Result<String> {
     Ok(raw.trim_end_matches('/').to_owned())
 }
 
-fn build_agent(timeout: Duration) -> ureq::Agent {
+fn build_agent(timeout: Duration) -> Result<ureq::Agent> {
+    let tls = chio_egress_contract::BlockingContractTls::external(&[], None)
+        .map_err(|_| signing_error("remote signer TLS configuration failed"))?;
     // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: remote signer at the operator-configured signer endpoint,
     // redirects off
-    ureq::AgentBuilder::new()
-        .timeout_connect(timeout)
-        .timeout_read(timeout)
-        .timeout_write(timeout)
-        .redirects(0)
-        .build()
+    Ok(ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(timeout))
+            .timeout_recv_response(Some(timeout))
+            .timeout_recv_body(Some(timeout))
+            .timeout_send_request(Some(timeout))
+            .timeout_send_body(Some(timeout))
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .proxy(None)
+            .http_status_as_error(false)
+            .tls_config(chio_egress_contract::ureq_tls_config(&tls))
+            .build(),
+    ))
 }
 
-fn send_json<B: Serialize, T: DeserializeOwned>(request: ureq::Request, body: &B) -> Result<T> {
-    let payload = serde_json::to_value(body)?;
-    read_json(request.send_json(payload))
+fn send_json<B: Serialize, T: DeserializeOwned>(
+    request: ureq::RequestBuilder<ureq::typestate::WithBody>,
+    body: &B,
+) -> Result<T> {
+    let payload = serde_json::to_vec(body)?;
+    read_json(
+        request
+            .header("content-type", "application/json")
+            .send(&payload[..]),
+    )
 }
 
 /// Maps the transport outcome: a refusal by the service is
@@ -527,19 +544,19 @@ fn send_json<B: Serialize, T: DeserializeOwned>(request: ureq::Request, body: &B
 /// body that is too large or not the expected JSON is refused. No message
 /// carries response bytes.
 fn read_json<T: DeserializeOwned>(
-    response: std::result::Result<ureq::Response, ureq::Error>,
+    response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
 ) -> Result<T> {
-    let response = response.map_err(|error| match error {
-        ureq::Error::Status(status, _) => Error::ServiceRefused { status },
-        ureq::Error::Transport(_) => Error::Transport("remote signer request failed"),
-    })?;
-    // With redirects disabled ureq can return a 3xx response as Ok.
-    // Only a successful response may supply a key or a signature.
-    let status = response.status();
+    let response = response.map_err(|_| Error::Transport("remote signer request failed"))?;
+    // Status codes are not errors on this agent, and redirects are not
+    // followed. Only a successful response may supply a key or a signature.
+    let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(Error::ServiceRefused { status });
     }
-    let mut reader = response.into_reader().take(MAX_RESPONSE_BYTES + 1);
+    let mut reader = response
+        .into_body()
+        .into_reader()
+        .take(MAX_RESPONSE_BYTES + 1);
     let mut bytes = Vec::new();
     reader
         .read_to_end(&mut bytes)

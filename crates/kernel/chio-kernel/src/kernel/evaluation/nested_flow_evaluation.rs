@@ -31,6 +31,10 @@ impl ChioKernel {
         )
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     pub(in crate::kernel) fn evaluate_tool_call_with_nested_flow_client_and_security_context<
         C: NestedFlowClient,
     >(
@@ -77,6 +81,10 @@ impl ChioKernel {
         .await
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     pub(in crate::kernel) async fn evaluate_tool_call_with_nested_flow_client_async_and_security_context<
         C: NestedFlowClient,
     >(
@@ -105,6 +113,10 @@ impl ChioKernel {
         .await
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     async fn evaluate_tool_call_with_nested_flow_client_async_scoped<C: NestedFlowClient>(
         &self,
         authority: super::EvaluationAuthority<'_>,

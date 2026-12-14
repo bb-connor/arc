@@ -55,7 +55,8 @@ for required in \
   '/health/ready' \
   'Chio-Proxy-Authentication' \
   'invalid proxy token' \
-  'ssl_protocols TLSv1.3'; do
+  'ssl_protocols TLSv1.3' \
+  'ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024;'; do
   if ! grep -F -- "${required}" "${rendered}" >/dev/null; then
     echo "cognition-market deployment omits required contract: ${required}" >&2
     exit 1

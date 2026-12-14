@@ -155,6 +155,7 @@ for name in (
     "CHIO_BROKER_TEST_BINARY",
     "CHIO_BROKER_MCP_TOOL",
     "CHIO_DOCKER_ADAPTER",
+    "CHIO_LOOPBACK_TLS_BRIDGE",
     "CHIO_REPOSITORY_ADAPTER",
 ):
     assert name in broker_build
@@ -169,6 +170,7 @@ with tempfile.TemporaryDirectory(prefix="broker export ") as temporary:
         "CHIO_BROKER_MCP_TOOL": target
         / "x86_64-unknown-linux-musl/debug/chio-broker-mcp",
         "CHIO_DOCKER_ADAPTER": target / "docker-release/chio-docker-adapter",
+        "CHIO_LOOPBACK_TLS_BRIDGE": target / "docker-release/examples/loopback_tls_bridge",
         "CHIO_REPOSITORY_ADAPTER": target / "docker-release/chio-repository-adapter",
     }
     for path in paths.values():
