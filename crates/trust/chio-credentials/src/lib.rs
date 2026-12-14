@@ -28,11 +28,7 @@ use chio_core::{
     sha256_hex, ChioPortableClaimCatalog, ChioPortableIdentityBinding, PublicKey, Signature,
 };
 use chio_did::{DidChio, DidError};
-use chio_reputation::{
-    BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
-    IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue, Ppm,
-    ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
-};
+use chio_reputation::{LocalReputationScorecard, MetricValue, Ppm};
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
