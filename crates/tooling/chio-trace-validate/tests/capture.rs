@@ -104,7 +104,7 @@ fn recorder_orders_callbacks_by_kernel_source_sequence() -> Result<(), TraceErro
 #[test]
 fn recorder_rejects_a_denial_without_an_exact_source() -> Result<(), TraceError> {
     let authority = Keypair::from_seed(&[43; 32]);
-    let (recorder, _) = recorder(&authority)?;
+    let recorder = recorder(&authority)?;
     recorder.observe(RuntimeTraceEvent::RevocationAdmission {
         source_sequence: 1,
         request_id: "trace-request-3".to_string(),
@@ -134,7 +134,7 @@ fn recorder_rejects_a_denial_without_an_exact_source() -> Result<(), TraceError>
 #[test]
 fn recorder_rejects_an_unobserved_revocation_source() -> Result<(), TraceError> {
     let authority = Keypair::from_seed(&[43; 32]);
-    let (recorder, _) = recorder(&authority)?;
+    let recorder = recorder(&authority)?;
     recorder.observe(RuntimeTraceEvent::RevocationAdmission {
         source_sequence: 1,
         request_id: "trace-request-3".to_string(),
@@ -163,7 +163,7 @@ fn recorder_rejects_an_unobserved_revocation_source() -> Result<(), TraceError> 
 #[test]
 fn recorder_rejects_a_revocation_source_after_admission() -> Result<(), TraceError> {
     let authority = Keypair::from_seed(&[43; 32]);
-    let (recorder, _) = recorder(&authority)?;
+    let recorder = recorder(&authority)?;
     recorder.observe(RuntimeTraceEvent::RevocationAdmission {
         source_sequence: 1,
         request_id: "trace-request-3".to_string(),
@@ -198,7 +198,7 @@ fn recorder_rejects_a_revocation_source_after_admission() -> Result<(), TraceErr
 #[test]
 fn recorder_rejects_a_direct_revocation_between_admission_and_append() -> Result<(), TraceError> {
     let authority = Keypair::from_seed(&[43; 32]);
-    let (recorder, _) = recorder(&authority)?;
+    let recorder = recorder(&authority)?;
     recorder.observe(admitted_child(1));
     recorder.observe(RuntimeTraceEvent::RevocationCommitted {
         source_sequence: 2,
@@ -224,7 +224,7 @@ fn recorder_rejects_a_direct_revocation_between_admission_and_append() -> Result
 fn recorder_rejects_an_ancestor_revocation_between_admission_and_append() -> Result<(), TraceError>
 {
     let authority = Keypair::from_seed(&[43; 32]);
-    let (recorder, _) = recorder(&authority)?;
+    let recorder = recorder(&authority)?;
     recorder.observe(admitted_child(1));
     recorder.observe(RuntimeTraceEvent::RevocationCommitted {
         source_sequence: 2,
@@ -273,7 +273,7 @@ fn recorder_accepts_an_unrelated_revocation_between_admission_and_append() -> Re
 fn recorder_rejects_an_unbounded_source_sequence_without_allocating_its_range(
 ) -> Result<(), TraceError> {
     let authority = Keypair::from_seed(&[43; 32]);
-    let (recorder, _) = recorder(&authority)?;
+    let recorder = recorder(&authority)?;
     recorder.observe(RuntimeTraceEvent::RevocationCommitted {
         source_sequence: u64::MAX,
         capability_id: "cap-trace-child".to_string(),
